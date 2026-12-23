@@ -1085,6 +1085,11 @@ agents.<key>.sandbox.substrate.broker.require_gateway_svid # TODO #17933 (phase-
 agents.<key>.sandbox.substrate.broker.tls_cert_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agents.<key>.sandbox.substrate.broker.tls_key_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agents.<key>.sandbox.substrate.broker.token_lifetime_s # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+tokens.source.mode # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.path # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.version # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.backends[] # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.parallel_diff[] # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
 tokens.wire_ledger.enabled # TODO #21093 (ADR-0027 P1 observation ledger: operator-only, edited in hive.yaml or HIVE_WIRE_USAGE_LEDGER; no Settings control yet)
 meetings.llm.backend_fallback # config/env-only until a Settings control lands; rate-limit fallback hardening (hivecommons/hive#21249)
 meetings.llm.rate_limit_cooldown_s # see meetings.llm.backend_fallback
@@ -1130,13 +1135,6 @@ governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the su
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
 hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
-hub.priority_items.enabled # yaml-only until the Settings control lands, TODO #26234
-hub.priority_items.end_user_issues # yaml-only until the Settings control lands, TODO #26234
-hub.priority_items.labels[] # yaml-only until the Settings control lands, TODO #26234
-hub.priority_items.min_label_priority # yaml-only until the Settings control lands, TODO #26234
-hub.priority_items.ordinary_after # yaml-only until the Settings control lands, TODO #26234
-hub.priority_items.star_roles[] # yaml-only until the Settings control lands, TODO #26234
-hub.priority_items.stars # yaml-only until the Settings control lands, TODO #26234
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
 hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see register-self-hosted-hive.md (#24407)
 integration_orchestration.lock_stale_after # journal file lock tuning, yaml and PUT /api/config/integration-orchestration only; the dialog keeps the stored value on save (#26101)

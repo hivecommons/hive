@@ -166,6 +166,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(409, {"ok": False, "status": "held", "held_by": current})
                 return
             del claims[key]
+            # A verdict on a head that already has one: refused, claim freed.
+            if "stub-already-ruled" in body.get("reason", ""):
+                self.send(409, {"ok": False, "status": "already_ruled", "reason_code": "adjudicated_at_head"})
+                return
             answer = {"ok": True, "status": "released"}
             # An adjudication verdict's answer says what the hive did about
             # needs-human. This stub is a hive on the default: the hold stays
@@ -1344,6 +1348,16 @@ if release_body | jq -e 'select(.outcome == "completed" and (has("next_step")|no
   ok "a hand-off with no next step is not delivered"
 else
   bad "a hand-off with no next step was delivered"
+fi
+
+# The hive refuses a second verdict on a head (hivecommons/hive#26540): the
+# worker says it was not needed, not that the item comes back.
+adjudicate case19k "repair stub-already-ruled"
+if grep -q "verdict not needed for acme/widget#80 (outcome=repair): the hive answered 'already_ruled'" "$tmp/case19k/out.log" \
+   && ! grep -q 'verdict NOT recorded' "$tmp/case19k/out.log"; then
+  ok "a verdict refused because the head is ruled on is logged as not needed"
+else
+  bad "the refused second verdict was logged as: $(grep 'verdict' "$tmp/case19k/out.log" | tr '\n' ' ')"
 fi
 
 # The verdict word is read in any case, as the hive reads it.

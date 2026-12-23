@@ -268,7 +268,8 @@ func decisionMergeNowOption(it StageTrackerItem, held bool) StageTrackerDecision
 }
 
 // stageTrackerNeedsRebase: the row wears needs-rebase (modifier or label),
-// or a rebase-then-merge follow-through is already running on it.
+// or a rebase-then-merge follow-through is already running on it. A label
+// GitHub's merge state contradicts does not count.
 func stageTrackerNeedsRebase(it StageTrackerItem) bool {
 	return stageTrackerNeedsRebaseMarked(it) ||
 		it.RebaseMerge != nil && it.RebaseMerge.State != "" && it.RebaseMerge.State != "merged" && it.RebaseMerge.State != "failed"
@@ -285,7 +286,7 @@ func stageTrackerNeedsRebaseMarked(it StageTrackerItem) bool {
 		return true
 	}
 	for _, l := range it.Labels {
-		if strings.EqualFold(strings.TrimSpace(l), "needs-rebase") {
+		if strings.EqualFold(strings.TrimSpace(l), modNeedsRebase) && !stageTrackerRebaseLabelOutdated(it) {
 			return true
 		}
 	}

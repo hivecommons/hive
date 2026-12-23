@@ -493,10 +493,19 @@ func stageTrackerApplyRemediationWithLane(it *StageTrackerItem, dispatch review.
 		out = stageTrackerDeferredActivity(it, deferral, redWord, redSince)
 		it.Remediation, it.Deferral = nil, deferral
 		it.DisplayColumn = trackerNumberPRInProgress
+	case ev != nil && ev.Kind == remediationKindPush && stageTrackerPushFailedCI(it, ev):
+		// CI finished red on the pushed head: the push is spent and the fix is
+		// owed again. Not "CI pending", and not the reviewer's turn
+		// (hivecommons/hive#26488).
+		out = &StageTrackerActivity{Head: it.Head, State: codeStateUnassigned, Source: codeSourceCIFailedOnPush, Since: it.CIActivity.Since}
+		out.Caption = stageTrackerCIFailedWord(it) + " · fix owed by " + stageTrackerWorkerOf(it)
+		out.Detail = ev.Actor + " pushed " + stageTrackerShortSHA(ev.Head) + ", and CI finished on it without success. The PR needs another fix before a review."
+		it.Remediation = nil
+		it.DisplayColumn = trackerNumberPRInProgress
 	case ev != nil && ev.Kind == remediationKindPush:
 		out = &StageTrackerActivity{Head: it.Head, State: codeStateFixPushed, Actor: ev.Actor, Source: ev.Source, Since: ev.Since}
 		out.Caption = "Fix pushed " + stageTrackerShortSHA(ev.Head) + " · re-review pending"
-		if a := it.CIActivity; a != nil && strings.EqualFold(a.Head, it.Head) && (a.State == "queued" || a.State == "running" || a.State == "unknown") {
+		if a := it.CIActivity; a != nil && strings.EqualFold(a.Head, it.Head) && (a.State == "queued" || a.State == "running" || (a.State == "unknown" && !stageTrackerCIConcluded(a))) {
 			out.Caption = "Fix pushed " + stageTrackerShortSHA(ev.Head) + " · CI pending"
 		}
 		out.Detail = ev.Actor + " pushed " + stageTrackerShortSHA(ev.Head) + " after the " + strings.ToLower(redWord) + " signal" + redAt +
@@ -575,7 +584,7 @@ func stageTrackerApplyRemediationWithLane(it *StageTrackerItem, dispatch review.
 		// can tell the work behind it is not on offer. An issue the ladder
 		// withholds never reaches this caption — remediation runs on PR rows
 		// only (stageTrackerApplyWithheld marks issue rows) — its row wears
-		// the "held back · …" chip instead.
+		// the "not handed out" pill instead.
 		if covers := stageTrackerCoveredIssueWord(it); covers != "" {
 			out.Caption += " · " + covers
 		}

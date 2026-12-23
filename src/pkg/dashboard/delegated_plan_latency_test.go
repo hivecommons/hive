@@ -351,7 +351,8 @@ func TestDelegatedPlanCacheKeepDropsPlanForgottenMidGather(t *testing.T) {
 }
 
 // A forge slower than decisions.delegate.preview_budget is reported inside
-// the budget as a retryable "slow" failure the Ingress leaves alone; the
+// the budget (here to a prefetch, which the board never answers) as a
+// retryable "slow" failure the Ingress leaves alone; the
 // gather goes on, and the request that follows gets its answer without a
 // second read of the item.
 func TestDelegatedPlanSlowForgeAnswersInsideBudget(t *testing.T) {
@@ -361,8 +362,10 @@ func TestDelegatedPlanSlowForgeAnswersInsideBudget(t *testing.T) {
 	release := forge.gate("/pulls/8/reviews")
 	t.Cleanup(release)
 
+	// A prefetch: a click on this row would be answered from the board
+	// meanwhile (TestDelegatedPlanSlowReadIsAnsweredFromTheBoard).
 	start := time.Now()
-	slow := postDelegatedPlan(t, srv, 8, "", planLatencyBody, planLatencyOwner)
+	slow := postDelegatedPlan(t, srv, 8, "", planLatencyBody, planBoardHeaders(true))
 	elapsed := time.Since(start)
 	if slow.Code != http.StatusFailedDependency {
 		t.Fatalf("slow preview code=%d body=%s, want 424 (never 502/503, which the hosted Ingress replaces)", slow.Code, slow.Body.String())

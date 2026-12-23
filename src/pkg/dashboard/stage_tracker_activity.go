@@ -568,7 +568,11 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 	}
 	out.Since = stageTrackerLatestCheckTime(a)
 	observed := plural(out.ChecksTotal, "check") + " observed on the head"
-	unknownSet := "hive has not seen which checks branch protection requires"
+	unknownSet, setWord := "hive has not seen which checks branch protection requires", "required set unknown"
+	if a.RequiredKnown && a.RequiredSource != "" && len(a.Required) == 0 {
+		// The policy was read and names no test check (hivecommons/hive#26488).
+		unknownSet, setWord = "branch protection on the base requires no CI check by name", "no required checks"
+	}
 	switch {
 	case len(out.ChecksPending) > 0:
 		// Motion leads: a ring that is not full is running, however red
@@ -585,7 +589,7 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 		// Fail closed to unknown, never to a verdict, without the required
 		// set — but the caption carries the red name.
 		out.Blocker = out.ChecksFailing[0]
-		out.Caption = "CI unknown · " + stageTrackerCheckName(out.ChecksFailing[0]) + " red · required set unknown"
+		out.Caption = "CI unknown · " + stageTrackerCheckName(out.ChecksFailing[0]) + " red · " + setWord
 		out.Detail = fmt.Sprintf("%s of the %s finished without success on the PR's current commit, but %s, so it cannot tell whether the red check gates the merge.", plural(out.ChecksFailed, "check"), observed, unknownSet)
 	default:
 		if stageTrackerUnknownSetAdmissible(a) {
@@ -606,10 +610,10 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 			// refused, as does one whose observed set is known to be
 			// partial (stageTrackerUnknownSetAdmissible).
 			out.State = "passing"
-			out.Caption = fmt.Sprintf("CI green · all %s passed · required set unknown", observed)
+			out.Caption = fmt.Sprintf("CI green · all %s passed · %s", observed, setWord)
 			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s. The merge gate counts the head green — the merge endpoint enforces the real required checks — so approval and merge decisions are offered on it.", unknownSet)
 		} else {
-			out.Caption = fmt.Sprintf("CI unknown · all %s passed · required set unknown", observed)
+			out.Caption = fmt.Sprintf("CI unknown · all %s passed · %s", observed, setWord)
 			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s, so it cannot call CI green.", unknownSet)
 		}
 	}

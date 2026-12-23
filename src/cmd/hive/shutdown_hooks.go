@@ -1,6 +1,9 @@
 package main
 
 import (
+	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 )
 
@@ -69,22 +72,31 @@ func (s *shutdownHooks) addUrgent(name string, fn func()) {
 }
 
 // run executes every registered hook in registration order. It is safe to call
-// on a zero value and with no hooks registered.
-func (s *shutdownHooks) run() {
+// on a zero value and with no hooks registered. The logger (which may be nil)
+// names a panicking hook in the log instead of swallowing the panic silently
+// (hivecommons/hive#26055).
+func (s *shutdownHooks) run(logger *slog.Logger) {
 	s.mu.Lock()
 	hooks := make([]namedShutdownHook, len(s.hooks))
 	copy(hooks, s.hooks)
 	s.mu.Unlock()
 
 	for _, h := range hooks {
-		runShutdownHook(h)
+		runShutdownHook(logger, h)
 	}
 }
 
 // runShutdownHook isolates one hook's panic so a later hook still runs.
-func runShutdownHook(h namedShutdownHook) {
+func runShutdownHook(logger *slog.Logger, h namedShutdownHook) {
 	defer func() {
-		_ = recover()
+		if r := recover(); r != nil {
+			if logger != nil {
+				logger.Error("shutdown hook panicked; running the remaining hooks",
+					"hook", h.name,
+					"panic", fmt.Sprint(r),
+					"stack", string(debug.Stack()))
+			}
+		}
 	}()
 	h.fn()
 }

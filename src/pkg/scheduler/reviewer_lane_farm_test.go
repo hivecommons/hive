@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,16 +55,80 @@ func TestReviewerLaneRowsMatchTheInPodLane(t *testing.T) {
 		farmLaneRow(7, 2*time.Hour, ReviewerRecommendCloseLabel),
 		notEscalated, notHive,
 	)
-	rows, ok := ReviewerLaneRows()
-	if !ok || len(rows) != 2 || rows[0].Number != 2 || rows[1].Number != 1 {
-		t.Fatalf("rows = %+v ok=%v, want #2 then #1 (oldest first, adjudicated and foreign rows left out)", rows, ok)
+	rows, err := ReviewerLaneRows()
+	if err != nil || len(rows) != 2 || rows[0].Number != 2 || rows[1].Number != 1 {
+		t.Fatalf("rows = %+v err=%v, want #2 then #1 (oldest first, adjudicated and foreign rows left out)", rows, err)
 	}
 	if rows[0].Repo != "acme/widget" || rows[0].Title != "escalated" || rows[0].CreatedAt.IsZero() {
 		t.Fatalf("row shape = %+v", rows[0])
 	}
+}
+
+// A work file the hive has not written since it started is told apart from
+// one that cannot be read or parsed, whose error names the file; the lane
+// follows the file on the next read (hivecommons/hive#26530).
+func TestReviewerLaneRowsTellsNotWrittenFromUnreadable(t *testing.T) {
+	farmLaneFile(t)
+	if rows, err := ReviewerLaneRows(); err != nil || len(rows) != 0 {
+		t.Fatalf("a written file with no rows = %v, %v, want an empty lane and no error", rows, err)
+	}
+
+	// The metrics directory itself is missing on a fresh container.
+	dir := filepath.Join(t.TempDir(), "hive-metrics")
+	ciFailingPath = filepath.Join(dir, "ci-failing.json")
+	if rows, err := ReviewerLaneRows(); !errors.Is(err, ErrReviewerLaneNotWritten) || rows != nil {
+		t.Fatalf("missing file = %v, %v, want ErrReviewerLaneNotWritten", rows, err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(ciFailingPath, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("\n")
+	if _, err := ReviewerLaneRows(); !errors.Is(err, ErrReviewerLaneNotWritten) {
+		t.Fatalf("blank file = %v, want ErrReviewerLaneNotWritten", err)
+	}
+	write(`{"escalated": [`)
+	if rows, err := ReviewerLaneRows(); err == nil || errors.Is(err, ErrReviewerLaneNotWritten) || rows != nil || !strings.Contains(err.Error(), ciFailingPath) {
+		t.Fatalf("truncated file = %v, %v, want a parse error naming the file", rows, err)
+	}
+	data, err := json.Marshal(map[string]any{"escalated": []ciFailingRow{farmLaneRow(1, time.Hour)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(string(data))
+	if rows, err := ReviewerLaneRows(); err != nil || len(rows) != 1 {
+		t.Fatalf("after the file was written = %v, %v, want one row", rows, err)
+	}
+
+	// A directory in the file's place fails to read whatever user runs the
+	// test, unlike a mode bit.
+	ciFailingPath = dir
+	if _, err := ReviewerLaneRows(); err == nil || errors.Is(err, ErrReviewerLaneNotWritten) || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("unreadable file = %v, want a read error naming the path", err)
+	}
+}
+
+// A row carries the head the work file lists, and the file's own write time is
+// readable, so a verdict can be told from a later escalation.
+func TestReviewerLaneRowsCarryTheListedHead(t *testing.T) {
+	row := farmLaneRow(1, time.Hour)
+	row.HeadSHA = "aaa"
+	farmLaneFile(t, row)
+	rows, _ := ReviewerLaneRows()
+	if len(rows) != 1 || rows[0].HeadSHA != "aaa" {
+		t.Fatalf("rows = %+v, want the listed head aaa", rows)
+	}
+	if ReviewerLaneListedAt().IsZero() {
+		t.Fatal("a written work file has no write time")
+	}
 	ciFailingPath = filepath.Join(t.TempDir(), "missing.json")
-	if rows, ok := ReviewerLaneRows(); ok || rows != nil {
-		t.Fatalf("an unreadable work file returned rows=%v ok=%v, want nil and false", rows, ok)
+	if at := ReviewerLaneListedAt(); !at.IsZero() {
+		t.Fatalf("a missing work file was written at %v", at)
 	}
 }
 

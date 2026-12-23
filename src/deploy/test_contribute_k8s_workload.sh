@@ -145,6 +145,222 @@ for good in kata-qemu kata-clh gvisor kata.v2 a; do
   contains "valid name '$good' is emitted" "$GOOD_OUT" "      runtimeClassName: $good"
 done
 
+# ── Isolation option (opt-in, src/docs/clanker-isolation.md) ──
+# HIVE_K8S_ISOLATION is off by default: the golden above pins that the unset
+# manifest did not change by a byte. These pin what "hardened" adds.
+absent() {
+  local label="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" == *"$needle"* ]]; then
+    echo "  FAIL: $label (found: '$needle')"
+    FAIL=$((FAIL + 1))
+  else
+    echo "  PASS: $label"
+    PASS=$((PASS + 1))
+  fi
+}
+for needle in "kind: NetworkPolicy" "securityContext:" "automountServiceAccountToken" "readOnlyRootFilesystem" "volumeMounts:"; do
+  absent "default manifest has no '$needle'" "$OUT" "$needle"
+done
+ISO_OUT="$(cd "$REPO_ROOT" && HOME="$FAKE_HOME" ANTHROPIC_API_KEY="" HIVE_K8S_ISOLATION=hardened HIVE_K8S_RUNTIME_CLASS=gvisor just contribute-k8s hive-contributor 2>"$FAKE_HOME/iso.err")"
+contains "hardened: sandbox runtime on the pod"       "$ISO_OUT" "      runtimeClassName: gvisor"
+contains "hardened: no service-account token"         "$ISO_OUT" "      automountServiceAccountToken: false"
+contains "hardened: no service environment variables" "$ISO_OUT" "      enableServiceLinks: false"
+contains "hardened: runs as non-root"                 "$ISO_OUT" "        runAsNonRoot: true"
+contains "hardened: runs as the image's user"         "$ISO_OUT" "        runAsUser: 1000"
+contains "hardened: default seccomp profile"          "$ISO_OUT" "          type: RuntimeDefault"
+contains "hardened: no privilege escalation"          "$ISO_OUT" "            allowPrivilegeEscalation: false"
+contains "hardened: read-only root filesystem"        "$ISO_OUT" "            readOnlyRootFilesystem: true"
+contains "hardened: every capability dropped"         "$ISO_OUT" "                - ALL"
+contains "hardened: writable home on a scratch volume" "$ISO_OUT" "              mountPath: /home/dev"
+contains "hardened: resource limits kept"             "$ISO_OUT" "memory: \"4Gi\""
+contains "hardened: emits a NetworkPolicy"            "$ISO_OUT" "kind: NetworkPolicy"
+contains "hardened: policy denies inbound"            "$ISO_OUT" "  ingress: []"
+contains "hardened: policy allows the hive's port"    "$ISO_OUT" "          port: 3001"
+contains "hardened: policy allows https"              "$ISO_OUT" "          port: 443"
+contains "hardened: policy blocks the metadata range" "$ISO_OUT" "              - 169.254.0.0/16"
+contains "hardened: policy blocks private ranges"     "$ISO_OUT" "              - 10.0.0.0/8"
+contains "hardened: says what the address rule is not" "$(cat "$FAKE_HOME/iso.err")" "A NetworkPolicy cannot name hosts"
+CIDR_OUT="$(cd "$REPO_ROOT" && HOME="$FAKE_HOME" ANTHROPIC_API_KEY="" HIVE_K8S_ISOLATION=hardened HIVE_K8S_EGRESS_CIDRS="203.0.113.7/32, 198.51.100.0/24" HIVE_K8S_READONLY_ROOT=0 just contribute-k8s hive-contributor 2>"$FAKE_HOME/cidr.err")"
+contains "explicit CIDRs are the only destinations"   "$CIDR_OUT" "            cidr: \"203.0.113.7/32\""
+contains "second explicit CIDR is emitted"            "$CIDR_OUT" "            cidr: \"198.51.100.0/24\""
+absent   "explicit CIDRs replace the public fallback" "$CIDR_OUT" "0.0.0.0/0"
+absent   "HIVE_K8S_READONLY_ROOT=0 drops only the read-only root" "$CIDR_OUT" "readOnlyRootFilesystem"
+contains "HIVE_K8S_READONLY_ROOT=0 keeps the capability drop" "$CIDR_OUT" "                - ALL"
+contains "no runtime class: says the kernel is shared" "$(cat "$FAKE_HOME/cidr.err")" "shares the node's kernel"
+for bad_env in "HIVE_K8S_ISOLATION=strict" "HIVE_K8S_ISOLATION=hardened HIVE_K8S_EGRESS_CIDRS=github.com" \
+  "HIVE_K8S_ISOLATION=hardened HIVE_K8S_EGRESS_CIDRS=10.0.0.0/33" "HIVE_K8S_ISOLATION=hardened HIVE_K8S_READONLY_ROOT=yes" \
+  "HIVE_K8S_ISOLATION=hardened HIVE_K8S_DNS_NAMESPACE=Kube_System"; do
+  set +e
+  # shellcheck disable=SC2086
+  (cd "$REPO_ROOT" && env HOME="$FAKE_HOME" ANTHROPIC_API_KEY="" $bad_env just contribute-k8s hive-contributor >"$FAKE_HOME/bad.out" 2>"$FAKE_HOME/bad.err")
+  BAD_RC=$?
+  set -e
+  if [ "$BAD_RC" -ne 0 ] && [ ! -s "$FAKE_HOME/bad.out" ]; then
+    echo "  PASS: '$bad_env' refused with empty stdout"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: '$bad_env' (exit $BAD_RC, stdout $(wc -c < "$FAKE_HOME/bad.out") bytes)"
+    FAIL=$((FAIL + 1))
+  fi
+done
+
+# ── Brokered reviewer worker (opt-in): credentials outside the task pod ──
+# Structural, not textual: the claim is about WHICH pod can reach a Secret and
+# WHERE the task pod can connect, so the manifests are parsed and each object
+# is inspected. Placeholder URLs only; the generator never sees a credential.
+BROKERED="$FAKE_HOME/brokered.yaml"
+(cd "$REPO_ROOT" && HIVE_URL=https://hive.example.io HIVE_BROKER_MODEL_URL=http://model.example.io:4000 \
+  HIVE_BROKER_REPOS='acme/widget,octo/*' HIVE_K8S_RUNTIME_CLASS=gvisor \
+  just contribute-k8s-brokered clanker-test >"$BROKERED" 2>"$FAKE_HOME/brokered.err")
+contains "brokered: prints how to create the Secret from files" "$(cat "$FAKE_HOME/brokered.err")" "--from-file=hive-token="
+absent   "brokered: emits no Secret object"                "$(cat "$BROKERED")" "kind: Secret"
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+  BROKERED_REPORT="$(python3 - "$BROKERED" <<'PY'
+import sys, yaml
+
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+task = by[("Deployment", "clanker-reviewer-task")]["spec"]["template"]["spec"]
+broker = by[("Deployment", "clanker-broker")]["spec"]["template"]["spec"]
+task_np = by[("NetworkPolicy", "clanker-reviewer-task")]["spec"]
+broker_np = by[("NetworkPolicy", "clanker-broker")]["spec"]
+task_cm = by[("ConfigMap", "clanker-reviewer-task-config")]["data"]
+broker_cm = by[("ConfigMap", "clanker-broker-config")]["data"]
+
+
+def secret_refs(pod):
+    refs = [v for v in pod.get("volumes", []) if "secret" in v or "projected" in v]
+    for c in pod["containers"] + pod.get("initContainers", []):
+        refs += [e for e in c.get("envFrom", []) if "secretRef" in e]
+        refs += [e for e in c.get("env", []) if "secretKeyRef" in (e.get("valueFrom") or {})]
+    return refs
+
+
+def hardened(pod):
+    sc = pod["containers"][0]["securityContext"]
+    return (pod["automountServiceAccountToken"] is False and pod["securityContext"]["runAsNonRoot"] is True
+            and sc["allowPrivilegeEscalation"] is False and sc["readOnlyRootFilesystem"] is True
+            and sc["capabilities"]["drop"] == ["ALL"] and "limits" in pod["containers"][0]["resources"])
+
+
+peers = [p for rule in task_np["egress"] for p in rule["to"]]
+dns = [p for p in peers if "namespaceSelector" in p]
+pods = [p for p in peers if "podSelector" in p]
+credential_words = ("TOKEN", "KEY", "SECRET", "PASSWORD")
+checks = {
+    "kinds": sorted(d["kind"] for d in docs) == sorted(
+        ["Namespace", "ConfigMap", "ConfigMap", "Deployment", "Deployment", "Service", "NetworkPolicy", "NetworkPolicy"]),
+    "task pod references no Secret": secret_refs(task) == [],
+    "task pod mounts no service-account token": task["automountServiceAccountToken"] is False,
+    "task config holds no credential-named key": not [k for k in task_cm if any(w in k for w in credential_words)],
+    "task config points at the broker": task_cm["HIVE_CLANKER_BROKER_URL"] == "http://clanker-broker.clanker-test.svc:8377",
+    # Without this the farm works every repo in the hive's reviewer lane while
+    # the broker only forwards the listed ones, so a lane with unlisted repos
+    # first wedges the worker on permanent claim refusals.
+    "task farm allowlist matches the broker's repositories": task_cm["HIVE_REVIEWER_FARM_REPOS"] == "acme/widget,octo/*",
+    "task pod runs under the sandbox runtime": task.get("runtimeClassName") == "gvisor",
+    "broker pod is not given the sandbox runtime knob": "runtimeClassName" not in broker,
+    "task pod is hardened": hardened(task),
+    "broker pod is hardened": hardened(broker),
+    "task policy is default deny both ways": task_np["policyTypes"] == ["Ingress", "Egress"] and task_np["ingress"] == [],
+    "task egress has no address block at all": not [p for p in peers if "ipBlock" in p],
+    "task egress peers are the broker and cluster DNS only": len(peers) == 2 and len(dns) == 1 and len(pods) == 1
+        and pods[0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "broker",
+    "task reaches the broker on its port only": [r["ports"] for r in task_np["egress"] if "podSelector" in r["to"][0]]
+        == [[{"protocol": "TCP", "port": 8377}]],
+    "broker accepts task pods only": len(broker_np["ingress"]) == 1 and len(broker_np["ingress"][0]["from"]) == 1
+        and broker_np["ingress"][0]["from"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "task",
+    "broker is the only pod with the Secret": [v["secret"]["secretName"] for v in broker["volumes"]] == ["clanker-broker-credentials"],
+    "broker reads credentials from files, not env values": all(
+        broker_cm[k].startswith("/var/run/clanker-broker/") for k in broker_cm if k.endswith("_FILE"))
+        and not [k for k in broker_cm if k.endswith(("_TOKEN", "_KEY"))],
+    "broker egress covers the hive and model ports": sorted(
+        p["port"] for r in broker_np["egress"] for p in r["ports"] if "ipBlock" in r["to"][0]) == [443, 4000],
+    "broker allowlist carries the repositories": broker_cm["HIVE_BROKER_REPOS"] == "acme/widget,octo/*",
+}
+for name, ok in checks.items():
+    print(("PASS" if ok else "FAIL") + ": brokered: " + name)
+PY
+)"
+  while IFS= read -r line; do
+    echo "  $line"
+    case "$line" in PASS:*) PASS=$((PASS + 1)) ;; *) FAIL=$((FAIL + 1)) ;; esac
+  done <<<"$BROKERED_REPORT"
+else
+  hive_test_skip "PyYAML unavailable; skipping the brokered manifest structure checks"
+fi
+# ── Brokered scanner worker (opt-in): the same split, plus the push allowlist ──
+SCANNER="$FAKE_HOME/brokered-scanner.yaml"
+(cd "$REPO_ROOT" && HIVE_BROKERED_ROLE=scanner HIVE_BROKER_PUSH_PREFIX=clanker/ \
+  HIVE_URL=https://hive.example.io HIVE_BROKER_MODEL_URL=http://model.example.io:4000 \
+  HIVE_BROKER_REPOS='acme/widget,octo/*' just contribute-k8s-brokered clanker-test >"$SCANNER" 2>"$FAKE_HOME/scanner.err")
+contains "brokered scanner: says what the GitHub token needs" "$(cat "$FAKE_HOME/scanner.err")" "pull-request write"
+absent   "brokered scanner: emits no Secret object"          "$(cat "$SCANNER")" "kind: Secret"
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+  SCANNER_REPORT="$(python3 - "$SCANNER" <<'PY'
+import sys, yaml
+
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+task = by[("Deployment", "clanker-scanner-task")]["spec"]["template"]["spec"]
+broker = by[("Deployment", "clanker-scanner-broker")]["spec"]["template"]["spec"]
+task_np = by[("NetworkPolicy", "clanker-scanner-task")]["spec"]
+broker_np = by[("NetworkPolicy", "clanker-scanner-broker")]["spec"]
+task_cm = by[("ConfigMap", "clanker-scanner-task-config")]["data"]
+broker_cm = by[("ConfigMap", "clanker-scanner-broker-config")]["data"]
+peers = [p for rule in task_np["egress"] for p in rule["to"]]
+pods = [p for p in peers if "podSelector" in p]
+refs = [v for v in task.get("volumes", []) if "secret" in v or "projected" in v]
+refs += [e for c in task["containers"] for e in c.get("envFrom", []) if "secretRef" in e]
+checks = {
+    "no reviewer objects": not [k for k in by if "reviewer" in k[1]] and ("Deployment", "clanker-broker") not in by,
+    "broker serves role scanner with the push prefix": broker_cm["HIVE_BROKER_ROLE"] == "scanner"
+        and broker_cm["HIVE_BROKER_PUSH_PREFIX"] == "clanker/",
+    "task runs the scanner worker": task["containers"][0]["command"][1:] == ["/usr/local/bin/scanner-worker.sh", "run"],
+    "task pod references no Secret": refs == [] and task["automountServiceAccountToken"] is False,
+    "task config holds no credential-named key": not [k for k in task_cm if any(w in k for w in ("TOKEN", "KEY", "SECRET", "PASSWORD"))],
+    "task config points at the scanner broker": task_cm["HIVE_CLANKER_BROKER_URL"] == "http://clanker-scanner-broker.clanker-test.svc:8377",
+    "task claims only the broker's repositories": task_cm["HIVE_SCANNER_REPOS"] == broker_cm["HIVE_BROKER_REPOS"] == "acme/widget,octo/*",
+    "task tells the agent the prefix": task_cm["HIVE_CLANKER_PUSH_PREFIX"] == "clanker/",
+    "task egress is the scanner broker and DNS only": len(peers) == 2 and len(pods) == 1
+        and pods[0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "scanner-broker"
+        and not [p for p in peers if "ipBlock" in p],
+    "broker accepts scanner task pods only": broker_np["ingress"][0]["from"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "scanner-task",
+    "broker is the only pod with the Secret": [v["secret"]["secretName"] for v in broker["volumes"]] == ["clanker-broker-credentials"],
+}
+for name, ok in checks.items():
+    print(("PASS" if ok else "FAIL") + ": brokered scanner: " + name)
+PY
+)"
+  while IFS= read -r line; do
+    echo "  $line"
+    case "$line" in PASS:*) PASS=$((PASS + 1)) ;; *) FAIL=$((FAIL + 1)) ;; esac
+  done <<<"$SCANNER_REPORT"
+else
+  hive_test_skip "PyYAML unavailable; skipping the brokered scanner manifest structure checks"
+fi
+for bad_env in "HIVE_URL= HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget" \
+  "HIVE_URL=https://user:pw@hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=*/*" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_K8S_RUNTIME_CLASS=Bad_Name" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKERED_ROLE=fixer" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKERED_ROLE=scanner HIVE_BROKER_PUSH_PREFIX=main" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKER_PUSH_PREFIX=clanker/"; do
+  set +e
+  # shellcheck disable=SC2086
+  (cd "$REPO_ROOT" && env $bad_env just contribute-k8s-brokered clanker-test >"$FAKE_HOME/bad.out" 2>"$FAKE_HOME/bad.err")
+  BAD_RC=$?
+  set -e
+  if [ "$BAD_RC" -ne 0 ] && [ ! -s "$FAKE_HOME/bad.out" ]; then
+    echo "  PASS: brokered generator refuses '${bad_env:0:60}' with empty stdout"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: brokered generator accepted '${bad_env:0:60}' (exit $BAD_RC)"
+    FAIL=$((FAIL + 1))
+  fi
+done
+
 # ── Placeholder discipline: no real token bytes leak; still base64 placeholders. ──
 if printf '%s' "$OUT" | grep -q "GH_TOKEN: cGxhY2Vob2xkZXItZ2gtdG9rZW4="; then
   echo "  PASS: Secret carries the base64 placeholder token (templated, not raw)"

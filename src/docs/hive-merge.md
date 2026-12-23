@@ -2150,8 +2150,8 @@ members the order is the readiness tiers above, then age. The one
 exception is a member the train itself made dirty by merging the front
 ahead of it: it keeps its seat (trailing every clean member) while the
 resolver rebases it, so the rebase keeps its place in line. Its row still
-shows in the CI / Review column while the rebase runs ("Rebasing · attempt
-1/2"): the rebased head has no CI or verdicts yet. The tracker's train
+shows in the CI / Review column while the rebase runs ("Rebase queued ·
+attempt 1/2" until a worker is handed it, then "Rebasing · attempt 1/2"): the rebased head has no CI or verdicts yet. The tracker's train
 header counts seated members only — a candidate or an ejected row never
 adds to "merge train · N PRs" — and a seated row always reads its seat
 ("Merge train · 2nd of 2 · behind #15771"); "checking now" is said only
@@ -2406,8 +2406,16 @@ fronts, are ordered by one rule:
 (`github.PriorityItemClassifier`,
 [#26224](https://github.com/hivecommons/hive/issues/26224): starred by a user
 whose stars count, opened by a listed end user, or carrying a high-priority
-label). The three reasons are one class: a starred item and an end-user item
-rank the same and the older goes first. The order is recomputed on every
+label) read from the row's `priority_reasons`, the same reasons the
+role-work lanes order by
+([#26260](https://github.com/hivecommons/hive/issues/26260)). All priority
+items are one class: a starred member and an end-user member rank the same,
+and the older one goes first. Step 2 has the starvation guard the hand-out
+lanes use, `hub.priority_items.ordinary_after` (default 3): among the
+not-ready members of a train one ordinary member follows every that many
+priority ones (`github.ArrangePriorityItems`), so an ordinary member still
+reaches the front instead of waiting behind every priority item; the ready
+members keep their lead regardless. The order is recomputed on every
 stage-tracker build, so a new star, a label change, a merge or a close is
 reflected on the next one.
 
@@ -2417,7 +2425,12 @@ its train, the members ahead whose merge will (`rebase_after`) or may
 (`may_rebase_after`) force it to rebase, and the members behind that its own
 merge will force to rebase (`forces_rebase_of`). `note` says the same in one
 line: "overlaps #12, #15; position 2 of 3 in merge train v6#12; merging #12
-will require this PR to rebase".
+will require this PR to rebase". The Activity Monitor draws it: a muted chip
+on the PR row (**head train · 2nd of 3**) whose hover is the note, and the
+per-train **Early merge trains** rail with the members in order, their
+heads, the rebases sibling merges caused, the time since the first head, the
+consolidation signal and the merged comparison
+([#26260](https://github.com/hivecommons/hive/issues/26260)).
 
 **Measuring a train.** The comparison counts, per pull request, the heads the
 hive has listed for it (`heads`), how many of those followed the merge of a
@@ -2442,8 +2455,10 @@ issue, or every member has the same kind of author and at least
 shared. It is a signal for a person. The hive does not consolidate, close
 or retarget pull requests because of it.
 
-**Limits.** Repositories with auto-merge off are not compared, because no
-lane lists them. A file list longer than 300 files is cut there and the row
+**Limits.** A repository with auto-merge off has no merge lane, so its
+heads are reported by the observe-only pass that already stages its pull
+requests (`observeAutoMergeOffRepo`): the same budgeted file-list reads, no
+write ([#26260](https://github.com/hivecommons/hive/issues/26260)). A file list longer than 300 files is cut there and the row
 says `truncated`. The hand-out of rework and review follows the trains
 ([Outside merge trains first](#outside-merge-trains-first)); which member
 gets the branch update and the merge slot first is unchanged

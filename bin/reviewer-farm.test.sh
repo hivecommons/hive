@@ -726,6 +726,22 @@ HIVE_REVIEWER_FARM_REPOS="acme/widget" \
   HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 9 --once >"$tmp/w9.log" 2>&1
 if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside the allowlist is reviewed"; else bad "a repo inside the allowlist was not reviewed"; fi
 
+# The brokered generator hands this list the same owner/* wildcards the
+# broker's own allowlist uses, so an entry must scope a whole owner, not
+# just the exact spelling (an exact-only match would leave a wildcard grant
+# filtering out every repo and the worker would idle forever).
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+HIVE_REVIEWER_FARM_REPOS="otherOrg/*" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 10 --once >"$tmp/w10.log" 2>&1
+if [[ ! -s "$INVOCATIONS" ]]; then ok "a repo outside an owner wildcard is skipped"; else bad "a repo outside an owner wildcard was reviewed"; fi
+
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+HIVE_REVIEWER_FARM_REPOS="acme/*" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 11 --once >"$tmp/w11.log" 2>&1
+if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside an owner wildcard is reviewed"; else bad "a repo inside an owner wildcard was not reviewed"; fi
+
 # ── 5c. the lane source knobs: allowlist, denylist, preference ─────────────
 # The scanner lane lists issue work beside pull requests that need finishing.
 # The scanner cases run against a stub hive that grants every role-work claim,
@@ -1540,7 +1556,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/api/contribute/role-work"):
             body = {"items": [
                 {"position": 1, "repo": "acme/widget", "number": 9,
-                 "head_sha": "abc", "reviewed": False},
+                 "head_sha": "abc1234def", "reviewed": False},
             ]}
         else:
             self.send_response(404)
@@ -1638,6 +1654,32 @@ else
     bad "the last presence beat still reported an item"
   fi
   if grep -q '"auth": "Bearer file-token"' "$presence_log"; then ok "presence beats carry the file token"; else bad "presence beat was not authenticated"; fi
+  # The hive pairs a presence row with the lane claim ledger
+  # (hivecommons/hive#26140), so a beat says what the ledger cannot: the
+  # phase, the head under review, and the instance this worker claims as,
+  # which is NOT its presence instance. The beat that names the PR says
+  # "reviewing" with the head; an idle beat names no item, no head and "idle".
+  claimed_beat="$(jq -c '.body | select((.items | length) > 0)' "$presence_log" 2>/dev/null | head -n 1)"
+  want_claim_instance="$(HIVE_LANE_CLAIM_INSTANCE_HOST="${HOSTNAME:-$(hostname 2>/dev/null || printf 'host')}" bash -c 'source "$1"; lane_claims_instance 6' _ "$(dirname "$FARM")/lib/lane-claims.sh")"
+  if printf '%s' "$claimed_beat" | jq -e --arg ci "$want_claim_instance" \
+    '.phase == "reviewing" and .claim_instance == $ci and .claim_instance != .instance
+     and .items[0].repo == "acme/widget" and .items[0].number == 9 and .items[0].kind == "review"
+     and (.items[0].head_sha | test("^[0-9a-f]{7,64}$"))' >/dev/null 2>&1; then
+    ok "the claimed beat names its phase, the head under review and the instance it claims as"
+  else
+    bad "the claimed beat lacks the phase, head or claim instance (want claim_instance $want_claim_instance): $claimed_beat"
+  fi
+  # The sign-off is not a heartbeat (it removes the row), so it names no phase.
+  if jq -e '.body | select(.leaving != true) | select((.items | length) == 0) | select(.phase != "idle" and .phase != "claiming")' "$presence_log" >/dev/null 2>&1; then
+    bad "a beat with no item named a phase other than idle or claiming: $(jq -c '.body | select(.leaving != true) | select((.items | length) == 0) | .phase' "$presence_log" | sort -u | tr '\n' ' ')"
+  else
+    ok "a beat with no item says idle or claiming, never a working phase"
+  fi
+  if [[ "$(jq -r '.body | select(.leaving != true) | .phase' "$presence_log" 2>/dev/null | tail -n 1)" == "idle" ]]; then
+    ok "the last heartbeat before the sign-off says idle"
+  else
+    bad "the last heartbeat before the sign-off did not say idle: $(jq -c '.body | select(.leaving != true)' "$presence_log" | tail -n 1)"
+  fi
 fi
 
 # ── 7b. a refused presence heartbeat is logged, never swallowed ────────────
@@ -2328,8 +2370,15 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw)
         except ValueError:
             body = {"raw": raw}
+        # What the farm's phase file (log_file + ".phase", when a case points
+        # the verdict client at it) said while this POST was in flight.
+        try:
+            with open(log_file + ".phase", encoding="utf-8") as fh:
+                phase_seen = fh.read().strip()
+        except OSError:
+            phase_seen = None
         with open(log_file, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"auth": self.headers.get("Authorization", ""), "body": body}) + "\n")
+            fh.write(json.dumps({"auth": self.headers.get("Authorization", ""), "body": body, "phase_seen": phase_seen}) + "\n")
         nth = posts_so_far()  # this POST included
         if mode == "html200":
             # A proxy's 200 page (login wall, maintenance page): a 2xx that is
@@ -2505,6 +2554,30 @@ if verdict_stub ok; then
   else
     bad "the delivery log line is incomplete: $(cat "$vjournal")"
   fi
+  # Under the farm the verdict client is told where the worker's presence
+  # phase lives (hivecommons/hive#26140): it reads "delivering" while the
+  # verdict is being posted and is back to "reviewing" when the command ends,
+  # so the worker's row can say it is delivering. Without the variable (the
+  # run above) nothing is written anywhere.
+  if [[ ! -e "$tmp/vlog.jsonl.phase" ]] && jq -e '.phase_seen == null' "$tmp/vlog.jsonl" >/dev/null 2>&1; then
+    ok "a verdict delivered outside the farm writes no presence phase"
+  else
+    bad "a verdict with no phase file configured wrote one: $(cat "$tmp/vlog.jsonl.phase" 2>/dev/null)"
+  fi
+  rm -f "$tmp/vlog.jsonl"
+  printf 'reviewing\n' >"$tmp/vlog.jsonl.phase"
+  run_verdict "$vfd" HIVE_WORKER_PRESENCE_PHASE_FILE="$tmp/vlog.jsonl.phase"
+  if [[ "$vrc" == "0" ]] && jq -e '.phase_seen == "delivering"' "$tmp/vlog.jsonl" >/dev/null 2>&1; then
+    ok "the presence phase reads delivering while the verdict is posted"
+  else
+    bad "the phase during the POST was not delivering: rc=$vrc $(cat "$tmp/vlog.jsonl" 2>/dev/null)"
+  fi
+  if [[ "$(cat "$tmp/vlog.jsonl.phase" 2>/dev/null)" == "reviewing" ]]; then
+    ok "the presence phase is back to reviewing when the verdict command ends"
+  else
+    bad "the phase after the verdict command is '$(cat "$tmp/vlog.jsonl.phase" 2>/dev/null)', want reviewing"
+  fi
+  rm -f "$tmp/vlog.jsonl.phase"
   verdict_stub_stop
 fi
 

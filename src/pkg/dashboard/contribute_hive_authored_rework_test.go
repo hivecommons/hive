@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -117,7 +118,7 @@ func hiveReworkSkipSweeps(s *Server) {
 func hiveReworkLane(t *testing.T, s *Server) (map[int]clankerRoleWorkItem, map[int]clankerRoleWorkWithheld, []int) {
 	t.Helper()
 	s.laneSnapshots().invalidate()
-	items, withheld := s.clankerUnclaimedLane(context.Background(), "scanner")
+	items, withheld, _ := s.clankerUnclaimedLane(context.Background(), "scanner")
 	byNumber, held, order := map[int]clankerRoleWorkItem{}, map[int]clankerRoleWorkWithheld{}, []int{}
 	for _, it := range items {
 		byNumber[it.Number] = it
@@ -444,7 +445,7 @@ func TestHiveAuthoredReworkCannotPushIsNotOfferedAndSaysWhy(t *testing.T) {
 	hub.fixPushLevels[strings.ToLower(oneFixerRepo)+"\x00"+strings.ToLower(oneFixerFarm)] = fixPushLevelEntry{canPush: false, level: "read", at: time.Now()}
 	hub.fixPushLevelsMu.Unlock()
 	s.laneSnapshots().invalidate()
-	lane, _ := s.clankerUnclaimedLane(context.Background(), "scanner")
+	lane, _, _ := s.clankerUnclaimedLane(context.Background(), "scanner")
 	kept, withheld := s.withoutUnpushableHiveRework(oneFixerFarm, lane, nil)
 	for _, it := range kept {
 		if it.Number == hiveReworkRedCheck {
@@ -596,6 +597,13 @@ func TestStageTrackerReworkDefects(t *testing.T) {
 		{"red check on an older head is not an ask", StageTrackerItem{Head: head, CIActivity: &StageTrackerActivity{Head: "old", State: "failing"}}, reworkDefects{}},
 		{"changes requested by reason", StageTrackerItem{Head: head, Reason: stagelabels.LaneReasonChangesRequested}, reworkDefects{ChangesRequested: true}},
 		{"changes requested on this head", StageTrackerItem{Head: head, ReviewActivity: &StageTrackerActivity{Head: head, State: "changes_requested"}}, reworkDefects{ChangesRequested: true}},
+		// hivecommons/hive#26470: a person's change request the stage pass
+		// recorded on a commit the PR has since replaced waits on that
+		// person's re-review; one on the head is still the author's turn.
+		{"human change request recorded on this head", StageTrackerItem{Head: head, ReasonHead: head, Reason: stagelabels.LaneReasonHumanChangesRequested}, reworkDefects{ChangesRequested: true}},
+		{"human change request recorded on an older head is not an ask", StageTrackerItem{Head: head, ReasonHead: "old", Reason: stagelabels.LaneReasonHumanChangesRequested}, reworkDefects{}},
+		{"re-review requested is not an ask", StageTrackerItem{Head: head, ReasonHead: head, Reason: "re-review-requested:maint"}, reworkDefects{}},
+		{"older-head change request with a red check on this head", StageTrackerItem{Head: head, ReasonHead: "old", Reason: stagelabels.LaneReasonHumanChangesRequested, CIActivity: &StageTrackerActivity{Head: head, State: "failing"}}, reworkDefects{CheckFailing: true}},
 		{"conflict and a red check", StageTrackerItem{Head: head, Labels: []string{"needs-rebase"}, Reason: "check-failing:unit"}, reworkDefects{Conflicting: true, CheckFailing: true}},
 		{"nothing a push repairs", StageTrackerItem{Head: head, Reason: "awaiting-review"}, reworkDefects{}},
 	}
@@ -661,6 +669,27 @@ func TestHiveAuthoredReworkLaneVerdictHolds(t *testing.T) {
 	}); !v.admitted {
 		t.Errorf("a kick-history record withheld the row: %+v", v)
 	}
+	// hivecommons/hive#26470: the head moved past a person's change request
+	// and its checks are green, so the row waits on that person's re-review
+	// and the lane does not offer it; a request on the head still is.
+	if v := verdict(func(it *StageTrackerItem) {
+		it.Reason, it.ReasonHead = stagelabels.LaneReasonHumanChangesRequested, "old"
+		it.CIActivity = &StageTrackerActivity{Head: "abc", State: "passing"}
+	}); !v.skip {
+		t.Errorf("a change request on an older head with a green head: verdict %+v, want skip", v)
+	}
+	if v := verdict(func(it *StageTrackerItem) {
+		it.Reason, it.ReasonHead = stageengineprstage.ReReviewRequestedReason([]string{"maint"}), "abc"
+		it.CIActivity = &StageTrackerActivity{Head: "abc", State: "passing"}
+	}); !v.skip {
+		t.Errorf("a re-review-requested row: verdict %+v, want skip", v)
+	}
+	if v := verdict(func(it *StageTrackerItem) {
+		it.Reason, it.ReasonHead = stagelabels.LaneReasonHumanChangesRequested, "abc"
+		it.CIActivity = &StageTrackerActivity{Head: "abc", State: "passing"}
+	}); !v.admitted {
+		t.Errorf("a change request on the head: verdict %+v, want admitted", v)
+	}
 	// A person's gate is not lane work at all.
 	for _, m := range []string{modNeedsHuman, modNeedsDecision, modBlocked, modDraft} {
 		if v := verdict(func(it *StageTrackerItem) { it.Modifiers = []string{m} }); !v.skip {
@@ -700,5 +729,116 @@ func TestHiveAuthoredReworkRowNamesTheWorker(t *testing.T) {
 	rows, _, _ := hiveReworkLane(t, s)
 	if got := rows[hiveReworkRedCheck].ClaimedBy; got != oneFixerFarm+"#"+oneFixerWorker {
 		t.Fatalf("lane row claimed_by = %q, want the worker", got)
+	}
+}
+
+// hivecommons/hive#26470, the farm lane end to end: a hive PR the stage pass
+// read as human-changes-requested on a commit its author has since pushed
+// past is not offered as rework (the reviewer looks again), while the same
+// reason read on the current head still is.
+func TestHiveAuthoredReworkStaleHumanChangeRequestWaitsOnReviewer(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		activityHead string
+		wantOffered  bool
+	}{
+		{"request read on an older head", "h-older", false},
+		{"request read on the head", hiveReworkHead(hiveReworkChanges), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := hiveReworkTestServer(t, nil)
+			key := stagelabels.Key(oneFixerRepo, hiveReworkChanges)
+			s.stageStore.Observe(key, stagelabels.Fixing, stagelabels.LaneReasonHumanChangesRequested)
+			s.stageStore.NoteActivity(key, stagelabels.Activity{Head: tc.activityHead, Comments: -1, Reviews: -1})
+			hiveReworkRefreshBoard(s)
+			items, _, _ := hiveReworkLane(t, s)
+			if _, offered := items[hiveReworkChanges]; offered != tc.wantOffered {
+				t.Fatalf("#%d offered = %v, want %v", hiveReworkChanges, offered, tc.wantOffered)
+			}
+		})
+	}
+}
+
+// hivecommons/hive#26470, the relay lane: an idle relay is not handed a hive
+// PR whose human-changes-requested reason the stage pass read on a commit its
+// author has since pushed past (the path that queued one stale head three
+// times in the incident), while the same reason read on the current head is
+// still handed out.
+func TestHiveAuthoredReworkStaleHumanChangeRequestNotHandedToRelay(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		activityHead string
+		wantHanded   bool
+	}{
+		{"request read on an older head", "h-older", false},
+		{"request read on the head", hiveReworkHead(hiveReworkChanges), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, hub := hiveReworkTestServer(t, nil)
+			key := stagelabels.Key(oneFixerRepo, hiveReworkChanges)
+			s.stageStore.Observe(key, stagelabels.Fixing, stagelabels.LaneReasonHumanChangesRequested)
+			s.stageStore.NoteActivity(key, stagelabels.Activity{Head: tc.activityHead, Comments: -1, Reviews: -1})
+			hiveReworkRefreshBoard(s)
+			// Every other offered row is claimed away, so the change-request
+			// row is the only one the relay could be handed.
+			for i, n := range []int{hiveReworkConflict, hiveReworkRedCheck, oneFixerPR, oneFixerOther} {
+				if code, body := oneFixerLaneClaim(t, s, fmt.Sprintf("farm-w%d", i+2), n); code != http.StatusOK {
+					t.Fatalf("claim #%d = %d %v", n, code, body)
+				}
+			}
+			s.laneSnapshots().invalidate()
+			msg, filtered := hub.selectLaneReworkTask(laneReworkScanner(hub, laneReworkOther), laneReworkLate)
+			handed := msg != nil && msg.Number == hiveReworkChanges
+			if handed != tc.wantHanded {
+				t.Fatalf("relay got %+v (filtered %v); handed #%d = %v, want %v", msg, filtered, hiveReworkChanges, handed, tc.wantHanded)
+			}
+			if !tc.wantHanded {
+				if msg != nil {
+					t.Fatalf("relay was handed #%d, want nothing", msg.Number)
+				}
+				if d := oneFixerDispatchesFor(hub, hiveReworkChanges); d != 0 || oneFixerQueued(hub, hiveReworkChanges) {
+					t.Fatalf("the stale-request #%d reached the fix queue (dispatches %d)", hiveReworkChanges, d)
+				}
+			}
+		})
+	}
+}
+
+// hivecommons/hive#26533 (hivecommons/quorum#333, 2026-12-23): a
+// hive-authored PR at 070 whose pushed head went into conflict read
+// push.state "pushed" for ten hours, and the lane withheld it as "CI is still
+// running on the head". A conflict is not settled by CI or a re-review, so the
+// row is rework a free worker should be offered.
+func TestHiveAuthoredReworkLaneVerdictOffersAPushedHeadThatConflicts(t *testing.T) {
+	s, _ := hiveReworkTestServer(t, nil)
+	pushedAt := time.Now().Add(-10 * time.Hour)
+	base := StageTrackerItem{Kind: "pr", Repo: oneFixerRepo, Number: 27000, Author: hiveReworkBot, AuthorKind: authorKindHive,
+		Head: "abc", Stage: stagelabels.Fixing.Number(), Reason: "label:needs-rebase", Labels: []string{"needs-rebase"},
+		Rebase: &StageTrackerRebase{Attempt: 1, Max: 2},
+		Push:   &StageTrackerPush{State: pushStatePushed, Login: hiveReworkBot, Sha: "abc", Since: &pushedAt, Next: pushNextCI}}
+	verdict := func(mutate func(*StageTrackerItem)) authorOwnedLaneVerdict {
+		it := base
+		mutate(&it)
+		return s.authorOwnedReworkLaneVerdict(it, "scanner", s.stageTrackerPresence(), s.clankerLaneClaims())
+	}
+	// The incident row: conflicting, pushed ten hours ago, no checks running.
+	if v := verdict(func(*StageTrackerItem) {}); !v.admitted {
+		t.Fatalf("a pushed head that conflicts with its base was withheld: %+v, want admitted", v)
+	}
+	// What the lane must keep holding.
+	for name, mutate := range map[string]func(*StageTrackerItem){
+		"pushed head with a red check and no conflict": func(it *StageTrackerItem) {
+			it.Reason, it.Labels, it.Rebase = "check-failing:unit", nil, nil
+		},
+		"conflicting head whose checks still run": func(it *StageTrackerItem) {
+			it.CIActivity = &StageTrackerActivity{Head: "abc", State: "running"}
+		},
+		"conflicting head with same-head checks running again": func(it *StageTrackerItem) {
+			it.Push = &StageTrackerPush{State: pushStateChecking, Sha: "abc", Next: pushNextCI}
+		},
+	} {
+		if v := verdict(mutate); v.admitted || v.withheldReason != withheldReasonInFlight || v.detail != stageTrackerAdoptHeldCI {
+			t.Errorf("%s: verdict %+v, want withheld in_flight with %q", name, v, stageTrackerAdoptHeldCI)
+		}
 	}
 }

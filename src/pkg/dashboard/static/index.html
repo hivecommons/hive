@@ -371,6 +371,13 @@
     .oc-clanker-item-ref { color: var(--blue); font-variant-numeric: tabular-nums; }
     .oc-clanker-item-state { color: var(--muted); }
     .oc-clanker-idle { font-size: var(--fs-2xs); color: var(--muted); font-style: italic; }
+    .oc-clanker-item-head, .oc-clanker-item-since, .oc-clanker-item-claim, .oc-clanker-seen { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .oc-clanker-item-unclaimed { color: var(--yellow); }
+    .oc-clanker-seen { flex: 0 0 auto; margin-left: auto; }
+    .oc-clanker-mismatch { flex: 0 0 auto; color: var(--yellow); border: 1px solid var(--yellow); border-radius: var(--radius-sm); padding: 0 var(--sp-1); }
+    .oc-clanker-freshness { padding: 0 var(--sp-2) var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .oc-clanker-freshness-stale { color: var(--yellow); font-weight: 600; }
+    .oc-clanker-agent-list.oc-clanker-stale { opacity: 0.5; filter: grayscale(1); }
     .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
     .oc-clanker-unregistered-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px dashed currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
     .oc-clanker-unauthorized { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--red); font-size: var(--fs-2xs); line-height: 1.4; }
@@ -1711,7 +1718,6 @@
     .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
     .ham-producer-human .ham-producer-ico { color: var(--cyan); }
     .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
-    .ham-producer-unknown { opacity: 0.55; }
     .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
     .ham-since { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
@@ -1851,6 +1857,7 @@
     .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
     .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
+    .ham-badge-merge-blocker { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }
     .ham-badge-overlap { color: var(--text-faint); border-color: var(--line-subtle); }
     .ham-badge-waiting { color: var(--text-faint); border-color: var(--line-subtle); }
@@ -9136,9 +9143,11 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     body.display-mode.display-stale .ham-display-dot { color: var(--amber); }
     body.display-mode.display-stale .ham-display-stale:not([hidden]) { display: block; margin-bottom: var(--sp-3); padding: var(--sp-2) var(--sp-4); border: var(--line-width) solid var(--amber); border-radius: var(--r-sm); background: color-mix(in srgb, var(--amber) 14%, var(--panel)); color: var(--amber); font-size: var(--fs-md); font-weight: 600; }
     body.display-mode #activity-monitor-panel, body.display-mode #activity-monitor-meta,
-    body.display-mode #activity-monitor-sticky, body.display-mode #activity-monitor-native-queue { transition: opacity .6s ease, filter .6s ease; }
+    body.display-mode #activity-monitor-sticky, body.display-mode #activity-monitor-native-queue,
+    body.display-mode #activity-monitor-head-trains { transition: opacity .6s ease, filter .6s ease; }
     body.display-mode.display-stale #activity-monitor-panel, body.display-mode.display-stale #activity-monitor-meta,
-    body.display-mode.display-stale #activity-monitor-sticky, body.display-mode.display-stale #activity-monitor-native-queue { opacity: .45; filter: grayscale(.7); }
+    body.display-mode.display-stale #activity-monitor-sticky, body.display-mode.display-stale #activity-monitor-native-queue,
+    body.display-mode.display-stale #activity-monitor-head-trains { opacity: .45; filter: grayscale(.7); }
 
     body.display-density-tv #activity-monitor-section {
       --fs-2xs: .9rem;
@@ -9148,7 +9157,8 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
       --fs-md: 1.4rem;
     }
     body.display-density-tv #activity-monitor-toolbar, body.display-density-tv #activity-monitor-labels,
-    body.display-density-tv #activity-monitor-native-queue, body.display-density-tv #activity-monitor-section .ham-pager,
+    body.display-density-tv #activity-monitor-native-queue, body.display-density-tv #activity-monitor-head-trains,
+    body.display-density-tv #activity-monitor-section .ham-pager,
     body.display-density-tv #activity-monitor-section .ham-head-pr, body.display-density-tv #activity-monitor-section .ham-badges,
     body.display-density-tv #activity-monitor-section .ham-since, body.display-density-tv #activity-monitor-section [data-ham-sub-key],
     body.display-density-tv #activity-monitor-section .cue-event, body.display-density-tv #activity-monitor-section .ham-review-notes { display: none !important; }
@@ -12255,6 +12265,7 @@ html[data-ff="phone"] .hive-row-menu {
       </div>
       <div class="ham-attn-wrap" id="activity-monitor-attn-line"></div>
       <div id="activity-monitor-native-queue" class="ham-native-rail" role="region" aria-label="GitHub merge queues" hidden></div>
+      <div id="activity-monitor-head-trains" class="ham-native-rail" role="region" aria-label="Early merge trains" hidden></div>
       <div id="activity-monitor-panel"><div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor"><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div></div></div>
       <div class="ham-meta ham-meta-foot" id="activity-monitor-meta-foot"></div>
     </div>
@@ -20533,7 +20544,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // must clear; fall back to the snapshot only when nothing assigned it, so
     // the section still fills from a status payload the fast stream never
     // reached (hivecommons/hive#25349).
+    //
+    // The live roster poll (clankerRoster*, below) outranks both once it has
+    // answered: it is read from the hub at request time on its own short
+    // interval, while a status payload is only as new as the last status
+    // answer this tab received (hivecommons/hive#26140). A hub without the
+    // roster route leaves the two older channels in charge.
     function _sidebarClankerAgents() {
+      const live = typeof clankerRosterAgents === 'function' ? clankerRosterAgents(_clankerRoster) : null;
+      if (live) return live;
       if (Array.isArray(window._lastClankerAgents)) return window._lastClankerAgents;
       const status = window._lastStatus || {};
       return Array.isArray(status.clankerAgents) ? status.clankerAgents : [];
@@ -20552,6 +20571,206 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (Array.isArray(window._lastDoctors)) return window._lastDoctors;
       const status = window._lastStatus || {};
       return Array.isArray(status.doctors) ? status.doctors : [];
+    }
+
+    // ── Live roster: its own poll and its own freshness ────────────────────
+    // "All agents" must be current with what the clankers are doing, and must
+    // say so when it is not (hivecommons/hive#26140). The rows used to arrive
+    // only inside /api/status, so a slow or failing status read left the last
+    // rows on screen with no sign of their age. GET /api/clankers/roster is
+    // the same rows read from the hub at request time (presence table, live
+    // sockets, claim ledger) and is cheap enough to poll every few seconds.
+    //
+    // CLANKER_ROSTER_POLL_MS is the poll interval; CLANKER_ROSTER_TIMEOUT_MS
+    // gives up on one request before the next is due; after
+    // CLANKER_ROSTER_STALE_AFTER_MS without an answer (three missed polls),
+    // or as soon as a poll fails, the rows are greyed and the panel says
+    // since when they are stale.
+    const CLANKER_ROSTER_URL = '/api/clankers/roster';
+    const CLANKER_ROSTER_POLL_MS = 5000;
+    const CLANKER_ROSTER_TIMEOUT_MS = 4000;
+    const CLANKER_ROSTER_STALE_AFTER_MS = 15000;
+    const CLANKER_ROSTER_TICK_MS = 1000;
+    const CLANKER_ROSTER_HTTP_NOT_FOUND = 404;
+    // Characters of a head shown on a row; the hover carries the whole value.
+    const CLANKER_ROSTER_HEAD_CHARS = 7;
+    // agents is null until the first answer. receivedAtMs and failedAtMs are
+    // this tab's clock; generatedAtMs is the hub's, and only ever compared
+    // with the hub's own row times.
+    const _clankerRoster = { agents: null, generatedAtMs: 0, receivedAtMs: 0, failedAtMs: 0, failure: '', unsupported: false, inFlight: false, shownStale: false };
+
+    // The roster's rows, or null while the status channels are still the
+    // source (no answer yet, or a hub that does not serve the route).
+    function clankerRosterAgents(state) {
+      if (!state || state.unsupported || !Array.isArray(state.agents)) return null;
+      return state.agents;
+    }
+
+    function clankerRosterNoteSuccess(state, payload, nowMs) {
+      state.agents = Array.isArray(payload && payload.agents) ? payload.agents : [];
+      const generated = Date.parse(String((payload && payload.generated_at) || ''));
+      state.generatedAtMs = isNaN(generated) ? nowMs : generated;
+      state.receivedAtMs = nowMs;
+      state.failure = '';
+    }
+
+    // A failed poll keeps the rows it had: dropping them would read as "no
+    // clankers". The freshness line and the greyed rows say they are old.
+    function clankerRosterNoteFailure(state, reason, nowMs) {
+      state.failedAtMs = nowMs;
+      state.failure = String(reason || 'the request failed');
+    }
+
+    // "Now" on the hub's clock, for ages of the hub's own timestamps (since,
+    // last seen, claim expiry): the answer's generated_at plus the time this
+    // tab has held it. A tab whose clock is minutes off still prints the
+    // right ages. Without a roster answer the tab's clock is all there is.
+    function clankerRosterNowMs(state, nowMs) {
+      if (!state || !state.receivedAtMs || !state.generatedAtMs) return nowMs;
+      return state.generatedAtMs + Math.max(0, nowMs - state.receivedAtMs);
+    }
+
+    function clankerRosterClock(ms) {
+      const d = new Date(ms);
+      const two = function(n) { return (n < 10 ? '0' : '') + n; };
+      return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+    }
+
+    // A short age: 12s, 4m, 1h 5m. Never negative.
+    function clankerRosterAge(ms) {
+      const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+      if (sec < 60) return sec + 's';
+      const min = Math.floor(sec / 60);
+      if (min < 60) return min + 'm';
+      const rest = min % 60;
+      return Math.floor(min / 60) + 'h' + (rest ? ' ' + rest + 'm' : '');
+    }
+
+    // What the panel says about its own data. show is false while the roster
+    // poll is not the source. stale is true when the last poll failed or the
+    // newest answer is older than staleAfterMs; the text then names the time
+    // of the last good answer instead of an age that keeps looking alive.
+    function clankerRosterFreshness(state, nowMs, staleAfterMs, clock) {
+      const out = { show: false, stale: false, failed: false, ageSec: 0, text: '' };
+      if (!state || state.unsupported) return out;
+      const got = Number(state.receivedAtMs) || 0;
+      const failedAt = Number(state.failedAtMs) || 0;
+      if (!got && !failedAt) return out;
+      out.show = true;
+      out.failed = failedAt > got;
+      if (!got) {
+        out.stale = true;
+        out.text = 'live roster unavailable, last poll failed; rows are from the last status update';
+        return out;
+      }
+      const age = Math.max(0, nowMs - got);
+      out.ageSec = Math.floor(age / 1000);
+      out.stale = out.failed || age > staleAfterMs;
+      if (!out.stale) {
+        out.text = 'updated ' + out.ageSec + 's ago';
+        return out;
+      }
+      out.text = 'stale since ' + clock(got) + (out.failed ? ', last poll failed' : ', no answer for ' + clankerRosterAge(age));
+      return out;
+    }
+
+    // One poll. A request that fails or times out never throws: every
+    // outcome is recorded on the state and the section is repainted from it. A 404 means this hub has no roster route
+    // (an older hub): the poll stops and the status channels stay the source.
+    async function ocPollClankerRoster() {
+      const state = _clankerRoster;
+      if (state.unsupported || state.inFlight) return;
+      state.inFlight = true;
+      const abort = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = abort ? setTimeout(function() { abort.abort(); }, CLANKER_ROSTER_TIMEOUT_MS) : null;
+      try {
+        const resp = await fetch(CLANKER_ROSTER_URL, abort ? { cache: 'no-store', signal: abort.signal } : { cache: 'no-store' });
+        if (resp.status === CLANKER_ROSTER_HTTP_NOT_FOUND) {
+          state.unsupported = true;
+        } else if (!resp.ok) {
+          clankerRosterNoteFailure(state, 'HTTP ' + resp.status, Date.now());
+        } else {
+          clankerRosterNoteSuccess(state, await resp.json(), Date.now());
+        }
+      } catch (err) {
+        clankerRosterNoteFailure(state, err && err.name === 'AbortError' ? 'no answer in ' + clankerRosterAge(CLANKER_ROSTER_TIMEOUT_MS) : (err && err.message) || err, Date.now());
+      } finally {
+        if (timer) clearTimeout(timer);
+        state.inFlight = false;
+      }
+      ocUpdateSidebarAgents();
+    }
+
+    // Once a second: keep "updated Ns ago" counting, and repaint the section
+    // the moment the rows cross into (or out of) stale so they grey without
+    // waiting for the next poll, which may never answer.
+    function ocTickClankerRosterFreshness() {
+      const fresh = clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock);
+      if (!fresh.show) return;
+      if (fresh.stale !== _clankerRoster.shownStale) { ocUpdateSidebarAgents(); return; }
+      const el = document.getElementById('oc-clanker-freshness');
+      if (el && el.textContent !== fresh.text) el.textContent = fresh.text;
+    }
+
+    // Started once from the page bootstrap. A hidden tab does not poll; it
+    // asks again the moment it is shown, so the first thing an operator sees
+    // on returning is a fresh roster or an honest stale line.
+    function ocStartClankerRosterPoll() {
+      // Keyed timers, so a second start replaces the first instead of
+      // stacking a second poller.
+      const every = dashboardSetInterval;
+      const visible = function() { return typeof document === 'undefined' || document.visibilityState !== 'hidden'; };
+      ocPollClankerRoster();
+      every('clanker-roster-poll', function() { if (visible()) ocPollClankerRoster(); }, CLANKER_ROSTER_POLL_MS);
+      every('clanker-roster-freshness', ocTickClankerRosterFreshness, CLANKER_ROSTER_TICK_MS);
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', function() { if (visible()) ocPollClankerRoster(); });
+      }
+    }
+
+    // The detail behind one held item: the head it is at, how long the
+    // instance has had it, and the state of the claim behind it. Each part
+    // appears only when the hub sent it, so a row from an older hub is
+    // unchanged. nowMs is the hub's clock (clankerRosterNowMs).
+    function _clankerItemMetaHTML(item, nowMs) {
+      const parts = [];
+      const head = String((item && item.headSha) || '');
+      if (head) {
+        parts.push('<span class="oc-clanker-item-head" title="' + esc('head ' + head) + '">@' + esc(head.slice(0, CLANKER_ROSTER_HEAD_CHARS)) + '</span>');
+      }
+      const since = Date.parse(String((item && item.since) || ''));
+      if (!isNaN(since)) {
+        parts.push('<span class="oc-clanker-item-since" title="' + esc('since ' + item.since) + '">for ' + esc(clankerRosterAge(nowMs - since)) + '</span>');
+      }
+      const claimState = String((item && item.claimState) || '');
+      const expires = Date.parse(String((item && item.claimExpiresAt) || ''));
+      if (claimState === 'live' && !isNaN(expires)) {
+        const left = expires - nowMs;
+        parts.push('<span class="oc-clanker-item-claim" title="' + esc('claim held by ' + String(item.claimHolder || 'this instance') + ', expires ' + item.claimExpiresAt) + '">' +
+          (left > 0 ? 'claim ' + esc(clankerRosterAge(left)) + ' left' : 'claim expiring') + '</span>');
+      } else if (claimState === 'none') {
+        const holder = String((item && item.claimHolder) || '');
+        parts.push('<span class="oc-clanker-item-claim oc-clanker-item-unclaimed" title="' +
+          esc(holder ? 'the claim ledger says ' + holder + ' holds this item' : 'no live claim in the ledger backs this item') + '">' +
+          (holder ? 'claimed by another' : 'no live claim') + '</span>');
+      }
+      return parts.length ? ' ' + parts.join(' ') : '';
+    }
+
+    // The instance-level detail: when it was last heard from, and the flag
+    // for a heartbeat and a claim ledger that disagree (the hub's own
+    // sentence rides the hover).
+    function _clankerInstanceMetaHTML(instance, nowMs) {
+      let html = '';
+      const seen = Date.parse(String((instance && instance.lastSeen) || ''));
+      if (!isNaN(seen)) {
+        html += '<span class="oc-clanker-seen" title="' + esc('last heard from ' + instance.lastSeen) + '">seen ' + esc(clankerRosterAge(nowMs - seen)) + ' ago</span>';
+      }
+      const mismatch = String((instance && instance.mismatch) || '');
+      if (mismatch) {
+        html += '<span class="oc-clanker-mismatch" role="img" aria-label="Heartbeat and claim ledger disagree" title="' + esc(mismatch) + '">mismatch</span>';
+      }
+      return html;
     }
 
     // ── Clanker instances (expandable rows) ────────────────────────────────
@@ -20592,9 +20811,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ref = repo ? repo + (number ? '#' + number : '') : (number ? '#' + number : 'item');
       const title = String((item && item.title) || '');
       const state = String((item && item.state) || '');
+      const meta = typeof _clankerItemMetaHTML === 'function'
+        ? _clankerItemMetaHTML(item, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
+        : '';
       const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
         (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
-        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '');
+        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '') + meta;
       const url = _clankerActiveItemURL(item);
       if (!url) return '<span class="oc-clanker-active-item">' + inner + '</span>';
       return '<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
@@ -20613,7 +20835,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
       const since = String((instance && instance.since) || '');
       const transport = String((instance && instance.transport) || 'relay');
-      const items = Array.isArray(instance && instance.items) ? instance.items : [];
+      const rawItems = Array.isArray(instance && instance.items) ? instance.items : [];
+      // The hub's one word for the instance (reviewing, delivering, claiming,
+      // connecting, ...) is what the row prints. With a single item it
+      // replaces the item's own word, which for a farm worker is always
+      // "working"; with none it replaces a bare "idle".
+      const rowState = String((instance && instance.state) || '');
+      const items = rowState && rawItems.length === 1
+        ? [Object.assign({}, rawItems[0], { state: rowState })]
+        : rawItems;
+      const rowMeta = typeof _clankerInstanceMetaHTML === 'function'
+        ? _clankerInstanceMetaHTML(instance, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
+        : '';
       const transportBadge = transport && transport !== 'relay'
         ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
         : '';
@@ -20626,13 +20859,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         : '';
       const body = items.length
         ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
-        : '<span class="oc-clanker-idle">idle</span>';
-      return '<div class="oc-clanker-instance">' +
+        : (rowState && rowState !== 'idle'
+          ? '<span class="oc-clanker-idle">' + esc(rowState) + '</span>'
+          : '<span class="oc-clanker-idle">idle</span>');
+      return (rowState
+        ? '<div class="oc-clanker-instance" data-clanker-state="' + esc(rowState) + '">'
+        : '<div class="oc-clanker-instance">') +
         '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
         transportBadge +
         unauthBadge +
         '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
-        body + '</div>';
+        body + rowMeta + '</div>';
     }
 
     // Toggle one aggregated row, persist the choice and keep aria-expanded in
@@ -20751,8 +20988,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, groupKey)) clankerCollapsed[groupKey] = false;
       });
       const roleCadences = _sidebarRoleCadences();
+      // The section's own freshness: "updated Ns ago", or, when the last poll
+      // failed or no answer has come for too long, "stale since HH:MM:SS"
+      // with the rows greyed. Old rows are never shown as if they were live.
+      const rosterFresh = typeof clankerRosterFreshness === 'function'
+        ? clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock)
+        : null;
+      if (rosterFresh) _clankerRoster.shownStale = rosterFresh.stale;
+      if (rosterFresh && rosterFresh.show && (clankerAgents.length || rosterFresh.stale)) {
+        html += '<div class="oc-clanker-freshness' + (rosterFresh.stale ? ' oc-clanker-freshness-stale' : '') + '" id="oc-clanker-freshness" role="status"' +
+          ' title="' + esc(rosterFresh.stale
+            ? 'The rows below are the last ones the hive sent' + (_clankerRoster.failure ? ' (' + _clankerRoster.failure + ')' : '') + '. They may no longer be true.'
+            : 'Read from the hive\'s live connections, presence heartbeats and claim ledger.') + '">' +
+          esc(rosterFresh.text) + '</div>';
+      }
       if (clankerAgents.length) {
-        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents a ClankeR runs">' +
+        html += '<div class="oc-clanker-agent-list' + (rosterFresh && rosterFresh.show && rosterFresh.stale ? ' oc-clanker-stale' : '') + '" role="group" aria-label="Hive agents a ClankeR runs">' +
           _clankerRowGroups(clankerAgents).map(function(group) {
             const first = group[0] || {};
             const login = String((first && first.login) || '');
@@ -25684,6 +25935,60 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tip = 'Not in the merge queue yet: ' + stageTrackerOverlapTip(item);
       return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
     }
+
+    /* ---- head overlap chip (the early comparison) -------------------------
+       head_overlap is the EARLY view of the same collisions the merge train
+       settles at the merge queue: every open PR whose head has been compared
+       carries which other open PRs change the same code, its place in the
+       train those relations form, and which merge will force it to rebase —
+       before either PR reaches 080 (hivecommons/hive#26250, #26260). A PR
+       that already rides a merge train, or carries the planner's overlap
+       hint, has the queue's own words for the same collision, so the chip is
+       for everyone else: "head train · 2nd of 3" (hover: the server's one
+       line, "overlaps #12, #15; position 2 of 3 in merge train v6#12;
+       merging #12 will require this PR to rebase"), or, when no relation
+       groups it with another PR yet, "overlaps #12, #15". */
+    // The chip's lead words, kept apart from the merge-queue train's own.
+    const STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD = 'head train · ';
+    // Pure: the row's early head comparison, or null. A row riding a merge
+    // train or carrying the planner's overlap hint keeps those words.
+    function stageTrackerHeadOverlap(item) {
+      const o = item && item.head_overlap;
+      if (!o || typeof o !== 'object' || stageTrackerTrain(item) || stageTrackerOverlap(item)) return null;
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      if (!withPRs.length && !o.train) return null;
+      return o;
+    }
+    // Pure: the chip's words — "head train · 2nd of 3" (its place in the
+    // early train), else "overlaps #12, #15" (related, but no relation of
+    // the grouping level ties it into a train yet).
+    function stageTrackerHeadOverlapBadgeText(item) {
+      const o = stageTrackerHeadOverlap(item);
+      if (!o) return '';
+      const t = o.train;
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) return STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD + stageTrackerTrainOrdinalOfN({ size: Number(t.size) }, Number(t.position));
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      return withPRs.length ? 'overlaps ' + withPRs.map(n => '#' + n).join(', ') : '';
+    }
+    // Pure: the hover sentence — the server's note, else built from the
+    // parts the same way.
+    function stageTrackerHeadOverlapTip(item) {
+      const o = stageTrackerHeadOverlap(item);
+      if (!o) return '';
+      if (o.note) return String(o.note);
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      const t = o.train;
+      const parts = ['overlaps ' + withPRs.map(n => '#' + n).join(', ')];
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) parts.push('position ' + Number(t.position) + ' of ' + Number(t.size) + ' in merge train ' + String(t.id || ''));
+      return parts.join('; ');
+    }
+    // Pure: the muted badge beside the row's chips; '' without a comparison.
+    function stageTrackerHeadOverlapBadgeHtml(item) {
+      const text = stageTrackerHeadOverlapBadgeText(item);
+      if (!text) return '';
+      const tip = 'Not in the merge queue yet: ' + stageTrackerHeadOverlapTip(item);
+      return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
+    }
     // Tooltip lines: the queue ahead and the overlapping files — or, for a
     // PR that left its train, the one muted note — or, for a PR short of
     // the merge queue, the overlap hint.
@@ -26391,7 +26696,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const tip = rb.exhausted
           ? 'hive rebased this PR ' + rb.max + ' times and GitHub still reports conflicts' + (rb.head ? ' on ' + rb.head : '') + '. A person has to resolve it (or Adopt into fresh branch / Close as superseded from the row menu).'
           : "hive's fixer is rebasing this PR onto its base branch and resolving conflicts (attempt " + rb.attempt + ' of ' + rb.max + '). A pushed head that is still conflicting is the next attempt.';
-        return { state: rb.exhausted ? 'rebase-failed' : 'rebasing', word: rb.text, detail: '', tip, cue: rb.exhausted ? 'waiting' : 'running', until: 0 };
+        const queued = !rb.exhausted && String(rb.text).indexOf('Rebase queued') === 0;
+        return { state: rb.exhausted ? 'rebase-failed' : 'rebasing', word: rb.text, detail: '', tip: queued ? 'This PR conflicts with its base branch and no worker has the rebase yet (attempt ' + rb.attempt + ' of ' + rb.max + ').' : tip, cue: rb.exhausted || queued ? 'waiting' : 'running', until: 0 };
       }
       const cover = stageTrackerCoveringPR(item);
       const src = cover && cover.merge_gate && cover.merge_gate.state ? cover : item;
@@ -26865,10 +27171,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!a) return '';
       // Guarded: the test harnesses load helpers by name.
       if (typeof stageTrackerAdoptionQueued === 'function' && stageTrackerAdoptionQueued(item)) return STAGE_TRACKER_ADOPTION_QUEUED_CHIP;
+      // The server says who holds a released PR and until when.
+      if (a.pill) return String(a.pill);
       if (stageTrackerAdoptNowOffered(item)) return STAGE_TRACKER_ADOPT_LABEL;
       if (a.blocked_by) {
         switch (a.blocked_by) {
-          case 'author-is-person': return 'author-owned';
+          case 'author-is-person': return 'waiting on ' + (a.author ? '@' + a.author : 'author');
+          case 'released-to-workers': return 'not on offer yet';
           case 'author-is-maintainer': return 'maintainer-owned';
           case 'operator-admission': return 'contributor-managed';
           // A fork head the hive cannot finish on the fork: not adopted in
@@ -26901,7 +27210,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerAdoptionChipHtml(item) {
       // The offer is the one adopt pill; the words below describe a
       // different fact (why the row waits) and keep the warn tint.
-      if (stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
+      // A released PR needs nobody's click: its pill says who holds it, Adopt
+      // now stays in the row menu, and it steps aside for a real human gate.
+      const released = !!(item && item.adoption && item.adoption.pill);
+      if (released && typeof stageTrackerItemNeedsHuman === 'function' && stageTrackerItemNeedsHuman(item)) return '';
+      if (!released && stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
       const tip = stageTrackerAdoptionTip(item);
       if (!tip) return '';
       const cls = 'ham-badge ham-badge-adoption';
@@ -27886,7 +28199,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const external = sa.kind === STAGE_TRACKER_ACTOR_NONE && typeof stageTrackerExternalPRWork === 'function' ? stageTrackerExternalPRWork(item) : null;
       // The red verdict is the CI / Review chevron's word; this lane says
       // who owes the fix (hivecommons/hive#16643).
-      if (external) return (mods.indexOf('needs-rebase') >= 0 ? 'Conflicting' : 'Fix owed') + (external.owner ? ' · owner recorded' : (external.author ? ' · author-owned' : ' · owner unknown'));
+      if (external) return (mods.indexOf('needs-rebase') >= 0 ? 'Conflicting' : 'Fix owed') + (external.owner ? ' · owner recorded' : (external.author ? ' · author-owned' : ''));
       const state = mods.indexOf('needs-rebase') >= 0 ? 'Conflicting' : 'Fix owed';
       return state + (sa.kind === 'bot' ? ' · bot PR' : ' · nobody on it');
     }
@@ -29110,7 +29423,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (item.kind === 'issue' && item.linked_pr) lines.push('Covering PR: #' + item.linked_pr + (typeof stageTrackerLineageClause === 'function' ? stageTrackerLineageClause(item) : ''));
       // Why the hive is not handing this issue to a contributor while its
       // stage reads as workable (the 2026-12-20 role-work incident).
-      if (item.withheld && (item.withheld.short || item.withheld.detail)) lines.push('Held back from offer: ' + String(item.withheld.short || '') + (item.withheld.detail ? ' — ' + String(item.withheld.detail) : ''));
+      if (item.withheld && (item.withheld.short || item.withheld.detail)) lines.push('Not handed out to agents: ' + String(item.withheld.short || '') + (item.withheld.detail ? ' — ' + String(item.withheld.detail) : ''));
       let actorLine = stageTrackerActorTip(item).replace(/^ · /, '');
       // The 035 next-move why is the caption again in lower case ("a human
       // decision is owed — workflow path"): said once, the next-move line
@@ -29195,21 +29508,41 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const label = String(h.pill) + (h.tip ? ' — ' + h.tip : '');
       return `<span class="ham-badge ham-badge-sha-hold ham-sha-${esc(h.state)}" title="${esc(h.tip || '')}" aria-label="${esc(label)}">${esc(h.pill)}</span>`;
     }
-    // An issue the hive withholds from contributor offer while its stage
-    // still reads as workable: the server's
-    // `withheld` carries the ladder's refusal. The chip says why in the
-    // operator's own scan ("covered by #152", "tracker", "claimed by
-    // @Karibhou") and its hover carries the ladder's sentence plus the
-    // filtered key the relay prints for the same refusal. It answers the
-    // question the live incident left open: rows read "Unassigned" beside a
-    // non-empty role-work lane while the dispatcher refused every item.
+    // An issue the hive withholds from every contributor while its stage
+    // still reads as workable. The server words the pill (withheld.pill):
+    // what holds the issue, then what releases it. It is empty when the row
+    // already shows that, and a row that draws its covering PR never wears
+    // it (hivecommons/hive#26485). The hover carries the ladder's sentence
+    // plus the filtered key the relay prints for the same refusal.
     function stageTrackerWithheldChipHtml(item) {
       const w = item && item.withheld;
-      if (!w) return '';
-      const short = String(w.short || w.reason || 'withheld');
-      const label = 'Not offerable: ' + short;
+      const text = String((w && w.pill) || '').trim();
+      if (!text || item.linked_pr || (Array.isArray(item.linked_prs) && item.linked_prs.length)) return '';
       const tip = [w.detail || '', 'reason: ' + String(w.reason || ''), 'as the relay hears it: ' + String(w.filtered || '')].filter(Boolean).join(' · ');
-      return `<span class="ham-badge ham-badge-withheld"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(label)}">${esc('held back · ' + short)}</span>`;
+      return `<span class="ham-badge ham-badge-withheld" title="${esc(tip)}" aria-label="${esc(text)}">${esc(text)}</span>`;
+    }
+    // Why a PR whose review is complete is not in the merge queue
+    // (merge_blocker, stage_tracker_merge_blocker.go): one pill that names
+    // the blocker and what clears it. The modifier each kind stands for is
+    // folded into it, so the row never says the same thing twice.
+    const STAGE_TRACKER_BLOCKER_MODS = { hold: 'hold', conflict: 'needs-rebase', permission: 'unauthorized', blocked: 'blocked', 'needs-human': 'needs-human' };
+    // Kinds whose own pill already names the blocker, with a link or the full
+    // permission text: while that pill leads the row, no second one is drawn.
+    const STAGE_TRACKER_BLOCKER_OWN_PILL = ['permission', 'blocked'];
+    // Pure: the blocker the row draws a pill for, or null. leadMod is the
+    // modifier whose own pill the row draws; a drawn Sentinel pill is itself
+    // the reason, so an alert gets this pill only while that one is deferred.
+    function stageTrackerMergeBlockerShown(item, leadMod) {
+      const b = item && item.merge_blocker;
+      if (!b || !String(b.text || '').trim()) return null;
+      if (b.kind === 'sentinel' && typeof stageTrackerSentinelPillHtml === 'function' && stageTrackerSentinelPillHtml(item)) return null;
+      if (STAGE_TRACKER_BLOCKER_OWN_PILL.indexOf(b.kind) >= 0 && leadMod === STAGE_TRACKER_BLOCKER_MODS[b.kind]) return null;
+      return b;
+    }
+    function stageTrackerMergeBlockerHtml(b) {
+      const text = String(b.text).trim();
+      const detail = String(b.detail || '').trim();
+      return `<span class="ham-badge ham-badge-merge-blocker" role="status" data-ham-merge-blocker="${esc(String(b.kind || ''))}" title="${esc(detail && detail !== text ? text + '\n' + detail : text)}" aria-label="${esc('Not merging: ' + text)}">${esc(text)}</span>`;
     }
     // An issue an end-user customer filed: the hive's own classification
     // (customers `end-user` tag) arrives as `end_user_issue`, and the server
@@ -29228,7 +29561,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // the word; its hover and accessible name list the reasons in plain
     // words. An end-user issue whose only reason is `end_user` already wears
     // the "end user" chip, which says the same thing, so it gets no second
-    // chip. The chip describes the offer order only: a held or held-back row
+    // chip. The chip describes the offer order only: a held or withheld row
     // keeps its own chip.
     function stageTrackerPriorityChipHtml(item) {
       const reasons = item && Array.isArray(item.priority_reasons) ? item.priority_reasons.filter(r => typeof r === 'string' && r) : [];
@@ -29287,7 +29620,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // never wears two needs-human pills.
       const allMods = Array.isArray(item.modifiers) ? item.modifiers : [];
       const person = !gated && typeof stageTrackerNeedsHumanOnlyHtml === 'function' ? stageTrackerNeedsHumanOnlyHtml(item) : '';
-      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerHeadOverlapBadgeHtml === 'function' ? stageTrackerHeadOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
       // The human pill leads, then the end-user mark (an issue a customer
       // filed), then the sentinel and the other chips.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
@@ -29297,15 +29630,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
       const withheldChip = typeof stageTrackerWithheldChipHtml === 'function' ? stageTrackerWithheldChipHtml(item) : '';
       const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
-      const lead = person + endUser + priorityChip + withheldChip + sentinel + watch;
       // needs-human / needs-decision are never a modifier pill: the one
       // human pill above (or the gate pill beside these chips) is their only
       // rendering (operator, 2026-12-21). A row that also carries another
       // modifier keeps that modifier's own pill.
-      const mods = allMods.slice()
+      let mods = allMods.slice()
         .filter(m => STAGE_TRACKER_ASK_MODS.indexOf(m) < 0)
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
         .sort((x, y) => STAGE_TRACKER_MOD_PRIORITY.indexOf(x) - STAGE_TRACKER_MOD_PRIORITY.indexOf(y));
+      const blocker = typeof stageTrackerMergeBlockerShown === 'function' ? stageTrackerMergeBlockerShown(item, mods[0]) : null;
+      if (blocker) mods = mods.filter(m => m !== STAGE_TRACKER_BLOCKER_MODS[blocker.kind]);
+      const lead = (blocker ? stageTrackerMergeBlockerHtml(blocker) : '') + person + endUser + priorityChip + withheldChip + sentinel + watch;
       if (!mods.length) return lead;
       // A regression the hive is working through yields the lead pill to any
       // other modifier and, alone, draws muted as "stage reset" rather than red.
@@ -29389,7 +29724,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerNeedsRebase(item) {
       if (!item) return false;
       if ((Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('needs-rebase') >= 0) return true;
-      if ((Array.isArray(item.labels) ? item.labels : []).some(l => String(l).toLowerCase() === 'needs-rebase')) return true;
+      // A label GitHub's merge state contradicts is listed as stale; a merge
+      // train lists it too, while it repairs a real conflict.
+      const outdated = !item.merge_train && Array.isArray(item.stale_labels) && item.stale_labels.indexOf('needs-rebase') >= 0;
+      if (!outdated && (Array.isArray(item.labels) ? item.labels : []).some(l => String(l).toLowerCase() === 'needs-rebase')) return true;
       const rm = item.rebase_merge;
       return !!(rm && rm.state && rm.state !== 'merged' && rm.state !== 'failed');
     }
@@ -29862,25 +30200,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // relay session (the clanker) running under the same contributor id. The
     // server records which one (actor_kind / actor_session, actor_kind.go);
     // the row draws that and never re-derives it from the contributor login,
-    // because one registration serves both. Three states always draw, so
-    // "nothing recorded who produced it" (an old payload, an old relay) is
-    // visibly distinct from both a person and a clanker: absent is unknown,
-    // never a confident guess.
-    const STAGE_TRACKER_PRODUCER_KINDS = ['human', 'clanker', 'unknown'];
-    const STAGE_TRACKER_PRODUCER_WORDS = { human: 'a person', clanker: 'a clanker session', unknown: 'unknown' };
+    // because one registration serves both. An item that recorded neither (an
+    // old payload, an old relay) draws nothing: never a confident guess, and
+    // never a "?" that tells the reader nothing (hivecommons/hive#26485).
+    const STAGE_TRACKER_PRODUCER_KINDS = ['human', 'clanker'];
+    const STAGE_TRACKER_PRODUCER_WORDS = { human: 'a person', clanker: 'a clanker session' };
     function stageTrackerProducerKind(item) {
       const raw = String((item && item.actor_kind) || '');
-      return STAGE_TRACKER_PRODUCER_KINDS.indexOf(raw) >= 0 ? raw : 'unknown';
+      return STAGE_TRACKER_PRODUCER_KINDS.indexOf(raw) >= 0 ? raw : '';
     }
     function stageTrackerProducerTip(item) {
       const kind = stageTrackerProducerKind(item);
       const session = kind === 'clanker' ? String((item && item.actor_session) || '') : '';
       if (kind === 'clanker') return 'Produced by a clanker session' + (session ? ' (' + session + ')' : '') + ' under this contributor id';
       if (kind === 'human') return 'Produced by a person acting in the dashboard under this contributor id';
-      return 'Producer unknown - no relay session or dashboard action is recorded for this item';
+      return '';
     }
     function stageTrackerProducerBadgeHtml(item) {
       const kind = stageTrackerProducerKind(item);
+      if (!kind) return '';
       const session = kind === 'clanker' ? String((item && item.actor_session) || '') : '';
       const label = 'Producer: ' + STAGE_TRACKER_PRODUCER_WORDS[kind];
       const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon(kind, 'ham-producer-ico', label) : '';
@@ -30233,8 +30571,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         stage: lp.stage || 0, stage_since: lp.stage_since || '', stage_slug: lp.stage_slug || '', modifiers: lp.modifiers || [], deferred_modifiers: lp.deferred_modifiers || [], caption: lp.caption || '', reason: lp.reason || '', preparation: lp.preparation || null, human_attention: lp.human_attention || null,
         human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', base_ref: lp.base_ref || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '',
         adoption: lp.adoption || null, takeover: lp.takeover || null, superseded: !!lp.superseded, supersedes: lp.supersedes || null, parent: Number(issue.number) || 0, siblings: open.map(x => Number(x.number) || 0),
-        last_operator_action: lp.last_operator_action || null, operator_action_count: lp.operator_action_count || 0, hold: lp.hold || null, stage_actor: lp.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null,
-        decided: lp.decided || null, human_gate: lp.human_gate || null, mid_flight: lp.mid_flight || null, adopted_by: Number(lp.adopted_by) || 0, adopted_by_state: lp.adopted_by_state || '', adopted_from: lp.adopted_from || null, lineage: lp.lineage || null, state: lp.state || '', superseded_by: Number(lp.superseded_by) || 0,
+        last_operator_action: lp.last_operator_action || null, operator_action_count: lp.operator_action_count || 0, hold: lp.hold || null, stage_actor: lp.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, head_overlap: lp.head_overlap || null,
+        decided: lp.decided || null, human_gate: lp.human_gate || null, merge_blocker: lp.merge_blocker || null, mid_flight: lp.mid_flight || null, adopted_by: Number(lp.adopted_by) || 0, adopted_by_state: lp.adopted_by_state || '', adopted_from: lp.adopted_from || null, lineage: lp.lineage || null, state: lp.state || '', superseded_by: Number(lp.superseded_by) || 0,
         finisher: lp.finisher || '', finisher_verb: lp.finisher_verb || '', finisher_reason: lp.finisher_reason || '' };
     }
     // Pure: whether a linked PR is still open (not merged / closed /
@@ -30435,7 +30773,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-sub${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(pr, ctx) : ''}${typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(pr, stages, ctx) : ''}" data-ham-kind="pr" data-ham-stage="${pr.stage}" data-ham-sub-key="${esc(stageTrackerItemKey(pr))}">
           ${typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(pr) : ''}
           <div class="ham-row-head">
-            ${stageTrackerHeadColsHtml([ref], '', stageTrackerActedBadgeHtml(pr, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
+            ${stageTrackerHeadColsHtml([ref], '', stageTrackerActedBadgeHtml(pr, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && !pr.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
           </div>
           <div class="ham-strip-row">
             ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(pr, stages, ctx) : ''}
@@ -30835,7 +31173,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           shown = Object.assign({}, item, { via_pr: true, stage: stageTrackerLeadStage(lp), stage_since: lp.stage_since || item.stage_since, modifiers: lp.modifiers || item.modifiers, deferred_modifiers: lp.deferred_modifiers || item.deferred_modifiers || [], caption: lp.caption || item.caption, reason: lp.reason || item.reason, preparation: lp.preparation || null,
             ci_activity: lp.ci_activity || null, review_activity: lp.review_activity || null, code_activity: lp.code_activity || null, display_column: lp.display_column || 0,
             terminal_merge: !!lp.terminal_merge, merged_by: lp.merged_by || '',
-            human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '', hold: lp.hold || null, adoption: lp.adoption || null, stage_actor: lp.stage_actor || item.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, decided: lp.decided || item.decided || null, human_gate: lp.human_gate || null, mid_flight: lp.mid_flight || null,
+            human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '', hold: lp.hold || null, adoption: lp.adoption || null, stage_actor: lp.stage_actor || item.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, head_overlap: lp.head_overlap || null, decided: lp.decided || item.decided || null, human_gate: lp.human_gate || null, merge_blocker: lp.merge_blocker || null, mid_flight: lp.mid_flight || null,
             finisher: fin.finisher || '', finisher_verb: fin.finisher_verb || '', finisher_reason: fin.finisher_reason || '' });
         } else if (linked.length) {
           // Several covering PRs: the issue strip ends at Claimed, all passed
@@ -30947,7 +31285,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">
-          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(item) : '') + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
+          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(item) : '') + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && !shown.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
         </div>
         <div class="ham-strip-row">
           ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(item, stages, ctx) : ''}
@@ -31129,8 +31467,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // The action row's buttons. A gated row offers the first verb its
-    // reasons determine (Approve, Decide…, Confirm safe, Release hold) plus
-    // Let hive decide, both with the gate's enable/disable reason. A row
+    // reasons determine (Approve, Confirm safe, Release hold, …) plus Let hive
+    // decide, or the next verb where delegation is the first or cannot act,
+    // both with the gate's enable/disable reason. A row
     // with no gate falls back to the inline lead the desktop row draws.
     function stageTrackerPhoneActionsHtml(item, ctx, nowMs, subRows, fallbackHtml) {
       const reasons = typeof stageTrackerHumanGateReasons === 'function' ? stageTrackerHumanGateReasons(item) : [];
@@ -31138,7 +31477,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const verbs = stageTrackerHumanGateVerbs(reasons, item, []).filter(v => v.model || typeof stageTrackerGateAccepts !== 'function' || stageTrackerGateAccepts(item, v.id));
         const primary = verbs[0] || null;
         const delegate = verbs.find(v => v.id === 'decide:delegate') || null;
-        const chosen = [primary, delegate && (!primary || delegate.id !== primary.id) ? delegate : null].filter(Boolean);
+        const chosen = [primary, delegate && delegate !== primary ? delegate : verbs[1] || null].filter(Boolean);
         if (chosen.length) {
           const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(item) : '';
           return chosen.map((v, idx) => {
@@ -34108,20 +34447,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return entry.position > 0 ? 'merge train · ' + stageTrackerOrdinal(entry.position + 1) + (entry.total >= 2 ? ' of ' + entry.total : '') : 'merge train · position not yet confirmed';
     }
     // Why a recorded ticket is not (yet) confirmed, in plain language. The
-    // server's Detail strings are the signal; this is their wording.
+    // server's Detail strings are the signal; this is their wording. '' when
+    // the server only says that it does not know something: the board states
+    // facts and leaves an unknown out (hivecommons/hive#26485).
     function stageTrackerPreparationPlainDetail(entry) {
       const d = String(entry.ticket && entry.ticket.detail || '').trim();
       const head7 = entry.head ? String(entry.head).slice(0, 7) : '';
       if (/^Head changed/i.test(d)) return 'ticket issued for an earlier head' + (head7 ? ' · re-checked on ' + head7 : '');
       if (/absent from current open snapshot/i.test(d)) return 'PR missing from the latest snapshot';
-      if (/^Current head unknown/i.test(d)) return 'current head not known yet';
-      if (/^Ticket age unknown/i.test(d)) return 'ticket time unknown';
+      if (/^(Current head|Ticket age) unknown/i.test(d)) return '';
       if (!d) return 'not yet confirmed for the current head';
       return d.replace(/\bunverified\b/gi, 'not yet confirmed').replace(/\bpreparation\b/gi, 'base refresh');
     }
     function stageTrackerPreparationIssued(ticket) {
       const age = stageTrackerPreparationAge(ticket, _stageTrackerPreparationNow);
-      return age === 'age unknown' ? 'ticket time unknown' : 'ticket issued ' + age + ' ago';
+      return age === 'age unknown' ? '' : 'ticket issued ' + age + ' ago';
     }
     // The pushed row's caption in operator words: who pushed what, and what
     // runs next on it. Anything that is not the server's push caption passes through.
@@ -34172,18 +34512,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     function stageTrackerPreparationHelp(group) {
       const q = group.queue;
-      const details = [`${q.repo || 'Repository unknown'} → ${q.base_ref || 'base unknown'}`,
+      const details = [[q.repo, q.base_ref].filter(Boolean).join(' → ') || 'Merge train',
         q.message || 'FIFO follows first qualifying admission, not PR age or guaranteed merge order.',
         'The recorded front is first, then waiting tickets in merge-train FIFO. Complete issue/PR row units stay together; ticket positions remain explicit when related PRs share one issue.',
         'The base refresh is the front\'s step on the merge train, not CI, review approval, readiness, or native queue membership.'];
       if (q.observed_at) details.push('Snapshot ' + q.observed_at);
       for (const e of group.members) {
-        details.push('#' + e.ticket.number + ' · ' + stageTrackerPreparationPlace(e)
-          + (e.location === 'page' ? '' : e.location === 'offpage' ? ' · another page or collapsed repo' : ' · hidden by filters or absent from snapshot')
-          + (e.state === 'unverified' ? ' · ' + stageTrackerPreparationPlainDetail(e) : '')
-          + ' · ' + stageTrackerPreparationIssued(e.ticket)
-          + ' · ticket head ' + (e.ticketHead || 'unknown')
-          + ' · current head ' + (e.head || 'unknown'));
+        details.push(['#' + e.ticket.number, stageTrackerPreparationPlace(e),
+          e.location === 'page' ? '' : e.location === 'offpage' ? 'another page or collapsed repo' : 'hidden by filters or absent from snapshot',
+          e.state === 'unverified' ? stageTrackerPreparationPlainDetail(e) : '',
+          stageTrackerPreparationIssued(e.ticket),
+          e.ticketHead ? 'ticket head ' + e.ticketHead : '',
+          e.head ? 'current head ' + e.head : ''].filter(Boolean).join(' · '));
       }
       return details.join(' — ');
     }
@@ -34268,14 +34608,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const captionVisible = rawCaption && event && event.text && event.text.includes(rawCaption)
         && eventHtml && !eventHtml.includes('cue-event-tucked');
       const parts = caption && !captionVisible ? [caption] : [];
-      if (!caption) parts.push('Current pipeline blocker unknown');
       const preparation = e.state === 'unverified'
-        ? stageTrackerPreparationPlace(e) + ' · ' + stageTrackerPreparationPlainDetail(e)
-        : e.role === 'owner' ? 'refreshing on the new base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : ' · owner unknown');
+        ? [stageTrackerPreparationPlace(e), stageTrackerPreparationPlainDetail(e)].filter(Boolean).join(' · ')
+        : e.role === 'owner' ? 'refreshing on the new base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : '');
       if (!caption.split(/\s+[·—]\s+/).includes(preparation)) parts.push(preparation);
       parts.push(stageTrackerPreparationIssued(e.ticket));
       if (e.row.nested) parts.push('shown under issue #' + e.row.host.number);
-      return eventHtml + `<div class="cue-event ham-preparation-comment"><span class="cue-event-body">${esc(parts.join(' · '))}</span></div>`;
+      return eventHtml + `<div class="cue-event ham-preparation-comment"><span class="cue-event-body">${esc(parts.filter(Boolean).join(' · '))}</span></div>`;
     }
     function stageTrackerPreparationSubRows(linked, issue, stages, nowMs, ctx) {
       linked = stageTrackerPreparationOrderLinked(linked, issue);
@@ -34556,6 +34895,132 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       root.hidden = !html;
       setIfChanged(root, html);
     }
+
+    /* ---- early merge trains rail ------------------------------------------
+       The per-train view of the early head comparison (hivecommons/hive
+       #26250, drawn by #26260): the payload's head_overlap.repos[].trains[],
+       members in merge order with their heads, the rebases a sibling's merge
+       caused and the time since the first head, the consolidation signal,
+       and the merged_in_train / merged_solo comparison behind the two
+       numbers the trains exist to cut — heads per merged PR and minutes
+       from first head to merge. Beside the GitHub merge queues it says what
+       the queue cannot yet: which PRs still at CI or review will force each
+       other to rebase. Pure, like the queue rail above it. */
+    // Pure: one number at one decimal, trailing zero dropped.
+    function stageTrackerHeadTrainsNum(x) {
+      const n = Number(x);
+      if (!Number.isFinite(n)) return '0';
+      return String(Math.round(n * 10) / 10);
+    }
+    // Pure: the repos of the payload's head_overlap the repo filter keeps.
+    // A train's repo is the qualified name; the filter may carry the short
+    // one the rows use.
+    function stageTrackerHeadTrainsRepos(data, repoFilter) {
+      const summary = data && data.head_overlap;
+      const repos = summary && Array.isArray(summary.repos) ? summary.repos.filter(r => r && typeof r === 'object') : [];
+      const want = String(repoFilter || '').toLowerCase();
+      return repos.filter(r => !want || !r.repo || String(r.repo).toLowerCase() === want || String(r.repo).toLowerCase().endsWith('/' + want));
+    }
+    // Pure: one train's member line — "#12 · ready · priority · 2 heads ·
+    // 1 rebase after a sibling merged · first head 3h ago".
+    function stageTrackerHeadTrainsMemberLine(m, url, nowMs) {
+      const parts = [];
+      if (m.ready) parts.push('ready');
+      if (Number(m.priority) > 0) parts.push('priority');
+      parts.push((Number(m.heads) || 0) + (Number(m.heads) === 1 ? ' head' : ' heads'));
+      const rebases = Number(m.sibling_rebases) || 0;
+      if (rebases) parts.push(rebases + (rebases === 1 ? ' rebase' : ' rebases') + ' after a sibling merged');
+      if (m.first_head_at) parts.push('first head ' + stageTrackerNativeAge(m.first_head_at, nowMs) + ' ago');
+      const label = '#' + (Number(m.number) || 0);
+      const name = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : esc(label);
+      return `<li><span class="ham-native-entry">${name}</span><span class="ham-merged-meta">${esc(parts.join(' · '))}</span></li>`;
+    }
+    // Pure: a train's consolidation signal in words — "consolidation
+    // candidate: same issue #45 · same author kind hive · 62% of files
+    // shared (5 of 8) · 2 of 3 pairs change the same lines".
+    function stageTrackerHeadTrainsConsolidation(c) {
+      if (!c || typeof c !== 'object') return '';
+      const parts = [];
+      const issues = (Array.isArray(c.same_issues) ? c.same_issues : []).map(n => '#' + Number(n)).join(', ');
+      if (issues) parts.push('same issue ' + issues);
+      if (c.same_author_kind) parts.push('same author kind ' + String(c.same_author_kind));
+      if (Number(c.files) > 0) parts.push(Number(c.shared_file_share_pct) + '% of files shared (' + Number(c.shared_files) + ' of ' + Number(c.files) + ')');
+      if (Number(c.pairs) > 0) parts.push(Number(c.same_line_pairs) + ' of ' + Number(c.pairs) + ' pairs change the same lines');
+      if (!parts.length) return '';
+      return 'consolidation ' + (c.candidate ? 'candidate: ' : 'signal: ') + parts.join(' · ');
+    }
+    // Pure: one repo's merged_in_train / merged_solo comparison — "merged
+    // from a train: 5 PRs · 2.4 heads/PR · 41m first head→merge — solo:
+    // 9 PRs · 1.2 heads/PR · 18m".
+    function stageTrackerHeadTrainsOutcomes(repo) {
+      const line = (o, lead) => {
+        if (!o || typeof o !== 'object' || !Number(o.merged)) return '';
+        return lead + ': ' + Number(o.merged) + (Number(o.merged) === 1 ? ' PR' : ' PRs') + ' · ' + stageTrackerHeadTrainsNum(o.heads_per_pr) + ' heads/PR'
+          + (Number(o.sibling_rebases) ? ' · ' + Number(o.sibling_rebases) + ' sibling rebases' : '')
+          + ' · ' + stageTrackerHeadTrainsNum(o.minutes_first_head_to_merge) + 'm first head→merge';
+      };
+      const train = line(repo.merged_in_train, 'merged from a train'), solo = line(repo.merged_solo, 'solo');
+      return [train, solo].filter(Boolean).join(' — ');
+    }
+    // Pure: the rail — a header chip and summary, then one block per repo:
+    // its trains with members in order, and the merged comparison. Members
+    // link to their PR when a row of the same payload names one.
+    function stageTrackerHeadTrainsHtml(data, nowMs, repoFilter) {
+      const repos = stageTrackerHeadTrainsRepos(data, repoFilter).filter(r => Array.isArray(r.trains) && r.trains.length);
+      if (!repos.length) return '';
+      // repo#number → PR url, both spellings of the repo name indexed.
+      const urls = {};
+      ((data || {}).items || []).forEach(it => {
+        if (it && it.kind === 'pr' && Number(it.number) > 0 && it.url) {
+          urls[String(it.repo || '').toLowerCase() + '#' + Number(it.number)] = it.url;
+          const slash = String(it.repo || '').lastIndexOf('/');
+          if (slash >= 0) urls[String(it.repo).slice(slash + 1).toLowerCase() + '#' + Number(it.number)] = it.url;
+        }
+      });
+      const url = (repo, number) => urls[String(repo || '').toLowerCase() + '#' + Number(number)] || '';
+      const trainCount = repos.reduce((n, r) => n + r.trains.length, 0);
+      const members = repos.reduce((n, r) => n + r.trains.reduce((m, t) => m + (Array.isArray(t.members) ? t.members.length : 0), 0), 0);
+      const candidates = repos.reduce((n, r) => n + r.trains.filter(t => t.consolidation && t.consolidation.candidate).length, 0);
+      const merged = repos.reduce((n, r) => n + (r.merged_in_train && Number(r.merged_in_train.merged) || 0), 0);
+      const summary = [trainCount + (trainCount === 1 ? ' train' : ' trains') + ' · ' + members + (members === 1 ? ' PR' : ' PRs') + ' overlap',
+        candidates ? candidates + (candidates === 1 ? ' consolidation candidate' : ' consolidation candidates') : '',
+        merged ? merged + ' merged from a train' : ''].filter(Boolean).join(' · ');
+      const head = `<div class="ham-train-head ham-native-head"><span class="ham-train-chip">🚂 Early merge trains</span><span class="ham-native-sum">${esc(summary)}</span></div>`;
+      const blocks = repos.map(repo => {
+        const rows = repo.trains.map(t => {
+          const ms = Array.isArray(t.members) ? t.members.filter(m => m && typeof m === 'object') : [];
+          const front = ms[0];
+          const parts = [(ms.length || 1) + (ms.length === 1 ? ' PR' : ' PRs') + ' to ' + String(t.base || 'the base')];
+          if (front) parts.push('front #' + Number(front.number) + (front.ready ? ' (ready)' : ''));
+          const badges = t.consolidation && t.consolidation.candidate ? '<span class="ham-badge ham-native-badge-notice">consolidation candidate</span>' : '';
+          const totals = [];
+          if (Number(t.heads) > 0) totals.push(Number(t.heads) + ' heads');
+          if (Number(t.sibling_rebases) > 0) totals.push(Number(t.sibling_rebases) + ' rebases after a sibling merged');
+          if (t.first_head_at) totals.push('first head ' + stageTrackerNativeAge(t.first_head_at, nowMs) + ' ago');
+          const consolidation = stageTrackerHeadTrainsConsolidation(t.consolidation);
+          const details = `<details class="ham-native-details"><summary>${esc(String(t.id || 'train'))}</summary>`
+            + `<ol class="ham-merged-list ham-queue-list ham-native-entries">${ms.map((m, i) => `<li value="${i + 1}">${stageTrackerHeadTrainsMemberLine(m, url(repo.repo, m.number), nowMs)}</li>`).join('')}</ol>`
+            + (totals.length ? `<div class="ham-merged-meta">${esc(totals.join(' · '))}</div>` : '')
+            + (consolidation ? `<div class="ham-merged-meta">${esc(consolidation)}</div>` : '')
+            + '</details>';
+          return `<li class="ham-native-row"><span class="ham-native-scope">${esc(String(t.id || 'train'))}</span><span class="ham-native-line">${esc(parts.join(' · '))}</span>${badges}${details}</li>`;
+        }).join('');
+        const outcomes = stageTrackerHeadTrainsOutcomes(repo);
+        const pending = Number(repo.pending) > 0 ? ' · ' + Number(repo.pending) + ' head' + (Number(repo.pending) === 1 ? '' : 's') + ' not compared yet' : '';
+        const outcomesLine = outcomes ? ' — ' + outcomes : '';
+        return `<div class="ham-native-scope">${esc(repo.repo || '')}${esc(pending)}${esc(outcomesLine)}</div>`
+          + `<ol class="ham-merged-list ham-queue-list ham-native-list">${rows}</ol>`;
+      }).join('');
+      return head + blocks;
+    }
+
+    function stageTrackerHeadTrainsSync(data, nowMs, repoFilter) {
+      const root = document.getElementById('activity-monitor-head-trains');
+      if (!root) return;
+      const html = stageTrackerHeadTrainsHtml(data, nowMs, repoFilter);
+      root.hidden = !html;
+      setIfChanged(root, html);
+    }
     let _stageTrackerExecution = null;
     function stageTrackerExecutionSync(data, nowMs) {
       const view = data && data.integration_execution;
@@ -34732,6 +35197,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(null, [], [], [], nowMs);
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
+        if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(null, nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
         setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
@@ -34821,6 +35287,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerRows = page.rows.map(e => grouping ? e.item : e).filter(Boolean);
       if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(d, ordered, page.rows, stages, nowMs);
       if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
+      if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(d, nowMs, f.repo);
       if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(d, nowMs);
       // Attention is counted over the filtered set, nested PRs included.
       const filteredAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
@@ -35517,7 +35984,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // no decision closes — hivecommons/docs#612); its reason wins.
       const served = stageTrackerServerDelegate(item);
       const delegateOff = !!served && served.enabled === false;
-      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
+      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: item.sentinel_alert && !item.sentinel_notice ? 'records its view only; you press Confirm safe' : 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
       if (item.kind === 'pr') {
         out.push({ id: 'decide:approve', label: 'Approve (/lgtm + /approve)', enabled, why });
         out.push({ id: 'decide:close-superseded', label: 'Close as superseded by…', enabled, why, danger: true });
@@ -35544,9 +36011,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // (stale_labels: a needs-triage still on a claimed issue, which the
     // reconciler removes on its next pass — hivecommons/hive#14586). '' when none.
     function stageTrackerStaleLabelsText(item) {
-      const stale = item && Array.isArray(item.stale_labels) ? item.stale_labels.filter(Boolean) : [];
-      if (!stale.length) return '';
-      return 'Stale label' + (stale.length > 1 ? 's' : '') + ': ' + stale.join(', ') + ' (stage has moved on; the hive removes it on its next pass)';
+      const all = item && Array.isArray(item.stale_labels) ? item.stale_labels.filter(Boolean) : [];
+      // Prow, not the hive, owns needs-rebase. A merge train lists it too,
+      // while it repairs a real conflict, and keeps the general wording.
+      const rebase = all.indexOf('needs-rebase') >= 0 && !(item && item.merge_train);
+      const note = rebase ? 'Out-of-date label: needs-rebase (GitHub reports no conflict on the current head; Prow removes the label)' : '';
+      const stale = rebase ? all.filter(l => l !== 'needs-rebase') : all;
+      if (!stale.length) return note;
+      return (note ? note + '. ' : '') + 'Stale label' + (stale.length > 1 ? 's' : '') + ': ' + stale.join(', ') + ' (stage has moved on; the hive removes it on its next pass)';
     }
     // Pure: the operator note for a stage the write-back gate kept off
     // GitHub (labels_suppressed: the gate's reason). The row's stage is the
@@ -38933,25 +39405,33 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_GATE_FOLD_QUERY = '(max-width: 1100px)';
     // The phone sheet's title for the folded verbs, before the row's ref.
     const STAGE_TRACKER_GATE_SHEET_TITLE = 'More ways to settle';
-    // Reason → verbs, in the order they stand on the pill. The same reason
+    // Reason → verbs (their order on the pill is the labels table below). The same reason
     // always offers the same verbs (the maintainer's "consistent way").
     const STAGE_TRACKER_GATE_VERBS = {
+      merge: ['decide:queue-merge', 'gate:request-changes', 'decide:delegate', 'gate:decide'],
       review: ['decide:approve', 'gate:request-changes', 'decide:delegate'],
       decision: ['gate:decide', 'decide:approve', 'decide:delegate'],
       sentinel: ['gate:confirm-sentinel', 'decide:delegate'],
       hold: ['release', 'decide:delegate'],
     };
-    const STAGE_TRACKER_GATE_ORDER = ['review', 'decision', 'sentinel', 'hold'];
+    const STAGE_TRACKER_GATE_ORDER = ['merge', 'review', 'decision', 'sentinel', 'hold'];
     const STAGE_TRACKER_GATE_PR_ONLY = ['decide:approve', 'gate:request-changes'];
     // The verb's label on the pill; "Approve" reads "Approve as-is" when the
     // gate is a decision (a GitHub approval of the head as it stands).
+    // The table's order is the one order the verbs stand in on every row,
+    // whatever reasons put them there (hivecommons/hive#26485): what lets the
+    // item go on, what sends it back, then who else answers. The server's
+    // stageTrackerHumanGateVerbOrder lists them the same way.
     const STAGE_TRACKER_GATE_LABELS = {
-      'decide:approve': 'Approve', 'gate:request-changes': 'Request changes…', 'decide:delegate': 'Let hive decide',
-      'gate:decide': 'Decide…', 'gate:confirm-sentinel': 'Confirm safe', release: 'Release hold',
+      'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…', 'decide:approve': 'Approve',
+      'gate:confirm-sentinel': 'Confirm safe', release: 'Release hold',
+      'gate:request-changes': 'Request changes…', 'decide:delegate': 'Let hive decide', 'gate:decide': 'Decide…',
     };
     const STAGE_TRACKER_GATE_APPROVE_AS_IS = 'Approve as-is';
     // What each verb posts, for the pill hover and the docs table.
     const STAGE_TRACKER_GATE_POSTS = {
+      'decide:queue-merge': 'Records your approval; the hive merges it on its next pass once CI is green.',
+      'decide:merge-now': 'Merges it now through the hive, credited to you.',
       'decide:approve': 'Posts a GitHub approval (/lgtm + /approve) on the current head.',
       'gate:request-changes': 'Posts your text as "/hive decision …" — the hive pushes a new head.',
       'decide:delegate': 'The hive decides for you under its policy and rails; recorded as your decision.',
@@ -38965,8 +39445,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerGateIsPR(item) {
       return !!item && (item.via_pr ? 'pr' : item.kind) === 'pr';
     }
+    // Pure: the merge answer of a ready-for-human-merge row: approve and let
+    // the hive merge, or the person's own merge when the server refuses the
+    // first and offers the second (a breaking change, a branch to rebase).
+    // The server's own label and consequence win.
+    function stageTrackerGateMergeVerb(item) {
+      const d = item && item.decision_needed;
+      const opts = d && Array.isArray(d.options) ? d.options : [];
+      const of = id => opts.find(o => o && o.action === id) || null;
+      const queue = of('decide:queue-merge');
+      const now = of('decide:merge-now');
+      const own = !!queue && queue.enabled === false && !!now && now.enabled !== false;
+      const o = own ? now : queue;
+      return { id: own ? 'decide:merge-now' : 'decide:queue-merge', label: String((o && o.label) || ''), posts: String((o && o.consequence) || '') };
+    }
     // Pure: the reasons a person is owed on the row, each with the text the
     // status segment explains itself with. [] when nobody is owed anything.
+    //   merge    = ready for human merge (090, a manual-merge rule), with no
+    //              alert, hold or question in front of it; tip = why a person
     //   review   — the reviewer's verdict requires a human (review_activity
     //              human_decision on this head); tip = the reviewer's question
     //   decision — stage/085 (PR) or 045 (issue), or a needs-decision /
@@ -39002,11 +39498,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // needs_human alone (triage needed, a human author's turn) is a
       // decision only where one can be recorded; elsewhere the row's lead
       // (Accept triage, Adopt) is the control.
-      const flagged = decisionStage || mods.indexOf('needs-decision') >= 0 || mods.indexOf('needs-human') >= 0 || (item.needs_human === true && !authorDCO && parked);
+      const labelled = decisionStage || mods.indexOf('needs-decision') >= 0 || mods.indexOf('needs-human') >= 0;
+      const flagged = labelled || (item.needs_human === true && !authorDCO && parked);
+      const sentinelOpen = !!item.sentinel_alert && !item.sentinel_notice;
+      const held = !!item.hold || mods.indexOf('hold') >= 0;
+      // An issue row drawn through its PR carries no needs_human of its own,
+      // so the PR's own human-merge fields decide.
+      const merge = pr && parked && !labelled && !asked && !sentinelOpen && !held && !!(item.manual_merge || item.human_merge_reason);
       // An unauthorized step and a structured blocker name the person owed
       // in their own pills (hive-bot-lacks-permission, Blocked · …); they
       // are not a decision anyone is asked for.
-      if (flagged && !String(item.unauthorized_step || '').trim() && !(item.blocker && String(item.blocker.short || '').trim())) {
+      if (merge && !String(item.unauthorized_step || '').trim() && !(item.blocker && String(item.blocker.short || '').trim())) {
+        const d = item.decision_needed || {};
+        out.push({ key: 'merge', tip: String(item.human_merge_reason_text || d.question || '').trim() || 'A person merges this one.' });
+      } else if (flagged && !String(item.unauthorized_step || '').trim() && !(item.blocker && String(item.blocker.short || '').trim())) {
         const d = item.decision_needed || {};
         const attention = typeof stageTrackerHumanAttentionOf === 'function' ? stageTrackerHumanAttentionOf(item) : null;
         const ask = typeof stageTrackerNeedsHumanAsk === 'function' ? stageTrackerNeedsHumanAsk(item) : null;
@@ -39016,21 +39521,45 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // question is not a second reason.
         if (!(asked && out.length && (!tip || out[0].tip === tip))) out.push({ key: 'decision', tip: tip || 'A person\'s decision is owed.' });
       }
-      if (item.sentinel_alert && !item.sentinel_notice) {
+      if (sentinelOpen) {
         out.push({ key: 'sentinel', tip: typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : (typeof stageTrackerSentinelTip === 'function' ? stageTrackerSentinelTip(item) : 'Sentinel alert') });
       }
-      if (item.hold || mods.indexOf('hold') >= 0) {
+      if (held) {
         const tip = typeof stageTrackerHoldTip === 'function' ? stageTrackerHoldTip(item, Date.now()) : '';
         out.push({ key: 'hold', tip: tip || 'A hold label keeps the hive off this item until a person releases it.' });
+      }
+      // The ownership fallback (hivecommons/hive#26500): the row's ownership
+      // decision and its decision_needed are two more rule ladders that can
+      // say a person is owed something. A row the ownership pass marks your
+      // turn, or one whose decision has an enabled option, keeps at least
+      // the Decide control even when no stage rule above matched, so the
+      // pill and the server's human_gate cannot disagree. A row whose ask
+      // has its own pill (an unauthorized step, a structured blocker) keeps
+      // that pill instead.
+      if (!out.length && !String(item.unauthorized_step || '').trim() && !(item.blocker && String(item.blocker.short || '').trim())) {
+        // A row the server's gate already names a wait for — a nothing to
+        // change withhold names the hive's CI re-run (its wait is the ask's
+        // own pill; the server carves those rows out of its fallback too,
+        // stage_tracker_gate_ownership.go) — keeps that wait instead of a
+        // Decide control that would contradict the row's wording.
+        const server = typeof stageTrackerServerGate === 'function' ? stageTrackerServerGate(item) : null;
+        const waitedOn = !!(server && server.waiting_on && String(server.waiting_on.text || '').trim());
+        const own = item && item.ownership;
+        const dec = item && item.decision_needed;
+        const enabled = !!(dec && Array.isArray(dec.options) && dec.options.some(o => o && o.enabled));
+        if (!waitedOn && ((own && own.your_turn) || enabled)) {
+          const tip = String((own && own.your_turn && own.reason) || (dec && dec.question) || '').trim() || 'Hive says this is your turn.';
+          out.push({ key: 'decision', tip: tip });
+        }
       }
       out.sort((x, y) => STAGE_TRACKER_GATE_ORDER.indexOf(x.key) - STAGE_TRACKER_GATE_ORDER.indexOf(y.key));
       return out;
     }
     // A model reply's action id: `wf:` + the verb as the model declares it.
     const STAGE_TRACKER_GATE_MODEL_PREFIX = 'wf:';
-    // Pure: the verbs for a set of reasons — the union in reason order,
-    // de-duplicated, first label wins (so "Approve" on review + decision
-    // reads "Approve", and "Approve as-is" when the decision stands alone).
+    // Pure: the verbs for a set of reasons: their union, de-duplicated, in
+    // the one order of STAGE_TRACKER_GATE_LABELS ("Approve" on review +
+    // decision, "Approve as-is" when the decision stands alone).
     // modelVerbs are the bound workflow model's replies for the row's
     // state (hivecommons/hive#17620, RFC phase 4): they follow the built-in
     // verbs as `wf:<verb>`, each posting "/hive <verb>", skipping any whose
@@ -39040,7 +39569,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // A row with no PR has no head to approve or send back; those verbs
       // belong to PR rows (or an issue drawn through its covering PR).
       const onPR = item == null || stageTrackerGateIsPR(item);
-      (reasons || []).forEach(r => (STAGE_TRACKER_GATE_VERBS[r.key] || []).forEach(id => { if (ids.indexOf(id) < 0 && (onPR || STAGE_TRACKER_GATE_PR_ONLY.indexOf(id) < 0)) ids.push(id); }));
+      const mergeVerb = (reasons || []).some(r => r.key === 'merge') ? stageTrackerGateMergeVerb(item) : null;
+      (reasons || []).forEach(r => (STAGE_TRACKER_GATE_VERBS[r.key] || []).map(id => id === 'decide:queue-merge' && mergeVerb ? mergeVerb.id : id).forEach(id => { if (ids.indexOf(id) < 0 && (onPR || STAGE_TRACKER_GATE_PR_ONLY.indexOf(id) < 0)) ids.push(id); }));
+      const order = Object.keys(STAGE_TRACKER_GATE_LABELS);
+      ids.sort((x, y) => order.indexOf(x) - order.indexOf(y));
       const onlyDecision = (reasons || []).length && reasons.every(r => r.key === 'decision');
       // A red or inconclusive head offers no approval or merge. Only a
       // failing blocking check turns the delegate verb into the author
@@ -39061,7 +39593,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // no table, no narrowing (the shipped bundle always has them).
       const ciBlockedVerbs = typeof STAGE_TRACKER_CI_BLOCKED_VERBS !== 'undefined' ? STAGE_TRACKER_CI_BLOCKED_VERBS : [];
       const ciNudgeLabel = typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
-      const out = ids.map(id => ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }))
+      const out = ids.map(id => mergeVerb && id === mergeVerb.id ? { id, label: mergeVerb.label || STAGE_TRACKER_GATE_LABELS[id], posts: mergeVerb.posts || STAGE_TRACKER_GATE_POSTS[id] } : ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }))
         .filter(v => !(ciBlocked && ciBlockedVerbs.indexOf(v.id) >= 0))
         .map(v => {
           if (v.id !== 'decide:delegate') return v;
@@ -39192,7 +39724,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // own lead actions, which only judge the viewer's write access.
       const dec = typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : (item && item.decision_needed ? { item } : null);
       const dn = dec && dec.item && dec.item.decision_needed;
-      const off = dn && Array.isArray(dn.options) ? dn.options.find(o => o && o.action === id && o.enabled === false) : null;
+      // Request changes… and Decide… post a direction, so on a merge row
+      // the server's word on Give direction is theirs too.
+      const acts = item && (item.manual_merge || item.human_merge_reason) && (id === 'gate:request-changes' || id === 'gate:decide') ? [id, 'decide:direction'] : [id];
+      const off = dn && Array.isArray(dn.options) ? dn.options.find(o => o && acts.indexOf(o.action) >= 0 && o.enabled === false) : null;
       if (off) return { enabled: false, why: String(off.reason_if_disabled || 'Not available on this row') };
       const lead = (leads || []).find(a => a && a.id === id);
       if (lead) return { enabled: lead.enabled !== false, why: lead.enabled === false ? String(lead.why || '') : '' };
@@ -39608,9 +40143,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // Pure: the action precondition — whether a gate verb would act on the
     // row. Only the decide:* verbs have one; the rest post on the row itself.
+    // On a PR with an open sentinel alert Let hive decide only records the
+    // hive's view: its approval is deferred until a person clears the label
+    // (delegatedPlanGateSentinel), so the pill does not offer it there
+    // (hivecommons/hive#26485). The row menu keeps it and says so.
     function stageTrackerGateAccepts(item, id) {
       if (String(id || '').indexOf('decide:') !== 0) return true;
-      return stageTrackerGateTargets(item, id).length > 0;
+      const targets = stageTrackerGateTargets(item, id);
+      if (id === 'decide:delegate' && targets.length === 1 && stageTrackerGateSentinelOpen(targets[0])) return false;
+      return targets.length > 0;
+    }
+    function stageTrackerGateSentinelOpen(item) {
+      return !!(item && item.sentinel_alert && !item.sentinel_notice);
     }
     // Pure: whether the reviewer's sign-off ask on this head is no longer
     // open — the verdict still reads human_decision but the hive does not
@@ -87289,6 +87833,9 @@ function burnAreaChart() {
     dashboardSetInterval('navbar-clock', tickNavbarClock, NAVBAR_CLOCK_TICK_MS);
     dashboardSetInterval('run-activity-timers', updateRunActivityTimers, 1000);
     fetch('/api/status').then(r => r.json()).then(render).catch(console.error);
+    // The "All agents" clanker rows have their own short poll, so they stay
+    // current (and say so when they are not) while a status read is slow.
+    if (typeof ocStartClankerRosterPoll === 'function') ocStartClankerRosterPoll();
     dashboardSetInterval('sse-watchdog', function() { sseWatchdogTick(false); }, SSE_WATCHDOG_TICK_MS);
     document.addEventListener('visibilitychange', function() {
       if (document.visibilityState === 'visible') sseWatchdogTick(true);
@@ -93857,6 +94404,12 @@ function burnAreaChart() {
             <input id="hub-set-${key}" type="password" autocomplete="new-password" placeholder="${esc(isSet ? 'Configured — enter a new value to change, or save an empty value to clear.' : 'not set')}" data-change-action="markDirty" data-arg0="hub" data-arg1="${key}" data-arg-types="s,s,v" ${dis}>
             <div class="config-help">${help}</div>
           </div>`;
+      const list = (key, label, path, values, placeholder, help, tip) => `
+          <div class="config-field">
+            <label for="hub-set-${key}">${esc(label)} ${yamlHint(path)} ${mark(label, tip)}</label>
+            <input id="hub-set-${key}" type="text" data-ux-tier="advanced" value="${esc((values || []).join(', '))}" placeholder="${esc(placeholder)}" data-change-action="markCSVDirty" data-arg0="hub" data-arg1="${key}" data-arg-types="s,s,w" ${dis}>
+            <div class="config-help">${help}</div>
+          </div>`;
       return `
         <hr class="config-section-rule">
         <h4 class="settings-subsection-title">Hub settings</h4>
@@ -93880,6 +94433,25 @@ function burnAreaChart() {
           </div>
           ${roRow('Already-done unverified hold (days)', 'hub.contribute_already_done_unverified_hold_days', shown(st.contribute_already_done_unverified_hold_days || ''), 'deprecated alias of contribute_already_done_hold_days; set in hive.yaml')}
           ${roRow('Close already-done issues', 'hub.contribute_close_already_done', shown(st.contribute_close_already_done ? 'true' : 'false'), 'deprecated compatibility key, no longer read; set in hive.yaml')}
+        </div>
+        <div class="card-inset mt-5">
+          <div class="settings-subsection-title">Priority items</div>
+          <div class="config-help">Which items the hive hands out first: an item starred by a user whose role counts, an issue opened by an end-user customer, or an item with a high-priority label. It changes order only, never what a worker may take. See docs/clanker-hive-agent-roles.md.</div>
+          ${toggle('priority_items_enabled', 'Hand out priority items first', 'hub.priority_items.enabled', st.priority_items_enabled !== false, 'on by default.' + live, 'Off: no item is marked as a priority item and every lane keeps its earlier order.')}
+          ${toggle('priority_items_stars', 'A star makes an item a priority item', 'hub.priority_items.stars', st.priority_items_stars !== false, 'on by default.' + live, 'Only a star set by a user whose dashboard role is listed under Roles whose stars count is read.')}
+          ${toggle('priority_items_end_user_issues', 'An end-user customer issue is a priority item', 'hub.priority_items.end_user_issues', st.priority_items_end_user_issues !== false, 'on by default.' + live, 'Off: such an issue keeps the place the earlier ranking gives it and is not marked.')}
+          <div class="config-field-row">
+            ${list('priority_items_star_roles', 'Roles whose stars count', 'hub.priority_items.star_roles[]', st.priority_items_star_roles, 'owner', 'Comma-separated dashboard roles: owner, merger, read-write, read. Empty restores the default (owner).' + live, 'A star set by a user holding one of these roles makes the item a priority item. To stop every star from counting, turn the star switch off.')}
+            ${select('priority_items_min_label_priority', 'Lowest label priority that counts', 'hub.priority_items.min_label_priority', st.priority_items_min_label_priority || 'high', ['urgent', 'high', 'medium', 'low', 'off'], 'high by default. off takes no label from the governor label priority mapping.' + live, 'A label the governor label priority mapping puts at or above this level makes an item a priority item.')}
+          </div>
+          <div class="config-field-row">
+            ${list('priority_items_labels', 'Further high-priority labels', 'hub.priority_items.labels[]', st.priority_items_labels, 'priority/high', 'Comma-separated labels. Empty restores the default (priority/high). The hold label is refused.' + live, 'Labels that make an item a priority item in addition to the mapped ones. An explicit empty list can only be written in hive.yaml.')}
+            <div class="config-field">
+              <label for="hub-set-priority_items_ordinary_after">Priority items before one ordinary item ${yamlHint('hub.priority_items.ordinary_after')} ${mark('Priority items before one ordinary item', 'The starvation guard: after this many priority items in a row, one ordinary item is offered. 0 offers every priority item first.')}</label>
+              <input id="hub-set-priority_items_ordinary_after" type="number" data-ux-tier="advanced" min="0" max="1000" step="1" value="${esc(String(typeof st.priority_items_ordinary_after === 'number' ? st.priority_items_ordinary_after : 3))}" data-change-action="markDirty" data-arg0="hub" data-arg1="priority_items_ordinary_after" data-arg-types="s,s,V" ${dis}>
+              <div class="config-help">0 to 1000, 3 by default. An emptied box changes nothing.${live}</div>
+            </div>
+          </div>
         </div>
         <div class="card-inset mt-5">
           <div class="settings-subsection-title">Head-to-head evaluation</div>

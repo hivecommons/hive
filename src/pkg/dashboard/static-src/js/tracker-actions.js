@@ -349,7 +349,7 @@
       // no decision closes — hivecommons/docs#612); its reason wins.
       const served = stageTrackerServerDelegate(item);
       const delegateOff = !!served && served.enabled === false;
-      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
+      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: item.sentinel_alert && !item.sentinel_notice ? 'records its view only; you press Confirm safe' : 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
       if (item.kind === 'pr') {
         out.push({ id: 'decide:approve', label: 'Approve (/lgtm + /approve)', enabled, why });
         out.push({ id: 'decide:close-superseded', label: 'Close as superseded by…', enabled, why, danger: true });
@@ -376,9 +376,14 @@
     // (stale_labels: a needs-triage still on a claimed issue, which the
     // reconciler removes on its next pass — hivecommons/hive#14586). '' when none.
     function stageTrackerStaleLabelsText(item) {
-      const stale = item && Array.isArray(item.stale_labels) ? item.stale_labels.filter(Boolean) : [];
-      if (!stale.length) return '';
-      return 'Stale label' + (stale.length > 1 ? 's' : '') + ': ' + stale.join(', ') + ' (stage has moved on; the hive removes it on its next pass)';
+      const all = item && Array.isArray(item.stale_labels) ? item.stale_labels.filter(Boolean) : [];
+      // Prow, not the hive, owns needs-rebase. A merge train lists it too,
+      // while it repairs a real conflict, and keeps the general wording.
+      const rebase = all.indexOf('needs-rebase') >= 0 && !(item && item.merge_train);
+      const note = rebase ? 'Out-of-date label: needs-rebase (GitHub reports no conflict on the current head; Prow removes the label)' : '';
+      const stale = rebase ? all.filter(l => l !== 'needs-rebase') : all;
+      if (!stale.length) return note;
+      return (note ? note + '. ' : '') + 'Stale label' + (stale.length > 1 ? 's' : '') + ': ' + stale.join(', ') + ' (stage has moved on; the hive removes it on its next pass)';
     }
     // Pure: the operator note for a stage the write-back gate kept off
     // GitHub (labels_suppressed: the gate's reason). The row's stage is the
