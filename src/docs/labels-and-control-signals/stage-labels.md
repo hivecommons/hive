@@ -1052,11 +1052,15 @@ off unless you choose it, and nothing changes for any other value.
   closed this way, because a `Refs` PR is partial work by definition.
 - *The reference set.* With a `close_when` heading (or `close_when:` line) in the
   body, the checklist under it is the whole set: the tracker is done when every
-  item is ticked or, for an item naming an issue or PR, closed. Otherwise the set
+  item is ticked or, for an item naming an issue, closed, or for an item naming
+  a PR, merged. Otherwise the set
   is every task-list item that names an issue or PR plus every PR that
   references the tracker with `Refs`, a closing keyword or `Part of`. The tracker
-  is done when that set is non-empty, every PR in it is merged or closed and
-  every issue in it is closed.
+  is done when that set is non-empty, every PR in it is merged and every issue
+  in it is closed. A PR closed without merging delivered nothing: named in the
+  task list it keeps the tracker open, and one that only references the tracker
+  is left out of the set, as an abandoned attempt
+  ([#26430](https://github.com/hivecommons/hive/issues/26430)).
 - *Safety.* `hive/tracking` issues (label, `<!-- hive:tracking -->` marker, "Keep
   this issue open") and `hold`-labelled issues are never closed, even though
   `trackers_too` implies `epics_too`. A tracker a person reopened after a hive
