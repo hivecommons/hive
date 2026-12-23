@@ -33,6 +33,10 @@ const (
 	// decisionLeaseExpired: the hub auto-released a task whose lease went
 	// unrenewed past its TTL.
 	decisionLeaseExpired = "lease_expired"
+	// decisionNoEvidenceRelease: the hub released a claim whose lease kept
+	// renewing but which showed no sign of work (no PR, hold or started PR)
+	// within the no-evidence window.
+	decisionNoEvidenceRelease = "no_evidence_release"
 	// decisionRefused: the hub declined to hand out work at all — role not
 	// permitted, tier disabled, concurrency cap, rate limit, failure streak.
 	// The specific reason rides in Detail rather than splitting the vocabulary

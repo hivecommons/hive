@@ -227,7 +227,7 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 			h.logger.Info("[claims] no-evidence claim released: the holder's task is revoked and the item cooled down for that worker",
 				"issue", key, "holder", c.Holder, "holder_id", c.HolderID,
 				"task", tgt.task.TaskID, "claimed_for", now.Sub(c.ClaimedAt).String(), "window", window.String())
-			h.recordTaskDecision(username, decisionLeaseExpired, &tgt.task,
+			h.recordTaskDecision(username, decisionNoEvidenceRelease, &tgt.task,
 				"claim held "+now.Sub(c.ClaimedAt).String()+" with no sign of work on the item; task released and the item cooled down for this contributor")
 			h.addActivity(username, "released: no sign of work on the item", tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, tgt.task.TaskID, tgt.conn.modelSourceInfo())
 			h.auditRelay(tgt.conn, agentaudit.AuditRelayTaskRevoked, &tgt.task, "reason", auditRelayText(claimReleaseReasonNoEvidence))
