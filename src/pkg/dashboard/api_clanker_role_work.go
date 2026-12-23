@@ -2071,13 +2071,13 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 	return req, true
 }
 
-// writeClaimResult writes the shared claim answer and the HTTP status that goes
-// with it. Every refusal names why.
 // claimStatusDrained is the claim status for a role Drain mode is holding
 // (hivecommons/hive#26131). Only a NEW claim is refused with it: renew and
 // release still work, so a worker finishes the item it already holds.
 const claimStatusDrained = "drained"
 
+// writeClaimResult writes the shared claim answer and the HTTP status that goes
+// with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
 		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld && status != clankerLaneStatusItemGone && status != clankerLaneStatusBackingOff && status != claimStatusDrained,

@@ -91,9 +91,12 @@ func activeProducerDrain(cfg *config.Config, now time.Time) (config.ProducerHold
 // drainHoldsAgent is the ONE rule for "Drain mode holds this agent or role":
 // its queue effect is `produces` and it is not on the exempt list
 // (governor.drain_exempt_roles, brainstorm by default). The cadence hold, the
-// relay gate, the lane, the status marks and the issue relay all read it, so
-// the set Drain mode holds is the same on every path. An exemption is
-// explicit and wins over the class, including a queue_effect override.
+// relay gate, the lane and the status marks read it. The issue relay
+// (cmd/hive bindProducerDrainIssueAuthz) reads config.Config.DrainHoldsAgent
+// instead, which applies the same rule from the config package; this one also
+// falls back to autobalance.EffectOf for an agent the config gives no queue
+// effect. Keep the two in step. An exemption is explicit and wins over the
+// class, including a queue_effect override.
 //
 // With the built-in table that is strategist, outreach, architect, quality,
 // sec-check, redteam, telemetry, guide and operations. architect is held like
