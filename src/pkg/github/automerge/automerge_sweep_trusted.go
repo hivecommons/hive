@@ -1336,6 +1336,7 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		// A train seat held at this head survives the refresh
 		// (hivecommons/hive#26252).
 		c.noteMergeTrainSeatRefreshed(owner, repo, number, headSHA)
+		c.noteMergeTrainStackHeadPush(owner, repo, number)
 		hgithub.RecordStackRefreshHead(owner + "/" + repo)
 		// A behind, conflicting or stale head is still updated: GitHub
 		// refuses to merge it otherwise. Carry a valid approving verdict

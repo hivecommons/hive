@@ -881,6 +881,7 @@
     "contributor_lane": {},
     "contributor_tier": {},
     "ci_awareness": {},
+    "ci_rerun": {},
     "fork_prs": {
       "ok_to_test": {},
       "rehome": {}

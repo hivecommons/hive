@@ -11,13 +11,14 @@ package main
 import (
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -46,18 +47,70 @@ func main() {
 		rp, err = newProxy(*target, token)
 	}
 	if err != nil {
-		log.Fatalf("authproxy: %v", err)
+		slog.Error("authproxy: startup failed", "error", err)
+		os.Exit(1)
 	}
+	srv := &http.Server{Addr: *listen, Handler: newMux(rp), ReadHeaderTimeout: dialTimeout}
+	if public {
+		slog.Info("authproxy: serving", "listen", *listen, "target", redactURL(*target), "profile", "public-safe: anonymous, no credential, no cookies")
+	} else {
+		slog.Info("authproxy: serving", "listen", *listen, "target", redactURL(*target), "token", yesNo(token != ""))
+	}
+	if err := srv.ListenAndServe(); err != nil {
+		slog.Error("authproxy: server exited", "error", err)
+		os.Exit(1)
+	}
+}
+
+// newMux wires the proxy's own endpoints. Split from main so a unit test can
+// drive readyz without a listener.
+//
+// healthz is the bind gate entrypoint.sh polls at startup: the process is up
+// and listening. Whether the kiosk content the proxy forwards is actually
+// fine is a different question, answered by readyz from live traffic.
+func newMux(rp *httputil.ReverseProxy) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/-/authproxy/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	mux.HandleFunc("/-/authproxy/readyz", func(w http.ResponseWriter, _ *http.Request) {
+		v := kiosk.Load()
+		if v == nil || v.ok {
+			_, _ = w.Write([]byte("ok\n"))
+			return
+		}
+		http.Error(w, fmt.Sprintf("%s since %s", v.reason, v.since.UTC().Format(time.RFC3339)), http.StatusServiceUnavailable)
+	})
 	mux.Handle("/", readOnly(rp))
-	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: dialTimeout}
-	if public {
-		log.Printf("authproxy: %s -> %s (public-safe: anonymous, no credential, no cookies)", *listen, redactURL(*target))
-	} else {
-		log.Printf("authproxy: %s -> %s (token %s)", *listen, redactURL(*target), yesNo(token != ""))
+	return mux
+}
+
+// kioskVerdict is the cached content-health verdict built from live traffic:
+// every proxied request that came back from the dashboard marks it ok; an
+// upstream failure or a hub login redirect marks it broken with the reason.
+// readyz serves the verdict, so polling it costs no extra upstream call.
+type kioskVerdict struct {
+	ok     bool
+	reason string // upstream-unreachable | token-rejected | login-required
+	since  time.Time
+}
+
+var kiosk atomic.Pointer[kioskVerdict]
+
+func init() { kiosk.Store(&kioskVerdict{ok: true}) }
+
+// markKioskBroken records the first time a failure mode appears; repeats of
+// the same reason keep the original timestamp.
+func markKioskBroken(reason string) {
+	if v := kiosk.Load(); v != nil && !v.ok && v.reason == reason {
+		return
 	}
-	log.Fatal(srv.ListenAndServe())
+	kiosk.Store(&kioskVerdict{ok: false, reason: reason, since: time.Now()})
+}
+
+func markKioskOK() {
+	if v := kiosk.Load(); v != nil && v.ok {
+		return
+	}
+	kiosk.Store(&kioskVerdict{ok: true})
 }
 
 // newProxy builds the reverse proxy. It is split from main so a unit test can
@@ -91,18 +144,28 @@ func newProxy(target, token string) (*httputil.ReverseProxy, error) {
 			ForceAttemptHTTP2:     true,
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			log.Printf("authproxy: upstream error for %s: %v", r.URL.Path, err)
+			markKioskBroken("upstream-unreachable")
+			slog.Error("authproxy: upstream unreachable", "path", r.URL.Path, "error", err)
 			http.Error(w, "dashboard unreachable", http.StatusBadGateway)
 		},
+	}
+	// A hub login redirect means the credential never got the kiosk in: with a
+	// token configured that is a rejected or expired DASHBOARD_TOKEN, without
+	// one the hub is not serving anonymous content. Surface it (log + readyz)
+	// instead of letting Chromium bounce to github.com forever.
+	loginReason := "token-rejected"
+	if token == "" {
+		loginReason = "login-required"
 	}
 	// Cookies the dashboard sets are scoped to the loopback origin by the
 	// browser, which is what we want; nothing else needs rewriting.
 	rp.ModifyResponse = func(resp *http.Response) error {
-		// A hub login redirect means the token was rejected: surface it in the
-		// logs instead of letting Chromium bounce to github.com forever.
 		if loc := resp.Header.Get("Location"); resp.StatusCode/100 == 3 && strings.Contains(loc, "/login") {
-			log.Printf("authproxy: upstream redirected %s to login (%s) — DASHBOARD_TOKEN rejected or missing", resp.Request.URL.Path, redactURL(loc))
+			markKioskBroken(loginReason)
+			slog.Error("authproxy: upstream redirected to login — DASHBOARD_TOKEN rejected or missing", "path", resp.Request.URL.Path, "location", redactURL(loc), "readyz", loginReason)
+			return nil
 		}
+		markKioskOK()
 		return nil
 	}
 	return rp, nil
@@ -150,7 +213,7 @@ func readOnly(next http.Handler) http.Handler {
 		case http.MethodGet, http.MethodHead:
 			next.ServeHTTP(w, r)
 		default:
-			log.Printf("authproxy: refused %s %s (kiosk is read-only)", r.Method, r.URL.Path)
+			slog.Warn("authproxy: refused non-read method (kiosk is read-only)", "method", r.Method, "path", r.URL.Path)
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "kiosk proxy is read-only", http.StatusMethodNotAllowed)
 		}

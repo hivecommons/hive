@@ -401,10 +401,10 @@ type ContributorCapabilities struct {
 	// every other field here it is an honest self-report, bounded on receipt and
 	// NEVER a trust signal — it only lets the hub gate on the ADVERTISED set
 	// instead of a version proxy. Compatibility boundary with #6825: this adds a
-	// relay→hub capability list to the assignment boundary that RFC #6825 is still
-	// designing; #6954 is the sub-issue split out to carry exactly this wire
-	// change independently, so whichever of the two lands second must not redefine
-	// the token vocabulary silently.
+	// relay→hub capability list to the assignment boundary that RFC #6825 proposed
+	// (a parked proposal, parked on #26067); #6954 is the sub-issue split out to
+	// carry exactly this wire change independently, so whichever of the two lands
+	// second must not redefine the token vocabulary silently.
 	RelayCapabilities []string `json:"relay_capabilities,omitempty"`
 	// CredentialType names the kind of credential the relay authenticates GitHub
 	// with (e.g. "app", "pat", "oauth"), NOT the credential itself. Advisory.
