@@ -95,6 +95,21 @@ type ciHeadRerunCause struct {
 	// a stale-only head there is not even listed red and the nudge proceeds
 	// as it always did (the scope finding on #25815's second review).
 	staleRed bool
+	// timedOutRed lets a run that concluded timed_out be re-run like a
+	// cancelled one: an optional check cut off by its time limit.
+	timedOutRed bool
+	// attemptBound bounds the re-runs by GitHub's run_attempt instead of the
+	// in-memory ledger (ci_head_rerun.go).
+	attemptBound bool
+	// keepCancelled leaves every cancelled run alone and re-runs only the
+	// others: nothing tells a person's cancel from any other
+	// (ci_head_rerun.go).
+	keepCancelled bool
+	// unassignedRunnerRed makes the cause read no job log: a red run is
+	// re-runnable when its conclusion is eligible, or when it ended `failure`
+	// only because GitHub never gave its jobs a runner
+	// (runRedOnUnassignedRunner, hivecommons/hive#26444).
+	unassignedRunnerRed bool
 }
 
 var (
@@ -110,6 +125,9 @@ var (
 // or `timed_out` never is: that needs a fixer, not another run.
 func (cause ciHeadRerunCause) conclusionEligible(conclusion string) bool {
 	if conclusion == sharedCIConclusionCancelled {
+		return true
+	}
+	if cause.timedOutRed && conclusion == conclusionTimedOut {
 		return true
 	}
 	return cause.staleRed && strings.EqualFold(conclusion, sharedCIConclusionStale)
@@ -133,10 +151,14 @@ type CIShutdownRerunOutcome struct {
 	// carries this PR), "no-failed-runs" (no Actions run backs the red
 	// check: external CI, or already resolved - the nudge proceeds),
 	// "not-shutdown" (a real failure is among the red runs),
-	// "already-rerun" (the per-head budget is spent), "queue-saturated"
+	// "already-rerun" (the per-head budget is spent), "cancelled-run" (only
+	// cancelled runs are left, bounded re-runs only), "queue-saturated"
 	// (the repository's runner queue is saturated), "rerun-forbidden",
 	// or the write-back gate's reason.
 	Skipped string
+	// Detail names the red runs; set only by the bounded re-runs of
+	// ci_head_rerun.go.
+	Detail *CIHeadRerunDetail
 }
 
 // ciShutdownRerunAttempt is one head's spent re-run budget.
@@ -226,7 +248,7 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	key := ciShutdownRerunKey(repo, number, headSHA)
 	ciShutdownRerunMu.Lock()
 	attempt, seen := ciShutdownRerunHeads[key]
-	if seen && attempt.attempts >= cause.maxPerHead {
+	if seen && !cause.attemptBound && attempt.attempts >= cause.maxPerHead {
 		ciShutdownRerunMu.Unlock()
 		return CIShutdownRerunOutcome{Skipped: "already-rerun"}, nil
 	}
@@ -251,6 +273,13 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	// still settling with Waiting, and the caller recorded a re-run it never
 	// took (the medium finding on #25815's second review).
 	for _, run := range runs {
+		if cause.unassignedRunnerRed {
+			if !cause.conclusionEligible(run.GetConclusion()) && !c.runRedOnUnassignedRunner(ctx, owner, name, run) {
+				// A real failure is among the red runs: it needs a fix.
+				return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
+			}
+			continue
+		}
 		if !cause.anyRed && !cause.conclusionEligible(run.GetConclusion()) && !c.runRedOnGitTransport(ctx, owner, name, run) {
 			// A real failure is among the red runs: the contributor's to
 			// fix, not a re-run's.
@@ -269,15 +298,29 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 		// on: the normal nudge proceeds.
 		return CIShutdownRerunOutcome{Skipped: "no-failed-runs"}, nil
 	}
+	if cause.keepCancelled {
+		rest, cancelled := splitCancelledRuns(runs)
+		if len(rest) == 0 {
+			return CIShutdownRerunOutcome{Skipped: CIRerunSkippedCancelled, Detail: ciHeadRerunDetail(cancelled)}, nil
+		}
+		runs = rest
+	}
+	var detail *CIHeadRerunDetail
+	if cause.attemptBound {
+		detail = ciHeadRerunDetail(runs)
+		if runs = ciRunsWithinAttempts(runs, cause.maxPerHead); len(runs) == 0 {
+			return CIShutdownRerunOutcome{Skipped: CIRerunSkippedExhausted, Detail: detail}, nil
+		}
+	}
 	// The runner queue gate (#22622): on a saturated queue (the 71-queued-
 	// runs motivating case) a re-run only adds to the backlog. Checked
 	// last, after the in-flight wait, so a head with a run still settling
 	// keeps waiting; the budget is untouched, so the head is re-run on a
 	// later pass once the queue drains.
 	if CIPressureSaturatedFor(repo) {
-		return CIShutdownRerunOutcome{Skipped: CIShutdownRerunSkippedQueueSaturated}, nil
+		return CIShutdownRerunOutcome{Skipped: CIShutdownRerunSkippedQueueSaturated, Detail: detail}, nil
 	}
-	out := CIShutdownRerunOutcome{}
+	out := CIShutdownRerunOutcome{Detail: detail}
 	for _, run := range runs {
 		if err := c.rerunSharedCIRun(WithRESTCaller(ctx, cause.caller), owner, name, run); err != nil {
 			if isWriteForbiddenError(err) {

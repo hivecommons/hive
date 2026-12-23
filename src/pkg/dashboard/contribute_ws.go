@@ -97,6 +97,10 @@ func wsSameOrigin(r *http.Request) bool {
 type ContributorConnection struct {
 	ws     *websocket.Conn
 	connID string
+	// rotationPass is the contributor round-robin's record of the `ready`
+	// being answered (contributor_rotation_wire.go); nil between readies.
+	// Guarded by mu.
+	rotationPass *relayRotationPass
 	// consoleBusy is set while one console_diag batch from this connection
 	// is being stored (contribute_console_diag.go).
 	consoleBusy atomic.Bool
@@ -729,6 +733,13 @@ type WSMessage struct {
 	Login                        string         `json:"login,omitempty"`
 	Since                        string         `json:"since,omitempty"`
 	ContributeNeedsDecisionLabel *string        `json:"contribute_needs_decision_label,omitempty"`
+	// RetryAfterS, on a task_unavailable, asks the relay to send its next
+	// `ready` after this many seconds instead of backing off: another
+	// contributor is waiting on the same lane, and a turn kept for this
+	// relay lapses at contribute.round_robin_turn_pass_after
+	// (hivecommons/hive#26265). Additive; a relay that does not read it
+	// keeps its own cadence.
+	RetryAfterS int `json:"retry_after_s,omitempty"`
 	// ManagedRepos lists the owner/repo names this hive manages, sent on
 	// auth_ok so a relay can file a follow-up in a sibling repository instead
 	// of blocking on an owner action (#22573). Additive; older relays ignore it.
@@ -2173,6 +2184,13 @@ type ContributeWSHub struct {
 	standbyDispatches map[string][]time.Time
 	standbyMu         sync.Mutex
 	selectMu          sync.Mutex
+	// relayPriorityRun counts, per role, the priority items handed out in a
+	// row on the relay path; it backs the ordinary-item guard of the
+	// ordinary_after setting of hub.priority_items (hivecommons/hive#26453,
+	// contribute_select_priority.go). In memory only: a restart starts the
+	// count again. relayPriorityMu guards it and is a leaf lock.
+	relayPriorityMu  sync.Mutex
+	relayPriorityRun map[string]int
 	// assignmentTimes records, per contributor account (accountOf), the wall-clock
 	// times of the task_assign messages that account has been handed. It backs the
 	// #2436/#2566 per-tier rate gate: tier_limits.max_per_hour / max_per_day were
@@ -2856,6 +2874,22 @@ func (h *ContributeWSHub) verifyReportedPRDetail(assignedRepo, prURL, contributo
 	logArgs := []any{"repo", assignedRepo, "pr_url", prURL, "username", contributorUsername, "reason", res.Reason}
 	if res.Err != nil {
 		logArgs = append(logArgs, "error", res.Err.Error())
+	}
+	// #25717/#26185: when the only failed check is the author and the author
+	// is the hive's own App bot, the PR is one a contributor relay pushed with
+	// the task token, so the author check can never pass for it. The
+	// relay-token rescue (acceptRelayAppTokenPR) decides right after this
+	// whether it still counts, so this is not yet a no-PR outcome and must not
+	// be WARNed as one — on a surge hive, 49 of these in 10 minutes tripped the
+	// unclassified_error_repeated self-report. The rescue logs only an
+	// acceptance; a PR it declines keeps its reason on the run record
+	// (PRVerifyReason) and the completion summary.
+	if res.AuthorMismatch {
+		if bot := strings.TrimSpace(h.server.deps.GHClient.AppBotLogin()); bot != "" && strings.EqualFold(res.Author, bot) {
+			h.logger.Info("[contribute-ws] reported PR authored by the hive's App bot; the relay-token rescue decides whether it counts",
+				logArgs...)
+			return res
+		}
 	}
 	h.logger.Warn("[contribute-ws] reported PR NOT verified — treating completion as no-PR", logArgs...)
 	return res
@@ -3564,6 +3598,19 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.profile.AssignedAgentRole = assignedRole
 			c.profile.AgentRoleGrants = append([]string(nil), grants...)
 		}
+		if assignedRole == "" {
+			// hivecommons/hive#26279: the owner removed the assignment. This relay
+			// keeps the role it has until it reconnects; its next connect has
+			// no owner assignment, so its own HIVE_AGENT_ROLE applies.
+			c.assignedRole = ""
+			c.mu.Unlock()
+			if c.ws != nil {
+				if err := c.send(WSMessage{Type: "notice", Seq: h.nextSeq(), Message: "role assignment removed: restart this relay to use its own HIVE_AGENT_ROLE"}); err != nil {
+					h.logger.Warn("[contribute-ws] failed to send role assignment notice", "error", err)
+				}
+			}
+			continue
+		}
 		wasClanker := c.clankerAgent
 		wasByOwner := c.clankerAgentByOwner
 		oldRole := c.role
@@ -3692,7 +3739,16 @@ func (h *ContributeWSHub) SetContributorTrustTier(contributorID, tier string) {
 	}
 }
 
-const maxWSConnections = 50
+// maxWSConnections is the hub's cap on relay WebSockets, live plus still
+// authenticating: contribute.max_relay_connections (default 50, clamped to
+// config.MaxMaxRelayConnections; hivecommons/hive#26297). It is read on every
+// dial, so a saved change applies to the next connection without a restart.
+func (h *ContributeWSHub) maxWSConnections() int64 {
+	if h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
+		return int64(h.server.deps.Config.Contribute.EffectiveMaxRelayConnections())
+	}
+	return config.DefaultMaxRelayConnections
+}
 
 // wsDrainRetryAfterSeconds is the Retry-After a draining hub sends with its 503
 // refusal. The replacement pod is already Ready (maxSurge=1/maxUnavailable=0);
@@ -3737,9 +3793,12 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	// Add-then-check leaves no such window: once a dial completes, its slot is
 	// already counted, and concurrent handlers each see the other's
 	// reservation.
-	if int64(count)+h.pendingConns.Add(1) > maxWSConnections {
+	if limit := h.maxWSConnections(); int64(count)+h.pendingConns.Add(1) > limit {
 		h.pendingConns.Add(-1)
-		http.Error(w, "too many WebSocket connections", http.StatusServiceUnavailable)
+		// Named in the body, not logged per dial: a flood of refused dials
+		// must not become a flood of log lines.
+		http.Error(w, fmt.Sprintf("too many WebSocket connections (cap %d, contribute.max_relay_connections)", limit),
+			http.StatusServiceUnavailable)
 		return
 	}
 	// Held for the whole handler: a socket occupies a slot from reservation
@@ -3977,6 +4036,9 @@ func (s *wsSession) releaseOnDisconnect() {
 		h.mu.Lock()
 		delete(h.connections, s.connID)
 		h.mu.Unlock()
+		// A closed socket is not an idle worker: it must not hold its
+		// contributor's turn in the round-robin (hivecommons/hive#26265).
+		h.rotationRelayForget(s.contributor)
 
 		// #5322: a socket that dies WITHOUT a close frame (an L7 proxy cutting
 		// the tunnel — the 1006 flap #5090/#5310 measured) leaves this read
@@ -4283,7 +4345,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// #24113: a relay that has not worked out its model yet is admitted
 	// pending rather than refused; settleModelPending filters the name it
 	// reports later, and no work is assigned until then.
-	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort)
+	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort, msg.FusionTier)
 	modelPending := admission.modelPending
 	if admission.refusal != nil {
 		_ = sendJSON(s.conn, *admission.refusal)
@@ -4324,6 +4386,16 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			h.logger.Info("[contribute-ws] owner-assigned ClankeR role not admitted; general work instead",
 				"username", profile.GitHubUsername, "role", requestedRole, "reason", reason)
 			requestedRole = ""
+		}
+	}
+	// hivecommons/hive#26278: with no owner assignment, a relay that asks for an
+	// owner-assignable ClankeR role (reviewer) with HIVE_AGENT_ROLE joins the
+	// ClankeR path when its login passes the same grant gate. A login without
+	// the grant falls through to the ordinary check below, unchanged.
+	if !clankerAgent && !hasOwnerAgentRoleAssignment(profile) && ownerAssignableClankerRoles[requestedRole] {
+		probe := &ContributorConnection{profile: profile}
+		if ok, _ := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
+			clankerAgent = true
 		}
 	}
 	probeContributor := &ContributorConnection{profile: profile}
@@ -4597,7 +4669,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"backend", auditRelayText(msg.CLIBackend), "model", auditRelayText(msg.Model), "tier", profile.TrustTier,
 		"relay_version", auditRelayText(declared.RelayProtocolVersion),
 		"relay_started_at", auditRelayText(declared.RelayStartedAt),
-		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort))
+		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort, msg.FusionTier))
 
 	h.logger.Info("[contribute-ws] authenticated",
 		"id", s.connID,
@@ -5469,7 +5541,16 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// provable: the credential leaves the hub only once acceptance is
 		// recorded, never bundled with the metadata. In EXPLICIT-accept mode the
 		// hub withholds here and waits for a task_accepted (handled below).
-		if !h.requireExplicitAccept() && !contributorSupportsQuotaPreflight(s.contributor) {
+		//
+		// A fix-pr task carries no task credential to withhold
+		// (hivecommons/hive#26397): an own-push fix uses the relay's own
+		// credential, and a lent one gets its key from deliverFixPushKey after
+		// task_accepted. Logging "credential withheld" here made every fix-pr
+		// dispatch look like a delivery problem when there was nothing to
+		// deliver.
+		if task.Kind == taskKindFixPR {
+			// Nothing to deliver or withhold for a fix-pr task.
+		} else if !h.requireExplicitAccept() && !contributorSupportsQuotaPreflight(s.contributor) {
 			h.deliverTaskCredential(s.contributor, "auto_accept")
 		} else {
 			h.logger.Info("[contribute-ws] credential withheld pending explicit acceptance",
@@ -6342,6 +6423,7 @@ func (c *ContributorConnection) setResolvedModelStatusLocked(status string) {
 // ledgers, rewards, and releasing the task.
 func (s *wsSession) handleTaskComplete(msg WSMessage) {
 	h := s.h
+	h.noteRoleTurnFinished(s.contributor, "ok")
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
 	// Terminal provenance is applied only once the frame is identified as a
@@ -7019,6 +7101,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 // cooldowns, and releasing the task.
 func (s *wsSession) handleTaskFailed(msg WSMessage) {
 	h := s.h
+	h.noteRoleTurnFinished(s.contributor, "failed")
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
 	// hivecommons/hive#14668: a failed fix is requeued with backoff (retried,
@@ -7447,8 +7530,8 @@ func (h *ContributeWSHub) taskHeldByAnotherConnection(candidate *ContributorConn
 //
 // h.connections is keyed by a random per-socket connID that the heartbeat loop
 // never sees, so the lookup is by VALUE: scan for the pointer. The map is capped
-// at maxWSConnections (50), so this is a bounded scan once per 30s tick per
-// connection — negligible next to the network write it guards.
+// by contribute.max_relay_connections (default 50, at most 1000), so this is a
+// bounded scan once per 30s tick per connection — negligible next to the network write it guards.
 //
 // Pointer identity is the right test rather than any field comparison: it is
 // exactly "is the object I was started for still the registered one", which is
@@ -7643,7 +7726,7 @@ func (h *ContributeWSHub) cleanupLoop() {
 			// up to wsCloseFrameDeadline against a peer that has stopped reading — which
 			// is exactly what a stale connection is. Doing that while holding h.mu would
 			// hold the hub-wide lock for up to one second PER stale socket, serially:
-			// against the maxWSConnections cap of 50 that is a worst case near a minute
+			// against the default relay connection cap of 50 that is a worst case near a minute
 			// during which no contributor can register, no sequence number can be
 			// allocated, and every other hub operation stalls. The bare c.ws.Close() this
 			// replaced could not block, so the risk arrived with the close frame and is
@@ -7674,6 +7757,7 @@ func (h *ContributeWSHub) cleanupLoop() {
 						staleConns = append(staleConns, c.ws)
 					}
 					delete(h.connections, id)
+					h.rotationRelayForget(c)
 				}
 			}
 			h.mu.Unlock()
@@ -7711,7 +7795,24 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// long fix is never requeued mid-run (#24787 review) — but only while the
 	// holder keeps reporting progress: a quiet holder is revoked and its
 	// dispatch requeued (hivecommons/hive#24852).
-	h.sweepExpiredFixLeases(h.fixQueue())
+	//
+	// The sweep also clears dispatches whose HOLDER has no live presence, on
+	// the same tick (hivecommons/hive#25724). A raw in-flight record outlives
+	// the relay that never leased it, and one whose lease is still open but
+	// whose holder's presence expired is not work in progress either: the
+	// lane must not keep the PR withheld as in_flight and Release to the fix
+	// queue must not refuse it.
+	h.releaseOrphanedFixes(h.fixQueue(), now)
+
+	// The REST lane's claim registry has the same failure mode: a claim's TTL
+	// can outlive the worker's presence, and a claim whose holder is gone must
+	// not keep the item withheld. Sweep it on this tick so the next poll offers
+	// the item, even before a lane listing asks.
+	// The same sweep releases a claim whose item closed or merged
+	// (hivecommons/hive#25952).
+	if h.server != nil {
+		h.server.sweepLaneClaims(context.Background(), now)
+	}
 
 	// A run stage waiting on a taker must outlive leaseTTL; extend those
 	// BEFORE the prune below can drop them.
@@ -7955,7 +8056,8 @@ const wsDrainReason = "hub restarting for upgrade"
 //
 // closeWithReason writes a Close frame with a wsCloseFrameDeadline (1s) write
 // deadline, so a peer that has stopped reading can stall a single close for up
-// to a second. Against the maxWSConnections cap of 50 a serial drain is a 50s
+// to a second. Against the default relay connection cap of 50 (and more so a
+// raised contribute.max_relay_connections) a serial drain is a 50s-or-longer
 // worst case — longer than terminationGracePeriodSeconds (30s), which would
 // mean the drain itself delays the exit past the point where SIGKILL lands and
 // the archive hook that follows it never runs. The budget makes that

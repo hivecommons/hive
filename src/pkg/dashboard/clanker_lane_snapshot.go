@@ -68,6 +68,9 @@ type clankerLaneSnapshot struct {
 	builtAt  time.Time
 	items    []clankerRoleWorkItem
 	withheld []clankerRoleWorkWithheld
+	// actionableTotal is the board's own count of actionable rows the lane
+	// accounts for (items + withheld, clankerIssueLaneItems).
+	actionableTotal int
 }
 
 // clankerLaneSnapshotSlot is one role's snapshot and the build replacing it.
@@ -245,8 +248,8 @@ func (s *Server) laneBuildContext() context.Context {
 // issueLaneSnapshot returns the shared snapshot of role's issue lane.
 func (s *Server) issueLaneSnapshot(ctx context.Context, role string) (*clankerLaneSnapshot, bool) {
 	return s.laneSnapshots().get(ctx, role, func() *clankerLaneSnapshot {
-		items, withheld := s.clankerUnclaimedLane(s.laneBuildContext(), role)
-		return &clankerLaneSnapshot{items: items, withheld: withheld}
+		items, withheld, actionable := s.clankerUnclaimedLane(s.laneBuildContext(), role)
+		return &clankerLaneSnapshot{items: items, withheld: withheld, actionableTotal: actionable}
 	})
 }
 
@@ -265,7 +268,7 @@ func (s *Server) issueLanePage(snap *clankerLaneSnapshot, role string, limit int
 	copy(items, page)
 	records := s.clankerLaneClaims().claimRecords(role)
 	for i := range items {
-		items[i].ClaimedBy, items[i].ClaimExpiresAt = "", time.Time{}
+		items[i].ClaimedBy, items[i].ClaimExpiresAt, items[i].residentFixer = "", time.Time{}, false
 		if claim, ok := records[items[i].ClaimKey]; ok {
 			items[i].ClaimedBy = claim.Holder
 			items[i].ClaimExpiresAt = claim.ExpiresAt
@@ -274,6 +277,10 @@ func (s *Server) issueLanePage(snap *clankerLaneSnapshot, role string, limit int
 			s.markFixQueueHolders(items[i : i+1])
 		}
 	}
+	// A PR the hive's resident fixer is working names that fixer, read live
+	// like the relay above: the snapshot is up to its TTL old, and the claim
+	// on such a row is refused as held (hivecommons/hive#26253).
+	s.markResidentFixerHolders(items)
 	withheld = snap.withheld
 	if len(withheld) > clankerLaneWorkMaxLimit {
 		withheld = withheld[:clankerLaneWorkMaxLimit]

@@ -92,7 +92,7 @@ func (b *boot) installSentinelEvents() {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go b.sentinelEvents.Run(ctx)
+	spawnBackgroundLoop(b.logger, "sentinel-events", func() { b.sentinelEvents.Run(ctx) })
 }
 
 // sentinelPREventFunc is the dashboard.Dependencies.SentinelPREvent hook.

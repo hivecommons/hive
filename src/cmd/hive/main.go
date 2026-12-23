@@ -977,7 +977,7 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 		// termination grace, and a cycle still evaluating PRs when the
 		// process is killed leaves no close record (hivecommons/hive#24638).
 		evalCancel()
-		b.preShutdownHooks.run()
+		b.preShutdownHooks.run(b.logger)
 		cancel()
 	}()
 	return true
@@ -2665,22 +2665,21 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// pass. The adoption lane opens the same episode on the hive's own copy
 	// of a contributor PR whose head would not replay onto the base
 	// (hivecommons/hive#15307), with RequestedBy naming it.
-	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy {
-		if b.cfg == nil {
-			return automerge.DefaultMergeTrainPolicy
-		}
-		return automerge.MergeTrainPolicy{Enabled: b.cfg.AutoMerge.MergeTrain.IsEnabled(), MaxRebaseAttempts: b.cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts()}
-	}
+	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(b.cfg) }
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.
 	autoMergeOpts.HotspotRecorder = hotspotRecorder{store: hotspotStore()}
+	// Early head comparison (pr_overlap.go): every listed head and the file
+	// lists the lanes read go to the store the stage tracker asks.
+	autoMergeOpts.PROverlap = func() automerge.PROverlapPolicy { return prOverlapPolicy(prOverlapConfig(b.cfg)) }
+	autoMergeOpts.PROverlapRecorder = prOverlapStore()
 	b.requestRelays = newRequestRelaySupervisor(b.ctx, func(ctx context.Context, client *github.Client) <-chan struct{} {
 		laneGate := relayLanePolicyGate(autoMergeOpts)(client)
 		setMergeEligibleLaneGate(laneGate)
 		relaysDone := deps.startRequestRelays(ctx, client, requestRelays{
 			prOpen:    b.agentMgr.AuthorizePROpen,
 			holdLabel: holdLabel,
-			issueOpen: b.agentMgr.AuthorizeIssueOpen,
+			issueOpen: b.drainGatedIssueOpen(),
 			review:    b.agentMgr.AuthorizeReviewRequest,
 			merge:     bindMergeAuthz(b.agentMgr.AuthorizeMerge),
 			// Lane policy on relayed merges: a contributor PR an agent asks
@@ -2692,6 +2691,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// the lanes through GitHub's merge queue, so a relayed direct
 			// merge refused there with 405 raises no banner.
 			nativeQueueOptedIn: relayNativeQueueOptedIn(autoMergeOpts),
+			// The merge train's last tested-tree check on the merges this
+			// client lands outside the lanes (the merge relay, the
+			// dashboard's merge-now), so no hive merge puts on a base a tree
+			// the repository's listed checks never passed there (#26341).
+			mergeTrainLandGate: relayMergeTrainLandGate(autoMergeOpts),
 			// Per-repo forge (#14113): a repo on GitLab/Gitea merges through
 			// its forge.Merger after the same merge-eligible binding; GitHub
 			// repos keep the path above unchanged.
@@ -2729,7 +2733,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// runtime has one, and denied otherwise (#19997).
 	if deps.startForgeRequestRelay != nil {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
-			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
+			b.agentMgr.AuthorizePROpen, b.drainGatedIssueOpen(), b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
 			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict).
 			withMergeRelay(bindMergeAuthz(b.agentMgr.AuthorizeMerge), forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger))
 		relay.pushAppBotIdentity = func() (int64, string) {
@@ -2966,6 +2970,10 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
+	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }})
+	github.SetPriorityItemSource(func() (*github.PriorityItemClassifier, string) {
+		return b.dashSrv.PriorityItemClassifier(), b.cfg.Project.Org
+	})
 	b.dashSrv.SetMutationStats(func() interface{} {
 		if b.mutationStats == nil {
 			return nil
@@ -4039,6 +4047,10 @@ func (b *boot) bootSupervision() {
 	// #18488: a live claim on a non-App PR (or its linked issue) keeps the
 	// repair queues from sending an agent to push onto that branch.
 	b.sched.SetPRLeaseLookup(claimsPRLeaseLookup(b.issueClaims, b.cfg.Project.Org))
+	// #26253: a scanner worker holding a PR (a lane claim or a relay's fix
+	// task) keeps every hive agent off that branch, the hive's own PRs
+	// included: the repair queues list it as suggest-only while it is held.
+	b.sched.SetPRWorkerHoldLookup(b.dashSrv.ReviewFixerHeld)
 	// Dashboard maintainer notes on a listed item ride its kick as private
 	// context (pkg/scheduler/kick_maintainer_notes.go).
 	b.sched.SetMaintainerNotesLookup(maintainernotes.Default().List)
@@ -5386,7 +5398,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 // bootLaunch starts the dashboard listener and Discord bot, writes the
 // hive_restart audit marker, marks the pod Ready, and launches the
 // persistent agents in the background.
-func (b *boot) bootLaunch() { b.bootLaunchWith(defaultBootLaunchDeps()) }
+func (b *boot) bootLaunch() { b.bootLaunchWith(defaultBootLaunchDeps(b.logger)) }
 
 func dashboardChatAllowedUsers(cfg *config.Config) []string {
 	if cfg == nil {
@@ -7350,7 +7362,14 @@ func (b *boot) bootLanes() {
 // blocks on the governor ticker until the context is canceled. Its ticker
 // defers are real defers: it is the last call in main(), so they fire at
 // the same moment they always did.
-func (b *boot) runLoop() { b.runLoopWith(defaultRunLoopDeps()) }
+//
+// The guard attributes a panic in the loop the same way the background loops
+// are attributed (#26055): logged with the loop's name, then re-panicked, so
+// the process-death policy and runLoopWith's real defers are unchanged.
+func (b *boot) runLoop() {
+	defer recoverBackgroundLoop(b.logger, "governor-run-loop")
+	b.runLoopWith(defaultRunLoopDeps())
+}
 
 // runLoopWith is runLoop with its timers and per-tick IO injected; see
 // runLoopDeps.

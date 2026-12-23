@@ -329,10 +329,13 @@ var filteredMapKeys = map[string]bool{
 // the string the relay already prints. Ladder codes that ARE filtered keys
 // (the repository gates, the live gate) pass through unchanged.
 func withheldFilteredKey(reason string) string {
+	if spec, ok := laneWithheldReasons[reason]; ok {
+		return spec.filtered
+	}
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight, withheldReasonOwnerWorking:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonInPodAdjudicator:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
@@ -346,13 +349,17 @@ func withheldFilteredKey(reason string) string {
 		return filterConfigFilter
 	case withheldReasonAssignedToOther:
 		return filterAssignedToOthers
-	case withheldReasonReviewSettled:
+	case withheldReasonReviewSettled, withheldReasonAdjudicated:
 		// Not offered at all: the aggregate verdict already answered this
 		// head. "excluded" is the relay's existing key for that class.
 		return filterExcluded
 	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		// Not offered to this reviewer at all: the head is out of the review
 		// lane, or a verdict on it would be refused. Same class as above.
+		return filterExcluded
+	case withheldReasonMergeTrainWaits:
+		// A train member waiting for its front is not offered to any worker
+		// until its turn: the same class as the other exclusions.
 		return filterExcluded
 	}
 	if filteredMapKeys[reason] {
@@ -370,6 +377,9 @@ func withheldFilteredKey(reason string) string {
 // "claimed by @Karibhou". It names the evidence, not just the code, so an
 // operator can act without opening the Withheld panel.
 func withheldShortPhrase(w AdmissionWithheldItem) string {
+	if spec, ok := laneWithheldReasons[w.Reason]; ok {
+		return spec.short
+	}
 	switch w.Reason {
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
 		if n := withheldClaimPRNumber(w.ClaimURL); n > 0 {
@@ -432,6 +442,12 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "reported superseded"
 	case withheldReasonPRNoWorkNeeded:
 		return "nothing to push at this head"
+	case withheldReasonMergeTrainWaits:
+		return "waiting member of a merge train"
+	case withheldReasonAdjudicated:
+		return "already adjudicated"
+	case withheldReasonInPodAdjudicator:
+		return "in-pod adjudicator"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:

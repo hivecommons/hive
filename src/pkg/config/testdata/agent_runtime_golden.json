@@ -881,15 +881,18 @@
     "contributor_lane": {},
     "contributor_tier": {},
     "ci_awareness": {},
+    "ci_rerun": {},
     "fork_prs": {
       "ok_to_test": {},
       "rehome": {}
     },
     "decision_gate": {},
     "merge_train": {},
+    "branch_updates": {},
     "native_merge_queue": {},
     "hive_superseding": {},
-    "pr_gate": {}
+    "pr_gate": {},
+    "pr_overlap": {}
   },
   "decisions": {
     "delegate": {},

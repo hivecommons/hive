@@ -13,8 +13,8 @@
     };
     const QUEUE_EFFECT_ROLE_DEFAULTS = {
       strategist: 'produces', outreach: 'produces', architect: 'produces', quality: 'produces',
-      'sec-check': 'produces', redteam: 'produces', telemetry: 'produces',
-      scanner: 'resolves', adjudicator: 'resolves', dedupe: 'resolves', 'ci-maintainer': 'resolves', operations: 'resolves',
+      'sec-check': 'produces', redteam: 'produces', telemetry: 'produces', guide: 'produces', operations: 'produces',
+      scanner: 'resolves', adjudicator: 'resolves', dedupe: 'resolves', 'ci-maintainer': 'resolves',
       reviewer: 'gates', 'final-review': 'gates', supervisor: 'gates',
     };
     // Chip order is the row order. 'paused' is a state, not a category: it
@@ -45,8 +45,128 @@
 
     function agentQueueEffectMatches(a, filter) {
       if (!filter) return true;
-      if (filter === 'paused') return agentQueueEffectPaused(a);
+      if (filter === 'paused') return agentQueueEffectPaused(a) || agentDrainPaused(a);
       return agentQueueEffect(a) === filter;
+    }
+
+    // ── Drain mode pause (hivecommons/hive#26131) ──────────────────────────
+    // The server marks every producer Drain mode is holding, hive agent or
+    // Clanker, with pauseSource 'drain' (and pauseUntil, the deadline). The
+    // roster reads only that mark, so a row is never drawn as drained from a
+    // guess, and the mark clears with the next status frame once Drain mode
+    // ends. A manual pause carries no mark and is counted apart.
+    function agentDrainPaused(a) {
+      return !!a && a.pauseSource === 'drain';
+    }
+
+    // The operator's reason is owner-only: it arrives on the owner's status
+    // payload, or on the Drain control's own state. Anyone else sees no reason.
+    function drainPauseReason() {
+      const status = window._lastStatus || {};
+      const hold = (status.governor && status.governor.producer_hold) || {};
+      const st = window._drainState || {};
+      return String(hold.reason || (st.engaged === true ? st.reason : '') || '').trim();
+    }
+
+    function drainPauseUntilText(until) {
+      if (!until) return 'until turned off';
+      const d = new Date(until);
+      if (isNaN(d.getTime())) return 'until ' + until;
+      return 'until ' + formatDashboardDateTime(d, { hour: '2-digit', minute: '2-digit', hour12: false }, until);
+    }
+
+    // "paused by drain until 14:30 (reason)": the sentence a held row shows.
+    function drainPauseLabel(row) {
+      const reason = drainPauseReason();
+      return 'paused by drain ' + drainPauseUntilText(row && row.pauseUntil) + (reason ? ' (' + reason + ')' : '');
+    }
+
+    // The pause marker and its sentence, or '' for a row Drain mode is not
+    // holding. Hive agent rows and Clanker rows share it.
+    function drainPauseMarkerHTML(row) {
+      if (!agentDrainPaused(row)) return '';
+      const label = drainPauseLabel(row);
+      return `<span class="oc-nav-drain-pause" data-pause-source="drain" title="${esc(label)}"><span class="oc-nav-drain-pause-glyph" aria-hidden="true">⏸</span><span class="oc-nav-drain-pause-text">${esc(label)}</span></span>`;
+    }
+
+    // ── Governor cadence of a Clanker-run role (hivecommons/hive#26195) ────
+    // The server decides, per role, the cadence the governor gives it in the
+    // current mode, when its last turn ran and when the next is due
+    // (status.clankerRoleCadences). The roster only words that decision, so
+    // a Clanker row shows its cadence the way a hive agent row does and is
+    // never drawn as waiting from a guess.
+    function roleCadenceFor(list, role) {
+      const want = String(role || '').toLowerCase();
+      if (!want || !Array.isArray(list)) return null;
+      for (const c of list) {
+        if (c && String(c.role || '').toLowerCase() === want) return c;
+      }
+      return null;
+    }
+
+    function roleCadenceTimeText(iso) {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso);
+      return formatDashboardDateTime(d, { hour: '2-digit', minute: '2-digit', hour12: false }, iso);
+    }
+
+    // The state of the decision: 'paused', 'waiting', 'invalid', 'due',
+    // 'info' (shown, not enforced) or '' (nothing to show).
+    function roleCadenceState(c) {
+      if (!c || !c.mode) return '';
+      if (c.enforced !== true) return c.cadence ? 'info' : '';
+      if (c.refusal === 'governor_paused') return 'paused';
+      if (c.refusal === 'governor_cadence') return 'waiting';
+      if (c.refusal === 'governor_cadence_invalid') return 'invalid';
+      return c.cadence ? 'due' : '';
+    }
+
+    // The short sentence a row shows: "30m in busy · next 15:30".
+    function roleCadenceLabel(c) {
+      const state = roleCadenceState(c);
+      if (!state) return '';
+      if (state === 'paused') return 'paused by governor in ' + c.mode;
+      if (state === 'invalid') return 'governor cadence invalid in ' + c.mode;
+      const base = c.cadence + ' in ' + c.mode;
+      if (state === 'waiting') return base + ' · next ' + (roleCadenceTimeText(c.next_allowed_at) || 'turn pending');
+      if (state === 'due') return base + ' · due now';
+      return base + ' · not enforced';
+    }
+
+    // The hover: mode, cadence and where it came from, the last turn, the
+    // next allowed time and the server's own reason for waiting.
+    function roleCadenceTip(c) {
+      if (!c || !c.mode) return '';
+      const lines = ['Governor mode: ' + c.mode];
+      lines.push('Cadence: ' + (c.cadence || 'none set') + (c.source ? ' (' + c.source + ')' : '') +
+        (c.enforced === true ? '' : ' - not enforced for this class'));
+      const t = c.last_turn;
+      if (t && t.started_at) {
+        let turn = 'Last turn: started ' + roleCadenceTimeText(t.started_at);
+        if (t.finished_at) turn += ', finished ' + roleCadenceTimeText(t.finished_at);
+        if (t.status) turn += ', ' + t.status;
+        if (t.finished_at) turn += ', ' + Number(t.issues_filed || 0) + ' issues filed';
+        if (t.by) turn += ', by ' + t.by;
+        if (t.reported === false) turn += ' (allowed by the hive; the worker did not report it)';
+        lines.push(turn);
+      } else {
+        lines.push('Last turn: none recorded');
+      }
+      if (c.next_allowed_at) lines.push('Next allowed: ' + roleCadenceTimeText(c.next_allowed_at));
+      if (c.reason) lines.push((c.refusal ? 'Waiting: ' : '') + c.reason);
+      return lines.join('\n');
+    }
+
+    // The cadence marker of a Clanker row, or '' when there is nothing to say.
+    function roleCadenceMarkerHTML(c) {
+      const state = roleCadenceState(c);
+      if (!state) return '';
+      const glyph = state === 'paused' ? '⏸' : (state === 'waiting' ? '⏳' : (state === 'invalid' ? '⚠' : '⏱'));
+      return `<span class="oc-nav-role-cadence rc-${state}" data-role-cadence="${state}"` +
+        (c.refusal ? ` data-cadence-wait="${esc(c.refusal)}"` : '') +
+        ` title="${esc(roleCadenceTip(c))}"><span class="oc-nav-role-cadence-glyph" aria-hidden="true">${glyph}</span>` +
+        `<span class="oc-nav-role-cadence-text">${esc(roleCadenceLabel(c))}</span></span>`;
     }
 
     // One badge per agent row in the left menu: the glyph is the badge, the
@@ -66,15 +186,39 @@
       return `<span class="gov-agent-qe qe-${effect}" data-queue-effect="${effect}" title="${esc(q.tip)}">${q.glyph} ${effect}</span>`;
     }
 
-    function agentQueueEffectChipsHTML(agents) {
+    // clankerAgents are the Clanker-run rows of the same roster. They are not
+    // filtered by the chips, but a Clanker producer Drain mode is holding is
+    // counted in the drain figures, so "by drain" is every held producer.
+    function agentQueueEffectChipsHTML(agents, clankerAgents) {
       const list = Array.isArray(agents) ? agents : [];
+      const clankers = Array.isArray(clankerAgents) ? clankerAgents : [];
+      const drained = list.filter(agentDrainPaused).length + clankers.filter(agentDrainPaused).length;
       return QUEUE_EFFECT_FILTERS.map(key => {
-        const n = list.filter(a => agentQueueEffectMatches(a, key)).length;
         const on = _agentQueueEffectFilter === key;
         const label = key === 'paused' ? 'Paused' : QUEUE_EFFECTS[key].chip;
         const glyph = key === 'paused' ? '⏸' : QUEUE_EFFECTS[key].glyph;
-        const tip = key === 'paused' ? 'Show agents paused by the operator or held by the governor cadence' : 'Show agents that ' + QUEUE_EFFECTS[key].tip;
-        return `<button type="button" class="oc-qe-chip qe-${key}${on ? ' active' : ''}" data-action="ocSetAgentQueueEffectFilter" data-arg0="${key}" data-queue-effect-chip="${key}" aria-pressed="${on}" title="${esc(tip)}">${glyph} ${label} <span class="oc-qe-chip-count">${n}</span></button>`;
+        let tip = key === 'paused' ? 'Show agents paused by the operator or held by the governor cadence' : 'Show agents that ' + QUEUE_EFFECTS[key].tip;
+        let count;
+        let drainAttr = '';
+        let drainMark = '';
+        if (key === 'paused') {
+          // Manual and cadence pauses first, Drain mode's held producers
+          // apart: "6 + 9 by drain" (hivecommons/hive#26131).
+          const manual = list.filter(a => agentQueueEffectPaused(a) && !agentDrainPaused(a)).length;
+          count = drained > 0 ? manual + ' + ' + drained + ' by drain' : String(manual);
+          if (drained > 0) {
+            drainAttr = ` data-drain-paused="${drained}" data-manual-paused="${manual}"`;
+            tip += '. ' + drained + ' more are producers Drain mode is holding; they resume when it ends';
+          }
+        } else {
+          count = String(list.filter(a => agentQueueEffectMatches(a, key)).length);
+          if (key === 'produces' && drained > 0) {
+            drainAttr = ` data-drain-paused="${drained}"`;
+            drainMark = ` <span class="oc-qe-chip-drain">⏸ ${drained} paused</span>`;
+            tip += '. Drain mode is holding ' + drained + ' of them (hive agents and Clankers)';
+          }
+        }
+        return `<button type="button" class="oc-qe-chip qe-${key}${on ? ' active' : ''}${drainAttr ? ' drain-paused' : ''}" data-action="ocSetAgentQueueEffectFilter" data-arg0="${key}" data-queue-effect-chip="${key}"${drainAttr} aria-pressed="${on}" title="${esc(tip)}">${glyph} ${label} <span class="oc-qe-chip-count">${count}</span>${drainMark}</button>`;
       }).join('');
     }
 
@@ -91,9 +235,9 @@
       return shown;
     }
 
-    function agentQueueEffectRenderChips(agents) {
+    function agentQueueEffectRenderChips(agents, clankerAgents) {
       const row = document.getElementById('oc-agent-qe-chips');
-      if (row) row.innerHTML = agentQueueEffectChipsHTML(agents);
+      if (row) row.innerHTML = agentQueueEffectChipsHTML(agents, clankerAgents);
     }
 
     // Chip click: select a filter, or clear it when the active chip is clicked.

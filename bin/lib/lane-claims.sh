@@ -85,13 +85,14 @@ lane_claims_claim_body() { # <repo> <number>
     '{role:$role,repo:$repo,number:$number,instance:$instance}'
 }
 
-lane_claims_release_body() { # <repo> <number> <outcome> [superseded-by] [reason]
+lane_claims_release_body() { # <repo> <number> <outcome> [superseded-by] [reason] [next-step]
   jq -cn --arg role "$(lane_claims_role)" --arg repo "$1" --argjson number "$2" \
     --arg instance "${LANE_CLAIMS_INSTANCE:?LANE_CLAIMS_INSTANCE must be set}" \
-    --arg outcome "$3" --arg by "${4:-}" --arg reason "${5:-}" \
+    --arg outcome "$3" --arg by "${4:-}" --arg reason "${5:-}" --arg step "${6:-}" \
     '{role:$role,repo:$repo,number:$number,instance:$instance,outcome:$outcome}
      + (if $by != "" then {superseded_by:$by} else {} end)
-     + (if $reason != "" then {reason:$reason} else {} end)'
+     + (if $reason != "" then {reason:$reason} else {} end)
+     + (if $step != "" then {next_step:$step} else {} end)'
 }
 
 # lane_claims_claim <repo> <number> — acquire the item through the hub's
@@ -182,7 +183,7 @@ lane_claims_release() {
   local repo="$1" number="$2" outcome="$3" url body
   LANE_CLAIM_STATUS=""
   url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/release"
-  body="$(lane_claims_release_body "$repo" "$number" "$outcome" "${4:-}" "${5:-}")"
+  body="$(lane_claims_release_body "$repo" "$number" "$outcome" "${4:-}" "${5:-}" "${6:-}")"
   lane_claims_post "$url" "$body" || true
   LANE_CLAIM_STATUS="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.status // ""' 2>/dev/null || printf '')"
 }
@@ -323,13 +324,18 @@ def lane_claim_expiry:
 #
 #   ORDER  lane_claims_order gives each worker its OWN walk of the lane. The
 #          hive's priority still leads: a run of neighbouring items with the
-#          same end_user / priority_tier keeps its place, and only the order
-#          INSIDE a run differs per worker, ranked by a hash of the worker's
-#          instance and the item. The order is a pure function of the two, so
-#          one worker walks a given lane the same way every pass, and two
-#          workers start on different items. An item this worker's own
-#          instance still holds comes first: the hub answers the holder's own
-#          claim as a renewal, so a restarted worker resumes its item.
+#          same priority / end_user / priority_tier keeps its place, and only
+#          the order INSIDE a run differs per worker, ranked by a hash of the
+#          worker's instance and the item. `priority` is the hive's mark for a
+#          starred, end-user or high-priority item (hub.priority_items,
+#          hivecommons/hive#26224): without it in the key every row of a
+#          reviewer lane, and every PR row of an issue lane, was one run, so
+#          a starred PR was as likely to be walked last as first. The order
+#          is a pure function of the two, so one worker walks a given lane
+#          the same way every pass, and two workers start on different
+#          items. An item this worker's own instance still holds comes
+#          first: the hub answers the holder's own claim as a renewal, so
+#          a restarted worker resumes its item.
 #   TRIES  a claim the hub did not confirm (unreachable, 5xx) is no reason to
 #          wait on that one item while others sit unclaimed: the entrypoint
 #          takes the next candidate, at most lane_claims_pass_tries
@@ -395,7 +401,7 @@ lane_claims_order() {
     --argjson seed "$LANE_CLAIMS_HASH_SEED" --argjson factor "$LANE_CLAIMS_HASH_FACTOR" \
     --argjson mod "$LANE_CLAIMS_HASH_MODULUS" '
     def lane_hash: explode | reduce .[] as $c ($seed; (. * $factor + $c) % $mod);
-    def lane_tier: [(.end_user // false), (.priority_tier // 0)];
+    def lane_tier: [(.priority // false), (.end_user // false), (.priority_tier // 0)];
     def lane_mine: ((.claimed_by // "") | endswith("#" + $me));
     def lane_rank($mine):
       ("\(.repo // "")#\(.number // 0)" | lane_hash) as $item

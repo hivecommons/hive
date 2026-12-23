@@ -56,8 +56,10 @@ type StageTrackerRework struct {
 	// the PR since), in_progress (the clanker's relay holds the fix task)
 	// or pushed (a new head is up; re-review pending).
 	State string `json:"state"`
-	// Actor is who the signal is about: the author, or the clanker an
-	// operator rerouted the fix to.
+	// Actor is who the signal is about: the author, the clanker an
+	// operator rerouted the fix to, or - once a relay holds the fix task -
+	// the contributor whose relay is working it, who may be neither
+	// (hivecommons/hive#26249).
 	Actor string `json:"actor"`
 	// RequestedAt is when the request went out: the first nudge / 071 note
 	// when one was posted, else when the row entered the stage.
@@ -157,8 +159,14 @@ func stageTrackerReworkOwedBy(it StageTrackerItem) string {
 // ("Rebase failed · 2/2 — needs a person") has handed the head back, so it
 // neither makes the next move the hive's nor keeps a second writer off the
 // branch (hivecommons/hive#25969).
+//
+// An attempt that is only counted or routed is nobody's yet: it holds nothing
+// (hivecommons/hive#26488). A rebase the merge train asked for does.
 func stageTrackerRebaseInHand(it StageTrackerItem) bool {
-	return it.Rebase != nil && !it.Rebase.Exhausted
+	if it.Rebase == nil || it.Rebase.Exhausted {
+		return false
+	}
+	return it.Rebase.Delivered || (it.LeftTrain != nil && it.LeftTrain.Why == "rebasing")
 }
 
 // stageTrackerAuthorDCOReason reports a lane reason that asks the author to
@@ -179,7 +187,11 @@ type StageTrackerFixWork struct {
 	Ahead        int
 	InFlight     bool
 	DispatchedAt time.Time
-	Mode         string
+	// Holder is WHO holds the in-flight dispatch (the relay login, or
+	// login#instance), so a row that says it is being worked can name the
+	// worker instead of only the actor the tracker asked about.
+	Holder string
+	Mode   string
 	// NoPusher: nobody connected can push to the PR's branch, so the rework
 	// waits for someone who can (hivecommons/hive#25016). Set for a queued
 	// PR and for a 072 PR that is in no queue.
@@ -187,6 +199,10 @@ type StageTrackerFixWork struct {
 	// LentPush: the in-flight task was lent a push key
 	// (hivecommons/hive#25022).
 	LentPush bool
+	// Worker is the login of the relay that holds the in-flight task. The
+	// fix queue is global, so it can be another contributor than the one the
+	// lookup was asked about (hivecommons/hive#26249). Empty when unknown.
+	Worker string
 }
 
 // stageTrackerFixWorkLookup is the live fix-queue lookup the tracker uses:
@@ -263,7 +279,18 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 				continue
 			}
 			if w.InFlight {
-				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, actor, w.Mode
+				// The row names whoever holds the task now, not only the
+				// author it was first asked of (hivecommons/hive#26249):
+				// the dispatch's worker (its lease owner, else its holder),
+				// else the holder the lane booked it for, else the actor.
+				holder := strings.TrimSpace(w.Worker)
+				if holder == "" {
+					holder = strings.TrimSpace(w.Holder)
+				}
+				if holder == "" {
+					holder = actor
+				}
+				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, holder, w.Mode
 				out.LentPush = w.LentPush
 				if !w.DispatchedAt.IsZero() {
 					d := w.DispatchedAt
@@ -351,4 +378,25 @@ func stageTrackerReworkPushed(it StageTrackerItem, stage stagelabels.Stage, rec 
 // conflict, sign-off).
 func stageTrackerReworkAnswered(reason string) bool {
 	return stageTrackerPushNext(stagelabels.NeedsAuthor, reason) == pushNextReReview
+}
+
+// stageTrackerReworkWorkerClaimant makes the row's holder the contributor
+// whose relay is working its rework, when that is somebody other than the
+// author (hivecommons/hive#26249). The fix queue hands a returned PR to any
+// relay that can deliver the fix, so the author-derived claimant named the
+// wrong person for exactly the rows another contributor had taken over. A row
+// the claim ledger already names a holder for keeps that holder, and a row
+// its own author is working is left as it was.
+func stageTrackerReworkWorkerClaimant(it *StageTrackerItem) {
+	if it == nil || it.Rework == nil || it.Rework.State != reworkStateInProgress || it.Rework.Evidence != reworkEvidenceClaim {
+		return
+	}
+	worker := strings.TrimSpace(it.Rework.Actor)
+	if worker == "" || strings.EqualFold(worker, strings.TrimSpace(it.Author)) {
+		return
+	}
+	if c := it.Claimant; c != nil && c.Source != claimantSourceAuthor {
+		return
+	}
+	it.Claimant = &StageTrackerClaimant{Kind: claimantKindClanker, Login: worker, Since: it.Rework.Since, Source: claimantSourceFixQueue}
 }

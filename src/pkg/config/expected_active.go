@@ -66,7 +66,7 @@ func (c *Config) HasAnyCadence(agentName string) bool {
 // idleModeKey is the mode whose cadence entries serve as every other mode's
 // fallback — the governor's resolveCadence chain is current-mode entry →
 // idle-mode entry → none. Kept in step with the governor's own constant.
-const idleModeKey = "idle"
+const idleModeKey = IdleModeKey
 
 // ModeSchedulesIn reports whether the governor would find a cadence entry for
 // agentName in modeName, following the SAME chain the governor's

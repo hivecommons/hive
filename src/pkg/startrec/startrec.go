@@ -35,6 +35,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -176,6 +177,12 @@ type Options struct {
 	Memory func() (MemoryReading, bool)
 	// SetCrashOutput installs the crash file; nil uses debug.SetCrashOutput.
 	SetCrashOutput func(f *os.File) error
+	// Logger, when set, receives Heartbeat's persist failures: the first
+	// failing beat is logged at Warn and its recovery at Info, so a start
+	// record that stops persisting (disk full, permissions, a vanished output
+	// directory) never goes silent while LastSeenAlive goes stale
+	// (hivecommons/hive#26098). nil logs nothing.
+	Logger *slog.Logger
 }
 
 // Recorder is the running start's record. Its methods are safe for
@@ -191,6 +198,10 @@ type Recorder struct {
 	// not yet known; Heartbeat and Close settle it.
 	pending  string
 	crashErr error
+	// persistFailing is whether the last Heartbeat persist failed, so a
+	// persist failure is logged as it begins and as it ends, never per beat
+	// (hivecommons/hive#26098). The caller of Heartbeat holds r.mu.
+	persistFailing bool
 
 	beatOnce sync.Once
 	stopOnce sync.Once
@@ -347,7 +358,8 @@ func (r *Recorder) CrashOutputErr() error {
 
 // Heartbeat refreshes the last-seen-alive time and the memory reading, and
 // settles an overlapping previous run that has since closed or gone stale.
-// It does nothing once the record is closed.
+// It does nothing once the record is closed. A persist failure is reported to
+// opts.Logger as it begins and as it ends, never per beat.
 func (r *Recorder) Heartbeat() error {
 	if r == nil {
 		return nil
@@ -362,11 +374,33 @@ func (r *Recorder) Heartbeat() error {
 	if m := r.reading(now); m != nil {
 		r.st.Memory = m
 	}
-	return errors.Join(writeState(r.opts.Dir, r.st), r.settle(now))
+	err := errors.Join(writeState(r.opts.Dir, r.st), r.settle(now))
+	r.reportPersist(err)
+	return err
+}
+
+// reportPersist logs a persist failure's beginning and end. The heartbeat
+// loop discards Heartbeat's error, so without this a start record that stops
+// persisting fails silently: LastSeenAlive goes stale, an overlapping
+// previous run is never settled and the next start's verdict on this run is
+// wrong (hivecommons/hive#26098). The caller holds r.mu.
+func (r *Recorder) reportPersist(err error) {
+	if r.opts.Logger == nil {
+		return
+	}
+	switch {
+	case err != nil && !r.persistFailing:
+		r.persistFailing = true
+		r.opts.Logger.Warn("start record heartbeat failing; last-seen-alive is going stale and the next start cannot say how this run ended", "error", err)
+	case err == nil && r.persistFailing:
+		r.persistFailing = false
+		r.opts.Logger.Info("start record heartbeat recovered; last-seen-alive is fresh again")
+	}
 }
 
 // StartHeartbeat calls Heartbeat every interval until Close. Calls after the
-// first do nothing.
+// first do nothing. Persist failures the loop would otherwise discard are
+// reported through opts.Logger (see reportPersist).
 func (r *Recorder) StartHeartbeat(interval time.Duration) {
 	if r == nil || interval <= 0 {
 		return

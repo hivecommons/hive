@@ -268,6 +268,24 @@ func (s *Server) driveRebaseMerge(ctx context.Context, store *rebasemerge.Store,
 		}
 		obs.HeadByHive = byHive
 	}
+	if head := strings.TrimSpace(st.HeadSHA); head != "" && head != f.ApprovedHead && head != f.RebasedHead && f.HiveAuthored && !st.Merged {
+		// A hive-authored PR's new head is taken as the hive's own lane at
+		// work. That stops being true while a scanner worker holds the PR
+		// (a lane claim, a relay's fix task, or a hand-out booked moments
+		// ago): the worker's head is new content the approval never saw
+		// (hivecommons/hive#26253). Ask who committed it then, as for any
+		// other PR; a read error leaves the decision to the next tick.
+		if holder, held := s.ReviewFixerHeld(f.Repo, f.Number); held {
+			byHive, err := gh.CommitByHive(ctx, f.Repo, head)
+			if err != nil {
+				if s.logger != nil {
+					s.logger.Warn("rebase-then-merge: cannot tell who pushed the new head of a PR a scanner worker holds; waiting", "repo", f.Repo, "number", f.Number, "head", head, "held_by", holder, "error", err)
+				}
+				return
+			}
+			obs.HeadByWorker = !byHive
+		}
+	}
 	if st.Conflicting() {
 		if files, err := gh.PRConflictCandidates(ctx, f.Repo, st.BaseRef, st.HeadSHA); err == nil {
 			obs.ConflictFiles = files
@@ -398,7 +416,17 @@ type StageTrackerRebase struct {
 	Exhausted bool   `json:"exhausted"`
 	Head      string `json:"head,omitempty"`
 	Text      string `json:"text"`
+	// Delivered is true while the current attempt has been handed to the
+	// fixer by a delivered kick and has not timed out: the fixer has the
+	// rebase in hand now. An attempt that is only routed, or still to come,
+	// is waiting behind the fixer's one session, and a scanner worker may
+	// take the PR meanwhile (hivecommons/hive#26253).
+	Delivered bool `json:"delivered,omitempty"`
 }
+
+// stageTrackerRebaseQueuedWord leads the rebase text while no worker holds the
+// attempt.
+const stageTrackerRebaseQueuedWord = "Rebase queued"
 
 // applyRebaseAttempts stamps rebase onto PR rows with an open conflict
 // episode in the fixer's attempts ledger; a dispatched attempt names the
@@ -417,7 +445,13 @@ func applyRebaseAttempts(items []StageTrackerItem, now time.Time) {
 		if !ok {
 			continue
 		}
-		it.Rebase = &StageTrackerRebase{Attempt: min(max(a.Count(), 1), rebasemerge.MaxRebaseAttempts), Max: rebasemerge.MaxRebaseAttempts, Exhausted: a.Exhausted(), Head: rebaseMergeShortSHA(a.Head()), Text: rebasemerge.AttemptTextAt(a, now)}
+		it.Rebase = &StageTrackerRebase{Attempt: min(max(a.Count(), 1), rebasemerge.MaxRebaseAttempts), Max: rebasemerge.MaxRebaseAttempts, Exhausted: a.Exhausted(), Head: rebaseMergeShortSHA(a.Head()), Text: rebasemerge.AttemptTextAt(a, now),
+			Delivered: !a.Exhausted() && a.Delivered()}
+		if !a.Exhausted() && !it.Rebase.Delivered {
+			// Counted or routed, but no worker has it: "Rebasing" would name
+			// work nobody is doing (hivecommons/hive#26488).
+			it.Rebase.Text = stageTrackerRebaseQueuedWord + strings.TrimPrefix(it.Rebase.Text, "Rebasing")
+		}
 	}
 }
 

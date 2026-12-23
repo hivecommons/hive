@@ -73,38 +73,66 @@ func delegatedCompetingNumbers(items []StageTrackerItem, repo string, pr *gh.Pul
 	return numbers
 }
 
-func (s *Server) gatherDelegatedPRContext(ctx context.Context, repo string, pr *gh.PullRequest, in *delegatedecision.Input) error {
+func (s *Server) gatherDelegatedPRContext(ctx context.Context, repo string, pr *gh.PullRequest, in *delegatedecision.Input, trackerMaxAge time.Duration) error {
 	owner, name, _ := strings.Cut(repo, "/")
 	now := time.Now().UTC()
 	in.HumanAuthor = s.delegatedHumanAuthor(in.Labels)
 	in.OwnerAuthor = s.delegatedOwnerLogin(in.Author)
 	// A person's PR is never a contributor with an expected connected hive;
-	// "offline" has no meaning for it (hivecommons/hive#15202).
-	if !in.HiveAuthored && !in.PersonAuthored() {
+	// "offline" has no meaning for it (hivecommons/hive#15202). The author's
+	// activity and the competing PRs are separate forge reads, so they run
+	// side by side; the activity error is still reported first.
+	online, onlineErr, activity := true, error(nil), make(chan struct{})
+	needOnline := !in.HiveAuthored && !in.PersonAuthored()
+	if needOnline {
 		window := config.DefaultPresenceWindow
 		if s.deps.Config != nil {
 			window = s.deps.Config.Governor.Labels.Stage.EffectivePresenceWindow()
 		}
-		online, err := s.delegatedContributorOnline(ctx, owner, name, pr, now.Add(-window))
-		if err != nil {
-			return fmt.Errorf("reading contributor activity: %w", err)
-		}
+		go func() {
+			defer close(activity)
+			online, onlineErr = s.delegatedContributorOnline(ctx, owner, name, pr, now.Add(-window))
+		}()
+	} else {
+		close(activity)
+	}
+	competing, competingErr := s.delegatedCompeting(ctx, repo, pr, now, trackerMaxAge)
+	<-activity
+	if onlineErr != nil {
+		return fmt.Errorf("reading contributor activity: %w", onlineErr)
+	}
+	if needOnline {
 		in.ContributorOnline = online
 	}
+	if competingErr != nil {
+		return competingErr
+	}
+	in.Competing = append(in.Competing, competing...)
+	in.IssueClaimHolder, in.IssueClaimIssue = s.delegatedIssueClaimHolder(repo, pr)
+	in.TrainDuplicateOf, in.TrainDuplicateIssue = delegatedTrainDuplicate(s.stageStoreOrShared(), repo, pr.GetNumber())
+	in.ClaimConflictWith, in.ClaimConflictIssue = delegatedClaimConflict(s.stageStoreOrShared(), repo, pr.GetNumber())
+	return nil
+}
+
+// delegatedCompeting reads the open PRs that cover the same issue as pr: the
+// board's own issue/PR pairing names them, and each is read live for its
+// mergeability. trackerMaxAge is how old the published pairing may be
+// (delegatedTrackerItems).
+func (s *Server) delegatedCompeting(ctx context.Context, repo string, pr *gh.PullRequest, now time.Time, trackerMaxAge time.Duration) ([]delegatedecision.CompetingPR, error) {
+	owner, name, _ := strings.Cut(repo, "/")
+	var out []delegatedecision.CompetingPR
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
 	if status == nil {
-		return errDelegatedNoSnapshot
+		return nil, errDelegatedNoSnapshot
 	}
-	// The stage store carries the "covered by PR #N" claim records the
-	// snapshot alone does not; the live tracker reads it the same way.
-	items := s.buildStageTracker(status, s.stageStoreOrShared(), now).Items
+	items := s.delegatedTrackerItems(status, now, trackerMaxAge)
 	api := s.deps.GHClient.GoGitHub()
 	for _, number := range delegatedCompetingNumbers(items, repo, pr) {
 		other, _, err := api.PullRequests.Get(ctx, owner, name, number)
 		if err != nil {
-			return fmt.Errorf("reading competing PR %s#%d: %w", repo, number, err)
+			return nil, fmt.Errorf("reading competing PR %s#%d: %w", repo, number, err)
 		}
 		// Enumeration can lag a close/merge; release-line siblings are not duplicates.
 		if other.GetState() != "open" || other.GetMerged() || other.GetBase().GetRef() != pr.GetBase().GetRef() {
@@ -119,12 +147,12 @@ func (s *Server) gatherDelegatedPRContext(ctx context.Context, repo string, pr *
 			// or are still pending has not proven anything yet.
 			summary, err := github.SummarizeCommitChecks(ctx, api, owner, name, other.GetHead().GetSHA())
 			if err != nil {
-				return fmt.Errorf("reading checks for competing PR %s#%d: %w", repo, number, err)
+				return nil, fmt.Errorf("reading checks for competing PR %s#%d: %w", repo, number, err)
 			}
 			mergeable = len(summary.Red) == 0 && summary.Pending == 0 && summary.Green > 0
 		}
 		winner, _ := delegatedTrainDuplicate(s.stageStoreOrShared(), repo, number)
-		in.Competing = append(in.Competing, delegatedecision.CompetingPR{
+		out = append(out, delegatedecision.CompetingPR{
 			Number: number, HiveAuthored: s.deps.GHClient.IsHiveAuthorLogin(other.GetUser().GetLogin()),
 			PersonAuthored: s.delegatedPersonAuthoredCompetitor(other),
 			Mergeable:      mergeable,
@@ -132,10 +160,28 @@ func (s *Server) gatherDelegatedPRContext(ctx context.Context, repo string, pr *
 			HeldDuplicate:  winner == pr.GetNumber(),
 		})
 	}
-	in.IssueClaimHolder, in.IssueClaimIssue = s.delegatedIssueClaimHolder(repo, pr)
-	in.TrainDuplicateOf, in.TrainDuplicateIssue = delegatedTrainDuplicate(s.stageStoreOrShared(), repo, pr.GetNumber())
-	in.ClaimConflictWith, in.ClaimConflictIssue = delegatedClaimConflict(s.stageStoreOrShared(), repo, pr.GetNumber())
-	return nil
+	return out, nil
+}
+
+// delegatedTrackerItems are the stage tracker's rows, for the issue/PR
+// pairing. Rows published within maxAge are used as they are: the preview must
+// not wait for a tracker build, which runs beside it anyway for the board the
+// dialog was opened from. With maxAge 0 (the decision itself), or with nothing
+// published that recently, the tracker is built here.
+//
+// The rows are shared with every other reader; callers must not change them.
+func (s *Server) delegatedTrackerItems(status *StatusPayload, now time.Time, maxAge time.Duration) []StageTrackerItem {
+	if maxAge > 0 {
+		s.stageTrackerCacheMu.Lock()
+		items, at := s.stageTrackerCache.items, s.stageTrackerCache.generatedAt
+		s.stageTrackerCacheMu.Unlock()
+		if items != nil && now.Sub(at) < maxAge {
+			return items
+		}
+	}
+	// The stage store carries the "covered by PR #N" claim records the
+	// snapshot alone does not; the live tracker reads it the same way.
+	return s.buildStageTracker(status, s.stageStoreOrShared(), now).Items
 }
 
 // delegatedPersonAuthoredCompetitor reports whether a competing PR was
@@ -319,6 +365,8 @@ func (s *Server) delegatedContributorOnline(ctx context.Context, owner, repo str
 	}
 	api := s.deps.GHClient.GoGitHub()
 	number := pr.GetNumber()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	sources := []func(page int) ([]delegatedActivity, *gh.Response, error){
 		func(page int) ([]delegatedActivity, *gh.Response, error) {
 			commits, resp, err := api.PullRequests.ListCommits(ctx, owner, repo, number, &gh.ListOptions{PerPage: 100, Page: page})
@@ -356,21 +404,49 @@ func (s *Server) delegatedContributorOnline(ctx context.Context, owner, repo str
 			return out, resp, err
 		},
 	}
+	// The four listings are independent; the first one that shows the
+	// author stops the others. Every listing is waited for, so none outlives
+	// the call.
+	type result struct {
+		online bool
+		err    error
+	}
+	results := make(chan result, len(sources))
 	for _, fetch := range sources {
-		for page := 1; ; page++ {
-			events, resp, err := fetch(page)
-			if err != nil {
-				return false, err
-			}
-			for _, e := range events {
-				if recent(e.Login, e.At) {
-					return true, nil
+		go func() {
+			for page := 1; ; page++ {
+				events, resp, err := fetch(page)
+				if err != nil {
+					results <- result{err: err}
+					return
+				}
+				for _, e := range events {
+					if recent(e.Login, e.At) {
+						results <- result{online: true}
+						return
+					}
+				}
+				if resp == nil || resp.NextPage == 0 {
+					results <- result{}
+					return
 				}
 			}
-			if resp == nil || resp.NextPage == 0 {
-				break
-			}
+		}()
+	}
+	online := false
+	var firstErr error
+	for range sources {
+		r := <-results
+		switch {
+		case r.online:
+			online = true
+			stop()
+		case r.err != nil && firstErr == nil && !online:
+			firstErr = r.err
 		}
 	}
-	return false, nil
+	if online {
+		return true, nil
+	}
+	return false, firstErr
 }
