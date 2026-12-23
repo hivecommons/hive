@@ -150,6 +150,11 @@ Structural changes were gated by public
   ([#5691](https://github.com/hivecommons/hive/issues/5691),
   [RFC doc](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5691-constellation.md),
   [#5796](https://github.com/hivecommons/hive/pull/5796)).
+  Of those, only phase 1 (repo-claim overlap warnings) shipped; the
+  remaining slices are enumerated with their RFC-settled shapes —
+  charters first, because a charter makes an overlap warning
+  actionable — in the constellation follow-ups tracker
+  ([#26148](https://github.com/hivecommons/hive/issues/26148)).
 - **Per-repo policy scoping.** Decided on [#6208](https://github.com/hivecommons/hive/issues/6208) (closed 2026-09-09): one repo-scoped policy model for pause ([#6211](https://github.com/hivecommons/hive/issues/6211)) and per-repo agents ([#6215](https://github.com/hivecommons/hive/issues/6215)) is accepted and shipped — see [repo pause](src/docs/repo-pause.md) and [per-repo agents](src/docs/per-repo-agents.md); per-repo ACMM levels were **not** accepted (#6111 on hold, #6235 declined). Hive-wide ACMM remains the ceiling.
 - **Commons contributor-onboarding health.** Gap, not yet a workstream —
   the public Commons join funnel (`just contribute-tui` →
