@@ -251,7 +251,7 @@ Workstreams (details and sequencing in
 on `v4` or `v5`. Since the #23260 re-cut, `candidate` (and `stable`, promoted
 from it) is built from `v6` and `edge` from `v7` (v6 plus crux), so operators
 on any of those channels run these surfaces; only operators pinned to the v5
-line (`v5-latest`, or `latest` while v5 still writes it, #25245) do not have them:
+line (`v5-latest`, its only channel since #25615) do not have them:
 
 - **`pkg/chat` spine** — the transport-agnostic core of the Discord bot
   (command router, dashboard REST/SSE client, notification fan-out) so every

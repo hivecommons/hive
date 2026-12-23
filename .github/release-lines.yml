@@ -37,9 +37,9 @@
 # tagged-release.yml like v5 does. Channel ownership moved afterwards, and
 # again in the 2026-12-11 re-cut (#23260): v6 now publishes `candidate` and
 # owns the `stable`/`:latest` promotion (promote-stable.yml runs from the
-# default branch, v6); v7 publishes `edge`; v5 still writes `:latest`
-# (and may retag `candidate` until #23194 merges) until a v5-side change lands
-# (#25245). See src/docs/release-line-guard.md, "Cutting a new release line",
+# default branch, v6); v7 publishes `edge`; v5 publishes only `v5-latest`
+# (it stopped retagging `candidate` with #23194 and stopped writing `:latest`
+# with #25615, #25245). See src/docs/release-line-guard.md, "Cutting a new release line",
 # and src/docs/releases.md.
 release_lines: [v5, v6, v7]
 
