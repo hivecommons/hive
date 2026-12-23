@@ -3176,8 +3176,8 @@ not acquired by Runner of type hosted even after multiple attempts" on it, and
 ends the run `failure`. Nobody cancelled that run and none of its code ran. With
 `auto_merge.ci_rerun.enabled: true` the stage pass re-runs the failed jobs of
 such a run, within the same `max_per_head` bound, when every job of the run that
-neither passed nor was skipped is `cancelled`, has no runner and no steps, and
-carries that annotation. Any other `failure` run on the head stops it, because
+neither passed, was skipped nor ended `neutral` is `cancelled`, has no runner
+and no steps, and carries that annotation. Any other `failure` run on the head stops it, because
 that one needs a fix. Where GitHub refuses this re-run, the row stays a failed
 optional run for a person.
 
