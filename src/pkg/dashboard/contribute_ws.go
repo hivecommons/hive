@@ -1879,6 +1879,9 @@ type ContributeWSHub struct {
 	// fixPushAccessHook replaces fixPushAccessFor's GitHub reads (PR facts
 	// and repository permission) with a direct answer; a test hook.
 	fixPushAccessHook func(login, repo string, number int) fixAccess
+	// unfinishedDraftHook replaces readUnfinishedDraftFacts's GitHub read of
+	// the draft pull request that covers an issue; a test hook.
+	unfinishedDraftHook func(ctx context.Context, repo string, number int) (unfinishedDraftFacts, error)
 	// fixPushFacts caches the PR facts fixPushAccessFor reads (author, head
 	// repository, maintainer_can_modify) by repo#number, and fixPushLevels
 	// the write-permission answer by repository and login
