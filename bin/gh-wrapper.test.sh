@@ -1086,6 +1086,10 @@ CAPTURE_EXTRA_ENV=()
 CLAIM_ASK_DIR="${WORK_DIR}/pr-ask"
 _start_fake_relay() {
   local dir="$1" answer="$2"
+  # One relay at a time: a watcher left from the previous case would answer
+  # this case's ask with the previous answer.
+  _stop_fake_relays
+  rm -f "${dir}"/ask-*.json "${dir}"/ask-*.json.result
   # A relay that answers asks: the marker file the wrapper requires, plus a
   # short-lived watcher that answers every ask file it sees.
   mkdir -p "$dir"
