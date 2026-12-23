@@ -1555,7 +1555,11 @@ hive-authored row, since there is no author relay to keep it for.
   handed to a credentialed session.
 - **What is offered.** A row with a defect a push repairs: the branch conflicts
   with its base or wears `needs-rebase`, a check on the current head is red, or
-  a reviewer asked for changes on it. A row with none of these is not rework.
+  a reviewer asked for changes on the current head — a request the row's
+  reason recorded on a commit the PR has since replaced is not offered: the
+  author pushed past it, so it waits on the reviewer to look again, not on a
+  worker ([#26470](https://github.com/hivecommons/hive/issues/26470)). A row
+  with none of these is not rework.
   Not offered at all: a fork the hive cannot push, a superseded PR, and a row
   that waits on a person or a dependency (`needs-human`, `needs-decision`,
   `blocked`, a draft).
