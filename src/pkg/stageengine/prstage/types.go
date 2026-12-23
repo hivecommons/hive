@@ -70,6 +70,7 @@ type Detail struct {
 	// not by the lanes.
 	DCO                 stagelabels.DCOState
 	DCOTotal            int
+	FirstCommitAt       time.Time // zero when the commits were not read this pass
 	DCOUnsigned         int
 	DCOUnsignedHive     int
 	DCOUnsignedOther    int
