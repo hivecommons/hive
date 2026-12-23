@@ -1,1 +1,0 @@
-- An issue covered by two open pull requests stays covered by the remaining one when the other is closed, instead of being staged actionable and handed to another agent for a duplicate PR ([#26307](https://github.com/hivecommons/hive/issues/26307)).
