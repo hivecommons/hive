@@ -19,6 +19,7 @@ type relayRoleAuth struct {
 	tier         string // alice's trust tier; empty means trusted
 	clankerRoles []string
 	grants       []config.ClankerAgentGrant
+	seed         func(*Server) // optional: runs after config, before the relay dials
 }
 
 // dialRelayAskingRole seeds alice with no owner-assigned role, connects one
@@ -43,6 +44,9 @@ func dialRelayAskingRole(t *testing.T, cfg relayRoleAuth) (*Server, WSMessage) {
 	deps.Config.Agents[cfg.role] = config.AgentConfig{Role: cfg.role, Enabled: true}
 	deps.Config.Hub.ClankerAgentRoles = cfg.clankerRoles
 	deps.Config.Hub.ClankerAgentGrants = cfg.grants
+	if cfg.seed != nil {
+		cfg.seed(s)
+	}
 	ts := httptest.NewServer(s.mux)
 	t.Cleanup(ts.Close)
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
@@ -121,5 +125,21 @@ func TestRelayRequestedRoleBelowTierFloorIsRefused(t *testing.T) {
 	})
 	if auth.Type != "auth_failed" || !strings.Contains(auth.Reason, "trust tier") {
 		t.Fatalf("a role relay below the tier floor must be refused naming the tier, got type=%q reason=%q", auth.Type, auth.Reason)
+	}
+}
+
+// A relay's own role request meets the grant's max_runners at connect time:
+// a login already at its cap is refused with the cap reason, not admitted.
+func TestRelayRequestedRoleRefusedAtMaxRunners(t *testing.T) {
+	_, auth := dialRelayAskingRole(t, relayRoleAuth{
+		role:         "scanner",
+		clankerRoles: []string{"scanner"},
+		grants:       []config.ClankerAgentGrant{{Login: "alice", Role: "scanner", MaxRunners: 1}},
+		seed: func(s *Server) {
+			registerClankerRunner(s.contributeHub, "alice-1", "alice", "scanner")
+		},
+	})
+	if auth.Type != "auth_failed" || !strings.Contains(auth.Reason, "max_runners") {
+		t.Fatalf("refusal should name max_runners, got %+v", auth)
 	}
 }

@@ -17,34 +17,7 @@ import (
 // relay that asks for the reviewer role, and returns the server's answer.
 func dialRelayAsReviewer(t *testing.T, grants []config.ClankerAgentGrant) (*Server, WSMessage) {
 	t.Helper()
-	setupContributeEnv(t)
-	token := "tok-" + randomHex(8)
-	if err := saveContributorProfile(&ContributorProfile{
-		GitHubUsername:    "alice",
-		ContributorID:     "c-alice",
-		RegistrationToken: sha256Hex(token),
-		TrustTier:         "trusted",
-	}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	s, deps := apiServer(t)
-	deps.Config.Agents["reviewer"] = config.AgentConfig{Role: "reviewer", Enabled: true}
-	deps.Config.Hub.ClankerAgentRoles = []string{"reviewer"}
-	deps.Config.Hub.ClankerAgentGrants = grants
-	ts := httptest.NewServer(s.mux)
-	t.Cleanup(ts.Close)
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	if msg := readMsg(t, conn); msg.Type != "auth_challenge" {
-		t.Fatalf("challenge = %+v", msg)
-	}
-	if err := conn.WriteJSON(WSMessage{Type: "auth_response", RegistrationToken: token, CLIBackend: "claude", Model: "sonnet", Role: "reviewer"}); err != nil {
-		t.Fatalf("auth write: %v", err)
-	}
-	return s, readMsg(t, conn)
+	return dialRelayAskingRole(t, relayRoleAuth{role: "reviewer", clankerRoles: []string{"reviewer"}, grants: grants})
 }
 
 func TestRelayRequestedReviewerWithGrantJoinsClankerPath(t *testing.T) {

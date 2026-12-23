@@ -76,9 +76,11 @@ func hasAgentRoleGrant(profile *ContributorProfile, role string) bool {
 	return false
 }
 
-// roleClaimAllowed is the ordinary contributor-relay role claim: the role
-// must be one hub.contribute_delegatable_roles permits. It is the historical
-// path and is unchanged.
+// roleClaimAllowed is the delegated-role claim: the role must be one
+// hub.contribute_delegatable_roles permits. Since #26319 a relay's own
+// HIVE_AGENT_ROLE request no longer takes this path on a configured hub (it
+// meets the ClankeR grant gate); only owner-assigned delegated roles, the
+// coverage re-check and no-config hubs do.
 func (h *ContributeWSHub) roleClaimAllowed(c *ContributorConnection, role string) (bool, string) {
 	return h.roleClaimAllowedForRunner(c, role, false)
 }
@@ -131,7 +133,7 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 	if role == scheduler.RoleHiveDoctor {
 		return h.hiveDoctorClaimAllowed(c, role, clankerAgent)
 	}
-	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+	if !h.hasLiveRoleConfig() {
 		// Unit-test and legacy no-config hubs have no work-selector config to
 		// consult. Preserve their historical "role is a display label" behavior;
 		// real hives have Config and are gated below before any role-shaped task.

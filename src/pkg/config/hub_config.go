@@ -597,7 +597,9 @@ type HubConfig struct {
 	// backward-compatible auto-accept default via IsContributeRequireExplicitAccept().
 	ContributeRequireExplicitAccept *bool `yaml:"contribute_require_explicit_accept,omitempty"`
 	// ContributeDelegatableRoles is the hive-wide allow-list of spoke agent roles
-	// a contributor relay may request via HIVE_AGENT_ROLE / auth_response.role.
+	// an owner may assign to a contributor ("Acting as"). It does NOT govern a
+	// relay's own HIVE_AGENT_ROLE / auth_response.role request: since #26319
+	// that is checked against ClankerAgentRoles and ClankerAgentGrants.
 	// Empty means the safe default set: scanner, quality, outreach. Privileged roles
 	// (ci-maintainer, sec-check, architect) must be explicitly listed here AND
 	// granted on the contributor profile; supervisor is never delegatable.
