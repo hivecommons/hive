@@ -62,7 +62,11 @@ func runPROverlapTrials(ctx context.Context, ghClient *github.Client, cfg *confi
 	}
 	opts := prOverlapAnalyzeOptions(pcfg)
 	budget := pcfg.TrialMerge.EffectiveMaxPerPass()
-	for _, repo := range ghClient.Repositories() {
+	for _, configured := range ghClient.Repositories() {
+		// The recorder files heads under owner/name; a configured bare name
+		// resolves against the client's organization the same way.
+		owner, name := ghClient.SplitRepo(configured)
+		repo := owner + "/" + name
 		if len(store.CurrentHeads(repo)) == 0 {
 			continue
 		}
