@@ -7,13 +7,16 @@
 # Netlify wait — are pinned since #26154 by
 # src/deploy/test_hive_snapshot_unit_contract.sh; this suite does not repeat
 # them. What it owns is the freshness probe: that a stale published page
-# reads as NOT-fresh on the dashboard health surface, and — the defect the
-# review on this PR filed — that the probe does not read stale merely
-# because its target moved. dashboard/snapshot-freshness.sh defaulted to
-# kubestellar.io/live/hive, which kubestellar/docs#6838 retired: the URL now
-# answers HTTP 301 to https://hive.hivecommons.dev/, and the probe's curl ran
-# without -L, so the page body never arrived and the probe read stale even
-# right after a successful publish.
+# reads as NOT-fresh on the dashboard health surface, that the probe does
+# not read stale merely because its target moved (the defect the first
+# review on this PR filed: dashboard/snapshot-freshness.sh defaulted to
+# kubestellar.io/live/hive, which kubestellar/docs#6838 retired — the URL
+# answers HTTP 301 to https://hive.hivecommons.dev/, and the probe's curl
+# ran without -L, so the page body never arrived), and — the defect the
+# second review filed — that a page which is not a snapshot page reads
+# UNVERIFIABLE (-1), not a false red: the redirect target serves the live
+# dashboard with no baked timestamp, so a "stale" verdict there would be
+# permanently false in the default configuration.
 #
 # WHY THIS RUNS THE PROBE INSTEAD OF GREPPING FOR IT. The property that
 # matters is a verdict: does a stale published page read as NOT-fresh on the
@@ -97,6 +100,7 @@ else
   snap_page 60 > "${WORK}/fresh.html"
   snap_page 7200 > "${WORK}/stale.html"
   echo '<html>no baked timestamp</html>' > "${WORK}/nots.html"
+  echo "const _snapTs = 'not-a-date';" > "${WORK}/badts.html"
 
   if [ "$(run_probe "${WORK}/fresh.html")" = "1" ]; then
     hive_test_pass "a page built a minute ago reads fresh"
@@ -112,11 +116,22 @@ else
       "a stale public page reads fresh — the exact silent-stale window #26070 files"
   fi
 
-  if [ "$(run_probe "${WORK}/nots.html")" = "0" ]; then
-    hive_test_pass "a page without the baked timestamp reads not-fresh"
+  # The default URL serves the live dashboard, not a snapshot page: a served
+  # page without the baked timestamp must read UNVERIFIABLE (-1), not stale —
+  # a false red there is permanently wrong in the default configuration,
+  # which is the defect the second review filed.
+  if [ "$(run_probe "${WORK}/nots.html")" = "-1" ]; then
+    hive_test_pass "a page without the baked timestamp reads unverifiable (-1)"
   else
-    hive_test_fail "a page without the baked timestamp reads not-fresh" \
-      "a page that cannot be verified as fresh must not read fresh"
+    hive_test_fail "a page without the baked timestamp reads unverifiable (-1)" \
+      "a served page that is not a snapshot page reads stale (0): at the default URL that is a permanently false red — it must read gray (-1) instead"
+  fi
+
+  if [ "$(run_probe "${WORK}/badts.html")" = "-1" ]; then
+    hive_test_pass "a page with an unparseable timestamp reads unverifiable (-1)"
+  else
+    hive_test_fail "a page with an unparseable timestamp reads unverifiable (-1)" \
+      "a timestamp that cannot be parsed is no evidence of age; reporting stale (0) claims evidence the probe does not have"
   fi
 
   if [ "$(run_probe "${WORK}/missing.html")" = "0" ]; then
@@ -225,15 +240,40 @@ else
 fi
 
 # The no-token exit must run BEFORE the gate and carry the probe's verdict,
-# not an unknown placeholder: in the no-token state the publisher is down too
-# (it needs the same token), so the dot must read red, not gray. The exit is
-# the pre-gate block that echoes $page_snapshot_ok; the gate's own no-token
+# not an unknown placeholder: 0 when the page probe saw a stale or
+# unreachable target (in the no-token state the publisher is down too — it
+# needs the same token), -1 when the probe could not verify. The exit is the
+# pre-gate block that echoes $page_snapshot_ok; the gate's own no-token
 # branch (snapshot:-1, from #26154) stays as the shadowed backstop.
 if grep -Eq 'echo.*\$page_snapshot_ok' "$HEALTH"; then
   hive_test_pass "the pre-gate no-token exit emits the page probe's verdict"
 else
   hive_test_fail "the pre-gate no-token exit emits the page probe's verdict" \
-    "the no-token fallback hardcodes an unknown placeholder; in the no-token state the publisher is down too, so the dot must read red"
+    "the no-token fallback hardcodes an unknown placeholder; in the no-token state the publisher is down too, so a genuinely stale target must still read red"
+fi
+
+# The probe's verdict must survive the wiring: health-check.sh normalizes the
+# probe's output, and the normalization must pass -1 through. A guard that
+# collapses everything non-1 to 0 turns the unverifiable case into the false
+# red the review filed.
+if grep -qF '1|0|-1)' "$HEALTH"; then
+  hive_test_pass "health-check.sh preserves the probe's -1 (unverifiable) verdict"
+else
+  hive_test_fail "health-check.sh preserves the probe's -1 (unverifiable) verdict" \
+    "the normalization squashes the probe's three-state verdict; the unverifiable case reads as a false red"
+fi
+
+# The freshness window must not change meaning with token presence: the page
+# probe and the repo-based probe read the same HEALTH_SNAPSHOT_MAX_AGE_SECONDS
+# env var, so their defaults must agree — two different defaults silently
+# move the window by the difference depending on which probe answers.
+PROBE_WINDOW="$(grep -oE 'HEALTH_SNAPSHOT_MAX_AGE_SECONDS:-[^}]*' "$PROBE" | head -1 | sed 's/^HEALTH_SNAPSHOT_MAX_AGE_SECONDS:-//')"
+HEALTH_WINDOW="$(grep -oE 'HEALTH_SNAPSHOT_MAX_AGE_SECONDS:-[^}]*' "$HEALTH" | head -1 | sed 's/^HEALTH_SNAPSHOT_MAX_AGE_SECONDS:-//')"
+if [ -n "$PROBE_WINDOW" ] && [ "$PROBE_WINDOW" = "$HEALTH_WINDOW" ]; then
+  hive_test_pass "the page probe and the repo probe share one freshness-window default (${PROBE_WINDOW}s)"
+else
+  hive_test_fail "the page probe and the repo probe share one freshness-window default" \
+    "page probe defaults to '${PROBE_WINDOW:-unset}'s, health-check.sh to '${HEALTH_WINDOW:-unset}'s: the window silently changes with token presence"
 fi
 
 # With a token present, the verdict must come from the repo-based probe

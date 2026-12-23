@@ -8,8 +8,9 @@ unset GITHUB_TOKEN
 # ── Public snapshot freshness, page probe (#26070) ───────────────────────────
 # dashboard/snapshot-freshness.sh fetches the page HEALTH_SNAPSHOT_URL points
 # at, follows redirects, and reads the build timestamp build-snapshot.mjs
-# bakes in (1 = fresh, 0 = stale or unverifiable). It needs no token, so it
-# runs up here, before the gate.
+# bakes in. It prints a three-state verdict — 1 fresh, 0 stale or
+# unreachable, -1 unverifiable — and needs no token, so it runs up here,
+# before the gate.
 #
 # With a token present, the repo-based probe below OVERRIDES this verdict:
 # a commit landed on the docs publish path is the freshness signal that
@@ -19,16 +20,23 @@ unset GITHUB_TOKEN
 # HEALTH_SNAPSHOT_URL for operators whose snapshot pages are served
 # somewhere reachable.
 page_snapshot_ok="$(bash "$(cd "$(dirname "$0")" && pwd)/snapshot-freshness.sh")"
-[ "$page_snapshot_ok" = "1" ] || page_snapshot_ok=0
+case "$page_snapshot_ok" in
+  1|0|-1) ;;
+  *) page_snapshot_ok=-1 ;; # a probe that produced no recognized verdict is
+                            # unverifiable, not stale
+esac
 
 # A missing App token is itself one of the publisher's silent early-exit
 # failures, and it is exactly then that every check below falls back — the
 # freshness dot must not fall back with them. Handle the no-token exit HERE,
 # before the gate, so the fallback JSON carries the verdict the token-less
-# probe just produced instead of an unknown placeholder. The gate below keeps
-# its own no-token branch (unchanged from #26154) for the case where a token
-# appears between the two checks; this early exit is what makes the
-# fallback's snapshot item real.
+# probe just produced instead of an unknown placeholder: 0 only when the page
+# probe actually saw a stale or unreachable target, -1 when it could not
+# verify — the default URL serves the live dashboard, not a snapshot page,
+# and that must read gray, not as a false red. The gate below keeps its own
+# no-token branch (unchanged from #26154) for the case where a token appears
+# between the two checks; this early exit is what makes the fallback's
+# snapshot item real.
 if [[ ! -f /var/run/hive-metrics/gh-app-token.cache && -z "${HIVE_GITHUB_TOKEN:-}" ]]; then
   echo '{"error":"no hive app token available"}' >&2
   echo '{"ci":0,"brew":-1,"helm":-1,"nightlyRel":-1,"weeklyRel":-1,"weekly":-1,"hourly":-1,"snapshot":'$page_snapshot_ok'}'

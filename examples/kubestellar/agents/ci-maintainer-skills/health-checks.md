@@ -11,7 +11,7 @@ You own the health panel on the hive dashboard. Every pass, check these and **fi
 /tmp/hive/dashboard/health-check.sh
 ```
 
-This returns JSON with: `ci`, `brew`, `helm`, `nightly`, `nightlyRel`, `weekly`, `weeklyRel`, `hourly`, `snapshot`, plus one key per configured deploy job — `deploy_vllm_d`, `deploy_pok_prod` (the hardcoded fallback emits `vllm`, `pokprod`) (1=ok, 0=fail, -1=unknown). `snapshot` is the public snapshot freshness verdict: with an App token it comes from the docs-repo probe (1 = the publish path in `kubestellar/docs` received a commit inside the window); without one it falls back to `dashboard/snapshot-freshness.sh` reading the build timestamp baked into the page `HEALTH_SNAPSHOT_URL` points at (0 = stale or unverifiable).
+This returns JSON with: `ci`, `brew`, `helm`, `nightly`, `nightlyRel`, `weekly`, `weeklyRel`, `hourly`, `snapshot`, plus one key per configured deploy job — `deploy_vllm_d`, `deploy_pok_prod` (the hardcoded fallback emits `vllm`, `pokprod`) (1=ok, 0=fail, -1=unknown). `snapshot` is the public snapshot freshness verdict: with an App token it comes from the docs-repo probe (1 = the publish path in `kubestellar/docs` received a commit inside the window); without one it falls back to `dashboard/snapshot-freshness.sh` reading the build timestamp baked into the page `HEALTH_SNAPSHOT_URL` points at (0 = stale or unreachable, -1 = unverifiable — the page served but carries no baked timestamp, which is the default URL's answer).
 
 **When a check is red (0) — you MUST fix it via PR, not just report it:**
 
@@ -44,7 +44,7 @@ This returns JSON with: `ci`, `brew`, `helm`, `nightly`, `nightlyRel`, `weekly`,
 | **Deploys** | Build and Deploy KC (vLLM-d job, PokProd job) | `deploy_vllm_d`, `deploy_pok_prod` |
 | **Snapshot** | hive-snapshot.timer → `dashboard/publish-snapshot.sh` (public snapshot pages) | `snapshot` |
 
-**When `snapshot` is red (0):** the snapshot publisher has not landed a fresh build inside the probe's window — either no fresh commit on the docs publish path (`public/live/hive` in `kubestellar/docs`), or, in the no-token fallback, the probed page is stale or unverifiable. Pull the publisher's journal (`journalctl -u hive-snapshot.service -n 200` — it is a system unit running as `dev`, installed under `/etc/systemd/system`, so its logs land in the system journal, not the user manager's), diagnose why `publish-snapshot.sh` failed (missing GitHub App token, docs clone/fetch, rejected `gh pr create`, Netlify deploy-preview wait), and fix it via PR like any other red check.
+**When `snapshot` is red (0):** the snapshot publisher has not landed a fresh build inside the probe's window — either no fresh commit on the docs publish path (`public/live/hive` in `kubestellar/docs`), or, in the no-token fallback, the probed page is stale or its target is unreachable. Pull the publisher's journal (`journalctl -u hive-snapshot.service -n 200` — it is a system unit running as `dev`, installed under `/etc/systemd/system`, so its logs land in the system journal, not the user manager's), diagnose why `publish-snapshot.sh` failed (missing GitHub App token, docs clone/fetch, rejected `gh pr create`, Netlify deploy-preview wait), and fix it via PR like any other red check. Gray (`-1`) means the page probe could not verify freshness (no baked timestamp on the served page) — with no App token the docs-repo probe cannot run either, so treat it as unknown rather than failed.
 
 ## Brew Formula Check — every pass
 
