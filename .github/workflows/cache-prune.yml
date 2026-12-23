@@ -96,8 +96,10 @@ jobs:
           set -euo pipefail
 
           # Refs that must NEVER be pruned even if a branch lookup hiccups.
-          # v4 is the default branch and v5 is the active next-gen line; their
-          # caches are the ones we are trying to PROTECT, not reclaim.
+          # The default branch (v6 since the #23260 re-cut) arrives via the
+          # runtime expression below; v4 (retired from CI 2026-12-11) and v5
+          # (supported until its 2027-02-05 EOL) stay listed explicitly.
+          # These caches are the ones we are trying to PROTECT, not reclaim.
           protected_branches="v4 v5 ${{ github.event.repository.default_branch }}"
 
           echo "::group::Collecting cache entries"

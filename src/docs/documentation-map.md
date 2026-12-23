@@ -332,7 +332,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Customers enrichment](customers-enrichment.md) - public affiliation (gitdm, crowd.dev) and activity (devstats) for confirmed customers; enrichment defaults off, with what each source sends.
 - [Design documents](design/README.md) — browse records labelled shipped, partly shipped, design-only, or historical; proposals are not current behavior.
 - [Discord reaction-consensus issue promotion](design/discord-issue-promotion.md) — proposed design for turning Discord reaction consensus into an audited Hive label write that composes with `project.issue_filter.require_labels` (RFC #6239).
-- [GitHub @-mention triggers](design/github-mention-triggers.md) — **v6 development branch only:** summon agents from issues/PRs with the existing permission guards; not a v5 feature.
+- [GitHub @-mention triggers](design/github-mention-triggers.md) — **v6 line only:** summon agents from issues/PRs with the existing permission guards; not a v5 feature.
 - [Podman Compose-provider selection spike](podman-compose-provider-spike.md) — why `podman compose` must name its provider explicitly, and which provider needs no Docker tooling.
 - [Sourcing token metering from ccusage behind a tokens.Source seam](design/token-metering-ccusage.md) — accepted design for ccusage-backed token metering with attribution preservation, Bob fallback, and cutover diagnostics (RFC #6234; implementation tracked in #26111).
 - [Trajectory review](trajectory-review.md) — trajectory safety lane and review signals.
