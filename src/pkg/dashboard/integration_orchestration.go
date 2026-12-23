@@ -198,8 +198,8 @@ func integrationOpenSettled(err error) bool {
 }
 
 // applyIntegrationLockTiming hands the configured journal lock settings
-// (integration_orchestration.lock_wait and lock_stale_after) to the journal
-// before it is opened.
+// (lock_wait and lock_stale_after, under integration_orchestration) to the
+// journal before it is opened.
 func (s *Server) applyIntegrationLockTiming() {
 	cfg := s.integrationConfig()
 	integration.SetLockTiming(cfg.LockWait, cfg.LockStaleAfter)

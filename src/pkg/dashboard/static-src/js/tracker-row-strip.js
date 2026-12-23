@@ -1073,6 +1073,21 @@
       const label = 'Filed by an end-user customer' + who + '; listed first for pickup';
       return `<span class="ham-badge ham-badge-customer" title="${esc(label)}" aria-label="${esc(label)}">end user</span>`;
     }
+    // A priority item (hub.priority_items): the server's `priority_reasons`
+    // says why the hive hands this row out before others. One chip carries
+    // the word; its hover and accessible name list the reasons in plain
+    // words. An end-user issue whose only reason is `end_user` already wears
+    // the "end user" chip, which says the same thing, so it gets no second
+    // chip. The chip describes the offer order only: a held or held-back row
+    // keeps its own chip.
+    function stageTrackerPriorityChipHtml(item) {
+      const reasons = item && Array.isArray(item.priority_reasons) ? item.priority_reasons.filter(r => typeof r === 'string' && r) : [];
+      if (!reasons.length) return '';
+      if (item.kind === 'issue' && item.end_user_issue === true && reasons.every(r => r === 'end_user')) return '';
+      const words = { starred: 'starred by a user whose stars count', end_user: 'filed by an end-user customer', high_priority: 'carries a high-priority label' };
+      const label = 'Priority item, handed out first: ' + reasons.map(r => (Object.prototype.hasOwnProperty.call(words, r) ? words[r] : r)).join('; ');
+      return `<span class="ham-badge ham-badge-priority" title="${esc(label)}" aria-label="${esc(label)}">priority</span>`;
+    }
     // The note on the lit Open chevron, beside the stage word.
     function stageTrackerSHAHoldNoteHtml(item) {
       const h = stageTrackerSHAHoldOf(item);
@@ -1131,7 +1146,8 @@
       // per-viewer, from GET /api/pr-follow).
       const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
       const withheldChip = typeof stageTrackerWithheldChipHtml === 'function' ? stageTrackerWithheldChipHtml(item) : '';
-      const lead = person + endUser + withheldChip + sentinel + watch;
+      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
+      const lead = person + endUser + priorityChip + withheldChip + sentinel + watch;
       // needs-human / needs-decision are never a modifier pill: the one
       // human pill above (or the gate pill beside these chips) is their only
       // rendering (operator, 2026-12-21). A row that also carries another

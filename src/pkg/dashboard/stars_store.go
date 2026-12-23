@@ -38,6 +38,11 @@ type starStore struct {
 	// work when the access list does not name the user.
 	rolesLoaded bool
 	roles       map[string]starRoleSeen
+	// inherited is the last stage-tracker build's index of the reasons a pull
+	// request takes from the open issues it closes, keyed by
+	// github.PriorityItemKey (priority_items.go). It is replaced whole and
+	// never changed after it is stored.
+	inherited map[string][]string
 }
 
 func newStarStore(path string) *starStore {

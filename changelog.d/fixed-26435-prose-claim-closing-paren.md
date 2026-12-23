@@ -1,0 +1,1 @@
+- A closing keyword inside a parenthetical, such as "(homebrew-hive#1, closed 2026-09-25)", no longer claims the next issue named after the closing parenthesis, so the hive stops adding a closing link that would close an unrelated open issue when the PR merges ([#26435](https://github.com/hivecommons/hive/issues/26435)).

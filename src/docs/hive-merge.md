@@ -3231,10 +3231,25 @@ run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
 once an hour per repository. A run that ended `failure` on a head nobody called
-"nothing to change" is never re-run this way, and the hive never pushes a commit
+"nothing to change" is re-run this way only in the case below, and the hive never pushes a commit
 or updates a branch to restart CI: a new head voids the approvals on the old
 one. To let an optional workflow's result not matter, list it in
 `ignore_workflows`.
+
+**An optional run that never got a runner is re-run too.** When GitHub cannot
+find a runner for a job, it cancels the job, writes the annotation "The job was
+not acquired by Runner of type hosted even after multiple attempts" on it, and
+ends the run `failure`. Nobody cancelled that run and none of its code ran. With
+`auto_merge.ci_rerun.enabled: true` the stage pass re-runs the failed jobs of
+such a run, within the same `max_per_head` bound, when every job of the run that
+neither passed, was skipped nor ended `neutral` is `cancelled`, has no runner
+and no steps, and carries that annotation. A run on the same head that timed
+out or ended `stale` is re-run with it, within the same bound. Any other
+`failure` run on the head stops it, because that one needs a fix. Where GitHub
+refuses this re-run, or the write-back gate is closed, the row stays a failed
+optional run (`ci-failed-run:`) for a person and is not parked as
+`unauthorized:rerun-ci`: a refusal can be answered before the hive has read the jobs, so
+it cannot tell a never-got-a-runner run from a real failure.
 
 **A required check no job produces is named.** An approved head that has waited
 `auto_merge.ci_rerun.required_check_report_grace` for a required check, with

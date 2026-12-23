@@ -501,7 +501,11 @@ func describeSubstrateActor(i sandbox.SubstrateActorInfo) string {
 func substrateActorEnd(i sandbox.SubstrateActorInfo) string {
 	switch {
 	case i.Suspended:
-		return fmt.Sprintf("actor %s was suspended with a snapshot (snapshot_on_idle): the kick has finished. %s", i.Name, substrateKickResultNote)
+		end := "was suspended with a snapshot (snapshot_on_idle)"
+		if i.Resumed {
+			end = "was resumed from its snapshot and suspended again (snapshot_on_idle)"
+		}
+		return fmt.Sprintf("actor %s %s: the kick has finished. %s", i.Name, end, substrateKickResultNote)
 	case i.Done:
 		return fmt.Sprintf("actor %s was deleted by the launcher: the kick has finished. %s", i.Name, substrateKickResultNote)
 	default:

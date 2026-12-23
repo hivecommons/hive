@@ -52,6 +52,9 @@ const (
 const (
 	fixLentPushPushed  = "pushed"
 	fixLentPushRefused = "refused"
+	// fixLentPushUnusable: the relay could not store the key it was sent and
+	// handed the task back without working on it.
+	fixLentPushUnusable = "unusable"
 )
 
 // fixTake is how a relay may take one queued PR.
@@ -619,6 +622,12 @@ func (h *ContributeWSHub) revokeFixPushTokens(tokens []string) {
 			}
 		}
 	}()
+}
+
+// lentPushUnusable reports a task_failed that says the relay could not use
+// the key it was lent, so the fix was never tried.
+func lentPushUnusable(k *fixPushKey, msg WSMessage) bool {
+	return k != nil && strings.EqualFold(strings.TrimSpace(msg.LentPushResult), fixLentPushUnusable)
 }
 
 // noteLentPushRefused reads a lent task's terminal frame. A refused push
