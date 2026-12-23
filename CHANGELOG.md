@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.374.0)
+
+### Added
+
+- An owner can now accept Copilot Fusion relays in the Model Filter without accepting every backend's `auto` model: a `copilot` relay that reports the model `auto` is also checked against `hub.contribute_allow_models` (and the contributor's model exception) as `copilot-fusion-<tier>`, for example `copilot-fusion-high`, or `copilot-fusion-unknown` when it declares no tier. The launcher preview `GET /api/contribute/check` takes the tier as the new optional `fusion_tier` parameter. Hives that already list `auto` accept what they accepted before ([#26313](https://github.com/hivecommons/hive/issues/26313)).
+
+### Fixed
+
+- The dashboard's issue-activity rollup losing its GitHub connection (connection reset, unexpected EOF or a timeout) is now reported as a transient GitHub fetch instead of filing an `unclassified_error_repeated` self-report; the rollup already keeps its last snapshot and retries next refresh ([#26231](https://github.com/hivecommons/hive/issues/26231)).
+- The Activity monitor's "Waiting on you" count, badge and `waiting_on_you` flag now include a pull request whose recorded approval already took effect but which the merge gate then holds on a failed or cancelled workflow run, so an approved PR no longer sits unseen behind "Queued for merge" (#26335).
+
 ## 2026-12-23 (v6.373.0)
 
 ### Added
