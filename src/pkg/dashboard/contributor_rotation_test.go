@@ -539,9 +539,10 @@ func rotationLaneList(t *testing.T, s *Server, login, instance string) clankerRo
 // alice, whose farm polls the REST lane, and bob, who runs relays.
 func rotationTwoContributors(t *testing.T) (*Server, *ContributeWSHub) {
 	t.Helper()
-	old := rotationStatePathOverride
-	rotationStatePathOverride = filepath.Join(t.TempDir(), rotationStateFileName)
-	t.Cleanup(func() { rotationStatePathOverride = old })
+	old := rotationStatePathOverride.Load()
+	path := filepath.Join(t.TempDir(), rotationStateFileName)
+	rotationStatePathOverride.Store(&path)
+	t.Cleanup(func() { rotationStatePathOverride.Store(old) })
 	s, hub := oneWorkerServer(t)
 	s.deps.Config.Hub.ClankerAgentGrants = append(s.deps.Config.Hub.ClankerAgentGrants,
 		config.ClankerAgentGrant{Login: "bob", Role: rotationTestRole})

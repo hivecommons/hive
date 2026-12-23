@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
@@ -42,15 +43,22 @@ const (
 	laneClaimStatusWithheld = "withheld"
 )
 
-// rotationStatePathOverride replaces the state file's path in tests.
-var rotationStatePathOverride = ""
+// rotationStatePathOverride replaces the state file's path in tests. It is an
+// atomic because the write and the read live on different goroutines: a test
+// helper sets it from the test goroutine, while a cleanupLoop leaked by an
+// earlier test's hub (NewContributeWSHub starts one that ticks for 30s and
+// forgets stale connections) can lazily build the store from its own — the
+// dashboard shuffle lane caught the unsynchronized pair as a data race
+// (rotationTwoContributors writing vs rotationStatePath reading). Production
+// never stores anything; the nil default is the unset state.
+var rotationStatePathOverride atomic.Pointer[string]
 
 // rotationStatePath resolves the durable state file: beside the lane claim
 // ledger in the contributors data directory when that exists, else "" (the
 // rotation then lives in memory and starts over with the process).
 func rotationStatePath() string {
-	if rotationStatePathOverride != "" {
-		return rotationStatePathOverride
+	if v := rotationStatePathOverride.Load(); v != nil && *v != "" {
+		return *v
 	}
 	dir := getContributorsDir()
 	if dir == "" {
