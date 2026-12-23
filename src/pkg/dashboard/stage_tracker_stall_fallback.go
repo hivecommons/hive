@@ -103,8 +103,12 @@ func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrack
 		if s.simpleWorkflow() {
 			// No stall budget: a slow item keeps its stage, and its cycle count
 			// stays on the row. Only the loop guard asks a person.
+			// A needs-human the budget added earlier is still lifted here.
 			if s.simpleParkUnmoved(ctx, it, store, now) {
 				acted++
+			} else if rec, ok := store.Get(stagelabels.Key(it.Repo, it.Number)); ok && it.Kind == "pr" && s.liftStallFallbackNeedsHuman(ctx, it, rec) {
+				acted++
+				lifted++
 			}
 			continue
 		}
