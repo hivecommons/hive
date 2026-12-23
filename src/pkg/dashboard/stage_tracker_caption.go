@@ -365,7 +365,7 @@ func humanizeStageReason(reason string) string {
 	lower := strings.ToLower(r)
 	if front, ok := strings.CutPrefix(r, "base-refresh:queued-behind#"); ok {
 		if front == "0" {
-			return "waiting for admission to final base preparation"
+			return "waiting for admission to the merge train"
 		}
 		return "queued for base refresh behind PR #" + front
 	}
@@ -387,7 +387,7 @@ func humanizeStageReason(reason string) string {
 		return "merge train of one: GitHub requires an up-to-date branch on this base, so one pull request refreshes per base tip"
 	}
 	if r == "base-refresh:preparing" {
-		return "preparing the current base; current-head CI and review must complete"
+		return "refreshing on the new base; current-head CI and review must complete"
 	}
 	switch lower {
 	case "actionable", "live agent claim", "live issue claim", "open pr covers it":

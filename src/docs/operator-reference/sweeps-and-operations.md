@@ -536,8 +536,8 @@ in repositories with auto-merge off:
   maintainer's run that turns it green proves one exact head, which a merge
   of the base would discard (projectbluefin/utah-packages#1258 was merged
   over this way). Repositories
-  in `auto_merge.require_current_base` are left to the automerge preparation
-  front.
+  in `auto_merge.require_current_base` are left to the front of the
+  automerge merge train.
 - It never updates a dependency bot's branch (a `renovate/*` head or a
   dependency-bot author): Renovate stops rebasing a branch once another
   identity has committed to it, and with `rebaseWhen: "conflicted"` it does
@@ -655,8 +655,8 @@ stale-red base refresh and works the same way:
   with "allow edits by maintainers" off, dependency-bot branches (the bot
   rebases them), and PRs at `stage/072-returned-to-contributor` or
   `stage/074-adopted-by-hive`. Repositories in
-  `auto_merge.require_current_base` are left to the automerge preparation
-  front.
+  `auto_merge.require_current_base` are left to the front of the
+  automerge merge train.
 - It uses the same write-back kind (`base_refresh`), interval and caps as the
   stale-red base refresh, with its own count: at most every 5 minutes, at
   most 2 updates per repository and 6 in all per pass.

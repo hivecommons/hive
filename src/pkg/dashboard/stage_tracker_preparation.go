@@ -51,18 +51,18 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 	for _, d := range destinations {
 		q := StageTrackerPreparationQueue{Repo: d.repo, BaseRef: d.base, ObservedAt: now, State: "unavailable"}
 		if d.base == "" {
-			q.Message = "Preparation unknown: base ref unavailable in the current snapshot"
+			q.Message = "Merge train unknown: base ref unavailable in the current snapshot"
 			queues = append(queues, q)
 			continue
 		}
 		if s.deps.BasePreparation == nil {
-			q.Message = "Preparation unknown: reader unavailable"
+			q.Message = "Merge train unknown: reader unavailable"
 			queues = append(queues, q)
 			continue
 		}
 		snapshot, err := s.deps.BasePreparation(d.repo, d.base)
 		if err != nil {
-			q.Message = "Preparation unknown: durable state could not be read"
+			q.Message = "Merge train unknown: durable state could not be read"
 			queues = append(queues, q)
 			continue
 		}
@@ -70,7 +70,7 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 			continue
 		}
 		if !snapshot.Present {
-			q.Message = "Preparation unknown: no durable snapshot recorded yet"
+			q.Message = "Merge train unknown: no durable snapshot recorded yet"
 			queues = append(queues, q)
 			continue
 		}
@@ -103,7 +103,7 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 				case it.Head == "" || m.HeadSHA == "":
 					p.Detail = "Current head unknown"
 				case it.Head != m.HeadSHA:
-					p.Detail = "Head changed; current preparation unverified"
+					p.Detail = "Head changed; current ticket not yet confirmed"
 					if role == "owner" {
 						front = m.Number // ownership survives refresh; head-specific proofs do not
 					}
@@ -129,7 +129,7 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 			q.Waiting = append(q.Waiting, *p)
 		}
 		if q.Owner == nil && len(q.Waiting) == 0 {
-			q.Message = "No recorded preparation tickets"
+			q.Message = "No recorded merge-train tickets"
 		}
 		queues = append(queues, q)
 	}

@@ -2,9 +2,9 @@
 
 ## Composable capabilities, not three merge engines
 
-1. **Conventional direct merge:** coordinated, per-repo/base preparation
+1. **Conventional direct merge:** coordinated, per-repo/base refresh
    ([#15836](https://github.com/hivecommons/hive/pull/15836)) reduces competing
-   refresh writers and separates ready seats from pending preparation. It is
+   refresh writers and separates ready seats from pending refreshes. It is
    independently useful without a native queue. Check that PR's merge and the
    deployed version before assuming it is available on a particular hive.
 2. **Native GitHub queue:** the admission hand-off shipped in
@@ -71,8 +71,8 @@ before rollback. Trust/review/hold/CI/soak and attribution gates remain intact.
 ## Activity Tracker: observed operation, not a second merge engine
 
 When enabled, **Activity Tracker → ⛓ GitHub merge queues** is a separate
-rail beside the preparation rail, outside actual pipeline rows, built from the
-tracker's own parts (the preparation rail's head line, the Merged/Merge queue
+rail beside the merge train rail, outside actual pipeline rows, built from the
+tracker's own parts (the merge train rail's head line, the Merged/Merge queue
 popover lists, badges and the shared help mark). It reads overview first,
 details on demand ([#18702](https://github.com/hivecommons/hive/issues/18702)):
 
