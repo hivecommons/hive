@@ -1,10 +1,40 @@
 package main
 
 import (
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+// resetKiosk points the package-level verdict back to ok; tests run in one
+// binary and share the cached readyz state.
+func resetKiosk(t *testing.T) {
+	t.Helper()
+	kiosk.Store(&kioskVerdict{ok: true})
+}
+
+// noRedirect is a client that hands the 3xx back instead of following it, so
+// the login-redirect test never leaves the loopback test servers.
+var noRedirect = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// readyzOf drives the mux exactly as main serves it and returns (status, body).
+func readyzOf(t *testing.T, rp *httputil.ReverseProxy) (int, string) {
+	t.Helper()
+	front := httptest.NewServer(newMux(rp))
+	defer front.Close()
+	resp, err := noRedirect.Get(front.URL + "/-/authproxy/readyz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, strings.TrimSpace(string(body))
+}
 
 func TestProxyInjectsBearerAndRewritesHost(t *testing.T) {
 	var got http.Header
@@ -148,5 +178,127 @@ func TestPublicProxyIsAnonymous(t *testing.T) {
 func TestPublicProxyRefusesToken(t *testing.T) {
 	if _, err := newPublicProxy("https://hub.example", "s3cret"); err == nil {
 		t.Fatal("newPublicProxy accepted a DASHBOARD_TOKEN; a public-safe stream must carry none")
+	}
+}
+
+// TestReadyzTracksUpstreamFailure pins the readiness contract (#26046): readyz
+// is a cached verdict from live traffic. An unreachable dashboard turns it 503
+// with the upstream-unreachable reason, and the next successful response
+// clears it — a probe never costs an extra upstream call, and a blip that
+// recovers does not linger.
+func TestReadyzTracksUpstreamFailure(t *testing.T) {
+	resetKiosk(t)
+	// A closed port: the proxy dials it and its ErrorHandler answers 502.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadOrigin := "http://" + ln.Addr().String()
+	ln.Close()
+
+	rp, err := newProxy(deadOrigin, "s3cret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	front := httptest.NewServer(newMux(rp))
+	defer front.Close()
+
+	if code, body := readyzOf(t, rp); code != http.StatusOK || body != "ok" {
+		t.Fatalf("before any traffic: readyz = %d %q, want 200 ok", code, body)
+	}
+	resp, err := noRedirect.Get(front.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("proxied status = %d, want 502", resp.StatusCode)
+	}
+	code, body := readyzOf(t, rp)
+	if code != http.StatusServiceUnavailable || !strings.HasPrefix(body, "upstream-unreachable") {
+		t.Fatalf("after upstream failure: readyz = %d %q, want 503 upstream-unreachable", code, body)
+	}
+}
+
+// TestReadyzTracksLoginRedirectAndRecovery pins the token case: a hub login
+// redirect flips readyz to 503 token-rejected (login-required when no token
+// is configured, e.g. the public-safe profile), and a later successful page
+// clears it.
+func TestReadyzTracksLoginRedirectAndRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, token, wantReason string
+	}{
+		{"token", "s3cret", "token-rejected"},
+		{"anonymous", "", "login-required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetKiosk(t)
+			var redirect atomic.Bool
+			redirect.Store(true)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if redirect.Load() {
+					http.Redirect(w, r, "https://github.com/login", http.StatusFound)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer upstream.Close()
+
+			rp, err := newProxy(upstream.URL, tc.token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			front := httptest.NewServer(newMux(rp))
+			defer front.Close()
+
+			resp, err := noRedirect.Get(front.URL + "/")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusFound {
+				t.Fatalf("proxied status = %d, want the 302 passed through", resp.StatusCode)
+			}
+			code, body := readyzOf(t, rp)
+			if code != http.StatusServiceUnavailable || !strings.HasPrefix(body, tc.wantReason) {
+				t.Fatalf("after login redirect: readyz = %d %q, want 503 %s", code, body, tc.wantReason)
+			}
+
+			redirect.Store(false)
+			resp, err = noRedirect.Get(front.URL + "/")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent {
+				t.Fatalf("proxied status = %d, want 204", resp.StatusCode)
+			}
+			if code, body := readyzOf(t, rp); code != http.StatusOK || body != "ok" {
+				t.Fatalf("after recovery: readyz = %d %q, want 200 ok", code, body)
+			}
+		})
+	}
+}
+
+// TestHealthzStaysStatic pins the split between the two endpoints: healthz is
+// the startup bind gate entrypoint.sh polls and answers ok whatever the kiosk
+// content verdict is, so a broken page never blocks the pod from starting.
+func TestHealthzStaysStatic(t *testing.T) {
+	resetKiosk(t)
+	markKioskBroken("token-rejected")
+	rp, err := newProxy("http://127.0.0.1:1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	front := httptest.NewServer(newMux(rp))
+	defer front.Close()
+	resp, err := noRedirect.Get(front.URL + "/-/authproxy/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != "ok" {
+		t.Fatalf("healthz = %d %q, want 200 ok regardless of the content verdict", resp.StatusCode, body)
 	}
 }
