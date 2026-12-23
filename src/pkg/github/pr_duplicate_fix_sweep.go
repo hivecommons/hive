@@ -20,21 +20,23 @@ import (
 // both link an issue with a closing keyword, the hive used to label the
 // pair conflicts-with-open-pr and park the later one at stage/085 for the
 // owner to pick. The pick is mechanical, so the sweep makes it: the most
-// READY PR is the keeper — merge labels, then an approving review on the
-// head, then green checks, then a green, mergeable and freshly updated
-// head, then the more complete diff, then the older PR — and every other
-// member gets one comment and is closed with the reason
-// duplicate-of:<keeper>. PRs on different base branches never compete: the
+// ready PR is the keeper — merge labels, then a trusted approving review on
+// the head, then green checks, then a green, mergeable and freshly updated
+// head, then the older PR, then the more complete diff as a capped
+// tie-break — and every other member gets one comment and is closed with
+// the reason duplicate-of:<keeper>. PRs on different base branches never
+// compete: the
 // same fix on two release lines is the release process, not a duplicate.
 // A later PR that also closes an issue the keeper does not is left
 // untouched, so that issue keeps its only fix (hivecommons/hive#26308).
 // A close the sweep announced but could not finish (the comment landed and
-// a later write failed) is retried on every later sweep until it lands;
+// a later write failed) is retried on later sweeps until it lands;
 // a pull request a person reopened after the announcement is left alone,
 // and so is one whose announced keeper has since closed. Only a notice one
-// of the hive's own accounts posted counts — anyone can type the marker —
-// and a pull request that still owes an announced close is never picked as
-// the keeper.
+// of the hive's own accounts posted counts — anyone can type the marker,
+// and a hive that cannot name its own accounts finishes no announced close
+// rather than trust a notice it cannot attribute — and a pull request that
+// still owes an announced close is never picked as the keeper.
 // A person's PR is never closed by this sweep: it gets the comment and
 // stays open where it is. A registered relay contributor's PR
 // (hivecommons/hive#15469) is the hive's own agent for the write-back gate
@@ -145,8 +147,10 @@ type DuplicateFixCandidate struct {
 	// MergeLabels: the PR carries a label that approves it for merging —
 	// the configured auto-merge label, Prow's lgtm or approved.
 	MergeLabels bool
-	// Approved: the newest review on the head SHA approves and none later
-	// on that SHA requests changes.
+	// Approved: the newest review on the head SHA by a reviewer with a
+	// standing relationship to the repository (trusted association)
+	// approves, and none later on that SHA from such a reviewer requests
+	// changes.
 	Approved bool
 	// Green: the head's check runs roll up green.
 	Green bool
@@ -154,7 +158,9 @@ type DuplicateFixCandidate struct {
 	// DuplicateFixStaleAfter — a head GitHub is still computing, one with
 	// conflicts, or one gone quiet for a day is not ready to land.
 	Mergeable bool
-	// Complete: changed files plus diff lines, the rough size of the fix.
+	// Complete: changed files plus diff lines, the rough size of the fix —
+	// an untrusted signal (anyone can pad a diff), so it only breaks an age
+	// tie and is capped at duplicateFixCompleteCap.
 	Complete int
 	// CreatedAt breaks the final tie: the older PR wins.
 	CreatedAt time.Time
@@ -162,10 +168,14 @@ type DuplicateFixCandidate struct {
 
 // DuplicateFixBetter reports whether a is the better survivor than b:
 // merge labels first, then an approving verdict on the head, then green
-// checks, then a green, mergeable, freshly updated head, then the more
-// complete diff, then the older PR (lower number on a full tie). This is
-// the ordering hivecommons/hive#26367 prescribes, and it is mechanical —
-// the sweep makes the pick instead of parking the pair for the owner.
+// checks, then a green, mergeable, freshly updated head, then the older
+// PR, then the more complete diff — a tie-break only, capped at
+// duplicateFixCompleteCap, because changed files plus diff lines is a
+// signal any GitHub user can manufacture by padding and so must never
+// override age (hivecommons/hive#26367 review) — and the lower number on
+// a full tie. This is the ordering hivecommons/hive#26367 prescribes, and
+// it is mechanical — the sweep makes the pick instead of parking the pair
+// for the owner.
 func DuplicateFixBetter(a, b DuplicateFixCandidate) bool {
 	if a.MergeLabels != b.MergeLabels {
 		return a.MergeLabels
@@ -179,13 +189,29 @@ func DuplicateFixBetter(a, b DuplicateFixCandidate) bool {
 	if a.Mergeable != b.Mergeable {
 		return a.Mergeable
 	}
-	if a.Complete != b.Complete {
-		return a.Complete > b.Complete
-	}
 	if !a.CreatedAt.Equal(b.CreatedAt) && !a.CreatedAt.IsZero() && !b.CreatedAt.IsZero() {
 		return a.CreatedAt.Before(b.CreatedAt)
 	}
+	if ca, cb := duplicateFixCompleteScore(a), duplicateFixCompleteScore(b); ca != cb {
+		return ca > cb
+	}
 	return a.Number < b.Number
+}
+
+// duplicateFixCompleteCap bounds the completeness tie-break on the
+// readiness pick: changed files plus diff lines is a signal any GitHub
+// user can manufacture by padding, so past a sane fix's size it stops
+// ordering same-aged candidates and the pick falls through to the number
+// (hivecommons/hive#26367 review).
+const duplicateFixCompleteCap = 500
+
+// duplicateFixCompleteScore is a candidate's completeness read through
+// duplicateFixCompleteCap.
+func duplicateFixCompleteScore(c DuplicateFixCandidate) int {
+	if c.Complete > duplicateFixCompleteCap {
+		return duplicateFixCompleteCap
+	}
+	return c.Complete
 }
 
 // DuplicateFixEvent is one write the sweep took.
@@ -393,7 +419,9 @@ func sortedKeys(m map[string][]OpenPRLink) []string {
 // resolveDuplicateFixGroup resolves one issue's open PRs, partitioned by
 // base branch: the same fix on two release lines is the release process,
 // not a duplicate (hivecommons/hive#26367; the merge train's
-// mergeTrainSameLine reads the same rule), so each base line is resolved
+// mergeTrainSameLine serves the same one-PR-per-issue-per-line rule, except
+// that it compares a PR with no base recorded as the same line while this
+// partition groups empty bases apart), so each base line is resolved
 // against its own keeper.
 func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, links []OpenPRLink, byNumber map[int]*gh.PullRequest, closes map[int]map[string]bool, now time.Time) ([]DuplicateFixEvent, error) {
 	first := byNumber[links[0].PRNumber]
@@ -537,7 +565,7 @@ func (c *Client) resolveDuplicateFixLine(ctx context.Context, repo, issueRepo st
 			if notice == nil {
 				continue
 			}
-			ev, acted, err := c.finishAnnouncedDuplicateFixClose(ctx, repo, owner, repoName, issueRepo, issueNumber, pr, notice)
+			ev, acted, err := c.finishAnnouncedDuplicateFixClose(ctx, repo, issueRepo, issueNumber, pr, notice)
 			if err != nil {
 				return events, err
 			}
@@ -615,7 +643,7 @@ func (c *Client) resolveDuplicateFixPair(ctx context.Context, repo string, keepe
 	// Every body posted below (comments.escalate, comments.human,
 	// comments.relay, comments.close) carries duplicateFixMarker, so a later
 	// sweep finds the pair already commented and skips it
-	// (hasDuplicateFixComment).
+	// (findDuplicateFixComment).
 	owner, repoName := c.splitRepo(repo)
 	labels := labelNames(later.Labels)
 	// An operator's hold or exemption is an instruction to leave the PR
@@ -642,7 +670,7 @@ func (c *Client) resolveDuplicateFixPair(ctx context.Context, repo string, keepe
 		// announced a close that never landed, finish it
 		// (hivecommons/hive#26367); every other flavour meant the PR to stay
 		// open, so it is left as it is.
-		ev, acted, err := c.finishAnnouncedDuplicateFixClose(ctx, repo, owner, repoName, issueRepo, issue, later, notice)
+		ev, acted, err := c.finishAnnouncedDuplicateFixClose(ctx, repo, issueRepo, issue, later, notice)
 		if err != nil {
 			return nil, err
 		}
@@ -771,8 +799,12 @@ func (c *Client) duplicateFixFactsFor(ctx context.Context, owner, repo string, p
 
 // duplicateFixApprovedOnHead reports whether the PR's head SHA carries an
 // approving review verdict: the newest APPROVED or CHANGES_REQUESTED review
-// on the head says approved. Reviews on older commits are stale and never
-// count.
+// on the head from a reviewer with a standing relationship to the repository
+// (trustedCommentAssociations, the same filter the protection facts and the
+// comment router apply) says approved. Reviews on older commits are stale
+// and never count, and neither does a verdict any GitHub user can leave
+// without write access: the pick this feeds closes a PR, so an untrusted
+// approval must not buy readiness (hivecommons/hive#26367 review).
 func (c *Client) duplicateFixApprovedOnHead(ctx context.Context, owner, repo string, pr *gh.PullRequest) (bool, error) {
 	sha := pr.GetHead().GetSHA()
 	if sha == "" {
@@ -788,6 +820,9 @@ func (c *Client) duplicateFixApprovedOnHead(ctx context.Context, owner, repo str
 		}
 		for _, r := range reviews {
 			if r == nil || r.GetCommitID() != sha {
+				continue
+			}
+			if !trustedCommentAssociations[strings.ToUpper(strings.TrimSpace(r.GetAuthorAssociation()))] {
 				continue
 			}
 			state := r.GetState()
@@ -813,16 +848,22 @@ func (c *Client) duplicateFixApprovedOnHead(ctx context.Context, owner, repo str
 // marker used to make every later sweep skip the PR for good, so #26138 and
 // #26161 carried the comment and never got hive/superseded. The close is
 // retried while the PR is still open, the notice still names its keeper,
-// that keeper is still open (one that closed without merging since the
-// announcement may have been the wrong pick, and closing the announced
-// duplicate now could drop the issue's only remaining fix), no person
-// reopened the PR after the announcement, its author is still not a
+// the notice's author is verified as one of the hive's own accounts (not
+// the legacy any-author fallback: at merge-base a forged marker could only
+// suppress the sweep, and this retry must not hand it the stronger power to
+// direct a close — a hive that cannot name its own accounts leaves the
+// announced close unfinished rather than act on a notice it cannot
+// attribute), that keeper is still open (one that closed without merging
+// since the announcement may have been the wrong pick, and closing the
+// announced duplicate now could drop the issue's only remaining fix), no
+// person reopened the PR after the announcement, its author is still not a
 // person's, and the write-back gate — evaluated with the same forcing the
 // fresh close path applies, so the retry can never be stricter than the
 // announcement — still allows the sweep to write on it. Every other notice
 // flavour (a person's PR, a relay's, an escalation) announced no close, so
 // it is left as it is.
-func (c *Client) finishAnnouncedDuplicateFixClose(ctx context.Context, repo, owner, repoName, issueRepo string, issueNumber int, pr *gh.PullRequest, notice *gh.IssueComment) (DuplicateFixEvent, bool, error) {
+func (c *Client) finishAnnouncedDuplicateFixClose(ctx context.Context, repo, issueRepo string, issueNumber int, pr *gh.PullRequest, notice *gh.IssueComment) (DuplicateFixEvent, bool, error) {
+	owner, repoName := c.splitRepo(repo)
 	body := notice.GetBody()
 	if !strings.Contains(body, duplicateFixClosePhrase) {
 		return DuplicateFixEvent{}, false, nil
@@ -832,6 +873,11 @@ func (c *Client) finishAnnouncedDuplicateFixClose(ctx context.Context, repo, own
 		return DuplicateFixEvent{}, false, nil
 	}
 	if supersessionHasLabel(pr, SupersessionKeepOpenLabel) {
+		return DuplicateFixEvent{}, false, nil
+	}
+	if !c.knowsOwnAccounts() || !c.isHiveAccount(notice.GetUser()) {
+		c.logger.Info("duplicate-fix sweep: notice authorship not verified against the hive's own accounts, leaving the announced close unfinished",
+			slog.String("repo", repo), slog.Int("pr", pr.GetNumber()), slog.Int("keeper", keeper))
 		return DuplicateFixEvent{}, false, nil
 	}
 	// The keeper is read from the notice, not the current group, so it must

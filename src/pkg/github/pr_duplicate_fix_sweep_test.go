@@ -26,6 +26,9 @@ type dupFixReview struct {
 	State     string // APPROVED / CHANGES_REQUESTED / COMMENTED
 	CommitSHA string // "" means the PR's own head
 	At        time.Time
+	// Association is the reviewer's author_association; "" serves NONE, the
+	// verdict of a GitHub user with no standing relationship to the repo.
+	Association string
 }
 
 type dupFixPR struct {
@@ -157,8 +160,12 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 				if sha == "" {
 					sha = fmt.Sprintf("sha%d", pr.Number)
 				}
+				assoc := rv.Association
+				if assoc == "" {
+					assoc = "NONE"
+				}
 				out = append(out, map[string]any{"id": i + 1, "state": rv.State, "commit_id": sha,
-					"submitted_at": rv.At.UTC().Format(time.RFC3339)})
+					"submitted_at": rv.At.UTC().Format(time.RFC3339), "author_association": assoc})
 			}
 			_ = json.NewEncoder(w).Encode(out)
 		default:
@@ -256,6 +263,12 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 	mux.HandleFunc("/repos/o/r/labels/", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"name":"x"}`)
 	})
+	// GET /user answers 403 the way it structurally does for tokens that
+	// carry no user identity, so a test client with no account configured
+	// cannot name its own accounts (knowsOwnAccounts false).
+	mux.HandleFunc("/user", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
@@ -302,7 +315,10 @@ func TestDuplicateFixBetter(t *testing.T) {
 		{"head approval beats green checks", DuplicateFixCandidate{Number: 1, Approved: true}, DuplicateFixCandidate{Number: 2, Green: true}, true},
 		{"green beats pending on mergeability", DuplicateFixCandidate{Number: 1, Green: true}, DuplicateFixCandidate{Number: 2, Green: true, Mergeable: true}, false},
 		{"mergeable and fresh beats green alone", DuplicateFixCandidate{Number: 1, Green: true, Mergeable: true}, DuplicateFixCandidate{Number: 2, Green: true}, true},
-		{"more complete wins between equals", DuplicateFixCandidate{Number: 1, Complete: 5}, DuplicateFixCandidate{Number: 2, Complete: 2}, true},
+		{"more complete wins between same-aged equals", DuplicateFixCandidate{Number: 1, Complete: 5, CreatedAt: dupT0}, DuplicateFixCandidate{Number: 2, Complete: 2, CreatedAt: dupT0}, true},
+		{"older beats the more complete later one", DuplicateFixCandidate{Number: 1, Complete: 5, CreatedAt: dupT0}, DuplicateFixCandidate{Number: 2, Complete: 10 * duplicateFixCompleteCap, CreatedAt: dupT0.Add(time.Minute)}, true},
+		{"completeness past the cap ties and falls to the number", DuplicateFixCandidate{Number: 1, Complete: duplicateFixCompleteCap + 1, CreatedAt: dupT0}, DuplicateFixCandidate{Number: 2, Complete: 10 * duplicateFixCompleteCap, CreatedAt: dupT0}, true},
+		{"completeness under the cap still orders same-aged equals", DuplicateFixCandidate{Number: 1, Complete: duplicateFixCompleteCap - 1, CreatedAt: dupT0}, DuplicateFixCandidate{Number: 2, Complete: duplicateFixCompleteCap, CreatedAt: dupT0}, false},
 		{"older wins between equals", DuplicateFixCandidate{Number: 2, CreatedAt: dupT0}, DuplicateFixCandidate{Number: 1, CreatedAt: dupT0.Add(time.Minute)}, true},
 		{"lower number breaks a full tie", DuplicateFixCandidate{Number: 1}, DuplicateFixCandidate{Number: 2}, true},
 		{"one missing creation date falls to the number", DuplicateFixCandidate{Number: 2, CreatedAt: dupT0}, DuplicateFixCandidate{Number: 1}, false},
@@ -430,13 +446,15 @@ func TestSweepDuplicateFixPRs_EarlierStaleLaterGreenClosesEarlier(t *testing.T) 
 }
 
 // hivecommons/hive#26367: the survivor is the most ready PR, so a later PR
-// with merge labels, an approving head review, or the more complete diff
-// wins over an equal-but-older one.
+// with merge labels or a trusted approving head review wins over an
+// equal-but-older one, and the more complete diff wins only between
+// same-aged PRs (the raw diff size is untrusted — anyone can pad — so it
+// never overrides age).
 func TestSweepDuplicateFixPRs_ReadinessPicksSurvivor(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		a    dupFixPR // the older PR
-		b    dupFixPR // the later PR that should win
+		b    dupFixPR // the PR that should win
 	}{
 		{
 			name: "merge labels win",
@@ -447,12 +465,12 @@ func TestSweepDuplicateFixPRs_ReadinessPicksSurvivor(t *testing.T) {
 			name: "approving head review wins",
 			a:    dupFixPR{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green", Mergeable: true},
 			b: dupFixPR{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green", Mergeable: true,
-				Reviews: []dupFixReview{{State: "APPROVED", At: dupT0.Add(30 * time.Minute)}}},
+				Reviews: []dupFixReview{{State: "APPROVED", At: dupT0.Add(30 * time.Minute), Association: "COLLABORATOR"}}},
 		},
 		{
-			name: "more complete diff wins",
+			name: "more complete diff wins between same-aged PRs",
 			a:    dupFixPR{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green", Mergeable: true, ChangedFiles: 1, Additions: 10},
-			b:    dupFixPR{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green", Mergeable: true, ChangedFiles: 3, Additions: 40, Deletions: 5},
+			b:    dupFixPR{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0.Add(time.Minute), Checks: "green", Mergeable: true, ChangedFiles: 3, Additions: 40, Deletions: 5},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -473,6 +491,95 @@ func TestSweepDuplicateFixPRs_ReadinessPicksSurvivor(t *testing.T) {
 				t.Fatalf("comments on %d = %v", tc.a.Number, cs)
 			}
 		})
+	}
+}
+
+// hivecommons/hive#26367 (review, security): an approving review any GitHub
+// user can leave without write access must not buy readiness on the keeper
+// pick — the pick decides which PR the hive closes. Only a review from a
+// reviewer with a standing relationship to the repository counts, so a
+// second-account approval on the later PR does not displace the older one.
+func TestSweepDuplicateFixPRs_UntrustedApprovalDoesNotWinPick(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		association string
+		keeper      int // the PR that must stay open
+	}{
+		{"second-account approval", "NONE", 10},
+		{"first-time contributor approval", "FIRST_TIME_CONTRIBUTOR", 10},
+		{"collaborator approval", "COLLABORATOR", 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, obs := dupFixServer(t, []dupFixPR{
+				{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green", Mergeable: true},
+				{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green", Mergeable: true,
+					Reviews: []dupFixReview{{State: "APPROVED", At: dupT0.Add(30 * time.Minute), Association: tc.association}}},
+			}, "open")
+			defer srv.Close()
+			c, _ := newSupersessionTestClient(t, srv, "o", "r")
+			res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+			if err != nil {
+				t.Fatal(err)
+			}
+			loser := 30 - tc.keeper
+			if len(res.Closed) != 1 || res.Closed[0].Number != loser || res.Closed[0].KeeperPR != tc.keeper {
+				t.Fatalf("closed = %+v, want #%d closed as duplicate of #%d", res.Closed, loser, tc.keeper)
+			}
+			if len(obs.closed) != 1 || obs.closed[0] != loser {
+				t.Fatalf("closed = %v, want [%d]", obs.closed, loser)
+			}
+		})
+	}
+}
+
+// hivecommons/hive#26367 (review, security): the completeness score is
+// changed files plus diff lines, a signal any GitHub user can manufacture by
+// padding, so it is demoted below age (and capped for the tie-break): a
+// padded later PR cannot displace the older real fix.
+func TestSweepDuplicateFixPRs_PaddedDiffDoesNotWinPick(t *testing.T) {
+	srv, obs := dupFixServer(t, []dupFixPR{
+		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green", Mergeable: true,
+			ChangedFiles: 2, Additions: 40, Deletions: 5},
+		{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green", Mergeable: true,
+			ChangedFiles: 900, Additions: 90 * duplicateFixCompleteCap, Deletions: 900},
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Closed) != 1 || res.Closed[0].Number != 20 || res.Closed[0].KeeperPR != 10 {
+		t.Fatalf("closed = %+v, want the padded #20 closed as duplicate of the real fix #10", res.Closed)
+	}
+	if len(obs.closed) != 1 || obs.closed[0] != 20 {
+		t.Fatalf("closed = %v, want [20]", obs.closed)
+	}
+}
+
+// hivecommons/hive#26367 (review, security): on a hive that cannot name its
+// own accounts, markerAuthorTrusted's legacy any-author fallback still lets
+// a forged marker suppress the pair (the merge-base behaviour), but the
+// announced-close retry must not turn it into a close-directing primitive:
+// the notice's authorship cannot be verified, so the close is left
+// unfinished.
+func TestSweepDuplicateFixPRs_UnverifiedNoticeDirectsNoClose(t *testing.T) {
+	srv, obs := dupFixServer(t, []dupFixPR{
+		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green"},
+		{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Author: "mallory", Body: RenderDuplicateFixComment(999, 1, false), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+	}, "open")
+	defer srv.Close()
+	// No App login configured and /user answers 403, so the client cannot
+	// name its own accounts and cannot attribute the notice.
+	c := newTestClient(t, srv, "o", []string{"r"})
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Actions() != 0 || len(obs.closed) != 0 || len(obs.comments[20]) != 0 || len(obs.labels[20]) != 0 {
+		t.Fatalf("res=%+v closed=%v comments=%v labels=%v, want the unverified announced close left unfinished",
+			res, obs.closed, obs.comments[20], obs.labels[20])
 	}
 }
 

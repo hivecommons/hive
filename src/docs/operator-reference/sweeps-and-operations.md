@@ -748,9 +748,12 @@ between. Two mechanisms close that gap
   close and resolves each base line deterministically — PRs on different
   base branches never compete, because the same fix on two release lines is
   the release process, not a duplicate. The **most ready PR wins**: merge
-  labels, then an approving review on the head, then green checks, then a
-  green, mergeable and freshly updated head, then the more complete diff,
-  then the older PR
+  labels, then an approving review on the head by a reviewer with a standing
+  relationship to the repository (an approval anyone can leave without
+  write access does not count), then green checks, then a green, mergeable
+  and freshly updated head, then the older PR, then the more complete diff
+  as a capped tie-break between same-aged PRs only — the raw diff size is a
+  signal anyone can manufacture by padding, so it never overrides age
   ([#26367](https://github.com/hivecommons/hive/issues/26367)). Every other
   hive-authored PR on the line
   receives one comment — `Superseded by #<keeper> (fix for #<issue>).
@@ -759,7 +762,7 @@ between. Two mechanisms close that gap
   audit entry. A losing PR a person authored (`author/human`) is never
   closed: it gets the comment, with a request to close it or say why both
   should land, and stays open at its current stage
-  (`duplicate-fix-commented`). A later PR by a **relay contributor
+  (`duplicate-fix-commented`). A losing PR by a **relay contributor
   registered on this hive** (the login has a contributor profile — the
   hive's own fixer under its contributor account) is read as the hive's
   own for the write-back gate, so the notice is never suppressed as
@@ -789,14 +792,16 @@ between. Two mechanisms close that gap
   still reject), a PR already carrying one of the sweep's own
   `<!-- hive:duplicate-fix -->` notices is never re-commented, and at most
   10 writes are made per pass. A notice that announced a close the later
-  writes failed to finish is retried on every later sweep until it lands —
+  writes failed to finish is retried on later sweeps until it lands —
   with the same write-back gate the announcement itself passed — unless a
   person reopened the PR after the announcement, the keeper the notice
   named is no longer open, or the author has since been re-attributed as a
   person's or a relay's; a PR that still owes such a close is never picked
   as keeper. Only a notice one of the hive's own accounts posted is read
   back: anyone can type the marker, and a forged one neither suppresses the
-  sweep nor directs a close. A losing PR that also closes an
+  sweep nor directs a close (a hive that cannot name its own accounts
+  cannot verify a notice's author, so it leaves an announced close
+  unfinished rather than act on one). A losing PR that also closes an
   issue the keeper does not is not a duplicate either: closing it would drop
   the only fix for that other issue, so the sweep leaves it completely
   alone — no comment, no label, no close — and logs one line for the pair;

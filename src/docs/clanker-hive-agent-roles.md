@@ -1411,8 +1411,10 @@ the create.
 
 Should two pull requests for one issue be opened anyway, the duplicate-fix
 sweep still resolves them: it keeps the most ready pull request — merge
-labels, an approving head review, green checks, a green mergeable fresh
-head, the more complete diff, then age
+labels, a trusted approving head review, green checks, a green mergeable
+fresh head, then age, with the more complete diff only breaking a tie
+between same-aged pull requests (the raw diff size is padderable, so it
+never overrides age)
 ([#26367](https://github.com/hivecommons/hive/issues/26367)); the same fix
 on two different base branches is the release process, not a duplicate —
 and closes the other hive-authored ones on the line or comments on ones a
