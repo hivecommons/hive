@@ -82,6 +82,10 @@ run p3_fleet_cap         pass "-DCAPS -DMON_CAP"    "$SAFETY" ""
 # P4: an item released after a push is not re-offered until its head moves
 #     or the settle window lapses.
 run p4_settle_gate       pass "-DMON_SETTLE"        "$SAFETY" ""
+# P5: a claim on a gone item (issue closed / PR merged) is never extended:
+#     renew answers item_gone and releases it, and the lane listing sweeps
+#     it (hivecommons/hive#25952, fixed by #25961).
+run p5_gone_not_extended pass "-DMON_GONE"          "$SAFETY" ""
 
 # --- witnesses expected to FAIL --------------------------------------------
 # The durable ledger's lock timeout: a process that cannot take the flock

@@ -88,6 +88,11 @@ byte settleUntil[ITEMS];
 byte head[ITEMS];
 bool closed[ITEMS];
 
+#ifdef MON_GONE
+/* Ghost: the tick at which the item left the lane. */
+byte closedAt[ITEMS];
+#endif
+
 #ifdef LOCK_TIMEOUT
 /* Process B's in-memory claims map while the ledger lock is unavailable (a
  * peer holds it past clankerLaneClaimLockWait, or the lock file sits on a
@@ -352,6 +357,12 @@ inline item_closes() {
     :: else -> skip
     fi;
 #endif
+#ifdef MON_GONE
+    if
+    :: !closed[item] -> closedAt[item] = now
+    :: else -> skip
+    fi;
+#endif
     closed[item] = true
 }
 
@@ -411,6 +422,17 @@ inline cap_assertions() {
     assert(fleet <= ALICE_LOGIN_LIMIT)
 }
 
+#ifdef MON_GONE
+/* A claim on a gone item is never extended: it ends at most one claim
+ * lifetime after the item left the lane (hivecommons/hive#25952). */
+inline gone_assertion() {
+    if
+    :: closed[0] && holder[0] != NONE -> assert(expAt[0] <= closedAt[0] + TTL)
+    :: else -> skip
+    fi
+}
+#endif
+
 /* check_all runs after every step, then clears the scratch locals so they
  * do not multiply the resting state space. */
 inline check_all() {
@@ -420,6 +442,9 @@ inline check_all() {
 #endif
 #ifdef MON_CAP
     cap_assertions();
+#endif
+#ifdef MON_GONE
+    gone_assertion();
 #endif
     item = 0; cnt = 0; lim = 0; ll = 0; fleet = 0; ret = 0
 }
