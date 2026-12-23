@@ -184,6 +184,52 @@ type tierRateLimitHit struct {
 	Count, Max int
 }
 
+// tierMeterKey is the key hub.tier_limits are counted under for c: its
+// account (accountOf), or "" when the limits do not meter this connection.
+//
+// The limits meter ORDINARY relay sessions: what a contributor's own relays
+// may take from the managed queue, whatever number of sessions they open
+// (#23486). A Clanker-run hive agent is not one of those. It was admitted
+// through hub.clanker_agent_roles and an explicit per-identity
+// hub.clanker_agent_grants entry, that admission is re-checked at the top of
+// every selection pass, and the operator sizes it on the grant: each runner
+// holds one task, and max_runners bounds how many runners the login may have
+// on the role. That is the same and only bound the lane-claim path
+// (POST /api/contribute/role-work/claim) applies to the same grant. Metering
+// the runners under the tier as well put a whole fleet behind one login under
+// that login's max_concurrent: with the shipped merger row (5) and 53 granted
+// runners, 5 held an issue and every other ready was answered
+// concurrency_limit while the queue had hundreds of items
+// (hivecommons/hive#26130).
+//
+// So a Clanker runner with a role is neither refused by the limits nor counted
+// against them: its tasks and assignment stamps do not use up the allowance of
+// the same account's ordinary relays. Every reader of the limits takes its key
+// from here (selection's concurrency and rate gates, the assignment stamps and
+// their undo, RoleCoverage), so they cannot disagree about who is metered. An
+// empty key is unmetered everywhere: rateWindowCounts, recordAssignment and
+// unrecordAssignment already ignore it.
+//
+// It takes c.mu; tierMeterKeyLocked is for a caller that holds it.
+func tierMeterKey(c *ContributorConnection) string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return tierMeterKeyLocked(c)
+}
+
+func tierMeterKeyLocked(c *ContributorConnection) string {
+	if c == nil {
+		return ""
+	}
+	if c.clankerAgent && normalizeAgentRole(c.role) != "" {
+		return ""
+	}
+	return accountOf(c)
+}
+
 // tierRateLimitReached is the one rule for "this account has used up its
 // hourly or daily task allowance" (#2566). selectTaskPass refuses work with it,
 // and RoleCoverage uses it so a relay that selection refuses for this reason
@@ -302,7 +348,7 @@ func (h *ContributeWSHub) rollbackAssignmentClaim(c *ContributorConnection, task
 	c.currentTaskGen = h.nextTaskGen()
 	c.mu.Unlock()
 	h.revokeLease(identityOf(c), taskID)
-	h.unrecordAssignment(accountOf(c), assignedAt)
+	h.unrecordAssignment(tierMeterKey(c), assignedAt)
 	if releaseClaim && task.Forge == config.ForgeForgejo {
 		if ledger := h.claimsLedger(); ledger != nil {
 			ledger.ReleaseByHolderID(identityOf(c), "assignment not delivered", task.Key)
@@ -545,6 +591,15 @@ func (h *ContributeWSHub) repoUnmintableUntil(repo string, now time.Time) time.T
 }
 
 func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
+	// The contributor round-robin (hivecommons/hive#26265) follows one
+	// `ready` from here to its answer: who is waiting, what was kept for
+	// another contributor, and the hand-out it booked.
+	turn := h.rotationRelayBegin(c)
+	return h.rotationRelaySettle(c, turn, h.selectTaskInTurn(c), time.Now())
+}
+
+// selectTaskInTurn is the selection itself: fix queue, issues, lane rework.
+func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) (handed *WSMessage) {
 	// hivecommons/hive#12805: an invalid or not-yet-acknowledged contributor
 	// repository scope fails closed — nothing is leased or minted at all.
 	if reason := repoScopeGateReason(c); reason != "" {
@@ -555,6 +610,18 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg
 	}
+	// hivecommons/hive#26131: Drain mode holds producers. A relay whose role
+	// is `produces` is handed nothing, issue or rework, until it ends.
+	if msg := h.producerDrainGate(c); msg != nil {
+		return msg
+	}
+	// hivecommons/hive#26195: the governor's cadence paces a Clanker-run
+	// role as it paces the hive agent of that role. A role that is not due
+	// is handed nothing; a task that does go out is the role's turn.
+	if msg := h.roleCadenceGate(c); msg != nil {
+		return msg
+	}
+	defer func() { h.noteRoleTurnHandedOut(c, handed) }()
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
 	// before any new issue at every task boundary. The one exception is the
@@ -601,7 +668,10 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 			return msg
 		}
 	}
-	return result
+	// Neither a queued fix nor an admissible issue: the PR rework this
+	// relay's lane offers is the last source, and when none of it can be
+	// handed over the answer names why (hivecommons/hive#26249).
+	return h.withLaneRework(c, result)
 }
 
 // fixBeforeIssue reports whether the next queued fix is preferred to the best
@@ -871,7 +941,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// selector. Refuse here with a reason that names the route, so
 			// a relay authenticating with the role is not handed CI-labelled
 			// issues by keyword (the issue match refuses the lane kind too).
-			if lane.Kind == clankerLaneCIQueue {
+			if lane.Kind == clankerLaneCIQueue || lane.Kind == clankerLaneAdjudication {
 				lane = clankerLane{Kind: clankerLaneNone, Reason: "its work is pull requests on GET /api/contribute/role-work?role=" + requestedRole + ", not issues"}
 			}
 			if lane.Kind == clankerLaneNone {
@@ -928,16 +998,20 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// holds across ALL of its live connections and sessions, the source of
 	// truth for the #2436 finding 3 concurrency gate (one account opening
 	// several connections or sessions must not exceed MaxConcurrent, #23486).
+	// Both are keyed by tierMeterKey: a Clanker-run agent is sized by its
+	// grant, so its task is not one of the account's tier slots and it is not
+	// refused for them (meterKey is "" for it).
 	identityHolds := make(map[string]int)
 	h.mu.RLock()
 	for _, conn := range h.connections {
 		conn.mu.Lock()
-		if conn.currentTask != nil {
-			identityHolds[accountOf(conn)]++
+		if key := tierMeterKeyLocked(conn); conn.currentTask != nil && key != "" {
+			identityHolds[key]++
 		}
 		conn.mu.Unlock()
 	}
 	h.mu.RUnlock()
+	meterKey := tierMeterKey(c)
 
 	// activeIssues is every issue held against this contributor, named by its
 	// hold, through the one definition the Ready-work queue reads too
@@ -948,6 +1022,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// refused at commit on an earlier pass of this ready is held too, so the
 	// rescan offers the next candidate instead.
 	activeIssues := h.issueHolds(identityOf(c), status.Repos, time.Now())
+	// An issue a lane worker holds through the role-work claim endpoint is
+	// held too, whatever login the worker runs under (#26157).
+	h.addLaneIssueHolds(activeIssues, status.Repos)
 	for key, reason := range pass.refusedAtCommit {
 		if _, held := activeIssues[key]; !held {
 			activeIssues[key] = issueHoldRefusedAtCommit + reason
@@ -973,13 +1050,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// shipped, at the task_assign site below.
 	if h.server.deps != nil && h.server.deps.Config != nil {
 		if limits, ok := h.server.deps.Config.Hub.TierLimits[tier]; ok {
-			if limits.MaxConcurrent > 0 && identityHolds[accountOf(c)] >= limits.MaxConcurrent {
+			if meterKey != "" && limits.MaxConcurrent > 0 && identityHolds[meterKey] >= limits.MaxConcurrent {
 				h.logger.Warn("[contribute-ws] refusing task: concurrency limit reached",
 					"username", identityOf(c), "tier", tier,
-					"held", identityHolds[accountOf(c)], "max_concurrent", limits.MaxConcurrent)
+					"held", identityHolds[meterKey], "max_concurrent", limits.MaxConcurrent)
 				h.recordDecision(decisionUsername(c), decisionRefused, "", "", 0,
 					"concurrency limit for tier "+tier+": holding "+
-						strconv.Itoa(identityHolds[accountOf(c)])+" of "+
+						strconv.Itoa(identityHolds[meterKey])+" of "+
 						strconv.Itoa(limits.MaxConcurrent))
 				return h.taskUnavailable(taskUnavailableConcurrencyLimit)
 			}
@@ -987,7 +1064,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	}
 	// The hourly/daily caps live in tierRateLimitReached, which RoleCoverage
 	// shares, so a relay refused here is never reported as covering its role.
-	switch hit := h.tierRateLimitReached(accountOf(c), tier, time.Now()); hit.Reason {
+	switch hit := h.tierRateLimitReached(meterKey, tier, time.Now()); hit.Reason {
 	case taskUnavailableHourlyLimit:
 		h.logger.Warn("[contribute-ws] refusing task: hourly rate limit reached",
 			"username", identityOf(c), "tier", tier,
@@ -1048,6 +1125,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		msg.Message = contributorFailureStreakMessage(streak, until)
 		return msg
 	}
+
+	// Every worker-level gate let this connection through: it is an idle,
+	// eligible worker asking for work, which is what makes its contributor
+	// count in the round-robin (hivecommons/hive#26265).
+	h.rotationRelayAsk(c, time.Now())
 
 	totalAvailable := 0
 	for _, repo := range status.Repos {
@@ -2012,9 +2094,28 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	defer gateCancel()
 	chosenIdx := -1
 	noGitHubClient := false
+	// The hive's one priority-items classifier, for the round-robin: a
+	// priority item is never kept for another contributor's turn.
+	var turnPriority *ghpkg.PriorityItemClassifier
+	if rot, _ := h.rotationOn(c); rot != nil {
+		turnPriority = h.server.priorityClassifier()
+	}
 	for i, cand := range ownFirst {
 		if i >= maxAssignGateCandidates {
 			break
+		}
+		// WHO gets the next item (hivecommons/hive#26265). The order above
+		// decided which item is next; an item that is another contributor's
+		// turn is left for that contributor, before any forge read.
+		// An issue this contributor already holds (its own unexpired lease
+		// or claim: it passed this ready's hold filter, so the hold is its
+		// own) is its work in progress, not new work: it is not rotated.
+		if !h.issueHeldByAnyone(cand.ref.Key(), time.Now()) {
+			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref,
+				h.server.rotationPriorityItem(turnPriority, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser), time.Now()); turn.Withheld {
+				filtered[turn.Reason]++
+				continue
+			}
 		}
 		reason, err := h.assignGateRefusal(gateCtx, cand.repoFull, cand.number, cand.ref)
 		if err == nil && reason == "" {
@@ -2115,6 +2216,15 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		assignment.BundleKeys = bundleKeys
 	}
+	// One issue, one worker (#26157): the lane's claim endpoint decides under
+	// the same lock, so a lane claim and this assignment of one issue at the
+	// same instant cannot both be granted. A lane worker that claimed the
+	// issue since the candidate scan wins, and the scan runs again.
+	unlockIssue, laneHolder := h.lockIssueForRelay(chosen.repoFull, chosen.number)
+	if laneHolder != nil {
+		unlockIssue()
+		return h.issueLaneHeldAtCommit(c, pass, chosen.repoFull, chosen.number, chosen.ref.Key(), *laneHolder)
+	}
 	c.mu.Lock()
 	c.currentTask = assignment
 	c.currentTaskGen = gen
@@ -2137,6 +2247,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	c.credentialDelivered = false
 	c.tokenMintedAt = time.Time{}
 	c.mu.Unlock()
+	unlockIssue()
+	// The hand-out is committed: the contributor moves to the back of the
+	// rotation. A claim that does not ship is undone when the ready is
+	// answered (rotationRelaySettle).
+	h.rotationRelayGrant(c, rotationIssueItem(chosen.repoFull, chosen.ref.Key(),
+		h.server.rotationPriorityItem(turnPriority, chosen.repoFull, chosen.number, chosen.labels, chosen.issueRank.EndUser)),
+		h.issueHeldByAnyone(chosen.ref.Key(), assignedAt), assignedAt)
 
 	// C4: record the SERVER-AUTHORITATIVE lease for this assignment so a later
 	// reconnect can be validated against what the hub actually issued — the exact
@@ -2183,9 +2300,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// max_per_day. Recorded here, under the lock, so the next selection's count
 	// is exact; a refused pass (which returns early above) never consumes a slot,
 	// and a claim that fails to ship hands its slot back through
-	// rollbackAssignment (#7775). Uses the same account key as the concurrency
-	// gate.
-	h.recordAssignment(accountOf(c), assignedAt)
+	// rollbackAssignment (#7775). Uses the same key as the concurrency gate
+	// (tierMeterKey), so a Clanker-run agent's assignment is not stamped.
+	h.recordAssignment(tierMeterKey(c), assignedAt)
 
 	// The ledger claim is the record every other taker reads: a hive agent's
 	// claim gate (issueClaimCommit) and its kick filter see the ledger, never

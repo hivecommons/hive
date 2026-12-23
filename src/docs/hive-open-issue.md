@@ -642,7 +642,7 @@ labels), and on an umbrella issue wearing a never-claim label
 (`governor.claims.never_claim_labels`, default `epic`, case-insensitive):
 an epic is the list of work, not the work. The claim is also refused when
 another principal already holds the issue — a live claim by a contributor or
-another hive's agent — or when another author's open PR covers it: the same
+another hive's agent — or when another author's open PR covers it (a draft or `do-not-merge` PR is not a cover and blocks nothing, [#25907](https://github.com/hivecommons/hive/issues/25907)): the same
 claim-target gate that refuses a `hive-open-pr` closing reference
 ([hive-open-pr.md](hive-open-pr.md#closes-n-on-an-issue-someone-else-is-working-is-rejected)),
 also applied to a relay comment that announces a start. The hive posts one

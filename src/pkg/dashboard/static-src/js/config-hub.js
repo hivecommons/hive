@@ -45,6 +45,17 @@
       // issue lane) and which have none, with the server's reason. A role with
       // no lane is marked so an operator does not grant a role that sits idle.
       const clankerLanes = (hub.clanker_agent_role_lanes || {});
+      // Permitted roles the choice list no longer offers. An ORPHAN is a role
+      // whose agent was removed after it was permitted: it admits nobody and
+      // stays listed, ticked, so it can be cleared (unticking drops its grants
+      // too). Any other permitted role outside the list (the external
+      // hive-doctor role) needs no resident agent.
+      const clankerOrphans = (hub.clanker_agent_orphans && typeof hub.clanker_agent_orphans === 'object') ? hub.clanker_agent_orphans : {};
+      const clankerOrphanRoles = (Array.isArray(clankerOrphans.roles) ? clankerOrphans.roles : []).map(function(r) { return String(r || '').toLowerCase(); });
+      const clankerAvailableSet = clankerAvailable.map(function(r) { return String(r || '').toLowerCase(); });
+      const clankerUnlisted = clankerRoles.filter(function(r) { return r && clankerAvailableSet.indexOf(r) === -1; });
+      const clankerNever = (hub.clanker_agent_roles_never_runnable && typeof hub.clanker_agent_roles_never_runnable === 'object') ? hub.clanker_agent_roles_never_runnable : {};
+      const clankerNeverNames = Object.keys(clankerNever).sort();
       const helpLinksText = (hub.contribute_help_links || []).map(function(l) { return (l.label || '') + ' | ' + (l.url || ''); }).join('\n');
       const privilegedDelegatableRoles = ['ci-maintainer', 'sec-check', 'architect'];
       // Filter modes: 'allow' = only matching pass; 'deny' (default) = matching skipped.
@@ -167,7 +178,7 @@
           </div>
         </div>
 
-        <div class="config-field">
+        <div class="config-field" data-setting-key="hub.clanker_agent_roles">
           <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR, so the hive reports that agent as running in the ClankeR rather than in the hive. This is a SEPARATE, STRICTER path than Contributor Agent Roles above: being delegatable to a contributor relay never makes a role runnable by a ClankeR, and scanner is refused here by default even though it is delegatable there. Both this list and the grants below ship EMPTY, so no contributor and no role is permitted until you tick one here and add a grant for that same role below. supervisor is never runnable by a ClankeR.`)}</label>
           <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role hub.clanker_agent_grants[].max_runners"></span>
           <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
@@ -177,6 +188,7 @@
               const lane = clankerLanes[r] || {};
               const laneLabel = lane.lane === 'review_queue' ? 'review queue'
                 : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
+                : lane.lane === 'adjudication_queue' ? 'adjudication queue (escalated hive pull requests; lifting needs-human is the separate switch below)'
                 : lane.lane === 'issue_lane' ? 'issue lane' : '';
               const hasLane = laneLabel !== '';
               const note = hasLane
@@ -184,7 +196,21 @@
                 : ('no work lane - ' + esc(String(lane.reason || 'a ClankeR holding this role would sit idle')));
               return '<label class="clanker-role-option' + (hasLane ? '' : ' clanker-role-nolane') + '"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
             }).join('')}
+            ${clankerUnlisted.map(function(r) {
+              const orphan = clankerOrphanRoles.indexOf(r) !== -1;
+              const note = orphan
+                ? 'agent no longer configured - admits nobody; untick to remove it and its grants'
+                : 'external role with no resident agent (still needs a grant)';
+              return '<label class="clanker-role-option clanker-role-nolane' + (orphan ? ' clanker-role-orphan' : '') + '"' + (orphan ? ' data-clanker-orphan-role="' + esc(r) + '"' : '') + '><input type="checkbox" data-ux-tier="advanced" checked data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
+            }).join('')}
+            ${clankerNeverNames.length === 0 ? '' : '<div class="config-help clanker-help" id="hub-clanker-never-runnable">Never runnable by a ClankeR, whatever is ticked: ' + clankerNeverNames.map(function(r) { return esc(r) + ' (' + esc(String(clankerNever[r] || '')) + ')'; }).join('; ') + '. Every other role follows the agents this hive has configured.</div>'}
           </div>
+        </div>
+
+        <div class="config-toggle">
+          <div class="config-toggle-switch ${hub.clanker_adjudicator_lifts_needs_human ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="hub" data-key="clanker_adjudicator_lifts_needs_human"></div>
+          <span class="config-toggle-label">ClankeR adjudicator may lift needs-human ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR adjudicator may lift needs-human', `Off by default, and separate from the adjudicator role tick and its grant. Off: a ClankeR adjudicator's REPAIR or DE-ESCALATE verdict is recorded and handed to a maintainer, and needs-human stays until a trusted merger replies /hive approve. On: the hive lifts a needs-human it applied itself as soon as the verdict is delivered, so the pull request can merge on green with no person involved. A needs-human a person applied is never lifted by a ClankeR verdict.`)}</span>
+          <span hidden data-setting-keys="hub.clanker_adjudicator_lifts_needs_human"></span>
         </div>
 
         <div class="config-field">

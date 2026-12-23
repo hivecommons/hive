@@ -133,6 +133,65 @@ else
   pass "ProtectHome is not read-only (git and gh in publish-snapshot.sh write to \$HOME)"
 fi
 
+# TimeoutStartSec must exceed the script's own Netlify wait (#26070). At 120s
+# systemd killed publish-snapshot.sh mid-loop while it polls `gh pr checks` for
+# up to NETLIFY_TIMEOUT_SECONDS=600: the snapshot PR stayed open, auto-merge
+# was never enabled, and the script's own timeout branch — the one path that
+# sent the ntfy alert — never executed. Both sides are parsed from the files
+# so a future edit to either fails here instead of silently re-introducing the
+# race.
+TIMEOUT_START="$(grep -E '^TimeoutStartSec=' "$UNIT" | head -1 | cut -d= -f2)"
+NETLIFY_TIMEOUT="$(grep -E '^NETLIFY_TIMEOUT_SECONDS=' "$SCRIPT" | head -1 | cut -d= -f2)"
+if [ -n "$TIMEOUT_START" ] && [ -n "$NETLIFY_TIMEOUT" ] \
+   && [ "$TIMEOUT_START" -gt "$NETLIFY_TIMEOUT" ]; then
+  pass "TimeoutStartSec (${TIMEOUT_START}s) exceeds the script's Netlify wait (${NETLIFY_TIMEOUT}s)"
+else
+  fail "TimeoutStartSec exceeds the script's Netlify wait" \
+       "unit=${TIMEOUT_START}s, script=${NETLIFY_TIMEOUT}s — systemd kills the script mid-wait and its own timeout alert never runs (#26070)"
+fi
+
+# Every non-zero exit must reach one alert path (#26070). Early failures (a
+# missing GitHub App token, a dashboard/docs-clone failure, a failed
+# `gh pr create`) used to exit under `set -euo pipefail` before any
+# notification: the ntfy push lived only in the two Netlify branches at the
+# very end of the script, so the public pages went silently stale. The fix is
+# an EXIT trap around the whole run; the assertions below pin that the trap
+# exists and that it, not an inline branch, is what sends the notification.
+if grep -qE "^trap .*EXIT" "$SCRIPT" && grep -q 'notify_failure' "$SCRIPT"; then
+  pass "publish-snapshot.sh alerts from an EXIT trap (one path for every non-zero exit)"
+else
+  fail "publish-snapshot.sh alerts from an EXIT trap" \
+       "early exits leave the public /live/hive pages silently stale (#26070)"
+fi
+# The trap must skip zero exits: the every-15-minutes "No changes to snapshot"
+# run is the common success case and must not alert.
+if grep -A3 'notify_failure()' "$SCRIPT" | grep -qF '[ "$exit_code" -ne 0 ]'; then
+  pass "the EXIT trap does not alert on success (exit 0)"
+else
+  fail "the EXIT trap does not alert on success" \
+       "a no-change run every 15 minutes would spam the ntfy topic (#26070)"
+fi
+# bash runs no EXIT trap when SIGTERM kills it, and systemd sends SIGTERM at
+# TimeoutStartSec or on stop. Turning the signals into exits makes the EXIT
+# trap above alert on those too.
+if grep -Eq "^trap 'exit 143' TERM$" "$SCRIPT" && grep -Eq "^trap 'exit 130' INT$" "$SCRIPT"; then
+  pass "publish-snapshot.sh turns SIGTERM/SIGINT into a non-zero exit so the EXIT trap alerts"
+else
+  fail "publish-snapshot.sh turns SIGTERM/SIGINT into a non-zero exit" \
+       "a systemd TimeoutStartSec kill would end the run with no ntfy alert (#26070)"
+fi
+
+# The freshness probe closes the loop (#26070): a publisher whose failures end
+# in journald must still show up somewhere a person looks. health-check.sh
+# feeds the dashboard health surface, so pin that it reports a snapshot item
+# (green while the publish path in the docs repo is receiving commits).
+if grep -q '"snapshot":' "${ROOT}/dashboard/health-check.sh"; then
+  pass "health-check.sh reports a snapshot freshness item"
+else
+  fail "health-check.sh reports a snapshot freshness item" \
+       "a publisher that stops landing commits stays invisible and the public pages go silently stale (#26070)"
+fi
+
 # --- the guard actually rejects things ---------------------------------------
 echo ""
 echo "--- the guard, run against real trees ---"

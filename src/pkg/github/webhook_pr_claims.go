@@ -75,7 +75,8 @@ var relayFooterPattern = regexp.MustCompile("(?m)^(?:🐝 )?\\*\\*Hive Agent\\*\
 // CoveringClaims lists the strong (closing-keyword or branch-name) claims an
 // OPEN delivery makes on issues in the PR's own repository: the issues a
 // contributor already dispatched on should stop working, because this PR
-// now covers them. Non-closing references ("Refs #N") are not covers, and
+// now covers them. Non-closing references ("Refs #N") and never-merge claims
+// (a draft or do-not-merge PR can never deliver the work) are not covers, and
 // a closed or merged PR covers nothing here. A relay's own app-token PR covers
 // nothing either: it belongs to the task it would preempt. One claim per
 // issue, ascending.
@@ -86,7 +87,7 @@ func (d PRClaimDelivery) CoveringClaims() []IssueClaim {
 	seen := map[int]bool{}
 	var out []IssueClaim
 	for _, c := range d.Claims {
-		if c.Repo != d.Repo || c.Issue <= 0 || c.Reference || seen[c.Issue] {
+		if c.Repo != d.Repo || c.Issue <= 0 || c.Reference || c.NeverMerges || seen[c.Issue] {
 			continue
 		}
 		seen[c.Issue] = true
@@ -153,6 +154,12 @@ func (c *Client) webhookPRClaimDelivery(event, configured string, p webhookEvent
 		State:   gh.Ptr(wp.State),
 		Merged:  gh.Ptr(wp.Merged),
 		Head:    &gh.PullRequestBranch{Ref: gh.Ptr(wp.Head.Ref), SHA: gh.Ptr(wp.Head.SHA)},
+	}
+	// The draft flag and labels decide NeverMerges on the recorded claims
+	// (hivecommons/hive#25907); without them a draft delivery would cover.
+	pr.Draft = gh.Ptr(wp.Draft)
+	for _, l := range wp.Labels {
+		pr.Labels = append(pr.Labels, &gh.Label{Name: gh.Ptr(l.Name)})
 	}
 	if wp.User != nil {
 		pr.User = &gh.User{Login: gh.Ptr(wp.User.Login)}
@@ -236,7 +243,21 @@ func (l *ClaimLedger) ApplyPRDelivery(d PRClaimDelivery) (recorded, released int
 			dropped[key] = true
 		}
 	}
+	// This PR's waiting claims are re-recorded below if it is still open
+	// and still names the issue; a closed or merged PR must not wait.
+	waitingKeys := make([]string, 0, len(l.displaced))
+	for key := range l.displaced {
+		waitingKeys = append(waitingKeys, key)
+	}
+	for _, key := range waitingKeys {
+		l.forgetDisplacedLocked(key, d.Repo, d.Number)
+	}
 	if d.State == PRStateClosed {
+		// Another open PR that covers the same issue takes the slot back
+		// (hivecommons/hive#26307).
+		for key := range dropped {
+			l.promoteDisplacedLocked(key)
+		}
 		return 0, len(dropped)
 	}
 	for _, c := range d.Claims {
@@ -262,6 +283,10 @@ func (l *ClaimLedger) ApplyPRDelivery(d PRClaimDelivery) (recorded, released int
 			recorded++
 			delete(dropped, c.Key())
 		}
+	}
+	// An issue this PR stopped naming goes to another open PR that covers it.
+	for key := range dropped {
+		l.promoteDisplacedLocked(key)
 	}
 	return recorded, len(dropped)
 }
@@ -294,7 +319,7 @@ func webhookPRCoverIssues(d PRClaimDelivery) []int {
 	seen := map[int]bool{}
 	var out []int
 	for _, c := range d.Claims {
-		if c.Repo != d.Repo || c.Issue <= 0 || c.ExternalAuthor || c.Reference || seen[c.Issue] {
+		if c.Repo != d.Repo || c.Issue <= 0 || c.ExternalAuthor || c.Reference || c.NeverMerges || seen[c.Issue] {
 			continue
 		}
 		seen[c.Issue] = true

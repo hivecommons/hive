@@ -12,17 +12,20 @@ Helm chart — this guide says so rather than inventing one.
 v5 was the stable line after the 2026-09-21 cut-over, when `stable`,
 `candidate`, and `latest` resolved to v5 builds. Since the #23260 re-cut,
 `stable`, `candidate`, and `edge` serve v6 builds and `latest` follows the `v6`
-`stable` digest (v5 may still write `latest` briefly between promotions,
-#25245); v4 publishes only `v4-latest` plus immutable short-SHA tags
+`stable` digest (v5 stopped writing it with #25615, #25245); v4 publishes only `v4-latest` plus immutable short-SHA tags
 ([#7721](https://github.com/hivecommons/hive/issues/7721),
 [release channels](release-channels.md)).
 
-v4 is feature-frozen and receives security and critical fixes only until
-**2026-12-21**, its announced EOL date
+v4 reached its announced end-of-life on **2026-12-21**
 ([#8168](https://github.com/hivecommons/hive/issues/8168),
-[ROADMAP.md](../../ROADMAP.md#v4--maintenance-line)). If you are still running
-`v4-latest`, a v4 short-SHA tag, or manifests copied from the v4 branch, plan an
-operator-owned move to `stable` or `candidate` before that date.
+[ROADMAP.md](../../ROADMAP.md#v4--maintenance-line)): no further v4 releases or
+image retags are produced. The line was retired from CI on 2026-12-11
+([#23260](https://github.com/hivecommons/hive/pull/23260)) and the closure was
+recorded on 2026-12-22
+([#26084](https://github.com/hivecommons/hive/issues/26084)). If you are still
+running `v4-latest`, a v4 short-SHA tag, or manifests copied from the v4
+branch, move to `stable` or `candidate` now — v4 receives no further fixes of
+any kind.
 
 The config-file part is intentionally low-risk: comparing `src/hive.yaml.example`
 on `origin/v4` with this branch found **no removed or renamed documented keys**.
@@ -36,7 +39,7 @@ What changes most operators must care about:
 | Production channel | `stable` pointed at v4 before 2026-09-21 | `stable` was repointed to v5 at the cut-over; it now advances by digest after soak from the v6 candidate |
 | Candidate channel | v4 | v5 at the cut-over; v6 since the #23260 re-cut |
 | Edge channel | v5 before the cut-over | v6 active-development builds (the newest line) |
-| Global `latest` tag | v4 before the cut-over | follows the `stable` digest (v6 since the re-cut; v5 may briefly write it, #25245); prefer `stable` or a digest for production |
+| Global `latest` tag | v4 before the cut-over | follows the `stable` digest (v6 since the re-cut; v5 stopped writing it with #25615); prefer `stable` or a digest for production |
 | v4 tags | `v4-latest`, short SHA, and release channels before the cut-over | `v4-latest` and short SHA only; no release channel |
 | v4 PR intake | normal stable-line intake before freeze | only `security`, `agent/security`, `priority/critical-urgent`, or `v4-freeze-exempt` passes `freeze-gate` |
 | `/data` | persistent state volume | same volume; no v5.0.0 `/data` schema migration is recorded |
@@ -67,7 +70,9 @@ which digest is actually serving.
 | 2026-09-21 | Hub Admin emergency cut-over moved `stable`, `candidate`, and `latest` to v5 and `edge` to v6; v4 feature freeze took effect at SHA `c354a5008` ([#7721](https://github.com/hivecommons/hive/issues/7721)). |
 | 2026-09-21 | First v5 `stable` promotion used `soak-hours=0`; post-hoc soak evidence and rollback digests are tracked in [#8062](https://github.com/hivecommons/hive/issues/8062). |
 | 2026-09-22 | v4 EOL date set to **2026-12-21** ([#8168](https://github.com/hivecommons/hive/issues/8168)). |
+| 2026-12-11 | v4 retired from CI: dropped from `release_lines` by [#23260](https://github.com/hivecommons/hive/pull/23260). |
 | 2026-12-21 | v4 EOL: no further v4 releases or image retags are expected after this date ([ROADMAP.md](../../ROADMAP.md#v4--maintenance-line)). |
+| 2026-12-22 | Closure recorded: the CI retirement plus the surviving branch protection is the accepted end state ([#26084](https://github.com/hivecommons/hive/issues/26084)). |
 
 ## Configuration deltas
 

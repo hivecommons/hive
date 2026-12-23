@@ -222,3 +222,17 @@ func TestHandleWebhookEventPullRequestCoversClosedIssues(t *testing.T) {
 		t.Fatalf("CoveredBy issues = %v, want %v (every closed issue, not the reference)", covered, want)
 	}
 }
+
+func TestWebhookPRCoverIssuesSkipsNeverMerges(t *testing.T) {
+	d := PRClaimDelivery{
+		Repo: "acme/widget", State: PRStateOpen, Action: "opened",
+		Claims: []IssueClaim{
+			{Repo: "acme/widget", Issue: 1, Closing: true, NeverMerges: true},
+			{Repo: "acme/widget", Issue: 2, Closing: true},
+		},
+	}
+	got := webhookPRCoverIssues(d)
+	if len(got) != 1 || got[0] != 2 {
+		t.Fatalf("webhookPRCoverIssues = %v, want [2]", got)
+	}
+}

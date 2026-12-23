@@ -25,12 +25,12 @@ func TestDefaultQueueEffect(t *testing.T) {
 		{"adjudicator", QueueEffectResolves},
 		{"dedupe", QueueEffectResolves},
 		{"ci-maintainer", QueueEffectResolves},
-		{"operations", QueueEffectResolves},
+		{"operations", QueueEffectProduces},
 		{"reviewer", QueueEffectGates},
 		{"final-review", QueueEffectGates},
 		{"supervisor", QueueEffectGates},
 		{" Scanner ", QueueEffectResolves},
-		{"guide", QueueEffectGates},
+		{"guide", QueueEffectProduces},
 		{"custom", ""},
 		{"", ""},
 	}
@@ -93,11 +93,12 @@ func busyCadences() map[string]Cadence {
 }
 
 func TestCompileModePolicies_MatchesHandEdits(t *testing.T) {
-	// The hand-edited config an operator writes today: the seven produce lanes
+	// The hand-edited config an operator writes today: the nine produce lanes
+	// (guide and operations are producers since hivecommons/hive#26131)
 	// paused in surge, everything else left out of the mode. The scanner is a
 	// drain lane, so a produces:pause policy must not touch it.
 	hand := map[string]Cadence{}
-	for _, p := range []string{"strategist", "outreach", "architect", "quality", "sec-check", "redteam", "telemetry"} {
+	for _, p := range []string{"strategist", "outreach", "architect", "quality", "sec-check", "redteam", "telemetry", "guide", "operations"} {
 		hand[p] = "pause"
 	}
 
