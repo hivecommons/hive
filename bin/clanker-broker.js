@@ -608,7 +608,7 @@ async function planPullCreate(cfg, req, target, rest) {
   };
 }
 
-async function planGithubApi(cfg, req, target, rest) {
+function planGithubApi(cfg, req, target, rest) {
   const pullCreate = req.method === 'POST' && rest.length === 4 && rest[0] === 'repos' && rest[3] === 'pulls';
   if (pullCreate && GITHUB_WRITE_ROLES.includes(cfg.role) && SEGMENT_RE.test(rest[1]) && SEGMENT_RE.test(rest[2])) {
     if (!repoAllowed(cfg, rest[1], rest[2])) {
@@ -830,10 +830,16 @@ function createBroker(cfg, log = () => {}) {
       }
       let plan;
       if (family === 'hive') plan = await planHive(cfg, req, target, rest);
-      else if (family === 'github') plan = await planGithubApi(cfg, req, target, rest);
-      else if (family === 'git') plan = await planGit(cfg, req, target, rest);
+      else if (family === 'github') plan = planGithubApi(cfg, req, target, rest);
+      else if (family === 'git') plan = planGit(cfg, req, target, rest);
       else if (family === 'model') plan = planModel(cfg, req, target, rest);
       else plan = { status: STATUS_FORBIDDEN, reason: 'unknown route family' };
+      // Only a plan that must read the body (a pull request create, a push)
+      // is awaited. Any other plan is settled in this tick: a refusal is
+      // written before the parser reaches bytes a client sent unframed after
+      // a GET or DELETE, which would otherwise end in a clientError that
+      // destroys the socket before the refusal is sent.
+      if (plan && typeof plan.then === 'function') plan = await plan;
 
       if (plan.status) {
         req.resume();
