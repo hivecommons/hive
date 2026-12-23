@@ -775,6 +775,15 @@ type Client struct {
 	// auto_merge.native_merge_queue (see SetNativeQueueOptedIn). nil treats
 	// every repo as not opted in.
 	nativeQueueOptedIn func(repo, base string) bool
+	// mergeTrainLastCheck is the merge train's last tested-tree check
+	// (see MergeTrainLastCheckFunc, hivecommons/hive#26341), asked by
+	// MergePRVia right before its merge call. nil (the zero value, and what
+	// every test constructs) merges as before: the check also answers nil on
+	// a repository that did not opt into auto_merge.merge_train.stack.
+	mergeTrainLastCheck MergeTrainLastCheckFunc
+	// mergeTrainLanded tells the merge train a merge that passed
+	// mergeTrainLastCheck landed (see MergeTrainLandedFunc). nil is a no-op.
+	mergeTrainLanded MergeTrainLandedFunc
 	// mergeStateMu guards the merge-request watcher's per-PR+SHA wait state
 	// (merge_request_state.go). mergeStatePath is where it is persisted;
 	// empty keeps it in memory only (tests). Set by SetMergeRequestStatePath.
@@ -1475,7 +1484,13 @@ type IssueClaimContext struct {
 	// ReopenedAt is set with Decision ClaimDecisionReopenedAfterMerge: when a
 	// person reopened the issue after the PR named here merged.
 	ReopenedAt time.Time `json:"reopened_at,omitempty"`
-	Decision   string    `json:"decision"`
+	// NeverMerges marks a claim whose PR can never deliver the work: a
+	// draft, or one carrying a never-merge marker (a do-not-merge label,
+	// hivecommons/hive#25907). It is not a cover — the issue derives its
+	// unclaimed stage and stays workable — but it is still live context,
+	// so the kick and the dashboard can name the PR.
+	NeverMerges bool   `json:"never_merges,omitempty"`
+	Decision    string `json:"decision"`
 	// CoveredLabelSynthesized records that annotateIssueWithClaim added
 	// stage/040-covered-by-pr to the in-memory Issue.Labels because the
 	// forge payload did not carry it. The issue stage sweep strips it again
@@ -3725,8 +3740,9 @@ func (c *Client) EnrichCIStatus(ctx context.Context, prs []PullRequest) {
 		// approve-workflows gate (dependabot, forks); only a head that may
 		// be held pays for the extra listing (hivecommons/hive#16599).
 		if workflowApprovalProbeWanted(prs[i]) {
-			approval, startup := c.headWorkflowRunsProbe(ctx, prs[i].Repo, prs[i].HeadSHA)
+			approval, startup, ok := c.headWorkflowRunsProbeChecked(ctx, prs[i].Repo, prs[i].HeadSHA)
 			prs[i].CIActivity.WorkflowApproval = c.workflowApprovalWithLedger(prs[i].Repo, prs[i].Number, prs[i].HeadSHA, approval)
+			prs[i].CIActivity.WorkflowApprovalUnknown = !ok
 			// A workflow that failed to load (startup_failure) never reports its
 			// required check: the PR is red, not running (hivecommons/hive#22916).
 			prs[i].CIActivity.WorkflowStartupFailures = startup

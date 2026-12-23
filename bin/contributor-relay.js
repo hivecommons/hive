@@ -957,6 +957,19 @@ function noWorkRetryDelayMs(streak) {
   return Math.min(NO_WORK_BACKOFF_MAX_MS, TASK_UNAVAILABLE_RETRY_MS * Math.pow(NO_WORK_BACKOFF_FACTOR, Math.max(0, streak - 1)));
 }
 
+// hubRetryHintMs: the hive's own answer to "when should I ask again", on a
+// task_unavailable (retry_after_s, hivecommons/hive#26265). The hive sends it
+// when new work is shared in turn across contributors and another contributor
+// is waiting on this relay's lane: a turn kept for this relay lapses after a
+// short bound, so backing off to minutes would lose every turn. 0 when the
+// hive sent none. Bounded both ways, whatever the hive says.
+const RETRY_HINT_MIN_MS = 5000;
+function hubRetryHintMs(msg) {
+  const seconds = Number(msg && msg.retry_after_s);
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  return Math.min(NO_WORK_BACKOFF_MAX_MS, Math.max(RETRY_HINT_MIN_MS, Math.round(seconds * 1000)));
+}
+
 function formatRetryInterval(ms) {
   const seconds = Math.round(ms / MS_PER_SECOND);
   if (seconds < SECONDS_PER_MINUTE) return `${seconds} seconds`;
@@ -1066,6 +1079,7 @@ const FILTERED_WORDS = {
   forgejo_external_execution_unsupported: 'on Forgejo, which cannot run external tasks',
   // PR rework the role-work lane lists (hivecommons/hive#26249).
   rework_claimed: 'PR rework another worker is fixing',
+  rework_resident_fixer: "PR rework the hive's own fixer is working",
   rework_repo_out_of_scope: 'PR rework outside your repository scope',
   rework_disabled_repo: 'PR rework in a repository switched off on this hive',
   rework_operator_hold: 'PR rework held by the hive owner',
@@ -1078,6 +1092,9 @@ const FILTERED_WORDS = {
   rework_no_longer_offered: 'PR rework the lane withdrew',
   rework_not_checked_yet: 'PR rework not checked yet on this request',
   rework_queued_cannot_push: 'queued PR fixes on a branch you cannot push to',
+  // New work is shared in turn across contributors (hivecommons/hive#26265).
+  contributor_turn: 'kept for another contributor whose turn it is',
+  contributor_continuity: 'PR rework kept for the contributor who opened it or last worked it',
 };
 const FILTERED_KEY_RE = /^[a-z0-9_]{1,64}$/;
 const FILTERED_MAX_KEYS = 32;
@@ -2190,6 +2207,42 @@ function detectRelayVersion() {
   }
 }
 
+// ownsGitHubCredential() — does this relay hold a GitHub credential of its
+// own, one a `git push` outside any task would actually authenticate with?
+//
+// In a hive contributor container the launcher (bin/contributor-agent.sh)
+// bakes the launch-time GH_TOKEN into the git credential helper it configures
+// globally; GH_TOKEN empty at launch is a supported state and leaves that
+// helper answering an EMPTY password, which GitHub refuses ("Invalid username
+// or token"). Task-delivered tokens (the GH_TOKEN_CACHE a task_assign or
+// token_refresh writes) are lent per task and revoked with it, so they are
+// NOT the relay's own.
+//
+// Returns true when a credential is present, false when the hive credential
+// helper exists and provably holds no token, and null when the relay cannot
+// tell (no helper and no token env — a local-mode relay whose host git
+// configuration is not the relay's to inspect). Only the false answer is
+// actionable (hivecommons/hive#26397): it is declared as the
+// no_own_github_credential_v1 capability so the hub never hands this relay a
+// non-lent fix-pr it could never push.
+function ownsGitHubCredential(env = process.env) {
+  if (env.GH_TOKEN || env.GITHUB_TOKEN) return true;
+  const helper = env.HIVE_GIT_CREDENTIAL_HELPER ||
+    path.join(env.HOME || require('os').homedir() || '', '.git-credential-hive');
+  let raw;
+  try {
+    raw = fs.readFileSync(helper, 'utf8');
+  } catch (_) {
+    return null; // No hive helper: not ours to judge (local mode).
+  }
+  // The launcher's helper is a shell script that prints the credential with
+  // `echo "password=<token>"`, so match that line (and a bare `password=`
+  // line, the protocol's own form), not only a line starting with `password=`.
+  const m = /^[ \t]*(?:echo[ \t]+)?["']?password=([^"'\r\n]*)["']?[ \t]*$/m.exec(raw);
+  if (!m) return null; // No password line at all: cannot tell.
+  return !!m[1].trim();
+}
+
 // RELAY_CAPABILITIES is this relay's OUTBOUND capability set — the mirror of the
 // hub's server_capabilities (kubestellar/hive#6954). It is DECLARED to the hub in
 // auth_response so the hub gates on what the relay ADVERTISES, not on a
@@ -2205,9 +2258,14 @@ function detectRelayVersion() {
 // contributorProtocolVersion), so RELAY_PROTOCOL_VERSION is deliberately NOT
 // bumped here and stays in step with the hub, keeping
 // TestRelayProtocolVersionMatchesHub honest. Lent push is advertised only
-// outside admission checks and when Git is at least 2.31.
+// outside admission checks and when Git is at least 2.31. A relay that
+// provably holds no GitHub credential of its own says so
+// (hivecommons/hive#26397): an old hub ignores the token, a new one lends the
+// rework a push key or leaves it queued instead of handing out work the relay
+// could never push.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1'];
 if (!CHECK_ADMISSION && fixPush.supportsGit()) RELAY_CAPABILITIES.push('fix_lent_push_v1');
+if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.push('no_own_github_credential_v1');
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
 // When one of this contributor's earlier PRs goes red the hub pushes a
@@ -18567,12 +18625,19 @@ function handleMessage(data, hub) {
       }
       // hivecommons/hive#22785: a fix-only ask with no rework waiting. Ask
       // again at the batch poll interval, and say so once, not every retry.
+      // hivecommons/hive#26265: the hive's retry hint outranks the poll
+      // interval — an item reserved for this contributor, or another
+      // contributor waiting on the lane, is only worth coming back for inside
+      // the turn bound; at the batch poll interval a reserved item has long
+      // lapsed.
       if (msg.reason === FIX_ONLY_NO_FIX_REASON) {
+        const fixOnlyDelayMs = hubRetryHintMs(msg) || BATCH_CONFIG.pollMs;
         if (hub.noWorkReason !== msg.reason) {
-          console.log(`No fix-pr rework waiting on ${hiveShortName(hub)} (fix-only mode); asking again every ${Math.round(BATCH_CONFIG.pollMs / 1000)}s`);
+          console.log(`No fix-pr rework waiting on ${hiveShortName(hub)} (fix-only mode); asking again every ${Math.round(fixOnlyDelayMs / 1000)}s`);
+          if (msg.message) console.log(sanitizeHubText(msg.message));
         }
         hub.noWorkReason = msg.reason;
-        scheduleReadyRetry(hub, 'fix_only', BATCH_CONFIG.pollMs);
+        scheduleReadyRetry(hub, 'fix_only', fixOnlyDelayMs);
         break;
       }
       // #2436 finding 1/2/3 (and #2546): the hub explicitly declined to assign
@@ -18592,7 +18657,7 @@ function handleMessage(data, hub) {
         hub.noWorkStreak = sameAnswer ? (hub.noWorkStreak || 0) + 1 : 1;
         hub.noWorkReason = msg.reason;
         const backoff = msg.reason === NO_MATCHING_WORK_REASON && hubs.length === 1;
-        const delayMs = backoff ? noWorkRetryDelayMs(hub.noWorkStreak) : TASK_UNAVAILABLE_RETRY_MS;
+        const delayMs = hubRetryHintMs(msg) || (backoff ? noWorkRetryDelayMs(hub.noWorkStreak) : TASK_UNAVAILABLE_RETRY_MS);
         const said = noWorkLogLine(hub, msg.reason, delayMs);
         if (said) {
           // hivecommons/hive#23616: the hive counts the listed items each
@@ -19040,6 +19105,7 @@ if (CHECK_ADMISSION) {
     handleClaudeExitedAtConsent,
     getCLINotReadyReason: () => cliNotReadyReason,
     noWorkRetryDelayMs,
+    hubRetryHintMs,
     describeNoWork,
     hiveShortName,
     queueStatusRow,
@@ -19473,6 +19539,11 @@ if (CHECK_ADMISSION) {
     // test can assert the relay advertises quota_preflight_v1 rather than the hub
     // inferring it from the protocol version.
     RELAY_CAPABILITIES,
+    // Whether this relay holds a GitHub credential of its own
+    // (hivecommons/hive#26397): true, false, or null when it cannot tell.
+    // Exported so the no_own_github_credential_v1 declaration is tested
+    // behaviourally here, not just asserted from the Go side.
+    ownsGitHubCredential,
     parseProtocolVersion,
     classifyPeerProtocol,
     warnOnProtocolDrift,

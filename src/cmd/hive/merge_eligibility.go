@@ -740,6 +740,24 @@ func relayNativeQueueOptedIn(opts automerge.Options) func(*github.Client) func(r
 	}
 }
 
+// relayMergeTrainLandGate builds the merge train's last tested-tree check for
+// the client the relays run on (hivecommons/hive#26341): the auto-merge
+// engine's MergeTrainLastCheck and MergeTrainLanded over the same options
+// (and so the same live auto_merge.merge_train.stack policy, and the same
+// shared preparation store) the lanes use, so a relayed merge and the
+// dashboard's merge-now on this client are held to the invariant the sweep's
+// executeMergeEffect enforces, and a merge that passes it is recorded as the
+// stack's own.
+func relayMergeTrainLandGate(opts automerge.Options) func(*github.Client) (github.MergeTrainLastCheckFunc, github.MergeTrainLandedFunc) {
+	return func(c *github.Client) (github.MergeTrainLastCheckFunc, github.MergeTrainLandedFunc) {
+		if c == nil {
+			return nil, nil
+		}
+		engine := automerge.New(c, opts)
+		return engine.MergeTrainLastCheck, engine.MergeTrainLanded
+	}
+}
+
 var (
 	mergeEligibleLaneGateMu sync.RWMutex
 	mergeEligibleLaneGate   github.MergeRequestPolicyGate

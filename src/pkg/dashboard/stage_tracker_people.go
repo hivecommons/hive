@@ -222,7 +222,8 @@ func (s *Server) enrichStageTrackerPeople(people map[string]StageTrackerPerson) 
 		roles = map[string]FrontendClankerAgent{}
 		for _, run := range s.contributeHub.ClankerAgents(time.Now()) {
 			key := stageTrackerPeopleKey(run.Login)
-			if key == "" {
+			// A runner the hub refuses is not running that role for anyone.
+			if key == "" || run.NotAuthorized {
 				continue
 			}
 			// A login can have both a relay row and an external presence row.
