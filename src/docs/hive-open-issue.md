@@ -1180,6 +1180,18 @@ same-component fold, and does not count toward the component threshold; the
 finding files normally unless an eligible sibling matches. An exact or
 canonical title match is unaffected.
 
+One narrow exception
+([#26428](https://github.com/hivecommons/hive/issues/26428)): a request that is
+itself a decision park — the ask the agent parked with `--needs-decision`, not
+a code-change finding — takes the exact file-set fold into a parked issue when
+the hive's own bot filed that issue, it carries the requester's own
+`agent/<lane>` label and no other lane's, it is parked on the decision label,
+no pull request covers it and nobody has claimed it; the repeated ask is added
+to that issue as a comment instead of filing a twin. Such a parked twin never
+counts toward the high-confidence pair or the component stream, and every
+request that is not itself a decision park still never folds into a parked
+issue.
+
 Every consolidated result also carries `consolidated_reason`: `subject` (a
 canonical title match on a human-filed issue), `file_set` (an exact file-set
 twin) or `component:<path>` (a same-component fold on `<path>`), so the agent

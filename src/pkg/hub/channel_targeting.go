@@ -318,12 +318,13 @@ func channelRevisionSHA(channel string, logger *slog.Logger) string {
 // follows, or "" when it tracks a branch tag or a pin.
 //
 // The REPORTED image ref leads, because it is what the kubelet will pull; the
-// hive record's tracked_channel is intent, and the two disagree exactly while a
-// channel switch is still on the wire. Targeting on intent during that window
+// hive record's tracked_channel is intent, and the two disagree while a
+// channel switch is still on the wire, and after an instructed upgrade (which
+// leaves a follower on a per-SHA image until a hub restart re-arms it). Targeting on intent during that window
 // would aim at a channel the spoke is not on yet — the same unreachable-target
 // mistake, one step removed. tracked_channel remains the fallback for spokes
-// too old to report an image ref at all, plus channel followers temporarily
-// pinned to an immutable SHA image while the moving channel tag catches up.
+// too old to report an image ref at all, plus channel followers pinned to an
+// immutable per-SHA image by an instructed upgrade (#26212).
 func spokeReleaseChannel(imageRef, trackedChannel string) string {
 	channel, _, tag := ResolveSpokeReleaseChannel(imageRef, trackedChannel)
 	if channel == "" && trackedChannel != "" && imageTagSHAPattern.MatchString(tag) && isReleaseChannel(trackedChannel) {
@@ -365,8 +366,10 @@ type upgradeReachability struct {
 	Channel string
 	// ChannelSHA is the commit the channel tag itself carries right now, ""
 	// for a branch tag or a pin. SHA may be newer (an edge build published
-	// before the tag moved); comparing the two tells whether the spoke can
-	// roll on its channel tag or must pin to SHA's tag (#17978).
+	// before the tag moved). A current spoke pins to SHA's per-SHA tag either
+	// way (#26212); comparing the two only gates the advisory UpgradeChannelTag
+	// hint that older spokes use to decide between the channel tag and the pin
+	// (#17978).
 	ChannelSHA string
 	// Resolved is false ONLY when the spoke tracks a channel that would not
 	// resolve. The caller must instruct nothing in that case: it knows the
@@ -410,8 +413,9 @@ func (s *HubServer) reachableUpgradeTarget(branch, imageRef, trackedChannel stri
 // channelTagCarryingTarget returns the release channel to put in
 // HeartbeatResponse.UpgradeChannelTag when instructing target: the spoke's
 // channel when its tag already carries target or a newer build, "" when the
-// channel lags (or its order against target is not known yet), which keeps
-// the #10719 pin to the SHA tag (#17978).
+// channel lags (or its order against target is not known yet). Spokes pin
+// the roll to the target's per-SHA image in both cases (#26212); the hint is
+// advisory, kept for older spokes that roll on the channel tag (#17978).
 func channelTagCarryingTarget(reach upgradeReachability, target string, logger *slog.Logger) string {
 	if reach.Channel == "" || reach.ChannelSHA == "" || target == "" {
 		return ""

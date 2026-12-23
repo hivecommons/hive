@@ -40,6 +40,8 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		login, role, since, contributorID string
 		items                             []FrontendClankerAgentItem
 		admitted                          bool
+		lastSeen                          time.Time
+		modelPending                      bool
 	}
 	var runs []run
 	h.mu.RLock()
@@ -67,6 +69,11 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		// ordinary relay role holder, and must not be listed as one.
 		demoted := c.clankerAgentAdmitted && !c.clankerAgent
 		items := relayClankerItemsLocked(c)
+		lastSeen := c.lastPong
+		// Admitted without a model: the hub withholds all work until the
+		// relay reports an accepted one, so the socket is up but the runner
+		// is not yet taking anything.
+		modelPending := !c.modelPendingSince.IsZero()
 		c.mu.Unlock()
 		if role == "" || !fresh || login == "" || demoted {
 			continue
@@ -74,6 +81,7 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		runs = append(runs, run{
 			conn: c, connID: id, login: login, role: role, since: since,
 			contributorID: contributorID, items: items, admitted: clanker,
+			lastSeen: lastSeen, modelPending: modelPending,
 		})
 	}
 	h.mu.RUnlock()
@@ -98,6 +106,8 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 			Admitted:      r.admitted,
 			Transport:     ClankerTransportRelay,
 			Items:         r.items,
+			LastSeen:      clankerRosterTime(r.lastSeen),
+			State:         clankerRelayRowState(r.items, r.modelPending),
 		}
 		// An ordinary relay role claim is admitted once at auth time and
 		// never re-checked, so a role the config has since stopped
@@ -174,7 +184,7 @@ func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentIte
 	}
 	var items []FrontendClankerAgentItem
 	seen := make(map[string]bool, 1+len(c.fixTasks))
-	add := func(t *WSTaskAssign, fallbackKind string) {
+	add := func(t *WSTaskAssign, fallbackKind string, since time.Time) {
 		if t == nil || strings.TrimSpace(t.Repo) == "" {
 			return
 		}
@@ -183,7 +193,10 @@ func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentIte
 			return
 		}
 		seen[key] = true
-		items = append(items, frontendClankerItem(t, fallbackKind))
+		item := frontendClankerItem(t, fallbackKind)
+		item.Since = clankerRosterTime(since)
+		item.Source = clankerItemSourceDispatch
+		items = append(items, item)
 	}
 	// Fix tasks first: when the primary task and a fix task share a target
 	// (a review or eval assignment on the same PR the relay is also fixing),
@@ -191,10 +204,20 @@ func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentIte
 	// chip's input, and a primary-task row there would report the runner as
 	// anything-but-the-fixer — the same first-match masking the holder
 	// lookup guards against (stageTrackerRunHolderFor).
-	for _, t := range c.fixTasks {
-		add(t, "fix-pr")
+	for id, t := range c.fixTasks {
+		add(t, "fix-pr", c.fixTasksAt[id])
 	}
-	add(c.currentTask, "task")
+	// The primary task's start is its assignment on this socket, or the
+	// original assignment a resumed task carried over, or when the hub first
+	// issued it: the same order the run log anchors a duration on.
+	primarySince := c.taskAssignedAt
+	if primarySince.IsZero() {
+		primarySince = c.resumedAssignedAt
+	}
+	if primarySince.IsZero() {
+		primarySince = c.taskIssuedAt
+	}
+	add(c.currentTask, "task", primarySince)
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Repo != items[j].Repo {
 			return items[i].Repo < items[j].Repo

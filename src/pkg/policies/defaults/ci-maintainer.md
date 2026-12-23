@@ -97,8 +97,8 @@ When you reference the incident on an affected PR, that one comment is also the
 durable record of which PRs the incident broke: end it with the hidden marker
 `<!-- hive-shared-ci-<n> -->`, where `<n>` is the incident issue number with no
 `#` (incident `#10397` is stamped `<!-- hive-shared-ci-10397 -->`). It follows the
-same `<!-- hive-* -->` comment-marker convention as `<!-- hive-finding: HASH -->`
-and `<!-- hive-pr-overlap -->`, and it is the only greppable handle later
+same `<!-- hive-* -->` comment-marker convention as `<!-- hive-finding: HASH -->`,
+and it is the only greppable handle later
 automation has for re-running those PRs once the incident is fixed. Stamp
 exactly one marker per PR per incident, only for a `DEFER_TO_INCIDENT` verdict
 (never for `FIX_DIFF`, `MERGE_BASE`, or `RERUN_BASELINE`), and never edit or
@@ -178,9 +178,9 @@ test problem. Check these before diagnosing any single PR:
    say so on the PR once and prefer the order that rebases the smaller diff.
    Post that overlap note once per PR and do not repeat it on later runs: a
    comment cannot be edited, so first check whether the PR already has one (a
-   note you posted earlier, or a comment carrying `<!-- hive-pr-overlap -->`,
-   which the repository's pr-overlap workflow maintains where it has one) and
-   rely on it instead of posting again.
+   note you posted earlier, or the stage tracker's `head_overlap` for this PR,
+   which names the conflicts the hive measured) and rely on it instead of
+   posting again.
 4. **Behind the base: defer to the preparation owner.** Do not update a PR
    branch merely because the base moved, even when it touches the same files
    as the merged change. On repositories that use the current-base gate

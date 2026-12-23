@@ -23,15 +23,19 @@ func (s *Server) stageTrackerSettings() StageTrackerSettings {
 		ToastInfoS:  int(cfg.StageTrackerToastInfo() / time.Second),
 		ToastErrorS: int(cfg.StageTrackerToastError() / time.Second),
 		SoakMinutes: soak,
+		View:        cfg.StageTrackerView(),
 	}
 }
 
 // dashboardStageTrackerPayload is the dashboard.stage_tracker block
-// GET/PUT /api/config/dashboard exchange. Only the toast knobs are editable
-// here; the cache and webhook knobs stay YAML-only.
+// GET/PUT /api/config/dashboard exchange. Only the toast knobs and the default
+// row view are editable here; the cache and webhook knobs stay YAML-only.
 type dashboardStageTrackerPayload struct {
 	ToastInfoS  *int `json:"toast_info_s,omitempty"`
 	ToastErrorS *int `json:"toast_error_s,omitempty"`
+	// View is the hub's default row view, "simple" or "detailed"; "" resets
+	// it to the default.
+	View *string `json:"view,omitempty"`
 }
 
 // applyStageTrackerSettings validates and copies the toast knobs from a PUT
@@ -56,6 +60,12 @@ func applyStageTrackerSettings(next *config.DashboardConfig, body *dashboardStag
 	}
 	if err := check("toast_error_s", body.ToastErrorS); err != nil {
 		return err
+	}
+	if v := body.View; v != nil {
+		if *v != "" && *v != config.StageTrackerViewSimple && *v != config.StageTrackerViewDetailed {
+			return fmt.Errorf("dashboard.stage_tracker.view must be %q or %q", config.StageTrackerViewSimple, config.StageTrackerViewDetailed)
+		}
+		next.StageTracker.View = *v
 	}
 	if body.ToastInfoS != nil {
 		next.StageTracker.ToastInfoS = *body.ToastInfoS
