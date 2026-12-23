@@ -254,6 +254,10 @@ checks = {
     "task pod mounts no service-account token": task["automountServiceAccountToken"] is False,
     "task config holds no credential-named key": not [k for k in task_cm if any(w in k for w in credential_words)],
     "task config points at the broker": task_cm["HIVE_CLANKER_BROKER_URL"] == "http://clanker-broker.clanker-test.svc:8377",
+    # Without this the farm works every repo in the hive's reviewer lane while
+    # the broker only forwards the listed ones, so a lane with unlisted repos
+    # first wedges the worker on permanent claim refusals.
+    "task farm allowlist matches the broker's repositories": task_cm["HIVE_REVIEWER_FARM_REPOS"] == "acme/widget,octo/*",
     "task pod runs under the sandbox runtime": task.get("runtimeClassName") == "gvisor",
     "broker pod is not given the sandbox runtime knob": "runtimeClassName" not in broker,
     "task pod is hardened": hardened(task),

@@ -202,6 +202,10 @@ test('hive: other routes, other roles and other repositories are refused before 
     ['/hive/api/contribute/role-work/claim', { role: 'reviewer', repo: 'other/repo', number: 1 }],
     ['/hive/api/contribute/role-work/claim', { role: 'reviewer', number: 1 }],
     ['/hive/api/contribute/review-verdict', { repo: 'other/repo', number: 1 }],
+    // The verdict names its role like every other POST the farm sends; a
+    // verdict claiming another lane's role must not reach the hive even for
+    // a repository on the allowlist.
+    ['/hive/api/contribute/review-verdict', { repo: 'acme/widget', number: 1, role: 'scanner' }],
     ['/hive/api/contribute/worker-presence', { role: 'fixer', instance: 'x' }],
     ['/hive/api/contribute/worker-presence', { role: 'reviewer', instance: 'x', items: [{ repo: 'other/repo', number: 1 }] }],
     ['/hive/api/contribute/worker-presence', { role: 'reviewer', instance: 'x', items: [{ repo: 'acme/widget', Repo: 'other/repo' }] }],
