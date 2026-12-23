@@ -1,0 +1,256 @@
+// A row the operator decided ("Let hive decide", Approve) keeps its lit
+// chevron moving until the chevron or its words change
+// (tracker-decision-mark.js). Runs the shipped request path
+// (stageTrackerRunActions) and the shipped Simple renderer over a small DOM.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const src = name => fs.readFileSync(path.join(__dirname, 'static-src/js', name + '.js'), 'utf8');
+const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const START = Date.parse('2026-12-23T12:00:00Z');
+const MINUTE = 60 * 1000;
+
+// ---- just enough DOM: parse the row's HTML, match the selectors used ----
+class El {
+  constructor(tag) { this.tag = tag; this.attrs = {}; this.children = []; this.parentNode = null; this.nodeValue = null; }
+  get className() { return this.attrs.class || ''; }
+  set className(v) { this.attrs.class = v; }
+  get classList() {
+    const all = () => this.className.split(/\s+/).filter(Boolean);
+    return { contains: c => all().includes(c), add: c => { if (!all().includes(c)) this.className = all().concat(c).join(' '); }, remove: c => { this.className = all().filter(x => x !== c).join(' '); } };
+  }
+  get lastChild() { return this.children[this.children.length - 1]; }
+  get textContent() { return this.nodeValue !== null ? this.nodeValue : this.children.map(c => c.textContent).join(''); }
+  getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }
+  setAttribute(n, v) { this.attrs[n] = String(v); }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  remove() { this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; }
+  matches(one) {
+    if (this.nodeValue !== null) return false;
+    const not = /:not\(\.([\w-]+)\)/.exec(one);
+    if (not && this.classList.contains(not[1])) return false;
+    const bare = one.replace(/:not\([^)]*\)/, '');
+    return (bare.match(/\.[\w-]+/g) || []).every(c => this.classList.contains(c.slice(1))) && (bare.match(/\[[\w-]+\]/g) || []).every(a => a.slice(1, -1) in this.attrs);
+  }
+  all() { return this.children.flatMap(c => [c, ...c.all()]); }
+  querySelectorAll(sel) {
+    if (!sel.startsWith(':scope >')) return this.all().filter(n => sel.split(',').some(s => n.matches(s.trim())));
+    return sel.replace(':scope >', '').split('>').reduce((from, s) => from.flatMap(n => n.children.filter(c => c.matches(s.trim()))), [this]);
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+const text = v => { const t = new El('#text'); t.nodeValue = v; return t; };
+function parse(html) {
+  const root = new El('root');
+  let at = root;
+  for (const [, close, tag, attrs, words] of html.matchAll(/<(\/?)([a-z]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/g)) {
+    if (words !== undefined) at.appendChild(text(words));
+    else if (close) at = at.parentNode;
+    else { const el = new El(tag); for (const [, n, v] of attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) el.attrs[n] = v || ''; at = at.appendChild(el); }
+  }
+  return root.children.find(c => c.nodeValue === null);
+}
+
+const PR = { repo: 'acme/api', kind: 'pr', number: 7, title: 'Fix it', stage: 50, stage_slug: 'review', caption: 'needs a person', modifiers: ['needs-human'], simple: { stage: 'Review', fact: 'passed', needs_decision: true } };
+const KEY = 'acme/api/pr#7';
+const ok = body => ({ ok: true, status: 200, json: async () => body });
+const decided = action => ok({ status: 'done', result: { action, target: { repo: PR.repo, kind: 'pr', number: PR.number }, outcome: action } });
+
+function load(opts) {
+  const o = opts || {};
+  const session = o.session || {};
+  const stored = { 'hive.tracker.view': o.view || 'simple' };
+  const store = s => ({ getItem: k => (k in s ? s[k] : null), setItem: (k, v) => { s[k] = String(v); }, removeItem: k => { delete s[k]; } });
+  const panel = new El('div');
+  const clock = { now: START };
+  const timers = [];
+  const ctx = {
+    esc, console, session, panel, clock, timers,
+    Date: class extends Date { static now() { return clock.now; } },
+    setTimeout: (fn, ms) => { timers.push({ at: clock.now + ms, fn }); return timers.length; },
+    localStorage: store(stored), sessionStorage: store(session),
+    document: { getElementById: id => (id === 'activity-monitor-panel' ? panel : null), querySelectorAll: () => [], createElement: t => new El(t), createTextNode: text, addEventListener() {} },
+    fetch: async url => (String(url).startsWith('/api/status') ? ok({}) : ctx.answer()),
+    answer: () => decided('approved'),
+    _stageTracker: null, _stageTrackerFilter: {}, _stageTrackerPreparationInline: [], _statusSeqFloor: 0, STAGE_TRACKER_TERMINAL: 110, STAGE_TRACKER_ADOPT_LABEL: 'Adopt', STAGE_TRACKER_MENU_FAIL_LINES: 3, STAGE_TRACKER_ACTION_REBASE_QUEUED: 'rebase-queued',
+    showToast: () => null, dismissToast() {}, render() {}, fetchStageTracker() {}, renderStageTracker() {},
+    stageTrackerItemKey: it => it.repo + '/' + it.kind + '#' + it.number,
+    stageTrackerSoakLeft: it => (it.soak ? ' · ' + it.soak + 'm left' : ''), stageTrackerOrdinal: n => n + 'th', stageTrackerShortAgo: () => '1d',
+    stageTrackerIcon: () => '<svg></svg>', stageTrackerRepoChipHtml: () => '', stageTrackerBasePillHtml: () => '', stageTrackerIssueLeadIcon: () => '',
+    stageTrackerPRIssueSlot: () => ({ number: 0, text: '' }), stageTrackerPRRef: () => '', stageTrackerTitleHtml: () => '',
+    stageTrackerHeadColsHtml: (refs, lead, chips) => '<span>' + chips + '</span>',
+    stageTrackerNotesButtonHtml: () => '', stageTrackerNotesPanelHtml: () => '', hamNotesCtx: () => null, stageTrackerRowPRKeys: () => '', stageTrackerRowToolsHtml: () => '',
+    stageTrackerRowTrain: () => null, stageTrackerPreparationRowInfo: () => null, stageTrackerActionBase: id => id,
+    stageTrackerDecidedActing: () => 'Adopting…',
+  };
+  ctx.window = ctx; ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  // The request table and the toasts are other tests' business.
+  vm.runInContext([src('tracker-row-simple'), src('tracker-actions'), src('tracker-decision-mark'),
+    'stageTrackerDecisionTarget = () => null; stageTrackerActionRequest = () => ({ url: "/api/decide", body: {}, poll: true }); stageTrackerProgressToast = () => ({ update() {}, done() {} }); stageTrackerResultToast = () => ({}); stageTrackerLinkedPRItem = (it, lp) => Object.assign({ kind: "pr", repo: it.repo }, lp);',
+    'function hasPending() { return _stageTrackerPending.length > 0; }'].join('\n'), ctx);
+  // One tracker refresh: new row nodes, then the sync the renderer runs.
+  ctx.draw = (items, detailedWords) => {
+    ctx._stageTracker = { items };
+    ctx.stageTrackerPendingExpire(ctx._stageTracker);
+    panel.children = [];
+    for (const it of items) {
+      const html = detailedWords
+        ? `<div class="ham-row"><div class="ham-strip-row"><ol class="ham-strip"><li class="ham-seg done"></li><li class="ham-seg active"><span class="ham-chevron-info"><span class="ham-chevron-copy"><button class="ham-decision-trigger">${esc(detailedWords)}</button></span><span class="config-tooltip">hover ${clock.now}</span></span></li><li class="ham-seg cap"></li></ol></div></div>`
+        : ctx.stageTrackerSimpleRowHtml(it, [], { nowMs: clock.now, items });
+      const node = parse(html.trim());
+      node.setAttribute('data-ham-key', ctx.stageTrackerItemKey(it));
+      panel.appendChild(node);
+    }
+    ctx.stageTrackerPendingSync(panel);
+  };
+  ctx.moving = key => { const n = panel.children.find(c => c.getAttribute('data-ham-key') === (key || KEY)); return !!n && (n.classList.contains('cue-awaiting') || n.classList.contains('cue-acting')); };
+  ctx.decide = (id, item) => ctx.stageTrackerRunActions([item || PR], id || 'decide:delegate', {}, [item || PR]);
+  return ctx;
+}
+const pr = over => Object.assign({}, PR, over);
+
+test('the animation outlives the request, a refresh and three minutes', async () => {
+  for (const id of ['decide:delegate', 'decide:approve', 'gate:confirm-sentinel']) {
+    for (const action of ['approved', 'adopted', 'dispatched', 'noop-already-applied']) {
+      const app = load();
+      app.draw([PR]);
+      assert.equal(app.moving(), false);
+      app.answer = () => decided(action);
+      const run = app.decide(id);
+      assert.equal(app.moving(), true, 'from the click');
+      await run;
+      assert.equal(app.moving(), true, id + ' ' + action);
+      app.clock.now += 10 * MINUTE;
+      // Nothing the chevron shows: other labels, another caption, the pill.
+      app.draw([pr({ modifiers: [], caption: 'other', simple: { stage: 'Review', fact: 'passed', needs_decision: false } })]);
+      assert.equal(app.moving(), true, id + ' ' + action + ' after a refresh');
+      assert.equal(app.hasPending(), false, 'the request entry itself is long gone');
+    }
+  }
+});
+
+test('it ends when another chevron lights', async () => {
+  const app = load();
+  app.draw([PR]);
+  await app.decide();
+  app.draw([pr({ stage: 80, simple: { stage: 'Merge queue' } })]);
+  assert.equal(app.moving(), false);
+  app.draw([PR]);
+  assert.equal(app.moving(), false, 'cleared for good');
+});
+
+test('it ends when the words in the chevron change, and no action caption covers them', async () => {
+  const app = load();
+  app.draw([PR]);
+  app.answer = () => decided('adopted');
+  await app.decide();
+  app.draw([pr({ simple: { stage: 'Review', fact: '2 of 3' } })]);
+  assert.equal(app.moving(), false);
+  assert.equal(app.hasPending(), false);
+});
+
+test('a countdown in the chevron is not a change', async () => {
+  const app = load();
+  const soaking = left => pr({ stage: 95, soak: left, simple: { stage: 'Merge queue', needs_decision: true } });
+  app.draw([soaking(9)]);
+  await app.decide('decide:delegate', soaking(9));
+  app.draw([soaking(8)]);
+  assert.equal(app.moving(), true);
+});
+
+test('a failed or refused request stops it at once', async () => {
+  const answers = { 'HTTP 500': () => ({ ok: false, status: 500, json: async () => ({ error: 'boom' }) }), network: () => { throw new Error('failed to fetch'); }, 'job failed': () => ok({ status: 'failed', error: 'no' }), refused: () => decided('refused'), 'no effect': () => decided('no-effect') };
+  for (const [name, answer] of Object.entries(answers)) {
+    const app = load();
+    app.draw([PR]);
+    app.answer = answer;
+    await app.decide();
+    assert.equal(app.moving(), false, name);
+  }
+});
+
+test('a decision still being worked out when polling gives up keeps moving', async () => {
+  const app = load();
+  app.draw([PR]);
+  app.answer = () => ok({ status: 'running' });
+  app.stageTrackerAwaitDelegated = async (url, job) => job;
+  await app.decide();
+  assert.equal(app.moving(), true);
+});
+
+test('it ends after the limit without another refresh', async () => {
+  const app = load();
+  app.draw([PR]);
+  await app.decide();
+  app.clock.now = START + 29 * MINUTE;
+  app.draw([PR]);
+  assert.equal(app.moving(), true);
+  app.clock.now = START + 30 * MINUTE + 1;
+  app.timers.filter(t => t.at <= app.clock.now).forEach(t => t.fn());
+  assert.equal(app.moving(), false);
+});
+
+test('it ends when the server says the decision has not taken effect', async () => {
+  const app = load();
+  const old = { action: 'approve', at: '2026-12-22T00:00:00Z', state: 'stuck' };
+  app.draw([pr({ last_operator_action: old })]);
+  await app.decide();
+  app.draw([pr({ last_operator_action: old })]);
+  assert.equal(app.moving(), true, 'the record of an earlier action does not count');
+  app.draw([pr({ last_operator_action: { action: 'let-hive-decide', at: '2026-12-23T12:00:01Z', state: 'waiting' } })]);
+  assert.equal(app.moving(), true);
+  app.draw([pr({ last_operator_action: { action: 'let-hive-decide', at: '2026-12-23T12:00:01Z', state: 'stuck' } })]);
+  assert.equal(app.moving(), false);
+});
+
+test('a reload keeps it, leaving the board drops it, a filter does not', async () => {
+  const app = load();
+  app.draw([PR]);
+  await app.decide();
+  const reloaded = load({ session: app.session });
+  reloaded.draw([PR]);
+  assert.equal(reloaded.moving(), true);
+  reloaded.panel.children = [];
+  reloaded.stageTrackerPendingSync(reloaded.panel);
+  reloaded.draw([PR]);
+  assert.equal(reloaded.moving(), true, 'filtered out and back');
+  reloaded.draw([]);
+  reloaded.draw([PR]);
+  assert.equal(reloaded.moving(), false, 'left the board');
+});
+
+test('an issue row animates for the PR it speaks for', async () => {
+  const app = load();
+  const issue = { repo: 'acme/api', kind: 'issue', number: 3, title: 'Bug', stage: 50, simple: { stage: 'Review', needs_decision: true, pr: 7 }, linked_prs: [PR] };
+  app.draw([issue]);
+  await app.stageTrackerRunActions([PR], 'decide:approve', {}, [issue]);
+  app.draw([issue]);
+  assert.equal(app.moving('acme/api/issue#3'), true);
+});
+
+test('Detailed rows: the same rule over the lit chevron and its words', async () => {
+  const app = load({ view: 'detailed' });
+  app.draw([PR], 'Needs a pick');
+  await app.decide();
+  app.clock.now += 10 * MINUTE;
+  app.draw([PR], 'Needs a pick');
+  assert.equal(app.moving(), true, 'the hover text is not the status text');
+  app.draw([PR], 'Fixing');
+  assert.equal(app.moving(), false);
+});
+
+test('Hold is not a decision: its row stops with the request', async () => {
+  const app = load();
+  app.draw([PR]);
+  await app.decide('hold');
+  assert.deepEqual(Object.keys(vm.runInContext('_stageTrackerDecisionMarks', app)), []);
+});
+
+test('reduced motion stills the stripes', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
+  assert.ok(css.includes('@media (prefers-reduced-motion: reduce) { .cue-awaiting > .ham-strip-row .ham-seg.active, .cue-acting > .ham-strip-row .ham-seg.active { animation: none; } }'));
+});

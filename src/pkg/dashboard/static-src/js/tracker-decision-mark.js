@@ -1,0 +1,140 @@
+    /* ---- A decided row keeps moving until it changes ----------------------
+       Owner (2026-12-23): "the animation on a chevron, after i 'let hive
+       decide' has to stay active until the item changes chevron or status
+       text in the chevron." The pending entries (tracker-actions.js) end with
+       the request or after STAGE_TRACKER_ACTING_MAX_MS, so a row looked idle
+       before its decision showed. A mark outlives them: it records which
+       chevron was lit and what it said at the click, and the row wears
+       .cue-awaiting until either differs from what the row draws now. */
+    // The hive says a decision shows "within 30 min"; past that, stop.
+    const STAGE_TRACKER_DECISION_MARK_MAX_MS = 30 * 60 * 1000;
+    // sessionStorage, so a reload of this tab keeps the marks.
+    const STAGE_TRACKER_DECISION_MARK_KEY = 'hive.tracker.decision-marks';
+    // Row actions that settle a decision: every decide: verb, and the gate
+    // verbs (the Simple view's Approve is one of them on a sentinel hold).
+    const STAGE_TRACKER_DECISION_VERB_RE = /^(?:decide|gate):/;
+    // The server's own word that a recorded decision is not taking effect.
+    const STAGE_TRACKER_DECISION_ENDED_STATES = ['stuck', 'failed', 'blocked'];
+    // A ticking clock ("Soaking · 4m left") is not a new status.
+    const STAGE_TRACKER_DECISION_CLOCK_RE = /\d+\s*(?:min|[smhd])\b/g;
+
+    // Item key → { at, raw, acted, seen: { view: signature } }.
+    let _stageTrackerDecisionMarks = stageTrackerDecisionMarksLoad();
+    function stageTrackerDecisionMarksLoad() {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(STAGE_TRACKER_DECISION_MARK_KEY));
+        const marks = {};
+        for (const [key, m] of Object.entries(saved || {})) {
+          if (!m || !(Number(m.at) > 0) || !m.seen || typeof m.seen !== 'object') continue;
+          marks[key] = m;
+          stageTrackerDecisionMarkTimer(m);
+        }
+        return marks;
+      } catch { return {}; }
+    }
+    function stageTrackerDecisionMarksSave() {
+      try { sessionStorage.setItem(STAGE_TRACKER_DECISION_MARK_KEY, JSON.stringify(_stageTrackerDecisionMarks)); } catch { /* private mode / quota */ }
+    }
+    // An idle board may not render again: the limit has its own timer.
+    function stageTrackerDecisionMarkTimer(mark) {
+      setTimeout(() => stageTrackerPendingSync(document.getElementById('activity-monitor-panel')), Math.max(0, mark.at + STAGE_TRACKER_DECISION_MARK_MAX_MS - Date.now()) + 1);
+    }
+
+    // Pure: the payload's own stage and caption, for a row that is not drawn.
+    function stageTrackerDecisionRaw(item) {
+      return item ? (Number(item.stage) || 0) + '|' + (item.stage_slug || '') + '|' + (item.caption || '') : '';
+    }
+    // Pure: the server's newest action record behind a row (an issue's may be
+    // on its one covering PR).
+    function stageTrackerDecisionActed(item) {
+      const linked = item && Array.isArray(item.linked_prs) ? item.linked_prs : [];
+      return (item && item.last_operator_action) || (linked.length === 1 && linked[0].last_operator_action) || null;
+    }
+    // The two views word a chevron differently, so each has its own baseline.
+    function stageTrackerDecisionView() {
+      return typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn() ? 'simple' : 'detailed';
+    }
+    // What a drawn row says: the lit chevron's place in its strip and its
+    // words. '' when the row has no strip.
+    function stageTrackerDecisionSignature(node) {
+      const strip = node.querySelector(':scope > .ham-strip-row');
+      if (!strip) return '';
+      const lit = strip.querySelector(':scope > .ham-strip > .ham-seg.active');
+      if (!lit) return '-1|';
+      const copy = lit.querySelector('.ham-chevron-copy, .ham-seg-t');
+      const words = String((copy && copy.textContent) || '').replace(/\s+/g, ' ').trim();
+      return Array.from(lit.parentNode.children).indexOf(lit) + '|' + words.replace(STAGE_TRACKER_DECISION_CLOCK_RE, '#');
+    }
+    // Drawn rows and sub-rows by item key.
+    function stageTrackerDecisionNodes(el) {
+      const nodes = {};
+      if (!el || typeof el.querySelectorAll !== 'function') return nodes;
+      for (const n of Array.from(el.querySelectorAll('[data-ham-key], [data-ham-sub-key]'))) nodes[n.getAttribute('data-ham-sub-key') || n.getAttribute('data-ham-key')] = n;
+      return nodes;
+    }
+
+    // Start: called as the request is sent. true when the action is a
+    // decision and its rows are now marked.
+    function stageTrackerDecisionMark(id, keys, now) {
+      if (!STAGE_TRACKER_DECISION_VERB_RE.test(String(id || ''))) return false;
+      const el = document.getElementById('activity-monitor-panel');
+      const nodes = stageTrackerDecisionNodes(el);
+      for (const key of keys) {
+        const item = stageTrackerItemByKey(_stageTracker, key);
+        const mark = { at: typeof now === 'number' ? now : Date.now(), raw: stageTrackerDecisionRaw(item), acted: String((stageTrackerDecisionActed(item) || {}).at || ''), seen: {} };
+        const sig = nodes[key] ? stageTrackerDecisionSignature(nodes[key]) : '';
+        if (sig) mark.seen[stageTrackerDecisionView()] = sig;
+        _stageTrackerDecisionMarks[key] = mark;
+        stageTrackerDecisionMarkTimer(mark);
+      }
+      stageTrackerDecisionMarksSave();
+      stageTrackerDecisionMarkSync(el);
+      return true;
+    }
+    // Stop at once: the request failed, or the hive answered that nothing
+    // will happen.
+    function stageTrackerDecisionUnmark(keys) {
+      for (const key of keys) delete _stageTrackerDecisionMarks[key];
+      stageTrackerDecisionMarksSave();
+      stageTrackerDecisionMarkSync(document.getElementById('activity-monitor-panel'));
+    }
+
+    // Is this mark still waiting? Records the baseline of a view (or of a row
+    // drawn for the first time) while the payload still reads as it did.
+    function stageTrackerDecisionMarkLive(key, mark, node, now) {
+      if (now - mark.at > STAGE_TRACKER_DECISION_MARK_MAX_MS) return false;
+      const d = _stageTracker;
+      // No board yet (a reload before the first payload): nothing to compare.
+      if (!d || d.status === 'initializing' || !Array.isArray(d.items)) return true;
+      const item = stageTrackerItemByKey(d, key);
+      if (!item) return false;
+      const acted = stageTrackerDecisionActed(item);
+      if (acted && String(acted.at || '') !== mark.acted && STAGE_TRACKER_DECISION_ENDED_STATES.indexOf(acted.state) >= 0) return false;
+      const sig = node ? stageTrackerDecisionSignature(node) : '';
+      const view = stageTrackerDecisionView();
+      if (sig && mark.seen[view]) return mark.seen[view] === sig;
+      // Off this page or filtered out, but its chevron was seen: judged when
+      // it is drawn again.
+      if (!sig && mark.seen[view]) return true;
+      if (stageTrackerDecisionRaw(item) !== mark.raw) return false;
+      if (sig) { mark.seen[view] = sig; stageTrackerDecisionMarksSave(); }
+      return true;
+    }
+    // Run by stageTrackerPendingSync, so on every render: end the marks whose
+    // row changed, and put the cue on the rows that still wait. A settled
+    // action's own caption leaves with its mark; it must not cover the new
+    // words.
+    function stageTrackerDecisionMarkSync(el, now) {
+      const at = typeof now === 'number' ? now : Date.now();
+      const nodes = stageTrackerDecisionNodes(el);
+      let ended = false;
+      for (const key of Object.keys(_stageTrackerDecisionMarks)) {
+        if (stageTrackerDecisionMarkLive(key, _stageTrackerDecisionMarks[key], nodes[key], at)) continue;
+        delete _stageTrackerDecisionMarks[key];
+        ended = true;
+      }
+      if (ended) stageTrackerDecisionMarksSave();
+      for (const p of _stageTrackerPending) if (p.marked && p.key) p.keys = p.keys.filter(k => p.marked.indexOf(k) < 0 || k in _stageTrackerDecisionMarks);
+      _stageTrackerPending = _stageTrackerPending.filter(p => p.keys.length);
+      for (const key of Object.keys(nodes)) nodes[key].classList[key in _stageTrackerDecisionMarks ? 'add' : 'remove']('cue-awaiting');
+    }
