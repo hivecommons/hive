@@ -118,8 +118,8 @@ spek="$DIR/spektacular-fake"
 case "\$prompt" in
 *"authoring a Spektacular plan"*)
 	# The plan must be keyed under the spec's ID-prefixed name (the prompt
-	# says so; the fake's status resolves `plans/<spec-id>/plan.md`, while
-	# its `plan new` would double-prefix a fresh timestamp) and carry Task:
+	# says so; the fake's status resolves plans/<spec-id>/plan.md, while
+	# its 'plan new' would double-prefix a fresh timestamp) and carry Task:
 	# headings, the only shape the fake's status report includes a task list
 	# for — the list the runner imports as the run plan.
 	spec_path=\$(ls .spektacular/specs/*.md 2>/dev/null | head -n1)
