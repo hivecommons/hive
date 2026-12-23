@@ -496,8 +496,8 @@ A pushed head the hive has already evaluated and returned to the owner on that
 same head (`rework.reasked` on the tracker row), or one the row says the owner
 owes the next move on (`rework.owed_by: author`), no longer counts as in
 flight: the rework is owed again and the item is offered. A head the hive's
-own rebase loop still has in hand stays withheld; a loop that gave up does not
-withhold it.
+own rebase loop still has in hand stays withheld; a loop that gave up, or an
+attempt no worker has been handed yet, does not withhold it.
 External contributors' PRs are never carried here: they stay on the nudge
 path's comment-only route and behind an explicit operator Adopt.
 End-user-opened issues and the highest-priority issues lead, then the oldest
@@ -566,7 +566,11 @@ websocket fix dispatcher skips it too (a person's reroute still goes out). A
 `no_work_needed` record also lifts on the same head when a review newer than it
 asks for changes, when the pull request starts to conflict with its base, or
 when its checks settle with a different result; a re-run that ends the same way
-is not new. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
+is not new. CI that finishes red after a record written while it still ran lifts
+it too. While the pull request still conflicts, is red or has changes requested,
+the record ends after `governor.labels.stage.contributor_grace_online` (default
+2h) in any case; each further report on the same head doubles that, up to 24
+hours. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
 on re-runs the red runs itself, except cancelled ones (see
 [hive-merge](hive-merge.md)); otherwise a person does. The
 release answer reports what happened under `no_work`: `outcome`, `withheld`,
@@ -833,7 +837,8 @@ status is one of:
   with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
   head moves. A `pr_no_work_needed` withhold also lifts on the same head when a
   newer review asks for changes, the pull request starts to conflict with its
-  base, or its checks settle with a different result.
+  base, or its checks settle with a different result, and it ends on its own
+  while the pull request still needs work (see the `no_work_needed` outcome).
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone

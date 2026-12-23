@@ -140,6 +140,10 @@ func TestReaskedPushDoesNotHoldItsLane(t *testing.T) {
 	// The hive is rebasing the re-asked head: a second writer would race it.
 	rebasing := reaskedFixture()
 	rebasing.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2}
+	if stageTrackerReworkHeld(rebasing) {
+		t.Fatal("a rebase attempt no worker has must not hold the rework")
+	}
+	rebasing.Rebase.Delivered = true
 	if !stageTrackerReworkHeld(rebasing) {
 		t.Fatal("a re-asked head the hive is rebasing must stay held")
 	}
