@@ -484,9 +484,20 @@ registry is what a worker renews or releases.
 the whole lane (`offerable_total` + every withheld item; the `withheld`
 array itself is one page, capped at 200 rows); `total` equals `lane_total`.
 Scale replicas on `offerable_total`, never on `total` — a lane can be large
-while nothing in it is offerable. The one item that appears in neither list
-is one released after a push and still settling: CI/review own it until its
-head moves or the settle window lapses.
+while nothing in it is offerable. On the issue lane `actionable_total` is the
+board's own count (every row of every `repo.ActionableIssues` list): every one
+of those rows appears in `items` or `withheld`, so the lane can say "10
+actionable, 0 offerable" honestly instead of omitting rows it refuses.
+Fix-queue pull requests and author-owned rework pull requests, which the lane
+also offers in `items`, are not board rows: `offerable_total` and `lane_total`
+count them, `actionable_total` does not. The
+reserved reasons `blocked`, `needs_human`, `meta_tracker` and
+`partially_addressed` name the standing labels that make an actionable issue a
+person's work, `role_mismatch` names an issue outside the role's band, and
+`settled_after_push` names an item CI/review own until its head moves or the
+settle window lapses. Accounting reasons (`closed_row`, `unreadable_row`,
+`duplicate_row`, `unclassified`) keep a board row that is not workable in the
+totals rather than letting it disappear.
 
 `limit` defaults to 50 and is capped at 200. A caller with no credential, or
 one GitHub rejected, gets `401`; a role the caller may not run gets `403`. A
@@ -1124,6 +1135,12 @@ signal reaches it. The presence lifetime is the backstop for a worker that
 could not sign off (an OOM kill, a lost node): three missed heartbeats, 90
 seconds at the default 30 second interval.
 
+On Kubernetes a reviewer worker can run with its credentials in a separate
+pod: with `HIVE_CLANKER_BROKER_URL` set, the worker and the agent it starts
+hold no hive, GitHub or model credential and reach all three through a broker
+that enforces an allowlist. It is opt-in and off by default; see
+[ClankeR isolation](clanker-isolation.md).
+
 The hive decides which heads are reviewer work, once, for the listing, the
 count and the claim. A head is on the lane when it is unreviewed (`reviewed`
 false), or when the hive marks it `review_incomplete`: every perspective that
@@ -1210,7 +1227,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
 | `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
-| `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
+| `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist |
 | `HIVE_REVIEWER_FARM_SOURCES` | empty | optional comma-separated allowlist of lane `source` values; only rows whose source is listed are taken. Empty or `*` means every source |
 | `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` | empty | optional comma-separated denylist of lane `source` values; it wins over the allowlist |
 | `HIVE_REVIEWER_FARM_PREFER_SOURCES` | empty | optional comma-separated lane `source` values in priority order; their rows are tried first and nothing is dropped |
@@ -1394,8 +1411,10 @@ the create.
 Should two pull requests for one issue be opened anyway, the duplicate-fix
 sweep still resolves them: it keeps the earliest, and closes a later
 hive-authored one or comments on a later one a person or relay contributor
-opened. It works per repository, so a pair split across two repositories is
-not resolved by it.
+opened — unless the later PR also closes an issue the keeper does not,
+in which case it is left untouched so that issue keeps its only fix
+([#26308](https://github.com/hivecommons/hive/issues/26308)). It works per
+repository, so a pair split across two repositories is not resolved by it.
 
 ### The resident fixer joins the rule
 
@@ -1579,7 +1598,11 @@ hive-authored row, since there is no author relay to keep it for.
   queued behind the fixer's one session holds nothing), a maintainer's
   rebase-then-merge follow-through, a head
   the hive deferred to an open incident, and the resident fixer working the
-  head.
+  head. A head whose last push the tracker row still shows as `pushed` is
+  withheld as checks still running too, with one exception: when the PR
+  conflicts with its base or wears `needs-rebase` the row is offered, because
+  no CI run or re-review ends a conflict
+  ([#26533](https://github.com/hivecommons/hive/issues/26533)).
 - **One worker per pull request, the resident fixer included.** See
   [The resident fixer joins the rule](#the-resident-fixer-joins-the-rule).
 - **The credential.** Nothing new is lent. A relay takes the row when its

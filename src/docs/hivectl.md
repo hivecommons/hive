@@ -1501,7 +1501,7 @@ hivectl hives use acme
 hivectl hives repos acme
 ```
 
-Use the exact saved name from `list` in place of `acme`. The active Hive is marked `*`. With `-o json`, each Hive row carries `relays`: the hive's named relays as `{name, backend, model, effort}`, empty when it has none; the table lists them below the rows. `use` saves the choice and signals a managed running relay; the current task keeps its original Hive and lease, and the next solicitation uses the new choice. If no managed relay is found, the change applies on next start. A saved change or reload signal is not remote acknowledgement.
+Use the exact saved name from `list` in place of `acme`. The active Hive is marked `*`. With `-o json`, each Hive row carries `relays`: the hive's named relays as `{name, backend, model, effort}`, empty when it has none; the table lists them below the rows. Each row also carries the profile's own saved `backend`, `model` and `effort` (set with `hives add --backend`, `--model` and `--effort`): what the profile's own relay launches with. A key is left out when the profile saves no value for it. Clients detect these keys through the `hives.list_model` feature of `hivectl capabilities` (#26539). `use` saves the choice and signals a managed running relay; the current task keeps its original Hive and lease, and the next solicitation uses the new choice. If no managed relay is found, the change applies on next start. A saved change or reload signal is not remote acknowledgement.
 
 | Your task | Next step |
 | --- | --- |

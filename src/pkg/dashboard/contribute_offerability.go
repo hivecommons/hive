@@ -340,6 +340,9 @@ var filteredMapKeys = map[string]bool{
 // the string the relay already prints. Ladder codes that ARE filtered keys
 // (the repository gates, the live gate) pass through unchanged.
 func withheldFilteredKey(reason string) string {
+	if spec, ok := laneWithheldReasons[reason]; ok {
+		return spec.filtered
+	}
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
@@ -385,6 +388,9 @@ func withheldFilteredKey(reason string) string {
 // "claimed by @Karibhou". It names the evidence, not just the code, so an
 // operator can act without opening the Withheld panel.
 func withheldShortPhrase(w AdmissionWithheldItem) string {
+	if spec, ok := laneWithheldReasons[w.Reason]; ok {
+		return spec.short
+	}
 	switch w.Reason {
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
 		if n := withheldClaimPRNumber(w.ClaimURL); n > 0 {

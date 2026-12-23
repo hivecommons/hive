@@ -11,6 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.388.0)
+
+### Added
+
+- The clanker lane claim store (the claim/renew/release/expiry/settlement protocol behind `/api/contribute/role-work` and its durable ledger) now has a Spin model in `src/formal/lane-claims/`, per the formal-verification workstream: five protocol invariants are verified exhaustively in CI, the accepted ledger lock-timeout double claim is pinned as a documented counterexample, and the pre-fix counterexample of a claim surviving its item's close (#25952) is preserved ([#26019](https://github.com/hivecommons/hive/issues/26019)).
+
+### Fixed
+
+- The duplicate-fix sweep no longer closes a pull request that also fixes an issue the earlier pull request does not, so that issue keeps its only fix ([#26308](https://github.com/hivecommons/hive/issues/26308)).
+
+## 2026-12-23 (v6.387.0)
+
+### Added
+
+- Settings → Hub → Hub settings has a new Priority items card: an owner can turn the priority items rule on or off and edit whose stars count, the label rules and the starvation guard (`hub.priority_items`) without editing `hive.yaml`, and the change applies without a restart ([#26449](https://github.com/hivecommons/hive/issues/26449)).
+
+### Changed
+
+- Activity Monitor rows now say what holds an item, and only while it is true: a fully reviewed pull request that is not in the merge queue wears one pill naming its blocker and what clears it (for example *held by the needs-human label · remove it to merge*); the `?` producer icon, the *held back* pill on issues that already show their pull request, and *unknown* fragments are gone; *needs rebase* follows GitHub's merge state for the current head; and every *Needs human* control, ready-for-human-merge rows included, lists its actions in one order and leaves out *Let hive decide* while a sentinel alert only a person can clear is open ([#26485](https://github.com/hivecommons/hive/issues/26485)).
+
+### Fixed
+
+- The ClankeR adjudication lane no longer answers HTTP 500 between a hive's restart and its first eval cycle: a work list that is not written yet now reads as an empty lane with a reason, and claims that outlived the restart are kept. A work list that really cannot be read or written now logs the file and the error ([#26530](https://github.com/hivecommons/hive/issues/26530)).
+
+## 2026-12-23 (v6.386.4)
+
+### Fixed
+
+- A returned pull request that still needs work no longer waits all day behind one worker's "nothing to change" report. The report now lifts as soon as CI finishes red after it, and otherwise ends after `governor.labels.stage.contributor_grace_online` (default 2h, doubled for each repeat on the same head, at most a day), so any worker, the author's included, is offered the pull request again. **Release to the fix queue** clears such a report at once; before, the report kept a released pull request withheld. Activity Monitor rows say who holds a returned pull request and until when instead of "author-owned", name the failed check instead of "Review · not started", end an agent's deferral after the same time, and say "Rebasing" only while a worker has the rebase (#26488).
+
 ## 2026-12-23 (v6.386.3)
 
 ### Changed

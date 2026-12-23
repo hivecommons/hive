@@ -282,6 +282,8 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 		outcome  admissionOutcome
 		cand     withheldCandidate
 		ladder   *admissionLadder
+
+		standingIssue map[string]any
 	)
 	// repo is the canonical spelling the claim resolved (the snapshot's Full),
 	// so it is matched exactly: two repositories that share a short name in
@@ -304,6 +306,7 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 			}
 			found, repoFull = true, r.Full
 			cand = withheldCandidateFrom(r.Full, ref, issue)
+			standingIssue = issue
 			outcome = ladder.classifyCandidate(r, issue, ref, nil)
 		})
 	}
@@ -321,6 +324,13 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 			}
 		}
 		return &issueLaneClaimRefusal{withheld: w}
+	}
+	// The listing withholds a standing-label issue before the ladder runs; the
+	// claim applies the same check so a worker that knows the number is
+	// refused what the lane does not offer.
+	if reason, ok := standingLabelReason(standingIssue); ok {
+		w := newWithheldItem(cand, reason)
+		return &issueLaneClaimRefusal{withheld: &w}
 	}
 	if reason := s.issueLaneCoverRefusal(ctx, hub, repoFull, number, cand.ref.Key()); reason != "" {
 		code := withheldReasonLiveGate

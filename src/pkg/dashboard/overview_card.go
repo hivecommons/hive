@@ -897,6 +897,9 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 	item := v.item
 	r := item.Reason
 	code := "verdict:" + r
+	if band, ok := cardLaneReasonBand(r, code); ok {
+		return band
+	}
 	switch r {
 	case withheldReasonCooldown, withheldReasonFailureCooldown, withheldReasonRepoUnmintable, withheldReasonLiveGate:
 		what := "In a cooldown"

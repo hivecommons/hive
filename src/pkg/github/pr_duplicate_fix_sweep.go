@@ -21,8 +21,11 @@ import (
 // stage/085 for the owner to pick. The pick is mechanical, so the sweep
 // makes it: the earlier-created PR wins while its checks are green or
 // pending, the later one gets one comment and is closed with the reason
-// duplicate-of:<keeper>. Only the genuinely ambiguous case — the earlier PR
-// is red or stale and the later one is green — still goes to the owner. A
+// duplicate-of:<keeper> — unless the later PR also closes an issue the
+// keeper does not (hivecommons/hive#26308): that PR is left untouched so
+// the other issue keeps its only fix. Only the genuinely ambiguous case —
+// the earlier PR is red or stale and the later one is green — still goes
+// to the owner. A
 // person's PR is never closed by this sweep: it gets the comment and stays
 // open where it is. A registered relay contributor's later PR
 // (hivecommons/hive#15469) is the hive's own agent for the write-back gate
@@ -236,6 +239,18 @@ func (c *Client) SweepDuplicateFixPRs(ctx context.Context, opts DuplicateFixSwee
 				byNumber[pr.GetNumber()] = pr
 			}
 		}
+		// closes maps a PR number to every issue key it closes, so a later
+		// PR that also fixes an issue the keeper does not is not treated as
+		// a duplicate (hivecommons/hive#26308).
+		closes := map[int]map[string]bool{}
+		for key, issueLinks := range idx.byIssue {
+			for _, l := range issueLinks {
+				if closes[l.PRNumber] == nil {
+					closes[l.PRNumber] = map[string]bool{}
+				}
+				closes[l.PRNumber][key] = true
+			}
+		}
 		for _, key := range sortedKeys(idx.byIssue) {
 			if result.Actions() >= maxActions {
 				break
@@ -245,7 +260,7 @@ func (c *Client) SweepDuplicateFixPRs(ctx context.Context, opts DuplicateFixSwee
 				continue
 			}
 			result.Pairs++
-			events, err := c.resolveDuplicateFixGroup(ctx, repo, links, byNumber, now())
+			events, err := c.resolveDuplicateFixGroup(ctx, repo, links, byNumber, closes, now())
 			if err != nil {
 				return result, err
 			}
@@ -284,7 +299,7 @@ func sortedKeys(m map[string][]OpenPRLink) []string {
 
 // resolveDuplicateFixGroup resolves one issue's open PRs: the earliest is
 // the keeper, every later one is decided against it.
-func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, links []OpenPRLink, byNumber map[int]*gh.PullRequest, now time.Time) ([]DuplicateFixEvent, error) {
+func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, links []OpenPRLink, byNumber map[int]*gh.PullRequest, closes map[int]map[string]bool, now time.Time) ([]DuplicateFixEvent, error) {
 	owner, repoName := c.splitRepo(repo)
 	keeperLink := links[0]
 	keeper := byNumber[keeperLink.PRNumber]
@@ -314,6 +329,15 @@ func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, link
 		if later == nil {
 			continue
 		}
+		// A later PR that also closes an issue the keeper does not close is
+		// not a duplicate: closing it would drop the only fix for that issue
+		// (hivecommons/hive#26308).
+		if extra := duplicateFixExtraIssues(closes[later.GetNumber()], closes[keeper.GetNumber()]); len(extra) > 0 {
+			c.logger.Info("duplicate-fix sweep: later PR also closes issues the keeper does not, left open",
+				slog.String("repo", repo), slog.Int("issue", link.Issue), slog.Int("keeper", keeper.GetNumber()),
+				slog.Int("pr", later.GetNumber()), slog.String("other_issues", strings.Join(extra, ",")))
+			continue
+		}
 		event, err := c.resolveDuplicateFixPair(ctx, repo, keeper, later, link.Issue, link.Repo, earlierChecks, earlierStale, now, duplicateFixCommentSet{
 			close:    RenderDuplicateFixComment(keeper.GetNumber(), link.Issue, false),
 			human:    RenderDuplicateFixComment(keeper.GetNumber(), link.Issue, true),
@@ -328,6 +352,19 @@ func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, link
 		}
 	}
 	return events, nil
+}
+
+// duplicateFixExtraIssues lists, sorted, the issue keys later closes that
+// keeper does not.
+func duplicateFixExtraIssues(later, keeper map[string]bool) []string {
+	var extra []string
+	for key := range later {
+		if !keeper[key] {
+			extra = append(extra, key)
+		}
+	}
+	sort.Strings(extra)
+	return extra
 }
 
 // duplicateFixCommentSet carries the four notice bodies one pair resolution
