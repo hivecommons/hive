@@ -33,6 +33,11 @@ type starStore struct {
 	path   string
 	loaded bool
 	items  map[string][]string
+	// roles is the role the request path last established for each starring
+	// user (priority_items.go); it decides whose stars reorder the hive's
+	// work when the access list does not name the user.
+	rolesLoaded bool
+	roles       map[string]starRoleSeen
 }
 
 func newStarStore(path string) *starStore {

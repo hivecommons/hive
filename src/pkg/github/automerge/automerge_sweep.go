@@ -344,6 +344,9 @@ type Options struct {
 	// MergeTrain returns the live auto_merge.merge_train.* policy
 	// (hivecommons/hive#15117); nil means DefaultMergeTrainPolicy.
 	MergeTrain func() MergeTrainPolicy
+	// BranchUpdates returns the live auto_merge.branch_updates.* policy
+	// (hivecommons/hive#26219); nil means DefaultBranchUpdatePolicy.
+	BranchUpdates func() BranchUpdatePolicy
 	// MergeTrainEnabled is the on/off-only form of MergeTrain kept for
 	// callers wired before the policy existed (#15149); ignored when
 	// MergeTrain is set.
@@ -372,6 +375,12 @@ type Options struct {
 	// again; nil records nothing.
 	HotspotRecorder          HotspotRecorder
 	IntegrationFilesObserved func(repo, head string, files []string)
+	// PROverlap returns the live auto_merge.pr_overlap.* policy and
+	// PROverlapRecorder receives every listed head and its file list for the
+	// early head comparison (automerge_pr_overlap.go, hivecommons/hive#26250);
+	// a nil recorder reads nothing extra.
+	PROverlap         func() PROverlapPolicy
+	PROverlapRecorder PROverlapRecorder
 	// isolatedSweepMemory gives the engine a sweep memory of its own
 	// instead of the transport's shared one: a read-only evaluation must
 	// not mark a head as tried (automerge_sweep_memory.go).
@@ -393,9 +402,17 @@ type Options struct {
 // Engine owns the automerge sweep policy state.
 type Engine struct {
 	basePreparation *BasePreparationStore
-	transport       Transport
-	gh              *gh.Client
-	logger          *slog.Logger
+	// preparationOwnerTurns throttles the turns other lanes give a
+	// self-authored preparation owner; nil uses the process-shared memo.
+	preparationOwnerTurns *preparationOwnerTurns
+	// preparationOwnerLeaseWait and preparationOwnerLeasePoll bound how long a
+	// preparation owner waits for a busy destination guard; zero uses the
+	// defaults (automerge_preparation_owner_turn.go).
+	preparationOwnerLeaseWait time.Duration
+	preparationOwnerLeasePoll time.Duration
+	transport                 Transport
+	gh                        *gh.Client
+	logger                    *slog.Logger
 
 	inactiveQueueMu   sync.Mutex
 	inactiveQueueLast map[string]time.Time
@@ -642,6 +659,7 @@ type Engine struct {
 	sweepClock *SweepClock
 
 	mergeTrainPolicy         func() MergeTrainPolicy
+	branchUpdatePolicy       func() BranchUpdatePolicy
 	rebaseResolver           RebaseResolver
 	rebaseEpisode            func(repo string, number int) (RebaseEpisode, bool)
 	fixDispatch              func(repo string, number int, head string) (review.FixDispatchStatus, bool)
@@ -700,6 +718,7 @@ func New(transport Transport, opts Options) *Engine {
 		decisionGatePolicy:                opts.DecisionGate,
 		humanMergeRule:                    opts.HumanMergeRule,
 		requireCurrentBase:                opts.RequireCurrentBase,
+		branchUpdatePolicy:                opts.BranchUpdates,
 		reviewRequestChanges:              opts.ReviewRequestChanges,
 		requireCurrentBaseStrict:          opts.RequireCurrentBaseStrict,
 		mergeForwardTrustedHuman:          opts.MergeForwardTrustedHuman,
@@ -753,6 +772,7 @@ func New(transport Transport, opts Options) *Engine {
 		fixDispatch:                       opts.FixDispatchStatus,
 		hotspotRecorder:                   opts.HotspotRecorder,
 		integrationFilesObserved:          opts.IntegrationFilesObserved,
+		mergeTrainState:                   mergeTrainState{prOverlapPolicy: opts.PROverlap, prOverlap: opts.PROverlapRecorder},
 		observeOnly:                       opts.observeOnly,
 		selfSatisfyPolicyFn:               opts.SelfSatisfyPolicy,
 		selfSatisfyAudit:                  opts.SelfSatisfyAudit,
@@ -907,7 +927,6 @@ const selfMergeMinACMMLevel = 6
 const SelfMergeMinACMMLevel = selfMergeMinACMMLevel
 
 const DefaultAutoMergeSweepMaxMerges = 3
-const selfAuthoredSweepMaxBranchUpdates = 5
 
 const releaseInProgressStatusContext = "release-in-progress"
 const releaseInProgressMaxAge = 10 * time.Minute

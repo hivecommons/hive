@@ -52,9 +52,9 @@ semver tags:
   `v6` (`stable` by digest via `promote-stable.yml`, which only runs for a
   `v6` build, `head_branch == 'v6'`); `edge` is owned by `v7`
   (v6 plus crux), alongside `v7-latest`. `promote-stable.yml` also moves `latest` with `stable` in the same
-  digest promotion (#25245), but `v5`'s `docker.yml` still publishes `latest`
-  until a v5-side change lands, so a `v5` merge can re-point it until the next
-  promotion; `v5` may also keep publishing `candidate` until #23194 merges. A
+  digest promotion (#25245); `v5` publishes only `v5-latest` and short-SHA
+  tags (it stopped retagging `candidate` with #23194 and writing `latest` with
+  #25615), and `hive-mx:latest` is frozen at the last v5 build that wrote it. A
   `v6.x.y` tag is an additional immutable retag of the same digest. See [release-channels.md](release-channels.md)
   and the [digest-verifiable rollback](release-rollback.md) runbook.
 
@@ -204,8 +204,8 @@ errors loudly) rather than a silent pick — remove all but one.
 
 | Tag | Written by | Moves? |
 |---|---|---|
-| `candidate` | `docker.yml`, every merge to `v6` (`v5` may still retag it until #23194 merges) | Yes - moving pointer |
-| `latest` | `promote-stable.yml` (hive, hive-contributor, hive-hub), moved together with `stable`; `docker.yml` on `v5` still writes it too, and `hive-mx:latest` is only written by `docker.yml` | Yes - moving pointer |
+| `candidate` | `docker.yml`, every merge to `v6` | Yes - moving pointer |
+| `latest` | `promote-stable.yml` (hive, hive-contributor, hive-hub), moved together with `stable` (no line's `docker.yml` writes it since #25615); `hive-mx:latest` is no longer written by anything and is frozen at its last v5 build | Yes - moving pointer |
 | `edge` | `docker.yml`, every merge to `v7` | Yes — moving pointer |
 | `stable` | `promote-stable.yml`, digest promotion of the newest `v6` build that crossed the 24-hour line after the [stable soak gate](stable-soak-policy.md), while the hub stable auto-promotion toggle is playing | Yes - moving pointer |
 | `<branch>-latest` (`v5-latest`, `v6-latest`, `v7-latest`; `v4-latest` is historical) | `docker.yml`, every merge to that branch | Yes - moving pointers |
