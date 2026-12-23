@@ -1155,7 +1155,10 @@ type StageTrackerLinkedPR struct {
 	// hover can say it left its train while under repair.
 	LeftTrain *StageTrackerLeftTrain `json:"left_train,omitempty"`
 	Overlap   *StageTrackerOverlap   `json:"overlap,omitempty"`
-	Soak      *StageTrackerSoak      `json:"soak,omitempty"`
+	// HeadOverlap mirrors the nested PR's own early head comparison
+	// (stage_tracker_head_overlap.go) so its sub-row wears the same chip.
+	HeadOverlap *StageTrackerHeadOverlap `json:"head_overlap,omitempty"`
+	Soak        *StageTrackerSoak        `json:"soak,omitempty"`
 	// Adoption mirrors the nested PR's own row field (hivecommons/hive#14524).
 	Adoption *StageTrackerAdoption `json:"adoption,omitempty"`
 	// LastOperatorAction / OperatorActionCount mirror the nested PR's own

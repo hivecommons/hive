@@ -35,6 +35,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // Levels of relation between two heads, strongest first.
@@ -131,6 +133,13 @@ type Options struct {
 	GroupBy string
 	// Standing returns a pull request's standing; nil orders by number.
 	Standing func(number int) Standing
+	// OrdinaryAfter is the starvation guard among a train's NOT-ready
+	// members (hub.priority_items.ordinary_after, hivecommons/hive#26260):
+	// how many priority members lead before one ordinary member follows,
+	// so an ordinary member still reaches the front while priority items
+	// keep arriving. Zero or less keeps the plain sort: every priority
+	// member precedes every ordinary one. Ready members lead regardless.
+	OrdinaryAfter int
 	// ConsolidationMinFileSharePct is the share of a train's files, in
 	// percent, that at least two members must change before members by one
 	// kind of author count as a consolidation candidate. Zero or less means
@@ -409,6 +418,7 @@ func Analyze(heads []Head, opts Options) Report {
 			continue
 		}
 		sort.SliceStable(ms, func(a, b int) bool { return leads(ms[a], ms[b], standing) })
+		ms = arrangeTrainMembers(ms, standing, opts.OrdinaryAfter)
 		id := byNumber[root].Base + "#" + strconv.Itoa(root)
 		train := Train{ID: id, Base: byNumber[root].Base, Members: append([]int(nil), ms...)}
 		train.Consolidation = consolidationOf(ms, byNumber, standing, opts.ConsolidationMinFileSharePct, level)
@@ -454,6 +464,26 @@ func pairOf(with int, p *pairFiles) Pair {
 		}
 	}
 	return out
+}
+
+// arrangeTrainMembers applies the starvation guard to a train's members
+// once leads has sorted them: the ready members keep their lead, and the
+// not-ready tail is arranged by ghpkg.ArrangePriorityItems with
+// ordinaryAfter, the one interleave the hand-out lanes use
+// (hub.priority_items.ordinary_after, hivecommons/hive#26260), so an
+// ordinary member still reaches the front of its train instead of waiting
+// behind every priority member. ordinaryAfter <= 0 returns ms as it came:
+// the sort already put every priority member first.
+func arrangeTrainMembers(ms []int, standing func(int) Standing, ordinaryAfter int) []int {
+	cut := 0
+	for cut < len(ms) && standing(ms[cut]).Ready {
+		cut++
+	}
+	if cut >= len(ms)-1 || ordinaryAfter <= 0 {
+		return ms
+	}
+	rest := ghpkg.ArrangePriorityItems(ms[cut:], func(n int) bool { return standing(n).Priority > 0 }, ordinaryAfter)
+	return append(ms[:cut:cut], rest...)
 }
 
 // leads reports whether pull request a merges before b: ready first, then
