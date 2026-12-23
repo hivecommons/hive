@@ -119,6 +119,28 @@
       "item": { "repo": "acme/api", "number": 17, "kind": "pr", "stage": 85, "head": "abc1717", "author_kind": "hive", "modifiers": ["draft"],
         "review_activity": { "head": "abc1717", "state": "human_decision", "caption": "Review findings · needs owner sign-off", "source": "verified-review-bundle" } },
       "want": { "reasons": [], "actions": [], "answered": false, "wait": "", "inert": true }
+    },
+    {
+      "name": "hive#26500: an owner-action block is the owner's turn and offers the decide control",
+      "item": { "repo": "hivecommons/hive", "number": 25484, "kind": "issue", "stage": 0, "modifiers": ["blocked"], "needs_human": true,
+        "blocked_owner_reason": "needs an owner action: grant the App workflows: write",
+        "ownership": { "your_turn": true, "verb": "REVIEW", "reason_code": "blocked_owner_action", "reason": "needs an owner action: grant the App workflows: write" },
+        "decision_needed": { "question": "This issue needs an owner action: grant the App workflows: write. Take that step on GitHub, then re-evaluate so the hive picks it up; close the issue if the work is not wanted.",
+          "options": [ { "action": "retry", "label": "Refresh from GitHub", "enabled": true },
+            { "action": "decide:close-wontfix", "label": "Close as won't fix", "enabled": true },
+            { "action": "decide:delegate", "label": "Let hive decide", "enabled": false, "reason_if_disabled": "Only a person can decide this; the hive would hand it to an agent that cannot act on it" },
+            { "action": "hold", "label": "Hold", "enabled": true } ] } },
+      "want": { "reasons": ["decision"], "actions": ["gate:decide"], "answered": false, "wait": "" }
+    },
+    {
+      "name": "hive#26500: a verified-done issue the filter kept offers the decide control",
+      "item": { "repo": "hivecommons/hive", "number": 26400, "kind": "issue", "stage": 0, "modifiers": [], "labels": ["hive/already-done"],
+        "ownership": { "your_turn": true, "verb": "CLOSE", "reason_code": "verified_done", "reason": "Hive verified this is done but could not close it" },
+        "decision_needed": { "question": "The hive verified this issue is done but could not close it. Close it, or remove hive/already-done if work remains?",
+          "options": [ { "action": "decide:close-issue", "label": "Close as completed", "enabled": true, "lead": true },
+            { "action": "decide:direction", "label": "Send back", "enabled": true },
+            { "action": "hold", "label": "Hold", "enabled": true } ] } },
+      "want": { "reasons": ["decision"], "actions": ["gate:decide"], "answered": false, "wait": "" }
     }
   ]
 }

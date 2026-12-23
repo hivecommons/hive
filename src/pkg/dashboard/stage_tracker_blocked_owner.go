@@ -51,3 +51,32 @@ func stageTrackerBlockedOwner(it *StageTrackerItem, filterReason string) bool {
 	it.Caption = joinClause(it.Caption, clause)
 	return true
 }
+
+// decisionAskedByBlockedOn is who parked an owner-action block: the
+// blocked-on marker in the parking agent's comment.
+const decisionAskedByBlockedOn = "the blocked-on marker"
+
+// decisionForBlockedOwner is the popover of an issue blocked on an owner
+// action (hivecommons/hive#26500): the step is a person's alone, so "Let
+// hive decide" is not offered — a delegated decision would un-park the issue
+// and send it to an agent that cannot take the step, exactly the loop
+// quorum-companion#247 walked on 2026-12-21 (approved 14:25Z, blocked again
+// 17:28Z). The person takes the step on GitHub; the dashboard's moves are to
+// re-read GitHub once it is done, close the issue, or hold it.
+func decisionForBlockedOwner(it StageTrackerItem, held bool) *StageTrackerDecision {
+	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: decisionAskedByBlockedOn, BlockerReason: "blocked-owner-action"}
+	d.Question = "This issue " + strings.TrimSpace(it.BlockedOwnerReason) + ". Take that step on GitHub, then re-evaluate so the hive picks it up; close the issue if the work is not wanted."
+	d.Blocker = "Only a person can take this step; the hive keeps the issue blocked until the blocker clears."
+	if held {
+		d.Blocker += " " + decisionHeldBlocker(it.Hold)
+	}
+	retry := decisionOption(decisionActionRetry, "Refresh from GitHub", true, "")
+	retry.Consequence = "Re-reads GitHub; the blocked sweep lifts the label once the step is done"
+	d.Options = []StageTrackerDecisionOption{
+		retry,
+		decisionOption(decisionActionCloseWontfix, "Close as won't fix", true, ""),
+		decisionOption(decisionActionDelegate, "Let hive decide", false, decisionWhyPersonOnly),
+		decisionHoldOption(held),
+	}
+	return d
+}
