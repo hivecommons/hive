@@ -178,9 +178,10 @@ connected and idle. Raise `hub.tier_limits.<tier>.max_concurrent` (and the
 hourly and daily values) for that tier before adding ordinary relays. Farm
 workers are bounded by `max_runners`.
 
-Changing soon: [#26100](https://github.com/hivecommons/hive/pull/26100) makes
-a verdict grant with no `repos` cover every managed repository; today an empty
-list covers nothing.
+A verdict grant with no `repos` covers every managed repository (since
+[#26100](https://github.com/hivecommons/hive/pull/26100)): an omitted or empty
+list means `@managed`, resolved when the grant is used and bounded to the
+hive's managed set. An explicit list means exactly that list.
 
 ### On Kubernetes
 
@@ -214,11 +215,12 @@ changes. Check with:
 kubectl get scaledobject,hpa -n <namespace>
 ```
 
-Changing soon: [#26129](https://github.com/hivecommons/hive/pull/26129) adds a
-ClankeR autoscaler with its manifests and a reference page to the repository.
-It is not on `v6` today. Its knobs are a `<ROLE>_MIN` and `<ROLE>_MAX` replica
-count per role (for example `REVIEWER_MIN`, `SCANNER_MAX`) and
-`LANE_OFFERABLE_SANE_MAX`, the largest `offerable_total` it accepts as real.
+The repository ships a Clanker autoscaler with its manifests and a reference
+page: see [Clanker autoscaler](clanker-autoscaler.md). It runs as one pod next
+to the workers and sizes each role's Deployment from its lane's
+`offerable_total`, clamped to a `<ROLE>_MIN` and `<ROLE>_MAX` replica count per
+role (for example `REVIEWER_MIN`, `SCANNER_MAX`). If you run it, it is the one
+scaler for every Deployment it manages.
 
 ### Producers
 
@@ -304,9 +306,9 @@ seconds by default).
 | --- | --- | --- |
 | Ordinary relays sit idle and log `already at this hive's concurrent task limit for your level` | The tier limit is per account, and every ordinary relay session under the login shares it. A ClankeR agent holding a granted role does not log this: since [#26134](https://github.com/hivecommons/hive/pull/26134) it is bounded by `max_runners` alone. | Raise `hub.tier_limits.<tier>.max_concurrent` (and `max_per_hour`, `max_per_day`) for the login's tier, or grant the role so its relays run as ClankeR agents. Adding relays does not help. |
 | Reviewers log `skipped owner/name#N: another holder has it in the hive` over and over, and several wait on the same pull request | Workers are running an old copy of the worker scripts that does not skip rows another worker holds or spread workers across the lane. | Update the checkout and restart the workers, or replace the pods (see [Operate](#operate)). An occasional line is normal: it is a lost race, and the worker takes the next row. |
-| Pull requests are listed under `withheld` with reason `review_not_granted` | The login's verdict grant does not cover that repository. | Add the repository, `owner/*` or `@managed` to `repos` in `review.external_verdicts.grants`. |
+| Pull requests are listed under `withheld` with reason `review_not_granted` | The login's verdict grant does not cover that repository. | Add the repository, `owner/*` or `@managed` to `repos` in `review.external_verdicts.grants`, or leave `repos` empty to cover every managed repository. |
 | A scale-up is undone a few minutes later, or never takes effect | Two scalers own the same Deployment. | Keep one. To keep a KEDA ScaledObject but stop it acting: `kubectl annotate scaledobject <name> -n <namespace> autoscaling.keda.sh/paused=true --overwrite`. |
-| The autoscaler logs `lane unavailable` or `implausible offerable_total=N (> M)` | The lane really offers more than `LANE_OFFERABLE_SANE_MAX`, so the reading is thrown away. | Set `LANE_OFFERABLE_SANE_MAX` above your largest real backlog. [#26129](https://github.com/hivecommons/hive/pull/26129) replaces the fixed bound with one relative to the board. |
+| The autoscaler logs `lane unavailable` or `implausible offerable_total=N (valid 0..M for a board of K items)` | The lane read failed, or the lane offers more than the board-relative sanity bound (`LANE_OFFERABLE_BOARD_FACTOR` × the items on the board, at least `LANE_OFFERABLE_BOARD_SLACK`, ceiling `LANE_OFFERABLE_SANE_MAX`), so the reading is thrown away. | Check the hive is answering, then raise `LANE_OFFERABLE_BOARD_FACTOR` or `LANE_OFFERABLE_BOARD_SLACK` above your largest real backlog. |
 | Workers log `could not claim ...` with HTTP `000` or `500` | The hive is not answering in time. `000` is no answer at all. | Check `curl -sS https://<your-hive-url>/api/health`. Do not add workers: they add load, and the ones you have back off and retry by themselves. See [When a worker route fails](clanker-hive-agent-roles.md#when-a-worker-route-fails). One cause, a long wait on the hive's integration-journal file lock, has been bounded to 2 seconds since [#26102](https://github.com/hivecommons/hive/pull/26102). |
 | Claims are refused with `429` and `status: "at_cap"` | The login already holds `max_runners` claims for that role. | Raise `max_runners` on the grant, or run fewer workers. |
 | Verdicts are refused with `429` and `status: "rate_limited"` | The login's hourly verdict limit is used up. | Set `max_runners` on the reviewer grant to the real fleet size, or raise `reviews_per_runner_per_hour`. |

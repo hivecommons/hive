@@ -29,6 +29,27 @@ func RateLimitRetryDelay(err error, now time.Time) (time.Duration, bool) {
 	return retryableGitHubDelay(err, now, 0, 0, time.Hour), true
 }
 
+// githubDeferral reports whether a call failed only for want of time or API
+// budget, and which: "deadline" when its context ran out (directly, or via
+// the pacing transport's slot-would-miss-deadline fail-fast, which wraps
+// context.DeadlineExceeded); "api pacing" when the transport shed it or
+// refused it below the GitHub API critical reserve (both match ErrPacingShed,
+// apibudget_reserve.go) or GitHub answered with a rate limit. Callers that
+// retry on a later cycle — the legacy decision-label retirement
+// (hivecommons/hive#14171, #24079), the post-PR-open covered-by-pr move
+// (hivecommons/hive#26189) — log the deferral at Debug instead of Warn: the
+// condition is self-limiting (the client backs off until the reset) and a
+// Warn burst under it self-reports as unclassified_error_repeated.
+func githubDeferral(err error) (string, bool) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		return "deadline", true
+	case errors.Is(err, ErrPacingShed) || isRateLimitErr(err):
+		return "api pacing", true
+	}
+	return "", false
+}
+
 // isRetryableGitHubError reports whether err is a transient GitHub/API
 // transport failure where a guarded mutation should be retried instead of
 // proceeding with incomplete preflight information.

@@ -228,7 +228,16 @@ auto_merge.decision_gate.paths[] # credential-path PRs wait for a person's decis
 auto_merge.decision_gate.sentinel # sentinel-flagged PRs wait for a person's decision; yaml-only
 auto_merge.fork_prs.ok_to_test.app_own # the App's own fork PRs get ok-to-test too (#24266); yaml-only
 auto_merge.branch_updates.max_per_repo_per_sweep # branch updates per lane, repository and sweep (#26219); yaml-only
+auto_merge.merge_train.front_green_within # how long a merge-train front may hold the refresh slot without merging (#26258); yaml-only
+auto_merge.merge_train.front_max_passes # unrelated pull requests that may merge past a green merge-train front in a row (#26258); yaml-only
+auto_merge.merge_train.max_concurrent_refreshes # disjoint merge-train fronts refreshing side by side per base (#26258); yaml-only
+auto_merge.merge_train.refreshed_seat_window # how long a train seat follows a head the hive refreshed (#26252, #26258); yaml-only
+auto_merge.merge_train.skip_disjoint_refresh # merge as tested when the base moved only in files the PR does not touch (#26258); yaml-only
+auto_merge.merge_train.requeue_turns_per_pass # hive-authored PRs behind a gone front re-evaluated per lane pass (#26371); yaml-only
 auto_merge.branch_updates.merge_ready_only_on_strict_base # strict bases update only merge-ready PRs, one at a time (#26219); yaml-only
+auto_merge.ci_rerun.enabled # opt-in bounded CI re-runs on heads nobody will push to (#26368, #26370); yaml-only
+auto_merge.ci_rerun.max_per_head # how often one workflow run is re-run per head (#26368, #26370); yaml-only
+auto_merge.ci_rerun.required_check_report_grace # when a required check that never reports parks the PR (#26370); yaml-only
 auto_merge.ci_awareness.enabled # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.lookback_runs # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.percentile # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
@@ -815,6 +824,7 @@ forgestate.freshness_bound_s # yaml-only until readers migrate (#13373)
 forgestate.reconcile_interval_s # yaml-only until readers migrate (#13373)
 forgestate.search_budget # yaml-only until readers migrate (#13373)
 scanner.skip_issues_with_open_pr # open-PR dispatch guard (#14799); yaml-only
+scanner.act_on_dedupe_findings # dedupe-action sweep opt-in (#26376); yaml-only
 search.enabled # portfolio search indexer (#14635); yaml-only
 search.health.security_doc_max_age # repo health score (#14638); yaml-only
 search.health.stale_after # repo health score (#14638); yaml-only

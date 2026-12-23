@@ -36857,6 +36857,79 @@
                     "shadow": {
                       "type": "boolean",
                       "description": "Evaluate the review-approval gate as require_approval would but never hold the PR; records shadow.review_gate.would_have_held on the evidence bundle (hivecommons/hive#12104)."
+                    },
+                    "external_verdicts": {
+                      "type": "object",
+                      "description": "The review.external_verdicts block, always present so off is explicit. Limits carry their effective values.",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "grants": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "login": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string",
+                                "description": "Always reviewer."
+                              },
+                              "repos": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Grant scopes: owner/name, owner/*, @managed or *. Omitted or empty means @managed, every repository this hive manages, resolved when the grant is used (hivecommons/hive#26099)."
+                              }
+                            }
+                          }
+                        },
+                        "reviewer_limit_per_hour": {
+                          "type": "integer"
+                        },
+                        "pr_limit_per_hour": {
+                          "type": "integer"
+                        },
+                        "reviews_per_runner_per_hour": {
+                          "type": "integer"
+                        },
+                        "pr_reviews_per_hour": {
+                          "type": "integer"
+                        },
+                        "grant_coverage": {
+                          "type": "array",
+                          "description": "Read-only. One entry per grant, in grants order: the grant's reach measured against the repositories this hive manages, so a grant that enumerates repositories and has fallen behind project.repos is visible (hivecommons/hive#26099). Ignored on PUT.",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "login": {
+                                "type": "string"
+                              },
+                              "effective_repos": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The scopes the grant is matched with: its repos, or [\"@managed\"] when it has none."
+                              },
+                              "covers_all_managed": {
+                                "type": "boolean",
+                                "description": "True when the grant carries @managed (written or defaulted) or *, so it cannot drift."
+                              },
+                              "uncovered_managed_repos": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Managed repositories the grant does not reach. Empty when it reaches all of them."
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }
