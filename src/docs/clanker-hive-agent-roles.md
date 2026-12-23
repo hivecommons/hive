@@ -512,7 +512,14 @@ offers, in ONE order:
   engaged or not, until an operator adopts the PR, `fixing_human_author` — a
   foreign bot, an operator hold, or one somebody holds right now)
   is reported in `withheld` with its `fixing_*` reason, never silently
-  dropped. The `fixing_*` codes are part of the same registered withheld
+  dropped. A clanker author counts as non-human here only when the PR
+  author's login is a contributor registered on this hive: the tracker also
+  reads clanker from the `-- hive:` attribution trailer in a PR body, which
+  anyone can paste, so a row whose clanker kind no registered identity backs
+  is withheld as `fixing_human_author`. The one exception to "never silently
+  dropped" is a row whose current head a lane worker just pushed and released:
+  it is in neither list while CI and the re-review settle that head, as on
+  every other lane. The `fixing_*` codes are part of the same registered withheld
   vocabulary as the issue ladder's and the reviewer lane's codes.
   "Holds right now" (`fixing_already_taken`) means a live holder, in the
   board's own reading: a hive fix kick that is running, a worker the live
@@ -605,7 +612,7 @@ release is recorded and the item returns to the queue.
 
 Two release outcomes say that no push is coming for a pull request, and the
 hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
-`rework_author_owned`) ([#25979](https://github.com/hivecommons/hive/issues/25979)):
+`fix_conflict`, `rework_author_owned`) ([#25979](https://github.com/hivecommons/hive/issues/25979)):
 
 - `outcome: "superseded"` with `superseded_by` naming the merged pull request
   that carries the change (`owner/repo#123`, `#123` or its URL). Agents never
@@ -1195,8 +1202,10 @@ heads itself: upgrade the hive with the farm.
 
 A farm can also be pointed at one kind of work by the lane's `source` field
 (hivecommons/hive#26190). The scanner lane lists new work on issues
-(`issue_lane`) beside pull requests that need finishing (`fix_ci`,
-`fix_review`, `rework_author_owned`); a reviewer lane row is `review_queue`.
+(`issue_lane`) and claimed-stage issues whose claim is no longer live
+(`stale_claim`) beside pull requests that need finishing (`fix_ci`,
+`fix_review`, `fix_conflict`, `rework_author_owned`); a reviewer lane row is
+`review_queue`.
 Three optional settings, all empty by default, which is the behaviour above
 with the listing untouched:
 
@@ -1212,15 +1221,17 @@ with the listing untouched:
   worker's own instance still holds stays first whatever its source.
 
 For example, a farm that only finishes pull requests sets
-`HIVE_REVIEWER_FARM_SOURCES=rework_author_owned,fix_ci,fix_review`, and a
+`HIVE_REVIEWER_FARM_SOURCES=rework_author_owned,fix_ci,fix_review,fix_conflict`, and a
 farm that takes pull requests before issues but still takes issues sets
-`HIVE_REVIEWER_FARM_PREFER_SOURCES=rework_author_owned,fix_ci,fix_review`.
+`HIVE_REVIEWER_FARM_PREFER_SOURCES=rework_author_owned,fix_ci,fix_review,fix_conflict`.
 
 The lists are read the way `bin/scanner-worker.sh` reads
 `HIVE_SCANNER_REST_SOURCES` (below): split on commas, each entry trimmed,
 matched exactly, `*` for every source. Two things differ. An empty farm
 allowlist means every source, where the scanner worker's default is
-`rework_author_owned` because it shares a pod with the websocket relay. And
+`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim` (the
+sources the websocket relay it shares a pod with does not serve; a `fix_*`
+row with no `stage`, the fix queue's own, is left to that relay). And
 the scanner worker never takes a row with no `source`, where the farm counts
 such a row as its role's default source: `review_queue` for the reviewer role
 (a row in the review-queue shape carries none) and `issue_lane` for any other
@@ -1511,6 +1522,10 @@ claims only `HIVE_SCANNER_REST_SOURCES`, which defaults to
 `rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim` - every
 lane-only source, so a default worker picks up the stalled 070 PRs and
 lapsed claims this lane exists to offer; issue work stays on the websocket.
+A board row carries its `stage` slug; a `fix_ci`/`fix_review` row with no
+`stage` is the fix queue's own, which the websocket serves and the lane's
+claim does not admit, so a listed allowlist leaves it alone and only `*`
+takes it.
 
 **An idle relay is handed the rework rows too**
 ([#26249](https://github.com/hivecommons/hive/issues/26249)). The

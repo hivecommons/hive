@@ -28,8 +28,12 @@ import (
 const fixingTestHead = "abc1234def5678"
 
 // fixingBoardRow is one board row at 070-fixing as the tracker encodes it.
+// A clanker row is drawn as the registry rule classifies one (the author is a
+// contributor registered on this hive), the only clanker kind the lane trusts
+// as non-human (fixingLaneIdentityBound); the trailer-only spoof has its own
+// case in TestFixingLaneWithholdsTrailerOnlyClanker.
 func fixingBoardRow(number int, author, authorKind string) StageTrackerItem {
-	return StageTrackerItem{
+	row := StageTrackerItem{
 		Repo:       "myorg/repo1",
 		Number:     number,
 		Kind:       "pr",
@@ -44,6 +48,10 @@ func fixingBoardRow(number int, author, authorKind string) StageTrackerItem {
 		StageSince: timePtr(time.Now().Add(-3 * time.Hour)),
 		CreatedAt:  timePtr(time.Now().Add(-26 * time.Hour)),
 	}
+	if authorKind == authorKindClanker {
+		row.AuthorKindSource = authorKindSrcRegistry
+	}
+	return row
 }
 
 // installFixingBoard installs the board's tracker body (the memoised
@@ -357,6 +365,76 @@ func TestFixingLaneWithholdsEngagedHumanAuthor(t *testing.T) {
 	got := boardCodeActivity(engaged, nil, time.Now())
 	if got.Remediation == nil || got.Remediation.Kind != remediationKindPush {
 		t.Fatalf("board remediation = %+v, want the author's push", got.Remediation)
+	}
+}
+
+// TestFixingLaneWithholdsTrailerOnlyClanker pins the identity binding of the
+// fixing_human_author gate (hivecommons/hive#25807 security review): the
+// tracker reads a PR as clanker-authored from the `-- hive:` trailer in its
+// body, which anyone can paste, so a stranger's red PR wearing the trailer —
+// or an author/clanker label stamped from that same inference — must still be
+// withheld as human-authored. Only a login registered on this hive makes a
+// clanker row the lane's to fix.
+func TestFixingLaneWithholdsTrailerOnlyClanker(t *testing.T) {
+	s := fixingLaneTestServer(t)
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "zed", ContributorID: "c-zed", TrustTier: "trusted",
+	})
+	red := func(number int, author, source string) StageTrackerItem {
+		row := fixingBoardRow(number, author, authorKindClanker)
+		row.AuthorKindSource = source
+		row.CIActivity = &StageTrackerActivity{Head: fixingTestHead, State: "failing", ChecksFailing: []string{"unit"}}
+		return row
+	}
+	spoofed := red(290, "mallory", authorKindSrcInfer)
+	labelled := red(291, "mallory", authorKindSrcLabel)
+	bound := red(292, "zed", authorKindSrcInfer)
+	installFixingBoard(t, s, spoofed, labelled, bound)
+
+	resp := laneGet(t, s, "alice")
+	items := laneItemsByNumber(resp)
+	withheld := laneWithheldByNumber(resp)
+	for _, n := range []int{290, 291} {
+		if _, offered := items[n]; offered {
+			t.Fatalf("#%d: a clanker kind no registered identity backs must not be offered: anyone can paste the attribution trailer", n)
+		}
+		if w, ok := withheld[n]; !ok || w.Reason != fixingWithheldHumanAuthor {
+			t.Fatalf("#%d withheld = %+v, want reason %q", n, resp.Withheld, fixingWithheldHumanAuthor)
+		}
+	}
+	if _, offered := items[292]; !offered {
+		t.Fatalf("a clanker row whose author is registered on this hive must be offered; withheld = %+v", resp.Withheld)
+	}
+	// The claim re-reads the same verdict, so the spoofed row is refused there
+	// too, not only hidden from the listing.
+	if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 290}); rec.Code != http.StatusConflict {
+		t.Fatalf("claim of a trailer-only clanker row = %d %s, want 409 refused", rec.Code, rec.Body.String())
+	}
+}
+
+// TestFixingLaneIdentityBound pins the downgrade table on its own: only an
+// unbacked clanker kind changes, and it changes to human.
+func TestFixingLaneIdentityBound(t *testing.T) {
+	registered := func(login string) bool { return login == "zed" }
+	cases := []struct {
+		name, author, kind, source, want string
+		isRegistered                     func(string) bool
+	}{
+		{"trailer-only clanker reads human", "mallory", authorKindClanker, authorKindSrcInfer, authorKindHuman, registered},
+		{"label-only clanker reads human", "mallory", authorKindClanker, authorKindSrcLabel, authorKindHuman, registered},
+		{"no registry reads human", "zed", authorKindClanker, authorKindSrcInfer, authorKindHuman, nil},
+		{"registered login stays clanker", "zed", authorKindClanker, authorKindSrcInfer, authorKindClanker, registered},
+		{"registry source stays clanker", "mallory", authorKindClanker, authorKindSrcRegistry, authorKindClanker, registered},
+		{"human unchanged", "pat", authorKindHuman, authorKindSrcInfer, authorKindHuman, registered},
+		{"hive unchanged", "hive-app[bot]", authorKindHive, authorKindSrcInfer, authorKindHive, registered},
+		{"bot unchanged", "dependabot[bot]", "", "", "", registered},
+	}
+	for _, tc := range cases {
+		it := StageTrackerItem{Author: tc.author, AuthorKind: tc.kind, AuthorKindSource: tc.source}
+		if got := fixingLaneIdentityBound(it, tc.isRegistered).AuthorKind; got != tc.want {
+			t.Errorf("%s: kind = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

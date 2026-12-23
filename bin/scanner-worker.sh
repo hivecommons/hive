@@ -475,12 +475,18 @@ lane_json() {
 # items whose `.source` is listed. `*` keeps every source. An item with no
 # source is NOT assumed lane-only: the lane always tags its rows, and treating
 # an untagged row as ours would re-open the double-pull this filter closes.
+# A `fix_*` row with no `.stage` is the fix queue's, not a board stage-070
+# row: the websocket serves it, and the issue-lane claim has no admission for
+# it (it answers not_in_lane), so a listed allowlist leaves it alone and only
+# `*` (a pod with no relay) takes it. The board-derived fixing rows always
+# carry their stage slug.
 # shellcheck disable=SC2016 # the jq program must not expand in the shell
 REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $allowed
   | .items[]?
   | (.source // "") as $source
   | select(($allowed | index("*")) != null
-           or (($allowed | index($source)) != null))'
+           or ((($allowed | index($source)) != null)
+               and ((($source | startswith("fix_")) | not) or ((.stage // "") != ""))))'
 
 # lane_rows prints the lane in the order it is given (one_cycle passes it
 # through lane_claims_order first: the hive's priority tiers in the hive's

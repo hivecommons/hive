@@ -298,6 +298,30 @@ func fixingLaneVerdictFor(it StageTrackerItem) fixingLaneVerdict {
 	return v
 }
 
+// fixingLaneIdentityBound returns the row the fixing verdict reads, with a
+// clanker author kind that no identity backs read as human. The tracker
+// infers clanker from the PR body's `-- hive:` attribution trailer
+// (authorkind.RuleAttributionTrailer), a plain substring anyone can paste
+// into a PR body, and the stage engine may stamp an author/clanker label from
+// the same inference; stageTrackerRegistryAuthorKind only ever upgrades a
+// kind, so a stranger who copies the trailer would otherwise pass the
+// fixing_human_author gate and have lane workers push into their PR. A
+// clanker row counts as non-human here only when its author login resolves to
+// a contributor registered on this hive (the registry rule), the identity the
+// neighbouring paths bind to (the fix queue's isRelayContributor, the rework
+// path's hiveAuthoredReworkItem). A hive-kind row never reaches the verdict
+// (the rework path owns it), and a human or bot row is returned unchanged.
+func fixingLaneIdentityBound(it StageTrackerItem, isRegistered func(string) bool) StageTrackerItem {
+	if it.AuthorKind != authorKindClanker || it.AuthorKindSource == authorKindSrcRegistry {
+		return it
+	}
+	if isRegistered != nil && isRegistered(it.Author) {
+		return it
+	}
+	it.AuthorKind, it.AuthorKindSource = authorKindHuman, authorKindSrcInfer
+	return it
+}
+
 // Parked-reason tokens the fixing lane reads that no shared constant names.
 const (
 	// fixingReasonTokenNotMergeable is the merge gate's word for a head
@@ -621,6 +645,7 @@ func (s *Server) clankerFixingLaneItems(ctx context.Context, role string) ([]cla
 	}
 	now := time.Now()
 	claims := s.clankerLaneClaims()
+	isRegistered := stageTrackerIsClankerOwner()
 	seen := map[string]bool{}
 	for i := range rows {
 		it := rows[i]
@@ -652,7 +677,7 @@ func (s *Server) clankerFixingLaneItems(ctx context.Context, role string) ([]cla
 			continue
 		}
 		seen[key] = true
-		v := fixingLaneVerdictFor(it)
+		v := fixingLaneVerdictFor(fixingLaneIdentityBound(it, isRegistered))
 		// A withheld row is reported whether or not the lane found a signal it
 		// could offer on: a 070 row parked on a signal a fixer cannot act on —
 		// or on no recorded reason at all — is still a row the board draws, so

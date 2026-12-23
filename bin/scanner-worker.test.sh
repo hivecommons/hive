@@ -1391,23 +1391,27 @@ fi
 # rework-only default idled beside them. With no HIVE_SCANNER_REST_SOURCES
 # set, the default admits the board-derived fixing rows ahead of issue_lane:
 # the one pick this run makes is a fix_review row, and an issue_lane row is
-# never claimed by the REST poll (that source stays on the websocket).
-state="$(instance case19)"
+# never claimed by the REST poll (that source stays on the websocket). A
+# fix-queue row shares the fix_* tags but carries no stage: the websocket
+# serves it and the issue-lane claim would answer not_in_lane, so the default
+# leaves it alone too (hivecommons/hive#25807 correctness review).
+state="$(instance case20)"
 : >"$INVOCATIONS"
 reset_requests
 lane <<'JSON'
-{"role":"scanner","lane":"issues","total":6,"offerable_total":6,"items":[
+{"role":"scanner","lane":"issues","total":7,"offerable_total":7,"items":[
+  {"repo":"acme/widget","number":79,"claim_key":"k79","source":"fix_ci"},
   {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issue_lane"},
-  {"repo":"acme/widget","number":81,"claim_key":"k81","source":"fix_review"},
-  {"repo":"acme/widget","number":82,"claim_key":"k82","source":"fix_conflict"},
-  {"repo":"acme/widget","number":83,"claim_key":"k83","source":"fix_ci"},
+  {"repo":"acme/widget","number":81,"claim_key":"k81","source":"fix_review","stage":"070-fixing"},
+  {"repo":"acme/widget","number":82,"claim_key":"k82","source":"fix_conflict","stage":"070-fixing"},
+  {"repo":"acme/widget","number":83,"claim_key":"k83","source":"fix_ci","stage":"070-fixing"},
   {"repo":"acme/widget","number":84,"claim_key":"k84","source":"stale_claim"},
   {"repo":"acme/widget","number":85,"claim_key":"k85","source":"rework_author_owned"}
 ]}
 JSON
 env -u HIVE_SCANNER_REST_SOURCES \
-  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case19/ledger" \
-  "$WORKER" run --once >"$tmp/case19/out.log" 2>&1
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case20/ledger" \
+  "$WORKER" run --once >"$tmp/case20/out.log" 2>&1
 if [[ "$(cat "$INVOCATIONS")" == "acme/widget#81" ]]; then
   ok "the default claims a board-derived fixing row (fix_review) and leaves issue_lane to the websocket"
 else
@@ -1417,6 +1421,11 @@ if [[ "$(count_requests POST 'acme/widget.*80')" == "0" ]]; then
   ok "an issue_lane row is never claimed by the default REST poll"
 else
   bad "the default REST poll claimed an issue_lane row the websocket owns"
+fi
+if [[ "$(count_requests POST 'acme/widget.*79')" == "0" ]]; then
+  ok "a fix-queue row (fix_ci with no stage) is never claimed by the default REST poll"
+else
+  bad "the default REST poll claimed a fix-queue row the websocket owns"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
