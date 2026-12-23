@@ -43,7 +43,7 @@
 #   docs-roadmap   default src/docs/roadmap.md
 #   root-roadmap   default ROADMAP.md
 #
-# Exit 0 = in sync, 1 = drift (or unreadable input), 2 = usage.
+# Exit 0 = in sync, 1 = drift (or unreadable input).
 set -uo pipefail
 
 MANIFEST="${1:-.github/release-lines.yml}"
@@ -247,12 +247,19 @@ while IFS=$'\t' read -r cell row; do
   DOCS_ROW["$cell"]="$row"
 done <<< "$docs_rows"
 
+# Word-match channel names against the row's prose, not its markdown link
+# targets: `grep -w` treats hyphens as word boundaries, so a non-owning row
+# linking `stable-soak-policy.md` would otherwise false-fail as a `stable`
+# claim (#26031 review). Strip (...) parentheticals — link targets — first.
+row_prose() { sed 's/([^)]*)//g' <<< "$1"; }
+
 for rl in "${RELEASE_LINES[@]}"; do
   row="${DOCS_ROW[$rl]:-}"
   [[ -n "$row" ]] || continue   # coverage above already failed
+  prose="$(row_prose "$row")"
   for chan in "${!OWNER_OF[@]}"; do
     owner="${OWNER_OF[$chan]}"
-    if grep -qwE -- "$chan" <<< "$row"; then
+    if grep -qwE -- "$chan" <<< "$prose"; then
       if [[ "$rl" == "$owner" ]]; then
         note_ok "${DOCS_ROADMAP}: the ${rl} row names its channel '${chan}'"
       else
@@ -264,12 +271,12 @@ for rl in "${RELEASE_LINES[@]}"; do
   done
   if [[ -n "$STABLE_OWNER" ]]; then
     if [[ "$rl" == "$STABLE_OWNER" ]]; then
-      if grep -qwE -- 'stable' <<< "$row"; then
+      if grep -qwE -- 'stable' <<< "$prose"; then
         note_ok "${DOCS_ROADMAP}: the ${rl} row names the stable promotion it owns"
       else
         note_fail "${DOCS_ROADMAP}: the ${rl} row owns the stable/latest promotion (it publishes candidate) but never says so; an operator cannot tell which line stable follows."
       fi
-    elif grep -qwE -- 'stable' <<< "$row"; then
+    elif grep -qwE -- 'stable' <<< "$prose"; then
       note_fail "${DOCS_ROADMAP}: the ${rl} row mentions 'stable', but stable is promoted from ${STABLE_OWNER}'s candidate (promote-stable.yml), not from ${rl}. This is the #26017 drift class: the pre-fix table told operators stable followed v5."
     fi
   fi

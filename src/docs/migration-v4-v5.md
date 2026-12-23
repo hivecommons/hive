@@ -242,8 +242,8 @@ Run these checks after the rollout.
    declaring a fleet migration complete.
 
 4. In the dashboard, the version pill should identify the v5 channel or image
-   you selected. The release-channel docs describe pills such as `stable (v5)`
-   and the separate `edge` v6 line.
+   you selected. The release-channel docs describe pills such as `stable (v6)`
+   and the separate `edge` v7 line.
 
 5. Confirm agents and repository cards still reflect the same configured org,
    repos, and state. A changed setting can take a heartbeat cycle to propagate.

@@ -249,7 +249,7 @@ all four:
    the promoted digest was built from; if it reads
    `stable (<short digest>)` the hub could not attribute the digest to a tracked
    branch, and if it reads `stable (?)` the channel tag did not resolve at all
-   (see [release-channels.md](release-channels.md#the-version-pill-stable-v5)).
+   (see [release-channels.md](release-channels.md#the-version-pill-stable-v6)).
    Record which hive reported it.
 
 3. **The gate works unassisted.** The next scheduled `promote-stable.yml` run

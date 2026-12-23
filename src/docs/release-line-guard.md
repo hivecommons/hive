@@ -138,7 +138,10 @@ the new line's branch unless noted:
    roadmap.md operator table only, each channel word (`edge`, `candidate`,
    `stable`) appears only in the owning line's row — `ROADMAP.md`'s
    at-a-glance rows carry transitional channel detail, so the channel-word
-   rule exempts them ([#26017](https://github.com/hivecommons/hive/issues/26017)).
+   rule exempts them. Inside those two sections it also fails on a backticked
+   `[v4, v5]`-style release allow-list claim that does not equal the
+   manifest's `release_lines` set, so a stale allow-list quote is red too
+   ([#26017](https://github.com/hivecommons/hive/issues/26017)).
 
 ## What it checks
 

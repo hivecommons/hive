@@ -147,6 +147,18 @@ expect 1 "a docker.yml without CHANNELS rows fails" -- \
   "$REAL_MANIFEST" "${TMP}/workflows" "$REAL_DOCS_ROADMAP" "$REAL_ROOT_ROADMAP"
 expect_mentions "asserting nothing" "the failure says the channel check is empty"
 
+# ---------------------------------------------------------------------------
+# 10. No false positive from link targets: `grep -w` treats hyphens as word
+#     boundaries, so a non-owning row linking stable-soak-policy.md must not
+#     count as a `stable` claim (#26031 review). The v5 row (which owns no
+#     channel) gains such a link — with link text that names no channel — and
+#     the guard must still pass.
+# ---------------------------------------------------------------------------
+sed '/^| v5 |/ s/|$/ See the [soak policy](stable-soak-policy.md). |/' \
+  "$REAL_DOCS_ROADMAP" > "${TMP}/link-target.md"
+expect 0 "a non-owning row linking stable-soak-policy.md is not a stable claim" -- \
+  "$REAL_MANIFEST" "$REAL_WORKFLOWS" "${TMP}/link-target.md" "$REAL_ROOT_ROADMAP"
+
 echo
 if [[ $fail -ne 0 ]]; then
   echo "RESULT: FAIL — the roadmap drift guard no longer detects every drift class."
