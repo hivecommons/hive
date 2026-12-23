@@ -1,1 +1,0 @@
-- The duplicate-fix sweep no longer closes a pull request that also fixes an issue the earlier pull request does not, so that issue keeps its only fix ([#26308](https://github.com/hivecommons/hive/issues/26308)).

@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.388.0)
+
+### Added
+
+- The clanker lane claim store (the claim/renew/release/expiry/settlement protocol behind `/api/contribute/role-work` and its durable ledger) now has a Spin model in `src/formal/lane-claims/`, per the formal-verification workstream: five protocol invariants are verified exhaustively in CI, the accepted ledger lock-timeout double claim is pinned as a documented counterexample, and the pre-fix counterexample of a claim surviving its item's close (#25952) is preserved ([#26019](https://github.com/hivecommons/hive/issues/26019)).
+
+### Fixed
+
+- The duplicate-fix sweep no longer closes a pull request that also fixes an issue the earlier pull request does not, so that issue keeps its only fix ([#26308](https://github.com/hivecommons/hive/issues/26308)).
+
 ## 2026-12-23 (v6.387.0)
 
 ### Added
