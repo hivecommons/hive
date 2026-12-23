@@ -1217,7 +1217,7 @@ PY
   while [[ ! -s "$result_file" ]]; do
     if (( $(date +%s) >= deadline )); then
       rm -f "$ask_file" 2>/dev/null || true
-      echo "gh-wrapper: the relay did not answer the claim ask for ${task_repo}#${task_number}; opening the pull request without it" >&2
+      echo "gh-wrapper: the relay did not answer the claim ask for ${task_repo}#${task_number}; opening the pull request without the claim ask" >&2
       return 0
     fi
     sleep 0.2 2>/dev/null || sleep 1
