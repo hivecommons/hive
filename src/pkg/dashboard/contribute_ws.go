@@ -4296,7 +4296,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// #24113: a relay that has not worked out its model yet is admitted
 	// pending rather than refused; settleModelPending filters the name it
 	// reports later, and no work is assigned until then.
-	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort)
+	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort, msg.FusionTier)
 	modelPending := admission.modelPending
 	if admission.refusal != nil {
 		_ = sendJSON(s.conn, *admission.refusal)
@@ -4620,7 +4620,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"backend", auditRelayText(msg.CLIBackend), "model", auditRelayText(msg.Model), "tier", profile.TrustTier,
 		"relay_version", auditRelayText(declared.RelayProtocolVersion),
 		"relay_started_at", auditRelayText(declared.RelayStartedAt),
-		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort))
+		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort, msg.FusionTier))
 
 	h.logger.Info("[contribute-ws] authenticated",
 		"id", s.connID,
