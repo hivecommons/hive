@@ -1,0 +1,1 @@
+- A `/hive decision` on a pull request parked with `needs-human` now takes that label off, so an approved pull request goes on to merge and one sent back returns to the fix queue ([#26560](https://github.com/hivecommons/hive/issues/26560)). If the label cannot be removed, the reply says the decision was not applied and why.

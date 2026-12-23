@@ -977,7 +977,7 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 		// termination grace, and a cycle still evaluating PRs when the
 		// process is killed leaves no close record (hivecommons/hive#24638).
 		evalCancel()
-		b.preShutdownHooks.run()
+		b.preShutdownHooks.run(b.logger)
 		cancel()
 	}()
 	return true
@@ -5398,7 +5398,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 // bootLaunch starts the dashboard listener and Discord bot, writes the
 // hive_restart audit marker, marks the pod Ready, and launches the
 // persistent agents in the background.
-func (b *boot) bootLaunch() { b.bootLaunchWith(defaultBootLaunchDeps()) }
+func (b *boot) bootLaunch() { b.bootLaunchWith(defaultBootLaunchDeps(b.logger)) }
 
 func dashboardChatAllowedUsers(cfg *config.Config) []string {
 	if cfg == nil {
@@ -7362,7 +7362,14 @@ func (b *boot) bootLanes() {
 // blocks on the governor ticker until the context is canceled. Its ticker
 // defers are real defers: it is the last call in main(), so they fire at
 // the same moment they always did.
-func (b *boot) runLoop() { b.runLoopWith(defaultRunLoopDeps()) }
+//
+// The guard attributes a panic in the loop the same way the background loops
+// are attributed (#26055): logged with the loop's name, then re-panicked, so
+// the process-death policy and runLoopWith's real defers are unchanged.
+func (b *boot) runLoop() {
+	defer recoverBackgroundLoop(b.logger, "governor-run-loop")
+	b.runLoopWith(defaultRunLoopDeps())
+}
 
 // runLoopWith is runLoop with its timers and per-tick IO injected; see
 // runLoopDeps.

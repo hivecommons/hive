@@ -129,6 +129,12 @@ func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrack
 			// escalation would add only a label a person must remove.
 			continue
 		}
+		if action == stallfallback.NeedsHuman && s.stallFallbackAnsweredByApproval(it, rec, stall.Class) {
+			// A person approved this head with this reason on record. The
+			// ledger entry keeps it answered after the history drops the hop.
+			store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, stagelabels.StallActionNeedsHumanLifted, stall.Cycles, now)
+			continue
+		}
 		if action == stallfallback.NeedsHuman && stallFallbackWaitsOnActiveCI(it, reason, now) {
 			// CI on the current head is still running: wait for it
 			// (stallFallbackWaitsOnActiveCI).
