@@ -11,6 +11,37 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.370.0)
+
+### Added
+
+- The contribute live-activity SSE stream (`/api/contribute/events`) is now observable server-side ([#26075](https://github.com/hivecommons/hive/issues/26075)). Every stream end is logged as a WARN naming the reason (client disconnect, write error, or registry close) and its duration, a subscriber that falls behind logs how many events were discarded for it, and `/metrics` gains `hive_sse_subscribers`, `hive_sse_events_dropped_total` and `hive_sse_streams_ended_total{reason}` — so a fleet of wedged or silently-dead streams, which until now rendered stale queue data as current with no server-side trace, is detectable by an operator.
+- New work is shared round-robin across contributors. Both hand-out paths are pulls, so the login with the most workers asked most often and took nearly all new work (measured: one login's 50 scanner workers busy, a second login's 2 scanners idle for hours). With `contribute.contributor_round_robin` on (default) an unclaimed issue or PR rework nobody holds is dealt, in turn, to the contributor (GitHub login) whose last turn is oldest among those with an idle, eligible worker asking, on the relay path and on `POST /api/contribute/role-work/claim` alike. An item that is another contributor's turn is reserved for it (at most one per idle worker of that contributor) and the asker takes its next candidate, so nobody is kept from the rest of the queue; eligibility and the order of the items are unchanged, a priority item (`hub.priority_items`: starred, end-user, high-priority label) is never reserved, and a contributor with no idle worker never holds a turn. A worker refused a reserved item is told so (`filtered.contributor_turn` and `retry_after_s` on the relay's `task_unavailable`, 409 `status: withheld` with `withheld_reason` and `turn` on a lane claim), and a reservation is released when that contributor's worker asks and takes nothing, or after `contribute.round_robin_turn_pass_after` (90s). PR rework is kept for the contributor who opened or last worked it for `contribute.round_robin_continuity_window` (unset: `contribute.rework_author_first_window`, 10m) while that contributor is waiting. The rotation survives a restart (`contributor-rotation.json` in the contributors data directory), and `GET /api/status` carries `contributorRotation` with per-contributor `given`, `continued`, `passed`, `inFlight`, `idleWorkers`, `reserved` and `turn`. `bin/scanner-worker.sh` sends its `instance` and `sources` on its idle poll so a lane worker's login counts as waiting, and `bin/contributor-relay.js` honours `retry_after_s` (#26265).
+
+### Security
+
+- `bin/hive-setup.sh` no longer silently falls back to a predictable, timestamp-based dashboard auth token when `openssl` is unavailable (#26059): token generation now reads from `/dev/urandom` as a fallback, logs the degraded path instead of discarding it, and fails closed — asking for `--dashboard-token` — when no strong random source exists, so an install can never end up running the dashboard on a credential guessable from its install time.
+
+## 2026-12-23 (v6.369.2)
+
+### Fixed
+
+- The standby-configuration comments no longer claim the `standby:` block is unread: `src/pkg/config/standby.go` and `src/crux/config/agent_config.go` still described the S2 state ("NOTHING reads it to make a decision") long after manual dispatch, the qualified-count tile and automatic dispatch (#8633) shipped, so an operator reading the config source after S0–S8 landed got the opposite of the recorded truth. The comments now name where the block is read and where the per-lane `StandbyConfig` type lives ([#26053](https://github.com/hivecommons/hive/issues/26053)).
+
+## 2026-12-23 (v6.369.1)
+
+### Fixed
+
+- Activity monitor: the **Let hive decide** preview no longer sits on its skeleton while the hive reads the item from the forge one call after another. The plan's forge reads now run side by side (13 calls with 9 in flight took 0.61 s against a 150 ms forge where the same preview took 2.15 s for 14 sequential calls), every request for a row joins the one read in flight, and a kept plan is served for as long as the board still shows the row unchanged (head, labels, mergeability, CI, `updated_at`, stage reason; up to 5 minutes, was a flat 45 s), so a row whose state is already on the board is previewed with no forge call. The preview answers inside the new `decisions.delegate.preview_budget` (default 3s): past it the dialog says **GitHub is answering slowly. The hive is still reading…** and asks again while the read goes on, instead of waiting without a bound; a slow changed-files or author-permission read no longer holds the preview and is named as **Not read in time** (#26153).
+- A GitHub pacing refusal or 502/503/504 behind a worker route's 5xx answer (the review-verdict route's PR read, say) no longer files an `unclassified_error_repeated` fleet report; the error stays in local logs while the verdict client holds its review across the outage and redelivers (#26236).
+- Idle relay scanners are handed the PR rework their lane offers. A relay was only ever given actionable issues and fix-queue items, and the role-work lane's `rework_author_owned` rows are exactly the returned PRs that are not in the fix queue, so relays answered `no_matching_work` while the lane listed unclaimed rework (measured: 14 of 22 scanner relays idle, 53 unclaimed rows). With `contribute.relay_lane_rework` on (default) an idle relay with an issue-lane role is offered those rows as ordinary `fix-pr` tasks, under the existing one-fixer rule, push-access check, holds and the lane's own verdict. Another contributor's relay may take the rework over (`contribute.rework_takeover`, default on; the author's relays get first refusal for `contribute.rework_author_first_window`, 10m), and the board's `rework.actor` and row holder now name the contributor whose relay is working it. A relay that still gets nothing is told why in `filtered` (`rework_claimed`, `rework_cannot_push`, ...). The lost-delivery requeue limits are now settings: `contribute.rework_requeue_max` (3), `contribute.rework_requeue_interval` (15m), plus `contribute.relay_rework_max_handouts` (6) (#26249).
+
+## 2026-12-23 (v6.369.0)
+
+### Added
+
+- Chat and notification delivery now has a failure signal: a Discord bot whose token or permissions are rejected fails a new `notification_delivery` check on `/api/health/deep` and the health summary, dropped chat chunks, full-queue drops and failing ntfy/Slack/Discord webhooks warn after a streak, and `/metrics` exports `hive_notification_delivery_total`, `hive_notification_last_success_timestamp_seconds` and `hive_notification_auth_rejected` ([#26056](https://github.com/hivecommons/hive/issues/26056)).
+
 ## 2026-12-23 (v6.368.1)
 
 ### Fixed

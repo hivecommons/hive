@@ -259,6 +259,11 @@ auto_merge.native_merge_queue.repos[] # native merge queue per-repo allow-list (
 auto_merge.native_merge_queue.skip_current_base_gate # explicit current-base bypass on queue bases (#15198); yaml-only
 auto_merge.pr_gate.mode # PR-contents gate posted by the hive, default off (#19038); yaml-only
 auto_merge.pr_gate.repos[] # PR-contents gate repo scope (#19038); yaml-only
+auto_merge.pr_overlap.enabled # early comparison of every open PR head (#26250); yaml-only
+auto_merge.pr_overlap.max_file_reads_per_pass # file-list reads per lane pass and repository for heads not yet compared (#26250); yaml-only
+auto_merge.pr_overlap.adjacent_lines # gap below which two hunks count as the same lines (#26250); yaml-only
+auto_merge.pr_overlap.group_by # early trains group on lines or on files (#26250); yaml-only
+auto_merge.pr_overlap.consolidation_min_file_share_pct # shared-file share that marks a consolidation candidate (#26250); yaml-only
 auto_merge.hive_superseding.auto_merge # hive-authored superseding PRs auto-merge without an operator decision; yaml-only
 auto_merge.queue_on_approve_and_unhold[] # per-repo L5 opt-in; yaml-only (#13629)
 auto_merge.repos.<key>.required_checks[] # TODO #11854
