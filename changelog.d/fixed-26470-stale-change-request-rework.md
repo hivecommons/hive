@@ -1,1 +1,1 @@
-- A PR pushed past a person's change request with green checks now waits on that person's re-review on every merge lane, instead of being offered to workers as rework again at the same head.
+- A PR pushed past a person's change request with green checks now waits on that person's re-review on every merge lane, instead of being offered to workers as rework again at the same head ([#26470](https://github.com/hivecommons/hive/issues/26470)).

@@ -149,8 +149,14 @@ var reworkReasonsConflicting = []string{stagelabels.LaneReasonConflicting, rewor
 // reviewer's to look at again, not a worker's (hivecommons/hive#26470).
 func stageTrackerReworkDefects(it StageTrackerItem) reworkDefects {
 	var d reworkDefects
+	// headMatches is the one rule for "recorded on this head": a head nobody
+	// recorded (either side empty) counts as a match, so a row read before
+	// heads were stamped keeps the old, stricter on-head interpretation.
+	headMatches := func(recorded string) bool {
+		return it.Head == "" || recorded == "" || strings.EqualFold(recorded, it.Head)
+	}
 	onHead := func(a *StageTrackerActivity) bool {
-		return a != nil && (it.Head == "" || a.Head == "" || strings.EqualFold(a.Head, it.Head))
+		return a != nil && headMatches(a.Head)
 	}
 	if a := it.CIActivity; onHead(a) && (strings.EqualFold(a.State, "failing") || a.ChecksFailed > 0 || len(a.ChecksFailing) > 0) {
 		d.CheckFailing = true
@@ -176,7 +182,7 @@ func stageTrackerReworkDefects(it StageTrackerItem) reworkDefects {
 		d.CheckFailing = true
 	case reason == reworkReasonChangesRequested, reason == stagelabels.LaneReasonChangesRequested,
 		reason == stagelabels.LaneReasonHumanChangesRequested, reason == reworkReasonLaneChanges:
-		if it.ReasonHead == "" || it.Head == "" || strings.EqualFold(it.ReasonHead, it.Head) {
+		if headMatches(it.ReasonHead) {
 			d.ChangesRequested = true
 		}
 	}
