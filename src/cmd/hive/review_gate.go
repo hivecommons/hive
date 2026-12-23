@@ -5,9 +5,12 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/evidence"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/review"
 )
@@ -47,29 +50,31 @@ func selfMergeReviewGateVerdictFunc(logger *slog.Logger) automerge.ReviewGateVer
 	}
 }
 
-// selfMergeReviewGateVerdictFromArtifact picks the newest aggregate for the
-// head with HasAggregateApproval's matching rules, carries its normalized
-// aggregate verdict (the same one contributorLaneVerdictFromArtifact routes
-// on) and lists the perspectives that requested changes or rejected it.
+// selfMergeReviewGateVerdictFromArtifact reads the head's aggregate with the
+// one lookup the review queue, the reviewer lane and the Review track use
+// (review.Artifact.AggregateFor: newest aggregate for the head, head SHAs
+// compared with review.SameHeadSHA, then the repository's short name as the
+// queue falls back to it), carries its normalized aggregate verdict (the same
+// one contributorLaneVerdictFromArtifact routes on) and lists the
+// perspectives that requested changes or rejected it.
+//
+// Sharing the lookup is what keeps the lane and the gate on one answer: the
+// lane withholds a head as review_settled when AggregateFor finds a settled
+// aggregate, so a gate that matched heads by a stricter rule could call the
+// same head no-review-bundle while no reviewer was allowed to claim it
+// (hivecommons/hive#26132).
 func selfMergeReviewGateVerdictFromArtifact(artifact review.Artifact, repo string, number int, headSHA string) automerge.ReviewGateVerdict {
-	wantRepo, wantSHA := strings.TrimSpace(repo), strings.TrimSpace(headSHA)
-	var match review.Aggregate
-	found := false
-	for _, item := range artifact.Items {
-		item = item.Normalize()
-		if item.Number != number || strings.TrimSpace(item.Repo) != wantRepo || strings.TrimSpace(item.HeadSHA) != wantSHA {
-			continue
-		}
-		if !found || item.RecordedAt.After(match.RecordedAt) {
-			match = item
-			found = true
+	match, found := artifact.AggregateFor(repo, number, headSHA)
+	if !found {
+		if _, short, ok := strings.Cut(strings.TrimSpace(repo), "/"); ok && short != "" {
+			match, found = artifact.AggregateFor(short, number, headSHA)
 		}
 	}
 	v := automerge.ReviewGateVerdict{Loaded: true, Found: found}
 	if !found {
 		return v
 	}
-	v.Approved = artifact.HasAggregateApproval(repo, number, headSHA)
+	v.Approved = match.Verdict == review.VerdictApprove && match.MergeEligible
 	v.Verdict = string(match.Verdict)
 	for p, verdict := range match.Perspectives {
 		if verdict == review.VerdictChangesRequested || verdict == review.VerdictReject {
@@ -78,6 +83,70 @@ func selfMergeReviewGateVerdictFromArtifact(artifact review.Artifact, repo strin
 	}
 	sort.Strings(v.ChangesRequested)
 	return v
+}
+
+// reviewGateCollector builds ReviewGate.Collect: before the gate calls a head
+// unreviewed it folds the perspective reports recorded for that head since
+// the last artifact refresh into review-verdicts.json, with the same refresh
+// the eval cycle runs (refreshReviewVerdictsForPRs) narrowed to the one PR.
+//
+// It refreshes only when a report for the head is on file that the artifact
+// has not folded in (review.UncollectedReportArrival), and once per such
+// report: a head whose reports do not change is not collected again on every
+// sweep. Two PRs are left to the eval cycle, which knows more about them than
+// the gate does: one the clanker-requested close policy is still deciding on
+// (the cycle refreshes no verdict for it), and one the hive adopted in place,
+// whose fix cycle cap the cycle scopes by the PR's author. For every other
+// PR the single-PR refresh aggregates exactly as the cycle's does.
+// reviewGateCollectMemoMax bounds the collector's per-head memo. Heads leave
+// it only by being forgotten wholesale, and forgetting costs one extra
+// refresh of a head whose reports did not change.
+const reviewGateCollectMemoMax = 4096
+
+// reviewGateCollectMemo remembers, per head, the newest report the collector
+// already refreshed for.
+type reviewGateCollectMemo struct {
+	mu   sync.Mutex
+	max  int
+	seen map[string]time.Time
+}
+
+// admit reports whether arrived is newer than the newest report already
+// collected for key, and records it when it is.
+func (m *reviewGateCollectMemo) admit(key string, arrived time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if last, ok := m.seen[key]; ok && !arrived.After(last) {
+		return false
+	}
+	if m.seen == nil || len(m.seen) >= m.max {
+		m.seen = map[string]time.Time{}
+	}
+	m.seen[key] = arrived
+	return true
+}
+
+func reviewGateCollector(cfg *config.Config, logger *slog.Logger) func(repo string, number int, head string, labels []string) bool {
+	memo := &reviewGateCollectMemo{max: reviewGateCollectMemoMax}
+	return func(repo string, number int, head string, labels []string) bool {
+		if cfg == nil || !shouldRefreshReviewVerdicts(cfg) {
+			return false
+		}
+		if reviewClankerBlocked(repo, number, labels) || adoptedInPlace(repo, number) {
+			return false
+		}
+		arrived, ok := review.UncollectedReportArrival("", "", repo, number, head)
+		if !ok {
+			return false
+		}
+		if !memo.admit(github.ReviewQueueKey(repo, number)+"@"+strings.ToLower(strings.TrimSpace(head)), arrived) {
+			return false
+		}
+		logger.Info("self-merge review gate: collecting reports recorded since the last verdict refresh",
+			"repo", repo, "number", number, "head", head, "newest_report", arrived)
+		refreshReviewVerdictsForPRs(cfg, []review.PullRequest{{Repo: repo, Number: number}}, logger)
+		return true
+	}
 }
 
 // selfMergeReviewGate builds the swarm-review gate the App self-merge sweep
@@ -100,6 +169,7 @@ func selfMergeReviewGate(cfg *config.Config, logger *slog.Logger, audit func(aut
 		RequireApproval: func() bool { return cfg != nil && cfg.Review.RequireApproval },
 		Shadow:          func() bool { return cfg != nil && cfg.Review.Shadow },
 		Verdict:         selfMergeReviewGateVerdictFunc(logger),
+		Collect:         reviewGateCollector(cfg, logger),
 		DispatchEnabled: func() bool { return cfg != nil && cfg.Review.ReviewDispatchEnabled() },
 		RecordShadow: func(fullRepo string, number int, head string, gate evidence.ShadowGate) {
 			logger.Info("review shadow gate", "lane", gate.Lane, "repo", fullRepo, "number", number, "head", head,

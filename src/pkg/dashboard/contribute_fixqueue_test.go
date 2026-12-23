@@ -490,7 +490,11 @@ func (r *fixGiveUpLevels) Handle(_ context.Context, rec slog.Record) error {
 // handed until its contributor logs in again. The give-up after
 // fixTaskMaxAttempts is then the contributor's to fix, so it must stay below
 // WARN, where the fleet self-report feed would file it against the hive
-// (hivecommons/hive#19816). Any other relay failure still warns.
+// (hivecommons/hive#19816). Any other relay failure still warns. A refusal
+// the hub can identify as the provider refusing the account (quota spent, a
+// CLI that cannot run) no longer reaches the give-up at all: it books the
+// quota hold and returns the PRs without counting an attempt
+// (contribute_fixqueue_quota_hold_test.go, #26175).
 func TestFixQueueGiveUpLevelFollowsFailureCause(t *testing.T) {
 	cases := []struct {
 		name string
@@ -499,9 +503,7 @@ func TestFixQueueGiveUpLevelFollowsFailureCause(t *testing.T) {
 	}{
 		{"expired CLI OAuth session", WSMessage{Reason: "headless CLI exited with error: code 1: Failed to authenticate: OAuth session expired and could not be refreshed"}, slog.LevelInfo},
 		{"declared environment failure", WSMessage{Reason: "headless CLI exited with error: code 1", FailureKind: TaskFailureKindEnvironment}, slog.LevelInfo},
-		{"CLI organization spend limit", WSMessage{Reason: "headless CLI exited with error: code 1: You've hit your org's monthly spend limit · ask your admin to raise it at https://claude.ai/admin-settings/usage · your weekly limit resets Dec 8, 3pm (UTC)"}, slog.LevelInfo},
 		{"task mentioning spend limit", WSMessage{Reason: "tests failed: monthly spend limit calculation incorrect"}, slog.LevelWarn},
-		{"CLI model unavailable", WSMessage{Reason: "headless CLI exited with error: code 1: agent loop failed: model failed: model `muse-ember` does not exist or you lack access [request_id=9b92dbb3-7cab-48b2-a87a-6f77308971c4]"}, slog.LevelInfo},
 		{"task mentioning missing model", WSMessage{Reason: "tests failed: model `x` does not exist or you lack access"}, slog.LevelWarn},
 		{"work failure", WSMessage{Reason: "headless CLI exited with error: code 1: tests still failing"}, slog.LevelWarn},
 	}

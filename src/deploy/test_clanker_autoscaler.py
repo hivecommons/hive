@@ -1,0 +1,842 @@
+#!/usr/bin/env python3
+"""Rules of the clanker autoscaler (src/deploy/clanker-autoscaler/autoscaler.py).
+
+Every fixture below is a line the autoscaler logged, or a figure measured, on a
+live fleet on 2026-12-22 (#26122):
+
+  DECISION scanner: scale UP 20 -> 81            while KEDA held the Deployment at 20
+  reviewer: scale UP 20 -> 36                    same
+  lane scanner role-work unreadable (implausible offerable_total=285 (> 200));
+      using stage-tracker count                  then sized from ~290 stage rows
+  20 -> 100 in one decision                      SCANNER_MAX was 100
+  17 of 35 scanners busy with 200 on offer       it still wanted more
+  16 of 20 reviewers busy with 41 on offer       it still wanted more
+
+One test class per rule: single owner, lane sanity bound, hold on a bad read,
+bounded steps, utilisation, shipped defaults, "every line names its input",
+and a fresh service-account token per request.
+No network and no cluster: the hive and the Kubernetes API are fakes.
+"""
+
+import importlib.util
+import io
+import os
+from pathlib import Path
+import re
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+import warnings
+from contextlib import redirect_stdout
+
+import yaml
+
+DEPLOY = Path(__file__).resolve().parent
+FLEET_DIR = DEPLOY / "clanker-autoscaler"
+SCRIPT = FLEET_DIR / "autoscaler.py"
+DOC = DEPLOY.parent / "docs" / "clanker-autoscaler.md"
+
+NOW = 1797944280  # 2026-12-22T12:58:00Z
+FRESH = "2026-12-22T12:57:30Z"
+STALE = "2026-12-22T12:20:00Z"
+
+# Knob values the fixtures were measured under.
+INCIDENT_ENV = {
+    "SCANNER_MAX": "100",
+    "SCANNER_MIN": "0",
+    "SCANNER_ITEMS_PER_REPLICA": "1",
+    "REVIEWER_MAX": "100",
+    "REVIEWER_MIN": "1",
+    "REVIEWER_PRS_PER_REPLICA": "1",
+    "REVIEWER_FLOOR": "1",
+    "ARCHITECT_MIN": "0",
+    "ARCHITECT_MAX": "12",
+    "ARCHITECT_ITEMS_PER_REPLICA": "4",
+}
+
+
+def load(env=None):
+    """A fresh copy of the autoscaler module under the given environment."""
+    saved = dict(os.environ)
+    try:
+        for key in list(os.environ):
+            if key.endswith(("_MAX", "_MIN", "_PER_REPLICA", "_FLOOR")) or key.startswith(
+                    ("LANE_", "UTIL", "SCALE_UP_", "STATUS_", "OWNER_", "COOLDOWN_", "DOWN_", "ROLES")):
+                del os.environ[key]
+        os.environ.update(INCIDENT_ENV)
+        os.environ["LANE_STAGE_TAKE_MAX"] = "0"
+        os.environ.update(env or {})
+        spec = importlib.util.spec_from_file_location("clanker_autoscaler_under_test", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        # role_cfg reads the per-role knobs lazily; pin them for the test's life.
+        pinned = dict(os.environ)
+        module.env_int = lambda name, default: int(pinned.get(name, str(default)))
+        return module
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def board(actionable=247, remediation=43, review=45, other=120):
+    """A stage-tracker payload: actionable + remediation is about 290, as measured."""
+    items = [{"stage_label": "stage/010-actionable"} for _ in range(actionable)]
+    items += [{"stage_label": "stage/070-fixing", "review_activity": {"state": "changes_requested"}}
+              for _ in range(remediation)]
+    items += [{"stage_label": "stage/050-review-pending", "review_activity": {"state": "pending"}}
+              for _ in range(review)]
+    items += [{"stage_label": "stage/040-covered-by-pr"} for _ in range(other)]
+    return {"items": items, "merged": {"velocity_per_hour": 27.0}, "open_issues": 420, "open_prs": 114}
+
+
+def roster(**roles):
+    """clankerAgents rows: roster(scanner=(17, 35)) is 17 busy of 35."""
+    rows = []
+    for role, (busy, total) in roles.items():
+        for index in range(total):
+            row = {"login": "someone", "role": role,
+                   "transport": "external" if index % 2 else "relay"}
+            if index < busy:
+                row["items"] = [{"repo": "acme/widget", "number": index + 1, "state": "working"}]
+            rows.append(row)
+    return rows
+
+
+def http_error(code):
+    return urllib.error.HTTPError("https://hive.example.com", code, "error", {}, io.BytesIO())
+
+
+class FakeHive:
+    """Stands in for hive_get(). Each value is a payload or an exception to raise."""
+
+    def __init__(self, stages=None, status=None, lanes=None):
+        self.stages = board() if stages is None else stages
+        self.status = {"timestamp": FRESH, "clankerAgents": []} if status is None else status
+        self.lanes = lanes or {}
+
+    def __call__(self, path):
+        if path == "/api/stage-tracker":
+            answer = self.stages
+        elif path == "/api/status":
+            answer = self.status
+        else:
+            role = re.search(r"role=([a-z-]+)", path).group(1)
+            answer = self.lanes.get(role, {"offerable_total": 0, "total": 0, "generated_at": FRESH})
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+
+class FakeKube:
+    namespace = "hive-clankers"
+
+    def __init__(self, replicas, scaledobjects=None, hpas=None):
+        self.replicas = dict(replicas)
+        self._scaledobjects = scaledobjects if scaledobjects is not None else []
+        self._hpas = hpas if hpas is not None else []
+        self.patched = []
+        self.created = []
+
+    def deployment_opt(self, name):
+        if name not in self.replicas:
+            return None
+        return {"spec": {"replicas": self.replicas[name]}}
+
+    def set_replicas(self, name, count):
+        self.patched.append((name, count))
+        self.replicas[name] = count
+
+    def create_deployment(self, manifest):
+        self.created.append(manifest)
+
+    def configmap(self, name):
+        return {"data": {}}
+
+    def patch_configmap_data(self, name, data):
+        pass
+
+    def _answer(self, value):
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    def scaledobjects(self):
+        return self._answer(self._scaledobjects)
+
+    def hpas(self):
+        return self._answer(self._hpas)
+
+
+def scaledobject(name, target, annotations=None, max_replicas=20):
+    return {"metadata": {"name": name, "annotations": annotations or {}},
+            "spec": {"scaleTargetRef": {"name": target}, "minReplicaCount": 1,
+                     "maxReplicaCount": max_replicas}}
+
+
+def hpa(name, target, max_replicas=20):
+    return {"metadata": {"name": name},
+            "spec": {"scaleTargetRef": {"kind": "Deployment", "name": target},
+                     "minReplicas": 1, "maxReplicas": max_replicas}}
+
+
+class Harness(unittest.TestCase):
+    roles = "scanner,reviewer"
+    env = {}
+
+    def setUp(self):
+        env = {"ROLES": self.roles}
+        env.update(self.env)
+        self.mod = load(env)
+
+    def sense(self, hive):
+        self.mod.hive_get = hive
+        out = io.StringIO()
+        with redirect_stdout(out):
+            sig = self.mod.sense(now=NOW)
+        return sig, out.getvalue()
+
+    def round(self, kube, hive, state=None, now=NOW):
+        """One sense + act round. Returns the log text."""
+        self.mod.hive_get = hive
+        state = self.mod.new_state() if state is None else state
+        out = io.StringIO()
+        with redirect_stdout(out):
+            sig = self.mod.sense(now=now)
+            self.mod.run_round(kube, sig, state, now, 1)
+        return out.getvalue()
+
+    def role_line(self, log, role):
+        lines = [line for line in log.splitlines() if re.search(r"\]\s+(DECISION )?%s: " % role, line)]
+        self.assertEqual(len(lines), 1, "expected exactly one line for %s in:\n%s" % (role, log))
+        return lines[0]
+
+
+class SingleOwner(Harness):
+    """One scaler per Deployment. Fixture: KEDA (max 20) and the autoscaler both
+    owned clanker-scanner and clanker-reviewer; 'DECISION scanner: scale UP 20 ->
+    81' was logged all night while the Deployments stayed at 20."""
+
+    def hive(self):
+        return FakeHive(
+            status={"timestamp": FRESH, "clankerAgents": roster(scanner=(20, 20), reviewer=(20, 20))},
+            lanes={"scanner": {"offerable_total": 81, "generated_at": FRESH},
+                   "reviewer": {"offerable_total": 36, "generated_at": FRESH}})
+
+    def test_active_scaledobject_means_the_deployment_is_not_managed(self):
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20},
+                        scaledobjects=[scaledobject("clanker-scanner", "clanker-scanner"),
+                                       scaledobject("clanker-reviewer", "clanker-reviewer")])
+        log = self.round(kube, self.hive())
+        self.assertEqual(kube.patched, [], "a Deployment KEDA owns must not be patched")
+        for role in ("scanner", "reviewer"):
+            line = self.role_line(log, role)
+            self.assertIn("REFUSING to manage clanker-%s" % role, line)
+            self.assertIn("ScaledObject/clanker-%s (min 1, max 20)" % role, line)
+            self.assertNotIn("DECISION", line)
+
+    def test_paused_scaledobject_is_not_an_owner(self):
+        paused = {"autoscaling.keda.sh/paused": "true"}
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20},
+                        scaledobjects=[scaledobject("clanker-scanner", "clanker-scanner", paused),
+                                       scaledobject("clanker-reviewer", "clanker-reviewer", paused)])
+        log = self.round(kube, self.hive())
+        self.assertEqual(kube.patched, [("clanker-scanner", 25), ("clanker-reviewer", 25)])
+        self.assertIn("paused, not an owner: ScaledObject/clanker-scanner", self.role_line(log, "scanner"))
+
+    def test_paused_replicas_pin_is_still_an_owner(self):
+        pinned = {"autoscaling.keda.sh/paused": "true", "autoscaling.keda.sh/paused-replicas": "20"}
+        active, paused = self.mod.competing_scalers(
+            "clanker-scanner", [scaledobject("clanker-scanner", "clanker-scanner", pinned)], [])
+        self.assertEqual(len(active), 1)
+        self.assertEqual(paused, [])
+
+    def test_hpa_means_the_deployment_is_not_managed(self):
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20},
+                        hpas=[hpa("keda-hpa-clanker-reviewer", "clanker-reviewer")])
+        log = self.round(kube, self.hive())
+        self.assertEqual(kube.patched, [("clanker-scanner", 25)])
+        self.assertIn("HorizontalPodAutoscaler/keda-hpa-clanker-reviewer (min 1, max 20)",
+                      self.role_line(log, "reviewer"))
+
+    def test_scaler_of_another_deployment_or_kind_is_ignored(self):
+        other_kind = scaledobject("x", "clanker-scanner")
+        other_kind["spec"]["scaleTargetRef"]["kind"] = "StatefulSet"
+        active, paused = self.mod.competing_scalers(
+            "clanker-scanner",
+            [scaledobject("clanker-reviewer", "clanker-reviewer"), other_kind],
+            [hpa("h", "clanker-reviewer")])
+        self.assertEqual((active, paused), ([], []))
+
+    def test_unreadable_scaler_list_is_said_loudly_and_does_not_stop_scaling(self):
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20}, scaledobjects=http_error(403))
+        log = self.round(kube, self.hive())
+        self.assertIn("OWNER GUARD UNVERIFIED: cannot list KEDA ScaledObjects (HTTP 403)", log)
+        self.assertIn("WITHOUT checking for a second scaler", log)
+        self.assertEqual(kube.patched, [("clanker-scanner", 25), ("clanker-reviewer", 25)])
+
+    def test_strict_guard_manages_nothing_it_cannot_verify(self):
+        self.mod.OWNER_GUARD_STRICT = True
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20}, hpas=http_error(403))
+        log = self.round(kube, self.hive())
+        self.assertEqual(kube.patched, [])
+        self.assertIn("NOT MANAGED: ownership of clanker-scanner could not be verified",
+                      self.role_line(log, "scanner"))
+
+    def test_shipped_manifests_carry_no_second_scaler_and_grant_the_guard_its_read(self):
+        kinds = []
+        role_rules = []
+        for path in sorted(FLEET_DIR.glob("*.yaml")):
+            for doc in yaml.safe_load_all(path.read_text()):
+                if not isinstance(doc, dict):
+                    continue
+                kinds.append(doc.get("kind"))
+                if doc.get("kind") == "Role":
+                    role_rules = doc["rules"]
+        self.assertIn("Deployment", kinds)
+        self.assertNotIn("ScaledObject", kinds, "the shipped fleet must not carry a KEDA ScaledObject")
+        self.assertNotIn("HorizontalPodAutoscaler", kinds)
+        readable = {(group, resource) for rule in role_rules for group in rule["apiGroups"]
+                    for resource in rule["resources"] if "list" in rule["verbs"]}
+        self.assertIn(("keda.sh", "scaledobjects"), readable)
+        self.assertIn(("autoscaling", "horizontalpodautoscalers"), readable)
+        for rule in role_rules:
+            if set(rule["apiGroups"]) & {"keda.sh", "autoscaling"}:
+                self.assertEqual(sorted(rule["verbs"]), ["get", "list"], "the guard is read-only")
+
+
+class LaneSanityBound(Harness):
+    """Fixture: 'implausible offerable_total=285 (> 200)' on a board whose
+    actionable + needs_remediation was about 290."""
+
+    roles = "scanner"
+
+    def test_285_on_a_board_of_several_hundred_is_a_valid_read(self):
+        sig, log = self.sense(FakeHive(lanes={"scanner": {"offerable_total": 285, "generated_at": FRESH}}))
+        self.assertEqual(sig["offerable"]["scanner"], 285)
+        self.assertEqual(sig["hold"], {})
+        self.assertNotIn("implausible", log)
+        want, reason, mode = self.mod.want_for("scanner", sig)
+        self.assertEqual(mode, self.mod.MODE_LANE)
+        self.assertIn("lane offerable_total=285 /1 per replica", reason)
+
+    def test_bound_follows_the_board_not_a_fixed_number(self):
+        self.assertEqual(self.mod.lane_sane_bound(455), 1365)
+        self.assertEqual(self.mod.lane_sane_bound(10), 200, "a small board still allows a modest lane")
+        self.assertEqual(self.mod.lane_sane_bound(1000000), 10000, "absolute ceiling")
+        self.assertGreater(self.mod.LANE_OFFERABLE_SANE_MAX, 200)
+
+    def test_a_nonsense_depth_is_still_rejected_and_holds(self):
+        for depth in (50000, 1366, -1):
+            sig, log = self.sense(FakeHive(lanes={"scanner": {"offerable_total": depth, "generated_at": FRESH}}))
+            self.assertIsNone(sig["offerable"]["scanner"], depth)
+            self.assertIn("implausible offerable_total=%d" % depth, sig["hold"]["scanner"])
+            self.assertEqual(self.mod.want_for("scanner", sig)[2], self.mod.MODE_HOLD)
+
+    def test_the_largest_valid_depth_is_accepted(self):
+        sig, _ = self.sense(FakeHive(lanes={"scanner": {"offerable_total": 1365, "generated_at": FRESH}}))
+        self.assertEqual(sig["offerable"]["scanner"], 1365)
+
+    def test_rejected_depth_never_sizes_the_role_from_stage_counts(self):
+        kube = FakeKube({"clanker-scanner": 20})
+        log = self.round(kube, FakeHive(lanes={"scanner": {"offerable_total": 50000, "generated_at": FRESH}}))
+        self.assertEqual(kube.patched, [], "the old code scaled 20 -> 100 here")
+        self.assertIn("HELD: no scale-up and no scale-down", self.role_line(log, "scanner"))
+
+
+class HoldOnBadRead(Harness):
+    """Fixture: the hive was stalled, the lane listing timed out, and the
+    autoscaler fell back to ~290 stage rows and scaled scanners to SCANNER_MAX."""
+
+    roles = "scanner,reviewer,architect"
+
+    def assert_all_held(self, hive, replicas, expect):
+        kube = FakeKube(replicas)
+        log = self.round(kube, hive)
+        self.assertEqual(kube.patched, [], log)
+        self.assertEqual(kube.replicas, replicas)
+        for role in ("scanner", "reviewer", "architect"):
+            line = self.role_line(log, role)
+            self.assertIn("HELD: no scale-up and no scale-down", line)
+            self.assertIn(expect, line)
+        return log
+
+    def test_lane_timeout_holds_the_role_and_only_that_role(self):
+        hive = FakeHive(
+            status={"timestamp": FRESH, "clankerAgents": roster(reviewer=(20, 20))},
+            lanes={"scanner": TimeoutError("timed out"),
+                   "reviewer": {"offerable_total": 41, "generated_at": FRESH},
+                   "architect": {"offerable_total": 8, "total": 9, "generated_at": FRESH}})
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20, "clanker-architect": 2})
+        log = self.round(kube, hive)
+        scanner = self.role_line(log, "scanner")
+        self.assertIn("HELD: no scale-up and no scale-down", scanner)
+        self.assertIn("lane scanner unavailable (listing timeout", scanner)
+        self.assertIn("stage-tracker (actionable=247 + needs_remediation=43)=290 seen but not used", scanner)
+        self.assertEqual(kube.replicas["clanker-scanner"], 20, "must not scale UP on a fallback count")
+        self.assertEqual(kube.patched, [("clanker-reviewer", 25)], "a readable lane still scales")
+
+    def test_lane_timeout_does_not_scale_down_either(self):
+        hive = FakeHive(stages=board(actionable=1, remediation=0),
+                        lanes={"scanner": TimeoutError("timed out")})
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 1, "clanker-architect": 1})
+        state = self.mod.new_state()
+        for step in range(5):
+            self.round(kube, hive, state, NOW + step * 1000)
+        self.assertEqual(kube.replicas["clanker-scanner"], 20)
+
+    def test_lane_5xx_holds(self):
+        for code in (500, 502, 503):
+            hive = FakeHive(lanes={"scanner": http_error(code), "architect": http_error(code)})
+            kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 1, "clanker-architect": 6})
+            log = self.round(kube, hive)
+            self.assertIn("lane scanner unavailable (HTTP %d)" % code, self.role_line(log, "scanner"))
+            self.assertIn("lane architect unavailable (HTTP %d)" % code, self.role_line(log, "architect"))
+            self.assertEqual(kube.replicas["clanker-scanner"], 20)
+            self.assertEqual(kube.replicas["clanker-architect"], 6)
+
+    def test_refused_lane_is_no_demand_not_a_bad_read(self):
+        # 409 is the status the hive's role-work endpoint actually answers for
+        # a role it has no lane for (unconfigured, disabled, lane-table-only),
+        # so it must be refused here, not held as a bad read.
+        for code in (400, 403, 404, 409):
+            hive = FakeHive(lanes={"architect": http_error(code)})
+            sig, log = self.sense(hive)
+            self.assertNotIn("architect", sig["hold"])
+            self.assertEqual(sig["lanes"]["architect"], 0)
+            self.assertIn("lane architect refused (HTTP %d)" % code, log)
+
+    def test_refused_lane_driven_role_scales_down_not_holds(self):
+        # The same refusal for a lane-driven role (scanner/reviewer) used to
+        # fall into the generic bad-read branch and hold the pool at its
+        # current size forever; it must shrink to its floor instead.
+        hive = FakeHive(lanes={"scanner": http_error(409),
+                               "reviewer": {"offerable_total": 41, "generated_at": FRESH},
+                               "architect": {"offerable_total": 8, "total": 9, "generated_at": FRESH}})
+        sig, log = self.sense(hive)
+        self.assertNotIn("scanner", sig["hold"])
+        self.assertEqual(sig["offerable"]["scanner"], 0)
+        self.assertEqual(sig["refused"], {"scanner"})
+        self.assertIn("lane scanner refused (HTTP 409)", log)
+        want, reason, mode = self.mod.want_for("scanner", sig)
+        self.assertEqual((want, mode), (1, self.mod.MODE_LANE),
+                         "a refused lane leaves the never-zero floor, not a hold")
+        self.assertIn("lane refused: no measurable demand", reason)
+        self.assertIn("stage-tracker (actionable=247 + needs_remediation=43)=290 seen but not used", reason)
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20})
+        state = self.mod.new_state()
+        first = self.round(kube, hive, state, NOW)
+        scanner = self.role_line(first, "scanner")
+        self.assertIn("20 -> 1 HELD by down-streak (1/2 rounds", scanner)
+        second = self.round(kube, hive, state, NOW + 90)
+        self.assertIn("DECISION scanner: scale DOWN 20 -> 1", self.role_line(second, "scanner"))
+        self.assertEqual(kube.replicas["clanker-scanner"], 1)
+        self.assertIn(("clanker-reviewer", 25), kube.patched, "a readable lane still scales")
+
+    def test_stage_take_max_never_widens_a_refused_lane(self):
+        # LANE_STAGE_TAKE_MAX takes the larger of the lane depth and the
+        # stage-tracker depth, but only for a lane that was READ: a refused
+        # lane must not be widened to 290 stage rows.
+        mod = load({"ROLES": "scanner", "LANE_STAGE_TAKE_MAX": "1"})
+        mod.hive_get = FakeHive(lanes={"scanner": http_error(409)})
+        sig = mod.sense(now=NOW)
+        want, reason, mode = mod.want_for("scanner", sig)
+        self.assertEqual((want, mode), (1, mod.MODE_LANE))
+        self.assertIn("seen but not used", reason)
+        self.assertNotIn("took 290", reason)
+
+    def test_stale_lane_listing_holds(self):
+        hive = FakeHive(lanes={"scanner": {"offerable_total": 60, "generated_at": STALE}})
+        sig, _ = self.sense(hive)
+        self.assertIn("stale lane listing", sig["hold"]["scanner"])
+        fresh = FakeHive(lanes={"scanner": {"offerable_total": 60,
+                                            "generated_at": "2026-12-22T12:57:59.146820425Z"}})
+        self.assertEqual(self.sense(fresh)[0]["hold"], {})
+
+    def test_a_stale_or_implausible_lane_holds_a_non_lane_driven_role_too(self):
+        # architect and ci-maintainer scale on their lane as well, so the
+        # staleness and sanity checks must hold them exactly as they hold
+        # scanner and reviewer - otherwise a bad read sizes their pools while
+        # the driven roles are safely held.
+        for lane in ({"offerable_total": 8, "generated_at": STALE},
+                     {"offerable_total": 50000, "generated_at": FRESH}):
+            hive = FakeHive(lanes={"architect": lane})
+            sig, log = self.sense(hive)
+            self.assertIn("architect", sig["hold"], lane)
+            self.assertIn("HOLDING architect this round", log)
+            kube = FakeKube({"clanker-architect": 2})
+            self.round(kube, hive)
+            self.assertEqual(kube.patched, [], "a bad lane read must not move the role in either direction")
+
+    def test_status_unreadable_holds_every_role(self):
+        for failure, said in ((http_error(503), "HTTP 503"), (TimeoutError("timed out"), "listing timeout")):
+            hive = FakeHive(status=failure,
+                            lanes={"scanner": {"offerable_total": 285, "generated_at": FRESH},
+                                   "reviewer": {"offerable_total": 0, "generated_at": FRESH},
+                                   "architect": {"offerable_total": 40, "generated_at": FRESH}})
+            self.assert_all_held(hive, {"clanker-scanner": 20, "clanker-reviewer": 20, "clanker-architect": 2},
+                                 "hive unhealthy: /api/status unreadable (%s" % said)
+
+    def test_stale_status_timestamp_holds_every_role(self):
+        hive = FakeHive(status={"timestamp": STALE, "clankerAgents": []},
+                        lanes={"scanner": {"offerable_total": 285, "generated_at": FRESH},
+                               "architect": {"offerable_total": 40, "generated_at": FRESH}})
+        self.assert_all_held(hive, {"clanker-scanner": 20, "clanker-reviewer": 20, "clanker-architect": 2},
+                             "/api/status timestamp %s is 2280s old (> 1800s)" % STALE)
+
+    def test_fresh_or_absent_timestamp_does_not_hold(self):
+        self.assertIsNone(self.mod.hive_health({"timestamp": FRESH}, None, NOW))
+        self.assertIsNone(self.mod.hive_health({}, None, NOW))
+        self.assertIsNone(self.mod.hive_health({"timestamp": "2026-12-22T12:28:00Z"}, None, NOW),
+                          "exactly at the limit is not stale")
+        self.assertIsNotNone(self.mod.hive_health({"timestamp": "2026-12-22T12:27:59Z"}, None, NOW))
+        self.assertIsNotNone(self.mod.hive_health({"timestamp": "2026-12-22T07:27:59-05:00"}, None, NOW))
+
+    def test_held_round_does_not_create_the_adjudicator(self):
+        mod = load({"ROLES": "adjudicator"})
+        mod.hive_get = FakeHive(status=http_error(500))
+        kube = FakeKube({})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            mod.run_round(kube, mod.sense(now=NOW), mod.new_state(), NOW, 1)
+        self.assertEqual(kube.created, [])
+        self.assertIn("not creating it", out.getvalue())
+
+    def test_an_empty_board_is_a_valid_read_not_a_hold(self):
+        # A board with nothing on it is zero demand, not a bad read: the pools
+        # sink to their floors through the normal streak and cooldown instead
+        # of being frozen above them.
+        hive = FakeHive(stages={"items": [], "merged": {"velocity_per_hour": 0.0},
+                                "open_issues": 0, "open_prs": 0},
+                        lanes={"scanner": {"offerable_total": 0, "generated_at": FRESH},
+                               "reviewer": {"offerable_total": 0, "generated_at": FRESH},
+                               "architect": {"offerable_total": 0, "generated_at": FRESH}})
+        sig, log = self.sense(hive)
+        self.assertEqual(sig["board_total"], 0)
+        self.assertEqual(sig["hold"], {})
+        self.assertNotIn("HOLDING", log)
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20, "clanker-architect": 2})
+        state = self.mod.new_state()
+        first = self.round(kube, hive, state, NOW)
+        self.assertIn("20 -> 1 HELD by down-streak (1/2 rounds", self.role_line(first, "scanner"))
+        second = self.round(kube, hive, state, NOW + 90)
+        self.assertIn("DECISION scanner: scale DOWN 20 -> 1", self.role_line(second, "scanner"))
+        self.assertEqual(kube.replicas["clanker-scanner"], 1, "an empty board must not freeze the pool")
+
+    def test_a_board_without_an_items_list_is_still_a_bad_read(self):
+        # The hive's initializing reply carries no items key, and a malformed
+        # payload may carry a non-list: both skip the round, they are not an
+        # empty board.
+        for stages in ({"status": "initializing"}, {"items": None}, {"items": 3}, {}):
+            hive = FakeHive(stages=stages)
+            self.mod.hive_get = hive
+            with self.assertRaises(RuntimeError):
+                self.mod.sense(now=NOW)
+
+
+class BoundedSteps(Harness):
+    """Fixture: 20 -> 100 in one decision."""
+
+    roles = "scanner"
+
+    def busy_hive(self, offerable, workers):
+        return FakeHive(status={"timestamp": FRESH, "clankerAgents": roster(scanner=(workers, workers))},
+                        lanes={"scanner": {"offerable_total": offerable, "generated_at": FRESH}})
+
+    def test_20_to_100_becomes_one_step_of_25_percent(self):
+        kube = FakeKube({"clanker-scanner": 20})
+        log = self.round(kube, self.busy_hive(285, 20))
+        self.assertEqual(kube.patched, [("clanker-scanner", 25)])
+        line = self.role_line(log, "scanner")
+        self.assertIn("DECISION scanner: scale UP 20 -> 25", line)
+        self.assertIn("step-limited from 100: at most +5 per decision (larger of +4 replicas and +25%)", line)
+
+    def test_step_is_the_larger_of_replicas_and_percent(self):
+        self.assertEqual(self.mod.max_scale_up_step(0), 4)
+        self.assertEqual(self.mod.max_scale_up_step(4), 4)
+        self.assertEqual(self.mod.max_scale_up_step(16), 4)
+        self.assertEqual(self.mod.max_scale_up_step(17), 5)
+        self.assertEqual(self.mod.max_scale_up_step(40), 10)
+        self.assertEqual(self.mod.apply_step_limit(20, 24), (24, None), "inside one step: untouched")
+        self.assertEqual(self.mod.apply_step_limit(20, 25), (25, None))
+        self.assertEqual(self.mod.apply_step_limit(20, 26)[0], 25)
+
+    def test_step_is_configurable(self):
+        mod = load({"ROLES": "scanner", "SCALE_UP_MAX_STEP_REPLICAS": "2", "SCALE_UP_MAX_STEP_PERCENT": "50"})
+        self.assertEqual(mod.max_scale_up_step(2), 2)
+        self.assertEqual(mod.max_scale_up_step(20), 10)
+
+    def test_cooldown_still_applies_between_steps(self):
+        kube = FakeKube({"clanker-scanner": 20})
+        state = self.mod.new_state()
+        self.round(kube, self.busy_hive(285, 20), state, NOW)
+        log = self.round(kube, self.busy_hive(285, 25), state, NOW + 90)
+        self.assertEqual(kube.replicas["clanker-scanner"], 25)
+        self.assertIn("HELD by up-cooldown (90s left", self.role_line(log, "scanner"))
+        self.round(kube, self.busy_hive(285, 25), state, NOW + 180)
+        self.assertEqual(kube.replicas["clanker-scanner"], 32, "25 + ceil(25 x 25%)")
+
+    def test_creating_the_adjudicator_deployment_is_bounded_by_one_step_too(self):
+        # Creation is a scale-up from zero: 40 rows wanting adjudication ask
+        # for 14 replicas, the ceiling clamps that to 12, and the step limit
+        # must still bound the created Deployment to one step (4) rather than
+        # jumping straight to the ceiling.
+        mod = load({"ROLES": "adjudicator"})
+        rows = [{"stage_label": "stage/050-review-pending",
+                 "review_activity": {"state": "adjudication-pending"}} for _ in range(40)]
+        mod.hive_get = FakeHive(stages={"items": rows, "merged": {"velocity_per_hour": 27.0}})
+        mod.adjudicator_manifest = lambda kube, replicas: {"spec": {"replicas": replicas}}
+        kube = FakeKube({})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            mod.run_round(kube, mod.sense(now=NOW), mod.new_state(), NOW, 1)
+        self.assertEqual([m["spec"]["replicas"] for m in kube.created], [4])
+        self.assertIn("CREATED deployment with 4 replica(s)", out.getvalue())
+        self.assertIn("step-limited from 12: at most +4 per decision", out.getvalue())
+
+    def test_a_refused_patch_is_not_recorded_as_a_change(self):
+        kube = FakeKube({"clanker-scanner": 20})
+
+        def refuse(name, count):
+            raise http_error(403)
+        kube.set_replicas = refuse
+        state = self.mod.new_state()
+        log = self.round(kube, self.busy_hive(285, 20), state, NOW)
+        self.assertIn("PATCH FAILED", log)
+        self.assertEqual(state["last_change"], {}, "a failed patch must not start the up-cooldown")
+
+    def test_a_round_blocked_by_the_up_cooldown_breaks_the_down_streak(self):
+        # DOWN_STREAK_ROUNDS means consecutive rounds with a lower target. A
+        # round whose target is higher - even one held back by the up-cooldown -
+        # restarts the count, so two lower-target rounds separated by one
+        # higher-target round must not scale down.
+        kube = FakeKube({"clanker-scanner": 20})
+        state = self.mod.new_state()
+        state["last_change"]["scanner"] = NOW - 100  # both cooldowns run from here
+        quiet = FakeHive(status={"timestamp": FRESH, "clankerAgents": []},
+                         lanes={"scanner": {"offerable_total": 0, "generated_at": FRESH}})
+        busy = self.busy_hive(285, 20)
+        first = self.round(kube, quiet, state, NOW)
+        self.assertIn("HELD by down-cooldown", self.role_line(first, "scanner"))
+        second = self.round(kube, busy, state, NOW + 10)
+        self.assertIn("HELD by up-cooldown", self.role_line(second, "scanner"))
+        third = self.round(kube, quiet, state, NOW + 501)
+        self.assertIn("HELD by down-streak (1/2 rounds", self.role_line(third, "scanner"))
+        self.assertEqual(kube.patched, [], "the streak was broken by the higher-target round")
+
+
+class Utilisation(Harness):
+    """Fixtures: 17 of 35 scanners busy with 200 on offer; 16 of 20 reviewers
+    busy with 41 on offer. Both wanted more workers."""
+
+    def hive(self, scanner=(17, 35), reviewer=(16, 20), scanner_lane=200, reviewer_lane=41):
+        return FakeHive(
+            status={"timestamp": FRESH, "clankerAgents": roster(scanner=scanner, reviewer=reviewer)},
+            lanes={"scanner": {"offerable_total": scanner_lane, "generated_at": FRESH},
+                   "reviewer": {"offerable_total": reviewer_lane, "generated_at": FRESH}})
+
+    def test_no_scale_up_while_workers_are_idle(self):
+        kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 20})
+        log = self.round(kube, self.hive())
+        self.assertEqual(kube.patched, [])
+        scanner = self.role_line(log, "scanner")
+        self.assertIn("scale-up to 100 BLOCKED by utilisation: 17 of 35 scanner workers busy", scanner)
+        self.assertIn("49% < 85% needed to add workers", scanner)
+        self.assertIn("lane offerable_total=200", scanner)
+        reviewer = self.role_line(log, "reviewer")
+        self.assertIn("20 -> 20 (no change", reviewer)
+        self.assertIn("scale-up to 41 BLOCKED by utilisation: 16 of 20 reviewer workers busy", reviewer)
+        self.assertIn("80% < 85%", reviewer)
+
+    def test_scale_up_once_the_pool_is_busy(self):
+        kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 20})
+        self.round(kube, self.hive(scanner=(30, 35), reviewer=(17, 20)))
+        self.assertEqual(kube.patched, [("clanker-scanner", 44), ("clanker-reviewer", 25)],
+                         "30/35 = 86% and 17/20 = 85% both meet the 85% bar")
+
+    def test_idle_capacity_is_scaled_down_only_after_the_down_streak(self):
+        kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 20})
+        state = self.mod.new_state()
+        first = self.round(kube, self.hive(), state, NOW)
+        line = self.role_line(first, "scanner")
+        self.assertIn("35 -> 23 HELD by down-streak (1/2 rounds", line)
+        self.assertIn("idle capacity: 17 of 35 scanner workers busy", line)
+        self.assertIn("49% < 50%, sized for 75% busy -> 23", line)
+        self.assertEqual(kube.patched, [])
+        second = self.round(kube, self.hive(), state, NOW + 90)
+        self.assertIn("DECISION scanner: scale DOWN 35 -> 23", self.role_line(second, "scanner"))
+        self.assertEqual(kube.patched, [("clanker-scanner", 23)])
+        self.assertEqual(kube.replicas["clanker-reviewer"], 20, "80% busy is not idle capacity")
+
+    def test_down_cooldown_still_applies_to_idle_capacity(self):
+        kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 20})
+        state = self.mod.new_state()
+        state["last_change"]["scanner"] = NOW - 60
+        for step in range(3):
+            log = self.round(kube, self.hive(), state, NOW + step * 90)
+        self.assertEqual(kube.patched, [])
+        self.assertIn("HELD by down-cooldown", self.role_line(log, "scanner"))
+
+    def test_busy_workers_are_never_scaled_away(self):
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20})
+        state = self.mod.new_state()
+        hive = self.hive(scanner=(20, 20), reviewer=(18, 20), scanner_lane=20, reviewer_lane=3)
+        self.round(kube, hive, state, NOW)
+        log = self.round(kube, hive, state, NOW + 90)
+        self.assertEqual(kube.patched, [("clanker-reviewer", 18)])
+        self.assertIn("scale-down to 3 limited to 18: 18 of 20 reviewer workers busy",
+                      self.role_line(log, "reviewer"))
+
+    def test_unknown_utilisation_is_said_and_not_gated(self):
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20})
+        hive = self.hive()
+        hive.status = {"timestamp": FRESH}
+        log = self.round(kube, hive)
+        self.assertEqual(kube.patched, [("clanker-scanner", 25), ("clanker-reviewer", 25)])
+        self.assertIn("utilisation unknown (no scanner workers on the /api/status roster), not gated",
+                      self.role_line(log, "scanner"))
+
+    def test_gate_never_keeps_a_role_below_its_floor(self):
+        kube = FakeKube({"clanker-scanner": 0, "clanker-reviewer": 20})
+        self.round(kube, self.hive(scanner=(0, 12)))
+        self.assertEqual(kube.patched, [("clanker-scanner", 1)], "MIN_REPLICAS is a hard floor")
+
+    def test_refused_rows_are_not_capacity_and_transports_are_counted(self):
+        rows = roster(scanner=(2, 4))
+        rows.append({"role": "scanner", "transport": "relay", "notAuthorized": True})
+        rows.append({"role": "", "transport": "relay"})
+        got = self.mod.roster_from_status({"clankerAgents": rows})
+        self.assertEqual((got["scanner"]["busy"], got["scanner"]["total"]), (2, 4))
+        self.assertEqual(got["scanner"]["by_transport"],
+                         {"relay": {"total": 2, "busy": 1}, "external": {"total": 2, "busy": 1}})
+        self.assertEqual(self.mod.describe_utilisation("scanner", got["scanner"]),
+                         "2 of 4 scanner workers busy (external 1/2, relay 1/2)")
+
+    def test_roles_outside_the_list_are_not_gated(self):
+        mod = load({"ROLES": "architect"})
+        self.assertEqual(mod.apply_utilisation("architect", 2, 9, mod.role_cfg("architect"),
+                                               {"architect": {"total": 2, "busy": 0, "by_transport": {}}}),
+                         (9, None))
+
+    def test_thresholds_are_configurable(self):
+        mod = load({"ROLES": "reviewer", "UTIL_SCALE_UP_MIN_BUSY_FRACTION": "0.75"})
+        want, note = mod.apply_utilisation(
+            "reviewer", 20, 41, mod.role_cfg("reviewer"),
+            {"reviewer": {"total": 20, "busy": 16, "by_transport": {"external": {"total": 20, "busy": 16}}}})
+        self.assertEqual(want, 41)
+        self.assertEqual(note, "utilisation: 16 of 20 reviewer workers busy (external 16/20)")
+
+
+class FreshServiceAccountToken(unittest.TestCase):
+    """Projected service-account tokens are time-bound (about an hour); the
+    kubelet refreshes the mounted file. A token read once at start would send
+    an expired credential and the API server would answer 401 to every call
+    after it - the autoscaler would loop, changing nothing, until the pod
+    restarted."""
+
+    def test_the_token_file_is_reread_per_request(self):
+        mod = load()
+        kube = object.__new__(mod.Kube)
+        kube.namespace = "hive-clankers"
+        kube.ctx = None
+        seen = []
+
+        def urlopen(req, timeout=None, context=None):
+            seen.append(req.get_header("Authorization"))
+            return io.BytesIO(b"{}")
+
+        original = urllib.request.urlopen
+        urllib.request.urlopen = urlopen
+        try:
+            with tempfile.TemporaryDirectory() as sa:
+                mod.SA_DIR = sa
+                Path(sa, "token").write_text("first\n")
+                kube.deployment("clanker-scanner")
+                # The kubelet rotates the mounted token between requests.
+                Path(sa, "token").write_text("second\n")
+                kube.set_replicas("clanker-scanner", 2)
+        finally:
+            urllib.request.urlopen = original
+        self.assertEqual(seen, ["Bearer first", "Bearer second"],
+                         "each request must carry the token as currently mounted")
+
+
+class ShippedDefaults(unittest.TestCase):
+    """SCANNER_MAX and REVIEWER_MAX were 100; the most the hive was ever seen
+    serving was 17 busy scanners and 17 busy reviewers."""
+
+    MEASURED_PEAK_BUSY = 17
+    OLD_MAX = 100
+
+    def config(self):
+        for doc in yaml.safe_load_all((FLEET_DIR / "config.yaml").read_text()):
+            if isinstance(doc, dict) and doc.get("kind") == "ConfigMap":
+                return doc["data"]
+        self.fail("config.yaml carries no ConfigMap")
+
+    def test_shipped_ceilings_are_in_line_with_measured_work(self):
+        data = self.config()
+        for key in ("SCANNER_MAX", "REVIEWER_MAX"):
+            value = int(data[key])
+            self.assertGreater(value, self.MEASURED_PEAK_BUSY, key)
+            self.assertLessEqual(value, 2 * self.MEASURED_PEAK_BUSY, key)
+            self.assertLess(value, self.OLD_MAX, key)
+
+    def test_script_defaults_match_the_shipped_config_and_stay_configurable(self):
+        data = self.config()
+        mod = load({"ROLES": "scanner,reviewer"})
+        mod.env_int = lambda name, default: default
+        self.assertEqual(mod.role_cfg("scanner")["max"], int(data["SCANNER_MAX"]))
+        self.assertEqual(mod.role_cfg("reviewer")["max"], int(data["REVIEWER_MAX"]))
+        mod.env_int = lambda name, default: 7 if name.endswith("_MAX") else default
+        self.assertEqual(mod.role_cfg("scanner")["max"], 7)
+        self.assertEqual(mod.role_cfg("reviewer")["max"], 7)
+
+    def test_every_value_is_a_string_and_every_knob_is_documented(self):
+        data = self.config()
+        doc = DOC.read_text()
+        source = SCRIPT.read_text()
+        for key, value in data.items():
+            self.assertIsInstance(value, str, "%s must be quoted: ConfigMap data is string-only" % key)
+            self.assertIn("`%s`" % key, doc, "%s is shipped but not documented in %s" % (key, DOC.name))
+        read = set(re.findall(r'(?:os\.environ\.get|env_int|env_float)\(\s*"([A-Z_]+)"', source))
+        read.discard("HIVE_REVIEWER_TOKEN")
+        self.assertGreater(len(read), 20)
+        for key in sorted(read):
+            self.assertIn("`%s`" % key, doc, "%s is read by the script but not documented" % key)
+
+
+class EveryLineNamesItsInput(Harness):
+    """Each role gets one line per round, and it says which input decided it."""
+
+    roles = "scanner,reviewer,architect,adjudicator"
+
+    def test_one_line_per_role_with_the_input(self):
+        hive = FakeHive(
+            status={"timestamp": FRESH, "clankerAgents": roster(scanner=(20, 20), reviewer=(20, 20))},
+            lanes={"scanner": {"offerable_total": 256, "generated_at": FRESH},
+                   "reviewer": {"offerable_total": 42, "generated_at": FRESH},
+                   "architect": {"offerable_total": 35, "total": 120, "generated_at": FRESH}})
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20, "clanker-architect": 9,
+                         "clanker-adjudicator": 1})
+        log = self.round(kube, hive)
+        self.assertIn(
+            "lane offerable_total=256 /1 per replica; stage-tracker (actionable=247 + needs_remediation=43)=290; took 256",
+            self.role_line(log, "scanner"))
+        self.assertIn("utilisation: 20 of 20 scanner workers busy", self.role_line(log, "scanner"))
+        self.assertIn("lane offerable_total=42 /1 per replica; stage-tracker needs_review=45; took 42; velocity=27.0/h",
+                      self.role_line(log, "reviewer"))
+        # total=120 (withheld rows included) must not size the pool: the
+        # offerable depth 35 does, ceil(35/4)=9.
+        self.assertIn("9 -> 9 (no change; lane offerable_total=35 /4 per replica)",
+                      self.role_line(log, "architect"))
+        self.assertIn("needs_adjudication=0 /3 per replica", self.role_line(log, "adjudicator"))
+        summary = [line for line in log.splitlines() if "round 1 board:" in line]
+        self.assertEqual(len(summary), 1)
+        self.assertIn("roster={'reviewer': '20/20 busy', 'scanner': '20/20 busy'}", summary[0])
+
+
+if __name__ == "__main__":
+    # A raised-and-dropped HTTPError fixture closes its own body late.
+    warnings.simplefilter("ignore", ResourceWarning)
+    unittest.main(warnings="ignore")

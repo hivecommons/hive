@@ -140,7 +140,15 @@ type Observation struct {
 	// committed by the hive — the fixer's rebase or GitHub's update-branch
 	// under the App. A head somebody else pushed after the approval is new
 	// content, not a rebase, and the follow-through fails closed on it.
-	HeadByHive     bool
+	HeadByHive bool
+	// HeadByWorker is true when Head (if it is not the approved head) was
+	// pushed to a hive-authored PR by a scanner worker that held it, not by
+	// the hive (hivecommons/hive#26253). Scanner workers are offered the
+	// hive's own PRs in rework, so "any new head of a hive-authored PR is
+	// the hive's own lane at work" no longer holds for a PR a worker held:
+	// that head is new content the approval never saw, and the
+	// follow-through fails closed on it like any foreign head.
+	HeadByWorker   bool
 	Merged         bool
 	MergeableState string // clean / unstable / blocked / dirty / behind / unknown
 	// CIRed is true when a required check on Head failed.
@@ -257,7 +265,7 @@ func Advance(f *FollowThrough, obs Observation, d Deadlines) Action {
 	}
 	head := strings.TrimSpace(obs.Head)
 	if head != "" && head != f.ApprovedHead && head != f.RebasedHead {
-		if !f.HiveAuthored && !obs.HeadByHive {
+		if (!f.HiveAuthored && !obs.HeadByHive) || obs.HeadByWorker {
 			f.ForeignHead = head
 			f.fail(now, FailForeignHead, nil)
 			f.Steps[len(f.Steps)-1].Detail = "head " + short(head) + " was pushed by someone other than the hive; the approval was for " + short(f.ApprovedHead)

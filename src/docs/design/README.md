@@ -206,9 +206,7 @@ that status is the thing to check before treating a page as current behaviour:
 
 - [Gate-integrity invariants for agent lanes](gate-integrity-invariants.md) — **design only / proposed.** Names the write-gate invariants for agent lanes: no history rewrites on branches a lane did not create, no agent sign-off on other authors' commits, and ACMM demotion for gate manipulation.
 - [Standby contributors: protocol, configuration, state machine, and the suspend rule](standby-contributors.md)
-  — **partly shipped (v6).** The configuration surface (phase S2) is in tree,
-  defaulted and validated, and nothing reads it; every other phase is design
-  only. Step S0, the design gate, for
+  — **shipped (v6).** The design gate (S0) for
   [RFC #7629](../../../docs/rfc-7629-standby-contributors.md) on the v6 line: a
   lane paused for budget offers its queue to approved standby contributors,
   behind a per-lane model floor. Specifies the four additive standby messages
@@ -220,7 +218,12 @@ that status is the thing to check before treating a page as current behaviour:
   everywhere, writable only in `hive.yaml` — so no surface can nudge an owner
   toward lowering it. Answers the RFC's four open questions as recommendations,
   and reuses `holdguard`'s commit-author drift for "reworked by a human first".
-  Nothing is implemented.
+  All phases have since landed on `v6` — config floor, matcher, manual
+  dispatch, outcome ledger and suspend rule, item-tier matching across
+  [#8083](https://github.com/hivecommons/hive/pull/8083)–[#8163](https://github.com/hivecommons/hive/pull/8163),
+  automatic dispatch (S8) in [#8633](https://github.com/hivecommons/hive/pull/8633) —
+  and the RFC closed 2026-09-24 on the live-hive runbook evidence S8 was gated
+  on. Automatic dispatch stays opt-in per lane and off by default.
 - [Capability-aware contributor task assignment: the hub/relay decision boundary](capability-aware-assignment-boundary.md) — **parked** (2026-12-22, #26067; RFC #6825 closed with its decisions unsettled). Grounds RFC #6825 in the `v5` contributor protocol: the hub owns selection while the relay owns launch and veto, capability matching fails closed the way the quota guard's `unknown ⇒ HOLD` does, mixed-version behaviour reuses the #6954 `relay_capabilities`/`DeclaresCapability` matrix, and the #6541 in-flight quota park is resolved toward a first-class capacity verdict rather than `task_failed`/`environment`. Self-declared capability stays input, never authority. Leaves the tier vocabulary, evidence source, and lease-accounting for the park path as open questions for maintainers.
 - [Automatic repo ACMM onboarding reconciler](repo-acmm-onboarding.md) — **declined** (RFC #6235 closed; #6111 on hold).
   Design for per-repo ACMM targets, gap-to-work reconciliation, explicit
@@ -255,7 +258,7 @@ that status is the thing to check before treating a page as current behaviour:
   `v2/pkg/...` path examples are **deliberately historical** — PRs merged before
   the `v2/` → `src/` rename report those paths from the forge API forever, and
   the component mapper still handles both eras (`src/pkg/reach/mapping.go`).
-- [Sourcing token metering from ccusage behind a tokens.Source seam](token-metering-ccusage.md) — **proposed.**
+- [Sourcing token metering from ccusage behind a tokens.Source seam](token-metering-ccusage.md) — **accepted; implementation tracked in [#26111](https://github.com/hivecommons/hive/issues/26111).**
   Design for replacing most hand-written token parsing with a pinned offline
   ccusage subprocess behind a `tokens.Source` seam, while preserving Hive's
   attribution layer, native-versus-estimated cost labeling, and Bob coverage.

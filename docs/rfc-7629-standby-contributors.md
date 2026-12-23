@@ -1,27 +1,31 @@
 # RFC #7629: Standby contributors
 
-Status: proposal — open for maintainer discussion, not accepted  
+Status: accepted and shipped on `v6` — [#7629](https://github.com/hivecommons/hive/issues/7629) closed 2026-09-24 on the live-hive runbook evidence, with all phases S0–S8 merged (automatic dispatch, S8, in [#8633](https://github.com/hivecommons/hive/pull/8633)); automatic dispatch stays opt-in per lane and off by default  
 Target: Hive v6  
 Scope: Contributor relay (standby mode), scheduler budget-pause signalling, per-lane model floor, donated-PR marking and outcome tracking, dashboard  
 Initially out of scope: Sharing credentials or tokens in any form, automatic dispatch (step 3 of the rollout), benchmark-based tiering beyond what #6825 already proposes  
 Refs: [#7629](https://github.com/hivecommons/hive/issues/7629), [#8034](https://github.com/hivecommons/hive/issues/8034), [#6825](https://github.com/hivecommons/hive/issues/6825), [#5698](https://github.com/hivecommons/hive/issues/5698)  
 Related design: [RFC #5698: Backend capacity, model inventory, pacing, and placement](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5698-backend-capacity-model-inventory-placement.md) · [RFC #6825: Capability-aware contributor task assignment](rfc-6825-capability-aware-contributor-task-assignment.md)
 
-> **This page is the design under discussion, not an adopted one.** The text
+> **This page began as the proposal under discussion; it is now the accepted,
+> shipped design.** The text
 > below is the proposal from
 > [#7629](https://github.com/hivecommons/hive/issues/7629), committed verbatim
 > so it can be reviewed as a diff and amended in place rather than edited in an
 > issue body — the same treatment
 > [RFC #6825](rfc-6825-capability-aware-contributor-task-assignment.md) got.
-> Nothing here has shipped. Its four open questions are answered — as a
+> All of it shipped: S0–S8 merged on `v6`, and the RFC closed 2026-09-24 on
+> the live-hive runbook evidence S8 was gated on. Its four open questions are
+> answered — as a
 > recommendation for maintainers to accept or reject, not as a settlement — in
-> [the S0 design document](../src/docs/design/standby-contributors.md).
+> [the S0 design document](../src/docs/design/standby-contributors.md), which
+> records the as-built state.
 >
-> **The hold banner below is part of the committed text and still applies to the
-> issue.** #7629 carries the `hold` label; S0 (this file plus the design
-> document) is the design gate the RFC's own rollout asks for, and it is docs
-> only. The hold comes off when S0 merges, at which point S1 to S4 can be filed
-> from the design document's phase map.
+> **The hold banner below is part of the committed text and is historical.**
+> #7629 carried the `hold` label until S0 (this file plus the design document,
+> the design gate the RFC's own rollout asks for) merged; the hold then came
+> off, and S1 to S8 were filed from the design document's phase map and have
+> all landed on `v6`.
 
 ---
 
