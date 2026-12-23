@@ -1,7 +1,8 @@
 package automerge
 
 // Bounded CI re-runs for heads nobody will push to, and required checks that
-// never report (hivecommons/hive#26368, hivecommons/hive#26370).
+// never report (hivecommons/hive#26368, hivecommons/hive#26370,
+// hivecommons/hive#26444).
 //
 // The stage pass already re-runs a cancelled required check on an approved
 // head (automerge_cancelled_check_rerun.go). Three waits were left to a
@@ -12,16 +13,20 @@ package automerge
 //     re-run it recommended was nobody's job.
 //   - An optional check timed out. The merge gate holds on it
 //     (auto_merge.ci_awareness.block_on_failed_runs) and nothing re-ran it.
+//   - An optional run ended `failure` only because GitHub never gave its jobs
+//     a runner. The merge gate holds on it like on a real failure.
 //   - A required check name no job produces, for example after a matrix rename.
 //     The head read "required check missing" forever, as if CI were slow.
 //
-// The first two are re-run at most auto_merge.ci_rerun.max_per_head times, and
+// The first three are re-run at most auto_merge.ci_rerun.max_per_head times, and
 // only where auto_merge.ci_rerun.enabled is set: it is off by default. A
 // cancelled run is never re-run, since GitHub does not say whether a person
 // cancelled it; a head only cancelled runs hold back is parked with them named.
 // While a re-run is going the pull request reads as CI pending. Once the
 // budget is spent, or where GitHub refuses the re-run, it is parked at 085
-// with the reason. An unfinished optional run keeps blocking the merge
+// with the reason; a refused never-got-a-runner re-run instead leaves the row
+// the failed optional run it was, since a refusal can be answered before the
+// read and a real failure must not be parked as a missing permission. An unfinished optional run keeps blocking the merge
 // throughout: it is not known to have passed. Nothing here pushes a commit or
 // updates a branch, because a new head voids the approvals on the old one.
 

@@ -282,4 +282,17 @@ func TestOptionalRunThatNeverGotARunnerIsRerun(t *testing.T) {
 	if rec := silent.pass(t, reason, &ciRerunApproved); rec.Reason != reason || silent.reruns != 0 {
 		t.Fatalf("no annotation from GitHub: reason %q, %d re-runs, want it left alone", rec.Reason, silent.reruns)
 	}
+	// GitHub refuses the re-run: the row stays the failed optional run, not
+	// an unauthorized park, because a refusal can come before the jobs are read.
+	refused := newCIRerunFixture(t, 9124, "failure", 1)
+	refused.jobs, refused.annotation, refused.refuse = noRunner, said, true
+	for i := 0; i < 2; i++ {
+		rec := refused.pass(t, reason, &ciRerunApproved)
+		if rec.Reason != reason || rec.Stage == stagelabels.NeedsDecision || hasLabelFold(refused.labels, unauthorizedLabel) {
+			t.Fatalf("refused pass %d: %v %q, labels %v, want the row left %q with no unauthorized mark", i, rec.Stage, rec.Reason, refused.labels, reason)
+		}
+	}
+	if refused.reruns != 1 {
+		t.Fatalf("refused: GitHub asked %d times, want once", refused.reruns)
+	}
 }

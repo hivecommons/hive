@@ -225,7 +225,10 @@ timed out, red runs on a head a worker found nothing to change on, and an
 optional run that ended `failure` only because GitHub never gave its jobs a
 runner, never a run a person cancelled) needs the same permission.
 Without it the pull request is parked as `unauthorized:rerun-ci` with one note,
-and a person re-runs the jobs.
+and a person re-runs the jobs. The never-got-a-runner case is the exception:
+a refusal can be answered before the hive has read the run's jobs, so it cannot
+tell that run from a real failure, and the row stays the failed optional run
+(`ci-failed-run:`) for a person, with no `unauthorized:rerun-ci` park or note.
 
 The shared-CI rerun sweep (`shared_ci_rerun.enabled`, default on) can inspect
 failed runs with Actions read, but `rerun-failed-jobs` requires **Actions: Read
