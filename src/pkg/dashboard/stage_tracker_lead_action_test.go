@@ -26,7 +26,7 @@ func TestStageTrackerLeadActionInline(t *testing.T) {
 		`class="ham-lead-act`,
 		`e.target.closest('.ham-lead-act[data-ham-act]')`,
 		`stageTrackerDecisionRun(item, b.dataset.hamAct)`,
-		`stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : ''))`,
+		`stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || lead)`,
 		`stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : ''))`,
 		`.ham-lead-act[aria-disabled="true"]`,
 		`.ham-lead-act::after { content: '▸';`,

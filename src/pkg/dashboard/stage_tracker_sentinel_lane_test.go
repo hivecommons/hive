@@ -428,7 +428,7 @@ assert.ok(chips[1].startsWith('<span class="ham-human-gate" data-ham-gate="o/r/p
 assert.ok(chips[1].includes('title="sentinel: ' + TIP + '"'), chips[1]);
 assert.ok(!review.includes('ham-sentinel"'), 'the chevron is not tinted off the merge gate');
 const draft = stageTrackerRowHtml(P('o/r', 110, 50, Object.assign({ modifiers: ['draft'] }, flagged)), stages, ctx);
-assert.ok(!draft.includes('ham-badge') && !draft.includes('ham-human-gate'), 'a draft is no gate and draws no pill: ' + draft);
+assert.ok(!draft.includes('class="ham-badge ') && !draft.includes('ham-human-gate'), 'a draft is no gate and draws no pill: ' + draft);
 assert.ok(tooltip(draft).includes(esc(TIP)), 'the PR hover carries the alert: ' + tooltip(draft));
 const generic = stageTrackerRowHtml(P('o/r', 110, 71, { sentinel_alert: true }), stages, ctx);
 assert.ok(generic.includes('Sentinel flagged security-relevant changes: ' + esc(STAGE_TRACKER_SENTINEL_TIP_FALLBACK)), 'generic tooltip without a reason: ' + generic);

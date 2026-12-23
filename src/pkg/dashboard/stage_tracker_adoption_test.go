@@ -610,7 +610,6 @@ assert.strictEqual(STAGE_TRACKER_ACTION_LABELS['decide:adopt'], 'Adopt now');
 	for _, want := range []string{
 		"case 'decide:adopt': {",
 		"'Adoption: ' + adoption",
-		".ham-badge-adoption {",
 		"adoption: lp.adoption",
 	} {
 		if !strings.Contains(html, want) {

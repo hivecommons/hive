@@ -45,14 +45,13 @@ func TestStageTrackerRegressionDetail(t *testing.T) {
 	}
 }
 
-// The pill, the tooltip and the current-stage caption all carry the
+// The chevron hover, the tooltip and the current-stage caption all carry the
 // regression text, and the text itself reads "regressed: <from> → <to> at
 // <time> because <reason>".
-func TestStageTrackerRegressedPillExplainsItself(t *testing.T) {
+func TestStageTrackerRegressedExplainsItself(t *testing.T) {
 	html := indexHTML(t)
-	chips := jsFunc(t, html, "stageTrackerChipsHtml")
-	if !strings.Contains(chips, "stageTrackerRegressionText(item") || !strings.Contains(chips, "title=") {
-		t.Fatalf("stageTrackerChipsHtml must title the regressed pill with the regression text:\n%s", chips)
+	if mods := jsFunc(t, html, "stageTrackerModsText"); !strings.Contains(mods, "stageTrackerRegressionText(item") {
+		t.Fatalf("stageTrackerModsText must carry the regression text:\n%s", mods)
 	}
 	if tip := jsFunc(t, html, "stageTrackerTooltip"); !strings.Contains(tip, "stageTrackerRegressionText(item, nowMs)") {
 		t.Fatalf("stageTrackerTooltip must carry the regression line:\n%s", tip)

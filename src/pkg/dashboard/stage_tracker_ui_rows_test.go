@@ -292,13 +292,12 @@ assert.ok(!strip(row).split('<p class="ham-current-stage">')[0].replace(/<span [
 assert.ok(row.includes('<p class="ham-current-stage">Needs human decision · '), 'the expander line still names the decision: ' + row);
 assert.ok(row.includes('ham-human-gate') && row.includes('>Needs human<'), row);
 assert.ok(tooltip(row).includes('Needs a human decision'), row);
-// A blocked issue with a hive:recheck-after deadline names it on the chip
-// (hivecommons/hive#13310); a bare blocked row keeps the plain chip.
+// A blocked issue draws no pill, with or without a hive:recheck-after
+// deadline (hivecommons/hive#13310): both are in the chevron's hover.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 107, kind: 'issue', stage: 0, modifiers: ['blocked'], bucket: 'filtered', bucket_reason: 'blocked until 2020-01-02T03:04:00Z' }, stages, ctx);
-// The time goes through agentNowClockTime, so only the stable parts are pinned: the chip text and the minute.
-assert.ok(/>blocked · re-check at [^<]*03:04[^<]*<\/span>/.test(row), row);
+assert.ok(!row.includes('ham-mod-blocked') && !/>[^<]*re-check at/.test(row.replace(/<span[^>]*config-tooltip[\s\S]*?<\/span>/g, '')), row);
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 108, kind: 'issue', stage: 0, modifiers: ['blocked'], bucket: 'filtered', bucket_reason: 'blocked' }, stages, ctx);
-assert.ok(row.includes('>blocked</span>') && !row.includes('re-check'), row);
+assert.ok(!row.includes('ham-mod-blocked') && !row.includes('re-check'), row);
 // An ISSUE parked on a person wears 045 (owner decision: 085 is PR-only)
 // before any PR exists: it lights Actionable (the issue side) as a detour,
 // not the merge gate, and its headline carries no "(its PR)" suffix. A

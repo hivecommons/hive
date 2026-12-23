@@ -130,8 +130,8 @@ test('a verb clicked in a stale view says what the item is waiting on and refres
 
 // hivecommons/hive#18889: the pill still names what parked the row, but the
 // verbs that decide on the head are disabled, with the reason, while the
-// CURRENT head's CI or review is still running — and the pill says so in
-// words ("waiting on CI running 2/5"), not only in a hover.
+// CURRENT head's CI or review is still running; the reason is each verb's
+// hover.
 test('hive#18889: mid-flight head — decision verbs disabled with the reason, release stays live', () => {
   const parked = { repo: 'acme/api', number: 5, kind: 'pr', stage: 85, head: 'aaa1111', author_kind: 'hive', modifiers: ['needs-decision'], needs_human: true,
     reason: 'contributor-lane:no-linked-issue' };
@@ -148,7 +148,7 @@ test('hive#18889: mid-flight head — decision verbs disabled with the reason, r
   assert.deepStrictEqual(reasonsOf(row), ['decision'], 'the pill still says what parked it');
   assert.deepStrictEqual(verbsOf(row), ['decide:approve', 'decide:delegate', 'gate:decide']);
   assert.deepStrictEqual(disabledOf(row), ['decide:approve', 'decide:delegate', 'gate:decide'], 'Decide…, Approve as-is and Let hive decide are all disabled');
-  assert.ok(row.includes('class="ham-gate-wait"') && row.includes('>waiting on CI running 2/5<'), 'the reason is visible on the pill: ' + row);
+  assert.ok(!row.includes('ham-gate-wait'), 'no status words beside the verbs: ' + row);
   assert.ok(row.includes('parked because it links no issue'), 'the real park reason rides the hover: ' + row);
   assert.ok(row.includes('title="Waiting on CI running 2/5: the decision opens when CI and review finish on the current head'), row);
 
@@ -157,7 +157,7 @@ test('hive#18889: mid-flight head — decision verbs disabled with the reason, r
     const it = Object.assign({}, parked, { mid_flight: { kind: 'x', text, head: 'aaa1111' } });
     const h = api.gateHtml(it, it, Date.now());
     assert.deepStrictEqual(disabledOf(h), ['decide:approve', 'decide:delegate', 'gate:decide'], text);
-    assert.ok(h.includes('>waiting on ' + text + '<'), h);
+    assert.ok(h.includes('title="Waiting on ' + text + ': '), h);
   }
 
   // A hold is a person's to release whatever the head is doing.

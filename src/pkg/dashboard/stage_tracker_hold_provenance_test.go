@@ -185,7 +185,7 @@ assert.ok(ppill.includes('>Held by @clubanderson<') && !ppill.includes('ham-deci
 assert.ok(ppill.includes('title="Held by @clubanderson"'), ppill);
 // No provenance: the plain word stays, no tooltip is invented.
 const plain = stageTrackerChipsHtml({ repo: 'o/r', kind: 'pr', number: 3, stage: 60, modifiers: ['hold', 'draft'] });
-assert.ok(plain.includes('>hold +1<'), plain);
+assert.ok(plain.includes('>hold<'), plain);
 assert.strictEqual(stageTrackerHoldPill({ hold: null }), '');
 assert.strictEqual(stageTrackerHoldTip({ hold: {} }, 0), '');
 // Without the pill field the text is built from the parts.

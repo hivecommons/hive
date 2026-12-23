@@ -337,7 +337,7 @@ const covered = stageTrackerRowHtml({ repo: 'hivecommons/hive', number: 9, kind:
     stage_actor: { kind: 'hive', why: 're-review queued for the new head' },
     push: { state: 'pushed', login: 'zoe', sha: 'abc1234', next: 're-review' } }] }, stages, ctx);
 assertTracks(covered);
-assert.ok(covered.includes('pushed abc1234 · re-review pending'), covered);
+assert.ok(!covered.includes('pushed abc1234 · re-review pending') && covered.includes('@zoe pushed abc1234'), covered);
 assert.ok(!/waiting on @zoe to push|Needs @zoe/.test(covered), covered);
 console.log('push chevron ok');
 `)

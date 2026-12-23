@@ -270,7 +270,6 @@ func TestStageTrackerDelegatePreviewSkeletonPrefetch(t *testing.T) {
 	}
 	for _, want := range []string{
 		"@media (prefers-reduced-motion: reduce) { .ham-plan-skeleton-line { animation: none; } }",
-		".ham-decision-pending {",
 		".ham-human-reason {",
 	} {
 		if !strings.Contains(html, want) {

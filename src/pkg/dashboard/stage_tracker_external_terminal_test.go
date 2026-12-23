@@ -74,7 +74,7 @@ const render = it=>stageTrackerRowHtml(it,stages,{...ctx,events:_stageTrackerEve
 const pinned = stageTrackerPinnedRows({querySelector:()=>null},[],now,render);
 assert.strictEqual(pinned.length,1, 'last known model renders even after the old DOM node vanished');
 assert.ok(pinned[0].html.includes('active cap merged'), pinned[0].html);
-assert.ok(text(pinned[0].html).includes('Merged PR #16008 by @clubanderson'), text(pinned[0].html));
+assert.ok(text(pinned[0].html).includes('Merged by @clubanderson'), text(pinned[0].html));
 assert.ok(!text(pinned[0].html).includes('by hive'));
 _stageTracker={items:[pr]};
 assert.strictEqual(stageTrackerItemsForKeys([key])[0].stage,110,'selection resolves the terminal view, not stale raw decisions');

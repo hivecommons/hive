@@ -169,9 +169,9 @@ const waive = as.find(a => a.id === 'sha-waive');
 assert.strictEqual(waive.enabled, false, 'a non-privileged viewer sees it disabled');
 assert.ok(waive.why, 'with the reason');
 
-// Waived: the pill reads who, the item flips to Restore.
+// Waived: no marker, and the item flips to Restore.
 const waived = { ...item, sha_hold: { state: 'waived', label: 'sha-waived', by: 'alice', pill: 'SHA waived by alice', tip: 't', note: 'SHA waived' } };
-assert.ok(stageTrackerSHAHoldChipHtml(waived).includes('SHA waived by alice'));
+assert.strictEqual(stageTrackerSHAHoldChipHtml(waived), '', 'a waived pin holds nothing, so it draws no marker');
 as = stageTrackerRowActions(waived, { user: true, canHold: true, canHuman: true });
 assert.ok(ids(as).includes('sha-restore') && !ids(as).includes('sha-waive'));
 assert.strictEqual(as.find(a => a.id === 'sha-restore').label, 'Restore SHA requirement');

@@ -53,7 +53,7 @@ assert.ok(!stageTrackerSentinelTip({...notice, sentinel_reason:''}).includes('mu
 const own = stageTrackerRowHtml(notice, stages, ctx);
 assert.ok(!text(own).includes('Sentinel alert'), text(own));
 assert.ok(!own.includes('aria-label="Sentinel alert'), own);
-assert.ok(own.includes('ham-sentinel-notice'), own);
+assert.ok(!own.includes('ham-badge-sentinel') && !own.includes('ham-sentinel-notice'), own);
 assert.strictEqual(stageTrackerSentinelPreface([notice]), '', 'informational notice is not an approval danger preface');
 assert.ok(!text(own).includes('Needs @clubanderson'), text(own));
 assert.ok(own.includes('@hanthor'), own);

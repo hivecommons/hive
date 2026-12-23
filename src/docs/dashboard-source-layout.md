@@ -64,8 +64,7 @@ the isolated headless page owns emulated focus, recorded in pointer precondition
 Geometry failures include the actual control hit target or measured content gap;
 no decision action is activated. Fixture/probe failures remain failures, not
 skipped or string-assertion substitutes for browser proof.
-Persistent human/preparation context overrides the generic event-entry animation
-so transient translation cannot move neighboring narrow captions. Keyboard entry
+Keyboard entry
 focuses decision actions without scrolling, which would otherwise close the
 dialog through its scroll-away listener. Control probes await a bounded stable
 scroll/visual viewport before every mandatory hit-test; native pointer/keyboard

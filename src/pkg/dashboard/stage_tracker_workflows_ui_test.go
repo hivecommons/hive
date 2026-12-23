@@ -17,10 +17,10 @@ func TestStageTrackerWorkflowColumnsWiring(t *testing.T) {
 		`ctx.workflows = d.workflows || null;`,
 		`function stageTrackerWorkflowOf(ctx, repo)`,
 		`function stageTrackerWorkflowColumnIndex(wf, stage)`,
-		`function stageTrackerWorkflowStripItems(item, wf, stages)`,
+		`function stageTrackerWorkflowStripItems(item, wf, stages, facts)`,
 		`function stageTrackerWorkflowHeaderHtml(wf)`,
 		`const rowWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, item.repo) : null;`,
-		`${rowWorkflow ? stageTrackerWorkflowStripItems(shown, rowWorkflow, stages) : stageTrackerStripItems(`,
+		`rowWorkflow ? stageTrackerWorkflowStripItems(shown, rowWorkflow, stages, facts) : stageTrackerStripItems(`,
 		`const groupWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, g.repo) : null;`,
 		`stageTrackerGroupColumnsHtml(g, groupWorkflow, stages, ctx)`,
 		// The sticky header and the ungrouped run headers follow the model

@@ -41,12 +41,13 @@ function load() {
   });
   vm.runInContext('var window = globalThis; Date.now = () => ' + NOW + ';', c);
   const files = fs.readFileSync(path.join(root, 'manifest.txt'), 'utf8').split('\n')
-    .filter(l => /^js\/(agent-now|tracker-)/.test(l) && !/tracker-(sound|popout|display|merged)\.js$/.test(l));
+    .filter(l => /^js\/tracker-/.test(l) && !/tracker-(sound|popout|display|merged)\.js$/.test(l));
   vm.runInContext(files.map(l => fs.readFileSync(path.join(root, l), 'utf8')).join('\n'), c);
-  // tracker-merged.js listens on a real document; the row needs its keys only.
-  const merged = fs.readFileSync(path.join(root, 'js/tracker-merged.js'), 'utf8');
-  for (const name of ['stageTrackerItemKey', 'stageTrackerPRKey', 'stageTrackerRowPRKeys']) {
-    const m = merged.match(new RegExp('function ' + name + '\\([^\\n]*\\) \\{[^\\n]*\\}\\s*(?:\\n|$)')) || merged.match(new RegExp('function ' + name + '\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\}'));
+  // tracker-merged.js listens on a real document and agent-now.js renders the
+  // agent panel at load; the row needs these helpers only.
+  for (const [file, name] of [['tracker-merged', 'stageTrackerItemKey'], ['tracker-merged', 'stageTrackerPRKey'], ['tracker-merged', 'stageTrackerRowPRKeys'], ['agent-now', 'agentNowAgo'], ['agent-now', 'agentNowClockTime']]) {
+    const source = fs.readFileSync(path.join(root, 'js', file + '.js'), 'utf8');
+    const m = source.match(new RegExp('function ' + name + '\\([^\\n]*\\) \\{[^\\n]*\\}\\s*(?:\\n|$)')) || source.match(new RegExp('function ' + name + '\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\}'));
     assert.ok(m, name);
     vm.runInContext(m[0], c);
   }
@@ -77,7 +78,7 @@ const noisy = pr({
 test('a row draws none of the status pills, and its lit chevron says them on hover', () => {
   const c = load();
   const html = c.stageTrackerRowHtml(noisy, STAGES, { nowMs: NOW, events: { 'acme/api/pr#312': { who: 'hive', text: 'moved to Merge queue', at: NOW - MIN } } });
-  assert.doesNotMatch(html, /ham-badge/, html);
+  assert.doesNotMatch(html, /class="ham-badge[ "]/, html);
   assert.doesNotMatch(html, /cue-event|ham-row-result|ham-human-context|ham-preparation-comment/, 'no sentence under the chevrons');
   const seen = visible(html);
   for (const gone of ['conflicts with', 'stalled', 'priority', 'Sentinel', 'adopted from', 'waiting on', 're-review pending', 'supersedes', 'closed by', 'next step', 'moved to']) {
@@ -95,7 +96,7 @@ test('every merge_blocker kind draws no pill', () => {
   const c = load();
   for (const kind of ['sentinel', 'hold', 'needs-human', 'permission', 'blocked', 'conflict', 'sign-off', 'change-request', 'human-merge', 'decision', 'merge-train', 'waiting']) {
     const html = c.stageTrackerRowHtml(pr({ merge_blocker: { kind, text: 'words for ' + kind } }), STAGES, { nowMs: NOW });
-    assert.doesNotMatch(html, /ham-badge/, kind);
+    assert.doesNotMatch(html, /class="ham-badge[ "]/, kind);
     assert.ok(!visible(html).includes('words for'), kind + ': ' + visible(html));
     assert.ok(hovers(html).includes('Not merging: words for ' + kind), kind + ' is not in the hover: ' + hovers(html));
   }
@@ -106,10 +107,13 @@ test('a row that needs a person keeps the Needs human marker, and a held row its
   const ask = c.stageTrackerRowHtml(pr({ stage: 85, modifiers: ['needs-decision', 'stalled'], decision_needed: { question: 'Merge it?', options: [{ action: 'decide:approve', label: 'Approve', enabled: true }, { action: 'decide:delegate', label: 'Let hive decide', enabled: true }] } }), STAGES, { nowMs: NOW });
   assert.equal((ask.match(/class="ham-human-gate"/g) || []).length, 1, ask);
   assert.match(ask, />Let hive decide</);
-  assert.doesNotMatch(ask, /ham-badge/);
+  assert.doesNotMatch(ask, /class="ham-badge[ "]/);
   const held = c.stageTrackerRowHtml(pr({ kind: 'issue', stage: 10, modifiers: ['hold', 'draft'], base_ref: '' }), STAGES, { nowMs: NOW });
   assert.match(held, /ham-mod-hold/);
   assert.doesNotMatch(held, /ham-mod-draft|\+1</);
+  const blocked = c.stageTrackerRowHtml(pr({ kind: 'issue', stage: 0, modifiers: ['blocked'], base_ref: '', bucket: 'filtered', bucket_reason: 'blocked until 2026-12-24T03:04:00Z' }), [{ number: 0, label: 'Open', short: 'Open' }].concat(STAGES), { nowMs: NOW });
+  assert.doesNotMatch(blocked, /class="ham-badge[ "]/);
+  assert.match(blocked, /re-check at /);
 });
 
 test('an issue whose several PRs carry the chevrons puts its facts on the strip itself', () => {
@@ -118,6 +122,6 @@ test('an issue whose several PRs carry the chevrons puts its facts on the strip 
     linked_prs: [pr({ merge_blocker: { kind: 'waiting', text: 'nested words' } }), pr({ number: 313, stage: 50, title: 'Another' })] };
   const html = c.stageTrackerRowHtml(issue, STAGES, { nowMs: NOW });
   assert.match(html, /<ol class="ham-strip" aria-label="Pipeline progress" title="[^"]*Filed by an end-user customer \(@ada\)/);
-  assert.doesNotMatch(html, /ham-badge/);
+  assert.doesNotMatch(html, /class="ham-badge[ "]/);
   assert.ok(hovers(html).includes('Not merging: nested words'), 'the sub-row says its own: ' + hovers(html));
 });

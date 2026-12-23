@@ -126,8 +126,9 @@
     else if (pr) coverage.linked++;
     else coverage.issueOnly++;
     if (row.matches('.ham-preparation-member')) coverage.preparation++;
-    if ([...row.querySelectorAll(':scope > .ham-current-stage, :scope > .ham-human-context')]
-      .some(context => /superseded/i.test(context.textContent))) coverage.superseded++;
+    // Why the row waits for a person is in the hover of its lit chevron.
+    if ([...row.querySelectorAll(':scope > .ham-strip-row .ham-seg[aria-current="step"]')]
+      .some(seg => /superseded/i.test(seg.title))) coverage.superseded++;
     if (row.matches('.ham-row') && row.querySelectorAll(':scope > .ham-sub').length > 1) coverage.multiIssue++;
     // Height is deliberately absent from the cross-row signature; within-row
     // uniformity and the one-line height contract are asserted separately
