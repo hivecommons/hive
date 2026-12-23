@@ -745,6 +745,11 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// ledger, not the tracker payload; bookFixDispatch decides again
 		// under the exclusion lock.
 		takeable = h.withoutLaneHeldFixes(takeable, queued)
+		// One PR, one fixer, the resident fixer included
+		// (hivecommons/hive#26253): a PR the hive's own fix kick holds a
+		// pending fix on is not this relay's to take either, so the preview
+		// skips to the next candidate while the pending fix stands.
+		takeable = h.withoutResidentHeldFixes(takeable, queued)
 		// At a `ready`, rework nobody holds is shared in turn across the
 		// contributors waiting for it, after the pull request's own
 		// contributor had its window (hivecommons/hive#26265). A push to a

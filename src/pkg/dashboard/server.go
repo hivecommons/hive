@@ -302,7 +302,12 @@ type Server struct {
 	webhookPatches map[string]webhookPatchEntry
 	// closedSweep is the tracker's closed-item backstop
 	// (stage_tracker_closed_sweep.go).
-	closedSweep            closedSweepState
+	closedSweep closedSweepState
+	// residentHolds are the resident fixer's kicks being sent or running
+	// (resident_fix_hold.go, hivecommons/hive#26253). residentProcessHook
+	// replaces the runtime's view of an agent in tests.
+	residentHolds          residentFixHolds
+	residentProcessHook    func(agent string) *crux.Process
 	sidebar                interface{}
 	sidebarMu              sync.RWMutex
 	actionsJWKSMu          sync.Mutex
