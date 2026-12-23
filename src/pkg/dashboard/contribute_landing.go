@@ -1850,7 +1850,7 @@ Choose <strong>Apple MLX</strong> above for copy-pastable installation, model ve
 brew install just gh
 git clone -b {{HIVE_BRANCH}} https://github.com/hivecommons/hive && cd hive
 export HIVE_HUB=%s
-# Optional: export HIVE_AGENT_ROLE=<role> to claim a spoke-agent lane; the hub refuses it unless your login holds a ClankeR grant for that role.
+# Optional: export HIVE_AGENT_ROLE=&lt;role&gt; to claim a spoke-agent lane; the hub refuses it unless your login holds a ClankeR grant for that role.
 just contribute-setup claude
 just contribute-hive</pre>
 </div>
