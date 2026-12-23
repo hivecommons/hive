@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.374.8)
+
+### Fixed
+
+- An issue whose only referencing pull request is a draft, or carries a never-merge marker (`do-not-merge` and its spellings), no longer rests at `stage/040-covered-by-pr`: such a PR can never deliver the work, so the issue is routed back to its unclaimed stage (010) with the PR named in the reason, the duplicate-PR guard keeps it actionable, and the open-PR dispatch and contribute-admission gates no longer refuse it — the row is work the board can hand out again, and the cover returns on its own once the PR is marked ready or the marker comes off ([#25907](https://github.com/hivecommons/hive/issues/25907)).
+- The crux callback server now logs through the hive's logger instead of discarding every record, so refused requests on the hive callback endpoint (`hive callback refused`, with method, path, status and refusal code, never a token) reach the operator's log ([#26097](https://github.com/hivecommons/hive/issues/26097)).
+- A hive running below its GitHub API critical reserve no longer self-reports `unclassified_error_repeated` for the calls the transport refuses to protect the budget: the stage-label DCO check (and every other sweep that logs the refusal as its error) now counts as a benign rate-limit stand-down in the fleet report feed, so the WARN stays in local logs and the next pass retries once the budget resets ([#26218](https://github.com/hivecommons/hive/issues/26218)).
+- The claim liveness reaper now releases a contributor claim that carries no holder session (a legacy write, or one rebuilt from the forge marker or an assignment) once nobody has worked the item for `governor.claims.liveness_grace_s`, and it counts a live role-work lane claim as someone working the item, so an orphaned contributor claim no longer hides an issue from every other contributor's scanner until its TTL ([#26272](https://github.com/hivecommons/hive/issues/26272)).
+- The github-proxy now throttles `proxy: CONNECT dial failed` timeout WARNs to one per 5 minutes across all hosts instead of per host, so a spoke whose outbound path is down no longer files a `proxy_connect_dial_failed` self-report just because an agent CLI dials several hosts (such as `chatgpt.com` and its siblings); later timeouts still log at Debug and refused or unreachable dials still warn ([#26274](https://github.com/hivecommons/hive/issues/26274)).
+
 ## 2026-12-23 (v6.374.7)
 
 ### Fixed
