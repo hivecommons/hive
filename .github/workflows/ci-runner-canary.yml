@@ -192,6 +192,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      failures: ${{ steps.watch.outputs.failures }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -199,6 +201,7 @@ jobs:
       - name: Watchdog regression tests
         run: node --test .github/scripts/test-ci-runner-canary.cjs
       - name: Canary jobs are picked up and no runs are stalled in queue
+        id: watch
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CANARY_PICKUP_MINUTES: ${{ env.CANARY_PICKUP_MINUTES }}
@@ -226,12 +229,23 @@ jobs:
             const zombies = queued.filter(r => age(r) > zombieMs);
             const candidates = queued.filter(r => age(r) > stallMs && age(r) <= zombieMs);
             const stalled = [];
+            // The canary jobs only probe HIVE_RUNNER_LABELS (LKE); a stalled
+            // queue may be another pool's, so count the backlog per pool
+            // (#26525). Labels come from PR-controlled workflow files and end
+            // up in an issue body: accept plain label names only.
+            const backlog = new Map();
+            const poolOf = j => (j.labels || []).filter(l => /^[\w.-]+$/.test(l)).join(',') || 'unknown';
             let noJobs = 0;
             for (const r of candidates) {
               const runJobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
                 {owner, repo, run_id: r.id, per_page: 100});
               const waiting = runJobs.filter(j => j.status === 'queued' &&
                 Date.now() - Date.parse(j.created_at) > stallMs);
+              for (const j of waiting) {
+                const minutes = Math.round((Date.now() - Date.parse(j.created_at)) / 60_000);
+                const seen = backlog.get(poolOf(j)) || {jobs: 0, oldest: 0};
+                backlog.set(poolOf(j), {jobs: seen.jobs + 1, oldest: Math.max(seen.oldest, minutes)});
+              }
               if (waiting.length > 0) {
                 stalled.push({...r, created_at: new Date(Math.min(
                   ...waiting.map(j => Date.parse(j.created_at)))).toISOString()});
@@ -244,7 +258,7 @@ jobs:
             for (const z of zombies) core.warning(`ignoring zombie queued run ${z.html_url} (${z.name}, created ${z.created_at})`);
             if (stalled.length > 0) {
               const oldest = Math.min(...stalled.map(r => Date.parse(r.created_at)));
-              failures.push(`${stalled.length} workflow run(s) queued for more than ${process.env.QUEUE_STALL_MINUTES} minutes (oldest ${Math.round((Date.now() - oldest) / 60_000)}m): ${stalled.slice(0, 5).map(r => r.html_url).join(' ')}`);
+              failures.push(`${stalled.length} workflow run(s) queued for more than ${process.env.QUEUE_STALL_MINUTES} minutes (oldest ${Math.round((Date.now() - oldest) / 60_000)}m): ${stalled.slice(0, 5).map(r => r.html_url).join(' ')}; waiting on ${[...backlog].map(([pool, b]) => `\`${pool}\` (${b.jobs} job(s), oldest ${b.oldest}m)`).join(', ')}`);
             }
 
             // 2. This run's own canary jobs must start on a self-hosted runner.
@@ -279,6 +293,7 @@ jobs:
         env:
           CANARY_RESULT: ${{ needs.canary.result }}
           WATCHDOG_RESULT: ${{ needs.watchdog.result }}
+          WATCHDOG_FAILURES: ${{ needs.watchdog.outputs.failures }}
         with:
           script: |
             const {owner, repo} = context.repo;
@@ -304,6 +319,8 @@ jobs:
             const failedSteps = jobs
               .filter(j => j.conclusion === 'failure' || j.conclusion === 'timed_out' || j.conclusion === 'cancelled')
               .map(j => `- **${j.name}** (${j.conclusion}, runner \`${j.runner_name || 'none'}\`): ${(j.steps || []).filter(s => s.conclusion === 'failure').map(s => s.name).join(', ') || 'no step reached'}`)
+              // Empty when the watchdog died before reporting (e.g. an API error).
+              .concat(JSON.parse(process.env.WATCHDOG_FAILURES || '[]').map(f => `- watchdog reason: ${f}`))
               .join('\n');
             const body = [
               marker,
@@ -313,9 +330,12 @@ jobs:
               '',
               failedSteps || '_(no failed jobs recorded — the watchdog alone failed; see its log for stalled queue details)_',
               '',
-              'Nothing merges while this is red. Runbook: `src/deploy/ci-runners/lke/README.md` section 3b',
-              '(pool autoscaler/labels, tool-cache race). Check `kubectl --context hive-ci -n arc-hive get autoscalingrunnersets,pods`',
-              'and `kubectl --context hive-ci get nodes -l hive-ci-runner=true`.',
+              'Nothing merges while this is red. Start with the pool named above (canary jobs run on LKE only):',
+              '',
+              '- `hive-runners-lke`: runbook `src/deploy/ci-runners/lke/README.md` section 3b (pool autoscaler/labels, tool-cache race).',
+              '  Check `kubectl --context hive-ci -n arc-hive get autoscalingrunnersets,pods` and `kubectl --context hive-ci get nodes -l hive-ci-runner=true`.',
+              '- `hive-runners-oke`: runbook `src/deploy/ci-runners/oke/README.md`. Check `kubectl --context hive-oke -n arc-hive get autoscalingrunnersets,pods`',
+              '  and `kubectl --context hive-oke get nodes -l hive-ci-pool=oke`. To send new runs to LKE meanwhile, lower `HIVE_RUNNER_OKE_SHARE` with `oke/set-share.sh`.',
               '',
               'This issue is updated on every red run and closed automatically on the next green one.',
             ].join('\n');
