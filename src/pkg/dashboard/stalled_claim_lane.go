@@ -354,24 +354,29 @@ func (s *Server) clankerStaleClaimItems(ctx context.Context, role string) ([]cla
 		}
 		age := clankerItemAgeMinutes(it, now)
 		rank := trackerUnclaimedRank(it, age)
+		// The row's labels feed the priority classifier
+		// (arrangeLanePriority) the same way the board's own
+		// stageTrackerApplyPriority reads them, so a priority-labelled
+		// claimed-stage row is marked and lifted on the lane too.
 		item := clankerRoleWorkItem{
-			Source:        clankerLaneSourceStaleClaim,
-			Role:          role,
-			Repo:          it.Repo,
-			Number:        it.Number,
-			Title:         it.Title,
-			URL:           it.URL,
-			Author:        it.Author,
-			Labels:        it.Labels,
-			Lane:          it.Lane,
-			Stage:         it.StageSlug,
-			ClaimKey:      key,
-			FailingReason: why,
-			EndUser:       rank.EndUser,
-			AgeMinutes:    rank.AgeMinutes,
-			PriorityTier:  rank.PriorityTier,
-			PriorityLabel: rank.PriorityLabel,
-			PriorityRank:  rank.PriorityRank,
+			Source:         clankerLaneSourceStaleClaim,
+			Role:           role,
+			Repo:           it.Repo,
+			Number:         it.Number,
+			Title:          it.Title,
+			URL:            it.URL,
+			Author:         it.Author,
+			Labels:         it.Labels,
+			Lane:           it.Lane,
+			Stage:          it.StageSlug,
+			ClaimKey:       key,
+			FailingReason:  why,
+			EndUser:        rank.EndUser,
+			AgeMinutes:     rank.AgeMinutes,
+			PriorityTier:   rank.PriorityTier,
+			PriorityLabel:  rank.PriorityLabel,
+			PriorityRank:   rank.PriorityRank,
+			priorityLabels: it.Labels,
 		}
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {

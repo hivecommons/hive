@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -212,6 +213,33 @@ func TestLaneOrdersPriorityLabelFirst(t *testing.T) {
 	labelledRank, plainRank := trackerUnclaimedRank(labelled, 360), trackerUnclaimedRank(plain, 360)
 	if !labelledRank.PriorityLabel || labelledRank.PriorityTier != plainRank.PriorityTier {
 		t.Fatalf("ranks = %+v / %+v, want the same tier and a priority label on the labelled row", labelledRank, plainRank)
+	}
+}
+
+// TestStaleClaimMarksPriorityLabelledRows pins the marking half of the
+// correctness review's priority finding (2026-12-23): the lane's own sort
+// already reads the label through trackerUnclaimedRank, but arrangeLanePriority
+// reads the item's internal priorityLabels, which the board-derived
+// construction never set — so the row led on the lane while carrying
+// priority: false, disagreeing with the api-reference's "every row that is a
+// priority item carries priority: true" and with the board's own stamp.
+func TestStaleClaimMarksPriorityLabelledRows(t *testing.T) {
+	s := fixingLaneTestServer(t)
+	plain := claimedBoardRow(335, trackerNumberClaimed, "dana", authorKindClanker)
+	labelled := claimedBoardRow(336, trackerNumberClaimed, "dana", authorKindClanker)
+	labelled.Labels = []string{"priority/important-soon"}
+	installFixingBoard(t, s, plain, labelled)
+
+	resp := laneGet(t, s, "alice")
+	it, ok := laneItemsByNumber(resp)[336]
+	if !ok {
+		t.Fatalf("the labelled lapsed claim must be offered; lane = %+v", resp.Items)
+	}
+	if !it.Priority || !slices.Equal(it.PriorityReasons, []string{github.PriorityReasonHighPriority}) {
+		t.Fatalf("labelled row = priority:%v reasons:%v, want priority:true [%s]", it.Priority, it.PriorityReasons, github.PriorityReasonHighPriority)
+	}
+	if other := laneItemsByNumber(resp)[335]; other.Priority || other.PriorityReasons != nil {
+		t.Fatalf("the unlabelled row must stay ordinary: %+v", other)
 	}
 }
 

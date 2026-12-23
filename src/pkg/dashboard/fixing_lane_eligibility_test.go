@@ -3,12 +3,14 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -587,5 +589,98 @@ func TestLiveFixClaimIgnoresReviewLaneClaims(t *testing.T) {
 	}
 	if claim, held := claims.LiveFixClaim("myorg/repo1", 240); !held || claim.Holder != "alice" {
 		t.Fatalf("a fix-lane claim must read as remediation: %+v held=%v", claim, held)
+	}
+}
+
+// TestFixingLaneWithholdsStandingNoWorkRecord pins the re-offer loop the
+// correctness review named (2026-12-23): every other surface that hands a PR to
+// a fixer withholds a head a fixer reported nothing to push on
+// (hivecommons/hive#25979) — the fix queue, the author-owned lane, the board's
+// own caption — so the board-derived 070 rows must honour the same record, on
+// the listing and the claim-time re-read alike, or the lane re-offers the row
+// every cycle and the lane and the board disagree on a row the board captions
+// "withheld from fixers".
+func TestFixingLaneWithholdsStandingNoWorkRecord(t *testing.T) {
+	s := fixingLaneTestServer(t)
+	row := fixingBoardRow(242, "zoe", authorKindClanker)
+	row.ReviewActivity = &StageTrackerActivity{
+		Head: fixingTestHead, State: "changes_requested",
+		Caption: "1 finding: a stale doc claim",
+	}
+	installFixingBoard(t, s, row)
+	if _, ok := laneItemsByNumber(laneGet(t, s, "alice"))[242]; !ok {
+		t.Fatal("baseline: the changes_requested row must be offered before any outcome is recorded")
+	}
+
+	// A fixer judged this head nothing-to-push and released it. The record
+	// stands until the head moves or a new signal arrives.
+	if !s.clankerLaneClaims().recordNoWork("myorg/repo1", 242, clankerLaneNoWork{HeadSHA: fixingTestHead, Outcome: clankerLaneOutcomeNoWorkNeeded}) {
+		t.Fatal("recording the outcome must succeed")
+	}
+	resp := laneGet(t, s, "alice")
+	if _, offered := laneItemsByNumber(resp)[242]; offered {
+		t.Fatal("#242 offered despite a standing nothing-to-push record at its head: the lane must not re-offer it (#25979)")
+	}
+	if w, ok := laneWithheldByNumber(resp)[242]; !ok || w.Reason != withheldReasonPRNoWorkNeeded {
+		t.Fatalf("withheld row = %+v, want reason %q", resp.Withheld, withheldReasonPRNoWorkNeeded)
+	}
+
+	// The claim-time re-read refuses it with the record's own reason, so a
+	// worker that raced the record cannot pick the row up anyway.
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 242})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not_in_lane") ||
+		!strings.Contains(rec.Body.String(), withheldReasonPRNoWorkNeeded) {
+		t.Fatalf("claim = %d %s, want 409 not_in_lane naming %q", rec.Code, rec.Body.String(), withheldReasonPRNoWorkNeeded)
+	}
+
+	// A new head lifts the record — the pull request changed, so the earlier
+	// finding says nothing about it — and the row is offered again.
+	moved := fixingBoardRow(242, "zoe", authorKindClanker)
+	moved.Head = "fedcba0987654"
+	moved.ReviewActivity = &StageTrackerActivity{
+		Head: moved.Head, State: "changes_requested",
+		Caption: "1 finding: a stale doc claim",
+	}
+	installFixingBoard(t, s, moved)
+	if _, ok := laneItemsByNumber(laneGet(t, s, "alice"))[242]; !ok {
+		t.Fatal("a moved head must be offered again: the record no longer stands for it")
+	}
+}
+
+// TestFixingLaneMarksPriorityLabelledRows pins the priority half of the
+// correctness review: arrangeLanePriority reads the item's internal
+// priorityLabels, which the board-derived constructions never set, so a
+// priority-labelled 070 row was never marked priority: true nor lifted into
+// the priority band while the fix queue's rows and the board's own were. The
+// lane answer must match the documented one (api-reference: "every row that is
+// a priority item carries priority: true").
+func TestFixingLaneMarksPriorityLabelledRows(t *testing.T) {
+	s := fixingLaneTestServer(t)
+	plain := fixingBoardRow(244, "zoe", authorKindClanker)
+	plain.ReviewActivity = &StageTrackerActivity{
+		Head: fixingTestHead, State: "changes_requested",
+		Caption: "needs a guard",
+	}
+	labelled := fixingBoardRow(245, "zoe", authorKindClanker)
+	labelled.ReviewActivity = plain.ReviewActivity
+	labelled.Labels = []string{"priority/important-soon"}
+	installFixingBoard(t, s, plain, labelled)
+
+	resp := laneGet(t, s, "alice")
+	it, ok := laneItemsByNumber(resp)[245]
+	if !ok {
+		t.Fatalf("the labelled row must be offered; lane = %+v", resp.Items)
+	}
+	if !it.Priority || !slices.Equal(it.PriorityReasons, []string{github.PriorityReasonHighPriority}) {
+		t.Fatalf("labelled row = priority:%v reasons:%v, want priority:true [%s]", it.Priority, it.PriorityReasons, github.PriorityReasonHighPriority)
+	}
+	if other := laneItemsByNumber(resp)[244]; other.Priority {
+		t.Fatalf("the unlabelled row must stay ordinary: %+v", other)
+	}
+	// The priority band leads: the labelled row is offered before the plain
+	// one whatever their number order (245 > 244).
+	if i, j := indexOfNumber(laneOrder(resp), 245), indexOfNumber(laneOrder(resp), 244); i > j {
+		t.Fatalf("priority-labelled #245 offered after plain #244: order %v", laneOrder(resp))
 	}
 }

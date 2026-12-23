@@ -673,7 +673,23 @@ func (s *Server) clankerFixingLaneItems(ctx context.Context, role string) ([]cla
 			// handed to a quality worker while it settles.
 			continue
 		}
+		if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.Head, it.Title, it.URL); held {
+			// A fixer already found nothing to push on this head
+			// (hivecommons/hive#25979): named, not offered again. The fix
+			// queue, the author-owned lane and the board's own caption honour
+			// the same record; without this read the lane would re-offer, one
+			// worker session per cycle, a row the board itself withholds from
+			// fixers — the disagreement class this lane exists to close. The
+			// record lifts when the head moves, so the row comes back then.
+			withheld = append(withheld, row)
+			continue
+		}
 		rank := trackerUnclaimedRank(it, clankerItemAgeMinutes(it, now))
+		// The board row's labels are what the priority classifier reads
+		// (arrangeLanePriority), the same labels the board itself stamps via
+		// stageTrackerApplyPriority: without them a priority-labelled 070 row
+		// is never marked priority: true on the lane, and the lane answer and
+		// the documented/board answer disagree.
 		item := clankerRoleWorkItem{
 			Source:         v.Source,
 			Role:           role,
@@ -698,6 +714,7 @@ func (s *Server) clankerFixingLaneItems(ctx context.Context, role string) ([]cla
 			PriorityTier:   rank.PriorityTier,
 			PriorityLabel:  rank.PriorityLabel,
 			PriorityRank:   rank.PriorityRank,
+			priorityLabels: it.Labels,
 			fixingRow:      true,
 		}
 		if claims != nil {

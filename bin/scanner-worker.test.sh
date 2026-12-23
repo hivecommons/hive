@@ -1227,7 +1227,9 @@ fi
 # board's stage-070 fixing rows and the scanner's stale-claim takeovers are
 # reachable only through this REST poll, so a worker left on the old
 # rework-only default idled beside them. With no HIVE_SCANNER_REST_SOURCES
-# set, every new source is claimed and issue_lane still is not.
+# set, the default admits the board-derived fixing rows ahead of issue_lane:
+# the one pick this run makes is a fix_review row, and an issue_lane row is
+# never claimed by the REST poll (that source stays on the websocket).
 state="$(instance case19)"
 : >"$INVOCATIONS"
 reset_requests
@@ -1249,7 +1251,7 @@ if [[ "$(cat "$INVOCATIONS")" == "acme/widget#81" ]]; then
 else
   bad "worker took '$(cat "$INVOCATIONS")', want acme/widget#81 (first non-issue row)"
 fi
-if [[ "$(count_requests POST 'acme/widget.*80' )" == "0" ]]; then
+if [[ "$(count_requests POST 'acme/widget.*80')" == "0" ]]; then
   ok "an issue_lane row is never claimed by the default REST poll"
 else
   bad "the default REST poll claimed an issue_lane row the websocket owns"
