@@ -235,7 +235,6 @@
     .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
     .ham-producer-human .ham-producer-ico { color: var(--cyan); }
     .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
-    .ham-producer-unknown { opacity: 0.55; }
     .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
     .ham-since { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
@@ -448,10 +447,12 @@
     .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
     /* "supersedes N": the closed original a live PR replaced (hive PR 15135 follow-up). Muted — a trace, not a call to act. */
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
-    /* "held back · covered by #152": an issue the admission ladder withholds
-       while its stage still reads as workable. Info tone — a fact
-       about the queue, not a call to act on the row. */
+    /* What holds an issue the admission ladder withholds while its stage
+       still reads as workable. Info tone: a fact about the queue, not a call
+       to act on the row. */
     .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
+    /* Why a fully reviewed PR is not in the merge queue, and what clears it. */
+    .ham-badge-merge-blocker { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }
     .ham-badge-overlap { color: var(--text-faint); border-color: var(--line-subtle); }
     /* Waiting-on pill without an adoption clock (071, 072 before the nudge, a human's PR): muted, hive PR 15051. */

@@ -33,12 +33,20 @@ the board renders it as one merge train — the front as *merge train · 1st of 
 refreshing on the new base*, a waiting pull request as *merge train · k of n* —
 never as a second queue with its own name.
 
+A PR row whose review is complete and that is not in the merge queue carries
+`merge_blocker`: `{kind, text, detail?}`, the one thing that holds it and what
+clears it (kinds in the activity-monitor page); its `linked_prs[]` mirrors carry
+the same. An issue row's `withheld` carries `pill`, the words the row draws;
+it is omitted when the row already shows the reason.
+
 Every open issue and PR row (and each `linked_prs[]` entry that mirrors a listed
 PR) also carries `human_gate`: `{reasons, actions, ci?, answered?, answered_by?, answered_via?, waiting_on?}`.
-`reasons` are the things a person is owed right now (`review`, `decision`,
+`reasons` are the things a person is owed right now (`merge`, `review`, `decision`,
 `sentinel`, `hold`; empty when nothing is); `actions` are the gate verbs that
-would act on the row (`decide:approve`, `gate:request-changes`, `decide:delegate`,
-`gate:decide`, `gate:confirm-sentinel`, `release`) — a verb absent from the list
+would act on the row, in the one order every row draws them (`decide:queue-merge` or
+`decide:merge-now`, `decide:approve`, `gate:confirm-sentinel`, `release`,
+`gate:request-changes`, `decide:delegate`, `gate:decide`; no `decide:delegate`
+while a sentinel alert is open, since it cannot clear one) — a verb absent from the list
 has nothing to act on and is never drawn. `ci` is the head's check state the
 verbs depend on — `green`, `red`, `inconclusive` (the checks reported no
 verdict), `running`, or omitted when there is no evidence. A `red` or
