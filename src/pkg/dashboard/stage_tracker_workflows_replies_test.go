@@ -166,9 +166,9 @@ assert.deepStrictEqual(stageTrackerWorkflowReplies(issue, null), []);
 
 const reasons = [{ key: 'decision', tip: 'q' }];
 const plain = stageTrackerHumanGateVerbs(reasons, issue);
-assert.deepStrictEqual(plain.map(v => v.id), ['gate:decide', 'decide:delegate'], 'no model verbs → unchanged');
+assert.deepStrictEqual(plain.map(v => v.id), ['decide:delegate', 'gate:decide'], 'no model verbs → unchanged');
 const verbs = stageTrackerHumanGateVerbs(reasons, issue, stageTrackerWorkflowReplies(issue, workflows));
-assert.deepStrictEqual(verbs.map(v => v.id), ['gate:decide', 'decide:delegate', 'wf:approve analysis', 'wf:revise'], 'model verbs follow the built-ins; "decide" collides with Decide… and is dropped');
+assert.deepStrictEqual(verbs.map(v => v.id), ['decide:delegate', 'gate:decide', 'wf:approve analysis', 'wf:revise'], 'model verbs follow the built-ins; "decide" collides with Decide… and is dropped');
 assert.strictEqual(verbs[2].label, 'Approve analysis');
 assert.ok(verbs[2].posts.includes('/hive approve analysis'), verbs[2].posts);
 assert.strictEqual(verbs[3].model, true);

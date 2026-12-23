@@ -27,6 +27,7 @@ import (
 
 // Gate reason keys, in the order they stand on the pill.
 const (
+	gateReasonMerge    = "merge"
 	gateReasonReview   = "review"
 	gateReasonDecision = "decision"
 	gateReasonSentinel = "sentinel"
@@ -206,15 +207,25 @@ const stageTrackerHumanGateTerminal = 110
 const stageTrackerHumanGateShortSHA = 7
 
 // stageTrackerHumanGateOrder is the canonical reason order.
-var stageTrackerHumanGateOrder = []string{gateReasonReview, gateReasonDecision, gateReasonSentinel, gateReasonHold}
+var stageTrackerHumanGateOrder = []string{gateReasonMerge, gateReasonReview, gateReasonDecision, gateReasonSentinel, gateReasonHold}
 
 // stageTrackerHumanGateVerbs maps a reason to its verbs (the SPA's
 // STAGE_TRACKER_GATE_VERBS).
 var stageTrackerHumanGateVerbs = map[string][]string{
+	gateReasonMerge:    {decisionActionQueueMerge, gateActionRequestChanges, decisionActionDelegate, gateActionDecide},
 	gateReasonReview:   {decisionActionApprove, gateActionRequestChanges, decisionActionDelegate},
 	gateReasonDecision: {gateActionDecide, decisionActionApprove, decisionActionDelegate},
 	gateReasonSentinel: {gateActionConfirmSentinel, decisionActionDelegate},
 	gateReasonHold:     {decisionActionRelease, decisionActionDelegate},
+}
+
+// stageTrackerHumanGateVerbOrder is the one order the verbs stand in on every
+// row, whatever reasons put them there (hivecommons/hive#26485): what lets the
+// item go on, what sends it back, then who else answers. The SPA's
+// STAGE_TRACKER_GATE_LABELS lists them in the same order.
+var stageTrackerHumanGateVerbOrder = []string{
+	decisionActionQueueMerge, decisionActionMergeNow, decisionActionApprove, gateActionConfirmSentinel, decisionActionRelease,
+	gateActionRequestChanges, decisionActionDelegate, gateActionDecide,
 }
 
 // stageTrackerHumanGatePROnly are the verbs that need a head to act on.
@@ -246,7 +257,7 @@ type StageTrackerHumanGate struct {
 	// payload). Red and inconclusive heads offer no approval or merge. Only
 	// a red head (a check actually failing) turns the row's delegate verb
 	// into the author nudge ("Ask author to fix CI"); an inconclusive head
-	// and a sentinel hold keep "Let hive decide" (hivecommons/hive#24344).
+	// keeps "Let hive decide" (hivecommons/hive#24344).
 	CI string `json:"ci,omitempty"`
 	// WaitingOn names what the item actually waits on when no decision is
 	// pending.
@@ -310,6 +321,20 @@ func stageTrackerHumanGateDecisionTarget(it StageTrackerItem) bool {
 	return slices.Contains(it.Modifiers, modNeedsDecision) || it.Stage == trackerNumberIssueDecision
 }
 
+// stageTrackerHumanGateSentinelTarget reports whether the PR a decision on the
+// row acts on has an open sentinel alert. A delegated decision there is only
+// recorded: its approval is deferred until a person clears the label, so the
+// pill does not offer it (hivecommons/hive#26485).
+func stageTrackerHumanGateSentinelTarget(it StageTrackerItem) bool {
+	if it.Kind == "pr" {
+		return stageTrackerSentinelHeld(it)
+	}
+	return slices.ContainsFunc(it.LinkedPRs, func(lp StageTrackerLinkedPR) bool {
+		return lp.SentinelAlert && !lp.SentinelNotice && stageTrackerHumanGateOpenLinkedPR(lp) &&
+			stageTrackerHumanGatePRParked(lp.Stage, lp.Modifiers, false, lp.ManualMerge, lp.HumanMergeReason)
+	})
+}
+
 // stageTrackerHumanGateAccepts is the action precondition: whether verb would
 // act on the row. It is the rule the SPA's runRowAction applies before it
 // posts anything, so a verb this refuses is never offered.
@@ -317,7 +342,7 @@ func stageTrackerHumanGateAccepts(it StageTrackerItem, verb string) bool {
 	switch {
 	case verb == decisionActionDelegate:
 		if stageTrackerHumanGateDecisionTarget(it) {
-			return true
+			return !stageTrackerHumanGateSentinelTarget(it)
 		}
 		open := 0
 		for _, lp := range it.LinkedPRs {
@@ -449,20 +474,53 @@ func stageTrackerHumanGateReasons(it StageTrackerItem) []string {
 	// human merge) is a decision only where a decision can be recorded.
 	bare := stageTrackerNeedsHuman(it) && !slices.Contains(stageTrackerHumanGateAuthorDCO, strings.TrimSpace(it.Reason)) && target && !answeredReview
 	blocked := it.Blocker != nil && strings.TrimSpace(it.Blocker.Short) != ""
+	sentinel := stageTrackerSentinelHeld(it)
+	hold := it.Hold != nil || slices.Contains(it.Modifiers, modHold)
 	if (labelled || bare) && strings.TrimSpace(it.UnauthorizedStep) == "" && !blocked && !review {
-		out = append(out, gateReasonDecision)
+		// Ready for human merge asks for the merge itself, not for an answer
+		// to a question. An alert or a hold comes first: neither lets it merge.
+		if !labelled && !sentinel && !hold && pr && (it.ManualMerge || strings.TrimSpace(it.HumanMergeReason) != "") {
+			out = append(out, gateReasonMerge)
+		} else {
+			out = append(out, gateReasonDecision)
+		}
 	}
-	if stageTrackerSentinelHeld(it) {
+	if sentinel {
 		out = append(out, gateReasonSentinel)
 	}
-	if it.Hold != nil || slices.Contains(it.Modifiers, modHold) {
+	if hold {
 		out = append(out, gateReasonHold)
 	}
 	return out
 }
 
-// stageTrackerHumanGateActions is the union of the reasons' verbs, in reason
-// order, de-duplicated, keeping only what the action precondition accepts.
+// stageTrackerHumanGateMergeVerb is the merge answer of a ready-for-human-merge
+// row: approve and let the hive merge, or the person's own merge when the
+// server refuses the first and offers the second (a breaking change, a branch
+// to rebase).
+func stageTrackerHumanGateMergeVerb(it StageTrackerItem) string {
+	if it.DecisionNeeded == nil {
+		return decisionActionQueueMerge
+	}
+	enabled := func(action string) (offered, on bool) {
+		for _, o := range it.DecisionNeeded.Options {
+			if o.Action == action {
+				return true, o.Enabled
+			}
+		}
+		return false, false
+	}
+	if offered, on := enabled(decisionActionQueueMerge); offered && !on {
+		if _, now := enabled(decisionActionMergeNow); now {
+			return decisionActionMergeNow
+		}
+	}
+	return decisionActionQueueMerge
+}
+
+// stageTrackerHumanGateActions is the union of the reasons' verbs, in
+// stageTrackerHumanGateVerbOrder, de-duplicated, keeping only what the action
+// precondition accepts.
 func stageTrackerHumanGateActions(it StageTrackerItem, reasons []string) []string {
 	out := []string{}
 	for _, key := range stageTrackerHumanGateOrder {
@@ -470,6 +528,9 @@ func stageTrackerHumanGateActions(it StageTrackerItem, reasons []string) []strin
 			continue
 		}
 		for _, verb := range stageTrackerHumanGateVerbs[key] {
+			if verb == decisionActionQueueMerge {
+				verb = stageTrackerHumanGateMergeVerb(it)
+			}
 			if slices.Contains(out, verb) || (it.Kind != "pr" && slices.Contains(stageTrackerHumanGatePROnly, verb)) || !stageTrackerHumanGateAccepts(it, verb) {
 				continue
 			}
@@ -482,6 +543,9 @@ func stageTrackerHumanGateActions(it StageTrackerItem, reasons []string) []strin
 			out = append(out, verb)
 		}
 	}
+	slices.SortFunc(out, func(a, b string) int {
+		return slices.Index(stageTrackerHumanGateVerbOrder, a) - slices.Index(stageTrackerHumanGateVerbOrder, b)
+	})
 	return out
 }
 
