@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // lockFileName is the advisory cross-process lock guarding the
@@ -34,7 +36,7 @@ func (s *Store) lockAndRefresh() func() {
 	if err != nil {
 		return func() {}
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := filelock.LockExclusive(f, filelock.DefaultWait); err != nil {
 		_ = f.Close() // best-effort cleanup; degrades to unserialized behavior per the doc comment above
 		return func() {}
 	}
