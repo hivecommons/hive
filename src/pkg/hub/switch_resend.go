@@ -40,3 +40,15 @@ func (s *HubServer) switchRecentlySent(hiveID, tag string, now time.Time) (switc
 	}
 	return sent, now.Sub(sent.At) < switchResendInterval
 }
+
+// switchInstructionSent reports whether tag has been put on the wire to
+// hiveID since the switch was armed, however long ago. The digest
+// completion check uses it (#26127): a digest match says the pod runs the
+// channel's image, not that the Deployment follows the channel tag, so it
+// may settle a switch only after the spoke was told to make it.
+func (s *HubServer) switchInstructionSent(hiveID, tag string) bool {
+	s.mu.RLock()
+	sent, ok := s.heartbeatSwitchSent[hiveID]
+	s.mu.RUnlock()
+	return ok && sent.Tag == tag
+}

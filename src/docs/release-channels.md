@@ -56,7 +56,7 @@ Publishing is monotonic by workflow run number. Every successful multi-arch buil
 
 Short-SHA tags are retained as a bounded rollback/debug window, not forever. The scheduled GHCR pruning workflow deletes only old package versions whose complete tag set is one or more 7-hex short-SHA tags, after 90 days. Versions still carrying any moving tag (`v4-latest`, `latest`, `stable`, `candidate`, `edge`, or future channel names) are never deleted by that cleanup.
 
-Pinning a hive back to one of those short-SHA builds for all three images, and verifying by digest that the pin landed on the running spoke, is the [digest-verifiable rollback](release-rollback.md) runbook. Switching channels (below) is not a rollback: a channel is a moving tag, and the switch is judged complete when the heartbeat reports a matching *tag* — or, for spokes that report the digest their pod actually runs, a matching *digest* against the channel's currently resolved one (#26127).
+Pinning a hive back to one of those short-SHA builds for all three images, and verifying by digest that the pin landed on the running spoke, is the [digest-verifiable rollback](release-rollback.md) runbook. Switching channels (below) is not a rollback: a channel is a moving tag, and the switch is judged complete when the heartbeat reports a matching *tag* — or, for spokes that report the digest their pod actually runs, a matching *digest* against the channel's currently resolved one, once the hub has sent the switch instruction (#26127).
 
 ## Switching a hive to a channel
 
@@ -81,7 +81,7 @@ POST /api/saas/hives/{id}/switch-branch
 {"branch": "stable"}
 ```
 
-The hive's image is set to `ghcr.io/hivecommons/hive:stable` (via kubectl for reachable hosted spokes, or delivered on the next heartbeat otherwise). The switch is considered complete when the spoke's heartbeat reports an image ref whose tag matches the channel ([#3761](https://github.com/hivecommons/hive/pull/3761)); a spoke that reports the digest its pod actually runs also settles the switch when that digest matches the channel's currently resolved digest, falling back to the tag check whenever the spoke reports no digest or the channel is unresolved (#26127).
+The hive's image is set to `ghcr.io/hivecommons/hive:stable` (via kubectl for reachable hosted spokes, or delivered on the next heartbeat otherwise). The switch is considered complete when the spoke's heartbeat reports an image ref whose tag matches the channel ([#3761](https://github.com/hivecommons/hive/pull/3761)); a spoke that reports the digest its pod actually runs also settles the switch when that digest matches the channel's currently resolved digest after the hub has sent the switch instruction, falling back to the tag check whenever the spoke reports no digest or the channel is unresolved (#26127).
 
 Because a channel tag is a moving (mutable) tag, a channel-tracking hive is auto-upgraded differently from a `-latest` branch tag (which stays on its moving tag and is not covered by this pin, so it remains exposed to tag-churn livelock): spoke-delivered upgrades pin the roll to the target's immutable per-SHA image rather than rolling on the moving `:stable` tag, so tag churn cannot livelock a rollout ([#26212](https://github.com/hivecommons/hive/issues/26212)); the hub still tracks the hive's channel.
 
@@ -327,8 +327,9 @@ contains solely 7-hex short-SHA tags. A version with any moving tag
 is never deleted by that cleanup.
 
 For rollback, pin all three images and verify running **digests**, using
-[digest-verifiable rollback](release-rollback.md). A channel switch confirms
-the heartbeat's matching **tag**, not a matching digest.
+[digest-verifiable rollback](release-rollback.md). A channel switch is confirmed by the heartbeat's matching **tag**, or, for a
+spoke that reports its running digest, by that digest matching the channel's
+current digest after the switch instruction was sent (#26127).
 
 ## Channel-aware upgrade targeting
 

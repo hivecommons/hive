@@ -3411,7 +3411,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		// cache (peekChannelTargets), never a fresh GHCR round-trip: the
 		// heartbeat path must not block on a registry.
 		switchDigestDone := false
-		if payload.ImageDigest != "" && isReleaseChannel(switchTag) {
+		if payload.ImageDigest != "" && isReleaseChannel(switchTag) && s.switchInstructionSent(payload.HiveID, switchTag) {
 			if d := channelTargetDigest(switchTag); d != "" && d == payload.ImageDigest {
 				switchDigestDone = true
 			}
