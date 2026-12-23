@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.376.0)
+
+### Added
+
+- The Activity Monitor's stage-tracker rows now carry a coloured tab down their left edge, like the tab on a notebook page: amber for a row you starred and orange for an issue filed by an end-user customer, with the priority tab as the base when a row is both (an amber stripe and a ★ inside it). The tab is labelled for screen readers and uses a glyph as well as colour, so the two meanings stay distinguishable without relying on hue; it is drawn in a channel every row (and every header, group line and rail sharing the rows' left edge) already reserves, so a tab appearing or disappearing never reflows a row or shifts its content. Phone cards reserve the same channel — their content box narrows by it — and a superseded sub-row's trailing note now shrinks to an ellipsis (full text in its hover) so no phone row scrolls sideways (#25858).
+
 ## 2026-12-23 (v6.375.2)
 
 ### Fixed
