@@ -158,6 +158,13 @@ const (
 	// #12570 §4). Negotiated on this token rather than a protocol-version bump:
 	// a relay that never sends repo_scope is served exactly as before.
 	capRepoScope = "repo_scope_v1"
+	// capPROpenAsk: the hub answers a relay worker's pr_open_ask with a
+	// pr_open_ask_result — the permission decision for the pull request that
+	// worker is about to open, taken from the hive claim (hivecommons/hive
+	// #26375). A relay that does not send the ask is served exactly as before;
+	// against a hub without this token the relay does not wait for an answer
+	// that cannot come and applies its own lapsed-claim rule instead.
+	capPROpenAsk = "pr_open_ask_v1"
 )
 
 // serverCapabilities returns the capability set this hub advertises on auth_ok.
@@ -192,6 +199,7 @@ func serverCapabilities() []string {
 		capFixOnlyReadyV1,
 		capEvalTaskV1,
 		capConsoleDiagnosticsV1,
+		capPROpenAsk,
 		// #24537: task_pause_v1 is appended per hive by
 		// advertisedServerCapabilities, since a hive may refuse pauses.
 		capTaskReleaseV1,

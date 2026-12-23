@@ -27766,3 +27766,70 @@ test('a dropped parked task has its own checkout swept (#24846 H14)', () => {
       `the dropped parked task's tree is swept; got ${JSON.stringify(after)}`);
   } finally { console.log = log; teardown(t.relay); fs.rmSync(ws, { recursive: true, force: true }); }
 });
+
+// ── Pull-request open permission asks (hivecommons/hive#26375) ───────────────
+//
+// A relay worker's `gh pr create` asks the hive for permission first: the
+// wrapper drops a request file, the relay asks the hub (pr_open_ask) and the
+// hub answers from the claim it holds. These pin the relay's half — the ask
+// frame, the seq-correlated answer, and the unreachable-hive rule: an
+// unreachable hive is not permission for a worker whose claim has lapsed.
+
+test('pr open ask: the hub answer reaches the wrapper result, correlated by seq (#26375)', async () => {
+  const t = pauseTestRelay();
+  try {
+    t.auth([t.relay.PR_OPEN_ASK_CAP]);
+    t.relay.setCurrentTask({ task_id: 'ct-ask-1', task_gen: 4, kind: 'issue', repo: 'org/a', number: 8, _hub: t.hub });
+    const answer = t.relay.answerPrAsk('org/a', 8);
+    const ask = t.sent.find(m => m.type === 'pr_open_ask');
+    assert.ok(ask, 'the ask frame must be sent to the hub that owns the task');
+    assert.strictEqual(ask.task_id, 'ct-ask-1');
+    assert.strictEqual(ask.task_gen, 4);
+    assert.strictEqual(ask.repo, 'org/a');
+    assert.strictEqual(ask.number, 8);
+    // A result for another seq is dropped, the matching one resolves the ask.
+    t.relay.handleMessage(JSON.stringify({ type: 'pr_open_ask_result', seq: ask.seq + 1000, allowed: true }), t.hub);
+    t.relay.handleMessage(JSON.stringify({ type: 'pr_open_ask_result', seq: ask.seq, allowed: false, reason: 'no live hive claim' }), t.hub);
+    assert.deepStrictEqual(await answer, { allowed: false, reason: 'no live hive claim' });
+  } finally { teardown(t.relay); }
+});
+
+test('pr open ask: a task the relay no longer holds is refused without asking the hub (#26375)', async () => {
+  const t = pauseTestRelay();
+  try {
+    t.auth([t.relay.PR_OPEN_ASK_CAP]);
+    t.relay.setCurrentTask(null);
+    const answer = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(answer.allowed, false);
+    assert.match(answer.reason, /no live task/);
+    assert.ok(!t.sent.some(m => m.type === 'pr_open_ask'), 'nothing to ask about: no frame must leave');
+
+    // A task on another issue is not permission for this one either.
+    t.relay.setCurrentTask({ task_id: 'ct-ask-2', task_gen: 1, kind: 'issue', repo: 'org/a', number: 9, _hub: t.hub });
+    const other = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(other.allowed, false);
+    assert.match(other.reason, /no live task/);
+  } finally { teardown(t.relay); }
+});
+
+test('pr open ask: an unreachable hive is not permission once the claim must have lapsed (#26375)', async () => {
+  const t = pauseTestRelay();
+  try {
+    // A hub that does not advertise the capability cannot be asked; the
+    // relay decides from what it knows.
+    t.auth(['task_release_v1']);
+    t.relay.setCurrentTask({ task_id: 'ct-ask-3', task_gen: 1, kind: 'issue', repo: 'org/a', number: 8, _hub: t.hub });
+    // Hub heard from within the lease window: the claim is still re-adoptable.
+    t.hub.lastPong = Date.now() - 60 * 1000;
+    const fresh = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(fresh.allowed, true, 'a brief outage must not block the create');
+    // Hub silent for longer than the hub-side lease TTL: the claim has
+    // lapsed and the relay refuses on its own.
+    t.hub.lastPong = Date.now() - t.relay.HUB_LEASE_TTL_MS - 60 * 1000;
+    const lapsed = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(lapsed.allowed, false);
+    assert.match(lapsed.reason, /unreachable/);
+    assert.match(lapsed.reason, /lapsed/);
+    assert.ok(!t.sent.some(m => m.type === 'pr_open_ask'), 'a hub without the capability is never asked');
+  } finally { teardown(t.relay); }
+});
