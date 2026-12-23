@@ -1,0 +1,1 @@
+- The shared rework lane no longer withholds a hive pull request as "CI is still running" for hours after its checks finished: a pushed head that is red, has changes requested on it, or was returned to rework is offered to workers, and a green one says it waits for review ([#26558](https://github.com/hivecommons/hive/issues/26558)).
