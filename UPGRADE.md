@@ -30,10 +30,14 @@ The boundary an operator crosses is the channel re-base, not the v6.0.0 tag.
 | `latest` | `v5` builds | `v6` `stable` digest, moved by stable promotion since 2026-12-20 ([#25338](https://github.com/hivecommons/hive/pull/25338)); see the note below |
 | `edge` | `v6` builds | `v7` builds (v6 plus crux) — 2026-12-13 ([#23623](https://github.com/hivecommons/hive/pull/23623)) |
 
-**`latest` is still in transition.** v5 merges still write `latest` until a
-v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)),
-so `latest` can be a v5 build between promotions; track `stable` if you need
-v6-only builds. `src/docs/release-channels.md` is authoritative.
+**`latest` transition is over.** v5 stopped publishing `latest` on 2026-12-21
+([#25615](https://github.com/hivecommons/hive/pull/25615), closing
+[#25245](https://github.com/hivecommons/hive/issues/25245)); since then `latest`
+is written only by v6 stable promotion. Before that, `latest` could be a v5
+build between promotions, so a `latest` image pulled before 2026-12-21 may
+still be v5; track `stable` if you need v6-only builds. Prefer
+`src/docs/release-channels.md` for the current channel policy, though its
+`latest` wording may lag [#25615](https://github.com/hivecommons/hive/pull/25615).
 
 **No operator action was or is required to cross the boundary on a floating
 channel.** The project re-pointed the tags; a channel-tracking hive picked up a
@@ -76,7 +80,8 @@ default, noted below:
 
 The v6.0.0 changelog entry records no `/data` schema migration. v6 adds new
 state under the volume — `/data/nous` (migrated forward from
-`/var/run/nous/governor` at boot) and, when the opt-in portfolio search
+`/var/run/nous/governor` at boot), `/data/mergelane` (serialized merge lane
+front records) and, when the opt-in portfolio search
 indexer is on, `/data/search` — which a v5 build does not read. Keep the
 `/data` volume or PVC unchanged across the image change.
 
@@ -100,8 +105,8 @@ note for an explicit downgrade step.
 > **Status**: v5 is released — v5.0.0 shipped 2026-09-21 and the v5 line was
 > current at the time (see `CHANGELOG.md` for the latest v5.x.y entry). The release
 > channels were re-based the same day (`latest` and `candidate` followed v5,
-> `edge` followed v6); they have since moved again — `candidate` and `edge`
-> follow v6 and `latest` follows the v6 `stable` digest; v5 now publishes only
+> `edge` followed v6); they have since moved again — `candidate` follows
+> v6, `edge` follows v7 builds, and `latest` follows the v6 `stable` digest; v5 now publishes only
 > `v5-latest` (#23194, #25615; see `src/docs/release-channels.md`). v4 reached
 > its EOL on 2026-12-21 and is closed — retired from CI on 2026-12-11, no
 > further releases, retags, or fixes. For the operator runbook, see the
