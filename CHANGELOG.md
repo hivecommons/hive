@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.368.1)
+
+### Fixed
+
+- A same-issue claim-conflict hold now ends on the next evaluation after the other pull request closes or merges: before holding a candidate, the gate re-reads the other PR with the same single-PR read the lane makes for a train member, so a claimants list that lags a close (a forge-state snapshot or a remembered listing) no longer parks an open PR on `merge-train:claim-conflict#<other>` past its cause; a read that fails keeps the listed state, so the hold still fails safe (#26261).
+
 ## 2026-12-22 (v6.368.0)
 
 ### Added
