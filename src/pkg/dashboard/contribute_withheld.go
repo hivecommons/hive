@@ -170,6 +170,7 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts). Add the repository to the grant's repos, or set repos to [\"@managed\"] so the grant follows every repository this hive manages",
 	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
 	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
+	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
 }
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -230,6 +231,7 @@ var withheldReasonTags = map[string]string{
 	withheldReasonReviewNotGranted:              "Repo not granted",
 	withheldReasonPRSuperseded:                  "Reported superseded",
 	withheldReasonPRNoWorkNeeded:                "Nothing to push",
+	withheldReasonMergeTrainWaits:               "Merge train, not the front",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",
