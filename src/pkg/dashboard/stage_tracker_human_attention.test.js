@@ -214,7 +214,7 @@ test('adoption absence is not a refusal; ownership policy and actual capability 
   vm.runInContext(fn('tracker-words', 'stageTrackerAdoptionChipText'), c);
   assert.equal(c.stageTrackerAdoptionChipText(pr()), '');
   for (const [blocked_by, word] of [
-    ['author-is-person', 'author-owned'], ['author-is-maintainer', 'maintainer-owned'],
+    ['author-is-person', 'waiting on @clubanderson'], ['author-is-maintainer', 'maintainer-owned'],
     ['operator-admission', 'contributor-managed'], ['fork-rehome-refused', 'fork: not adopted in place'],
     ['capability:workflows-permission', 'adoption blocked'],
   ]) {

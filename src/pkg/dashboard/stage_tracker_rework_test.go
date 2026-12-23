@@ -330,7 +330,7 @@ func TestStageTrackerReworkOwedBy16615(t *testing.T) {
 	}
 	// The hive rebasing the conflict is the hive's move.
 	it = base()
-	it.Reason, it.Rebase = "conflicting", &StageTrackerRebase{Attempt: 1, Max: 2}
+	it.Reason, it.Rebase = "conflicting", &StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true}
 	stageTrackerApplyReworkOwedBy(&it)
 	if it.Rework.OwedBy != reworkOwedByHiveReviewer {
 		t.Fatalf("hive rebasing: owed_by = %q, want %q", it.Rework.OwedBy, reworkOwedByHiveReviewer)

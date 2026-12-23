@@ -73,10 +73,14 @@
 #   HIVE_REVIEWER_FARM_ROLE         reviewer (default) or scanner; `start`
 #                                   embeds the resolved role in every worker
 #                                   it spawns, so `start --role scanner` and
-#                                   this variable are equivalent entry points
+#                                   this variable are equivalent entry points.
+#                                   A role whose lane the hive reports as
+#                                   adjudication_queue (adjudicator) is
+#                                   handed to scanner-worker.sh, which runs
+#                                   the adjudication contract.
 #   HIVE_REVIEWER_FARM_REPOS        optional comma-separated allowlist of repos
-#                                   (owner/name). Empty (default) means every
-#                                   repo in the queue.
+#                                   (owner/name or owner/*). Empty (default)
+#                                   means every repo in the queue.
 #   HIVE_REVIEWER_FARM_STATE        state directory
 #   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60):
 #                                   the wait after a pass that took nothing or
@@ -90,6 +94,13 @@
 #                                   hub claim unique across the fleet.
 #   HIVE_REVIEWER_FARM_AGENT_CMD    executable that receives the review prompt as $1.
 #                                   Default: agent-launch.sh --exec claude -p
+#   HIVE_CLANKER_BROKER_URL         opt-in credential broker mode: the base URL
+#                                   of bin/clanker-broker.js (http://host:port).
+#                                   The worker then holds no token (the token
+#                                   settings above must be absent), every hive
+#                                   call goes through the broker, and the agent
+#                                   is pointed at it for model and GitHub reads.
+#                                   See src/docs/clanker-isolation.md.
 #   HIVE_REVIEWER_FARM_FANOUT       1 makes each worker fan out one read-only
 #                                   sub-agent per configured perspective and
 #                                   submit the collected array once (default 0:
@@ -145,6 +156,21 @@ if [[ -n "${HIVE_REVIEWER_FARM_INSTANCE_HOST:-}" ]]; then
   export HIVE_LANE_CLAIM_INSTANCE_HOST="$HIVE_REVIEWER_FARM_INSTANCE_HOST"
 fi
 
+# Opt-in credential broker mode (src/docs/clanker-isolation.md). With
+# HIVE_CLANKER_BROKER_URL set this worker is the sandboxed half of a split
+# worker: it holds no hive, GitHub or model credential and reaches all three
+# through bin/clanker-broker.js, which runs outside the sandbox. A credential
+# found here is a refusal to start, never a fallback. Unset (the default),
+# nothing below changes.
+# The library is only loaded when the mode is on, so a deployment that ships
+# this script without it keeps working exactly as before.
+clanker_broker_enabled() { return 1; }
+if [[ -n "${HIVE_CLANKER_BROKER_URL:-}" ]]; then
+  # shellcheck source=bin/lib/clanker-broker.sh
+  source "$ROOT_DIR/bin/lib/clanker-broker.sh" || exit 78
+  clanker_broker_enter "reviewer-farm" || exit "$CLANKER_BROKER_EX_CONFIG"
+fi
+
 HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
 HIVE_URL="${HIVE_URL%/}"
 # The reviewer agent delivers through bin/hive-review-verdict.sh, which reads
@@ -173,8 +199,10 @@ else
   ITEM_NOUN="PRs"
   PRESENCE_KIND="review"
 fi
-# Optional comma-separated allowlist of owner/name repos. reviewable_rows reads
-# it through REPOS to skip queue rows the farm's grant does not cover.
+# Optional comma-separated allowlist of owner/name (or owner/*) repos.
+# reviewable_rows reads it through REPOS to skip queue rows the farm's grant
+# does not cover; the wildcard form matches the broker allowlist the brokered
+# generator hands down, so a whole-owner grant does not filter out every row.
 REPOS="${HIVE_REVIEWER_FARM_REPOS:-}"
 STATE="${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}"
 STOP_MARKER="$STATE/stopped"
@@ -314,6 +342,12 @@ TURN_NOT_DELIVERED=75
 log() { printf '%s [reviewer-farm] %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*"; }
 
 load_token() {
+  if clanker_broker_enabled; then
+    # The broker holds the token. Nothing is read from the environment or a
+    # file, so there is no direct path to fall back to.
+    TOKEN="$CLANKER_BROKER_PLACEHOLDER"
+    return 0
+  fi
   if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
     TOKEN="$HIVE_REVIEWER_TOKEN"
   else
@@ -718,7 +752,9 @@ reviewable_rows() {
       | select(((.claimed_by // "") == "")
           or ((env.HIVE_LANE_CLAIM_INSTANCE // "") as $me | ($me != "") and (.claimed_by | endswith("#" + $me)))
           or ((.claim_expires_at | lane_claim_expiry) as $expiry | $expiry != null and $expiry <= now))
-      | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
+      | select(($allow | length) == 0
+          or (.repo as $r | any($allow[]; . == $r
+              or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))))
       | [.repo, (.number|tostring), (.head_sha // ""),
          ((.title // "") | gsub("[\\n\\r]"; " ")),
          ((.url // "") | gsub("[\\n\\r]"; " ")),
@@ -734,7 +770,9 @@ reviewable_rows() {
         or ((env.HIVE_LANE_CLAIM_INSTANCE // "") as $me | ($me != "") and (.claimed_by | endswith("#" + $me)))
         or ((.claim_expires_at | lane_claim_expiry) as $expiry | $expiry != null and $expiry <= now))
     | select((.pending_since // "") == "")
-    | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
+    | select(($allow | length) == 0
+        or (.repo as $r | any($allow[]; . == $r
+            or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))))
     | select(($self_owner == "true") or ($self | length) == 0 or ((.author // "") | ascii_downcase) != ($self | ascii_downcase))
     | [.repo, (.number|tostring), (.head_sha // "")] | join("\u001f")'
 }
@@ -1149,6 +1187,9 @@ run_review() {
     : >"$TURN_OUTCOME_FILE"
   fi
   prompt="$(build_prompt "$repo" "$number" "$sha" "$title" "$url" "$source")"
+  if clanker_broker_enabled; then
+    prompt+=$'\n\n'"$(clanker_broker_prompt_note)"
+  fi
   # There is no spool on this path (hivecommons/hive#25925). The off-pod
   # reviewer delivers over HTTP and the verdict API's answer is the completion
   # signal, so the farm hard-disables the spool shim for the agent
@@ -1680,8 +1721,52 @@ on_worker_signal() {
   exit 143
 }
 
+# The lane kind the hive reports for an adjudicator role (role-work `lane`).
+ADJUDICATION_LANE_KIND="adjudication_queue"
+FARM_LANE_KIND=""
+
+# farm_lane_kind prints the lane kind the hive resolves for this farm's role,
+# or nothing when the hive did not answer 200 (unreachable, or the role is not
+# permitted yet).
+farm_lane_kind() {
+  auth_curl "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=1" 2>/dev/null | jq -r '.lane // empty' 2>/dev/null
+}
+
+# hand_over_to_lane_worker <id> replaces this worker with scanner-worker.sh
+# running the farm's role. exec keeps the PID, so the pid file this worker
+# wrote (and anything probing it) stays true; the traps are dropped first so
+# the pid file is not removed on the way out. The token is handed over through
+# the environment or its file, never on a command line.
+hand_over_to_lane_worker() {
+  local id="$1" once_arg=()
+  log "worker $id: role $ROLE works the adjudication lane, not the review queue; handing over to scanner-worker.sh"
+  trap - EXIT INT TERM
+  export HIVE_SCANNER_ROLE="$ROLE"
+  export HIVE_SCANNER_WORKER_ID="$id"
+  export HIVE_SCANNER_WORKER_STATE="$STATE/lane-worker-$id"
+  export HIVE_SCANNER_LEDGER="$STATE/lane-ledger"
+  export HIVE_SCANNER_POLL_SEC="$POLL_SEC"
+  # The farm's repo allowlist bounds the lane worker too.
+  export HIVE_SCANNER_REPOS="${REPOS:-${HIVE_SCANNER_REPOS:-}}"
+  export HIVE_SCANNER_CONFIG="${HIVE_SCANNER_CONFIG:-/dev/null}"
+  if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
+    export HIVE_SCANNER_TOKEN="$HIVE_REVIEWER_TOKEN"
+  else
+    export HIVE_SCANNER_TOKEN_FILE="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
+  fi
+  if [[ -n "${HIVE_REVIEWER_FARM_AGENT_CMD:-}" ]]; then
+    export HIVE_SCANNER_AGENT_CMD="$HIVE_REVIEWER_FARM_AGENT_CMD"
+  fi
+  if [[ -n "${HIVE_REVIEWER_FARM_AGENT_BIN:-}" ]]; then
+    export HIVE_SCANNER_AGENT_BIN="$HIVE_REVIEWER_FARM_AGENT_BIN"
+  fi
+  [[ -n "${FARM_WORKER_ONCE:-}" ]] && once_arg=(--once)
+  exec "$BIN_DIR/scanner-worker.sh" run ${once_arg[@]+"${once_arg[@]}"}
+}
+
 run_worker() {
   local id="$1" once="${2:-}"
+  FARM_WORKER_ONCE="$once"
   WORKER_ID="$id"
   WORKER_PID_FILE="$PID_DIR/worker-$id.pid"
   CURRENT_REPO=""
@@ -1729,6 +1814,16 @@ run_worker() {
       [[ -n "$once" ]] && return 1
       nap "$POLL_SEC"
       continue
+    fi
+    # A role whose lane is the adjudication queue does not review: it is
+    # handed to the lane worker, which runs the adjudication contract. Asked
+    # once the hive answers (a refused gate answers nothing, so it is asked
+    # again next cycle); never asked for the reviewer role itself.
+    if [[ "$ROLE" != "reviewer" && -z "$FARM_LANE_KIND" ]]; then
+      FARM_LANE_KIND="$(farm_lane_kind || true)"
+      if [[ "$FARM_LANE_KIND" == "$ADJUDICATION_LANE_KIND" ]]; then
+        hand_over_to_lane_worker "$id"
+      fi
     fi
     # Start the presence heartbeat once the token exists: every beat carries
     # the worker's current item, so the hive lists the runner whether it is

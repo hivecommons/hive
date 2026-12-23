@@ -455,14 +455,24 @@ func closingLinkAsk(reason string) string {
 	if prefix == prstage.ClosingContradictionReasonPrefix {
 		return fmt.Sprintf("The body says #%d stays open (`Refs … partial`) and also `Closes #%d`, so GitHub would close #%d on merge. Keep one: drop the closing keyword, or the partial note. No new commit is needed.", n, n, n)
 	}
+	if prefix == prstage.ClosingContradictionCommitReasonPrefix {
+		return fmt.Sprintf("A commit message on this PR's head closes #%d (`Fixes #%d` or another closing keyword), but the PR body says #%d stays open, so GitHub would close #%d on merge. Keep one: reword that commit message so it only refers to the issue (`Refs #%d`) and push it, or, if this PR does finish #%d, replace the stays-open note in the PR body with `Closes #%d`.", n, n, n, n, n, n, n)
+	}
 	return fmt.Sprintf("`fix #%d` (or another closing keyword) in the PR body or a commit message closes pull request #%d on merge; write `same change as #%d` instead.", n, n, n)
 }
 
-// nudgeHoldSentence says what releases the PR. A contradiction lives only in
-// the PR body, so editing the body is enough; anything else needs a new head.
+// nudgeHoldSentence says what releases the PR. A body contradiction lives only
+// in the PR body, so editing the body is enough. A commit-message
+// contradiction (hivecommons/hive#26452) is released by a reworded commit
+// message or by a body edit. Anything else needs a new head.
 func nudgeHoldSentence(reason string) string {
-	if prefix, _, ok := prstage.ParseClosingLinkReason(reason); ok && prefix == prstage.ClosingContradictionReasonPrefix {
-		return "The hive will not merge it until the PR body is fixed."
+	if prefix, _, ok := prstage.ParseClosingLinkReason(reason); ok {
+		switch prefix {
+		case prstage.ClosingContradictionReasonPrefix:
+			return "The hive will not merge it until the PR body is fixed."
+		case prstage.ClosingContradictionCommitReasonPrefix:
+			return "The hive will not merge it until the commit message or the PR body is fixed."
+		}
 	}
 	return "The hive will not merge it until the head changes."
 }

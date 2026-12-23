@@ -176,7 +176,7 @@ func TestOneFixerDispatchFirstThenLaneClaimHeldByName(t *testing.T) {
 
 	// The lane row names that one holder through its existing fields, so the
 	// listing does not offer what the claim refuses.
-	items, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	items, _, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
 	found := false
 	for _, it := range items {
 		if it.Number != oneFixerPR {

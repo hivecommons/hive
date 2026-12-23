@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // These tests assert OBSERVABLE behaviour: that a real Close frame with code
@@ -202,8 +204,8 @@ func TestDrainForShutdownClosesEveryConnection(t *testing.T) {
 func TestDrainForShutdownIsBounded(t *testing.T) {
 	// Sockets whose peer has vanished: the close-frame write can block against
 	// wsCloseFrameDeadline, which is the stall this budget exists to bound.
-	conns := make(map[string]*ContributorConnection, maxWSConnections)
-	for i := 0; i < maxWSConnections; i++ {
+	conns := make(map[string]*ContributorConnection, config.DefaultMaxRelayConnections)
+	for i := 0; i < config.DefaultMaxRelayConnections; i++ {
 		p := newDrainTestPeer(t)
 		// Kill the client end without a handshake so the server-side write has no
 		// reader.
@@ -223,7 +225,7 @@ func TestDrainForShutdownIsBounded(t *testing.T) {
 	if elapsed > limit {
 		t.Errorf("drain of %d dead sockets took %v, want <= %v — an unbounded drain "+
 			"can outlive terminationGracePeriodSeconds and get SIGKILLed mid-shutdown",
-			maxWSConnections, elapsed, limit)
+			config.DefaultMaxRelayConnections, elapsed, limit)
 	}
 }
 
@@ -318,7 +320,7 @@ func TestDrainForShutdownHandlesEmptyAndNilSafely(t *testing.T) {
 // implementation inherited from cleanupLoop: sockets are snapshotted under
 // h.mu and closed OUTSIDE it. Holding the hub-wide lock across a close frame
 // that can block for wsCloseFrameDeadline per wedged peer would stall every
-// other hub operation for up to maxWSConnections seconds.
+// other hub operation for up to one second per connection under the cap.
 //
 // Asserted behaviourally: while the drain is running against a dead peer,
 // another goroutine must still be able to acquire the hub lock.

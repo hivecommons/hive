@@ -22,6 +22,7 @@ on:
       - '.github/workflows/go-security-analysis.yml'
       # Any workflow edit can change a required check's concurrency (#18578).
       - '.github/scripts/test-required-check-concurrency.py'
+      - '.github/scripts/test-changelog-guard-autofix-head.py'
       - '.github/workflows/*.yml'
   push:
     branches: [v5, v6, v7]
@@ -45,6 +46,7 @@ on:
       - '.github/workflows/go-security-analysis.yml'
       # Any workflow edit can change a required check's concurrency (#18578).
       - '.github/scripts/test-required-check-concurrency.py'
+      - '.github/scripts/test-changelog-guard-autofix-head.py'
       - '.github/workflows/*.yml'
 
 concurrency:
@@ -79,3 +81,5 @@ jobs:
         run: python3 .github/scripts/test-native-queue-workflows.py
       - name: Required checks are never cancelled by same-head re-checks (#18578)
         run: python3 .github/scripts/test-required-check-concurrency.py
+      - name: Changelog autofix commits on the PR head, not the merge ref
+        run: python3 .github/scripts/test-changelog-guard-autofix-head.py

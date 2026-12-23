@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -636,5 +637,51 @@ func TestStageTrackerDecisionForkRehomeRefusedDropsPersonTakeover(t *testing.T) 
 	}
 	if strings.Contains(d.Blocker, "takeover timer") {
 		t.Fatalf("blocker = %q", d.Blocker)
+	}
+}
+
+const (
+	// The review-verdicts file measured on a hosted hive on 2026-12-23 held
+	// about 8,000 aggregates; its board had about 150 open pull requests.
+	verdictLookupAggregates = 8000
+	verdictLookupRows       = 150
+	// verdictLookupBound is generous for a loaded CI runner under -race;
+	// normalizing every aggregate on every lookup takes far longer.
+	verdictLookupBound = 5 * time.Second
+)
+
+// A lookup normalizes the asked PR's aggregates only. On the measured sizes,
+// normalizing all of them for each row held every preview of a PR for about
+// 30 seconds.
+func TestStageTrackerVerdictLookupCostDoesNotGrowWithOtherPRs(t *testing.T) {
+	prose := strings.Repeat("the change reads well and keeps the existing behaviour. ", 60)
+	at := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	art := &review.Artifact{}
+	for i := 0; i < verdictLookupAggregates; i++ {
+		art.Items = append(art.Items, review.Aggregate{
+			Repo: "o/r", Number: i + 1, HeadSHA: fmt.Sprintf("%040x", i+1), RecordedAt: at,
+			Verdict: review.VerdictChangesRequested, FixCycle: true, Reasons: []string{prose},
+		})
+	}
+	// A newer verdict on the same head wins, whatever its position.
+	newer := art.Items[4]
+	newer.RecordedAt, newer.Reasons = at.Add(time.Hour), []string{"newer"}
+	art.Items = append(art.Items, newer)
+
+	start := time.Now()
+	lookup := stageTrackerDecisionVerdictLookup(art)
+	for n := 1; n <= verdictLookupRows; n++ {
+		if a, ok := lookup("O/R", n, fmt.Sprintf("%040x", n), false); !ok || a.Number != n {
+			t.Fatalf("PR %d: found=%v number=%d", n, ok, a.Number)
+		}
+		if _, ok := lookup("other/repo", n, fmt.Sprintf("%040x", n), true); ok {
+			t.Fatalf("PR %d matched another repository's verdict", n)
+		}
+	}
+	if took := time.Since(start); took > verdictLookupBound {
+		t.Fatalf("%d rows over %d aggregates took %v", verdictLookupRows, verdictLookupAggregates, took)
+	}
+	if a, _ := lookup("o/r", 5, fmt.Sprintf("%040x", 5), false); len(a.Reasons) != 1 || a.Reasons[0] != "newer" {
+		t.Fatalf("PR 5 = %+v, want the newest aggregate", a.Reasons)
 	}
 }

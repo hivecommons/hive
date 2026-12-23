@@ -213,6 +213,10 @@ project:
 #   # stay while paused; past this the task is released with no failure
 #   # booked. 0 refuses pauses. Default 3600, capped at 14400 (4 hours).
 #   pause_max_hold_s: 3600
+#   # Most contributor relay WebSockets the hub holds at once, authenticated
+#   # or still authenticating (hivecommons/hive#26297). A dial past it gets
+#   # 503. Default 50, capped at 1000.
+#   max_relay_connections: 50
 
 # GitHub App / PR policy. The #5117 self-authorization hold defaults on through
 # ACMM L5 and off at ACMM L6 (Autonomous). App-authored PRs whose only

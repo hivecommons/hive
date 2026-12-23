@@ -178,7 +178,7 @@
           </div>
         </div>
 
-        <div class="config-field">
+        <div class="config-field" data-setting-key="hub.clanker_agent_roles">
           <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR, so the hive reports that agent as running in the ClankeR rather than in the hive. This is a SEPARATE, STRICTER path than Contributor Agent Roles above: being delegatable to a contributor relay never makes a role runnable by a ClankeR, and scanner is refused here by default even though it is delegatable there. Both this list and the grants below ship EMPTY, so no contributor and no role is permitted until you tick one here and add a grant for that same role below. supervisor is never runnable by a ClankeR.`)}</label>
           <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role hub.clanker_agent_grants[].max_runners"></span>
           <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
@@ -188,6 +188,7 @@
               const lane = clankerLanes[r] || {};
               const laneLabel = lane.lane === 'review_queue' ? 'review queue'
                 : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
+                : lane.lane === 'adjudication_queue' ? 'adjudication queue (escalated hive pull requests; lifting needs-human is the separate switch below)'
                 : lane.lane === 'issue_lane' ? 'issue lane' : '';
               const hasLane = laneLabel !== '';
               const note = hasLane
@@ -204,6 +205,12 @@
             }).join('')}
             ${clankerNeverNames.length === 0 ? '' : '<div class="config-help clanker-help" id="hub-clanker-never-runnable">Never runnable by a ClankeR, whatever is ticked: ' + clankerNeverNames.map(function(r) { return esc(r) + ' (' + esc(String(clankerNever[r] || '')) + ')'; }).join('; ') + '. Every other role follows the agents this hive has configured.</div>'}
           </div>
+        </div>
+
+        <div class="config-toggle">
+          <div class="config-toggle-switch ${hub.clanker_adjudicator_lifts_needs_human ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="hub" data-key="clanker_adjudicator_lifts_needs_human"></div>
+          <span class="config-toggle-label">ClankeR adjudicator may lift needs-human ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR adjudicator may lift needs-human', `Off by default, and separate from the adjudicator role tick and its grant. Off: a ClankeR adjudicator's REPAIR or DE-ESCALATE verdict is recorded and handed to a maintainer, and needs-human stays until a trusted merger replies /hive approve. On: the hive lifts a needs-human it applied itself as soon as the verdict is delivered, so the pull request can merge on green with no person involved. A needs-human a person applied is never lifted by a ClankeR verdict.`)}</span>
+          <span hidden data-setting-keys="hub.clanker_adjudicator_lifts_needs_human"></span>
         </div>
 
         <div class="config-field">
@@ -386,6 +393,12 @@
             <input id="hub-set-${key}" type="password" autocomplete="new-password" placeholder="${esc(isSet ? 'Configured — enter a new value to change, or save an empty value to clear.' : 'not set')}" data-change-action="markDirty" data-arg0="hub" data-arg1="${key}" data-arg-types="s,s,v" ${dis}>
             <div class="config-help">${help}</div>
           </div>`;
+      const list = (key, label, path, values, placeholder, help, tip) => `
+          <div class="config-field">
+            <label for="hub-set-${key}">${esc(label)} ${yamlHint(path)} ${mark(label, tip)}</label>
+            <input id="hub-set-${key}" type="text" data-ux-tier="advanced" value="${esc((values || []).join(', '))}" placeholder="${esc(placeholder)}" data-change-action="markCSVDirty" data-arg0="hub" data-arg1="${key}" data-arg-types="s,s,w" ${dis}>
+            <div class="config-help">${help}</div>
+          </div>`;
       return `
         <hr class="config-section-rule">
         <h4 class="settings-subsection-title">Hub settings</h4>
@@ -409,6 +422,25 @@
           </div>
           ${roRow('Already-done unverified hold (days)', 'hub.contribute_already_done_unverified_hold_days', shown(st.contribute_already_done_unverified_hold_days || ''), 'deprecated alias of contribute_already_done_hold_days; set in hive.yaml')}
           ${roRow('Close already-done issues', 'hub.contribute_close_already_done', shown(st.contribute_close_already_done ? 'true' : 'false'), 'deprecated compatibility key, no longer read; set in hive.yaml')}
+        </div>
+        <div class="card-inset mt-5">
+          <div class="settings-subsection-title">Priority items</div>
+          <div class="config-help">Which items the hive hands out first: an item starred by a user whose role counts, an issue opened by an end-user customer, or an item with a high-priority label. It changes order only, never what a worker may take. See docs/clanker-hive-agent-roles.md.</div>
+          ${toggle('priority_items_enabled', 'Hand out priority items first', 'hub.priority_items.enabled', st.priority_items_enabled !== false, 'on by default.' + live, 'Off: no item is marked as a priority item and every lane keeps its earlier order.')}
+          ${toggle('priority_items_stars', 'A star makes an item a priority item', 'hub.priority_items.stars', st.priority_items_stars !== false, 'on by default.' + live, 'Only a star set by a user whose dashboard role is listed under Roles whose stars count is read.')}
+          ${toggle('priority_items_end_user_issues', 'An end-user customer issue is a priority item', 'hub.priority_items.end_user_issues', st.priority_items_end_user_issues !== false, 'on by default.' + live, 'Off: such an issue keeps the place the earlier ranking gives it and is not marked.')}
+          <div class="config-field-row">
+            ${list('priority_items_star_roles', 'Roles whose stars count', 'hub.priority_items.star_roles[]', st.priority_items_star_roles, 'owner', 'Comma-separated dashboard roles: owner, merger, read-write, read. Empty restores the default (owner).' + live, 'A star set by a user holding one of these roles makes the item a priority item. To stop every star from counting, turn the star switch off.')}
+            ${select('priority_items_min_label_priority', 'Lowest label priority that counts', 'hub.priority_items.min_label_priority', st.priority_items_min_label_priority || 'high', ['urgent', 'high', 'medium', 'low', 'off'], 'high by default. off takes no label from the governor label priority mapping.' + live, 'A label the governor label priority mapping puts at or above this level makes an item a priority item.')}
+          </div>
+          <div class="config-field-row">
+            ${list('priority_items_labels', 'Further high-priority labels', 'hub.priority_items.labels[]', st.priority_items_labels, 'priority/high', 'Comma-separated labels. Empty restores the default (priority/high). The hold label is refused.' + live, 'Labels that make an item a priority item in addition to the mapped ones. An explicit empty list can only be written in hive.yaml.')}
+            <div class="config-field">
+              <label for="hub-set-priority_items_ordinary_after">Priority items before one ordinary item ${yamlHint('hub.priority_items.ordinary_after')} ${mark('Priority items before one ordinary item', 'The starvation guard: after this many priority items in a row, one ordinary item is offered. 0 offers every priority item first.')}</label>
+              <input id="hub-set-priority_items_ordinary_after" type="number" data-ux-tier="advanced" min="0" max="1000" step="1" value="${esc(String(typeof st.priority_items_ordinary_after === 'number' ? st.priority_items_ordinary_after : 3))}" data-change-action="markDirty" data-arg0="hub" data-arg1="priority_items_ordinary_after" data-arg-types="s,s,V" ${dis}>
+              <div class="config-help">0 to 1000, 3 by default. An emptied box changes nothing.${live}</div>
+            </div>
+          </div>
         </div>
         <div class="card-inset mt-5">
           <div class="settings-subsection-title">Head-to-head evaluation</div>

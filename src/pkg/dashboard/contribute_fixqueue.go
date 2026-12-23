@@ -756,6 +756,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// pending fix on is not this relay's to take either, so the preview
 		// skips to the next candidate while the pending fix stands.
 		takeable = h.withoutResidentHeldFixes(takeable, queued)
+		// Fixes outside merge trains first; a waiting train member is not
+		// taken for rework that is only its base (hivecommons/hive#26263).
+		takeable = h.withoutTrainWaitingFixes(takeable, queued, time.Now())
 		// At a `ready`, rework nobody holds is shared in turn across the
 		// contributors waiting for it, after the pull request's own
 		// contributor had its window (hivecommons/hive#26265). A push to a
@@ -959,7 +962,11 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		}
 		state, reason, err := h.fixPRStateOf(context.Background(), it)
 		if err != nil {
-			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "pr", it.Key(), "error", err)
+			if fixPRReadDeferred(err) {
+				h.logger.Debug("[contribute-ws] fix queue: PR state read deferred by api pacing; holding the dispatch", "pr", it.Key(), "error", err)
+			} else {
+				h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "pr", it.Key(), "error", err)
+			}
 			return dropped, true
 		}
 		if state == fixPRStateArchived {
@@ -2090,9 +2097,9 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	sched := h.fixQueue()
 	lentKey := h.fixPushKeyOf(msg.TaskID)
 	defer h.endFixPushKey(msg.TaskID)
-	if relayDidNotTakeFix(msg) {
-		// The relay never started the fix (it was polling another hive):
-		// nothing about the PR failed, so no attempt is booked toward
+	if relayDidNotTakeFix(msg) || lentPushUnusable(lentKey, msg) {
+		// The relay never started the fix (it was polling another hive), or
+		// handed it back because it could not use its push key: nothing about the PR failed, so no attempt is booked toward
 		// fixTaskMaxAttempts.
 		returned := sched.Return(user, msg.TaskID, fixTaskRetryBackoff)
 		for _, it := range returned {
