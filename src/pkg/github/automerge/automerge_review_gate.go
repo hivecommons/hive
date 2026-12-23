@@ -113,16 +113,6 @@ type ReviewGate struct {
 	Shadow func() bool
 	// Verdict resolves the swarm verdict for a head. nil reads as no bundle.
 	Verdict ReviewGateVerdictFunc
-	// Collect folds the perspective reports recorded for a head since the
-	// verdict artifact was last refreshed into that artifact, and reports
-	// whether it refreshed anything. The gate calls it only for a head it is
-	// about to read as no-review-bundle or awaiting-review-approval, then
-	// reads Verdict again: a verdict is recorded as per-perspective reports
-	// at once and aggregated by the governor's next eval cycle, and a gate
-	// that read only the aggregate held a fully reviewed head until that
-	// cycle ran (hivecommons/hive#26132). labels are the PR's label names.
-	// nil reads the artifact as it stands.
-	Collect func(repo string, number int, head string, labels []string) bool
 	// DispatchEnabled reports whether the review planner is dispatching for
 	// new heads at all. nil is treated as true so existing callers keep the
 	// historical no-review-bundle wording. When it returns false and the head
@@ -212,29 +202,6 @@ func reviewGateOutcome(v ReviewGateVerdict) string {
 	}
 }
 
-// reviewGateOutcomeOwesVerdict reports whether outcome says the swarm has
-// not settled the head: no aggregate at all, or one still being collected.
-// These are the two outcomes a report recorded after the last artifact
-// refresh can change, and the two for which the reviewer lane still offers
-// the head (ReviewQueueEntry.Reviewed false, or ReviewIncomplete).
-func reviewGateOutcomeOwesVerdict(outcome string) bool {
-	return outcome == ReviewGateOutcomeNoBundle || outcome == ReviewGateOutcomeAwaiting
-}
-
-// reviewGateLabelNames lists the PR's label names; nil without a PR.
-func reviewGateLabelNames(pr *gh.PullRequest) []string {
-	if pr == nil {
-		return nil
-	}
-	names := make([]string, 0, len(pr.Labels))
-	for _, label := range pr.Labels {
-		if name := strings.TrimSpace(label.GetName()); name != "" {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
 // SetReviewGate installs (or, with nil, removes) the review gate consulted
 // by trySweepSelfAuthoredPR.
 func (c *Engine) SetReviewGate(gate *ReviewGate) {
@@ -289,15 +256,6 @@ func (c *Engine) mergeReviewGate(ctx context.Context, displayRepo, owner, repo, 
 		verdict = gate.Verdict(fullRepo, number, head)
 	}
 	outcome := reviewGateOutcome(verdict)
-	// The reviewers may have recorded this head since the artifact was last
-	// refreshed. Fold what is on file in before calling the head unreviewed,
-	// so the gate judges the verdict that was recorded, not the one the
-	// last eval cycle happened to have aggregated.
-	if reviewGateOutcomeOwesVerdict(outcome) && gate.Collect != nil && gate.Verdict != nil &&
-		gate.Collect(fullRepo, number, head, reviewGateLabelNames(pr)) {
-		verdict = gate.Verdict(fullRepo, number, head)
-		outcome = reviewGateOutcome(verdict)
-	}
 	// A missing bundle is only a review-in-progress while the planner is
 	// dispatching. With review dispatch off, no artifact can ever appear for
 	// this head: say so, so an operator is not left waiting for a review that

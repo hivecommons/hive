@@ -134,7 +134,7 @@
       lines.push(who + ' chose ' + label + ' · ' + agentNowClockTime(atMs, nowMs) + ' (' + ago + ') · ' + stageTrackerActedOutcomeWords(a) + '.');
       if (a.progress && state !== 'executing' && state !== 'blocked' && state !== 'failed') lines.push('Hive now: ' + stageTrackerActedPlain(a.progress) + '.');
       if (a.human) lines.push('You can: ' + a.human);
-      else if (state === 'executing') lines.push(a.action === 'release-queue' ? 'Nothing for you to do: the badge updates when the relay\'s run ends.' : 'Nothing for you to do — the badge updates when the adoption lands.');
+      else if (state === 'executing') lines.push('Nothing for you to do — the badge updates when the adoption lands.');
       if (a.note) lines.push('Your note: ' + a.note);
       const options = stageTrackerActedOptions(src.item, a, state);
       if (options) lines.push('Options: ' + options + '.');
@@ -182,18 +182,11 @@
       if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return '';
       nowMs = Number(nowMs) || Date.now();
       const a = src.action;
-      // The window runs from the newest fact: the click, or what the hive
-      // reports happened to it later (progress_at, hivecommons/hive#26254).
-      const atMs = Math.max(Date.parse(a.at || '') || 0, Date.parse(a.progress_at || '') || 0);
-      if (!atMs) return '';
+      const atMs = Date.parse(a.at || '');
+      if (!atMs || nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
       let state = stageTrackerActedState(a, nowMs);
       const dec = src.item.decided || item.decided;
       if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
-      // A release that produced nothing stays on the row until something
-      // changes: it names what to press, and a line that expired left the
-      // row offering the same button with no reason (hivecommons/hive#26254).
-      const standing = stageTrackerRowResultStanding(a, state);
-      if (!standing && nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
       const kind = (a.outcome === 'no-op' || a.outcome === 'no-effect') && state !== 'addressed' ? 'nochange' : state;
       const label = stageTrackerActedLabel(a.action).replace(/…$/, '');
       const stageNow = stageTrackerActedStageName(src.item.stage);
@@ -202,7 +195,6 @@
       let text;
       if (kind === 'addressed') text = '✓ ' + label + ' · done — now at ' + stageNow;
       else if (kind === 'nochange') text = label + ' changed nothing' + (inTheWay ? ' — still in the way: ' + inTheWay : '');
-      else if (kind === 'stuck' && a.progress) text = label + ' · ' + stageTrackerActedPlain(a.progress) + '.' + (a.human ? ' ' + a.human : '');
       else if (kind === 'stuck') text = label + ' · still at ' + stageNow + (inTheWay ? ' — still in the way: ' + inTheWay : '');
       else if (kind === 'failed') text = label + ' failed — ' + (a.detail ? stageTrackerActedPlain(a.detail) : 'try again, or act on GitHub');
       else if (kind === 'blocked') text = label + ' blocked — ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive lacks a permission it needs');
@@ -211,14 +203,7 @@
       else text = '✓ ' + label + (words ? ' · ' + words : '') + ' · waiting for the hive to pick it up' + (a.progress ? ' · hive now: ' + stageTrackerActedPlain(a.progress) : '');
       const me = !a.actor || (window._hiveUser && String(a.actor).toLowerCase() === String(window._hiveUser).toLowerCase());
       if (!me) text += ' (by @' + a.actor + ')';
-      const until = standing ? '' : ` data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}"`;
-      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}"${until}>${esc(text)}</p>`;
-    }
-    // Pure: does this result stay on the row past the ten-minute window? Only
-    // a release to the fix queue that is stuck with something for the owner
-    // to press (hivecommons/hive#26254).
-    function stageTrackerRowResultStanding(action, state) {
-      return !!action && action.action === 'release-queue' && state === 'stuck' && !!action.progress && !!action.human;
+      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}" data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}">${esc(text)}</p>`;
     }
     // Drop row results whose window has passed: a quiet hive sends no new
     // payload, so the 10 s tracker clock (stageTrackerTickClock) removes

@@ -17,16 +17,12 @@ v5 was the stable line after the 2026-09-21 cut-over, when `stable`,
 ([#7721](https://github.com/hivecommons/hive/issues/7721),
 [release channels](release-channels.md)).
 
-v4 reached its announced end-of-life on **2026-12-21**
+v4 is feature-frozen and receives security and critical fixes only until
+**2026-12-21**, its announced EOL date
 ([#8168](https://github.com/hivecommons/hive/issues/8168),
-[ROADMAP.md](../../ROADMAP.md#v4--maintenance-line)): no further v4 releases or
-image retags are produced. The line was retired from CI on 2026-12-11
-([#23260](https://github.com/hivecommons/hive/pull/23260)) and the closure was
-recorded on 2026-12-22
-([#26084](https://github.com/hivecommons/hive/issues/26084)). If you are still
-running `v4-latest`, a v4 short-SHA tag, or manifests copied from the v4
-branch, move to `stable` or `candidate` now — v4 receives no further fixes of
-any kind.
+[ROADMAP.md](../../ROADMAP.md#v4--maintenance-line)). If you are still running
+`v4-latest`, a v4 short-SHA tag, or manifests copied from the v4 branch, plan an
+operator-owned move to `stable` or `candidate` before that date.
 
 The config-file part is intentionally low-risk: comparing `src/hive.yaml.example`
 on `origin/v4` with this branch found **no removed or renamed documented keys**.
@@ -71,9 +67,7 @@ which digest is actually serving.
 | 2026-09-21 | Hub Admin emergency cut-over moved `stable`, `candidate`, and `latest` to v5 and `edge` to v6; v4 feature freeze took effect at SHA `c354a5008` ([#7721](https://github.com/hivecommons/hive/issues/7721)). |
 | 2026-09-21 | First v5 `stable` promotion used `soak-hours=0`; post-hoc soak evidence and rollback digests are tracked in [#8062](https://github.com/hivecommons/hive/issues/8062). |
 | 2026-09-22 | v4 EOL date set to **2026-12-21** ([#8168](https://github.com/hivecommons/hive/issues/8168)). |
-| 2026-12-11 | v4 retired from CI: dropped from `release_lines` by [#23260](https://github.com/hivecommons/hive/pull/23260). |
 | 2026-12-21 | v4 EOL: no further v4 releases or image retags are expected after this date ([ROADMAP.md](../../ROADMAP.md#v4--maintenance-line)). |
-| 2026-12-22 | Closure recorded: the CI retirement plus the surviving branch protection is the accepted end state ([#26084](https://github.com/hivecommons/hive/issues/26084)). |
 
 ## Configuration deltas
 

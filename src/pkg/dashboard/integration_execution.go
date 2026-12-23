@@ -23,60 +23,41 @@ func (s *Server) SetIntegrationExecutionEvaluators(prepare, promote automerge.In
 }
 
 func (s *Server) integrationExecutionStore() (*integration.Store, error) {
-	rt := &s.integration
-	rt.openMu.Lock()
-	defer rt.openMu.Unlock()
-	now := time.Now()
-	if rt.executionOpened || now.Before(rt.executionOpenRetryAt) {
-		return rt.executionStore, rt.executionErr
-	}
-	s.applyIntegrationLockTiming()
-	rt.executionStore, rt.executionErr = s.openIntegrationExecution()
-	if integrationOpenSettled(rt.executionErr) {
-		rt.executionOpened = true
-	} else {
-		// Nothing was wired by the failed attempt, so the next one starts
-		// from the journal again.
-		rt.executionStore = nil
-		rt.executionOpenRetryAt = time.Now().Add(integrationOpenRetryInterval)
-	}
-	return rt.executionStore, rt.executionErr
-}
-
-// openIntegrationExecution opens the execution journal and wires what hangs
-// off it. Called with openMu held.
-func (s *Server) openIntegrationExecution() (*integration.Store, error) {
-	path := s.integration.executionPath
-	if path == "" {
-		path = filepath.Join(filepath.Dir(taskLeasesFile), "integration-execution-v2.jsonl")
-	}
-	store, err := integration.OpenExecution(path)
-	if err != nil {
-		return store, err
-	}
-	if s.integration.executionIdentity, err = integration.OpenExecutionIdentity(path + ".identity"); err != nil {
-		return store, err
-	}
-	ledger, err := mutation.OpenLedgerScoped(path+".claims", 1, mutation.TargetWriterScope)
-	if err != nil {
-		return store, err
-	}
-	journal, err := mutation.OpenJournal(path + ".mutations")
-	if err != nil {
-		return store, err
-	}
-	s.integration.executionBoundary = &mutation.Boundary{
-		Holder: s.integration.executionIdentity.ID, TTL: integrationReconcileTimeout,
-		Executor: mutation.Executor{Ledger: ledger, Journal: journal, Mode: "enforce"},
-		Mode: func() string {
-			if s.integrationConfig().Execution.Effective().Mode == config.IntegrationEnforce {
-				return "enforce"
+	s.integration.executionOnce.Do(func() {
+		path := s.integration.executionPath
+		if path == "" {
+			path = filepath.Join(filepath.Dir(taskLeasesFile), "integration-execution-v2.jsonl")
+		}
+		s.integration.executionStore, s.integration.executionErr = integration.OpenExecution(path)
+		if s.integration.executionErr == nil {
+			s.integration.executionIdentity, s.integration.executionErr =
+				integration.OpenExecutionIdentity(path + ".identity")
+		}
+		if s.integration.executionErr == nil {
+			ledger, err := mutation.OpenLedgerScoped(path+".claims", 1, mutation.TargetWriterScope)
+			if err != nil {
+				s.integration.executionErr = err
+				return
 			}
-			return "off"
-		},
-	}
-	s.integration.executionVerifier = ghpkg.NewIntegrationProducerVerifier()
-	return store, nil
+			journal, err := mutation.OpenJournal(path + ".mutations")
+			if err != nil {
+				s.integration.executionErr = err
+				return
+			}
+			s.integration.executionBoundary = &mutation.Boundary{
+				Holder: s.integration.executionIdentity.ID, TTL: integrationReconcileTimeout,
+				Executor: mutation.Executor{Ledger: ledger, Journal: journal, Mode: "enforce"},
+				Mode: func() string {
+					if s.integrationConfig().Execution.Effective().Mode == config.IntegrationEnforce {
+						return "enforce"
+					}
+					return "off"
+				},
+			}
+			s.integration.executionVerifier = ghpkg.NewIntegrationProducerVerifier()
+		}
+	})
+	return s.integration.executionStore, s.integration.executionErr
 }
 
 func executionEnrolledScope(cfg config.IntegrationExecutionConfig, repo, base string) (config.IntegrationExecutionScope, bool) {

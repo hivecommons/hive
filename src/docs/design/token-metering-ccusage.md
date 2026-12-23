@@ -1,7 +1,6 @@
 # Sourcing token metering from ccusage behind a tokens.Source seam
 
-Status: Accepted 2026-09-09 (#6234/#6242 closed as decided) — implementation
-tracked in #26111.
+Status: Proposed — discussion on #6234.
 
 RFC credit: this design turns the adopter RFC in
 [#6234](https://github.com/hivecommons/hive/issues/6234) into a reviewable plan

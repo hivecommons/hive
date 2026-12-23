@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -58,11 +59,6 @@ const (
 	ExternalVerdictRefusedRateLimit ExternalVerdictStatus = "rate_limited"
 	ExternalVerdictFailedPost       ExternalVerdictStatus = "post_failed"
 	ExternalVerdictFailedRecord     ExternalVerdictStatus = "record_failed"
-	// ExternalVerdictOverloaded: another submission for the same head was
-	// still posting or recording when this one's wait ran out. Nothing was
-	// read into the record, posted or charged; RetryAfter says when to send
-	// the same verdict again.
-	ExternalVerdictOverloaded ExternalVerdictStatus = "overloaded"
 	// ExternalVerdictCommentRecovered is a suppressed re-submit whose
 	// verdicts were already recorded and whose still-owed aggregated comment
 	// this call posted. Nothing new was recorded.
@@ -150,9 +146,7 @@ type ExternalVerdictResult struct {
 	// has room for this whole submission. The verdict is finished work, so
 	// the caller holds it and redelivers after this wait instead of
 	// discarding the review. Zero means waiting cannot help (the submission
-	// carries more verdicts than the limit admits in a whole window). An
-	// overloaded answer sets it too: the wait for the submission ahead on the
-	// same head.
+	// carries more verdicts than the limit admits in a whole window).
 	RetryAfter time.Duration
 }
 
@@ -183,11 +177,9 @@ type externalVerdictState struct {
 	// raise the limit above reviewerLimit, never lower it; nil keeps
 	// reviewerLimit for everyone.
 	reviewerLimitFor func(login string) int
-	// submitLocks serialises the duplicate check through the record per
-	// pull request head, so two identical submissions racing cannot both
-	// post, while submissions for different heads never wait on each other
-	// (external_verdict_serial.go).
-	submitLocks externalVerdictKeyedLock
+	// submitMu serialises the duplicate check through the record, so two
+	// identical submissions racing cannot both post.
+	submitMu sync.Mutex
 }
 
 // externalVerdictsInitMu guards the lazy creation of Client.externalVerdicts.
@@ -399,6 +391,10 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		return result(ExternalVerdictRefusedUnauthorized, reason)
 	}
 	state := c.externalVerdictState()
+	// Serialise the duplicate check through the record: two identical
+	// submissions racing must not both post and both record.
+	state.submitMu.Lock()
+	defer state.submitMu.Unlock()
 	raw := strings.TrimSpace(req.Report)
 	if raw == "" {
 		return result(ExternalVerdictRefusedShape, "external verdict requires a structured report")
@@ -429,12 +425,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	if reader == nil {
 		return ExternalVerdictResult{OK: false, Status: ExternalVerdictFailedRecord, Reason: "no PR reader configured"}, ErrNoGitHubClient
 	}
-	// The forge reads that decide admission (the pull request, its checks)
-	// run before any lock is taken and under their own deadline, so a slow
-	// forge delays this submission only.
-	readCtx, cancelRead := externalVerdictBounded(ctx, externalVerdictReadTimeout, true)
-	pr, err := reader.ReviewedPR(readCtx, repo, req.Number)
-	cancelRead()
+	pr, err := reader.ReviewedPR(ctx, repo, req.Number)
 	if err != nil {
 		return ExternalVerdictResult{OK: false, Status: ExternalVerdictFailedRecord, Reason: "could not read the PR: " + err.Error()}, err
 	}
@@ -481,38 +472,9 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// commit already being replaced, which is exactly what parked #25422.
 	// A CI read that fails refuses nothing: the verdict route must not fail
 	// closed on a GitHub outage.
-	ciCtx, cancelCI := externalVerdictBounded(ctx, externalVerdictReadTimeout, true)
-	red := externalVerdictHeadRed(c, ciCtx, repo, req.Number, currentHead, pr.Base)
-	cancelCI()
-	if externalVerdictRedHead(red) {
+	if red := externalVerdictHeadRed(c, ctx, repo, req.Number, currentHead, pr.Base); externalVerdictRedHead(red) {
 		return result(ExternalVerdictRefusedRedCI, fmt.Sprintf("the head is red (%s); the review swarm leaves it to the rework lane, so re-review when a green head exists", strings.Join(red, ", ")))
 	}
-
-	// Serialise the duplicate check through the record for THIS head: two
-	// identical submissions racing must not both post and both record, and a
-	// completing submission must see the perspective recorded just before
-	// it. A submission for any other head is not waited for. A wait that runs
-	// out is answered, with a Retry-After, rather than held until the
-	// client's own timeout cuts the connection.
-	unlock, locked := state.submitLocks.acquire(ctx, externalVerdictHeadKey(repo, req.Number, currentHead), externalVerdictHeadWait)
-	if !locked {
-		return ExternalVerdictResult{
-			OK:         false,
-			Status:     ExternalVerdictOverloaded,
-			Reason:     fmt.Sprintf("another verdict for %s#%d at head %s is still being posted and recorded; nothing was recorded for this one, send it again in %s", repo, req.Number, currentHead, externalVerdictOverloadRetryAfter),
-			HeadSHA:    currentHead,
-			RetryAfter: externalVerdictOverloadRetryAfter,
-		}, nil
-	}
-	defer unlock()
-	// From here the submission is admitted work: a caller that hangs up must
-	// not stop it between its post and its record, so each step below runs
-	// under its own deadline instead of the request's cancellation.
-	postCtx := func() (context.Context, context.CancelFunc) {
-		return externalVerdictBounded(ctx, externalVerdictPostTimeout, false)
-	}
-	recordCtx, cancelRecord := externalVerdictBounded(ctx, externalVerdictRecordTimeout, false)
-	defer cancelRecord()
 
 	// A perspective already recorded for this head is not re-recorded. On a
 	// hive where single-perspective turns have already run, a fan-out array
@@ -524,13 +486,10 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// single object therefore keeps its exact prior behaviour, since its one
 	// perspective is either new or wholly recorded.
 	dir := review.ReportDir("")
-	// One listing of the pull request's report files answers every
-	// perspective in the submission.
-	onDisk := externalVerdictReportFiles(dir, repo, req.Number)
 	admitted := make([]review.PerspectiveReport, 0, len(reports))
 	skipped := make([]string, 0, len(reports))
 	for i := range reports {
-		if externalVerdictStoredIn(dir, onDisk, reports[i].Perspective, currentHead) {
+		if externalVerdictStored(dir, repo, req.Number, reports[i].Perspective, currentHead) {
 			skipped = append(skipped, string(reports[i].Perspective))
 			continue
 		}
@@ -544,10 +503,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		// once, instead of leaving the PR without its review comment for good.
 		// Once the comment is on the PR the marker makes this fall through to
 		// the ordinary duplicate refusal.
-		recoverCtx, cancelRecover := postCtx()
-		recovered, ok := c.recoverExternalVerdictComment(recoverCtx, repo, req.Number, currentHead, login, req.Body, reports)
-		cancelRecover()
-		if ok {
+		if recovered, ok := c.recoverExternalVerdictComment(ctx, repo, req.Number, currentHead, login, req.Body, reports); ok {
 			return recovered, nil
 		}
 		return result(ExternalVerdictRefusedDuplicate, fmt.Sprintf("a verdict for %s#%d perspective %q at head %s is already recorded; a repeat is refused",
@@ -566,24 +522,12 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// The reviewer limit is the login's own, sized from the runners it is
 	// granted; the key stays the verified login, never the client-asserted
 	// worker instance.
-	//
-	// The admission is a reservation: it is handed back unless this
-	// submission leaves something behind (a posted review or a recorded
-	// verdict). A refusal found after it, a failed post or a failed record
-	// therefore costs the retry nothing.
 	reviewerLimit, prLimit := c.externalVerdictLimitsFor(login)
-	reason, retryAfter, releaseAdmission, ok := state.limiter.reserveN(login, externalVerdictPRKey(repo, req.Number), time.Now().UTC(), len(reports),
+	if reason, retryAfter, ok := state.limiter.admitN(login, externalVerdictPRKey(repo, req.Number), time.Now().UTC(), len(reports),
 		reviewerLimit, externalVerdictReviewerWindow,
-		prLimit, externalVerdictPRWindow)
-	if !ok {
+		prLimit, externalVerdictPRWindow); !ok {
 		return ExternalVerdictResult{OK: false, Status: ExternalVerdictRefusedRateLimit, Reason: reason, RetryAfter: retryAfter}, nil
 	}
-	spent := false
-	defer func() {
-		if !spent {
-			releaseAdmission()
-		}
-	}()
 
 	for i := range reports {
 		report := &reports[i]
@@ -709,20 +653,12 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		owed := c.externalVerdictHeadOwed(repo, req.Number, currentHead)
 		commentReports := externalVerdictCommentReports(repo, req.Number, currentHead, reports, owed, c.perspectives.List())
 		body := c.externalReviewBody(login, req.Body, commentReports)
-		ctxPost, cancelPost := postCtx()
-		err := post(ctxPost, repo, req.Number, &gh.PullRequestReviewRequest{
+		if err := post(ctx, repo, req.Number, &gh.PullRequestReviewRequest{
 			Event: gh.Ptr("COMMENT"),
 			Body:  gh.Ptr(body),
-		})
-		cancelPost()
-		if err != nil {
-			// Nothing was posted or recorded: the reservation goes back, and
-			// the same verdict can be sent again as it is.
+		}); err != nil {
 			return ExternalVerdictResult{OK: false, Status: ExternalVerdictFailedPost, Reason: "could not post the review: " + err.Error()}, err
 		}
-		// The review is on the pull request: the admission is spent whatever
-		// the record below comes to.
-		spent = true
 		// The comment now covers the head's owed set, so record it as posted:
 		// a suppressed submission that arrives afterwards (a capped asked set
 		// with the remaining configured perspectives delivered later, or a
@@ -733,8 +669,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}
 	}
 
-	recorded := c.recordReviewVerdict(recordCtx, verdictReq, "")
-	spent = spent || len(recorded) > 0
+	recorded := c.recordReviewVerdict(ctx, verdictReq, "")
 	if len(recorded) == 0 {
 		reason := "the review was posted but the verdict was not recorded; do not retry blindly, check the hive log"
 		if !postComment {
@@ -785,7 +720,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// The same follow-through the resident watcher performs after a recorded
 	// verdict: the evidence bundle and the activity notification.
 	now := time.Now().UTC()
-	c.recordReviewEvidence(recordCtx, verdictReq, recorded, nil, now)
+	c.recordReviewEvidence(ctx, verdictReq, recorded, nil, now)
 	c.notifyReviewAction(verdictReq, now)
 
 	// A suppressed submission posts nothing by itself. When it is the
@@ -808,13 +743,10 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 			commentDeferred = true
 		} else if !alreadyPosted {
 			body := c.externalReviewBody(login, req.Body, onFile)
-			ctxPost, cancelPost := postCtx()
-			err := post(ctxPost, repo, req.Number, &gh.PullRequestReviewRequest{
+			if err := post(ctx, repo, req.Number, &gh.PullRequestReviewRequest{
 				Event: gh.Ptr("COMMENT"),
 				Body:  gh.Ptr(body),
-			})
-			cancelPost()
-			if err != nil {
+			}); err != nil {
 				// The verdicts ARE recorded and their follow-through has run;
 				// only the comment is missing, so it stays owed. A re-submit
 				// of any recorded perspective posts it (the duplicate
@@ -985,14 +917,16 @@ func (c *Client) postCommentOnlyReview(ctx context.Context, repo string, number 
 // resident relay writes, so an external repeat is refused whether the first
 // verdict came from outside or from the swarm.
 func externalVerdictStored(dir, repo string, number int, perspective review.Perspective, head string) bool {
-	return externalVerdictStoredIn(dir, externalVerdictReportFiles(dir, repo, number), perspective, head)
-}
-
-// externalVerdictStoredIn is externalVerdictStored over a listing already
-// taken (externalVerdictReportFiles), so a submission that carries several
-// perspectives lists the directory once.
-func externalVerdictStoredIn(dir string, names []string, perspective review.Perspective, head string) bool {
-	for _, name := range names {
+	entries, err := os.ReadDir(review.ReportDir(dir))
+	if err != nil {
+		return false
+	}
+	prefix := strings.ToLower(review.ReportFilePrefix(repo, number))
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(strings.ToLower(name), prefix) || !strings.HasSuffix(name, review.ReviewReportFileSuffix) {
+			continue
+		}
 		prior, _, ok := review.ReadReportFile(filepath.Join(review.ReportDir(dir), name))
 		if !ok || prior.Perspective != perspective {
 			continue

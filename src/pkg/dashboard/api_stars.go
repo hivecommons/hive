@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 )
 
 // stars is the server's per-user star store, opened on first use.
@@ -19,23 +18,21 @@ func (s *Server) stars() *starStore {
 
 // GET /api/stars → {"stars": [...]} for the signed-in user.
 func (s *Server) handleStarsList(w http.ResponseWriter, r *http.Request) {
-	user, role := s.npsActor(r)
+	user, _ := s.npsActor(r)
 	if user == "" {
 		jsonError(w, "sign in to use stars", http.StatusUnauthorized)
 		return
 	}
-	s.stars().NoteRole(user, role, time.Now())
 	jsonResponse(w, map[string]any{"stars": s.stars().List(user)})
 }
 
 // PUT /api/stars {"key":"owner/repo#N","starred":true} → {"stars": [...]}.
 func (s *Server) handleStarsSet(w http.ResponseWriter, r *http.Request) {
-	user, role := s.npsActor(r)
+	user, _ := s.npsActor(r)
 	if user == "" {
 		jsonError(w, "sign in to use stars", http.StatusUnauthorized)
 		return
 	}
-	s.stars().NoteRole(user, role, time.Now())
 	var body struct {
 		Key     string `json:"key"`
 		Starred bool   `json:"starred"`

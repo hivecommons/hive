@@ -549,38 +549,7 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 		"expires_at":   rec.ExpiresAt.UTC().Format(time.RFC3339),
 		"ttl_s":        int(ttl / time.Second),
 		"items":        rec.Items,
-		// The lane claims this heartbeat kept alive (see
-		// renewClaimsFromHeartbeat). Presence still grants nothing.
-		"claims_renewed": s.renewClaimsFromHeartbeat(role, login, instance, items),
 	})
-}
-
-// renewClaimsFromHeartbeat renews the lane claims the heartbeating worker
-// instance already holds on the items it reports working, and returns how
-// many it renewed. A heartbeat is proof the worker is alive on that item, so
-// a claim must not lapse under it because the renew call itself was lost: on
-// a loaded hive a lost renewal handed the head to a second worker and the
-// first worker's finished review was refused as a stale holder
-// (hivecommons/hive#26188). Only a claim whose holder is this exact
-// login#instance is touched, which is the renewal that instance could ask
-// for itself; a heartbeat takes no claim, and one that names an item held by
-// anyone else, or by nobody, changes nothing.
-func (s *Server) renewClaimsFromHeartbeat(role, login, instance string, items []externalWorkerPresenceItem) int {
-	claims := s.clankerLaneClaims()
-	if claims == nil || len(items) == 0 {
-		return 0
-	}
-	holder := laneClaimHolder(login, instance)
-	renewed := 0
-	for _, item := range items {
-		if item.Number <= 0 || strings.TrimSpace(item.Repo) == "" {
-			continue
-		}
-		if _, status, _ := claims.Renew(role, s.canonicalLaneRepo(item.Repo), item.Number, holder); status == "renewed" {
-			renewed++
-		}
-	}
-	return renewed
 }
 
 // unregisteredClankerRoles lists every role some contributor holds a Clanker

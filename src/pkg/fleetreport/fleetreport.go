@@ -1148,18 +1148,6 @@ func IsBenignMessage(msg string) bool {
 	if strings.TrimSpace(m) == "open hive pr backpressure: withholding agent kicks" {
 		return true
 	}
-	// The pr-gate observer dropping a webhook delivery because its bounded
-	// in-flight slots are full is backpressure working as designed: a later
-	// delivery or the gate sweep re-evaluates the same PR, so nothing is lost
-	// (prGateDrops.log, src/pkg/dashboard/api_pr_gate.go). The warning is
-	// already rate-limited to one per minute with the suppressed count
-	// attached (hivecommons/hive#21951), but a sustained burst of deliveries
-	// (a dependabot batch) still crossed the repeat threshold on its own
-	// (hivecommons/hive#26187). Match only the complete notice; gate
-	// status-post and canary failures stay reportable.
-	if strings.TrimSpace(m) == "pr-gate: event dropped, too many in flight; a later event or sweep covers it" {
-		return true
-	}
 	// The pr-request watcher's overlapping-files refusal is the duplicate
 	// guard working as designed: another hive agent's open PR already edits
 	// the requested file set, so no second PR is opened and the branch stays

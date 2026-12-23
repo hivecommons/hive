@@ -45,17 +45,6 @@
       // issue lane) and which have none, with the server's reason. A role with
       // no lane is marked so an operator does not grant a role that sits idle.
       const clankerLanes = (hub.clanker_agent_role_lanes || {});
-      // Permitted roles the choice list no longer offers. An ORPHAN is a role
-      // whose agent was removed after it was permitted: it admits nobody and
-      // stays listed, ticked, so it can be cleared (unticking drops its grants
-      // too). Any other permitted role outside the list (the external
-      // hive-doctor role) needs no resident agent.
-      const clankerOrphans = (hub.clanker_agent_orphans && typeof hub.clanker_agent_orphans === 'object') ? hub.clanker_agent_orphans : {};
-      const clankerOrphanRoles = (Array.isArray(clankerOrphans.roles) ? clankerOrphans.roles : []).map(function(r) { return String(r || '').toLowerCase(); });
-      const clankerAvailableSet = clankerAvailable.map(function(r) { return String(r || '').toLowerCase(); });
-      const clankerUnlisted = clankerRoles.filter(function(r) { return r && clankerAvailableSet.indexOf(r) === -1; });
-      const clankerNever = (hub.clanker_agent_roles_never_runnable && typeof hub.clanker_agent_roles_never_runnable === 'object') ? hub.clanker_agent_roles_never_runnable : {};
-      const clankerNeverNames = Object.keys(clankerNever).sort();
       const helpLinksText = (hub.contribute_help_links || []).map(function(l) { return (l.label || '') + ' | ' + (l.url || ''); }).join('\n');
       const privilegedDelegatableRoles = ['ci-maintainer', 'sec-check', 'architect'];
       // Filter modes: 'allow' = only matching pass; 'deny' (default) = matching skipped.
@@ -195,14 +184,6 @@
                 : ('no work lane - ' + esc(String(lane.reason || 'a ClankeR holding this role would sit idle')));
               return '<label class="clanker-role-option' + (hasLane ? '' : ' clanker-role-nolane') + '"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
             }).join('')}
-            ${clankerUnlisted.map(function(r) {
-              const orphan = clankerOrphanRoles.indexOf(r) !== -1;
-              const note = orphan
-                ? 'agent no longer configured - admits nobody; untick to remove it and its grants'
-                : 'external role with no resident agent (still needs a grant)';
-              return '<label class="clanker-role-option clanker-role-nolane' + (orphan ? ' clanker-role-orphan' : '') + '"' + (orphan ? ' data-clanker-orphan-role="' + esc(r) + '"' : '') + '><input type="checkbox" data-ux-tier="advanced" checked data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
-            }).join('')}
-            ${clankerNeverNames.length === 0 ? '' : '<div class="config-help clanker-help" id="hub-clanker-never-runnable">Never runnable by a ClankeR, whatever is ticked: ' + clankerNeverNames.map(function(r) { return esc(r) + ' (' + esc(String(clankerNever[r] || '')) + ')'; }).join('; ') + '. Every other role follows the agents this hive has configured.</div>'}
           </div>
         </div>
 

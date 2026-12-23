@@ -20,43 +20,6 @@ var gitTransportSignatures = []string{
 	"recv failure: connection reset by peer",
 }
 
-// apiRateLimitSignatures are failures of a workflow step that called the
-// GitHub API after the workflow token's hourly budget was spent: the step read
-// no evidence and judged no code, and the same job passes once the budget is
-// back. 82 PRs opened in 30 minutes spent that budget on 2026-12-22, and every
-// `native-queue-policy` and `changelog-fragment-guard` job that then failed
-// with GitHub's "API rate limit exceeded for installation" was answered as a
-// CI failure for a fixer who had nothing to fix. The first two are GitHub's
-// own wording for the primary and the secondary limit; the last is how the
-// repository's workflow scripts name a wait the limit outlasted
-// (RateLimitExhausted in .github/scripts/native-queue-policy.cjs; a test there
-// pins the wording). Matched like gitTransportSignatures, on lines whose
-// "##[error]" prefix is already stripped.
-var apiRateLimitSignatures = []string{
-	"api rate limit exceeded for installation",
-	"exceeded a secondary rate limit",
-	"rate limited: the github api ",
-}
-
-// apiRateLimitLines reports whether any normalised log line carries an API
-// rate-limit failure signature.
-func apiRateLimitLines(lines []string) bool {
-	for _, l := range lines {
-		for _, sig := range apiRateLimitSignatures {
-			if strings.Contains(l, sig) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// infraFailureLines reports whether the lines show a failure that is the CI
-// infrastructure's and not the code's: git transport or an API rate limit.
-func infraFailureLines(lines []string) bool {
-	return gitTransportLines(lines) || apiRateLimitLines(lines)
-}
-
 // gitTransportLines reports whether any normalised log line carries a
 // git-transport failure signature.
 func gitTransportLines(lines []string) bool {
@@ -71,11 +34,9 @@ func gitTransportLines(lines []string) bool {
 }
 
 // runRedOnGitTransport reports whether at least one failed job of the run's
-// latest attempt failed on the CI infrastructure and not on the code: git
-// transport (the runner could not fetch the repository) or a GitHub API rate
-// limit (a workflow step's API call was refused). Any error reading jobs or
-// logs answers false, so the normal nudge proceeds. Tests replace it through
-// Client.gitTransportCheck.
+// latest attempt failed on git transport (the runner could not fetch the
+// repository). Any error reading jobs or logs answers false, so the normal
+// nudge proceeds. Tests replace it through Client.gitTransportCheck.
 func (c *Client) runRedOnGitTransport(ctx context.Context, owner, repo string, run *gh.WorkflowRun) bool {
 	if c.gitTransportCheck != nil {
 		return c.gitTransportCheck(ctx, owner, repo, run)
@@ -95,7 +56,7 @@ func (c *Client) runRedOnGitTransport(ctx context.Context, owner, repo string, r
 		if err != nil || !lines.Read {
 			continue
 		}
-		if infraFailureLines(lines.Lines) {
+		if gitTransportLines(lines.Lines) {
 			return true
 		}
 	}

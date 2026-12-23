@@ -3,12 +3,11 @@ package hivectl
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
-
-	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // profilesLockFileName is the advisory cross-process lock serialising every
@@ -39,8 +38,8 @@ func profilesRevision(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// lock takes an exclusive flock on profiles.yml.lock, waiting a bounded time
-// for it (pkg/filelock), and returns its release. flock is per open file description, so it excludes other processes
+// lock takes a blocking exclusive flock on profiles.yml.lock and returns its
+// release. flock is per open file description, so it excludes other processes
 // and other ProfileStores in this one alike, and the kernel drops it when the
 // holder dies however it dies: a lock file left on disk is simply unlocked.
 func (s *ProfileStore) lock() (func(), error) {
@@ -57,7 +56,13 @@ func (s *ProfileStore) lock() (func(), error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("restrict permissions on %s: %w", path, err)
 	}
-	if err = filelock.LockExclusive(f, filelock.DefaultWait); err != nil {
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("lock hive profiles %s: %w", path, err)
 	}

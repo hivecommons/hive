@@ -31,11 +31,8 @@ const (
 	SpanGitHubRequest = "github.request"
 
 	// Span attributes. github.endpoint is the templated path (restEndpointTemplate:
-	// numbers → {number}, SHAs → {sha}, owner/repo → {owner}/{repo}, and the
-	// free-form tails of known resources — file paths, branch/tag names,
-	// compare ranges, logins — collapse to single placeholders, with a
-	// segment-count backstop), so the cardinality is bounded and no
-	// identifiers leak (hivecommons/hive#26021).
+	// numbers → {number}, SHAs → {sha}, owner/repo → {owner}/{repo}), so the
+	// cardinality is bounded and no identifiers leak.
 	AttrGitHubEndpoint           = "github.endpoint"
 	AttrGitHubRepo               = "github.repo"
 	AttrGitHubCacheHit           = "github.cache_hit"

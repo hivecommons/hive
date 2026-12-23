@@ -58,17 +58,8 @@ func TestIntegrationBothDispatchLanesAndOffIdentity(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// The kick enumeration is a dispatch and recorded its issue.
-				// The contributor ladder only checked: its work is recorded
-				// when a lease hands it out.
-				if len(store.Snapshot(time.Now()).Intents) != 1 {
-					t.Fatal("the internal dispatch must persist its intent and the contributor check must persist none")
-				}
-				if err := s.integrationLease(ref.Key(), ref.Repo, "alice", 1, time.Now().Add(time.Hour), time.Now(), false); err != nil && mode != config.IntegrationEnforce {
-					t.Fatal(err)
-				}
 				if len(store.Snapshot(time.Now()).Intents) != 2 {
-					t.Fatal("a contributor lease did not persist its canonical intent")
+					t.Fatal("actual dispatch did not persist canonical intents")
 				}
 			}
 		})
@@ -286,9 +277,7 @@ func TestAllowDurableErrOncePerWindowPerEvent(t *testing.T) {
 // compaction fail in order to reach it.
 func TestIntegrationReleaseSurvivesPolicyRefusalAtJournalBound(t *testing.T) {
 	s := orchestrationServer(t, config.IntegrationEnforce)
-	// A directory where the first lock generation's live link has to go
-	// (<journal>.live-g1) fails every compaction.
-	if err := os.MkdirAll(filepath.Join(s.integration.path+".live-g1", "blocker"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(s.integration.path+".compact", "blocker"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()

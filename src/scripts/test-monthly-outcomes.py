@@ -180,7 +180,7 @@ class MonthlyOutcomes(unittest.TestCase):
                                                stderr=subprocess.DEVNULL).strip()
 
             git("init", "--bare", str(origin))
-            git("init", "-b", "v6", str(seed))
+            git("init", "-b", "v5", str(seed))
             git("config", "user.name", "Fixture", cwd=seed)
             git("config", "user.email", "fixture@example.invalid", cwd=seed)
             dest = seed / monthly.REPORT_DIR
@@ -191,13 +191,13 @@ class MonthlyOutcomes(unittest.TestCase):
             git("add", ".", cwd=seed)
             git("commit", "-s", "-m", "fixture", cwd=seed)
             git("remote", "add", "origin", str(origin), cwd=seed)
-            git("push", "origin", "v6", cwd=seed)
+            git("push", "origin", "v5", cwd=seed)
             heads = []
             for attempt, prs in enumerate(("[]", '[{"number":1,"state":"OPEN"}]',
                                            '[{"number":1,"state":"CLOSED"}]',
                                            '[{"number":1,"state":"MERGED"}]')):
                 checkout = root / f"checkout-{attempt}"
-                git("clone", "--branch", "v6", str(origin), str(checkout))
+                git("clone", "--branch", "v5", str(origin), str(checkout))
                 stage = checkout / ".monthly-outcomes"
                 (stage / "assets").mkdir(parents=True)
                 for suffix in ("json", "md"):
@@ -267,7 +267,7 @@ class MonthlyOutcomes(unittest.TestCase):
                     (dest / "assets/outcomes-2026-10-bars.svg").write_text("approved chart")
 
                 git("init", "--bare", str(origin))
-                git("init", "-b", "v6", str(seed))
+                git("init", "-b", "v5", str(seed))
                 git("config", "user.name", "Fixture", cwd=seed)
                 git("config", "user.email", "fixture@example.invalid", cwd=seed)
                 dest = seed / monthly.REPORT_DIR
@@ -278,7 +278,7 @@ class MonthlyOutcomes(unittest.TestCase):
                 git("add", ".", cwd=seed)
                 git("commit", "-s", "-m", "fixture", cwd=seed)
                 git("remote", "add", "origin", str(origin), cwd=seed)
-                git("push", "origin", "v6", cwd=seed)
+                git("push", "origin", "v5", cwd=seed)
                 if scenario == "no-source-diff":
                     git("checkout", "-b", branch, cwd=seed)
                     (seed / "unrelated.txt").write_text("not a monthly publication")
@@ -289,7 +289,7 @@ class MonthlyOutcomes(unittest.TestCase):
                 heads, provenances = [], []
                 for attempt in range(4 if scenario == "orphan" else 1):
                     checkout = root / f"checkout-{attempt}"
-                    git("clone", "--branch", "v6", str(origin), str(checkout))
+                    git("clone", "--branch", "v5", str(origin), str(checkout))
                     outputs(checkout / ".monthly-outcomes", str(attempt))
                     result = subprocess.run(["bash", str(publisher)], cwd=checkout, env=env,
                                             text=True, capture_output=True, check=False)

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/review"
@@ -17,17 +16,12 @@ import (
 // fakeReviewedPRReader serves one PR and counts the reads, standing in for a
 // non-GitHub forge (hivecommons/hive#20289).
 type fakeReviewedPRReader struct {
-	pr ReviewedPR
-	// mu guards reads: verdict submissions for different heads read the PR
-	// at the same time (hivecommons/hive#26188).
-	mu    sync.Mutex
+	pr    ReviewedPR
 	reads int
 }
 
 func (f *fakeReviewedPRReader) ReviewedPR(_ context.Context, repo string, number int) (ReviewedPR, error) {
-	f.mu.Lock()
 	f.reads++
-	f.mu.Unlock()
 	return f.pr, nil
 }
 

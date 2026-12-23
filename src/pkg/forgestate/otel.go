@@ -20,22 +20,12 @@ const (
 
 	// MetricStalenessSeconds is a gauge {repo}: seconds since the repo's last
 	// good reconcile while the snapshot is stale, 0 while it is fresh.
-	// repo is a bounded enum, not free text: it is drawn from the Store's
-	// configured repo set (Options.Repos, fixed at construction), and a
-	// webhook delivery naming any other repo is rejected with ErrUnknownRepo
-	// before a sample is recorded (hivecommons/hive#26021).
 	MetricStalenessSeconds = "forgestate.staleness_s"
 	// MetricDriftTotal is a counter {repo,kind}: items a reconcile found
-	// missing, extra or changed in the cache. repo is the same bounded enum
-	// as MetricStalenessSeconds' — the Store's configured repo set — so the
-	// label set grows only when an operator adds a watched repo.
+	// missing, extra or changed in the cache.
 	MetricDriftTotal = "forgestate.drift"
 	// MetricEventToPatchMS is a histogram {repo,writer}: milliseconds from a
 	// webhook delivery's receipt to the cache patch it caused being applied.
-	// repo is the same bounded enum as MetricStalenessSeconds' — the Store's
-	// configured repo set (deliveries for unknown repos are rejected before
-	// this records; the legacy dashboard writer records only repos
-	// HandleWebhookEvent reported as known).
 	MetricEventToPatchMS = "webhook.event_to_patch_ms"
 
 	// WriterForgeState labels event_to_patch samples recorded by ApplyWebhook.

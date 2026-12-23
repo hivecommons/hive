@@ -38,10 +38,9 @@ Each report's "What the README shows and leaves out" section records, per card, 
 
 ## Regenerate
 
-For the fail-closed owner-supplied input contract and reviewed PR process, see
-[monthly automation](monthly-automation.md). The monthly schedule is disabled
-until an evidence owner is named (#26066). Hosted runners do not have the
-spoke's evidence; scheduling alone does not collect it.
+For the fail-closed monthly schedule, owner-supplied input contract and reviewed
+PR process, see [monthly automation](monthly-automation.md). Hosted runners
+do not have the spoke's evidence; scheduling alone does not collect it.
 
 ```sh
 # on a spoke, or anywhere with a copy of its evidence tree

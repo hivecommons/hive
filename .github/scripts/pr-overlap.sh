@@ -45,47 +45,7 @@ if [[ -z "$EVENT_NAME" ]]; then
   EVENT_NAME='pull_request'
 fi
 
-# A refused API call is the budget failing, not this PR. On 2026-12-22 the
-# workflow token's hourly budget was spent (82 PRs opened in 30 minutes; this
-# script alone makes two or more calls per open PR on every push to a base
-# branch) and each refused call ended the job red on a PR with nothing to fix.
-# api() records a rate-limit refusal; on_exit then ends the run green with a
-# named warning. The report is advisory and is recomputed by the next push to
-# the base branch and by the scheduled pass, so nothing is lost by not posting
-# it now. Any other failure still fails the job.
-RATE_LIMIT_PATTERN='API rate limit exceeded|secondary rate limit'
-RATE_LIMITED_FLAG="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pr-overlap-rate-limited.$$"
-rm -f "$RATE_LIMITED_FLAG"
-
-api() {
-  local err rc=0
-  err=$(mktemp)
-  gh api "$@" 2>"$err" || rc=$?
-  if ((rc)) && grep -qiE "$RATE_LIMIT_PATTERN" "$err"; then
-    : >"$RATE_LIMITED_FLAG"
-  fi
-  cat "$err" >&2
-  rm -f "$err"
-  return "$rc"
-}
-
-on_exit() {
-  local rc=$?
-  if [[ -e "$RATE_LIMITED_FLAG" ]]; then
-    rm -f "$RATE_LIMITED_FLAG"
-    echo "::warning::Rate limited: the GitHub API budget of this workflow's token is spent, so the overlap report was not updated (exit ${rc} ignored). This is not a verdict on any PR: the next push to the base branch and the scheduled pass recompute it."
-    exit 0
-  fi
-  exit "$rc"
-}
-trap on_exit EXIT
-
-# The open PRs carrying the overlap label, as " 1 2 3 ", once a pass has
-# listed them (LABELED_KNOWN=1). A push pass walks up to MAX_OPEN_PRS PRs and
-# used to send one label DELETE per PR, nearly all of them for a label that
-# was never there; with the set known, only labeled PRs are unlabeled.
-LABELED_KNOWN=0
-LABELED_SET=' '
+api() { gh api "$@"; }
 
 ensure_base() {
   local base=$1
@@ -373,8 +333,6 @@ upsert_comment_and_label() {
   if [[ "$has_conflicts" == '1' ]]; then
     api -X POST "repos/${REPO}/labels" -f name="$LABEL" -f color="$LABEL_COLOR" -f description='Open PR has a merge conflict with another open PR' >/dev/null 2>&1 || true
     api -X POST "repos/${REPO}/issues/${pr}/labels" -f labels[]="$LABEL" >/dev/null
-  elif ((LABELED_KNOWN)) && [[ "$LABELED_SET" != *" ${pr} "* ]]; then
-    printf 'PR #%s: not labeled %s; nothing to remove\n' "$pr" "$LABEL"
   else
     api -X DELETE "repos/${REPO}/issues/${pr}/labels/${LABEL}" >/dev/null 2>&1 || true
   fi
@@ -471,12 +429,6 @@ if [[ "$EVENT_NAME" == 'push' ]]; then
     CHECK_PR_SET+="${number} "
   done
   export CHECK_PR_SET
-  # One listing instead of one label DELETE per unlabeled PR. If it cannot be
-  # read the set stays unknown and every PR is unlabeled as before.
-  if labeled_now=$(list_labeled_prs); then
-    LABELED_KNOWN=1
-    LABELED_SET=" $(tr '\n' ' ' <<<"$labeled_now")"
-  fi
   for line in "${all_prs[@]}"; do
     IFS=$'\t' read -r number _ <<<"$line"
     run_for_one_pr "$number" "$BASE_BRANCH" '1' "$truncated"

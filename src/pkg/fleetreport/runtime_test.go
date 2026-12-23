@@ -1329,30 +1329,6 @@ func TestIsBenignMessageOpenPRBackpressure(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#26187: the pr-gate observer drops webhook deliveries while
-// its bounded in-flight slots are full; a later delivery or the gate sweep
-// re-evaluates the PR, so that is backpressure working, not a defect. The
-// warning is already rate-limited to once a minute (#21951). Longer messages
-// around it stay reportable.
-func TestIsBenignMessagePRGateEventDrop(t *testing.T) {
-	for _, msg := range []string{
-		"pr-gate: event dropped, too many in flight; a later event or sweep covers it",
-		"  PR-gate: event dropped, too many in flight; a later event or sweep covers it  ",
-	} {
-		if !IsBenignMessage(msg) {
-			t.Errorf("dropped-event notice %q not benign", msg)
-		}
-	}
-	for _, msg := range []string{
-		"pr-gate: event dropped, too many in flight; a later event or sweep covers it: sweep failed",
-		"pr-gate: event dropped for another reason",
-	} {
-		if IsBenignMessage(msg) {
-			t.Errorf("failure %q wrongly benign", msg)
-		}
-	}
-}
-
 // hivecommons/hive#18239: withholding kicks for an exhausted provider quota or
 // a clipped spending limit is expected backpressure, logged every cycle while
 // the hold lasts; anything that merely mentions the hold stays reportable.

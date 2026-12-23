@@ -1011,8 +1011,6 @@ The publisher **starts and stops with the contributor**, so a stopped contributo
 - The backend is not one of the guard-supported automatic-reader candidates (`claude`, `codex`, `agy`, `gemini`, `kiro`, `copilot`): it is named as unsupported at startup rather than left waiting for a reading that can never be produced. This includes Pi.
 - The backend is `copilot` and `HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE` is unset or invalid. Set it to a positive integer matching the plan's included premium requests per calendar month to enable the built-in reader.
 
-**Checking that readings land.** The startup line says the publisher started, not that its writes succeed. After each publish it updates `<poolKey>.publisher-health.json` in the pool directory with `last_success_at`, `last_error_at`, `last_error`, `success_count` and `error_count` for the current process. A success means the reading and the presence marker were both written, even when the reading itself is `unknown`. If the whole directory is unwritable this file cannot be updated either, so an `updated_at` more than a few `interval_ms` old also means nothing is landing. A failed write is logged on the publisher's stderr as a JSON `WARN` line, `contributor quota publish failed`, naming the backend, operation, path and error; it repeats on every five-minute poll until the fault is fixed. The relay does not read the health file.
-
 In local mode a host with neither an installed binary nor a Go toolchain keeps the previous no-publisher behaviour and prints a note pointing here; nothing about the guard's own semantics changes in that case.
 
 Two safety properties are deliberate:
@@ -1642,8 +1640,6 @@ just contribute-hive
 
 `HIVE_AGENT_ROLE` works in container, krun and local mode, either exported in the shell or set in `contributor.env`.
 
-`HIVE_AGENT_ROLE=reviewer` puts the relay on the review queue when the hive lists `reviewer` in `hub.clanker_agent_roles` and your login holds a `reviewer` grant in `hub.clanker_agent_grants`; without that grant the hive refuses the role. Posting reviews also needs a `review.external_verdicts` grant for the repository. To run one relay as a scanner and another as a reviewer under one login, give each relay its own `HIVE_AGENT_ROLE` and leave the login without an owner-assigned role.
-
 The hive may override the request with an owner-assigned role. See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md) for tier, grant, and allow-list requirements.
 
 ## Admin: configuring the queue (Governor Config → Hub)
@@ -1771,7 +1767,7 @@ Withheld rows carry a stable reason code and, where the refusing gate had one, t
 | `cooldown` | The issue completed recently and is inside its post-completion cooldown. | Expiry timestamp; when that completion ended with no pull request and no verdict, the reason the last relay gave (`Completion cooldown until 15:04 UTC — last relay: <reason>`, see [A relay that drops an issue says why](#a-relay-that-drops-an-issue-says-why)) |
 | `failure_cooldown` | The issue failed recently and is inside its failure cooldown or quarantine window. | Expiry timestamp |
 | `no_work_needed` | A live `no_work_needed` verdict is suppressing the issue until it changes again. A verdict recorded before a standing owner direction does not withhold the issue; one recorded after it does. | — |
-| `in_flight` | A contributor is working the issue right now: a relay's task or lease, a claim in the ledger, or a farm worker's live claim on the role-work lane ([One issue, one worker](clanker-hive-agent-roles.md#one-issue-one-worker)). | The hold, for example `lane claim held by alice#farm-w1 (scanner lane)` |
+| `in_flight` | A contributor is working the issue right now. | — |
 | `contributor_filter` | A title, author, or label filter above rejected the candidate. | Which filter matched |
 | `assigned_to_other` | The issue is assigned to someone else and **Skip Assigned to Others** is on. | Assignee logins |
 | `owner_grace` | An owner, maintainer or this hive filed the issue inside `governor.claims.contributor_grace_s` and no person has added `help wanted` ([#18898](https://github.com/hivecommons/hive/issues/18898)). | The forge's sentence: who filed it and how long ago |

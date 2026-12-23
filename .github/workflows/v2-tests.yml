@@ -2610,11 +2610,7 @@ jobs:
           # `coverage: 0.0%` lines a full run classifies below.
           : > ../no-test-pkgs.txt
           if [ "$SELECTION" = partial ]; then
-            # ./internal/... included (#26062): the classifier below scores it,
-            # so the whole-tree no-test gate must enumerate it too; otherwise
-            # an unselected untested internal package would pass a partial run
-            # while failing a full one.
-            go list -f '{{if not (or .TestGoFiles .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./pkg/... ./cmd/... ./internal/... ./crux/... \
+            go list -f '{{if not (or .TestGoFiles .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./pkg/... ./cmd/... ./crux/... \
               | { grep . || true; } | LC_ALL=C sort -u > ../no-test-pkgs.txt
           fi
 
@@ -2809,10 +2805,10 @@ jobs:
           if [ "$SELECTION" = partial ]; then
             PARTIAL=true
             for p in $SELECTED; do
-              case "$p" in */pkg/*|*/cmd/*|*/internal/*|*/crux|*/crux/*) ;; *) continue ;; esac
+              case "$p" in */pkg/*|*/cmd/*|*/crux|*/crux/*) ;; *) continue ;; esac
               grep -Fxq "$p" ../existing-pkgs.txt && SELECTED_SCORED="$SELECTED_SCORED $p"
             done
-            echo "Partial selection: scoring only the $(wc -w <<<"$SELECTED_SCORED") selected ./pkg/..., ./cmd/..., ./internal/... and ./crux/... packages; the totals above are over the selected packages and are not comparable to the repo-wide totals."
+            echo "Partial selection: scoring only the $(wc -w <<<"$SELECTED_SCORED") selected ./pkg/..., ./cmd/... and ./crux/... packages; the totals above are over the selected packages and are not comparable to the repo-wide totals."
             if [ -z "$TOTAL" ] && ! grep -q '/pkg/' <<<"$SELECTED_SCORED"; then
               TOTAL="n/a (no ./pkg/... package selected)"
             fi
@@ -2847,19 +2843,8 @@ jobs:
           # ./cmd/... is scored too (#4701): the shards have run cmd tests
           # since the partition change, but coverage floors previously applied
           # to ./pkg/... only, so a CLI package could lose all its tests
-          # without the gate noticing. ./internal/... is scored for the same
-          # reason (#26062): the shard universe and existing-pkgs.txt above
-          # have included it since the partition change, but this classifier
-          # kept skipping it, so an internal package could drop below the
-          # floor — or ship with no test files — while every PR merged green,
-          # and only coverage-hourly.yml's unfiltered ok-branch flagged it
-          # hours later. Measured on v6 at 408e3691 by the hourly monitor
-          # (three runs, zero variance): hivectltest 100.0%, settingsparity
-          # 94.9%, testutil 94.3%, tools/pricetable 91.0%,
-          # tools/settingsparity 96.8%, streamdeploy has no statements — all
-          # clear the 90 default, so the widened gate starts green and needs
-          # no new PKG_THRESHOLD entries. The TOTAL line remains
-          # ./pkg/...-only for trend continuity.
+          # without the gate noticing. The TOTAL line remains ./pkg/...-only
+          # for trend continuity.
           cat test-*.log > cover-run.log
           awk '
                 NR == FNR {
@@ -2868,7 +2853,7 @@ jobs:
                 }
                 $1 == "ok" || $1 == "FAIL" || $1 == "?" {
                   if (!exists[$2]) next
-                  if ($2 ~ /\/(pkg|cmd|internal)\// || $2 ~ /\/crux(\/|$)/) {
+                  if ($2 ~ /\/(pkg|cmd)\// || $2 ~ /\/crux(\/|$)/) {
                     seen[$2] = 1
                     if ($1 == "ok") ok[$2] = 1
                     else if ($1 == "FAIL") fail[$2] = 1
@@ -2877,7 +2862,7 @@ jobs:
                   next
                 }
                 /^\t.*\t\tcoverage: 0\.0% of statements$/ {
-                  if (exists[$1] && ($1 ~ /\/(pkg|cmd|internal)\// || $1 ~ /\/crux(\/|$)/)) {
+                  if (exists[$1] && ($1 ~ /\/(pkg|cmd)\// || $1 ~ /\/crux(\/|$)/)) {
                     seen[$1] = 1
                     no_tests[$1] = 1
                   }
@@ -2927,21 +2912,14 @@ jobs:
           # top-level one sharing its name (v5 has both pkg/spoke and
           # pkg/hub/spoke); the nested Crux module's packages are keyed
           # "crux/<path>" (the module root package is "crux") so crux/config
-          # can never alias pkg/config; internal packages are keyed
-          # "internal/<path>" for the same reason (#26062): the tree carries
-          # both internal/settingsparity and internal/tools/settingsparity,
-          # which shared the bare "settingsparity" key. The internal case sits
-          # below the crux ones so a crux/internal/<pkg> path keeps its
-          # "crux/"-prefixed key and can never alias a root internal/<pkg>
-          # (crux/internal/testutil vs internal/testutil). See
-          # coverage-hourly.yml for the full rationale.
+          # can never alias pkg/config. See coverage-hourly.yml for the full
+          # rationale.
           floor_key() {
             case "$1" in
               */cmd/*)  echo "cmd/${1##*/}" ;;
               */pkg/*)  echo "${1##*/pkg/}" ;;
               */crux/*) echo "crux/${1##*/crux/}" ;;
               */crux)   echo "crux" ;;
-              */internal/*) echo "internal/${1##*/internal/}" ;;
               *)        echo "${1##*/}" ;;
             esac
           }

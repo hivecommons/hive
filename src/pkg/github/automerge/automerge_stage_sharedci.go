@@ -34,12 +34,10 @@ const stageReasonBaseBranchRed = prstage.StageReasonBaseBranchRed
 // never nudged or adopted (hivecommons/hive#14273).
 const stageReasonForkGuard = prstage.StageReasonForkGuard
 
-// autoMergeReasonBehindBudgetExhausted is a sweep lane's reason for a
-// `behind` PR it did not update only because the lane's branch-update budget
-// for the repository and sweep
-// (auto_merge.branch_updates.max_per_repo_per_sweep) was spent. The next
-// sweep retries update-branch; nothing is owed by the author
-// (hivecommons/hive#12607, #26219).
+// autoMergeReasonBehindBudgetExhausted is the self-authored sweep's reason
+// for a `behind` PR it did not update only because this tick's branch-update
+// budget (selfAuthoredSweepMaxBranchUpdates) was spent. The next tick retries
+// update-branch; nothing is owed by the author (hivecommons/hive#12607).
 const autoMergeReasonBehindBudgetExhausted = prstage.AutoMergeReasonBehindBudgetExhausted
 
 // stageSharedCIIncident asks the policy which open shared-CI incident, if

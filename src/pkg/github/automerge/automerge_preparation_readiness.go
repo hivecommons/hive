@@ -178,13 +178,6 @@ func (c *Engine) preparationIndependent(ctx context.Context, owner, repo string,
 }
 
 func (c *Engine) preparationMayPass(ctx context.Context, owner, repo, base string, candidate, predecessor *gh.PullRequest, callerLane, lane string) bool {
-	if c.strictBaseObserved(owner + "/" + repo) {
-		// GitHub requires up-to-date branches here: only one head can merge
-		// per base tip, so a second refresh while the first one's CI runs
-		// is a CI run paid again after the first merges
-		// (hivecommons/hive#26219). The line keeps its order.
-		return false
-	}
 	tip, _, err := c.gh.Repositories.GetBranch(ctx, owner, repo, base, 0)
 	if err != nil || tip.GetCommit().GetSHA() == "" {
 		return false

@@ -325,18 +325,6 @@ so a long hold crossed the repeat threshold on its own
 (hivecommons/hive#22724). The WARN and its `open_prs` / `limit` / `withheld`
 fields stay in local logs.
 
-It also skips the exact WARN `pr-gate: event dropped, too many in flight; a
-later event or sweep covers it` (`prGateDrops.log`,
-`src/pkg/dashboard/api_pr_gate.go`): when a burst of `pull_request`
-deliveries (a dependabot batch) exhausts the PR-gate observer's bounded
-in-flight slots, the gate drops the extra events and a later delivery or the
-gate sweep re-evaluates the same PR, so the drop is backpressure working as
-designed. The warning is already rate-limited to one per minute with the
-suppressed count attached (hivecommons/hive#21951), but a sustained burst
-still crossed the repeat threshold on its own (hivecommons/hive#26187). The
-WARN and its `repo` / `number` / `suppressed` fields stay in local logs;
-gate status-post and canary failures remain reportable.
-
 The re-engagement, review-feedback and analysis fact-check sweeps (`deliverReEngagement` in `src/cmd/hive/main_sweeps.go`, `reviewFeedbackSweep` in `src/cmd/hive/review_feedback_wire.go`, and `factCheckSweep` in `src/cmd/hive/factcheck_wire.go`) log their `kick undeliverable` lines at INFO rather than WARN when the cause is `shared session pool is busy` or `crux.ErrAgentBusy` (`agent turn in progress`): a busy agent mid-turn or a saturated shared CLI session pool refusing another session is expected backpressure. The kick is retried on a later sweep without spending retry/repair budget (and `reviewFeedbackSweep` defers further PRs for that same agent until the next pass), so a burst across PRs is not filed as `agent_pane_timeout` (hivecommons/hive#15350, hivecommons/hive#23575). Other undeliverable-kick causes stay at WARN and remain reportable.
 
 Deferred to follow-ups (defined, not yet wired): `upgrade_stalled`,

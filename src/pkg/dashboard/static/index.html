@@ -29480,7 +29480,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       lines.push(who + ' chose ' + label + ' · ' + agentNowClockTime(atMs, nowMs) + ' (' + ago + ') · ' + stageTrackerActedOutcomeWords(a) + '.');
       if (a.progress && state !== 'executing' && state !== 'blocked' && state !== 'failed') lines.push('Hive now: ' + stageTrackerActedPlain(a.progress) + '.');
       if (a.human) lines.push('You can: ' + a.human);
-      else if (state === 'executing') lines.push(a.action === 'release-queue' ? 'Nothing for you to do: the badge updates when the relay\'s run ends.' : 'Nothing for you to do — the badge updates when the adoption lands.');
+      else if (state === 'executing') lines.push('Nothing for you to do — the badge updates when the adoption lands.');
       if (a.note) lines.push('Your note: ' + a.note);
       const options = stageTrackerActedOptions(src.item, a, state);
       if (options) lines.push('Options: ' + options + '.');
@@ -29528,18 +29528,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return '';
       nowMs = Number(nowMs) || Date.now();
       const a = src.action;
-      // The window runs from the newest fact: the click, or what the hive
-      // reports happened to it later (progress_at, hivecommons/hive#26254).
-      const atMs = Math.max(Date.parse(a.at || '') || 0, Date.parse(a.progress_at || '') || 0);
-      if (!atMs) return '';
+      const atMs = Date.parse(a.at || '');
+      if (!atMs || nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
       let state = stageTrackerActedState(a, nowMs);
       const dec = src.item.decided || item.decided;
       if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
-      // A release that produced nothing stays on the row until something
-      // changes: it names what to press, and a line that expired left the
-      // row offering the same button with no reason (hivecommons/hive#26254).
-      const standing = stageTrackerRowResultStanding(a, state);
-      if (!standing && nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
       const kind = (a.outcome === 'no-op' || a.outcome === 'no-effect') && state !== 'addressed' ? 'nochange' : state;
       const label = stageTrackerActedLabel(a.action).replace(/…$/, '');
       const stageNow = stageTrackerActedStageName(src.item.stage);
@@ -29548,7 +29541,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let text;
       if (kind === 'addressed') text = '✓ ' + label + ' · done — now at ' + stageNow;
       else if (kind === 'nochange') text = label + ' changed nothing' + (inTheWay ? ' — still in the way: ' + inTheWay : '');
-      else if (kind === 'stuck' && a.progress) text = label + ' · ' + stageTrackerActedPlain(a.progress) + '.' + (a.human ? ' ' + a.human : '');
       else if (kind === 'stuck') text = label + ' · still at ' + stageNow + (inTheWay ? ' — still in the way: ' + inTheWay : '');
       else if (kind === 'failed') text = label + ' failed — ' + (a.detail ? stageTrackerActedPlain(a.detail) : 'try again, or act on GitHub');
       else if (kind === 'blocked') text = label + ' blocked — ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive lacks a permission it needs');
@@ -29557,14 +29549,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else text = '✓ ' + label + (words ? ' · ' + words : '') + ' · waiting for the hive to pick it up' + (a.progress ? ' · hive now: ' + stageTrackerActedPlain(a.progress) : '');
       const me = !a.actor || (window._hiveUser && String(a.actor).toLowerCase() === String(window._hiveUser).toLowerCase());
       if (!me) text += ' (by @' + a.actor + ')';
-      const until = standing ? '' : ` data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}"`;
-      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}"${until}>${esc(text)}</p>`;
-    }
-    // Pure: does this result stay on the row past the ten-minute window? Only
-    // a release to the fix queue that is stuck with something for the owner
-    // to press (hivecommons/hive#26254).
-    function stageTrackerRowResultStanding(action, state) {
-      return !!action && action.action === 'release-queue' && state === 'stuck' && !!action.progress && !!action.human;
+      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}" data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}">${esc(text)}</p>`;
     }
     // Drop row results whose window has passed: a quiet hive sends no new
     // payload, so the 10 s tracker clock (stageTrackerTickClock) removes
@@ -93126,17 +93111,6 @@ function burnAreaChart() {
       // issue lane) and which have none, with the server's reason. A role with
       // no lane is marked so an operator does not grant a role that sits idle.
       const clankerLanes = (hub.clanker_agent_role_lanes || {});
-      // Permitted roles the choice list no longer offers. An ORPHAN is a role
-      // whose agent was removed after it was permitted: it admits nobody and
-      // stays listed, ticked, so it can be cleared (unticking drops its grants
-      // too). Any other permitted role outside the list (the external
-      // hive-doctor role) needs no resident agent.
-      const clankerOrphans = (hub.clanker_agent_orphans && typeof hub.clanker_agent_orphans === 'object') ? hub.clanker_agent_orphans : {};
-      const clankerOrphanRoles = (Array.isArray(clankerOrphans.roles) ? clankerOrphans.roles : []).map(function(r) { return String(r || '').toLowerCase(); });
-      const clankerAvailableSet = clankerAvailable.map(function(r) { return String(r || '').toLowerCase(); });
-      const clankerUnlisted = clankerRoles.filter(function(r) { return r && clankerAvailableSet.indexOf(r) === -1; });
-      const clankerNever = (hub.clanker_agent_roles_never_runnable && typeof hub.clanker_agent_roles_never_runnable === 'object') ? hub.clanker_agent_roles_never_runnable : {};
-      const clankerNeverNames = Object.keys(clankerNever).sort();
       const helpLinksText = (hub.contribute_help_links || []).map(function(l) { return (l.label || '') + ' | ' + (l.url || ''); }).join('\n');
       const privilegedDelegatableRoles = ['ci-maintainer', 'sec-check', 'architect'];
       // Filter modes: 'allow' = only matching pass; 'deny' (default) = matching skipped.
@@ -93276,14 +93250,6 @@ function burnAreaChart() {
                 : ('no work lane - ' + esc(String(lane.reason || 'a ClankeR holding this role would sit idle')));
               return '<label class="clanker-role-option' + (hasLane ? '' : ' clanker-role-nolane') + '"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
             }).join('')}
-            ${clankerUnlisted.map(function(r) {
-              const orphan = clankerOrphanRoles.indexOf(r) !== -1;
-              const note = orphan
-                ? 'agent no longer configured - admits nobody; untick to remove it and its grants'
-                : 'external role with no resident agent (still needs a grant)';
-              return '<label class="clanker-role-option clanker-role-nolane' + (orphan ? ' clanker-role-orphan' : '') + '"' + (orphan ? ' data-clanker-orphan-role="' + esc(r) + '"' : '') + '><input type="checkbox" data-ux-tier="advanced" checked data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
-            }).join('')}
-            ${clankerNeverNames.length === 0 ? '' : '<div class="config-help clanker-help" id="hub-clanker-never-runnable">Never runnable by a ClankeR, whatever is ticked: ' + clankerNeverNames.map(function(r) { return esc(r) + ' (' + esc(String(clankerNever[r] || '')) + ')'; }).join('; ') + '. Every other role follows the agents this hive has configured.</div>'}
           </div>
         </div>
 

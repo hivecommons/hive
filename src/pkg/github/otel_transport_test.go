@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -349,68 +348,5 @@ func TestOTelTransport_PacerShedTagged(t *testing.T) {
 	after := collectMetrics(t, reader)
 	if n := sumInt64(t, after[MetricGitHubRequests], attribute.String("status", "shed")); n != shedBefore+1 {
 		t.Errorf("github.requests{status=shed} = %d, want %d", n, shedBefore+1)
-	}
-}
-
-// Two requests for different files under contents land on one templated
-// endpoint label — the file path collapses — so github.requests gains no
-// series per distinct file (#26021).
-func TestOTelTransport_EndpointLabelBoundedAcrossFilePaths(t *testing.T) {
-	_, reader := otelTestPipeline(t)
-	ResetRateLimitPacingForTest()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer srv.Close()
-
-	// The meter is process-global and never reset, so earlier tests in the
-	// same binary may already have recorded requests on this endpoint
-	// template under other callers or statuses. Snapshot the baseline with
-	// the same caller/endpoint/status filters the assertion uses, or those
-	// series inflate the expected delta without ever counting toward it.
-	before := collectMetrics(t, reader)
-	var templateBefore int64
-	if m, ok := before[MetricGitHubRequests]; ok {
-		templateBefore = sumInt64(t, m,
-			attribute.String("caller", "governor"),
-			attribute.String("endpoint", "/repos/{owner}/{repo}/contents/{path}"),
-			attribute.String("status", "200"))
-	}
-
-	client := &http.Client{Transport: githubTransportChain(http.DefaultTransport)}
-	ctx := WithRESTCaller(context.Background(), "governor")
-	for _, p := range []string{
-		"/repos/hivecommons/hive/contents/src/pkg/github/client.go",
-		"/repos/hivecommons/hive/contents/docs/README.md",
-	} {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+p, nil)
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatalf("request %s: %v", p, err)
-		}
-		_ = resp.Body.Close()
-	}
-
-	after := collectMetrics(t, reader)
-	reqs, ok := after[MetricGitHubRequests]
-	if !ok {
-		t.Fatalf("metric %s not recorded; have %v", MetricGitHubRequests, metricNames(after))
-	}
-	if n := sumInt64(t, reqs,
-		attribute.String("caller", "governor"),
-		attribute.String("endpoint", "/repos/{owner}/{repo}/contents/{path}"),
-		attribute.String("status", "200")); n != templateBefore+2 {
-		t.Errorf("github.requests{contents/{path}} = %d, want %d", n, templateBefore+2)
-	}
-	sum, ok := reqs.Data.(metricdata.Sum[int64])
-	if !ok {
-		t.Fatalf("%s data = %T, want Sum[int64]", reqs.Name, reqs.Data)
-	}
-	for _, dp := range sum.DataPoints {
-		if v, ok := dp.Attributes.Value("endpoint"); ok && (strings.Contains(v.AsString(), ".go") || strings.Contains(v.AsString(), ".md")) {
-			t.Errorf("raw endpoint label %q leaked into github.requests", v.AsString())
-		}
 	}
 }

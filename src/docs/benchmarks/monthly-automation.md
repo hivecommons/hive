@@ -14,29 +14,20 @@ download is introduced here.
 
 An evidence owner must produce and approve a complete monthly aggregate in the
 source environment. Until that owner supplies the input below and the existing
-publication credential, the manual workflow **fails visibly and publishes
-nothing**. Its presence does not establish operational collection. If source
-collection is later automated, its timer belongs with the deployment that owns
-the evidence, not on a hosted runner with expanded credentials.
-
-The monthly schedule is **disabled** (#26066): no evidence owner has been
-named, so both scheduled runs since the cadence landed (2026-11-15 and
-2026-12-15) failed closed without publishing, and no November-or-later
-benchmark exists. The root README's numbers are labelled a fixed October 27,
-2026 snapshot. An owner making the cadence operational supplies
-`MONTHLY_OUTCOMES_INPUT` and the existing `TOPUP_PUSH_TOKEN`, then restores
-the schedule trigger (cron `17 6 15 * *`) in
-`.github/workflows/monthly-outcomes.yml`.
+publication credential, the scheduled/manual workflow **fails visibly and
+publishes nothing**. Its presence does not establish operational collection.
+If source collection is later automated, its timer belongs with the deployment
+that owns the evidence, not on a hosted runner with expanded credentials.
 
 ## Cadence and cohort
 
-`.github/workflows/monthly-outcomes.yml` is manual dispatch with an optional
-`month: YYYY-MM`; the monthly schedule is disabled until an evidence owner is
-named (#26066). Empty selects the prior completed UTC month, including
-December at January rollover. The merge cohort must be exactly `[month start,
-next month start)`, and its snapshot must observe at least 14 days after month
-end, matching the existing maturation rule. A manual run before that point
-fails. Past months can be dispatched explicitly; current/future months cannot.
+`.github/workflows/monthly-outcomes.yml` runs at **06:17 UTC on the 15th** and
+supports manual dispatch with an optional `month: YYYY-MM`. Empty selects the
+prior completed UTC month, including December at January rollover. GitHub may
+delay scheduled runs. The merge cohort must be exactly `[month start, next
+month start)`, and its snapshot must observe at least 14 days after month end,
+matching the existing maturation rule. A manual run before that point fails.
+Past months can be dispatched explicitly; current/future months cannot.
 
 The existing fold, rates, small-n suppression, Wilson intervals, lower medians,
 coverage caveats and trend history are retained. The wrapper validates counts
@@ -121,8 +112,8 @@ not refreshed. Identical already-merged input skips rendering; identical input
 on the open monthly branch makes no commit/push/repost. If the branch push
 succeeds but PR creation fails, the run fails visibly; an unchanged rerun
 retries the missing PR without another commit or provenance update. A branch
-with no monthly report difference against `v6` does not open a PR. A serialized
-`automation/monthly-outcomes-YYYY-MM` branch has one PR against `v6`, updated
+with no monthly report difference against `v5` does not open a PR. A serialized
+`automation/monthly-outcomes-YYYY-MM` branch has one PR against `v5`, updated
 with ordinary signed-off commits (no force push). Obsolete cards for that
 month are removed. A closed/declined or already-merged PR is not automatically
 reopened/reposted; a human must resolve any proposed correction.

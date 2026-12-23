@@ -70,13 +70,8 @@ func TestFullJournalCompactsAndAcceptsObservations(t *testing.T) {
 	if err != nil {
 		t.Fatal("audit history not archived:", err)
 	}
-	// The archive is the replaced journal file: every record it held, then
-	// the one record that marks it retired.
-	if lines := bytes.Count(archived, []byte("\n")); lines != maxJournalRecords+1 {
-		t.Fatalf("archive holds %d lines, want the %d records and the retirement record", lines, maxJournalRecords)
-	}
-	if last := archived[bytes.LastIndexByte(archived[:len(archived)-1], '\n')+1:]; !bytes.Contains(last, []byte(`"retired":{"successor":"checkpoint/`)) {
-		t.Fatalf("the archived file must end in its retirement record, ends in %s", last)
+	if lines := bytes.Count(archived, []byte("\n")); lines != maxJournalRecords {
+		t.Fatalf("archive holds %d records, want %d", lines, maxJournalRecords)
 	}
 	if err := s.Append(coverageAt("coverage/new", now.Add(time.Minute))); err != nil {
 		t.Fatal("observation refused after compaction:", err)

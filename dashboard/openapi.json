@@ -6358,7 +6358,7 @@
           "Status"
         ],
         "summary": "Hive activity monitor tracker rows",
-        "description": "One row per open issue and pull request for the Hive activity monitor strip: current stage/NNN-* label, time on the stage, humanised reason and actor, health modifiers, author kind, covering PRs, priority_reasons on a priority item (the reasons the role-work lanes order by), and the last stage hops from the stage store. Served from the cached status snapshot; returns {\"status\":\"initializing\"} until the first scan.",
+        "description": "One row per open issue and pull request for the Hive activity monitor strip: current stage/NNN-* label, time on the stage, humanised reason and actor, health modifiers, author kind, covering PRs, and the last stage hops from the stage store. Served from the cached status snapshot; returns {\"status\":\"initializing\"} until the first scan.",
         "responses": {
           "200": {
             "description": "Tracker stages and items",
@@ -6504,18 +6504,6 @@
                             "items": {
                               "type": "string"
                             }
-                          },
-                          "priority_reasons": {
-                            "type": "array",
-                            "items": {
-                              "type": "string",
-                              "enum": [
-                                "starred",
-                                "end_user",
-                                "high_priority"
-                              ]
-                            },
-                            "description": "Why the hive hands this item out before others (hub.priority_items): starred (a user whose role counts under star_roles starred it - not necessarily the viewer), end_user (an issue an end-user customer opened) and/or high_priority (a label that counts as high priority). Absent on an ordinary item; it describes the offer order only - a held, withheld or gated row keeps its hold."
                           },
                           "linked_pr": {
                             "type": "integer"
@@ -27607,7 +27595,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap. On the issue lanes and the reviewer lane, priority items (hub.priority_items: a star from a user whose role counts, an end-user customer's issue, or a high-priority label) are listed first, each row carrying priority and priority_reasons, with one ordinary row after every ordinary_after priority rows; the page is cut after that ordering.",
+            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27709,7 +27697,7 @@
                     },
                     "items": {
                       "type": "array",
-                      "description": "ci_state, failing_checks, failing_check_run_ids, checks_url, labels, stage, held, fixer_queue_position and fixer_queue_ahead are populated only on the ci_queue lane; claimed_by and claim_expires_at only while another worker holds the item; priority and priority_reasons only on the issue lanes and the reviewer lane, which list priority items first and cut the page after that ordering.",
+                      "description": "ci_state, failing_checks, failing_check_run_ids, checks_url, labels, stage, held, fixer_queue_position and fixer_queue_ahead are populated only on the ci_queue lane; claimed_by and claim_expires_at only while another worker holds the item.",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -27799,22 +27787,6 @@
                           "claim_expires_at": {
                             "type": "string",
                             "format": "date-time"
-                          },
-                          "priority": {
-                            "type": "boolean",
-                            "description": "Issue lanes and reviewer lane only: true on a priority item (hub.priority_items) - starred by a user whose role counts under star_roles, an end-user customer's issue, or an item carrying a high-priority label. The lane lists priority items first, each class in its earlier order, with one ordinary row after every ordinary_after priority rows; the mark never moves a withheld item into items. The ci_queue lane stamps neither this field nor priority_reasons."
-                          },
-                          "priority_reasons": {
-                            "type": "array",
-                            "items": {
-                              "type": "string",
-                              "enum": [
-                                "starred",
-                                "end_user",
-                                "high_priority"
-                              ]
-                            },
-                            "description": "Issue lanes and reviewer lane only: why the row is a priority item. starred: a user whose role counts under hub.priority_items.star_roles starred it (not necessarily the viewer); end_user: an issue an end-user customer opened; high_priority: a label that counts as high priority."
                           }
                         }
                       }

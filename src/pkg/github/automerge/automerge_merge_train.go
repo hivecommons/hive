@@ -155,11 +155,6 @@ type mergeTrainMember struct {
 	// that left the train and came back ready rides at the back
 	// (hivecommons/hive#15825).
 	SeatedSince time.Time
-	// Refreshing marks a seated head the hive itself brought up to date
-	// with its base, with CI still running on the refresh: it keeps its
-	// seat and its place instead of being ejected for the head move
-	// (hivecommons/hive#26252, automerge_merge_train_refresh.go).
-	Refreshing bool
 }
 
 // mergeTrainSeated reports whether a member may take a train seat: items
@@ -168,10 +163,9 @@ type mergeTrainMember struct {
 // head the lane last saw ready — green on the current head, every
 // required verdict recorded for it, mergeable — rides; the rest are
 // candidates: they share the train's files but hold no position and never
-// front it. A seated head the hive refreshed onto its base rides on while
-// CI runs on the refresh (Refreshing, hivecommons/hive#26252).
+// front it.
 func mergeTrainSeated(m mergeTrainMember) bool {
-	return !m.Blocked && (m.Readiness == mergeTrainReadinessReady || m.Refreshing)
+	return !m.Blocked && m.Readiness == mergeTrainReadinessReady
 }
 
 // Readiness tiers. The zero value is unknown; mergeTrainReadinessRank
@@ -641,20 +635,11 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 			m.Number = 0
 		}
 	}
-	seatNow := c.mergeTrainClock()
 	for i := range members {
 		m := &members[i]
-		seat, ok := c.mergeTrainSeatFor(lane, owner, repo, m.Number)
-		if !ok {
-			continue
-		}
-		// The hive's own base update of the seated head keeps the seat
-		// (hivecommons/hive#26252); any other head move gives it up.
-		carried := mergeTrainSeatCarried(seat, m.HeadSHA, seatNow)
-		if seat.sha == m.HeadSHA || carried {
+		if seat, ok := c.mergeTrainSeatFor(lane, owner, repo, m.Number); ok && seat.sha == m.HeadSHA {
 			m.SeatedSince = seat.since
 		}
-		m.Refreshing = carried && c.mergeTrainRefreshPending(lane, owner, repo, m.Number, m.HeadSHA)
 	}
 	plan.groups = groupMergeTrains(members)
 	for i := range plan.groups {
@@ -1052,14 +1037,9 @@ type mergeTrainState struct {
 }
 
 // mergeTrainSeat is one PR's train seat: the head seated and since when.
-// refreshedFrom and refreshedAt record the hive's last base update of the
-// seated head (automerge_merge_train_refresh.go): the head it was updated
-// from and when.
 type mergeTrainSeat struct {
-	sha           string
-	since         time.Time
-	refreshedFrom string
-	refreshedAt   time.Time
+	sha   string
+	since time.Time
 }
 
 // Ejection reasons: why a seated member left the train
@@ -1154,13 +1134,7 @@ func (c *Engine) mergeTrainSettleSeats(lane, owner, repo, displayRepo string, pr
 		key := mergeTrainVerdictKey(lane, owner, repo, n)
 		sha := g.members[n].HeadSHA
 		if seat, ok := c.mergeTrainSeats[key]; !ok || seat.sha != sha {
-			next := mergeTrainSeat{sha: sha, since: now}
-			if ok && mergeTrainSeatCarried(seat, sha, now) {
-				// The hive's refresh moved the head: the seat follows it
-				// and keeps its place (hivecommons/hive#26252).
-				next.since, next.refreshedFrom, next.refreshedAt = seat.since, seat.refreshedFrom, seat.refreshedAt
-			}
-			c.mergeTrainSeats[key] = next
+			c.mergeTrainSeats[key] = mergeTrainSeat{sha: sha, since: now}
 		}
 		seatedNow = append(seatedNow, n)
 	}
@@ -1184,12 +1158,8 @@ func (c *Engine) mergeTrainSettleSeats(lane, owner, repo, displayRepo string, pr
 // train itself dissolved (the front merged and one PR remains), so the PR
 // simply merges on its own.
 func (c *Engine) mergeTrainEjectWhyLocked(lane, owner, repo string, number int, sha string, seat mergeTrainSeat, pr *gh.PullRequest, plan *mergeTrainPlan) string {
-	// A head the hive's own refresh moved is ejected for what the lane
-	// found on the refresh (hivecommons/hive#26252); only when it found
-	// nothing to name does the move itself stand as the reason.
-	refreshed := sha != seat.sha && mergeTrainSeatRefreshMove(seat, sha)
 	switch {
-	case sha != seat.sha && !refreshed:
+	case sha != seat.sha:
 		return mergeTrainEjectHeadMoved
 	case mergeTrainDirty(pr.GetMergeableState()):
 		return mergeTrainEjectConflicting
@@ -1208,9 +1178,6 @@ func (c *Engine) mergeTrainEjectWhyLocked(lane, owner, repo string, number int, 
 	}
 	if c.mergeTrainUnderRepair(owner, repo, pr) != "" {
 		return mergeTrainEjectUnderRepair
-	}
-	if refreshed {
-		return mergeTrainEjectHeadMoved
 	}
 	if _, candidate := plan.candidates[number]; candidate {
 		return mergeTrainEjectVerdictOwed

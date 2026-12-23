@@ -10,8 +10,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // The durable lane claim ledger (hivecommons/hive#25906): the claim registry
@@ -202,9 +200,6 @@ func TestLaneClaimLedgerLockFailureDoesNotClobberPeers(t *testing.T) {
 	old := clankerLaneClaimLockWait
 	clankerLaneClaimLockWait = 50 * time.Millisecond
 	t.Cleanup(func() { clankerLaneClaimLockWait = old })
-	// The timed-out lock below is remembered by the lock helper and reported
-	// by the health surfaces; forget it so later tests start clean.
-	t.Cleanup(filelock.ResetForTest)
 
 	path := filepath.Join(t.TempDir(), clankerLaneClaimsFileName)
 	a := newClankerLaneClaimStore()

@@ -308,8 +308,7 @@ func (m *Manager) announceContributorPublisher() {
 			if strings.TrimSpace(backend) == "" || strings.EqualFold(strings.TrimSpace(backend), "pi") {
 				continue
 			}
-			err := writeContributorPublisherMarker(ContributorPublisherMarkerPath(dir, backend, account))
-			m.contributorPublish.recordAnnounce(dir, backend, account, err)
+			_ = writeContributorPublisherMarker(ContributorPublisherMarkerPath(dir, backend, account))
 		}
 	}
 }
@@ -390,10 +389,9 @@ func NewContributorReadingPublisher(dir, account string) *Manager {
 // publishContributorReading writes h as a normalized reading to every
 // guard-supported backend that this provider fronts, so the relay for each such
 // pool finds its file. No-op when publishing is disabled or the provider is not
-// one the guard understands. Best-effort: a publish error never disrupts the
-// rotation loop — the relay's own missing/torn-file HOLD is the safety net if a
-// write does not land — but it is logged and counted in the pool's health file
-// (hivecommons/hive#26033).
+// one the guard understands. Best-effort: a publish error is swallowed rather
+// than allowed to disrupt the rotation loop — the relay's own missing/torn-file
+// HOLD is the safety net if a write does not land.
 func (m *Manager) publishContributorReading(h Headroom) {
 	dir := m.contributorPublishDir
 	if dir == "" || !contributorGuardProviders[h.Provider] {
@@ -418,7 +416,7 @@ func (m *Manager) publishContributorReading(h Headroom) {
 			if strings.TrimSpace(backend) == "" || strings.EqualFold(strings.TrimSpace(backend), "pi") {
 				continue
 			}
-			m.contributorPublish.withdraw(dir, backend, account)
+			_ = os.Remove(ContributorPublisherMarkerPath(dir, backend, account))
 		}
 		return
 	}
@@ -430,13 +428,12 @@ func (m *Manager) publishContributorReading(h Headroom) {
 			continue
 		}
 		path := ContributorReadingPath(dir, backend, account)
-		readingErr := publishContributorReadingAtomic(path, reading)
+		_ = publishContributorReadingAtomic(path, reading)
 		// Refresh the presence marker with every reading so its mtime stays
 		// fresh for as long as the publisher is alive (kubestellar/hive#6987,
 		// condition (b)); a dead publisher's marker goes stale and the relay
 		// falls back to the non-stranding unprovisioned admit.
-		markerErr := writeContributorPublisherMarker(ContributorPublisherMarkerPath(dir, backend, account))
-		m.contributorPublish.recordPublish(dir, backend, account, readingErr, markerErr)
+		_ = writeContributorPublisherMarker(ContributorPublisherMarkerPath(dir, backend, account))
 	}
 }
 

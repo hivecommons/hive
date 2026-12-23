@@ -38,7 +38,6 @@ const src = [
   pick(/function stageTrackerActedPlain\(text\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedPlain'),
   pick(/const STAGE_TRACKER_ROW_RESULT_WINDOW_MS = [^\n]*\n/, 'STAGE_TRACKER_ROW_RESULT_WINDOW_MS'),
   pick(/function stageTrackerRowResultHtml\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerRowResultHtml'),
-  pick(/function stageTrackerRowResultStanding\(action, state\) \{[\s\S]*?\n    \}\n/, 'stageTrackerRowResultStanding'),
   pick(/function stageTrackerRowResultExpire\(root, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerRowResultExpire'),
 ].join('\n');
 const api = new Function(src + '; return { result: stageTrackerRowResultHtml, expire: stageTrackerRowResultExpire, setDeciding: k => { decidingKeys = k; } };')();
@@ -159,54 +158,4 @@ test('row result wiring: rowTail leads with it, the clock expires it, the CSS sh
   assert.ok(html.includes('const STAGE_TRACKER_ROW_RESULT_WINDOW_MS = 10 * 60 * 1000;'), 'index.html regenerated with the window');
   assert.ok(html.includes('.ham-row-result { margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }'), 'index.html carries the row result CSS');
   assert.ok(html.includes("const rowTail = (typeof stageTrackerRowResultHtml === 'function'"), 'index.html regenerated with the rowTail change');
-});
-
-// hivecommons/hive#26254: a release to the fix queue says what became of it.
-// The line no longer stops at "waiting for the hive to pick it up" once a
-// relay took the item, and a release that produced nothing keeps its line,
-// with what to press, past the ten-minute window.
-function released(over) {
-  return act(Object.assign({ action: 'release-queue', detail: 'released-to-queue', stage_at: 72 }, over || {}));
-}
-
-test('row result: a queued release names its place in the queue', () => {
-  const html = api.result(row({ stage: 72, last_operator_action: released({ progress: 'in the fix queue with 2 ahead; no relay has taken it yet' }) }), NOW);
-  assert.strictEqual(kindOf(html), 'waiting');
-  assert.match(textOf(html), /waiting for the hive to pick it up · hive now: in the fix queue with 2 ahead; no relay has taken it yet$/);
-});
-
-test('row result: a release a relay is working reads as in progress, not waiting', () => {
-  const html = api.result(row({ stage: 72, last_operator_action: released({ state: 'executing', progress: "@bee2's relay took it from the fix queue and is working on it (3 min so far)" }) }), NOW);
-  assert.strictEqual(kindOf(html), 'executing');
-  assert.strictEqual(textOf(html), "✓ Release to the fix queue · @bee2's relay took it from the fix queue and is working on it (3 min so far)");
-  assert.doesNotMatch(textOf(html), /waiting for the hive to pick it up/);
-});
-
-test('row result: a release whose run pushed nothing stays on the row and says what to press', () => {
-  const a = released({
-    at: new Date(NOW - 300 * MIN).toISOString(), state: 'stuck',
-    progress: "@bee2's relay took it and ended its run after 4 min; GitHub shows no commit from that run on the PR. Nothing is queued now",
-    human: 'Press Adopt now: the hive opens its own PR carrying the author\'s commits and sign-off. Or release it again for another relay attempt.',
-    progress_at: new Date(NOW - 296 * MIN).toISOString(),
-  });
-  const html = api.result(row({ stage: 72, last_operator_action: a }), NOW);
-  assert.strictEqual(kindOf(html), 'stuck');
-  assert.doesNotMatch(html, /data-ham-row-result-until/, 'a standing result must not be expired by the tracker clock');
-  assert.ok(textOf(html).startsWith("Release to the fix queue · @bee2's relay took it"), textOf(html));
-  assert.match(textOf(html), /Nothing is queued now\. Press Adopt now/);
-  assert.doesNotMatch(textOf(html), /waiting for the hive to pick it up/);
-});
-
-test('row result: the window runs from progress_at when the hive reports later than the click', () => {
-  const a = released({ at: new Date(NOW - 40 * MIN).toISOString(), state: 'addressed', progress: "@bee2's relay took it and pushed", progress_at: new Date(NOW - 2 * MIN).toISOString() });
-  const html = api.result(row({ stage: 72, last_operator_action: a }), NOW);
-  assert.notStrictEqual(html, '');
-  assert.match(html, new RegExp('data-ham-row-result-until="' + (NOW + 8 * MIN) + '"'));
-  // Without progress_at the same action is past its window.
-  assert.strictEqual(api.result(row({ stage: 72, last_operator_action: released({ at: new Date(NOW - 40 * MIN).toISOString(), state: 'addressed' }) }), NOW), '');
-});
-
-test('row result: a stuck action other than a release still expires', () => {
-  const a = act({ at: new Date(NOW - 45 * MIN).toISOString(), state: 'stuck', progress: 'something', human: 'do something' });
-  assert.strictEqual(api.result(row({ last_operator_action: a }), NOW), '');
 });

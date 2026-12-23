@@ -474,29 +474,6 @@ a reply. A bot that starts but never answers usually has an empty
 `allowed_users` (commands disabled) or, for Discord, a missing Message Content
 Intent.
 
-## Acting on an escalation
-
-Escalation email and push (`escalation.email`, `escalation.push`; design:
-[escalation-surfaces](design/escalation-surfaces.md)) are notify-only.
-Replying to the mail, or acknowledging the page in ntfy, Pushover or PagerDuty,
-changes nothing in the hive. Act on the surface that owns the decision:
-
-| Escalation | Severity | Where it links | How to act |
-|---|---|---|---|
-| `HUMAN DECISION NEEDED: owner/repo#N` (a review verdict needs a person) | `decision` | The pull request on GitHub | On the PR, as a trusted merger: an **Approve** or **Request changes** review, or, on a hive-authored PR, a comment `/hive decision approve <rationale>` or `/hive decision <instruction>`. The dashboard activity monitor offers the same decisions. See [who can answer, and how](adr/0019-escalation-over-stalling.md#current-action-boundary). |
-| A run checkpoint waited past `runs.wait_timeout_seconds` | `runs.wait_severity` (default `decision`) | The run's dashboard page, when `dashboard.public_url` is set | The run page, or an owner in chat: `!runs approve <key>` or `!runs reject <key> <reason>`. |
-| `Agent paused: <agent>` | `page` | No link | An owner in chat: `!resume <agent>`, or resume the agent on the dashboard. Read the pause reason in the message first. |
-| `Governor budget exhausted: kicks stopped` | `page` | No link | An owner changes or resets the budget in the dashboard's Governor settings, or waits for the window to end (the message says when). There is no chat command for it. |
-
-Two things to know when setting this up:
-
-- **Chat cannot answer a pull request verdict.** The [chat bots](#chat-bots-slack-socket-mode-telegram-matrix-teams)
-  accept `!runs approve` for run checkpoints only. Use GitHub or the dashboard
-  for a `HUMAN DECISION NEEDED` escalation.
-- **Push skips `decision` events by default.** `escalation.push.min_severity`
-  defaults to `page`, so `HUMAN DECISION NEEDED` reaches email but not a phone.
-  Set it to `decision` to be pushed for those too.
-
 ## RFC lifecycle notices (Discord bot)
 
 Set `notifications.discord.rfc_channel_id` (or the env var `HIVE_DISCORD_RFC_CHANNEL_ID`, which overrides it) together with `notifications.discord.bot_token` and the hive posts one line to that channel when an RFC issue in a managed repo:
@@ -810,7 +787,7 @@ Go client; listed for completeness):
 
 | Workflow | Class | What it posts |
 |---|---|---|
-| `changelog-fragment-guard.yml`, `changelog-reminder.yml`, `docs-index-reminder.yml` | `status` | PR reminders about changelog fragments and the docs index. The guard's two sticky comments (`.github/scripts/changelog-guard-comments.cjs`) are help, not the check: a refused API call, a rate limit included, is a warning and never fails the required check; the PR's comments are read once for both, and not at all on a label flip other than `no-changelog` or on a just-opened PR with nothing to post (#26198). |
+| `changelog-fragment-guard.yml`, `changelog-reminder.yml`, `docs-index-reminder.yml` | `status` | PR reminders about changelog fragments and the docs index. |
 | `issue-closed-reopen-hint.yml`, `issue-reopen-command.yml` | `status` | Reopen hint on closed issues; reply to a reopen command. |
 | `backend-smoke.yml`, `ci-runner-canary.yml`, `coverage-hourly.yml`, `dco-post-merge.yml`, `flue-smoke.yml`, `omp-smoke.yml`, `wavefront-smoke.yml`, `v2-ci.yml`, `v2-tests.yml` | `attention` | "Still failing" comments on an open failure-tracking issue. |
 | `promote-stable.yml` | `attention` | Emergency stable-promotion exception note. |
@@ -1049,7 +1026,7 @@ clean case, still goes to the job's step summary:
 
 | Workflow / script | Comment | Behaviour |
 | --- | --- | --- |
-| Open PR Overlap (`.github/workflows/pr-overlap.yml`, `.github/scripts/pr-overlap.sh`) | `<!-- hive-pr-overlap -->` table of conflicting / same-file open PRs | **Posts** only when at least one sibling PR conflicts or shares a file; **edits** the one marker comment in place on later pushes; when a later run finds nothing and a comment exists, **edits it** to a one-line "✅ Resolved" note; a PR that never had an overlap gets no comment. The `conflicts-with-open-pr` label is recomputed on the PR's own push, when a referenced sibling closes or merges (`pull_request: closed`), and by a bounded 30-minute schedule that re-reads only already-labelled PRs. A sibling that cannot land — merged, closed, or `dirty`/unmergeable — does not set or keep the label; the table's State column and the "Not blocking" note name it, and the runtime's overlap-label sweep clears a stale label the same way (#21222). A push to a release line lists the labelled PRs once and removes the label only from those, instead of one `DELETE` per open PR; and an API call refused for a rate limit ends the run green with a `Rate limited:` warning, because the report is advisory and the next push or scheduled pass recomputes it (#26198). |
+| Open PR Overlap (`.github/workflows/pr-overlap.yml`, `.github/scripts/pr-overlap.sh`) | `<!-- hive-pr-overlap -->` table of conflicting / same-file open PRs | **Posts** only when at least one sibling PR conflicts or shares a file; **edits** the one marker comment in place on later pushes; when a later run finds nothing and a comment exists, **edits it** to a one-line "✅ Resolved" note; a PR that never had an overlap gets no comment. The `conflicts-with-open-pr` label is recomputed on the PR's own push, when a referenced sibling closes or merges (`pull_request: closed`), and by a bounded 30-minute schedule that re-reads only already-labelled PRs. A sibling that cannot land — merged, closed, or `dirty`/unmergeable — does not set or keep the label; the table's State column and the "Not blocking" note name it, and the runtime's overlap-label sweep clears a stale label the same way (#21222). |
 | Mutation (advisory) (`.github/workflows/mutation-advisory.yml`, `src/scripts/mutation-report.sh post`) | `<!-- hive-mutation -->` surviving / uncovered mutant report | **Posts** only for a finding verdict (`lived`, `uncovered`, `misrouted`); an `error` verdict (gremlins wrote no report, so nothing for the author to act on) goes to the job summary and the failing verdict step only and never creates a comment (#18607); **edits** the one marker comment on later pushes (an `error` run edits an earlier finding comment so it is not stale); a later `pass` **edits** the existing comment to a one-line "✅ Resolved" note; a PR whose every run passes or errors gets no comment. |
 | Feedback Wanted (`.github/workflows/feedback.yml` → `hivecommons/infra` `reusable-feedback.yml`, gated by `src/scripts/feedback-gate.sh`) | "Thank you for your contribution! Your PR has been merged." | **Posts** only for a person's first merged PR in the repo. Skipped for `[bot]` / App authors, hive-managed head branches (`scanner/*`, `hive/*`), PR bodies carrying a `<!-- hive:` marker (hive-agent PRs on any branch, e.g. `fix-*`), and any author with another merged PR. Knobs are the workflow's `env:` (`FEEDBACK_SKIP_BOTS`, `FEEDBACK_SKIP_BRANCHES`, `FEEDBACK_SKIP_HIVE_ORIGIN`, `FEEDBACK_SKIP_LOGINS`, `FEEDBACK_FIRST_TIME_ONLY`); a failed merged-PR lookup skips the comment rather than guessing. |
 

@@ -36,11 +36,6 @@ permissions:
 env:
   PROMETHEUS_VERSION: 3.15.1
   PROMETHEUS_SHA256: 6a726885328ad9efebbf36e876ce2fb6225468a71fd1e7ce3ba666d5f4d97a84
-  # yq extracts spec.groups from the CRD. Installed here rather than taken from
-  # the runner image: the hot-CI pool image does not carry it (#26285). Same pin
-  # as src/Dockerfile.contributor.
-  YQ_VERSION: 4.53.6
-  YQ_SHA256: c5f056448f973ae7d39b5401949648a78f2dc1947d6a8eb65be60d5c504b9385
 
 jobs:
   promtool:
@@ -61,16 +56,6 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/${tarball}" -C "${RUNNER_TEMP}/promtool" \
             --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           echo "${RUNNER_TEMP}/promtool" >> "$GITHUB_PATH"
-
-      - name: Install yq
-        run: |
-          set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/yq"
-          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/yq/yq" \
-            "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64"
-          echo "${YQ_SHA256}  ${RUNNER_TEMP}/yq/yq" | sha256sum -c -
-          chmod 0755 "${RUNNER_TEMP}/yq/yq"
-          echo "${RUNNER_TEMP}/yq" >> "$GITHUB_PATH"
 
       - name: Check and unit-test the PrometheusRule and dashboard
         run: bash src/scripts/check-prometheusrule.sh

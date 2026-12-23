@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -408,25 +407,4 @@ func TestStartPublisher_CodexModelRunsAndStops(t *testing.T) {
 	}
 	cancel()
 	<-done
-}
-
-// pkg/rotation's warnings must come out as leveled JSON with secrets scrubbed,
-// like the other long-running components (hivecommons/hive#26033).
-func TestNewLogger_LeveledScrubbedJSON(t *testing.T) {
-	var out bytes.Buffer
-	token := "ghp_" + strings.Repeat("a1B2", 9)
-	logger := newLogger(&out)
-	logger.Debug("hidden")
-	logger.Warn("provider headroom probe failed", "error", "denied for "+token)
-
-	var rec map[string]any
-	if err := json.Unmarshal(out.Bytes(), &rec); err != nil {
-		t.Fatalf("log output %q is not one JSON record: %v", out.String(), err)
-	}
-	if rec["level"] != "WARN" || rec["msg"] != "provider headroom probe failed" {
-		t.Errorf("record = %v, want the WARN line", rec)
-	}
-	if strings.Contains(out.String(), token) {
-		t.Errorf("log output leaks a token: %s", out.String())
-	}
 }

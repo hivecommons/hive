@@ -12,14 +12,8 @@ import (
 )
 
 const (
-	restAccountingWindow   = time.Hour
-	defaultRESTBudgetFloor = 500
-	// maxAccountingEvents bounds the in-memory event log. The window prune
-	// below already drops events older than restAccountingWindow; this cap
-	// keeps a burst that outruns that prune from growing the slice (and the
-	// caller/method/endpoint rows folded from it) without bound, dropping
-	// the oldest events first (hivecommons/hive#26021).
-	maxAccountingEvents         = 50000
+	restAccountingWindow        = time.Hour
+	defaultRESTBudgetFloor      = 500
 	lowValueRESTBudgetFloor     = defaultRESTBudgetFloor
 	githubCoreRateLimitResource = "core"
 	// unauthenticatedCoreRateLimit is GitHub's per-IP core limit for requests
@@ -480,54 +474,9 @@ func (s *restAccountingStore) pruneLocked(now time.Time) {
 		copy(s.events, s.events[idx:])
 		s.events = s.events[:len(s.events)-idx]
 	}
-	if len(s.events) > maxAccountingEvents {
-		// Keep the most recent events: the newest window of evidence is what
-		// the budget snapshot and the top-consumers read care about.
-		s.events = s.events[len(s.events)-maxAccountingEvents:]
-	}
 }
 
 var numericPathPart = regexp.MustCompile(`^[0-9]+$`)
-
-const (
-	// maxEndpointSegments bounds how many path segments a templated endpoint
-	// keeps. GitHub REST routes the fleet calls are at most six or seven
-	// segments deep once their free-form tails are collapsed, so a deeper
-	// path is an untemplated pattern: it degrades to a bounded {truncated}
-	// tail instead of one label value (and one accounting row) per distinct
-	// path (hivecommons/hive#26021).
-	maxEndpointSegments = 8
-	// truncatedEndpointPart is the placeholder the suffix of a too-deep path
-	// collapses to.
-	truncatedEndpointPart = "{truncated}"
-)
-
-// endpointTailMarkers maps a single GitHub REST route segment that names a
-// free-form resource to the placeholder its whole suffix collapses to:
-// .../contents/a/b/c.md, .../branches/feature/x, .../compare/{base}...{head}
-// and .../collaborators/{login}/permission are one endpoint each, not one per
-// file, branch, range or login (hivecommons/hive#26021).
-var endpointTailMarkers = map[string]string{
-	"contents":      "{path}",
-	"branches":      "{branch}",
-	"compare":       "{basehead}",
-	"workflows":     "{filename}",
-	"tarball":       "{ref}",
-	"zipball":       "{ref}",
-	"assignees":     "{login}",
-	"collaborators": "{login}",
-	"members":       "{login}",
-}
-
-// endpointTailMarkerPairs are the two-segment forms: "git/ref/heads/main",
-// "git/refs/tags/v1" and "releases/tags/v1.2" name the resource with a pair
-// of segments, everything after the pair is free-form.
-var endpointTailMarkerPairs = map[string]string{
-	"git/ref":           "{ref}",
-	"git/refs":          "{ref}",
-	"git/matching-refs": "{ref}",
-	"releases/tags":     "{tag}",
-}
 
 func restEndpointTemplate(path string) string {
 	if path == "" {
@@ -550,59 +499,7 @@ func restEndpointTemplate(path string) string {
 		parts[1] = "{owner}"
 		parts[2] = "{repo}"
 	}
-	if len(parts) >= 2 && parts[0] == "orgs" {
-		parts[1] = "{org}"
-	}
-	if len(parts) >= 2 && parts[0] == "users" {
-		parts[1] = "{login}"
-	}
-	parts = collapseEndpointTails(parts)
-	if len(parts) > maxEndpointSegments {
-		parts = append(parts[:maxEndpointSegments-1], truncatedEndpointPart)
-	}
 	return "/" + strings.Join(parts, "/")
-}
-
-// collapseEndpointTails folds the free-form suffixes of known GitHub REST
-// resources into single placeholders, so the endpoint label (and the
-// accounting rows keyed by it) stay bounded as the fleet touches new files,
-// branches and orgs (hivecommons/hive#26021). A raw segment directly after a
-// "commits" segment is a git ref (branch and tag names do not look like
-// SHAs), so it becomes {ref} while the segments after it (check-runs,
-// status, ...) keep their meaning.
-func collapseEndpointTails(parts []string) []string {
-	for i := 0; i < len(parts); i++ {
-		if token, ok := endpointTailMarkers[parts[i]]; ok {
-			return truncateEndpointTail(parts, i+1, token)
-		}
-		if i+1 < len(parts) {
-			if token, ok := endpointTailMarkerPairs[parts[i]+"/"+parts[i+1]]; ok {
-				return truncateEndpointTail(parts, i+2, token)
-			}
-		}
-		if parts[i] == "commits" && i+1 < len(parts) && !isEndpointPlaceholder(parts[i+1]) {
-			parts[i+1] = "{ref}"
-			i++
-		}
-	}
-	return parts
-}
-
-// truncateEndpointTail replaces parts[from:] with the single placeholder
-// token; from at or past the end leaves the slice unchanged.
-func truncateEndpointTail(parts []string, from int, token string) []string {
-	if from >= len(parts) {
-		return parts
-	}
-	parts[from] = token
-	return parts[:from+1]
-}
-
-// isEndpointPlaceholder reports whether part is a placeholder this package
-// substituted for a path identifier; raw GitHub route segments never contain
-// braces.
-func isEndpointPlaceholder(part string) bool {
-	return strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}")
 }
 
 func looksLikeSHA(s string) bool {

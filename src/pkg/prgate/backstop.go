@@ -76,9 +76,7 @@ type SweepResult struct {
 // already carry it. Each missed head goes through HandleEvent with the listed
 // head pinned, so the PR is re-read and a head that moved, a draft or a closed
 // PR is skipped exactly as for a webhook event. A repository in off mode, with
-// the grant missing or in its 403 cooldown costs no request. When ctx's
-// deadline expires mid-repo, the remaining heads are deferred to the next
-// sweep instead of each failing a status read (#26184).
+// the grant missing or in its 403 cooldown costs no request.
 func (g *Gate) Sweep(ctx context.Context, b BackstopAPI, repos []string) SweepResult {
 	var res SweepResult
 	if g == nil || b == nil {
@@ -107,7 +105,7 @@ func (g *Gate) Sweep(ctx context.Context, b BackstopAPI, repos []string) SweepRe
 			g.Log.Warn("pr-gate: backstop could not list open PRs", "repo", repo, "error", err)
 			continue
 		}
-		for i, pr := range prs {
+		for _, pr := range prs {
 			res.Listed++
 			if pr.Draft {
 				res.Drafts++
@@ -125,21 +123,8 @@ func (g *Gate) Sweep(ctx context.Context, b BackstopAPI, repos []string) SweepRe
 				res.Deferred++
 				continue
 			}
-			// The sweep's own deadline (or shutdown) expired mid-repo: the
-			// remaining heads are work the next sweep picks up, not one WARN
-			// and one error each — a page of open PRs whose status reads all
-			// fail instantly with context deadline exceeded otherwise reads
-			// as a repeated defect (#26184).
-			if ctx.Err() != nil {
-				res.Deferred += len(prs) - i
-				break
-			}
 			have, err := b.HeadStatuses(ctx, repo, pr.HeadSHA)
 			if err != nil {
-				if ctx.Err() != nil {
-					res.Deferred += len(prs) - i
-					break
-				}
 				res.Errors++
 				g.Log.Warn("pr-gate: backstop could not read the head's statuses", "repo", repo, "number", pr.Number, "head", pr.HeadSHA, "error", err)
 				continue

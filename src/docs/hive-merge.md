@@ -722,34 +722,6 @@ for changes; the perspective list only names who asked. The mode is
 to `enforce` by `review.require_approval` and to at least `shadow` by
 `review.shadow`; all three are re-read on every evaluation, so a config reload
 takes effect without a restart.
-
-**The gate judges the verdict that was recorded, not the one last aggregated.**
-A verdict is written in two steps: the relay or the off-pod verdict route
-stores one `review-report-*.json` per perspective at once, and the governor's
-eval cycle later folds those reports into the aggregate in
-`review-verdicts.json`. A gate that read only the aggregate held a fully
-reviewed head as `no-review-bundle` (or `awaiting-review-approval`, when an
-older incomplete aggregate existed) on every pass until that cycle ran: on
-2026-12-22 a head with five approvals on file since 12:35:18 UTC was held at
-12:42:00, 12:49:37 and 12:50:43 and merged at 13:01:43
-([#26132](https://github.com/hivecommons/hive/issues/26132)). Before the gate
-reads a head as one of those two outcomes it now checks the report directory
-for a report on that head newer than the head's aggregate, runs the eval
-cycle's own verdict refresh for that one PR when there is one, and reads the
-artifact again. The refresh runs once per new report, so a head whose reports
-do not change is not collected on every sweep. Two PRs are left to the eval
-cycle: one the clanker-requested close policy is still deciding on, and one
-the hive adopted in place (its fix cycle cap is scoped by the PR's author,
-which the cycle knows). Settled outcomes (`approved`,
-`changes-requested:<perspectives>`, `requires-human`) are never re-collected
-by the gate.
-
-The gate finds a head's aggregate with the lookup the review queue and the
-reviewer lane use (`review.Artifact.AggregateFor`: newest aggregate for the
-head, abbreviated and differently cased SHAs compared as the same head, then
-the repository's short name). The lane withholds a head as `review_settled`
-when that lookup finds a settled aggregate, so the gate can no longer call
-the same head `no-review-bundle` while no reviewer is allowed to claim it.
 Every engine that runs these lanes carries the gate, so `enforce` holds on all
 of them. Before [#19421](https://github.com/hivecommons/hive/pull/19421) the
 1-minute automerge job (the queued, trusted-author and contributor-lane sweeps
@@ -1632,41 +1604,6 @@ owner per canonical repository and destination branch**, across App,
 trusted-author and contributor lanes. Repository names are case-insensitive;
 branch names remain case-sensitive. Unrelated destinations progress independently.
 
-The same holds for a repository whose base branch **GitHub** requires
-up-to-date branches for, without listing it
-(`auto_merge.branch_updates.merge_ready_only_on_strict_base`, default on,
-[#26219](https://github.com/hivecommons/hive/issues/26219)). GitHub reports a
-pull request `behind` only for such a base, so the first `behind` answer a
-lane reads puts the repository under this section's rules for an hour. While
-it is under the rule the lanes no longer ask, so later `behind` answers do
-not renew the note: it runs out after an hour and the next `behind` answer a
-lane reads puts the repository back under the rule within the same
-evaluation, so only a base that stopped requiring up-to-date branches (or
-one with nothing open against it) drops out. The rule outranks
-`auto_merge.skip_current_base`: GitHub itself refuses the stale head, so a
-repository opted out of the current-base gate by list is still gated once
-one of its pull requests is reported `behind`; setting
-`auto_merge.branch_updates.merge_ready_only_on_strict_base: false` is what
-restores the opt-out. Only one pull request can merge per tip of such a
-base: each merge leaves every other open pull request behind again, so an
-update for anything but the next pull request to merge buys a CI run that is
-thrown away. Before, the lanes updated every behind pull request they listed,
-newest first and reviewed or not, and approved pull requests at the back of
-the list waited behind a spent budget. Now a behind pull request there is
-updated only once it is approved and green, one per base at a time, and the
-others wait in the order they became ready (the sweep evaluates the pull
-requests already waiting for an update first, longest-open first). Three
-details differ from a listed repository, all because GitHub itself refuses
-the stale head: a head the App cannot update parks instead of merging as
-tested, a changelog-only base move still refreshes, and a ready successor
-never passes the preparing head.
-
-Each lane's updates are also bounded per repository and sweep by
-`auto_merge.branch_updates.max_per_repo_per_sweep` (default 5); a pull
-request past it waits as `behind-update-budget-exhausted`. The merge train's
-update of a front-merged sibling is not counted: it is the train's own
-overlap repair, not a lane's behind update.
-
 A behind head enters final preparation only after its existing CI, review
 and lane admission gates pass, **without first requiring an up-to-date base**.
 The owner refreshes with an expected-head SHA and then waits for CI and review
@@ -1756,31 +1693,6 @@ keep the front from being refreshed over and over
   hold also ends `preparationRefreshCoalesceMaxWait` after the owner's
   refresh, and any failed read, a repair owner or an invalid owner holds
   nothing.
-- *An App-authored owner is evaluated at the cadence of the lanes that wait
-  on it* ([#26044](https://github.com/hivecommons/hive/issues/26044)). Only
-  the self-authored lane evaluates an App-authored PR, and on a busy hive its
-  full pass comes round less often than the 30-minute hold above lasts, so a
-  ready owner sat unevaluated until a successor merged and made it stale
-  again. Each trusted-author and contributor lane pass over a repository now
-  ends by running the self-authored lane on the App-authored owner of every
-  destination its listed PRs target (INFO `automerge base preparation owner
-  given its turn`, with `from_lane`). The owner passes every gate of its own
-  lane; only when it is looked at changes. A turn is given at most once per
-  `preparationOwnerTurnMinInterval` (2 minutes) per destination, its merges
-  count against the calling lane's merge budget and reach that lane's audit
-  hook, and nothing runs when the self-authored lane is off for the hive
-  (`auto_merge.self_authored` off or ACMM below L6), when the pass's merge
-  budget is spent, or when the owner belongs to another lane (that lane
-  already evaluates it).
-- *The owner waits for a busy destination guard.* The guard that serializes
-  final admission per destination is a try-lock: a PR evaluated while another
-  lane holds it is skipped with `base-refresh:merge-guard`. For the
-  preparation owner that skip cost a whole pass, so the owner alone retries
-  every 250 ms for up to 20 seconds; it reads nothing about the PR until it
-  holds the guard. Every other PR still fails at once. If the guard stays
-  busy the owner is skipped as before and INFO `automerge base preparation
-  owner lost its turn to the destination guard` is written every time (the
-  lane's own skip line is logged once per PR and then drops to DEBUG).
 
 The persisted owner head is the **admitted source head**, so a different live
 head is not by itself a stale reservation: an App-authored refresh preserves
@@ -1984,22 +1896,6 @@ header counts seated members only — a candidate or an ejected row never
 adds to "merge train · N PRs" — and a seated row always reads its seat
 ("Merge train · 2nd of 2 · behind #15771"); "checking now" is said only
 of the PR the sweep is evaluating at that moment.
-
-**A seat survives the hive's own base update**
-([#26252](https://github.com/hivecommons/hive/issues/26252)). The head move
-that ejects a member is a push by someone else. When the lane itself brings
-a seated head up to date with its base (the front it found `behind`, or the
-members the train updates after the front merges), the seat follows the
-refreshed head and keeps its place while CI runs on it, for at most 30
-minutes after the update. The members behind it keep waiting and are not
-updated in turn. A red check, a review owed on the refreshed head, another
-push, or CI still running past that window ejects it with that reason, as
-above. Before this, on a base branch that requires up-to-date branches,
-where every front is behind after any merge, each sweep updated the front,
-ejected it as `head-moved` on the next one and handed the front to the next
-member, which was behind too: the train rotated one update and one CI run
-per sweep and nothing merged, and the refreshed head, green and current,
-was held as `merge-train:admitted#N` behind a front that could not merge.
 
 ### Trusted-author auto-merge
 

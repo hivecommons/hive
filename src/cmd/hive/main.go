@@ -94,7 +94,6 @@ import (
 	"github.com/hivecommons/hive/pkg/slack"
 	"github.com/hivecommons/hive/pkg/snapshot"
 	"github.com/hivecommons/hive/pkg/stageengine"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/startrec"
 	"github.com/hivecommons/hive/pkg/telegram"
 	"github.com/hivecommons/hive/pkg/tokens"
@@ -649,9 +648,6 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	}
 
 	if deps.getenv("HIVE_MODE") == "hub" {
-		// The hub gets the spoke's runtime signals and tracing too (#26087):
-		// this branch returns before the wiring at the bottom of the phase.
-		b.wireHubRuntimeObservability(deps)
 		deps.runHub(b.logger, b.configPath)
 		return false
 	}
@@ -3022,16 +3018,6 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// pod's remaining entries go to its spill file for the new holder to merge.
 	b.preShutdownHooks.add("release-audit-writer", func() {
 		b.dashSrv.ReleaseAuditWriter()
-	})
-	// Flush the shared stage-label store before the process goes away
-	// (#25959): a pod roll runs two pods over one ReadWriteMany /data, and
-	// the sweeps save at their own cadence — anything recorded since the
-	// last save would otherwise be lost to the replacement pod. The save
-	// merges with the file, so it cannot drop the replacement's records.
-	b.preShutdownHooks.add("flush-stage-label-store", func() {
-		if err := stagelabels.Shared().Save(); err != nil {
-			b.logger.Warn("stage labels: flushing state at shutdown failed", "error", err)
-		}
 	})
 	// Monthly per-repo complexity/static-analysis snapshot (RFC #12062,
 	// #12363). Report-only: it writes evidence files and never touches merge

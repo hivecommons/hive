@@ -123,10 +123,7 @@ func TestValidateClankerAgents(t *testing.T) {
 	}{
 		{name: "empty is valid", mutate: func(c *Config) {}},
 		{name: "known role valid", mutate: func(c *Config) { c.Hub.ClankerAgentRoles = []string{"scanner"} }},
-		// A permitted role with no agent is an orphan left by a removed agent:
-		// it loads (and admits nobody) instead of failing the whole config.
-		// TestClankerAgentOrphansLoadAndAreReported pins the report.
-		{name: "role of a removed agent loads as an orphan", mutate: func(c *Config) { c.Hub.ClankerAgentRoles = []string{"nope"} }, wantRoles: []string{"nope"}},
+		{name: "unknown role rejected", mutate: func(c *Config) { c.Hub.ClankerAgentRoles = []string{"nope"} }, wantErr: "not a configured agent role"},
 		{name: "supervisor rejected", mutate: func(c *Config) { c.Hub.ClankerAgentRoles = []string{"supervisor"} }, wantErr: "never runnable"},
 		// Spelling is cosmetic on load: it is normalized, not refused. The
 		// strict refusal belongs to the dashboard write path (an operator is

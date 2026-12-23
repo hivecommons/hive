@@ -348,7 +348,7 @@ func repoItemDecisionResultWith(repoFull string, number int, itemType, decision,
 	case repoItemDecisionReleaseQueue:
 		out.Action = rowActionReleasedToQueue
 		out.Outcome = "Released to the fix queue (unclaimed): any relay, hive lane or person may pick it up."
-		out.Next = "The adoption request and any claim are cleared and the PR stays its author's; the next free lane takes the fix, or the author can push a head themselves and the queue yields it back. This row then says who took it and how that run ended."
+		out.Next = "The adoption request and any claim are cleared and the PR stays its author's; the next free lane takes the fix, or the author can push a head themselves and the queue yields it back."
 	case repoItemDecisionMergeNow:
 		out.Action = rowActionMerged
 		out.Outcome = "Merged into `" + label + "` now via hive's identity, attributed to you."

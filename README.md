@@ -42,11 +42,11 @@ Keep code in **GitHub or GitHub Enterprise**. Bring tasks from **GitHub Issues, 
 
 **See whether feedback leads to a change.**
 
-Hive keeps reviews and updates together. See what was asked, what changed and who approved it.
+Hive keeps reviews and updates together. You can see what was asked, what changed and who approved it.
 
 ![A response to review](docs/readme/trust-followup.svg)
 
-Pull requests revised, then approved: **65.5% (369 / 563)**, from the October 27, 2026 snapshot.
+Pull requests revised, then approved: **65.5% (369 / 563)**.
 
 Of 563 pull requests sent back for changes, 369 had an updated version approved. The other 194 had no later approval recorded. Approval does not prove the code is right.
 
@@ -68,7 +68,7 @@ October 27, 2026: 1,455 merged pull requests with a Hive review, from one Hive. 
 
 [Data](https://github.com/hivecommons/hive/blob/6c7cb37b9ef20830d23795ee248e552705c3acc1/src/docs/benchmarks/outcomes-2026-10.json) · [How it was counted](https://github.com/hivecommons/hive/blob/6c7cb37b9ef20830d23795ee248e552705c3acc1/src/docs/benchmarks/outcomes-2026-10.md#scale)
 
-A review caught a compile error in [pluk#328](https://github.com/hivecommons/pluk/pull/328#pullrequestreview-5607075007). An updated version was approved about ten minutes later.
+For example, a review caught a compile error in [pluk#328](https://github.com/hivecommons/pluk/pull/328#pullrequestreview-5607075007). An updated version was approved about ten minutes later.
 
 ## Efficiency
 
@@ -116,13 +116,13 @@ An agent can write code. Hive connects agents to a shared queue, project rules a
 
 ![What Hive adds to your agents](docs/readme/workflow.svg)
 
-Work stays with the project, not just one chat. Bring different agents and run several Hives under one hub.
+Work stays with the project, not just one chat. You can bring different agents and run several Hives under one hub.
 
 [How it fits together](src/docs/architecture.md) · [Agent setup](src/docs/agent-configuration.md).
 
 ### About the numbers
 
-The review charts use a fixed October 27, 2026 snapshot from one Hive. They show activity, not time saved or proof of better code.
+The review charts use an October 27 snapshot from one Hive. They show activity, not time saved or proof of better code.
 
 [Sources and limits](src/docs/benchmarks/outcomes-2026-10.md#methodology).
 

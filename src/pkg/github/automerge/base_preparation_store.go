@@ -11,8 +11,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // BasePreparationStore serializes final preparation independently of merge
@@ -163,7 +161,7 @@ func (s *BasePreparationStore) change(key string, fn func(*basePreparation) erro
 		return err
 	}
 	defer lock.Close()
-	if err := filelock.LockExclusive(lock, filelock.DefaultWait); err != nil {
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) // process death also releases the lock

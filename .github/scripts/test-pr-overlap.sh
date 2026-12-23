@@ -103,17 +103,6 @@ cat >"$BIN/gh" <<'GH'
 [[ "$1" == api ]] || exit 2
 shift
 in_list() { [[ " ${1:-} " == *" $2 "* ]]; }
-# RATE_LIMIT_ON: refuse every call whose arguments contain this text, the way
-# gh reports the workflow token's spent budget. OTHER_FAILURE_ON: fail the
-# same way with a message that is not a rate limit.
-if [[ -n "${RATE_LIMIT_ON:-}" && "$*" == *"$RATE_LIMIT_ON"* ]]; then
-  echo 'gh: API rate limit exceeded for installation ID 1. (HTTP 403)' >&2
-  exit 1
-fi
-if [[ -n "${OTHER_FAILURE_ON:-}" && "$*" == *"$OTHER_FAILURE_ON"* ]]; then
-  echo 'gh: Resource not accessible by integration (HTTP 403)' >&2
-  exit 1
-fi
 case "$*" in
   -X*) printf '%s\n' "$*" >>"$GH_WRITE_LOG"; exit 0 ;;
   *'/pulls?base=v6'*)
@@ -301,84 +290,6 @@ LABELED_PRS='' run_pr 0 schedule
 assert_exit0
 assert_contains "$OUT" 'No open PRs carry the overlap label' 'reports the empty labeled set'
 if [[ -z "$WRITES" ]]; then pass 'writes nothing'; else bad "unexpected writes: $WRITES"; fi
-
-# 2026-12-22: the workflow token's API budget was spent and every refused call
-# ended this advisory job red on a PR with nothing to fix.
-echo 'rate limit: a refused read ends the run green with a named warning and no writes'
-RATE_LIMIT_ON='/comments?' run_pr 2
-assert_exit0
-assert_contains "$OUT" '::warning::Rate limited: the GitHub API budget' 'names the rate limit'
-assert_contains "$OUT" 'not a verdict on any PR' 'says it is not a verdict'
-if [[ -z "$WRITES" ]]; then pass 'writes nothing'; else bad "unexpected writes: $WRITES"; fi
-
-echo 'rate limit: refused on the very first read'
-RATE_LIMIT_ON='.head.repo.full_name' run_pr 2
-assert_exit0
-assert_contains "$OUT" '::warning::Rate limited: the GitHub API budget' 'names the rate limit'
-if [[ -z "$WRITES" ]]; then pass 'writes nothing'; else bad "unexpected writes: $WRITES"; fi
-
-echo 'rate limit: a refused write is named too'
-RATE_LIMIT_ON='-X POST' run_pr 2
-assert_exit0
-assert_contains "$OUT" '::warning::Rate limited: the GitHub API budget' 'names the rate limit'
-
-echo 'rate limit: the scheduled and closed-sibling passes end green too'
-RATE_LIMIT_ON='/issues?state=open&labels=' LABELED_PRS='2' run_pr 0 schedule
-assert_exit0
-assert_contains "$OUT" '::warning::Rate limited: the GitHub API budget' 'scheduled pass names the rate limit'
-RATE_LIMIT_ON='/issues?state=open&labels=' LABELED_PRS=2 CLOSED_PRS=3 run_pr 3 pull_request closed
-assert_exit0
-assert_contains "$OUT" '::warning::Rate limited: the GitHub API budget' 'closed pass names the rate limit'
-
-echo 'any other API failure still fails the check, with no rate-limit warning'
-OTHER_FAILURE_ON='/comments?' run_pr 2
-if [[ $RC -ne 0 ]]; then pass 'a permission failure fails'; else bad 'a permission failure was swallowed'; fi
-assert_not_contains "$OUT" 'Rate limited' 'does not call it a rate limit'
-assert_contains "$OUT" 'Resource not accessible by integration' 'keeps the API message'
-
-run_push() { # sets OUT, RC and WRITES for a push to v6
-  local log="$TMP/writes-push.log"
-  : >"$log"
-  OUT=$(cd "$WORK" && env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL \
-    -u GITHUB_BASE_REF -u GITHUB_EVENT_PATH -u GITHUB_EVENT_PULL_REQUEST_NUMBER \
-    PATH="$BIN:$PATH" GH_WRITE_LOG="$log" REPO_SLUG="$REPO_SLUG" \
-    GITHUB_REPOSITORY="$REPO_SLUG" GITHUB_EVENT_NAME=push GITHUB_EVENT_ACTION= GITHUB_REF_NAME=v6 GITHUB_STEP_SUMMARY= \
-    bash "$SCRIPT" 2>&1)
-  RC=$?
-  WRITES=$(cat "$log")
-}
-
-# A push to the base recomputes every open PR. It used to send one label
-# DELETE per PR without a sibling conflict, labeled or not.
-echo 'push: only a PR that carries the label is unlabeled'
-unset COMMENT_BODY
-LABELED_PRS='4 2' run_push
-assert_exit0
-# shellcheck disable=SC2059
-assert_contains "$WRITES" "$(printf -- "$LABEL_DEL" 4)" 'removes the stale label from labeled PR 4'
-for n in 1 7 8; do
-  # shellcheck disable=SC2059
-  assert_not_contains "$WRITES" "$(printf -- "$LABEL_DEL" "$n")" "sends no label DELETE for unlabeled PR $n"
-  assert_contains "$OUT" "PR #${n}: not labeled conflicts-with-open-pr; nothing to remove" "says why PR $n is left alone"
-done
-for n in 2 3 5 6; do
-  # shellcheck disable=SC2059
-  assert_contains "$WRITES" "$(printf -- "$LABEL_ADD" "$n")" "still labels conflicting PR $n"
-done
-
-echo 'push: an unreadable label listing falls back to unlabeling every clean PR'
-OTHER_FAILURE_ON='/issues?state=open&labels=' run_push
-assert_exit0
-for n in 1 4 7 8; do
-  # shellcheck disable=SC2059
-  assert_contains "$WRITES" "$(printf -- "$LABEL_DEL" "$n")" "unlabels PR $n when the labeled set is unknown"
-done
-
-echo 'push: a single-PR run never skips the label removal'
-LABELED_PRS='' run_pr 4
-assert_exit0
-# shellcheck disable=SC2059
-assert_contains "$WRITES" "$(printf -- "$LABEL_DEL" 4)" 'removes the label on a pull_request event'
 
 if ((failures)); then
   printf '%d assertion(s) failed\n' "$failures"

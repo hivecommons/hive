@@ -73,16 +73,6 @@ if [[ "${MOCK_GH_FAIL_ADD_LABEL:-}" = "true" ]]; then
     fi
   done
 fi
-# `gh api graphql`: the pre-create cover query (hivecommons/hive#26157). One
-# TSV row per open pull request that closes the task's issue.
-if [[ "${1:-}" = "api" && "${2:-}" = "graphql" ]]; then
-  if [[ "${MOCK_GH_COVER_FAIL:-}" = "true" ]]; then
-    echo "mock: HTTP 502" >&2
-    exit 1
-  fi
-  printf '%b' "${MOCK_GH_COVER_ROWS:-}"
-  exit 0
-fi
 if [[ "${1:-}" = "api" && "${2:-}" = "user" ]]; then
   if [[ "${MOCK_GH_FAIL_IDENTITY:-}" = "true" ]]; then
     echo "mock identity failure" >&2
@@ -989,94 +979,6 @@ if [[ "$CAPTURE_RC" -eq 0 ]] && _capture_invocation pr create >/dev/null; then
 else
   _body_fail "pr create --fill with no body flag is not refused" "rc=${CAPTURE_RC} stderr: $(cat "${CAPTURE_DIR}/stderr")"
 fi
-CAPTURE_EXTRA_ENV=()
-
-# ── One issue, one pull request: the pre-create cover check (#26157) ──
-# The same issue was worked twice and ended with two open pull requests. A
-# contributor's `gh pr create` into its task's repository is refused when an
-# OPEN pull request already closes the task's issue.
-COVER_ROW='test/repo\t81\thttps://github.com/test/repo/pull/81\tfix/other-branch\n'
-_expect_created() {
-  local desc="$1"
-  if [[ "$CAPTURE_RC" -eq 0 ]] && _capture_invocation pr create >/dev/null; then
-    echo "PASS: $desc"
-    PASSED=$((PASSED + 1))
-  else
-    _body_fail "$desc" "rc=${CAPTURE_RC} stderr: $(cat "${CAPTURE_DIR}/stderr")"
-  fi
-}
-_expect_no_cover_read() {
-  local desc="$1"
-  if _capture_invocation api graphql >/dev/null; then
-    _body_fail "$desc" "the cover query still reached gh"
-  else
-    echo "PASS: $desc"
-    PASSED=$((PASSED + 1))
-  fi
-}
-
-CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
-_capture_run "$CLOSES_BODY_FILE" pr create --repo test/repo --title 'Fix' -F -
-_expect_refused "pr create is refused when an open pull request already closes the task issue" \
-  issue_covered_by_open_pr pr create
-if grep -qF 'test/repo#81 https://github.com/test/repo/pull/81' "${CAPTURE_DIR}/stderr" \
-  && grep -qF "HIVE_VERDICT: no_work_needed - already covered by https://github.com/test/repo/pull/81" "${CAPTURE_DIR}/stderr"; then
-  echo "PASS: the cover refusal names the pull request and the verdict to report"
-  PASSED=$((PASSED + 1))
-else
-  _body_fail "the cover refusal names the pull request and the verdict to report" "stderr: $(cat "${CAPTURE_DIR}/stderr")"
-fi
-
-# With no --repo the create targets the clone's repository, the task's.
-_capture_run /dev/null pr create --title 'Fix' --body 'Fixes #7'
-_expect_refused "pr create with no --repo is judged by the task issue's cover" \
-  issue_covered_by_open_pr pr create
-
-# Cover in ANOTHER repository (a docs pull request that closes the issue).
-CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" 'MOCK_GH_COVER_ROWS=test/docs\t9\thttps://github.com/test/docs/pull/9\tfix/mine\n')
-_capture_run /dev/null pr create --repo test/repo --head fix/mine --title 'Fix' --body 'Fixes #7'
-_expect_refused "a covering pull request in another repository refuses the create, whatever its branch is called" \
-  issue_covered_by_open_pr pr create
-
-# The task's own head branch is not cover: gh answers that create itself.
-CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" 'MOCK_GH_COVER_ROWS=test/repo\t82\thttps://github.com/test/repo/pull/82\tfix/mine\n')
-_capture_run /dev/null pr create --repo test/repo --head me:fix/mine --title 'Fix' --body 'Fixes #7'
-_expect_created "pr create is not refused for the task's own head branch"
-
-# Nothing closes the issue.
-CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main")
-_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
-_expect_created "pr create goes through when no open pull request closes the task issue"
-
-# An unreadable forge does not block the pull request.
-CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_FAIL=true" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
-_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
-_expect_created "pr create goes through when the cover read fails"
-
-# A pull request into another repository is not judged, and not even read.
-CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
-_capture_run /dev/null pr create --repo test/docs --title 'Docs' --body 'Refs test/repo#7'
-_expect_created "pr create into another repository is not judged by the task issue's cover"
-_expect_no_cover_read "pr create into another repository makes no cover read"
-
-# Switched off by the operator.
-CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=${COVER_ROW}" "HIVE_PR_COVER_CHECK=off")
-_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
-_expect_created "HIVE_PR_COVER_CHECK=off disables the cover check"
-_expect_no_cover_read "HIVE_PR_COVER_CHECK=off makes no cover read"
-
-# A fix-pr task pushes to an existing pull request: nothing to check.
-FIX_PR_TASK="${WORK_DIR}/fix-pr-task.json"
-printf '%s\n' '{"kind":"fix-pr","repo":"test/repo","number":7}' >"$FIX_PR_TASK"
-CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${FIX_PR_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
-_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
-_expect_created "a task that is not an issue is not judged by the cover check"
-_expect_no_cover_read "a task that is not an issue makes no cover read"
-
-# No task file: nothing to check.
-CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${WORK_DIR}/no-such-task.json" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
-_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
-_expect_created "pr create with no task file is not judged by the cover check"
 CAPTURE_EXTRA_ENV=()
 
 CAPTURE_EXTRA_ENV=("MOCK_GH_FAIL_ADD_LABEL=true")

@@ -7,14 +7,10 @@
 #
 # Env files under /etc/hive/ and heartbeat log files are left
 # intact in both modes.
-#
-# HIVE_INSTALL_ROOT (default empty) prefixes every system path, as in
-# install.sh; it exists for bin/install-scripts.test.sh.
 set -euo pipefail
 
-INSTALL_ROOT="${HIVE_INSTALL_ROOT:-}"
-BIN_DIR="$INSTALL_ROOT/usr/local/bin"
-SYSTEMD_DIR="$INSTALL_ROOT/etc/systemd/system"
+BIN_DIR="/usr/local/bin"
+SYSTEMD_DIR="/etc/systemd/system"
 
 INSTANCE=""
 while [ $# -gt 0 ]; do
@@ -33,10 +29,8 @@ fi
 load_env_if_present() {
   local env="$1"
   if [ -f "$env" ]; then
-    set -a
-    # shellcheck disable=SC1090 # operator-supplied env file
-    . "$env"
-    set +a
+    # shellcheck disable=SC1090
+    set -a; . "$env"; set +a
   fi
 }
 
@@ -49,7 +43,7 @@ kill_session_if_present() {
 if [ -n "$INSTANCE" ]; then
   # Remove just this named instance. Leave shared scripts + templated unit
   # files in place because other instances may use them.
-  load_env_if_present "$INSTALL_ROOT/etc/hive/${INSTANCE}.env"
+  load_env_if_present "/etc/hive/${INSTANCE}.env"
   kill_session_if_present
 
   echo "==> stopping + disabling instance $INSTANCE"
@@ -68,7 +62,7 @@ fi
 
 # Full uninstall: stop everything, remove scripts and all unit files (both
 # single-instance and templated).
-load_env_if_present "$INSTALL_ROOT/etc/hive/agent.env"
+load_env_if_present "/etc/hive/agent.env"
 kill_session_if_present
 
 echo "==> stopping + disabling single-instance units"

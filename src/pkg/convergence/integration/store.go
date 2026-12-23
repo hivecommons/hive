@@ -48,35 +48,6 @@ type Store struct {
 	compaction      *JournalCompaction
 	compactErr      error
 	compactFailedAt time.Time
-	// journalPin keeps the file `journal` describes open, so its inode
-	// number cannot be given to another file; see pinJournal.
-	journalPin *os.File
-	// journalUnpinned is set when the folded file could not be pinned: its
-	// identity is then unknown and the next catch-up replays from the start.
-	journalUnpinned bool
-	// heldLock is the journal's lock file while this store holds its writer
-	// lock, so a write can confirm the lock file was not replaced under it.
-	heldLock *os.File
-	// lockGen is the generation of the lock file when this store last held
-	// it; headGen is the generation recorded in the checkpoint the journal
-	// starts with; base is that checkpoint's identity ("" without one).
-	lockGen uint64
-	headGen uint64
-	base    string
-	// supersededHead is set when the file at the journal path was put there
-	// by a writer whose lock had been replaced and the journal was folded
-	// from its live link instead. supersededRecords counts the records such
-	// a writer left that replay did not fold.
-	supersededHead    bool
-	supersededRecords int
-	// retired is set when the file this store folded ends in a retirement
-	// record: a compaction replaced it, and this machine still resolves the
-	// journal path to it. Nothing is appended while it is set.
-	retired bool
-	// tornTail is the length of an incomplete last record found at the end
-	// of the journal (a write cut short). It is not replayed, and the next
-	// append removes it before writing.
-	tornTail int64
 }
 
 // maybeCompactLocked compacts a journal near its bounds; after a failure it
@@ -95,10 +66,7 @@ func (s *Store) reset() {
 	s.seen, s.intents, s.evidence, s.jobs = map[string]seenEvent{}, map[string]Intent{}, map[string]Evidence{}, map[string]Job{}
 	s.coverage, s.reservations, s.memberChanges, s.groupChanges = map[string]Coverage{}, map[string]Reservation{}, map[string]Event{}, map[string]Event{}
 	s.integrated, s.drifts, s.policies, s.execution = map[string]IntegrationReceipt{}, map[string]Drift{}, nil, nil
-	s.unpinJournal()
-	s.offset, s.records, s.checkpointBytes, s.compaction = 0, 0, 0, nil
-	s.headGen, s.base, s.supersededHead, s.supersededRecords, s.tornTail = 0, "", false, 0, 0
-	s.retired = false
+	s.offset, s.records, s.checkpointBytes, s.journal, s.compaction = 0, 0, 0, nil, nil
 }
 
 func (s *Store) HasEvent(id string) bool {
@@ -108,24 +76,17 @@ func (s *Store) HasEvent(id string) bool {
 	return ok
 }
 
-// EnsureIntent records the dispatch enumerator's intent for a piece of work
-// the first time it is seen, and a new generation when its plan binding
-// changed. An intent that is already recorded and needs no new generation is
-// answered from memory: no file lock, no journal read.
 func (s *Store) EnsureIntent(i Intent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if previous, ok := s.intents[i.Key]; ok && !enumeratorIntentChanged(previous, i) {
-		return nil
-	}
 	unlock, err := s.writerLock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	// The lock replayed whatever another writer appended, so decide again.
 	if previous, ok := s.intents[i.Key]; ok {
-		if enumeratorIntentChanged(previous, i) {
+		if previous.Provenance == "dispatch-enumerator" && i.Provenance == previous.Provenance && !previous.ScopeKnown &&
+			(previous.Plan != i.Plan || previous.PlanNode != i.PlanNode || previous.PlanRevision != i.PlanRevision) {
 			now := i.ObservedAt
 			i.Generation, i.ObservedAt = previous.Generation+1, previous.ObservedAt
 			return s.appendLocked(Event{Version: SchemaVersion, ID: fmt.Sprintf("dispatch-intent/%s/%d", i.Key, i.Generation), At: now, Intent: &i})
@@ -133,13 +94,6 @@ func (s *Store) EnsureIntent(i Intent) error {
 		return nil
 	}
 	return s.appendLocked(Event{Version: SchemaVersion, ID: "dispatch-intent/" + i.Key, At: i.ObservedAt, Intent: &i})
-}
-
-// enumeratorIntentChanged reports whether the enumerator's own unknown-scope
-// intent has to move to a new generation because its plan binding changed.
-func enumeratorIntentChanged(previous, next Intent) bool {
-	return previous.Provenance == "dispatch-enumerator" && next.Provenance == previous.Provenance && !previous.ScopeKnown &&
-		(previous.Plan != next.Plan || previous.PlanNode != next.PlanNode || previous.PlanRevision != next.PlanRevision)
 }
 
 func (s *Store) Intent(key string) (Intent, bool) {
@@ -262,7 +216,6 @@ func openStore(path string, executionOnly bool) (*Store, error) {
 }
 
 func eventDigest(e Event) string {
-	e.Pos = nil
 	b, _ := json.Marshal(e)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
@@ -578,11 +531,6 @@ func (s *Store) apply(e Event) {
 	}
 }
 
-// journalWriteHook, when set by a test, runs after a writer has confirmed its
-// lock file is still current and before it touches the journal: the one
-// point where a writer that is then stopped can be overtaken.
-var journalWriteHook func(s *Store, op string)
-
 func (s *Store) appendLocked(e Event) error {
 	if s.poison != nil {
 		return s.poison
@@ -614,15 +562,7 @@ func (s *Store) appendLocked(e Event) error {
 			return nil
 		}
 	}
-	if s.supersededHead {
-		return fmt.Errorf("integration journal path holds a replaced writer's file and has not been rewritten yet")
-	}
-	if s.retired {
-		return errJournalViewStale
-	}
-	positioned := e
-	positioned.Pos = &RecordPosition{Base: s.base, Offset: s.offset}
-	b, err := json.Marshal(positioned)
+	b, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
@@ -635,57 +575,16 @@ func (s *Store) appendLocked(e Event) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return err
 	}
-	// The journal is opened BEFORE the lock is confirmed, and the write goes
-	// to that open file. If this writer is stopped after the confirmation and
-	// its lock is replaced meanwhile, the new holder rewrites the journal as
-	// a new file before appending (see writerLock), so the write made on
-	// resuming lands in the file that was the journal, never in the new one.
-	journalFS.refreshDir(filepath.Dir(s.path))
-	f, err := journalFS.openFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return err
 	}
-	opened, statErr := f.Stat()
-	if statErr != nil || s.journal != nil && !os.SameFile(opened, s.journal) {
-		_ = f.Close()
-		return errJournalReplaced
-	}
-	// The file must be exactly as long as what this writer folded under the
-	// lock it holds. If it is longer, the replay did not see all of it: on a
-	// network volume a machine can be told "no such file" for a journal
-	// another machine has just created, replay nothing, and would then
-	// append a record stamped for an offset that is not where it lands
-	// (found on NFSv3: one writer's first record was acknowledged and then
-	// skipped by every replay). Refuse, and let the next call replay again.
-	if opened.Size() != s.offset+s.tornTail {
-		_ = f.Close()
-		return errJournalViewStale
-	}
-	if err := s.writerLockStillOurs(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if journalWriteHook != nil {
-		journalWriteHook(s, "append")
-	}
-	if s.tornTail > 0 {
-		// Cut the unacknowledged partial record off, so this record starts
-		// on its own line at the offset it is stamped with.
-		if err := journalFS.truncate(f, s.offset); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("removing the incomplete last record of the integration journal: %w", err)
-		}
-		s.tornTail = 0
-	}
-	_, writeErr := journalFS.write(f, append(b, '\n'))
+	_, writeErr := f.Write(append(b, '\n'))
 	if writeErr == nil {
-		writeErr = journalFS.sync(f)
+		writeErr = f.Sync()
 	}
 	if writeErr == nil {
-		var written os.FileInfo
-		if written, writeErr = f.Stat(); writeErr == nil {
-			s.pinJournal(written)
-		}
+		s.journal, writeErr = f.Stat()
 	}
 	closeErr := f.Close()
 	if writeErr != nil {
@@ -695,12 +594,6 @@ func (s *Store) appendLocked(e Event) error {
 	if closeErr != nil {
 		s.poison = closeErr
 		return closeErr
-	}
-	// A writer whose lock was replaced while it was writing has written into
-	// a file that is no longer the journal. Say so instead of acknowledging:
-	// the next call replays the journal from its start.
-	if err := s.writerLockStillOurs(); err != nil {
-		return err
 	}
 	s.apply(e)
 	s.offset += int64(len(b) + 1)

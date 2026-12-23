@@ -5966,7 +5966,7 @@ onEl('clanker-list','change',function(e){
     var cidRole=sel.getAttribute('data-cid'),acting=sel.value||'none';
     fetch('/api/contributors/'+encodeURIComponent(cidRole)+'/agent-role',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_role:acting})})
       .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
-      .then(function(x){if(x.ok){toast(acting==='none'?'Acting as general work':(acting==='unassigned'?'Relay decides its own role at its next connect':'Acting as '+acting),true);opsPoll();}else{toast((x.d&&x.d.error)||'Failed to set acting role',false);opsPoll();}})
+      .then(function(x){if(x.ok){toast(acting==='none'?'Acting as general work':'Acting as '+acting,true);opsPoll();}else{toast((x.d&&x.d.error)||'Failed to set acting role',false);opsPoll();}})
       .catch(function(){toast('Failed to set acting role',false);opsPoll();});
     return;
   }
@@ -6228,14 +6228,11 @@ function syncAssignableAgentRoles(policy){
 }
 function clankerActingAsControl(c,cid){
   var current=String(c.role||'').trim().toLowerCase();
-  var assigned=String(c.assigned_agent_role||'').trim().toLowerCase();
   var roles=adminAssignableAgentRoles.slice();
   if(current&&roles.indexOf(current)<0)roles.push(current);
-  if(assigned&&assigned!=='none'&&roles.indexOf(assigned)<0)roles.push(assigned);
   roles.sort();
-  var opts='<option value="unassigned"'+(!assigned?' selected':'')+'>relay decides</option>'+
-    '<option value="none"'+(assigned==='none'?' selected':'')+'>none (general work)</option>'+
-    roles.map(function(r){return '<option value="'+esc(r)+'"'+(r===assigned?' selected':'')+'>'+esc(r)+'</option>';}).join('');
+  var opts='<option value="none"'+(!current?' selected':'')+'>none (general work)</option>'+
+    roles.map(function(r){return '<option value="'+esc(r)+'"'+(r===current?' selected':'')+'>'+esc(r)+'</option>';}).join('');
   var tip=c.role_mismatch||'Owner assignment takes effect on the next task request and never rewrites the current in-flight task.';
   return '<select class="hv-btn btn-secondary btn-sm admin-act" title="'+esc(tip)+'" data-cid="'+cid+'" data-role="agent-role">'+opts+'</select>';
 }

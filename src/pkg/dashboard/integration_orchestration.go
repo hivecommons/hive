@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -26,14 +25,8 @@ import (
 )
 
 type integrationRuntime struct {
-	mu sync.Mutex
-	// openMu guards the lazy open of the two journals below. A sync.Once is
-	// not used: an open that finds the journal's writer lock busy has to be
-	// tried again later, and a Once would keep that failure for the life of
-	// the process.
-	openMu                        sync.Mutex
-	opened                        bool
-	openRetryAt                   time.Time
+	mu                            sync.Mutex
+	once                          sync.Once
 	store                         *integration.Store
 	err                           error
 	path                          string
@@ -42,8 +35,7 @@ type integrationRuntime struct {
 	advice                        map[string]integrationDispatchObservation
 	observeWarnAt                 map[string]time.Time
 	durableWarnAt                 map[string]time.Time
-	executionOpened               bool
-	executionOpenRetryAt          time.Time
+	executionOnce                 sync.Once
 	executionStore                *integration.Store
 	executionErr                  error
 	executionPath                 string
@@ -186,53 +178,18 @@ func (s *Server) integrationConfig() config.IntegrationOrchestrationConfig {
 	return s.deps.Config.IntegrationOrchestration.Effective()
 }
 
-// integrationOpenRetryInterval is how long a failed open of an integration
-// journal is answered from the remembered error before it is tried again. Only
-// a busy writer lock is retried; every other open error is final, as before.
-const integrationOpenRetryInterval = 15 * time.Second
-
-// integrationOpenSettled reports whether an open attempt's outcome is final.
-// A busy writer lock is the one outcome that is not: the holder may let go.
-func integrationOpenSettled(err error) bool {
-	return !errors.Is(err, integration.ErrWriterLockBusy)
-}
-
-// applyIntegrationLockTiming hands the configured journal lock settings
-// (integration_orchestration.lock_wait and lock_stale_after) to the journal
-// before it is opened.
-func (s *Server) applyIntegrationLockTiming() {
-	cfg := s.integrationConfig()
-	integration.SetLockTiming(cfg.LockWait, cfg.LockStaleAfter)
-}
-
 func (s *Server) integrationStore() (*integration.Store, error) {
-	rt := &s.integration
-	rt.openMu.Lock()
-	defer rt.openMu.Unlock()
-	now := time.Now()
-	if rt.opened || now.Before(rt.openRetryAt) {
-		return rt.store, rt.err
-	}
-	path := rt.path
-	if path == "" {
-		path = filepath.Join(filepath.Dir(taskLeasesFile), "integration-orchestration.jsonl")
-	}
-	s.applyIntegrationLockTiming()
-	rt.err = nil
-	if rt.store == nil {
-		rt.store, rt.err = integration.Open(path)
-	}
-	if rt.err == nil && s.integrationConfig().Mode != config.IntegrationOff {
-		rt.err = rt.store.SetPolicies(s.integrationConfig().Policies, time.Now())
-	}
-	if integrationOpenSettled(rt.err) {
-		rt.opened = true
-	} else {
-		// Counted from the end of the attempt: the attempt itself may have
-		// waited out the lock.
-		rt.openRetryAt = time.Now().Add(integrationOpenRetryInterval)
-	}
-	return rt.store, rt.err
+	s.integration.once.Do(func() {
+		path := s.integration.path
+		if path == "" {
+			path = filepath.Join(filepath.Dir(taskLeasesFile), "integration-orchestration.jsonl")
+		}
+		s.integration.store, s.integration.err = integration.Open(path)
+		if s.integration.err == nil && s.integrationConfig().Mode != config.IntegrationOff {
+			s.integration.err = s.integration.store.SetPolicies(s.integrationConfig().Policies, time.Now())
+		}
+	})
+	return s.integration.store, s.integration.err
 }
 
 func integrationBeadWorkKey(b *beads.Bead) string {
@@ -406,67 +363,10 @@ func (s *Server) integrationInput(key, repo, base string, now time.Time) integra
 	return in
 }
 
-// integrationDispatchDecision is the decision at an actual dispatch: the
-// governor's kick enumeration and the claim admission callback. It records
-// the unknown-scope intent for work it has not seen (once per piece of work;
-// see Store.EnsureIntent) and then decides.
-func (s *Server) integrationDispatchDecision(ref worksource.Ref) integration.Decision {
-	return s.integrationDispatchEvaluate(ref, true)
-}
-
-// integrationDispatchCheck answers "would this be admitted" for the surfaces
-// that only look: the contributor admission ladder behind the queue and
-// status projections, the lane listings and the selector's candidate scan. It
-// writes nothing and takes no file lock; it reads the journal state already
-// folded in memory. Work whose intent has not been recorded yet is reported
-// as would-block with "qualified change intent unavailable" until a dispatch
-// records it (#26101).
-func (s *Server) integrationDispatchCheck(ref worksource.Ref) integration.Decision {
-	return s.integrationDispatchEvaluate(ref, false)
-}
-
-// integrationRecordDispatch records the intent for work that is being handed
-// out now, for the lanes whose dispatch does not pass through
-// integrationDispatchDecision (a contributor lease). Failure to record is not
-// a refusal: the decision was made by the check.
-func (s *Server) integrationRecordDispatch(key string) {
-	ref, valid := worksource.ParseKey(key)
-	if !valid {
-		return
-	}
-	cfg := s.integrationConfig()
-	if cfg.Mode == config.IntegrationOff {
-		return
-	}
-	base, enrolled := "", 0
-	for _, scope := range cfg.Scopes {
-		if strings.EqualFold(scope.Repo, ref.Repo) {
-			base = scope.Base
-			enrolled++
-		}
-	}
-	// One enrolled base attributes the work to it. With several the base is
-	// unknown and nothing is recorded, as in the decision itself.
-	if enrolled != 1 {
-		return
-	}
-	store, err := s.integrationStore()
-	if err != nil {
-		return
-	}
-	if err := store.EnsureIntent(s.integrationDispatchIntent(ref, base, time.Now())); err != nil && s.logger != nil {
-		s.logger.Warn("integration intent not recorded at dispatch", "work", ref.Key(), "error", err)
-	}
-}
-
-// integrationDispatchEvaluate is shared by the internal and contributor lanes.
-// The scope's base is explicit because issue enumerations do not carry a base:
-// work in an enrolled repository is attributed to that repository's one
-// enrolled base, whatever branch it will later be authored against, and work
-// in a repository with no enrolled scope returns before the journal is
-// touched. An ambiguous multi-base issue is not silently assigned to either
-// cohort.
-func (s *Server) integrationDispatchEvaluate(ref worksource.Ref, record bool) (out integration.Decision) {
+// integrationDispatchDecision is shared by the internal and contributor lanes.
+// The scope's base is explicit because issue enumerations do not carry a base.
+// An ambiguous multi-base issue is not silently assigned to either cohort.
+func (s *Server) integrationDispatchDecision(ref worksource.Ref) (out integration.Decision) {
 	cfg := s.integrationConfig()
 	out = integration.Decision{Allowed: true}
 	if cfg.Mode == config.IntegrationOff {
@@ -502,7 +402,7 @@ func (s *Server) integrationDispatchEvaluate(ref worksource.Ref, record bool) (o
 		}
 		base = intent.Base
 	}
-	if record && ref.Key() != "" {
+	if ref.Key() != "" {
 		now := time.Now()
 		intent := s.integrationDispatchIntent(ref, base, now)
 		if err := store.EnsureIntent(intent); err != nil {
@@ -654,12 +554,6 @@ func (s *Server) integrationClaimCommit(c claims.Claim) (string, error) {
 
 func (s *Server) integrationLease(key, repo, identity string, gen uint64, expires, now time.Time, renewal bool) error {
 	cfg := s.integrationConfig()
-	// A new lease is the contributor lane's dispatch: record the intent here,
-	// in advisory as well as enforce, since the admission check that preceded
-	// it no longer writes.
-	if !renewal {
-		s.integrationRecordDispatch(key)
-	}
 	if cfg.Mode != config.IntegrationEnforce {
 		return nil
 	}
@@ -797,21 +691,6 @@ func (s *Server) handleIntegrationConfigPut(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	next := request.IntegrationOrchestrationConfig
-	// The two lock settings are not in the configuration dialog. A save that
-	// leaves them out keeps what is configured instead of resetting them.
-	// The stored values are used as they are, unset staying unset, so a save
-	// that changes nothing else is not seen as a change.
-	if s.deps != nil && s.deps.Config != nil {
-		s.integration.mu.Lock()
-		stored := s.deps.Config.IntegrationOrchestration
-		s.integration.mu.Unlock()
-		if next.LockWait == 0 {
-			next.LockWait = stored.LockWait
-		}
-		if next.LockStaleAfter == 0 {
-			next.LockStaleAfter = stored.LockStaleAfter
-		}
-	}
 	if err := next.Validate(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -881,7 +760,6 @@ func (s *Server) handleIntegrationConfigPut(w http.ResponseWriter, r *http.Reque
 			s.webhookLogger().Error("execution configuration saved; own reservation cleanup unavailable; evidence retained", "error", err)
 		}
 	}
-	integration.SetLockTiming(next.Effective().LockWait, next.Effective().LockStaleAfter)
 	s.auditFromRequest(r, "config_integration_orchestration", auditDetail("mode", next.Effective().Mode), "")
 	if ledgerErr != nil {
 		s.webhookLogger().Error("integration disabled; reservation cleanup unavailable, re-enablement fenced", "error", ledgerErr)

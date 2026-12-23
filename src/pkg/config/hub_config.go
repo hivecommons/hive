@@ -485,13 +485,6 @@ type HubConfig struct {
 	// MinClankerLaneClaimTTLS to that floor. Hot reload applies a new value to
 	// the next claim or renew without a restart.
 	ClankerLaneClaimTTLS int `yaml:"clanker_lane_claim_ttl_s,omitempty" json:"clanker_lane_claim_ttl_s,omitempty"`
-	// PriorityItems is hub.priority_items (hivecommons/hive#26224): which
-	// items every hand-out surface offers first - a counted star, an end-user
-	// customer's issue, a high-priority label - and the starvation guard for
-	// the rest. It changes order only, never eligibility. nil means the
-	// defaults in hub_priority_items.go; resolve through the PriorityItems*
-	// accessors, and it is validated by ValidatePriorityItems.
-	PriorityItems *PriorityItemsConfig `yaml:"priority_items,omitempty" json:"priority_items,omitempty"`
 	// StandbyContributors is the hive-wide approved list for standby
 	// (RFC #7629): the GitHub logins whose relays may be offered work from a
 	// lane paused for budget. Approval is durable and lives here; a relay

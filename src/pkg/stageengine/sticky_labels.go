@@ -3,14 +3,11 @@ package stageengine
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/hivecommons/hive/pkg/atomicfile"
 )
 
 // Sticky label removal (hivecommons/hive#20979): a whose-turn label a person
@@ -94,16 +91,12 @@ type StickyLabels struct {
 	mu   sync.Mutex
 	// items is keyed by Ref.Key().
 	items map[string]*stickyItem
-	// seenSaved is each item's SeenAt as last written to (or read from) the
-	// file, doubling as the tombstone for keys this process dropped, so a
-	// peer pod's stale copy is not merged back (hivecommons/hive#25959).
-	seenSaved map[string]time.Time
 }
 
 // OpenStickyLabels loads the memory at path ("" keeps it in memory only). A
 // missing or unreadable file starts empty.
 func OpenStickyLabels(path string) *StickyLabels {
-	s := &StickyLabels{path: path, items: map[string]*stickyItem{}, seenSaved: map[string]time.Time{}}
+	s := &StickyLabels{path: path, items: map[string]*stickyItem{}}
 	if path == "" {
 		return s
 	}
@@ -115,7 +108,6 @@ func OpenStickyLabels(path string) *StickyLabels {
 	if json.Unmarshal(data, &items) == nil && items != nil {
 		s.items = items
 	}
-	s.markSeenSavedLocked()
 	return s
 }
 
@@ -146,7 +138,6 @@ func (s *StickyLabels) Filter(key string, merged bool, current, want []string, p
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if merged {
-		s.dropTombstoneLocked(key, now)
 		delete(s.items, key)
 		s.saveLocked()
 		return want, nil, nil
@@ -302,10 +293,6 @@ func (s *StickyLabels) Reset() {
 	if len(s.items) == 0 {
 		return
 	}
-	now := time.Now()
-	for k := range s.items {
-		s.dropTombstoneLocked(k, now)
-	}
 	s.items = map[string]*stickyItem{}
 	s.saveLocked()
 }
@@ -313,7 +300,6 @@ func (s *StickyLabels) Reset() {
 func (s *StickyLabels) pruneLocked(now time.Time) {
 	for k, it := range s.items {
 		if now.Sub(it.SeenAt) > StickyLabelTTL {
-			s.dropTombstoneLocked(k, now)
 			delete(s.items, k)
 		}
 	}
@@ -324,125 +310,24 @@ func (s *StickyLabels) pruneLocked(now time.Time) {
 				oldest, oldestAt = k, it.SeenAt
 			}
 		}
-		s.dropTombstoneLocked(oldest, now)
 		delete(s.items, oldest)
 	}
 }
 
-// Save persists the memory now. It rides the same cross-process-safe write
-// as every mutation (see saveLocked), for callers that want the file to
-// reflect the in-memory state at a chosen moment.
-func (s *StickyLabels) Save() error {
-	if s == nil {
-		return nil
+func (s *StickyLabels) saveLocked() {
+	if s.path == "" {
+		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.saveLocked()
-}
-
-// saveLocked writes the memory through the cross-process-safe path
-// (hivecommons/hive#25959): a best-effort lock on the store's lock file, a
-// re-read and merge of whatever the peer pod on the same ReadWriteMany
-// volume persisted since this process's last write, then an atomic replace
-// through pkg/atomicfile — a unique temp name, fsync, rename and a
-// directory sync, where the old fixed path+".tmp" let two pods rename each
-// other's partial write into place. Errors are returned and logged: the
-// old silent drop left a failed write indistinguishable from a saved one.
-// Callers hold s.mu.
-func (s *StickyLabels) saveLocked() error {
-	if s == nil || s.path == "" {
-		return nil
-	}
-	unlock := atomicfile.Lock(s.path+".lock", stickyLabelLockWait)
-	if unlock == nil {
-		slog.Warn("sticky-label store lock unavailable; writing merged state unserialized", "path", s.path)
-	} else {
-		defer unlock()
-	}
-	s.mergeFromDiskLocked()
 	data, err := json.Marshal(s.items)
 	if err != nil {
-		slog.Warn("sticky-label store marshal failed", "path", s.path, "error", err)
-		return err
+		return
 	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		slog.Warn("sticky-label store directory unavailable", "path", s.path, "error", err)
-		return err
-	}
-	if err := atomicfile.WriteFile(s.path, data, 0o644); err != nil {
-		slog.Warn("sticky-label store write failed", "path", s.path, "error", err)
-		return err
-	}
-	s.markSeenSavedLocked()
-	return nil
-}
-
-// stickyLabelLockWait bounds how long a save waits for the store's
-// cross-process lock: the wait happens under s.mu inside a reconciler pass,
-// so a wedged peer pod must not stall it for long.
-var stickyLabelLockWait = 2 * time.Second
-
-// mergeFromDiskLocked folds items another pod persisted since this
-// process's last write into s.items. Per key: an item we do not hold is
-// adopted when it is newer than the SeenAt this process last knew for it
-// (seenSaved doubles as the tombstone for dropped keys); an item we both
-// hold is replaced by the on-disk copy only when its SeenAt is newer — both
-// pods run the same pass over the same items, so the newer observation is
-// the one a single writer would have applied last. A missing, unreadable
-// or torn file adds nothing; the write that follows replaces it. Callers
-// hold s.mu.
-func (s *StickyLabels) mergeFromDiskLocked() {
-	data, err := os.ReadFile(s.path)
-	if err != nil {
 		return
 	}
-	var disk map[string]*stickyItem
-	if err := json.Unmarshal(data, &disk); err != nil {
-		slog.Warn("sticky-label store file unreadable; rewriting it from memory", "path", s.path, "error", err)
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return
 	}
-	for k, it := range disk {
-		if it == nil {
-			continue
-		}
-		cur, ok := s.items[k]
-		if !ok {
-			if it.SeenAt.After(s.seenSaved[k]) {
-				s.items[k] = it
-			}
-			continue
-		}
-		if it.SeenAt.After(cur.SeenAt) {
-			s.items[k] = it
-		}
-	}
-}
-
-// markSeenSavedLocked notes the SeenAt the file now holds for every item.
-// Keys that have left the store keep their tombstone (see
-// dropTombstoneLocked), so a peer pod's stale copy of an item this process
-// dropped is not adopted back by the next merge. Callers hold s.mu.
-func (s *StickyLabels) markSeenSavedLocked() {
-	seen := make(map[string]time.Time, len(s.items)+len(s.seenSaved))
-	for k, at := range s.seenSaved {
-		if _, live := s.items[k]; !live {
-			seen[k] = at
-		}
-	}
-	for k, it := range s.items {
-		if it != nil {
-			seen[k] = it.SeenAt
-		}
-	}
-	s.seenSaved = seen
-}
-
-// dropTombstoneLocked records that key left the store at now, so a peer
-// pod's copy of the item — written before this process dropped it — is not
-// merged back in by the next save. A copy the peer observed and persisted
-// after now is still adopted: the item may genuinely have come back.
-// Callers hold s.mu.
-func (s *StickyLabels) dropTombstoneLocked(key string, now time.Time) {
-	s.seenSaved[key] = now
+	_ = os.Rename(tmp, s.path)
 }

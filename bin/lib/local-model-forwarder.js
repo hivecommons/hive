@@ -39,12 +39,7 @@
 //   HIVE_LOCAL_MODEL_KEY=<key> node local-model-forwarder.js --serve \
 //     --bind <ip> --target-port <port> [--port <port>] [--target-host <host>]
 //     Prints `port=<n>` once listening, then forwards authenticated
-//     connections until it is stopped. Exits 2 without a key. Serving-path
-//     failures are not silent (#26047): every auth rejection, head timeout or
-//     oversize, upstream dial failure and client socket error logs one
-//     leveled stderr line per reason per minute (carrying how many were
-//     suppressed in between), and a `stats:` counter summary prints on exit
-//     once anything was served.
+//     connections until it is stopped. Exits 2 without a key.
 
 const crypto = require('crypto');
 const net = require('net');
@@ -69,14 +64,6 @@ const KEY_ENV = 'HIVE_LOCAL_MODEL_KEY';
 // before anything is forwarded, and how long it may take to send it.
 const MAX_REQUEST_HEAD_BYTES = 64 * 1024;
 const AUTH_TIMEOUT_MS = 10000;
-// Serving-path diagnostics (#26047): the serving loop used to be silent on
-// every failure after `port=<n>`, so a LAN probe, a wrong-key client and a
-// dead model server were indistinguishable after the fact. One leveled line
-// per distinct reason per LOG_GAP_MS escapes to stderr, the count suppressed
-// between two lines rides the next one (the crux/relaystats log-gap pattern),
-// and the counters print on exit.
-const LOG_GAP_MS = 60000;
-const MAX_LOG_DETAIL = 200;
 
 function stripBrackets(host) {
   return String(host).replace(/^\[|\]$/g, '');
@@ -240,108 +227,41 @@ function requestHeadAuthorized(head, key) {
   return false;
 }
 
-// makeServeLog builds the serving loop's diagnostics: leveled stderr lines
-// throttled per distinct reason — one escapes per gapMs, so a probing client
-// cannot flood the log while a sustained fault keeps logging — plus the
-// counters the exit summary prints. `now`, `gapMs` and `write` are injectable
-// for tests.
-function makeServeLog({ now = Date.now, gapMs = LOG_GAP_MS, write = (line) => console.error(line) } = {}) {
-  const buckets = new Map(); // reason -> { suppressed, lastMs }
-  const counts = { connections: 0, rejections: 0, upstream_failures: 0, client_errors: 0 };
-  const record = (level, counter, reason, detail = '') => {
-    if (Object.prototype.hasOwnProperty.call(counts, counter)) counts[counter] += 1;
-    const t = now();
-    const bucket = buckets.get(reason) || { suppressed: 0, lastMs: -Infinity };
-    if (t - bucket.lastMs < gapMs) {
-      bucket.suppressed += 1;
-      buckets.set(reason, bucket);
-      return;
-    }
-    const suppressed = bucket.suppressed;
-    buckets.set(reason, { suppressed: 0, lastMs: t });
-    let line = `${level}: ${reason}${detail ? ` ${String(detail).slice(0, MAX_LOG_DETAIL)}` : ''}`;
-    if (suppressed > 0) line += ` [${suppressed} suppressed]`;
-    write(line);
-  };
-  const summary = () => `stats: connections=${counts.connections} rejections=${counts.rejections}`
-    + ` upstream_failures=${counts.upstream_failures} client_errors=${counts.client_errors}`;
-  return { record, counts, summary };
-}
-
-// authRejectReason names why a first request head failed the key check, for
-// the rejection's log line: bytes that are not an HTTP request head at all,
-// no credential header presented, or a presented credential that did not
-// match the key.
-function authRejectReason(head) {
-  const lines = String(head).split('\r\n');
-  if (!/^[A-Z]+ \S+ HTTP\/1\.[01]$/.test(lines[0] || '')) return 'bad_head';
-  for (const line of lines.slice(1)) {
-    const colon = line.indexOf(':');
-    if (colon <= 0) continue;
-    const name = line.slice(0, colon).trim().toLowerCase();
-    if (name === 'authorization' || name === 'x-api-key') return 'bad_key';
-  }
-  return 'missing_key';
-}
-
 // handleConnection gates one client connection: it buffers the client's first
 // request head (bounded in size and time), answers 401 and closes unless that
 // head carries the key, and only then dials targetHost:targetPort, replays
 // the buffered bytes and copies both directions. An unauthenticated client
-// never reaches the model server, whatever address it connects from. Every
-// refusal and failure on the path is counted and logged through serveLog
-// (#26047): rejections at WARN with the peer's address and a bounded reason,
-// upstream failures at ERROR with the target, so "model server unreachable"
-// and "client unauthorized" are distinguishable after the fact.
-function handleConnection(socket, {
-  key, targetHost, targetPort, connect = net.connect, authTimeoutMs = AUTH_TIMEOUT_MS, serveLog = makeServeLog(),
-}) {
+// never reaches the model server, whatever address it connects from.
+function handleConnection(socket, { key, targetHost, targetPort, connect = net.connect, authTimeoutMs = AUTH_TIMEOUT_MS }) {
   let buffered = Buffer.alloc(0);
   let decided = false;
-  let rejected = false;
-  const peer = socket.remoteAddress || 'unknown';
-  const reject = (status, reason) => {
+  const reject = (status) => {
     decided = true;
-    rejected = true;
     socket.removeListener('data', onData);
-    serveLog.record('WARN', 'rejections', reason, `from ${peer}`);
     socket.end(`HTTP/1.1 ${status}\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
     setTimeout(() => socket.destroy(), 1000).unref();
   };
-  const timer = setTimeout(() => { if (!decided) reject('408 Request Timeout', 'head_timeout'); }, authTimeoutMs);
+  const timer = setTimeout(() => { if (!decided) reject('408 Request Timeout'); }, authTimeoutMs);
   timer.unref();
-  socket.on('error', (e) => {
-    clearTimeout(timer);
-    // A client that resets after its 401 is the rejection already logged, not
-    // a second fault; only errors on a live path are counted as their own.
-    if (!rejected) serveLog.record('WARN', 'client_errors', 'client_error', `from ${peer} (${e.code || e.message})`);
-    socket.destroy();
-  });
+  socket.on('error', () => { clearTimeout(timer); socket.destroy(); });
   function onData(chunk) {
     buffered = Buffer.concat([buffered, chunk]);
     const end = buffered.indexOf('\r\n\r\n');
     if (end < 0) {
-      if (buffered.length > MAX_REQUEST_HEAD_BYTES) { clearTimeout(timer); reject('431 Request Header Fields Too Large', 'head_too_large'); }
+      if (buffered.length > MAX_REQUEST_HEAD_BYTES) { clearTimeout(timer); reject('431 Request Header Fields Too Large'); }
       return;
     }
     clearTimeout(timer);
-    const head = buffered.subarray(0, end).toString('latin1');
-    if (!requestHeadAuthorized(head, key)) {
-      reject('401 Unauthorized', authRejectReason(head));
+    if (!requestHeadAuthorized(buffered.subarray(0, end).toString('latin1'), key)) {
+      reject('401 Unauthorized');
       return;
     }
     decided = true;
     socket.removeListener('data', onData);
     socket.pause();
     const upstream = connect(targetPort, targetHost);
-    let upstreamConnected = false;
     const teardown = () => { socket.destroy(); upstream.destroy(); };
-    upstream.once('connect', () => { upstreamConnected = true; });
-    upstream.on('error', (e) => {
-      serveLog.record('ERROR', 'upstream_failures', upstreamConnected ? 'upstream_error' : 'upstream_connect_failed',
-        `${targetHost}:${targetPort} (${e.code || e.message})`);
-      teardown();
-    });
+    upstream.on('error', teardown);
     socket.on('close', () => upstream.destroy());
     upstream.write(buffered);
     buffered = null;
@@ -358,12 +278,8 @@ function handleConnection(socket, {
 // never exposes a loopback-only server unauthenticated. It prints `port=<n>`
 // once listening and keeps running until it is stopped: SIGTERM or SIGINT
 // (the launcher's cleanup trap), or its parent's death (a launcher killed
-// without a cleanup trap must not leak the forwarder). Every failure on a
-// served connection is counted and logged (makeServeLog) rather than
-// swallowed, and the counters print to stderr on exit once anything was
-// served, so a dead model server and a wrong-key client are distinguishable
-// from the logs alone (#26047).
-function serve({ bind, port = 0, targetHost, targetPort, key = process.env[KEY_ENV] || '', serveLog = makeServeLog() }) {
+// without a cleanup trap must not leak the forwarder).
+function serve({ bind, port = 0, targetHost, targetPort, key = process.env[KEY_ENV] || '' }) {
   if (!legalForwarderBind(bind)) {
     console.error(`ERROR: the forwarder binds the container network's gateway address only, never ${bind}`);
     process.exitCode = EXIT_REFUSED;
@@ -376,10 +292,7 @@ function serve({ bind, port = 0, targetHost, targetPort, key = process.env[KEY_E
     return;
   }
   const server = net.createServer();
-  server.on('connection', (socket) => {
-    serveLog.counts.connections += 1;
-    handleConnection(socket, { key, targetHost, targetPort, serveLog });
-  });
+  server.on('connection', (socket) => handleConnection(socket, { key, targetHost, targetPort }));
   server.on('error', (e) => {
     console.error(`ERROR: the forwarder could not listen on ${bind}: ${e.message}`);
     process.exit(EXIT_LISTEN_FAILED);
@@ -387,18 +300,7 @@ function serve({ bind, port = 0, targetHost, targetPort, key = process.env[KEY_E
   server.listen(port, bind, () => {
     process.stdout.write(`port=${server.address().port}\n`);
   });
-  // One bounded counter summary on the way out, so a support report from a
-  // local-model contributor says which side failed (#26047); skipped when
-  // nothing was ever served. The write's callback exits, with an unref'd
-  // fallback so a pipe that never acknowledges cannot hold the process.
-  const exit = () => {
-    if (serveLog.counts.connections > 0) {
-      process.stderr.write(`${serveLog.summary()}\n`, () => process.exit(0));
-      setTimeout(() => process.exit(0), 1000).unref();
-      return;
-    }
-    process.exit(0);
-  };
+  const exit = () => process.exit(0);
   process.on('SIGTERM', exit);
   process.on('SIGINT', exit);
   // Parent-death watch: poll the launcher's PID once a second and exit when
@@ -459,7 +361,7 @@ async function main(argv) {
 }
 
 module.exports = {
-  addressOnHost, authRejectReason, defaultGatewayOf, handleConnection, legalForwarderBind, makeServeLog, plan, requestHeadAuthorized, serve, stripBrackets, tcpReachable,
+  addressOnHost, defaultGatewayOf, handleConnection, legalForwarderBind, plan, requestHeadAuthorized, serve, stripBrackets, tcpReachable,
 };
 
 if (require.main === module) main(process.argv.slice(2)).then(code => { if (code !== null) process.exitCode = code; });

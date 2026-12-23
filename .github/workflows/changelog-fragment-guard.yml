@@ -288,23 +288,8 @@ jobs:
 
       # Whatever the autofix did, tell the author once (one sticky comment,
       # updated in place) and remove the comment when the check passes.
-      #
-      # Fragments under src/changelog.d/ are never compiled (#11919). Fork PRs
-      # cannot be pushed to and are skipped by the autofix above, so every PR,
-      # fork or not, gets ONE sticky comment with the exact git mv commands,
-      # removed again once nothing is misplaced.
-      #
-      # Both comments are help, never the check: this step cannot fail the
-      # job. A refused API call (a read-only fork token, or the workflow
-      # token's rate limit, which turned this required check red on PRs with a
-      # valid fragment on 2026-12-22) is a warning, and the instructions are
-      # still in the job summary and the guard's ::error annotations. The
-      # script reads the PR's comments once for both, and not at all when
-      # nothing can have changed (.github/scripts/changelog-guard-comments.cjs,
-      # tested by changelog-guard-comments.test.cjs).
-      - name: Post or update helper comments
-        if: ${{ always() && steps.sync_branch.outputs.skip != 'true' }}
-        continue-on-error: true
+      - name: Post or update guidance comment
+        if: ${{ always() && steps.sync_branch.outputs.skip != 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           GUARD_OUTCOME: ${{ steps.guard.outcome }}
@@ -313,10 +298,132 @@ jobs:
           AUTOFIX_FILE: ${{ steps.autofix.outputs.fragment }}
           MISPLACED_FILE: ${{ runner.temp }}/changelog-misplaced.txt
           SUGGESTED_FILE: ${{ runner.temp }}/changelog-suggested.txt
-          # The guidance comment is managed on same-repository PRs only: a
-          # fork run's token cannot write.
-          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         with:
           script: |
-            const { syncComments } = require('./.github/scripts/changelog-guard-comments.cjs');
-            await syncComments({github, context, core});
+            const marker = '<!-- changelog-fragment-guard -->';
+            const number = Number(process.env.PR_NUMBER);
+            const { owner, repo } = context.repo;
+            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number: number, per_page: 100 });
+            const existing = comments.find(c => c.user?.type === 'Bot' && (c.body || '').includes(marker));
+            const failed = process.env.GUARD_OUTCOME === 'failure';
+            // Misplaced src/changelog.d/ fragments get their own comment with
+            // the exact git mv commands (next step); the generic "fragment
+            // needed" text would be wrong there (#11919).
+            const fs = require('fs');
+            const misplaced = fs.existsSync(process.env.MISPLACED_FILE) && fs.readFileSync(process.env.MISPLACED_FILE, 'utf8').trim() !== '';
+            if (!failed || misplaced) {
+              if (existing) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
+              }
+              return;
+            }
+            if (process.env.AUTOFIX_PUSHED === 'true') {
+              const body = [
+                marker,
+                '### Changelog fragment added for you',
+                '',
+                'This PR changes code under `src/` and had no `changelog.d/` fragment, so CI pushed `' + process.env.AUTOFIX_FILE + '` generated from the PR title (signed-off, by github-actions[bot]).',
+                '',
+                '- Reword the bullet if the title is not how the entry should read in CHANGELOG.md (category prefix drives the semver bump: `added` / `changed` / `deprecated` / `fixed` / `security`).',
+                '- If the change is **not** user-visible, delete the file and ask a maintainer for the `no-changelog` label.',
+                '- Pull before your next push: `git pull --rebase`.',
+                '',
+                'See `changelog.d/README.md` (#5675). This comment is removed automatically once the check passes.',
+              ].join('\n');
+              if (existing) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+              } else {
+                await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+              }
+              return;
+            }
+            // The guard names the exact file (#24596); it is absent only when
+            // the guard failed for another reason, e.g. a malformed fragment.
+            const suggested = fs.existsSync(process.env.SUGGESTED_FILE)
+              ? fs.readFileSync(process.env.SUGGESTED_FILE, 'utf8').trim() : '';
+            const file = suggested || 'changelog.d/<category>-' + number + '.md';
+            const body = [
+              marker,
+              '### Changelog fragment needed',
+              '',
+              'This PR changes code under `src/` but has no valid `changelog.d/` fragment and no `no-changelog` label, so the **changelog-fragment-guard** check fails.',
+              '',
+              'Pick one:',
+              '',
+              '**A. The change is user-visible** (feature, fix, new env var, behavior/security change) — create `' + file + '` and push. Its content is one `- ` bullet of one or two sentences in the voice of `CHANGELOG.md`; the category prefix must be exactly one of `added` / `changed` / `deprecated` / `fixed` / `security`:',
+              '',
+              '```sh',
+              "echo '- <one or two sentences: what changed for an operator, with the issue link>' > " + file,
+              'git add ' + file + ' && git commit -s -m "changelog: fragment for #' + number + '"',
+              '```',
+              '',
+              '**B. Not user-visible** (refactor, internal test plumbing, CI) — the `no-changelog` label exempts it: `gh pr edit ' + number + ' --add-label no-changelog` (or ask a maintainer to add it).',
+              '',
+              'Do not edit `CHANGELOG.md` directly; the release compiler assembles it from fragments (see `changelog.d/README.md`, #5675). This comment is removed automatically once the check passes.',
+            ].join('\n');
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+            }
+
+      # Fragments under src/changelog.d/ are never compiled (#11919). Fork PRs
+      # cannot be pushed to and are skipped by the steps above, so every PR —
+      # fork or not — gets ONE sticky comment with the exact git mv commands,
+      # removed again once nothing is misplaced. Best-effort: if the token is
+      # read-only (some fork configurations) the commands are still in the job
+      # summary and the guard's ::error annotations.
+      - name: Post or update misplaced-fragment comment
+        if: ${{ always() && steps.sync_branch.outputs.skip != 'true' }}
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MISPLACED_FILE: ${{ runner.temp }}/changelog-misplaced.txt
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- hive-changelog-misplaced -->';
+            const number = Number(process.env.PR_NUMBER);
+            const { owner, repo } = context.repo;
+            const files = fs.existsSync(process.env.MISPLACED_FILE)
+              ? fs.readFileSync(process.env.MISPLACED_FILE, 'utf8').split('\n').map(s => s.trim()).filter(Boolean)
+              : [];
+            const cmds = files.map(f => 'git mv ' + f + ' changelog.d/' + f.split('/').pop());
+            if (cmds.length) {
+              await core.summary
+                .addHeading('Misplaced changelog fragments', 3)
+                .addRaw('Fragments live in `changelog.d/` at the repository root, not under `src/`. Run:\n\n')
+                .addCodeBlock(cmds.join('\n'), 'sh')
+                .write();
+            }
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
+              const existing = comments.find(c => c.user?.type === 'Bot' && (c.body || '').includes(marker));
+              if (!cmds.length) {
+                if (existing) {
+                  await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
+                }
+                return;
+              }
+              const body = [
+                marker,
+                '### Changelog fragment in the wrong directory',
+                '',
+                'Fragments live in `changelog.d/` at the **repository root**, not under `src/`. Files under `src/changelog.d/` are never compiled into `CHANGELOG.md`, so the **changelog-fragment-guard** check fails. Move them and push:',
+                '',
+                '```sh',
+                ...cmds,
+                'git commit -s -m "changelog: move fragment to repo-root changelog.d/"',
+                '```',
+                '',
+                'See `changelog.d/README.md` (#5675, #11919). This comment is removed automatically once nothing is misplaced.',
+              ].join('\n');
+              if (existing) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+              } else {
+                await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+              }
+            } catch (e) {
+              core.warning('could not post the misplaced-fragment comment (' + e.message + '); the git mv commands are in the job summary');
+            }

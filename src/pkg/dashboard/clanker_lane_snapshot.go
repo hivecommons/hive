@@ -278,11 +278,6 @@ func (s *Server) issueLanePage(snap *clankerLaneSnapshot, role string, limit int
 	if len(withheld) > clankerLaneWorkMaxLimit {
 		withheld = withheld[:clankerLaneWorkMaxLimit]
 	}
-	// An issue a relay is working from task selection names that relay, read
-	// live (hivecommons/hive#26157). The withheld rows are copied first: the
-	// snapshot's own are shared and never written.
-	withheld = append([]clankerRoleWorkWithheld(nil), withheld...)
-	s.markRelayIssueHolders(items, withheld)
 	return items, withheld
 }
 

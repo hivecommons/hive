@@ -348,7 +348,7 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 		if ref == (worksource.Ref{}) {
 			ref = worksource.Ref{Repo: candidate.repoFull, Number: candidate.number}
 		}
-		if d := h.server.integrationDispatchCheck(ref); !d.Allowed {
+		if d := h.server.integrationDispatchDecision(ref); !d.Allowed {
 			return contributorAdmissionDecision{reason: "integration_orchestration: " + d.Reason}
 		}
 	}

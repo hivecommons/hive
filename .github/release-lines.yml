@@ -204,10 +204,6 @@ pinned:
   # v6 only: that is the one line still developing src/crux in-tree — v7
   # deleted it for the external module, and v5 reaches v7 through v6.
   crux-port-reminder.yml: [-v5, -v7]
-  # Lint + hermetic functional test for the root install.sh/uninstall.sh
-  # (#26090). The workflow and its test were added on v6 and reach v7 through
-  # v7-sync; v5 never carried them, hence the exclusion.
-  install-scripts.yml: [ -v5]
   # Nightly + path-filtered Forgejo smoke (#14116). Its push/pull_request
   # filters name v5 only: it exercises the forge.Merger against a live Forgejo
   # and one line's coverage is enough for a shared package — v6 inherits the

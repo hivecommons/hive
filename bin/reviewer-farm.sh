@@ -59,10 +59,7 @@
 #                                   (owner/name). Empty (default) means every
 #                                   repo in the queue.
 #   HIVE_REVIEWER_FARM_STATE        state directory
-#   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60):
-#                                   the wait after a pass that took nothing or
-#                                   whose turn failed; a delivered turn reads
-#                                   the lane again at once
+#   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60)
 #   HIVE_REVIEWER_FARM_CLAIM_TTL    local claim expiry seconds (default 1800)
 #   HIVE_REVIEWER_FARM_INSTANCE_HOST machine name folded into the hub claim's
 #                                   instance id (default: $HOSTNAME / hostname).
@@ -233,11 +230,6 @@ esac
 # worker_once's exit status when a whole pass over the lane confirmed no hub
 # claim: no turn ran, and run_worker backs off before reading the lane again.
 CLAIM_UNCONFIRMED=76
-# Set by worker_once: 1 only when the pass ran a review turn to a DELIVERED
-# verdict. run_worker reads the lane again at once after such a pass instead of
-# napping POLL_SEC; every other pass (nothing to take, a refused gate, at_cap,
-# a failed or undelivered turn) leaves it 0 and waits as before.
-TURN_FINISHED=0
 WORKDIR="${HIVE_REVIEWER_FARM_WORKDIR:-$ROOT_DIR}"
 POLICY="${HIVE_REVIEWER_FARM_POLICY:-$ROOT_DIR/src/policies/reviewer-queue.md}"
 # Opt-in only. Off is today's behaviour: one agent turn judges every
@@ -488,26 +480,19 @@ queue_json() {
 # (claimed_by set, claim_expires_at still ahead) is skipped without spending a
 # claim call on it. A record whose claim_expires_at has passed is a LAPSED
 # holder, not a live one: the hive prunes it on the next claim, so the row is
-# takeable and must not be skipped. The same goes for a record this very
-# worker left behind (claimed_by ends in #<its own instance>): the hive answers
-# the holder's own claim as a renewal, so a restarted worker picks its PR back
-# up instead of waiting out its own lease.
-#
-# Another holder's record whose expiry cannot be read (absent, or a shape
-# lane_claim_expiry does not know) is HELD, never lapsed. Reading it as lapsed
-# is what made every live claim look takeable when the hive sent the expiry
-# with a local offset ("...-05:00") and the parse accepted only "...Z": workers
-# asked for rows other workers held. lane_claim_expiry (bin/lib/lane-claims.sh)
-# reads both shapes; whatever it still cannot read stays with its holder until
-# the listing drops the record.
+# takeable and must not be skipped. The same goes for a record with no
+# readable expiry (the hub claim decides), and for a record this very worker
+# left behind (claimed_by ends in #<its own instance>): the hive answers the
+# holder's own claim as a renewal, so a restarted worker picks its PR back up
+# instead of waiting out its own lease.
 reviewable_rows() {
-  jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" "$LANE_CLAIMS_EXPIRY_JQ"'
+  jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" '
     ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
     | .items[]?
     | select(.reviewed != true or .review_incomplete == true)
     | select(((.claimed_by // "") == "")
         or ((env.HIVE_LANE_CLAIM_INSTANCE // "") as $me | ($me != "") and (.claimed_by | endswith("#" + $me)))
-        or ((.claim_expires_at | lane_claim_expiry) as $expiry | $expiry != null and $expiry <= now))
+        or (((.claim_expires_at // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch 0)) <= now))
     | select((.pending_since // "") == "")
     | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
     | select(($self_owner == "true") or ($self | length) == 0 or ((.author // "") | ascii_downcase) != ($self | ascii_downcase))
@@ -903,7 +888,6 @@ release_stale_claims() {
 
 worker_once() {
   local id="$1" wid="worker-$1"
-  TURN_FINISHED=0
   if ! gate_check; then
     log "$wid refused: $GATE_REASON"
     return 0
@@ -1111,7 +1095,6 @@ worker_once() {
     CURRENT_REPO=""
     CURRENT_NUMBER=""
     CURRENT_HUB_CLAIMED=0
-    TURN_FINISHED=1
   else
     log "$wid reviewer turn failed for $chosen_repo#$chosen_number (outcome $release_outcome; $delivered_n verdict call(s) delivered); releasing the claim"
     "$BIN_DIR/reviewer-claim.sh" release "$chosen_repo" "$chosen_number" "$wid" || true
@@ -1281,17 +1264,6 @@ run_worker() {
       continue
     fi
     claim_failures=0
-    # A worker that just delivered a review is the one worker known to be
-    # free, and the lane it read is a turn old: read it again now and take
-    # the next head, instead of idling POLL_SEC beside unclaimed work. This
-    # cannot spin: the nap is skipped only after a turn that ran to a
-    # delivered verdict, and the next pass naps as soon as it takes nothing.
-    # A failed or NOT DELIVERED turn (cycle_rc != 0, TURN_FINISHED=0) still
-    # naps, so a broken agent or an unreachable hive is not retried hot.
-    if [[ "$TURN_FINISHED" == "1" && "$cycle_rc" == "0" ]]; then
-      log "worker $id finished a turn; reading the lane again without waiting"
-      continue
-    fi
     nap "$POLL_SEC"
   done
 }
