@@ -102,6 +102,12 @@ async function fixture(overrides = {}, respond) {
 function call(base, method, target, { headers = {}, body } = {}) {
   return new Promise((resolve) => {
     const u = new URL(base);
+    // A body is declared with a length, as curl and git declare theirs: an
+    // unframed body would ride the connection as a second, malformed request
+    // and the refusal under test would be cut with the connection.
+    if (body !== undefined && headers['content-length'] === undefined && headers['Content-Length'] === undefined) {
+      headers = { ...headers, 'content-length': Buffer.byteLength(body) };
+    }
     // One connection per request, as curl and git make them.
     const req = http.request({ host: u.hostname, port: u.port, method, path: target, headers, agent: false }, (res) => {
       const chunks = [];
@@ -1210,12 +1216,13 @@ test('relay role: GitHub writes are the fixer allowlist, for the task in hand on
   assert.equal(f.api.seen.length, writes.length, 'GitHub must not see a refused write');
 });
 
-// pkt-line helper: one command, the flush, then packfile bytes.
+// pkt-line helper: one command, the flush, then packfile bytes. A pkt-line's
+// declared length counts the four length bytes themselves, as git's does.
 function relayPushBody(...commands) {
   const parts = [];
   for (const [i, cmd] of commands.entries()) {
     const payload = i === 0 ? `${cmd}\0side-band-64k report-status` : cmd;
-    parts.push(`${payload.length.toString(16).padStart(4, '0')}${payload}`);
+    parts.push(`${(payload.length + 4).toString(16).padStart(4, '0')}${payload}`);
   }
   return parts.join('') + '0000' + 'PACK\x00\x00\x00\x02packdata';
 }
@@ -1300,7 +1307,9 @@ test('relay role: no answer to a task pod contains the task token, even when an 
   });
   await declareTask(f);
   const read = await call(f.broker.url, 'GET', '/github/repos/acme/widget/pulls');
-  assert.equal(read.status, 200);
+  // A reflected credential is cut with the connection, as in the reviewer
+  // role: whatever reached the pod holds no token, head or body.
+  assert.ok(read.cut || read.status === 200, `the GitHub read answered ${read.status}`);
   assert.ok(!read.body.includes(FAKE_TASK_TOKEN), 'a GitHub answer leaked the task token');
   assert.ok(!read.body.includes(FAKE_TASK_BASIC), 'a GitHub answer leaked the task token basic form');
   const claim = await call(f.broker.url, 'POST', '/relay/task/claim', json({ worker: 'w' }));

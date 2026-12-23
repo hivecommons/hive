@@ -59,7 +59,10 @@ async function fakeBroker() {
       if (req.method === 'POST' && req.url === '/relay/task/claim') {
         state.claims.push(body);
         if (state.bundle) {
+          // A task is handed out once, as the relay's own task API hands it:
+          // a pod that asks again gets nothing until the next task is set.
           const out = JSON.stringify(state.bundle);
+          state.bundle = null;
           res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(out) });
           res.end(out);
         } else {
@@ -232,9 +235,12 @@ test('a process started by the wrapper holds no credential, and reaches everythi
     'env',
     'ls -la "$HOME"',
     'for f in .git-credentials .git-credential-hive .netrc .claude/.credentials.json .config/hive/gh-auth.env .config/gh/hosts.yml; do',
-    '  [ -e "$HOME/$f" ] && echo "FOUND $f";',
+    '  [ -e "$HOME/$f" ] && echo "FOUND $f"',
     'done',
-  ].join('; ');
+    // The probe's own exit status must be 0: a missing file is the finding,
+    // not a failure.
+    'exit 0',
+  ].join('\n');
   broker.state.bundle = mkBundle({
     command: { bin: '/bin/sh', args: ['-c', probe] },
     knowledge: '# Agent Knowledge\nnot a credential\n',

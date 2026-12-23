@@ -162,13 +162,15 @@ const MAX_INTERNAL_BODY_BYTES = 64 * 1024;
 // packfile bytes the broker forwards without reading.
 const MAX_PUSH_COMMAND_BYTES = 64 * 1024;
 const MAX_PUSH_COMMANDS = 64;
-// The exact routes of the relay task hand-off, and of the relay's declaration
-// of the task in hand. The internal routes answer the broker itself and are
-// never forwarded.
+// The exact routes of the relay task hand-off. Like every other route table
+// here the paths are family-stripped — what follows the /relay family prefix
+// is both what planRelayHandoff matches and what the relay's task API serves
+// (a task pod asks the broker for /relay/task/claim; the relay upstream is
+// asked for /task/claim).
 const RELAY_HANDOFF_ROUTES = [
-  { method: 'POST', path: '/relay/task/claim' },
-  { method: 'POST', path: '/relay/task/result' },
-  { method: 'GET', path: '/relay/task/status' },
+  { method: 'POST', path: '/task/claim' },
+  { method: 'POST', path: '/task/result' },
+  { method: 'GET', path: '/task/status' },
 ];
 const ROLE_RELAY = 'relay';
 
@@ -469,10 +471,13 @@ function parsePushCommands(buf) {
   for (;;) {
     if (buf.length < off + 4) return { ok: false, reason: 'incomplete', incomplete: true };
     const len = parseInt(buf.slice(off, off + 4).toString('ascii'), 16);
+    // The flush packet ("0000") is a length of zero, not a malformed length:
+    // it ends the command list, and only a non-flush length below 4 (the
+    // prefix itself) or above the protocol maximum is refused.
+    if (len === 0) return { ok: true, consumed: off + 4, commands };
     if (!Number.isInteger(len) || len < 4 || len > 65524) {
       return { ok: false, reason: 'the request is not a pkt-line command stream' };
     }
-    if (len === 0) return { ok: true, consumed: off + 4, commands };
     if (buf.length < off + len) return { ok: false, reason: 'incomplete', incomplete: true };
     const payload = buf.slice(off + 4, off + len).toString('utf8');
     const m = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) (refs\/heads\/[A-Za-z0-9][A-Za-z0-9._\/-]*)/.exec(payload);
@@ -1133,7 +1138,9 @@ async function handleInternalTask(cfg, req, res, target, rest, scope, log) {
     return;
   }
   const path = `/${rest.join('/')}`;
-  if (req.method === 'DELETE' && path === '/internal/task' && !target.query) {
+  // The path is family-stripped (the /internal prefix named the family), so
+  // the relay's declaration route is /task: /internal/task on the wire.
+  if (req.method === 'DELETE' && path === '/task' && !target.query) {
     req.resume();
     scope.clear();
     log('task scope cleared');
@@ -1142,7 +1149,7 @@ async function handleInternalTask(cfg, req, res, target, rest, scope, log) {
     res.end(body);
     return;
   }
-  if (req.method === 'POST' && path === '/internal/task' && !target.query) {
+  if (req.method === 'POST' && path === '/task' && !target.query) {
     let body;
     try {
       body = await readBody(req, MAX_INTERNAL_BODY_BYTES);

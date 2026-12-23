@@ -227,9 +227,15 @@ async function runOne(bundle) {
   let startupTimer = null;
 
   const killChild = (signal) => {
-    if (child && !child.killed) {
-      try { child.kill(signal); } catch (_) { /* already gone */ }
+    if (!child) return;
+    // The CLI runs as its own process group (the detached spawn below): a
+    // deadline or a revoke must take down everything it spawned, not just the
+    // leader — a grandchild holding the stdio pipes would outlive the kill
+    // and hold the report hostage until it exited on its own.
+    if (child.pid) {
+      try { process.kill(-child.pid, signal); return; } catch (_) { /* the group is already gone */ }
     }
+    try { child.kill(signal); } catch (_) { /* already gone */ }
   };
 
   const report = async (code, signal) => {
@@ -278,6 +284,9 @@ async function runOne(bundle) {
     stdio: ['pipe', 'pipe', 'pipe'],
     cwd: WORKSPACE_DIR,
     env: { ...process.env, ...(bundle.env || {}) },
+    // Own process group, so killChild's group kill reaches the CLI's own
+    // children as well (see there).
+    detached: true,
   });
   currentRun = {
     bundle,
@@ -351,6 +360,10 @@ async function main() {
     process.exit(2);
   }
   log(`task runner up: broker ${BROKER_URL}, workspace ${WORKSPACE_DIR}, worker ${WORKER_ID}`);
+  // The wrapper mkdirs the workspace before starting this process; a pod that
+  // lost it (a remounted emptyDir, a restarted pod) must not fail every task
+  // with a spawn error the report would only name as a bare exit code.
+  fs.mkdirSync(WORKSPACE_DIR, { recursive: true });
   writeStatus('waiting');
   let idleBackoffMs = POLL_MS;
   for (;;) {
