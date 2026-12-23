@@ -684,7 +684,10 @@ func TestIssueRequestWatcher_LabelRefusesReparkOnRecordedDecision(t *testing.T) 
 		{"decision unchanged", []unparkWireComment{humanComment(31, "owner", "/hive decision "+decision), reply}, false},
 		{"same decision repeated", []unparkWireComment{reply, humanComment(33, "owner", "/hive decision "+decision)}, false},
 		{"new decision pending", []unparkWireComment{reply, humanComment(34, "owner", "/hive decision option B after all")}, true},
-		{"direction withdrawn", []unparkWireComment{reply, humanComment(35, "owner", "Withdraw the direction; owners will pick this up by hand.")}, true},
+		{"direction withdrawn", []unparkWireComment{reply, maintainerComment(35, "owner", "Withdraw the direction; owners will pick this up by hand.")}, true},
+		{"withdrawal from a non-maintainer", []unparkWireComment{reply, humanComment(36, "drive-by", "Withdraw the direction; owners will pick this up by hand.")}, false},
+		{"withdrawal negated", []unparkWireComment{reply, maintainerComment(37, "owner", "Let's not withdraw the direction yet.")}, false},
+		{"withdrawal asked as a question", []unparkWireComment{reply, maintainerComment(38, "owner", "Should we cancel the decision, or let it stand?")}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

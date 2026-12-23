@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	gh "github.com/google/go-github/v72/github"
 )
@@ -434,15 +435,45 @@ var directionWithdrawalPhrases = []string{
 	"the direction no longer stands", "the decision no longer stands",
 }
 
+// directionWithdrawalHedges are words that, ahead of a withdrawal phrase,
+// make it a negation, a question or a hypothetical rather than a withdrawal
+// ("do not withdraw the direction", "should we cancel the decision").
+var directionWithdrawalHedges = []string{
+	"not", "never", "no", "dont", "don't", "doesnt", "doesn't", "shouldnt", "shouldn't",
+	"wont", "won't", "cant", "can't", "cannot", "without", "if", "whether", "should", "shall",
+	"could", "would", "can", "may", "might", "maybe", "perhaps", "why", "when", "unless", "or",
+}
+
 // directionWithdrawalComment reports whether a comment explicitly withdraws
-// a recorded direction (hivecommons/hive#26503).
+// a recorded direction (hivecommons/hive#26503). It reads the first
+// non-empty line only, and treats a question, or a phrase preceded by a
+// negation or hedge word, as talk about withdrawing rather than a
+// withdrawal.
 func directionWithdrawalComment(body string) bool {
 	line := strings.ToLower(firstNonEmptyLine(body))
 	if line == "" || strings.HasPrefix(line, ">") || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
 		return false
 	}
+	if strings.Contains(line, "?") {
+		return false
+	}
 	for _, phrase := range directionWithdrawalPhrases {
-		if strings.Contains(line, phrase) {
+		idx := strings.Index(line, phrase)
+		if idx < 0 {
+			continue
+		}
+		hedged := false
+		for _, word := range strings.FieldsFunc(line[:idx], func(r rune) bool {
+			return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\'' || r == '\u2019')
+		}) {
+			word = strings.ReplaceAll(word, "\u2019", "'")
+			for _, hedge := range directionWithdrawalHedges {
+				if word == hedge {
+					hedged = true
+				}
+			}
+		}
+		if !hedged {
 			return true
 		}
 	}

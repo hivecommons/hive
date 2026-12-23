@@ -175,12 +175,21 @@ reply carrying the "Decision:" line) stands until a maintainer changes it
 ([#26503](https://github.com/hivecommons/hive/issues/26503)). A newer
 decision command — `/hive decision`, `/hive approve`, `/hive done`,
 `/hive wait-for-run`, `/fixed` (alias `/close`), or a first line of
-`Decision: <text>` — replaces it: the old text stops applying the moment the
-command is posted, and the sweep's reply then carries the new one. A comment
-that explicitly withdraws the direction ("withdraw the direction", "the
-direction no longer stands") ends it without a replacement. Any other
-maintainer comment — asking about the direction, or confirming it — leaves it
-standing. While it stands, the agent that takes the issue is given the text,
+`Decision: <text>` — ends it: the old text stops applying the moment the
+command is posted. Only `/hive decision` on a parked issue, or on one that
+still carries the hive's notice, is answered with a reply that carries the
+new text; the other forms act as their command does (closing the issue,
+waiting for a run, approving) and leave no new direction behind. A comment
+whose first line states the withdrawal in one of these forms ends the
+direction without a replacement: "withdraw the direction", "withdraw the
+decision", "cancel the direction", "revoke the decision", "direction
+withdrawn", "the direction no longer stands" (and the same with "decision";
+"that" for "the" also works). Hive reads the first line only, ignores quotes
+and fences, and ignores a line that is a question or carries a negation or
+hedge before the phrase ("do not withdraw the direction", "should we cancel
+the decision?"). Only a maintainer's comment counts. Any other maintainer
+comment — asking about the direction, or confirming it — leaves it standing.
+While it stands, the agent that takes the issue is given the text,
 and the hive treats the issue as work to hand out even where it would
 otherwise rest ([#25980](https://github.com/hivecommons/hive/issues/25980)):
 

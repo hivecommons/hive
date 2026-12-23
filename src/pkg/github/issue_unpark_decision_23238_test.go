@@ -162,6 +162,11 @@ func TestMaintainerCommentChangesDirection(t *testing.T) {
 		{"quoted command", "> /hive decision A", false},
 		{"fenced command", "```\n/hive decision A\n```", false},
 		{"quoted withdrawal", "> withdraw the direction", false},
+		{"negated withdrawal", "Let's not withdraw the direction yet.", false},
+		{"do not cancel", "Do not cancel the decision.", false},
+		{"withdrawal asked", "Should we cancel the decision, or let it stand?", false},
+		{"hypothetical withdrawal", "If we withdraw the direction, who picks this up", false},
+		{"withdrawal after a pleasantry", "Thanks all. Withdraw the direction; we take it by hand.", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
