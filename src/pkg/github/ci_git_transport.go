@@ -101,3 +101,9 @@ func (c *Client) runRedOnGitTransport(ctx context.Context, owner, repo string, r
 	}
 	return false
 }
+
+// runNeverGotRunner is a stub for hivecommons/hive#26444: it compiles and
+// always answers false. The real function replaces it in the next commit.
+func runNeverGotRunner(conclusion string, jobs []*gh.WorkflowJob, annotations func(jobID int64) []string) bool {
+	return false
+}
