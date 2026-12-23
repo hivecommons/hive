@@ -53,3 +53,17 @@ func fileLockStatus(entries []filelock.Status, now time.Time) (status, detail st
 	}
 	return "", "", false
 }
+
+// publicFileLock is one lock file's entry on the health endpoints that need
+// no sign-in. STUB (#26437): it is still the full entry, path included.
+type publicFileLock = filelock.Status
+
+// publicFileLockStatus is fileLockStatus for the health endpoints that need
+// no sign-in. STUB (#26437): it passes every entry through unchanged.
+func publicFileLockStatus(entries []filelock.Status, now time.Time) (status, detail string, locks []publicFileLock, ok bool) {
+	status, detail, ok = fileLockStatus(entries, now)
+	if !ok {
+		return "", "", nil, false
+	}
+	return status, detail, entries, true
+}
