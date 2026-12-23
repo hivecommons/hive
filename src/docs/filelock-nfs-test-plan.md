@@ -1,14 +1,17 @@
 # Lock helper NFS test plan
 
-`pkg/filelock` is the one way hive code takes a file lock on its state
-(see [integration orchestration](integration-orchestration.md), "A lock left
-behind, and the writer that was replaced"). Its journal cases (bounded wait,
+`pkg/filelock` is how hive code takes file locks on its state — the
+integration journal and the stores listed in section 3 (see [integration
+orchestration](integration-orchestration.md), "A lock left behind, and the
+writer that was replaced"); two older stores, the stage-engine sticky labels
+and the cross-process stage-label store, still lock through `atomicfile.Lock`
+instead. Its journal cases (bounded wait,
 stale-holder takeover, a replaced writer resuming, compaction across machines)
 have been run on NFSv3 with the `locktest` harness. This plan covers the cases
 that have not: a client machine that disappears while it holds a lock, clocks
 that differ between machines, and the other state stores that use the helper
-under contention. Each case says how to run it, what to watch, and what must
-hold for it to pass.
+under contention. Each case says how to run it and what must hold for it to
+pass; what to watch for is folded into the pass criteria.
 
 ## Setup
 
@@ -56,7 +59,10 @@ until the lock is released or replaced; B never blocks past `lock_wait`; B
 writes again no later than `lock_stale_after` plus one probe interval after A
 went away; exactly one takeover happens, or none if the server released the
 lock first; every write B printed with `err=<nil>` is in the key list a
-`replay` run writes afterwards.
+`replay` run writes afterwards. The harness cannot check that by machine:
+the probe role records no `acks-*.txt`, and `replay` with `LOCKTEST_VERIFY=1`
+accounts only the `writer` role's acknowledgements, so put B's probe output
+next to `replay-<id>.txt` and compare by hand.
 
 ### 1b. Holder partitioned, then back
 
@@ -89,22 +95,32 @@ for `lock_stale_after`, measured on its own clock, and the holder's record
 live holder's record look old; one that is behind makes a dead holder's look
 young.
 
+In every case in this section the two machines contend on the journal's lock
+(`ledger.jsonl.lock`): B runs `probe`, which writes the journal, so A's role
+must be one that holds that same lock. `contend` will not do — it locks only
+`contend.lock`, which a `probe` never touches, so the two roles would not
+contend at all and the case would pass vacuously. Where A's role writes
+intents too (2a and 2b), give A and B different `LOCKTEST_ID`s: both roles
+build their intent keys from it.
+
 ### 2a. Taker ahead of the holder
 
 1. Stop time sync on B and set B's clock `lock_stale_after` plus one minute
    ahead of A's.
-2. On A run `contend` with `LOCKTEST_N` large enough to run for five minutes
-   and a short `LOCKTEST_HOLD`, so A takes and releases the lock all the time.
+2. On A run `writer` with `LOCKTEST_DURATION=5m` and `LOCKTEST_PAUSE=100ms`,
+   so A takes and releases the journal's lock all the time.
 3. On B run `probe` on the same directory for the same five minutes.
 
 Passes when: no takeover happens. B's own busy period never reaches the
-threshold, because A lets go every few milliseconds, so the skew alone must
-not be enough.
+threshold, because A lets go again within a fraction of a second, so the
+skew alone must not be enough.
 
 ### 2b. Taker ahead, holder stopped
 
-As 2a, but stop A with `SIGSTOP` in the middle of a hold, for less than
-`lock_stale_after`, then `SIGCONT` it.
+As 2a, but instead of the `writer` role run `frozen-append` on A: it stops
+itself inside a write, still holding the journal's lock, and writes its pid
+to `frozen-<id>.pid`. Keep it stopped for less than `lock_stale_after`, then
+resume it with `kill -CONT` on that pid.
 
 Passes when: no takeover happens before B has itself seen the lock busy for
 `lock_stale_after`; the stop is shorter, so B's writes fail with the busy error
@@ -124,9 +140,13 @@ state it if the measured delay is that large.
 
 ### 2d. Skewed marker
 
-With B ahead as in 2a, leave a `<lock>.takeover` file whose modification
-time is recent on A's clock and old on B's (create it from A). Run `probe` on
-B.
+With B ahead as in 2a, take the journal's lock on A with `hold` and wait
+for `HELD`: B's busy period has to be able to reach the threshold before the
+probe path ever looks at the marker. Once B's probe output shows the lock
+busy, create the marker from A — `<dir>/ledger.jsonl.lock.takeover`, an
+empty file — young enough that it is still younger than `lock_stale_after`
+on the server's clock when B's busy period reaches the threshold (creating
+it about halfway through is enough). Keep `probe` on B running.
 
 Passes when: B removes the marker only if it is older than the threshold by
 the server's time, which sets the modification time; B's own clock must not
