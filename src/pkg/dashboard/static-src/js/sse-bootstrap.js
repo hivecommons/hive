@@ -136,6 +136,7 @@
           window._lastDoctors = payload.doctors || [];
           window._lastClankerAgents = payload.clankerAgents || [];
           window._lastUnregisteredClankerRoles = payload.unregisteredClankerRoles || [];
+          window._lastClankerRoleCadences = payload.clankerRoleCadences || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
           if (window._lastStatus) {
             window._lastStatus.agents = payload.agents || [];

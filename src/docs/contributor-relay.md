@@ -3540,8 +3540,8 @@ conformance rows are in
 
 **Compatibility boundary with [#6825](https://github.com/hivecommons/hive/issues/6825).**
 Adding a relay→hub capability list is a change to the assignment boundary that
-RFC #6825 is still designing (its status is *proposal — open for maintainer
-discussion, not accepted*). #6954 is the sub-issue split out to carry exactly
+RFC #6825 proposes (its status is *parked proposal — not accepted*, parked on
+[#26067](https://github.com/hivecommons/hive/issues/26067)). #6954 is the sub-issue split out to carry exactly
 this wire change independently of that RFC, and it does the **minimum**: one
 capability token in each direction, gating one existing decision. It does *not*
 implement #6825's broader capability-aware assignment model, and whichever of the
@@ -3549,8 +3549,9 @@ two lands second must not silently redefine the `quota_preflight_v1` vocabulary.
 One thing is explicitly left alone here: the older #6541 quota-park path still
 sends `task_failed` with `failure_kind: environment` rather than a
 `local_capacity_guard` decline; migrating it onto the negotiated decline is a
-small protocol question deferred to the same #6825 discussion rather than
-pre-empted here.
+small protocol question left open rather than pre-empted here; if #6825 is
+revived, it is settled in that revival, since the original #6825 discussion
+is closed with the proposal parked.
 
 ### The GitHub token outlives the task, because the hub re-mints it
 

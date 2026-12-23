@@ -6388,6 +6388,7 @@ func (c *ContributorConnection) setResolvedModelStatusLocked(status string) {
 // ledgers, rewards, and releasing the task.
 func (s *wsSession) handleTaskComplete(msg WSMessage) {
 	h := s.h
+	h.noteRoleTurnFinished(s.contributor, "ok")
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
 	// Terminal provenance is applied only once the frame is identified as a
@@ -7065,6 +7066,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 // cooldowns, and releasing the task.
 func (s *wsSession) handleTaskFailed(msg WSMessage) {
 	h := s.h
+	h.noteRoleTurnFinished(s.contributor, "failed")
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
 	// hivecommons/hive#14668: a failed fix is requeued with backoff (retried,
