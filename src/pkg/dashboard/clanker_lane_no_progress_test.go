@@ -33,11 +33,14 @@ const (
 // noProgressFixtureRow is the measured tracker row. rebaseExhausted false is
 // the row as it was read (the rebase loop still "waiting for scanner");
 // true is the row once that loop gives up, which is when the lane offers the
-// head again.
+// head again. The waiting attempt was handed to its scanner by a delivered
+// kick, so it is Delivered and the loop holds the head
+// (hivecommons/hive#26488: an attempt only counted or routed holds nothing).
 func noProgressFixtureRow(rebaseExhausted bool) StageTrackerItem {
-	rebase := &StageTrackerRebase{Attempt: 2, Max: 2, Head: "88fe6f5", Text: "Rebasing · attempt 2/2 · waiting for scanner 65m"}
+	rebase := &StageTrackerRebase{Attempt: 2, Max: 2, Head: "88fe6f5", Text: "Rebasing · attempt 2/2 · waiting for scanner 65m", Delivered: true}
 	if rebaseExhausted {
 		rebase.Exhausted = true
+		rebase.Delivered = false
 		rebase.Text = "Rebase failed · 2/2 — needs a person"
 	}
 	return StageTrackerItem{
