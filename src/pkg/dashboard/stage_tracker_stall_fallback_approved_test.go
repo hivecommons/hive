@@ -21,8 +21,8 @@ func TestStallFallbackDoesNotUndoAnApproval(t *testing.T) {
 			store.ObserveHead(key, it.Head, stagelabels.ReturnedToContributor, reason)
 		}
 	}
-	approve := func(decisions review.HumanChangeRequestStore, it StageTrackerItem, kind string) {
-		if err := decisions.Record(review.HumanChangeRequest{Repo: it.Repo, Number: it.Number, HeadSHA: it.Head, Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "owner", Body: "approve", Kind: kind}); err != nil {
+	approve := func(decisions review.HumanChangeRequestStore, it StageTrackerItem, kind string, at time.Time) {
+		if err := decisions.Record(review.HumanChangeRequest{Repo: it.Repo, Number: it.Number, HeadSHA: it.Head, Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "owner", Body: "approve", Kind: kind, RecordedAt: at}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -33,25 +33,24 @@ func TestStallFallbackDoesNotUndoAnApproval(t *testing.T) {
 	}{
 		{"approved after the stall", func(s *stagelabels.Store, d review.HumanChangeRequestStore, it StageTrackerItem) {
 			stallOn(s, it)
-			approve(d, it, review.HumanChangeRequestKindApprove)
+			approve(d, it, review.HumanChangeRequestKindApprove, time.Now())
 		}, false},
 		{"no approval", func(s *stagelabels.Store, _ review.HumanChangeRequestStore, it StageTrackerItem) {
 			stallOn(s, it)
 		}, true},
 		{"an instruction is not an approval", func(s *stagelabels.Store, d review.HumanChangeRequestStore, it StageTrackerItem) {
 			stallOn(s, it)
-			approve(d, it, review.HumanChangeRequestKindChanges)
+			approve(d, it, review.HumanChangeRequestKindChanges, time.Now())
 		}, true},
 		{"stalled on a reason first seen after the approval", func(s *stagelabels.Store, d review.HumanChangeRequestStore, it StageTrackerItem) {
-			approve(d, it, review.HumanChangeRequestKindApprove)
-			time.Sleep(time.Millisecond)
+			approve(d, it, review.HumanChangeRequestKindApprove, time.Now().Add(-time.Hour))
 			stallOn(s, it)
 		}, true},
 		{"approval of an older head", func(s *stagelabels.Store, d review.HumanChangeRequestStore, it StageTrackerItem) {
 			stallOn(s, it)
 			older := it
 			older.Head = "0ld"
-			approve(d, older, review.HumanChangeRequestKindApprove)
+			approve(d, older, review.HumanChangeRequestKindApprove, time.Now())
 		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
