@@ -1,0 +1,1 @@
+- The hive no longer merges a PR when a commit message on its head closes an issue (`Fixes #N`) that the PR body says stays open: the merge is refused with `closing-contradiction-commit:#N` until the commit message is reworded or the body changed, so a merge can no longer close an issue the PR left open ([#26452](https://github.com/hivecommons/hive/issues/26452)).

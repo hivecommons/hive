@@ -338,7 +338,7 @@ func withheldFilteredKey(reason string) string {
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight, withheldReasonOwnerWorking:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonInPodAdjudicator:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
@@ -368,6 +368,10 @@ func withheldFilteredKey(reason string) string {
 		fixingWithheldHeld, fixingWithheldNoFixableSignal:
 		// A stage-070 pull request no fixer may take: not the hive's to
 		// repair, or nothing on it to repair yet.
+		return filterExcluded
+	case withheldReasonMergeTrainWaits:
+		// A train member waiting for its front is not offered to any worker
+		// until its turn: the same class as the other exclusions.
 		return filterExcluded
 	}
 	if filteredMapKeys[reason] {
@@ -447,6 +451,10 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "reported superseded"
 	case withheldReasonPRNoWorkNeeded:
 		return "nothing to push at this head"
+	case withheldReasonMergeTrainWaits:
+		return "waiting member of a merge train"
+	case withheldReasonInPodAdjudicator:
+		return "in-pod adjudicator"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:

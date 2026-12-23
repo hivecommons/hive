@@ -343,7 +343,12 @@ carries `head_overlap` once its head has been compared with the other open
 heads (`auto_merge.pr_overlap.*`,
 [#26250](https://github.com/hivecommons/hive/issues/26250)): the pull
 requests it overlaps with, its position in the merge train those relations
-form, and which merge will force it to rebase. The payload's
+form, and which merge will force it to rebase. A train member's row also
+carries `head_overlap.handout`
+([#26263](https://github.com/hivecommons/hive/issues/26263)): whether it is
+the front, whether its base is its only problem (`base_only`), how many pull
+requests outside trains wait (`outside_waiting`), why it is not handed out now
+(`waiting`), `no_rebase`, `starved`, and the line to show (`note`). The payload's
 `head_overlap.repos[]` lists every such train with its members in order,
 their heads, the rebases sibling merges caused and a consolidation signal.
 The monitor does not draw these fields yet; they are in the payload. See
