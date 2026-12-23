@@ -12,7 +12,10 @@
    the accompanying CI/policy integration. It is per-repository opt-in;
    merged code, deployed code, Hive's enabled flag, and GitHub's queue rule
    are four different states. Hive controls admission and repair; GitHub is
-   the sole integration/landing writer.
+   the sole integration/landing writer. Where more than one merge per CI
+   cycle is the goal, this is the only mechanism that keeps every merge
+   tested on the base it lands on; see
+   [ADR-0103](adr/0103-merge-throughput-native-queue.md).
 3. **Integration-aware multi-agent orchestration:** planned coordination
    layered on these capabilities, not implemented or selectable here.
 
