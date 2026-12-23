@@ -884,6 +884,14 @@ type AutoMergeConfig struct {
 	// opt-in per repo: a hive that never sets it keeps the pre-queue
 	// behaviour, including the `merge-queue-required` park.
 	NativeMergeQueue NativeMergeQueueAutoMergeConfig `yaml:"native_merge_queue,omitempty" json:"native_merge_queue,omitempty"`
+	// TrainPullRequest lands a merge train's ready members on a base that
+	// has no usable native merge queue as one pull request: a branch that
+	// merges the members' exact heads onto the base, opened as one PR,
+	// tested once and merged with a merge commit so GitHub marks every
+	// member merged (hivecommons/hive#26268). Default OFF and opt-in per
+	// repo/base: a hive that never sets it keeps the one-front-at-a-time
+	// drain exactly as it is.
+	TrainPullRequest TrainPullRequestAutoMergeConfig `yaml:"train_pull_request,omitempty" json:"train_pull_request,omitempty"`
 	// QueueAwareBaseSync decides whether a BEHIND pull request on a base
 	// whose merge queue re-tests the merged result skips the base sync
 	// (update-branch/rebase) that would only cost a fresh CI run
@@ -2445,4 +2453,132 @@ func (n NativeMergeQueueAutoMergeConfig) EffectiveProbeTTL() time.Duration {
 		return DefaultNativeMergeQueueProbeTTL
 	}
 	return n.ProbeTTL
+}
+
+// TrainPullRequestAutoMergeConfig is auto_merge.train_pull_request.*.
+type TrainPullRequestAutoMergeConfig struct {
+	// Enabled turns the train pull request on. Default off.
+	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// Repos restricts the train pull request to these repositories
+	// (owner/repo, case-insensitive). Empty means every watched
+	// repository once Enabled.
+	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty"`
+	// Bases further restricts it to exact owner/repo#base pairs.
+	// Repository names are case-insensitive; branch names are
+	// case-sensitive. Empty serves every base of an allowed repository
+	// that has no native merge queue.
+	Bases []string `yaml:"bases,omitempty" json:"bases,omitempty"`
+	// BatchSize is how many of a train's ready members one train pull
+	// request carries (hivecommons/hive#26268's k). 0 means
+	// DefaultTrainPullRequestBatchSize; the range is 2 to
+	// MaxTrainPullRequestBatchSize because a train of one gains nothing
+	// from a train pull request.
+	BatchSize int `yaml:"batch_size,omitempty" json:"batch_size,omitempty"`
+	// MaxBuilds bounds how many train pull requests one train may build
+	// (the first build plus the bisection rebuilds) before it gives the
+	// base back to the one-front-at-a-time drain. 0 means
+	// DefaultTrainPullRequestMaxBuilds.
+	MaxBuilds int `yaml:"max_builds,omitempty" json:"max_builds,omitempty"`
+	// ProofTTL bounds how long a train pull request may wait for its
+	// checks before the base falls back to the ordinary drain. 0 means
+	// DefaultTrainPullRequestProofTTL.
+	ProofTTL time.Duration `yaml:"proof_ttl,omitempty" json:"proof_ttl,omitempty"`
+	// CheckEvery bounds how often an open train pull request is re-read
+	// while its checks run. 0 means DefaultTrainPullRequestCheckEvery.
+	CheckEvery time.Duration `yaml:"check_every,omitempty" json:"check_every,omitempty"`
+}
+
+// Defaults and bounds for auto_merge.train_pull_request.*.
+const (
+	// DefaultTrainPullRequestBatchSize is k, the members one train pull
+	// request carries, when batch_size is unset.
+	DefaultTrainPullRequestBatchSize = 5
+	// MaxTrainPullRequestBatchSize caps k: GitHub's own merge queue caps a
+	// merge group at 100, but a train pull request that large is one
+	// all-or-bisect bet; the integration-candidate machinery also bounds
+	// a combined batch at 8.
+	MaxTrainPullRequestBatchSize = 8
+	// DefaultTrainPullRequestMaxBuilds bounds the builds (bisection
+	// included) one train may spend before it drains one at a time.
+	DefaultTrainPullRequestMaxBuilds = 8
+	// DefaultTrainPullRequestProofTTL is how long a train pull request may
+	// wait for its checks before the base falls back.
+	DefaultTrainPullRequestProofTTL = 90 * time.Minute
+	// DefaultTrainPullRequestCheckEvery is how often an open train pull
+	// request is re-read while its checks run.
+	DefaultTrainPullRequestCheckEvery = 3 * time.Minute
+)
+
+// RepoSet is auto_merge.train_pull_request.repos as a lower-cased
+// membership map; nil means the allow-list is empty (every repo once
+// Enabled).
+func (t TrainPullRequestAutoMergeConfig) RepoSet() map[string]bool {
+	return repoListSet(t.Repos)
+}
+
+// BaseSet is auto_merge.train_pull_request.bases as an exact
+// owner/repo#base membership map (repository lower-cased, branch case
+// kept); nil when unset, serving every base of an allowed repository.
+func (t TrainPullRequestAutoMergeConfig) BaseSet() map[string]bool {
+	if len(t.Bases) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(t.Bases))
+	for _, scope := range t.Bases {
+		repo, base, ok := strings.Cut(strings.TrimSpace(scope), "#")
+		if ok && repo != "" && base != "" {
+			set[strings.ToLower(repo)+"#"+base] = true
+		}
+	}
+	return set
+}
+
+// Validate rejects an out-of-range batch size or build bound and
+// non-positive explicit durations.
+func (t TrainPullRequestAutoMergeConfig) Validate() error {
+	if t.BatchSize < 0 || t.BatchSize == 1 || t.BatchSize > MaxTrainPullRequestBatchSize {
+		return fmt.Errorf("auto_merge.train_pull_request.batch_size must be %d (the default), 0, or between 2 and %d, got %d", DefaultTrainPullRequestBatchSize, MaxTrainPullRequestBatchSize, t.BatchSize)
+	}
+	if t.MaxBuilds < 0 {
+		return fmt.Errorf("auto_merge.train_pull_request.max_builds must not be negative, got %d", t.MaxBuilds)
+	}
+	if t.ProofTTL < 0 {
+		return fmt.Errorf("auto_merge.train_pull_request.proof_ttl must not be negative, got %s", t.ProofTTL)
+	}
+	if t.CheckEvery < 0 {
+		return fmt.Errorf("auto_merge.train_pull_request.check_every must not be negative, got %s", t.CheckEvery)
+	}
+	return nil
+}
+
+// EffectiveBatchSize is batch_size with the default applied.
+func (t TrainPullRequestAutoMergeConfig) EffectiveBatchSize() int {
+	if t.BatchSize <= 0 {
+		return DefaultTrainPullRequestBatchSize
+	}
+	return t.BatchSize
+}
+
+// EffectiveMaxBuilds is max_builds with the default applied.
+func (t TrainPullRequestAutoMergeConfig) EffectiveMaxBuilds() int {
+	if t.MaxBuilds <= 0 {
+		return DefaultTrainPullRequestMaxBuilds
+	}
+	return t.MaxBuilds
+}
+
+// EffectiveProofTTL is proof_ttl with the default applied.
+func (t TrainPullRequestAutoMergeConfig) EffectiveProofTTL() time.Duration {
+	if t.ProofTTL <= 0 {
+		return DefaultTrainPullRequestProofTTL
+	}
+	return t.ProofTTL
+}
+
+// EffectiveCheckEvery is check_every with the default applied.
+func (t TrainPullRequestAutoMergeConfig) EffectiveCheckEvery() time.Duration {
+	if t.CheckEvery <= 0 {
+		return DefaultTrainPullRequestCheckEvery
+	}
+	return t.CheckEvery
 }

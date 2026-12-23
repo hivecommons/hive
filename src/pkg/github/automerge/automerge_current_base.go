@@ -351,6 +351,15 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 		c.debug("automerge head is behind a merge-queue-only base; not updating", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy())
 		return AutoMergeSweepEvent{}, "", false, nil
 	}
+	if c.trainPRBypassCurrentBase(ctx, owner, repo, baseBranch, number) {
+		// The train pull request (hivecommons/hive#26268) merges this
+		// head onto the current base tip itself and tests the combined
+		// tree, so a behind member of its batch needs no refresh: the
+		// refresh would spend a CI run and a new head to prove the same
+		// thing.
+		c.info("automerge head treated as current", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy(), "reason", "train-pull-request")
+		return AutoMergeSweepEvent{}, "", false, nil
+	}
 	// GitHub refuses a behind head on a base that requires up-to-date
 	// branches whatever the base move touched, so a changelog-only move
 	// still needs the refresh there.

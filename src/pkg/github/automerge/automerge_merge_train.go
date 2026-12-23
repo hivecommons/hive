@@ -902,10 +902,15 @@ func mergeTrainSharedFiles(g *mergeTrainGroup, number int) []string {
 
 // mergeTrainSkip is the per-cycle sibling skip: recorded on the stage
 // tracker (so the row reads "In merge train · 3rd of 4") and logged at
-// debug only — the train's INFO line is the transition, not the wait.
+// debug only — the train's INFO line is the transition, not the wait. A
+// member of the base's open train pull request names that pull request
+// instead (hivecommons/hive#26268).
 func (c *Engine) mergeTrainSkip(plan *mergeTrainPlan, number int) string {
 	g, _ := plan.group(number)
 	reason := mergeTrainSiblingReason(g, number)
+	if trainPR := c.trainPRSiblingReason(plan, number); trainPR != "" {
+		reason = trainPR
+	}
 	c.debug("automerge skip", "repo", plan.displayRepo, "pr", number, "reason", reason, "lane", plan.lane)
 	return reason
 }
@@ -1156,7 +1161,11 @@ func mergeTrainReadinessOf(reason string) int {
 		// behind it meanwhile.
 		return mergeTrainReadinessUnready
 	case reason == "", strings.HasPrefix(reason, prstage.ContributorLaneReasonSoaking),
+		strings.HasPrefix(reason, prstage.AutoMergeReasonTrainPRPrefix),
 		stageengine.MergeQueueReason(reason):
+		// A train-pr reason (hivecommons/hive#26268) is a merge-queue
+		// wait like a native-queue one: every gate passed, the head waits
+		// for the train pull request that lands it.
 		return mergeTrainReadinessReady
 	case classifyCIReason(reason) == ciReasonPending, reason == prstage.ContributorLaneReasonNoVerdict,
 		reason == prstage.AutoMergeReasonReviewGatePrefix+prstage.ReviewGateOutcomeAwaiting,

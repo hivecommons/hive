@@ -409,7 +409,7 @@ var stageMergeQueueReasons = map[string]bool{
 // merge queue (100): the merge was attempted or is waiting on the queue, a
 // branch update, or a release hold — the head itself is ready.
 func MergeQueueReason(reason string) bool {
-	return stageMergeQueueReasons[reason] || strings.HasPrefix(reason, prstage.AutoMergeReasonNativeQueuePrefix) || strings.HasPrefix(reason, "release-hold")
+	return stageMergeQueueReasons[reason] || strings.HasPrefix(reason, prstage.AutoMergeReasonNativeQueuePrefix) || strings.HasPrefix(reason, prstage.AutoMergeReasonTrainPRPrefix) || strings.HasPrefix(reason, "release-hold")
 }
 
 // stageFixingReasons are reasons an agent (or the author) must fix the head.

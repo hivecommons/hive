@@ -55,15 +55,21 @@ const (
 	// change (⚠️, or an auto_merge.human_merge_title_prefixes prefix) or it
 	// wears an auto_merge.human_merge_labels label; no lane and no merge
 	// train ever merges it — the owner does (hivecommons/hive#15442).
-	AutoMergeReasonHumanMergeRequired      = "human-merge-required"
-	AutoMergeReasonIntentEvidence          = "intent-evidence"
-	AutoMergeReasonIntentUnauthorized      = "intent-unauthorized"
-	AutoMergeReasonMergeQueueRequired      = "merge-queue-required"
-	AutoMergeReasonMergeRefusedMethod      = "merge-refused:method-not-allowed"
-	AutoMergeReasonMergeRefusedReview      = "merge-refused:review-required"
-	AutoMergeReasonNativeQueuePrefix       = "native-merge-queue"
-	AutoMergeReasonNativeQueueMethod       = "native-merge-queue-method"
-	AutoMergeReasonNativeQueued            = "native-merge-queued"
+	AutoMergeReasonHumanMergeRequired = "human-merge-required"
+	AutoMergeReasonIntentEvidence     = "intent-evidence"
+	AutoMergeReasonIntentUnauthorized = "intent-unauthorized"
+	AutoMergeReasonMergeQueueRequired = "merge-queue-required"
+	AutoMergeReasonMergeRefusedMethod = "merge-refused:method-not-allowed"
+	AutoMergeReasonMergeRefusedReview = "merge-refused:review-required"
+	AutoMergeReasonNativeQueuePrefix  = "native-merge-queue"
+	AutoMergeReasonNativeQueueMethod  = "native-merge-queue-method"
+	AutoMergeReasonNativeQueued       = "native-merge-queued"
+	// AutoMergeReasonTrainPRPrefix is every lane reason the train pull
+	// request parks its members with (hivecommons/hive#26268):
+	// train-pr:open#<n> and train-pr:merged#<n>. Like a native-queue wait,
+	// the head has passed every gate and waits for its landing, so the
+	// reason reads as a merge-queue stage (100).
+	AutoMergeReasonTrainPRPrefix           = "train-pr"
 	AutoMergeReasonNoAppBotLogin           = "no-app-bot-login"
 	AutoMergeReasonReviewGatePrefix        = "review-gate:"
 	AutoMergeReasonWorkflowPermission      = "workflow-permission"
