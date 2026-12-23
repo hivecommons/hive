@@ -588,6 +588,9 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 	case d.Verdict == delegatedecision.VerdictApprove:
 		return "Approve " + ref + " as it is and let the merge queue merge it.",
 			[]string{"Hive approves the current commit.", ref + " merges once CI is green and it has soaked."}
+	case d.Rule == delegatedecision.RuleVerifiedDone:
+		return "Close " + ref + " as completed; the hive verified it is done.",
+			[]string{ref + " is closed as completed with a note saying why. Reopen it if work remains."}
 	case d.Verdict == delegatedecision.VerdictClose:
 		return "Close the advisory — its items are tracked by the hive.",
 			[]string{ref + " is closed as completed with a note that its items are resolved."}

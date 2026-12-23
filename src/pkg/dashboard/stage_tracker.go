@@ -621,6 +621,9 @@ type StageTrackerItem struct {
 	// (decisionForLikelyDoneIssue) so the row the caption calls the
 	// maintainer's move carries the maintainer's lead action.
 	likelyDone bool
+	// decisionRecorded is set by stageTrackerApplyRecordedDecision: a
+	// person's decision stands on this issue, so the row does not ask.
+	decisionRecorded bool
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>

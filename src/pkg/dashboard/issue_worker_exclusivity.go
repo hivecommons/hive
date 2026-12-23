@@ -328,7 +328,7 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 	// The listing withholds a standing-label issue before the ladder runs; the
 	// claim applies the same check so a worker that knows the number is
 	// refused what the lane does not offer.
-	if reason, ok := standingLabelReason(standingIssue); ok {
+	if reason, ok := standingLabelReason(standingIssue, hub.standingDirectionAt(repoFull, number)); ok {
 		w := newWithheldItem(cand, reason)
 		return &issueLaneClaimRefusal{withheld: &w}
 	}

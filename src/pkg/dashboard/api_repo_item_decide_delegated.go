@@ -773,6 +773,19 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 			prior = delegatedPriorState{}
 		}
 	}
+	if prior.Found && !req.Force {
+		switch s.delegatedUnparkedIssueState(in, prior, delegatedDecisionNow()) {
+		case delegatedIssueAsksAgain:
+			deciderNotes = append(deciderNotes, "the issue is not parked and its row asks for a decision again after the one recorded at "+prior.At.UTC().Truncate(time.Second).Format(time.RFC3339)+": deciding anew")
+			prior = delegatedPriorState{}
+		case delegatedIssueReleased:
+			res := rowActionNoopResult(rowActionTarget(repoFull, rowActionTargetIssue, number), "the issue no longer waits on a decision; hive recorded it", prior.At, "")
+			res.Rule = d.Rule
+			s.audit.LogRecord(user, auditRepoItemDecisionDelegated, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "type", itemType,
+				"verdict", string(d.Verdict), "rule", d.Rule, "actions", "", "noop", "already-released", "policy", delegatedecision.PolicyName, "decision", d.Text), "", repoFull, number)
+			return delegatedOutcome{Decision: &d, Notes: append(deciderNotes, "already released; nothing written"), Result: &res}
+		}
+	}
 	if prior.Found && !req.Force && (orphan.Dead == 0 || prior.At.After(orphan.MarkerAt)) {
 		kind := rowActionTargetIssue
 		if in.Kind == delegatedecision.KindPR {
@@ -958,6 +971,7 @@ func (s *Server) finishDelegatedInput(ctx context.Context, req delegatedDecision
 	in.DCOMissing = delegatedDCOMissing(reason, dcoRec, dcoRecOK, in.HeadSHA)
 	if in.Kind == delegatedecision.KindIssue {
 		in.Advisory = delegatedAdvisoryChecklist(in.Labels, in.Body)
+		in.VerifiedDone = s.delegatedVerifiedDoneAsk(repoFull, number, in.Labels)
 	}
 	// Only an item the capability-gap rule would hold costs the probe.
 	if delegatedecision.CapabilityGap(*in) {
@@ -982,6 +996,22 @@ func (s *Server) delegatedWorkflowsPushable(ctx context.Context, repoFull string
 	}
 	info, err := installationPermissionProbe(ctx, s.deps.GHAppAuth)
 	return err == nil && info.Granted(blocker.CapabilityWorkflowsPermission.Permission(), "write")
+}
+
+// verifiedDoneLabels are the labels whose row asks "the hive verified this is
+// done, close it?" (decisionForVerifyClose).
+var verifiedDoneLabels = []string{ghpkg.VerifyCloseLabel, ownershipLabelAlreadyDone}
+
+// delegatedVerifiedDoneAsk reports whether that is the question pending on
+// the issue's row, for a label the issue still carries.
+func (s *Server) delegatedVerifiedDoneAsk(repoFull string, number int, labels []string) bool {
+	if !slices.ContainsFunc(verifiedDoneLabels, func(l string) bool { return stageTrackerHasLabel(labels, l) }) {
+		return false
+	}
+	it, ok := s.stageTrackerItemFor(repoFull, number)
+	return ok && it.Kind == "issue" && it.DecisionNeeded != nil && slices.ContainsFunc(verifiedDoneLabels, func(l string) bool {
+		return it.DecisionNeeded.BlockerReason == "label:"+l && stageTrackerHasLabel(labels, l)
+	})
 }
 
 // delegatedAdvisoryChecklist is the advisory block of a hive advisory issue
@@ -1327,7 +1357,15 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 				_, err := client.RecordOperatorIssueDecision(ctx, repoFull, number, user, d.Text)
 				switch {
 				case errors.Is(err, ghpkg.ErrIssueNotParked):
-					notes = append(notes, "issue carried no parking label; comment only")
+					// The row can ask for a decision with no parking label on
+					// the issue (several merged pull requests, a
+					// partially-addressed remainder). The decision comment
+					// alone releases nothing: record it as the issue's
+					// standing direction, as the dashboard's Approve does.
+					if _, err := client.RecordOperatorIssueDirection(ctx, repoFull, number, user, d.Text); err != nil {
+						return notes, fmt.Errorf("recording the decision on an issue that is not parked: %w", err)
+					}
+					notes = append(notes, "issue carried no parking label; decision recorded as its direction, `"+ghpkg.HumanAckLabel+"` applied")
 				case err != nil:
 					return notes, fmt.Errorf("un-parking issue: %w", err)
 				default:
@@ -1435,6 +1473,9 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 			}
 			if completed {
 				reason, what, stateReason = "advisory closed as completed by the hive delegate: its items are resolved", "advisory", issueStateReasonCompleted
+				if d.Rule == delegatedecision.RuleVerifiedDone {
+					reason, what = "closed as completed by the hive delegate: the hive verified it is done", "verified-done issue"
+				}
 			}
 			if err := client.CreateIssueComment(ctx, repoFull, number, body); err != nil {
 				return notes, fmt.Errorf("posting %s note: %w", what, err)
@@ -1451,7 +1492,7 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 				return notes, fmt.Errorf("closing %s: %w", what, err)
 			}
 			if completed {
-				notes = append(notes, "closed as completed (advisory resolved)")
+				notes = append(notes, "closed as completed ("+delegatedecision.RulePlain(d.Rule)+")")
 			} else if notNow {
 				notes = append(notes, "closed as not planned (declined for now)")
 			} else {

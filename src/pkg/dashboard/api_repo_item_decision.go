@@ -507,6 +507,12 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	// On an issue whose row asks "the hive verified this is done, close it?",
+	// Approve is the yes to that question.
+	if itemType == "issue" && decision == repoItemDecisionApprove && s.delegatedVerifiedDoneAsk(repoFull, number, verifiedDoneLabels) {
+		decision = repoItemDecisionCloseIssue
+	}
+
 	switch decision {
 	case repoItemDecisionApprove, repoItemDecisionDirection:
 		if decision == repoItemDecisionDirection && comment == "" {

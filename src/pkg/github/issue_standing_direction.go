@@ -65,7 +65,9 @@ func withStandingDirection(in IssueStageInput, store *stagelabels.Store, key str
 	}
 	rec, _ := store.Get(key)
 	at := in.DirectionAt
-	if !in.DirectionRead {
+	// A row last updated before the recorded direction was read before the
+	// decision was posted, so it cannot say the issue carries none.
+	if !in.DirectionRead || (!in.UpdatedAt.IsZero() && in.UpdatedAt.Before(rec.DirectionAt) && at.Before(rec.DirectionAt)) {
 		at = rec.DirectionAt
 	}
 	changed := store.NoteDirection(key, at, claimAnswersDirection(in.Claim, at))
