@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.381.0)
+
+### Added
+
+- **Pull requests outside merge trains are handed out first, and a waiting train member is no longer rebased before its turn** ([#26263](https://github.com/hivecommons/hive/issues/26263)). A pull request that is behind or in conflict with a sibling ahead of it in its merge train used to be offered as rework at once; a worker rebased it and the next sibling merge made it stale again. With `auto_merge.pr_overlap.outside_trains_first` (default on) the role-work lanes and the relay's fix selection hand out priority items first, then pull requests in no train, then train members, and of a train only the front is offered for rework whose only cause is its base; the others are on `withheld` with reason `merge_train_waits_for_front` until they reach the front (a priority item is exempt and is offered at once), and a member with a defect of its own is offered with `merge_train_no_rebase`. Train members are put after the others only while more than `outside_trains_threshold` (default 0) pull requests outside trains wait in the repository, and never for longer than `train_member_max_wait_minutes` (default 240). The tracker row says why a member waits (`head_overlap.handout`), and `/api/status` counts the pull requests in and outside trains (`merge_trains`).
+
 ## 2026-12-23 (v6.380.2)
 
 ### Fixed
