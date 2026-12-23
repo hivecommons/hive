@@ -3193,7 +3193,11 @@ else
   else
     bad "the lane worker did not start under role adjudicator"
   fi
-  if grep -q '^GET /api/contribute/role-work?role=adjudicator&limit=50$' "$adj_dir/paths" \
+  # The lane read is the lane worker's own idle poll, so it carries the
+  # instance and sources query parameters every idle poll names for the
+  # round-robin hand-out (#26265): pin the role and the limit, not the bare
+  # URL.
+  if grep -q '^GET /api/contribute/role-work?role=adjudicator&limit=50&instance=' "$adj_dir/paths" \
      && ! grep -q 'review-queue\|review-verdict' "$adj_dir/paths"; then
     ok "the adjudicator reads its own lane and never the review queue"
   else
