@@ -913,13 +913,26 @@ the hive already records results for that role:
 
 ## Run a reviewer farm
 
-`bin/reviewer-farm.sh` runs several reviewer workers on one machine. Each
-worker runs in its own detached tmux session, so closing the terminal does not
-stop it.
+`bin/reviewer-farm.sh` runs several lane workers on one machine. Each worker
+runs in its own detached tmux session, so closing the terminal does not stop
+it. The farm serves two roles: the default `reviewer` works the review queue,
+and `scanner` (chosen with `start --role scanner` or
+`HIVE_REVIEWER_FARM_ROLE=scanner`) works the scanner role-work lane — the same
+ranked `GET /api/contribute/role-work?role=scanner` surface the relay claims
+from, which serves actionable issues (no head on the row) and fix-queue or
+author-owned rework pull requests (a head on the row). The role resolved at
+`start` is embedded in every worker command the farm spawns, so
+`start --role scanner` and the environment variable are equivalent entry
+points; `status` reports the recorded role either way. A running farm cannot
+change role: the sessions already running carry their role in their spawn
+command, so `start --role scanner` over a live reviewer farm refuses and
+names the running role instead of rewriting the recorded one — `stop` first,
+then start the other role.
 
 ```bash
 bin/reviewer-farm.sh gate
 bin/reviewer-farm.sh start --workers 4
+bin/reviewer-farm.sh start --workers 4 --role scanner
 bin/reviewer-farm.sh status
 bin/reviewer-farm.sh stop
 ```
@@ -941,8 +954,10 @@ only the heads a reviewer can still claim, in the queue's order, and it is the
 same list `offerable_total` counts, so what the autoscaler scales the pool on
 is what a worker will take. A worker reads up to
 `HIVE_REVIEWER_FARM_QUEUE_LIMIT` rows of it (default and maximum 200, the
-hive's page cap). A farm started with another `HIVE_REVIEWER_FARM_ROLE` still
-reads the review queue.
+hive's page cap). A scanner worker reads the scanner role-work lane instead, skips the rows a
+live holder already claims (`claimed_by`), and kicks one scanner turn per
+claimed item against `src/policies/scanner.md` — the policy default follows
+the role, and an explicit `HIVE_REVIEWER_FARM_POLICY` still wins.
 
 The farm's claim is TWO locks. The local `mkdir` ledger under its state
 directory serializes the workers on that machine; the hive's `role-work`
@@ -956,7 +971,8 @@ The hub claim fails closed. If it cannot be confirmed (the endpoint is
 unreachable, answers 5xx, or answers anything that is not a held claim), the
 worker releases its local lock, starts no turn on that row, logs `could not
 claim owner/name#N: <why>; not starting the review without a confirmed hub
-claim`, and tries the next candidate in the same pass. One pass spends at most
+claim` (a scanner worker says `the scanner turn` in place of `the review`),
+and tries the next candidate in the same pass. One pass spends at most
 `HIVE_LANE_CLAIM_PASS_TRIES` (default 3) unconfirmed claims; only a pass that
 confirmed no claim at all backs off, and the next pass reads the lane again.
 A `409 held` is an answer, not a failure, and never counts toward the
@@ -996,6 +1012,15 @@ single-machine mode, off by default: set it only when every worker of the
 login runs on one machine and shares one state directory, never on a pod
 fleet.
 
+A scanner worker takes neither escape hatch. A scanner turn's result lands
+on the forge — a pushed PR head, a relay comment — and nothing refuses a
+duplicate there, so `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1` stays a
+reviewer-role opt-in and a scanner turn never starts on a claim the hive did
+not confirm (the instance-unaware exception above still applies to both
+roles: an older hive that answered cannot serialize the login's workers
+whatever the farm does, and the local ledger is still the best serialization
+it offers).
+
 After the turn the farm checks delivery for itself. The verdict client's exit
 status is seen only by the agent, so the farm gives each turn a delivery log
 (`HIVE_REVIEW_DELIVERY_LOG`, under the state directory) that
@@ -1005,7 +1030,21 @@ holds a delivered (or duplicate) verdict for the turn's PR and no perspective
 was left undelivered. An agent that exits 0 after a refused or unreachable
 POST, or without running the client at all, is logged as `NOT DELIVERED`, its
 claims are released, and the hub release carries the outcome `not_delivered`.
-An agent that itself failed is released as `failed`.
+An agent that itself failed is released as `failed`. A scanner turn is exempt
+from the delivery check: it delivers no verdict — its result is the forge
+change itself — so the agent's exit status ends the turn, exactly as
+`bin/scanner-worker.sh` treats it, and a finished scanner turn also releases
+its LOCAL claim with the hub claim instead of holding it for the CLAIM_TTL.
+A scanner turn on a pull request with nothing left to push reports that on
+release instead of exiting as a silent `completed`, which the hub only
+records: the prompt names a per-turn outcome file, the agent writes one line
+to it (`superseded <owner/repo>#<n>` for a change that already landed through
+that merged pull request, `no_work_needed <one-line why>` otherwise — the same
+words `bin/scanner-worker.sh` reports), and the hub release carries that
+outcome. The hive verifies a superseded report against the forge and
+withholds the head from the fix lanes, so the row is not re-offered — to
+another worker, or back to the same one on its next poll — for another full
+turn over work already judged done.
 
 A worker that is stopped signs off. On SIGTERM or SIGINT it stops its
 heartbeat and claim-renewal loops, ends the agent turn it is running
@@ -1069,7 +1108,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_TOKEN` | unset | GitHub token used for the gate and queue reads |
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
-| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | role checked at the gate |
+| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
 | `HIVE_REVIEWER_FARM_QUEUE_LIMIT` | `200` | lane rows read per cycle; a value above the hive's 200-row page cap, below 1, or not a number is clamped to 200 |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
@@ -1083,7 +1122,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_START_JITTER_SEC` | `15` | random 0..N seconds a worker waits before its first poll |
 | `HIVE_LANE_CLAIM_SPREAD` | `1` | `0` walks the lane exactly as the hive listed it instead of in the worker's own order inside each priority tier; shared with `bin/scanner-worker.sh` |
 | `HIVE_LANE_CLAIM_PASS_TRIES` | `3` | unconfirmed hub claims (unreachable, 5xx) one pass may spend on different rows before the worker backs off and reads the lane again; at least 1; shared with `bin/scanner-worker.sh` |
-| `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK` | `0` | `1` runs a turn on the local claim alone when the hub claim cannot be confirmed; single-machine farms only |
+| `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK` | `0` | `1` lets a REVIEWER turn run on the local claim alone when the hub claim cannot be confirmed; single-machine farms only, and the reviewer role only - the scanner role always fails closed (see above) |
 | `HIVE_REVIEWER_FARM_PRESENCE_SEC` | `30` | presence heartbeat interval, at least 5 |
 | `HIVE_REVIEWER_FARM_PRESENCE_MISSED_BEATS` | `3` | missed heartbeats before the hive drops the row; the lifetime sent is this times the interval (90 seconds) |
 | `HIVE_REVIEWER_FARM_PRESENCE_TTL` | unset | explicit presence lifetime in seconds, overriding the product above |
@@ -1097,7 +1136,10 @@ hive granted (the claim answer carries the live `claim_ttl_s`), which can be
 far shorter than the local TTL.
 
 The token is sent to `curl` through a config on stdin, never on the command
-line, and is removed from the reviewer agent process's environment.
+line, and is removed from the lane agent process's environment — both token
+names (`HIVE_REVIEWER_TOKEN` and, on a machine that also runs
+`bin/scanner-worker.sh`, `HIVE_SCANNER_TOKEN`) are stripped before the agent
+command runs.
 
 ## One pull request, one fixer
 
