@@ -116,6 +116,51 @@ type ContributeConfig struct {
 	// leave it to the stage engine and the lane's own workers
 	// (0/unset = DefaultRelayReworkMaxHandouts). Never below ReworkRequeueMax.
 	RelayReworkMaxHandouts int `yaml:"relay_rework_max_handouts,omitempty" json:"relay_rework_max_handouts,omitempty"`
+	// ContributorRoundRobin decides whether new work (an unclaimed actionable
+	// issue, or PR rework nobody holds) is shared in turn across the
+	// contributors that have an idle, eligible worker asking for it, instead
+	// of going to whichever worker asks first (hivecommons/hive#26265).
+	// Unset = on. Resolved by ContributorRoundRobinEnabled.
+	ContributorRoundRobin *bool `yaml:"contributor_round_robin,omitempty" json:"contributor_round_robin,omitempty"`
+	// RoundRobinTurnPassAfter bounds a turn: a contributor whose turn it is
+	// keeps an item away from the others for at most this long after the item
+	// was first asked for, and one of its workers counts as idle for this
+	// long after it last asked for work. Go duration, default
+	// DefaultRoundRobinTurnPassAfter, never below MinRoundRobinTurnPassAfter.
+	// Keep it above the workers' own poll interval.
+	RoundRobinTurnPassAfter string `yaml:"round_robin_turn_pass_after,omitempty" json:"round_robin_turn_pass_after,omitempty"`
+	// RoundRobinContinuityWindow is how long, from the moment a PR came back
+	// for rework, that rework is kept for the contributor who opened the PR
+	// or last worked it, while that contributor has an idle worker asking;
+	// after it the rework is shared in turn like any new work. Go duration.
+	// Unset = ReworkAuthorFirstWindow's value, so one number governs both.
+	RoundRobinContinuityWindow string `yaml:"round_robin_continuity_window,omitempty" json:"round_robin_continuity_window,omitempty"`
+}
+
+// Defaults of the contributor round-robin (hivecommons/hive#26265).
+const (
+	// DefaultRoundRobinTurnPassAfter is contribute.round_robin_turn_pass_after's default.
+	DefaultRoundRobinTurnPassAfter = 90 * time.Second
+	// MinRoundRobinTurnPassAfter is the least turn bound: a shorter one
+	// passes a turn on before any worker's next poll could take it.
+	MinRoundRobinTurnPassAfter = 10 * time.Second
+)
+
+// ContributorRoundRobinEnabled resolves contribute.contributor_round_robin (default on).
+func (c ContributeConfig) ContributorRoundRobinEnabled() bool {
+	return c.ContributorRoundRobin == nil || *c.ContributorRoundRobin
+}
+
+// EffectiveRoundRobinTurnPassAfter parses contribute.round_robin_turn_pass_after.
+func (c ContributeConfig) EffectiveRoundRobinTurnPassAfter() time.Duration {
+	return max(parseDurationOr(c.RoundRobinTurnPassAfter, DefaultRoundRobinTurnPassAfter), MinRoundRobinTurnPassAfter)
+}
+
+// EffectiveRoundRobinContinuityWindow parses
+// contribute.round_robin_continuity_window; unset or unreadable, it is
+// contribute.rework_author_first_window.
+func (c ContributeConfig) EffectiveRoundRobinContinuityWindow() time.Duration {
+	return parseDurationOr(c.RoundRobinContinuityWindow, c.EffectiveReworkAuthorFirstWindow())
 }
 
 // Defaults of the rework hand-out settings (hivecommons/hive#26249).
