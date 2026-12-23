@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.386.3)
+
+### Changed
+
+- The hive's own issue order reads priority items. The list the hive's agents are kicked with now puts an issue an owner starred, an end-user's issue and an issue with a high-priority label first, with one ordinary issue after every `hub.priority_items.ordinary_after` of them (default 3), the same rule the scanner and reviewer lanes already follow. It changes order only, and `hub.priority_items.enabled: false` restores the earlier order ([#26442](https://github.com/hivecommons/hive/issues/26442)).
+
 ## 2026-12-23 (v6.386.2)
 
 ### Fixed
