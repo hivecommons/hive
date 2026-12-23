@@ -1091,8 +1091,10 @@ _start_fake_relay() {
   _stop_fake_relays
   rm -f "${dir}"/ask-*.json "${dir}"/ask-*.json.result
   # A relay that answers asks: the marker file the wrapper requires, plus a
-  # short-lived watcher that answers every ask file it sees.
-  mkdir -p "$dir"
+  # short-lived watcher that answers every ask file it sees. Mode 700: the
+  # wrapper only trusts an ask directory its relay owns with no group or
+  # other bits (hivecommons/hive#26388 review).
+  mkdir -m 700 -p "$dir"
   printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${dir}/relay.json"
   (
     for _ in $(seq 1 100); do
@@ -1136,7 +1138,7 @@ _expect_created "pr create goes through when the hive grants the claim ask"
 # (shortened for the test) passes.
 _stop_fake_relays
 rm -rf "$CLAIM_ASK_DIR"
-mkdir -p "$CLAIM_ASK_DIR"
+mkdir -m 700 -p "$CLAIM_ASK_DIR"
 printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${CLAIM_ASK_DIR}/relay.json"
 CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
 _capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
@@ -1150,10 +1152,39 @@ fi
 
 # A relay without the ask channel (no marker) does not make the create wait.
 rm -rf "$CLAIM_ASK_DIR"
-mkdir -p "$CLAIM_ASK_DIR"
+mkdir -m 700 -p "$CLAIM_ASK_DIR"
 CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
 _capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
 _expect_created "pr create does not wait on a relay without the ask channel"
+
+# An ask directory another local user could have pre-created (the /tmp name
+# is predictable) is not a channel: the wrapper writes no ask into it and the
+# create goes through rather than trusting the marker it finds there
+# (hivecommons/hive#26388 review).
+rm -rf "$CLAIM_ASK_DIR"
+mkdir -m 700 -p "$CLAIM_ASK_DIR"
+printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${CLAIM_ASK_DIR}/relay.json"
+chmod 777 "$CLAIM_ASK_DIR"
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create does not wait on a world-writable ask directory"
+if compgen -G "${CLAIM_ASK_DIR}/ask-*.json" >/dev/null; then
+  _body_fail "a world-writable ask directory is never asked" "ask files left behind"
+else
+  echo "PASS: a world-writable ask directory is never asked"
+  PASSED=$((PASSED + 1))
+fi
+
+# A symlinked ask directory is not a channel either, however plausible the
+# target looks.
+rm -rf "$CLAIM_ASK_DIR" "${CLAIM_ASK_DIR}.real"
+mkdir -m 700 -p "${CLAIM_ASK_DIR}.real"
+printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${CLAIM_ASK_DIR}.real/relay.json"
+ln -s "${CLAIM_ASK_DIR}.real" "$CLAIM_ASK_DIR"
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create does not wait on a symlinked ask directory"
+rm -rf "$CLAIM_ASK_DIR" "${CLAIM_ASK_DIR}.real"
 
 # Switched off by the operator, and not judged for another repository or a
 # non-issue task, with no ask file left behind either way.

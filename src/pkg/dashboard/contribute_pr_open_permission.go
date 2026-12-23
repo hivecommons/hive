@@ -26,7 +26,13 @@ import (
 //   - once per issue — the first granted ask spends the issue's permission;
 //     a second worker asking for the same issue is refused, however live its
 //     own claim looks, so two workers whose checks raced cannot both create
-//     (hivecommons/pluk 713 and 714 opened 26 seconds apart);
+//     (hivecommons/pluk 713 and 714 opened 26 seconds apart). A grant does
+//     not outlive its holder's claim: when the ranked ledger names THIS
+//     session the live claimant, a grant left by an earlier holder whose
+//     task was released, failed or revoked is superseded, not honoured
+//     (review on hivecommons/hive#26388: a worker that asked and died before
+//     opening its pull request must not refuse every later worker until the
+//     TTL expires);
 //   - the grant is recorded per SESSION (the contributor identity
 //     identityOf() keys, login plus session label), so the worker it was
 //     given may re-ask — a create that failed transiently and was retried —
@@ -92,6 +98,11 @@ func (h *ContributeWSHub) askPROpenPermission(c *ContributorConnection, repo str
 	}
 	identity := identityOf(c)
 	login := claimIdentityFor(c)
+	// claimHeldByThisSession is set when the ranked ledger holds the issue
+	// claimed by THIS session's identity (not merely this login): the one
+	// evidence that an earlier grant's holder no longer holds the claim, so
+	// its stale grant may be superseded below.
+	claimHeldByThisSession := false
 	// The hive claim itself. With the ranked ledger on, the claim must be
 	// live and held by this worker; a claim another worker holds, or one
 	// that lapsed, is not permission for this create. With claims off (or
@@ -107,6 +118,7 @@ func (h *ContributeWSHub) askPROpenPermission(c *ContributorConnection, repo str
 			if claim.HolderID != identity && !strings.EqualFold(claim.Holder, login) {
 				return false, fmt.Sprintf("the hive claim on %s#%d is held by %s", task.Repo, number, claim.Holder)
 			}
+			claimHeldByThisSession = claim.HolderID == identity
 		}
 	}
 	// Once per issue: the first granted ask spends the permission. The
@@ -130,7 +142,18 @@ func (h *ContributeWSHub) askPROpenPermission(c *ContributorConnection, repo str
 			h.prOpenGrants[key] = grant
 			return true, ""
 		}
-		return false, fmt.Sprintf("permission to open a pull request for %s#%d was already given to another session of this hive", task.Repo, number)
+		// A grant whose holder no longer holds the claim is stale, not
+		// spent: the ledger above just named THIS session the live
+		// claimant, so the earlier holder's task was released, failed or
+		// revoked, and its grant must not refuse the new holder until the
+		// TTL expires (review on hivecommons/hive#26388). Without the
+		// ledger's say-so (claims off, or the claim held under the login
+		// only, so a second session of that login cannot be told apart)
+		// the grant stands.
+		if !claimHeldByThisSession {
+			return false, fmt.Sprintf("permission to open a pull request for %s#%d was already given to another session of this hive", task.Repo, number)
+		}
+		// Supersede: fall through and record the grant for the new holder.
 	}
 	h.prOpenGrants[key] = prOpenGrant{
 		HolderID:  identity,

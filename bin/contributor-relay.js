@@ -391,16 +391,22 @@ const relayStartedAt = new Date().toISOString();
 // this relay, so the gh wrapper can tell a relay that answers asks from one
 // that predates them (hivecommons/hive#26375): no marker, no channel, and
 // the wrapper's create goes ahead without waiting on an answer that cannot
-// come. Skipped in test mode so an in-process test relay never answers a real
-// wrapper's asks on this machine.
+// come. The directory must also be THIS relay's own (prAskDirUsable below):
+// the /tmp name is predictable, and a directory another local user
+// pre-created is not a channel to answer asks from (review on
+// hivecommons/hive#26388). Skipped in test mode so an in-process test relay
+// never answers a real wrapper's asks on this machine.
 if (process.env.HIVE_RELAY_TEST_MODE !== '1') {
-  try {
-    fs.mkdirSync(PR_ASK_DIR, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(PR_ASK_DIR, 'relay.json'),
-      JSON.stringify({ pid: process.pid, session: relaySession, at: relayStartedAt }) + '\n',
-      { mode: 0o600 });
-  } catch (e) {
-    console.error(`WARNING: cannot create the pull request ask directory ${PR_ASK_DIR}: ${e.message} — the gh wrapper will open pull requests without the claim ask`);
+  if (prAskDirUsable(PR_ASK_DIR)) {
+    try {
+      fs.writeFileSync(path.join(PR_ASK_DIR, 'relay.json'),
+        JSON.stringify({ pid: process.pid, session: relaySession, at: relayStartedAt }) + '\n',
+        { mode: 0o600 });
+    } catch (e) {
+      console.error(`WARNING: cannot mark the pull request ask directory ${PR_ASK_DIR}: ${e.message} — the gh wrapper will open pull requests without the claim ask`);
+    }
+  } else {
+    console.error(`WARNING: the pull request ask directory ${PR_ASK_DIR} is not a directory owned by this user with no group or other permissions; refusing to answer asks in it — the gh wrapper will open pull requests without the claim ask`);
   }
 }
 // `hivectl relay drain|resume` (hivecommons/hive#24535) write this file beside
@@ -5241,6 +5247,33 @@ const PR_ASK_SWEEP_MS = 60000;
 const HUB_LEASE_TTL_MS = 30 * 60 * 1000;
 // prAskPending maps the seq of an in-flight pr_open_ask to its resolver.
 const prAskPending = new Map();
+// prAskInFlight holds the ask files a scan is already answering, so the
+// PR_ASK_POLL_MS poll does not read the same request twice while its answer
+// is still awaited (the hub round-trip takes up to PR_ASK_HUB_TIMEOUT_MS): a
+// second read would send a second pr_open_ask for one create and leave an
+// orphan `.result` file the wrapper already consumed its answer from.
+const prAskInFlight = new Set();
+
+// prAskDirUsable reports whether dir is a directory this relay may trust with
+// ask files and answers: present (created when absent), a real directory —
+// not a symlink — owned by this uid, with no group or other bits. The /tmp
+// name is predictable (uid + tmux session hash) and mkdirSync's mode does not
+// apply to a directory that already exists, so another local user can
+// pre-create it world-writable; a relay that read asks from such a directory
+// would answer attacker-planted files and, writing `<ask>.result.<pid>.tmp`
+// with writeFileSync, follow a planted symlink into this user's files
+// (review on hivecommons/hive#26388). An unusable directory is not a channel:
+// no marker is written and no ask is answered, so the wrapper fails open.
+function prAskDirUsable(dir) {
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = fs.lstatSync(dir);
+    return st.isDirectory() && !st.isSymbolicLink() &&
+      st.uid === process.getuid() && (st.mode & 0o077) === 0;
+  } catch (_) {
+    return false;
+  }
+}
 
 // askHubPROpen sends one pr_open_ask and resolves the hub's answer, or null
 // when the hub cannot be asked (socket down, hub without the capability) or
@@ -5291,17 +5324,31 @@ async function answerPrAsk(repo, number) {
 // is `ask-<unique>.json`; the answer lands beside it as
 // `ask-<unique>.json.result` and the request file is removed. A request whose
 // file has gone (already answered) or that is too old to have a waiter is
-// dropped.
+// dropped, and so is an orphan `.result` the wrapper never consumed. An
+// unusable ask directory (prAskDirUsable) is not scanned at all.
 async function scanPrAskDir() {
+  if (!prAskDirUsable(PR_ASK_DIR)) return;
   let names;
   try {
     names = fs.readdirSync(PR_ASK_DIR);
   } catch (_) {
-    return; // not created yet: no wrapper has asked
+    return; // not readable: no wrapper has asked
   }
   for (const name of names) {
+    // An answer whose request file is gone was consumed by its wrapper; one
+    // left behind by a relay that died between write and unlink is swept by
+    // age so the directory cannot fill with orphans, and so is a leftover
+    // write temp from a relay that died mid-answer.
+    if (name.startsWith('ask-') && (name.endsWith('.json.result') || /\.json\.result\.\d+\.tmp$/.test(name))) {
+      const stale = path.join(PR_ASK_DIR, name);
+      try {
+        if (Date.now() - fs.statSync(stale).mtimeMs > PR_ASK_SWEEP_MS) fs.unlinkSync(stale);
+      } catch (_) {}
+      continue;
+    }
     if (!name.startsWith('ask-') || !name.endsWith('.json') || name.endsWith('.result.json')) continue;
     const file = path.join(PR_ASK_DIR, name);
+    if (prAskInFlight.has(file)) continue;
     let req = null;
     try {
       req = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -5319,23 +5366,32 @@ async function scanPrAskDir() {
     }
     const repo = String((req && req.repo) || '').trim();
     const number = Number(req && req.number) || 0;
-    let answer;
-    if (!req || repo.indexOf('/') < 0 || number <= 0) {
-      answer = { allowed: false, reason: 'the ask names no issue' };
-    } else {
-      answer = await answerPrAsk(repo, number);
-    }
-    const result = `${file}.result`;
-    const tmp = `${result}.${process.pid}.tmp`;
+    prAskInFlight.add(file);
     try {
-      fs.writeFileSync(tmp, JSON.stringify(answer) + '\n', { mode: 0o600 });
-      fs.renameSync(tmp, result);
-    } catch (e) {
-      console.error(`Cannot answer the pull request open ask ${name}: ${e.message}`);
-      try { fs.unlinkSync(tmp); } catch (_) {}
-      continue; // leave the request: the wrapper's timeout fails open
+      let answer;
+      if (!req || repo.indexOf('/') < 0 || number <= 0) {
+        answer = { allowed: false, reason: 'the ask names no issue' };
+      } else {
+        answer = await answerPrAsk(repo, number);
+      }
+      const result = `${file}.result`;
+      const tmp = `${result}.${process.pid}.tmp`;
+      try {
+        // 'wx' (O_EXCL): the write refuses a name that already exists, so a
+        // planted symlink at the tmp name cannot be followed into this
+        // user's files (review on hivecommons/hive#26388); this scan is the
+        // only writer in the validated directory.
+        fs.writeFileSync(tmp, JSON.stringify(answer) + '\n', { mode: 0o600, flag: 'wx' });
+        fs.renameSync(tmp, result);
+      } catch (e) {
+        console.error(`Cannot answer the pull request open ask ${name}: ${e.message}`);
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        continue; // leave the request: the wrapper's timeout fails open
+      }
+      try { fs.unlinkSync(file); } catch (_) {}
+    } finally {
+      prAskInFlight.delete(file);
     }
-    try { fs.unlinkSync(file); } catch (_) {}
   }
 }
 
@@ -19617,6 +19673,7 @@ if (CHECK_ADMISSION) {
     HUB_LEASE_TTL_MS,
     answerPrAsk,
     scanPrAskDir,
+    prAskDirUsable,
     // Operator contract (#25060 follow-up): a pushed head ends the task.
     captureTaskForgeBaseline,
     endOfTurnHeadOutcome,

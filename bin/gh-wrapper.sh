@@ -1198,9 +1198,15 @@ PY
   fi
 
   # The ask directory. A relay that answers asks leaves its marker there; a
-  # relay without it predates the channel and the create goes ahead.
+  # relay without it predates the channel and the create goes ahead. The /tmp
+  # name is predictable, so a directory another local user pre-created is not
+  # a channel to trust either (review on hivecommons/hive#26388): the relay
+  # only marks a directory it owns with mode 700, and the same is required
+  # here — a planted marker could otherwise forge a `.result` and deny the
+  # create. Anything else fails open, exactly as no marker does.
   local ask_dir="${HIVE_PR_ASK_DIR:-/tmp/hive-contributor-pr-ask-$(id -u)-$(printf %s "${HIVE_AGENT_SESSION:-contributor}" | sha256sum | cut -d' ' -f1)}"
-  [[ -d "$ask_dir" && -f "$ask_dir/relay.json" ]] || return 0
+  [[ -d "$ask_dir" && ! -L "$ask_dir" && -O "$ask_dir" && -f "$ask_dir/relay.json" ]] || return 0
+  [[ "$(stat -c '%a' "$ask_dir" 2>/dev/null)" = "700" ]] || return 0
 
   # Write the ask beside a temp name and move it into place, so the relay
   # never reads a half-written request (an empty read would read as a refusal).

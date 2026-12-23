@@ -166,3 +166,45 @@ func TestPreemptIssueCoveredByPR_ComparesSessionsNotLogins(t *testing.T) {
 		t.Fatalf("login fallback disturbed the author's own task: released %d", n)
 	}
 }
+
+// A grant does not outlive its holder's claim (review on hivecommons/hive
+// #26388): a worker that asked and then died without opening its pull request
+// must not refuse every later worker until the TTL expires. When the ranked
+// ledger names a NEW holder the live claimant, its ask supersedes the stale
+// grant; a second session of the same login — which the ledger's bare-login
+// match cannot tell from the holder — still meets the spent grant.
+func TestAskPROpenPermission_NewClaimHolderSupersedesStaleGrant(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	s.deps.Config.Governor.Claims.Enabled = true
+	first := prAskWorker("w1", "s1", "ct-1", "myorg/repo1", 7)
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 7, Holder: "w1", HolderID: identityOf(first), Kind: claims.KindContributor}); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, reason := hub.askPROpenPermission(first, "myorg/repo1", 7, time.Now()); !allowed {
+		t.Fatalf("first ask refused: %q", reason)
+	}
+	// The first worker dies without opening its pull request: its claim is
+	// released and the issue is re-claimed by another worker.
+	if _, _, err := l.Release("myorg/repo1", 7, "w1", claims.KindContributor, "task failed"); err != nil {
+		t.Fatal(err)
+	}
+	second := prAskWorker("w2", "s2", "ct-2", "myorg/repo1", 7)
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 7, Holder: "w2", HolderID: identityOf(second), Kind: claims.KindContributor}); err != nil {
+		t.Fatal(err)
+	}
+	allowed, reason := hub.askPROpenPermission(second, "myorg/repo1", 7, time.Now())
+	if !allowed {
+		t.Fatalf("the new claim holder must supersede the stale grant: %q", reason)
+	}
+	if grant := hub.prOpenGrantFor("myorg/repo1", 7); grant == nil || grant.HolderID != identityOf(second) {
+		t.Fatalf("the grant must now name the new holder: %+v", grant)
+	}
+	// A second session of the SAME login does not supersede: the ledger
+	// holds the claim under that login and the bare login cannot tell the
+	// granted session from a second one, so the once-per-issue rule stands.
+	twin := prAskWorker("w2", "s3", "ct-3", "myorg/repo1", 7)
+	allowed, reason = hub.askPROpenPermission(twin, "myorg/repo1", 7, time.Now())
+	if allowed || !strings.Contains(reason, "another session") {
+		t.Fatalf("a second session of the same login superseded the grant: allowed=%v reason=%q", allowed, reason)
+	}
+}
