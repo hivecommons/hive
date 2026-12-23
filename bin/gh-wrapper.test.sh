@@ -1093,8 +1093,10 @@ _start_fake_relay() {
   # A relay that answers asks: the marker file the wrapper requires, plus a
   # short-lived watcher that answers every ask file it sees. Mode 700: the
   # wrapper only trusts an ask directory its relay owns with no group or
-  # other bits (hivecommons/hive#26388 review).
-  mkdir -m 700 -p "$dir"
+  # other bits (hivecommons/hive#26388 review). chmod rather than
+  # mkdir -m: with -p, -m reaches only the last component (SC2174).
+  mkdir -p "$dir"
+  chmod 700 "$dir"
   printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${dir}/relay.json"
   (
     for _ in $(seq 1 100); do
@@ -1138,7 +1140,8 @@ _expect_created "pr create goes through when the hive grants the claim ask"
 # (shortened for the test) passes.
 _stop_fake_relays
 rm -rf "$CLAIM_ASK_DIR"
-mkdir -m 700 -p "$CLAIM_ASK_DIR"
+mkdir -p "$CLAIM_ASK_DIR"
+chmod 700 "$CLAIM_ASK_DIR"
 printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${CLAIM_ASK_DIR}/relay.json"
 CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
 _capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
@@ -1152,7 +1155,8 @@ fi
 
 # A relay without the ask channel (no marker) does not make the create wait.
 rm -rf "$CLAIM_ASK_DIR"
-mkdir -m 700 -p "$CLAIM_ASK_DIR"
+mkdir -p "$CLAIM_ASK_DIR"
+chmod 700 "$CLAIM_ASK_DIR"
 CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
 _capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
 _expect_created "pr create does not wait on a relay without the ask channel"
@@ -1162,7 +1166,8 @@ _expect_created "pr create does not wait on a relay without the ask channel"
 # create goes through rather than trusting the marker it finds there
 # (hivecommons/hive#26388 review).
 rm -rf "$CLAIM_ASK_DIR"
-mkdir -m 700 -p "$CLAIM_ASK_DIR"
+mkdir -p "$CLAIM_ASK_DIR"
+chmod 700 "$CLAIM_ASK_DIR"
 printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${CLAIM_ASK_DIR}/relay.json"
 chmod 777 "$CLAIM_ASK_DIR"
 CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
@@ -1178,7 +1183,8 @@ fi
 # A symlinked ask directory is not a channel either, however plausible the
 # target looks.
 rm -rf "$CLAIM_ASK_DIR" "${CLAIM_ASK_DIR}.real"
-mkdir -m 700 -p "${CLAIM_ASK_DIR}.real"
+mkdir -p "${CLAIM_ASK_DIR}.real"
+chmod 700 "${CLAIM_ASK_DIR}.real"
 printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${CLAIM_ASK_DIR}.real/relay.json"
 ln -s "${CLAIM_ASK_DIR}.real" "$CLAIM_ASK_DIR"
 CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
