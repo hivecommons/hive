@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.394.0)
+
+### Added
+
+- The dashboard now raises a `reviewer-lane-waiting` system alert when PR heads the review planner counts as starved wait for a free reviewer and the lane cannot grow on its own — a fixed pool, or an autoscaled lane at its `max`. The banner names how many PRs have waited and for how long, and the exact remedy: `agents.<reviewer>.replicas` or `review.reviewers.autoscale` for a fixed pool, `review.reviewers.autoscale.max` at the ceiling ([#26493](https://github.com/hivecommons/hive/issues/26493)). Hours-long review queues on a single-reviewer hive used to surface only as Info lines in spoke logs, so an operator measured a five-hour queue by hand and filed a bug to ask whether a second reviewer lane was even possible; the scaling knobs existed all along, and the banner now puts that answer on the dashboard at the moment they are needed.
+
+### Changed
+
+- **Merge train order reads priority items** ([#26438](https://github.com/hivecommons/hive/issues/26438)). Among the ready pull requests waiting on a base, one that is a priority item under `hub.priority_items` (starred by a user whose role counts, carrying a high-priority label, or closing an open issue that is itself a priority item) now takes the refresh slot, a stack seat and a stranded-queue turn before an ordinary one. Before, the merge train gave every pull request the same class and ordered by age alone, so a pull request the hive handed out first still merged last. With `hub.priority_items.enabled: false` the order is unchanged. The train has no `ordinary_after` guard yet.
+
 ## 2026-12-23 (v6.393.0)
 
 ### Added
