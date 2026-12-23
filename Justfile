@@ -3056,6 +3056,7 @@ contribute-hive backend="" mode="docker": check-version
       # in the cleanup trap below, after the logs have been read.
       OMP_SYNC_PID=""
       CLAUDE_RESTAGE_PID=""
+    IMAGE_UPDATE_MARKER=""
       cleanup_container() {
         "$RUNTIME" rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
         # #25178: the Linux loopback gateway forwarder lives exactly as long
@@ -3069,6 +3070,11 @@ contribute-hive backend="" mode="docker": check-version
         if [ -n "${CLAUDE_RESTAGE_PID}" ]; then
           kill "${CLAUDE_RESTAGE_PID}" 2>/dev/null || true
           wait "${CLAUDE_RESTAGE_PID}" 2>/dev/null || true
+        fi
+        # #26601: stop the image auto-update watcher with the container.
+        if [ -n "${IMAGE_UPDATE_PID}" ]; then
+          kill "${IMAGE_UPDATE_PID}" 2>/dev/null || true
+          wait "${IMAGE_UPDATE_PID}" 2>/dev/null || true
         fi
         # #7922: omp's OAuth refresh tokens are single-use. When the container
         # refreshed the staged copy, the host's row became a revoked token and
@@ -3519,6 +3525,39 @@ contribute-hive backend="" mode="docker": check-version
         fi
       fi
 
+      # #26601: opt-in auto-update for a container relay. HIVE_RELAY_AUTO_UPDATE
+      # is the switch the relay's own auto-update (of a git checkout) already
+      # reads. In a container the relay runs from the image, so the launcher
+      # watches the image instead: see bin/relay-image-update.sh. The cadence
+      # is HIVE_RELAY_AUTO_UPDATE_INTERVAL_MS (default 15 minutes, at least 60
+      # seconds), the variable the relay reads too.
+      case "$(printf '%s' "${HIVE_RELAY_AUTO_UPDATE:-}" | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes|on)
+          IMAGE_UPDATE_SECONDS="${HIVE_RELAY_AUTO_UPDATE_INTERVAL_MS:-900000}"
+          [[ "${IMAGE_UPDATE_SECONDS}" =~ ^[0-9]+$ ]] || IMAGE_UPDATE_SECONDS=900000
+          IMAGE_UPDATE_SECONDS=$(( IMAGE_UPDATE_SECONDS / 1000 ))
+          (( IMAGE_UPDATE_SECONDS >= 60 )) || IMAGE_UPDATE_SECONDS=60
+          if [[ "$KRUN_MODE" == "true" ]]; then
+            echo "Auto-update: off in krun mode; restart the relay to move to a newer image (#26601)"
+          elif [[ -n "${DOCKER_ROOTLESS}" ]]; then
+            echo "Auto-update: off under rootless Docker; restart the relay to move to a newer image (#26601)"
+          elif [[ "${HIVE_SKIP_PULL:-}" == "true" ]]; then
+            echo "Auto-update: off while HIVE_SKIP_PULL=true keeps the local image (#26601)"
+          elif ! command -v jq >/dev/null 2>&1; then
+            echo "Auto-update: off, jq is not installed on this host (#26601)"
+          elif source "{{justfile_directory()}}/bin/relay-image-update.sh" 2>/dev/null; then
+            IMAGE_UPDATE_MARKER="${CLI_STAGE}/.relay-image-update-restart"
+            relay_image_update_watch "$RUNTIME" "{{hive_image}}" "${CONTAINER_NAME}" \
+              "${CONFIG_MOUNT_SRC}/relay-status.json" "${CONFIG_MOUNT_SRC}/relay-control.json" \
+              "${IMAGE_UPDATE_MARKER}" "${IMAGE_UPDATE_SECONDS}" &
+            IMAGE_UPDATE_PID=$!
+            echo "Auto-update: {{hive_image}} is checked every ${IMAGE_UPDATE_SECONDS}s; on a newer image the relay finishes its task, then restarts on it (#26601)"
+          else
+            echo "Auto-update: off, bin/relay-image-update.sh could not be loaded (#26601)"
+          fi
+          ;;
+      esac
+
       echo ""
       if [[ "$KRUN_MODE" == "true" && "${CONTRIBUTOR_MODE:-}" != "headless" ]]; then
         # The console is a TTY drawn by tmux, so `logs -f` would replay the
@@ -3531,6 +3570,26 @@ contribute-hive backend="" mode="docker": check-version
         # status from it kill the recipe under `set -e` — we want to report the
         # container's own exit code, which is the useful signal.
         "$RUNTIME" logs -f "${CONTAINER_NAME}" 2>&1 || true
+      fi
+      # Auto-update restart (#26601): the image watcher stopped the container
+      # to move it to a newer image. Clean up as for any stop, bring this
+      # checkout up to date when that is a plain fast-forward, and start the
+      # launcher again; it pulls the image and runs the new one. The version
+      # check is skipped for that start so an unattended restart is never
+      # refused: the checkout was just fast-forwarded, or is left as it is and
+      # the line above says why.
+      if [[ -n "${IMAGE_UPDATE_MARKER}" && -e "${IMAGE_UPDATE_MARKER}" ]]; then
+        echo "Auto-update: restarting this relay on the new contributor image."
+        cleanup_container
+        trap - EXIT
+        trap - INT TERM
+        if [[ -n "$(git -C "{{justfile_directory()}}" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+          echo "Auto-update: the hive checkout has local changes; it is not updated."
+        elif ! git -C "{{justfile_directory()}}" pull --ff-only --quiet 2>/dev/null; then
+          echo "Auto-update: the hive checkout could not be fast-forwarded; restarting from it as it is."
+        fi
+        HIVE_SKIP_VERSION_CHECK=true \
+          exec "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}"
       fi
       FINAL_EXIT=$("$RUNTIME" inspect -f '{{ "{{" }}.State.ExitCode{{ "}}" }}' "${CONTAINER_NAME}" 2>/dev/null || echo "unknown")
       if [[ "$FINAL_EXIT" != "0" && "$FINAL_EXIT" != "unknown" ]]; then
