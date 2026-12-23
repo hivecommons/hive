@@ -1,1 +1,0 @@
-- The hub's cap on contributor relay WebSockets, previously fixed at 50, is now the `contribute.max_relay_connections` setting (default 50, at most 1000), so an operator can raise it ahead of a growing relay fleet; a refused dial's 503 now names the cap and the setting ([#26297](https://github.com/hivecommons/hive/issues/26297)).
