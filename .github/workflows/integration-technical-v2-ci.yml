@@ -494,13 +494,19 @@ jobs:
         echo "::error::npm is not on PATH after actions/setup-node on $RUNNER_NAME (half-written shared tool cache, see #10518); marker removed, re-run this job"
         exit 1
     - name: Proxy Tests
-      run: cd proxy && npm ci && npm test
+      run: |
+        set -o pipefail
+        cd proxy && npm ci && npm run test:coverage 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-proxy.log"
     - name: Dashboard helper tests
       working-directory: .
-      run: node --test src/pkg/dashboard/*.test.js
+      run: |
+        set -o pipefail
+        node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
     - name: Commons web page tests
       working-directory: .
-      run: node --test src/pkg/hivectl/commands/*.test.js
+      run: |
+        set -o pipefail
+        node --test --experimental-test-coverage src/pkg/hivectl/commands/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
     - name: Integration candidate materializer contracts
       working-directory: .
       run: node --test .github/scripts/integration-*.test.cjs
@@ -533,7 +539,45 @@ jobs:
         node bin/vibe-kanban-mirror.test.js
     - name: Dashboard inline JS helper tests
       working-directory: .
-      run: node --test src/pkg/dashboard/*.test.js
+      run: |
+        set -o pipefail
+        node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+    - name: JavaScript test coverage summary
+      working-directory: .
+      if: ${{ !cancelled() }}
+      run: |
+        cover_section() {
+          title="$1" log="$2"
+          [ -f "$log" ] || return 0
+          {
+            echo "### $title"
+            echo '```'
+            awk '/start of coverage report/,/end of coverage report/' "$log" | sed '1d;$d'
+            echo '```'
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+        }
+        {
+          echo "## JavaScript test coverage (report-only)"
+          echo
+          echo "node --test --experimental-test-coverage tables from the runtime-tests job (#26063); no floors yet."
+          echo
+        } >> "$GITHUB_STEP_SUMMARY"
+        cover_section "Proxy (src/proxy)" "$GITHUB_WORKSPACE/js-coverage-proxy.log"
+        cover_section "Dashboard helper suites (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
+        cover_section "Commons web page (src/pkg/hivectl/commands)" "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
+        cover_section "Dashboard inline JS helpers (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+    - name: Upload JavaScript test coverage logs
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: js-test-coverage-logs
+        path: |
+          js-coverage-proxy.log
+          js-coverage-dashboard-helpers.log
+          js-coverage-hivectl-commands.log
+          js-coverage-dashboard-inline.log
+        if-no-files-found: ignore
     - name: Backend smoke failure-issue attribution
       working-directory: .
       run: bash bin/test_backend_smoke_attribution.sh

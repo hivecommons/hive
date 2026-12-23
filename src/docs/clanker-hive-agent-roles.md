@@ -57,6 +57,44 @@ hub:
   account's ordinary relays. Each runner holds one task, so `max_runners` is
   the bound: set it on the grant when you want one.
 
+### Which roles can be ticked
+
+The roles an operator may permit are not a fixed list. They are read from the
+agents this hive has configured at the moment the settings are opened
+(`hub.clanker_agent_roles_available` on `GET /api/config/governor`):
+
+- Every configured, enabled agent is offered under its own **name**, which is
+  what a ClankeR puts in its role claim, and under its `role` when it sets one.
+  An agent named after its function, such as `adjudicator` (whose `role` is
+  `reviewer`), is therefore offered as `adjudicator`.
+- Adding an agent makes it available on the next read, with no restart. It is
+  **not** permitted and **not** granted: an operator still ticks the role and
+  grants it to each contributor, for every agent including new ones.
+- Removing an agent takes it off the list. Its entry in
+  `hub.clanker_agent_roles` and its grants are kept, not silently deleted, and
+  are reported as orphans in `hub.clanker_agent_orphans` (`roles` and
+  `grants`). An orphan admits nobody: the gate refuses with
+  `agent role "<role>" is not configured on this hive`. Settings shows an
+  orphaned role ticked with the note "agent no longer configured"; untick it to
+  remove it and its grants. A hive whose config still holds an orphan loads
+  normally, and a save that carries a stored orphan is accepted; only adding a
+  role, or a new grant, for an agent that does not exist is refused.
+- The one deliberate exclusion is a named rule,
+  `hub.clanker_agent_roles_never_runnable` (role to reason): `supervisor`,
+  because it manages the fleet. No setting makes a role on that rule runnable.
+- `hive-doctor` is an external diagnostic role with no resident agent. It can
+  be permitted and granted without an agent of that name and is never an orphan.
+
+`hub.clanker_agent_role_lanes` says, for every role on the list, what a ClankeR
+holding it can be handed: `review_queue`, `ci_queue`, `issue_lane`, or `none`
+with the reason (for example a cadence-kicked role with no separable work). A
+role with no lane is still listable and grantable. An agent the built-in lane
+table does not name (any agent you add) defaults to `issue_lane`: issues
+labelled with its lane name, or matching its `lane_keywords` and
+`detect_keywords` when it sets any. That default is used because a label is the
+one routing signal every user-added agent already has. An agent that sets
+`role` takes the lane of that role, so `adjudicator` reads the review queue.
+
 A contributor may run a role only when the role is listed and they hold a grant
 for that same role. The trust-tier floor applies on top:
 
@@ -74,9 +112,10 @@ heartbeat window. Task requests re-check the grant too. No restart is needed.
 A dashboard write (`PUT`) refuses upper-case or space-padded values and names
 the offending value. Config load normalizes the same spelling instead, so a
 hand-edited existing hive keeps loading and admits exactly what the lower-case
-form admits. An operator write also refuses `supervisor` and any role that is
-not a configured agent role, except `hive-doctor`, which has no resident agent
-entry by design.
+form admits. An operator write also refuses `supervisor` and adding any role
+that is not a configured agent role, except `hive-doctor`, which has no
+resident agent entry by design. A role already stored whose agent was removed
+is an orphan and is carried, as described above.
 
 ## Check the gate before starting: `role-trust`
 
@@ -206,7 +245,8 @@ path's comment-only route and behind an explicit operator Adopt.
 End-user-opened issues and the highest-priority issues lead, then the oldest
 item, using the same ranking `RankActionableIssues` uses
 (`priority_tier`, `priority_rank`, `age_minutes` are on each item) and a PR's
-own creation age. An issue the owner gave a standing direction on carries the text
+own creation age. Priority items are then moved to the front of that order:
+see [Priority items](#priority-items-what-is-handed-out-first). An issue the owner gave a standing direction on carries the text
 as `owner_direction`: follow it. Such an issue is offered even when it is a
 tracker, when a merged pull request or a `no_work_needed` verdict older than
 the direction would otherwise withhold it, or when it churned through
@@ -306,6 +346,80 @@ a role that is not configured on this hive, has no lane.
 A role with no lane answers `409` with the table's `reason` instead of an empty
 `200`, which would read as "nothing right now". A role with no lane has nothing
 ever.
+
+## Priority items: what is handed out first
+
+The owner's rule (hivecommons/hive#26224): an item with a star, an issue an
+end-user customer opened, or an item marked high priority is worked on before
+the rest. The hive has one definition of such a **priority item**
+(`pkg/github/priority_items.go`), and an item is one when any of these holds:
+
+| Reason (`priority_reasons`) | What makes it true |
+| --- | --- |
+| `starred` | A dashboard user whose role counts starred the row in the Activity Monitor. Stars are kept per user, so by default only the stars of users holding the `owner` role on this hive count; a `merger`, `read-write` or `read` user's star stays a personal pin unless `star_roles` lists that role. The role is resolved the way the dashboard authorizes that user's own requests: the hive's access list (`dashboard.authorized_users`) when it names the user, read live, so a removed or demoted user's stars stop counting at once (a hub-hosted hive's list is the hub's own, owner first, delivered on every heartbeat); otherwise, on a hive whose access list is not the gate (hub-proxied or open), the role the request path last established for that user, which on a hub-hosted hive is the hub's verified role header, noted each time the user's board reads or sets stars and trusted for as long as a dashboard session lasts (30 days); on a standalone hive that enforces its access list, a user the list does not name counts for nothing. |
+| `end_user` | The issue was opened by a person the Customers store tags `end-user`. Only an issue carries it. |
+| `high_priority` | The item carries a label that counts as high priority: `priority/high`, plus every label `governor.labels.priority` maps to `urgent` or `high` (`priority/critical-urgent` and `priority/important-soon` with the default mapping). |
+
+What it changes, and what it does not:
+
+- **Order only.** A lane first decides what it may offer, exactly as before:
+  grants, holds, claims, the admission ladder, the review and merge gates. The
+  priority items among the offerable rows are then listed first. A starred
+  item the hive withholds stays in `withheld` with its reason, and its claim
+  is still refused.
+- **Issue lanes** (`scanner` and the other issue roles): actionable issues,
+  fix-queue pull requests and returned author-owned pull requests are ordered
+  as before, then the priority items of that list move to the front, each
+  class keeping its own order. A pull request used to carry no priority at
+  all and queued behind every human-filed issue.
+- **Reviewer lane**: the offerable heads keep review-queue order inside each
+  class, priority heads first. The page is cut after the ordering, so a
+  starred head is on the first page however deep it sits in the review queue.
+- **The row says why.** Each row of the issue lanes and the `reviewer` lane
+  carries `priority: true` and `priority_reasons`, and each
+  `GET /api/stage-tracker` row carries `priority_reasons`, so the board can
+  show the same answer the lanes order by. The `ci_queue` (ci-maintainer)
+  lane stamps neither field yet.
+- **Workers keep it.** `lane_claims_order` treats a run of priority rows as
+  its own tier, so the per-worker spread shuffles inside the run and never
+  across it. A worker script older than this change still shuffles the whole
+  lane; update the workers with the hive.
+
+Ordinary items are not starved. After every `ordinary_after` priority rows
+(default 3) the lane lists one ordinary row, in its usual order, so the k-th
+ordinary row is never later than position `k * (ordinary_after + 1)` however
+many items are starred. A claimed row stays on the listing with its holder, so
+with several workers on a lane about one worker in four takes ordinary work
+while priority work is queued. A lone worker still takes the priority rows
+ahead of it first, a few at a time.
+
+All of it is a setting, under `hub.priority_items`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Turns the rule off: no row is marked and every lane keeps its earlier order. |
+| `stars` | `true` | Whether a star makes an item a priority item. |
+| `star_roles` | `[owner]` | Whose stars count, by dashboard role (`owner`, `merger`, `read-write`, `read`). `[]` means nobody's. |
+| `end_user_issues` | `true` | Whether an end-user customer's issue is a priority item. Off, such an issue keeps the place the earlier ranking gives it (it already leads the issue order) but is not marked as a priority item. |
+| `min_label_priority` | `high` | The lowest `governor.labels.priority` level whose labels count: `urgent`, `high`, `medium` or `low`; `off` takes no label from that mapping. |
+| `labels` | `[priority/high]` | Further labels that count. `[]` adds none. `hold` is refused: a hold is hands-off, never a priority. |
+| `ordinary_after` | `3` | The starvation guard: one ordinary row after this many priority rows. `0` lists every priority row first. Range 0 to 1000. |
+
+```yaml
+hub:
+  priority_items:
+    star_roles: [owner, merger]
+    labels: [priority/high, customer-escalation]
+    ordinary_after: 4
+```
+
+A change takes effect on the next lane build (an issue lane is rebuilt at most
+every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
+
+Not covered yet: the websocket relay's task selection and the hive's own
+agents still order issues by the earlier ranking (end-user issue, priority
+tier and label, age) and do not read stars, and the merge and branch-update
+order does not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
 
@@ -592,9 +706,13 @@ once: 15 workers logged 82 refused claims and 42 unanswered ones in 30
 minutes, and 9 of them sat idle beside 9 unclaimed heads, waiting up to 130
 seconds on one held row (hivecommons/hive#26132). `bin/lib/lane-claims.sh`
 (`lane_claims_order`) now gives each worker its own walk: the hive's priority
-tiers (`end_user`, `priority_tier`) stay in the hive's order, and inside a
-tier the rows are ranked by a hash of the worker's instance id and the row, so
-the order is stable for one worker and different between workers. A row the
+tiers (`priority`, `end_user`, `priority_tier`) stay in the hive's order, and
+inside a tier the rows are ranked by a hash of the worker's instance id and
+the row, so the order is stable for one worker and different between workers.
+`priority` is the hive's mark for a [priority item](#priority-items-what-is-handed-out-first):
+without it in the key every reviewer lane row, and every PR row of an issue
+lane, was one tier, so a starred PR was as likely to be walked last as first
+(hivecommons/hive#26224). A row the
 worker's own instance still holds comes first and is renewed.
 `HIVE_LANE_CLAIM_SPREAD=0` walks the listing exactly as the hive returned it.
 `bin/scanner-worker.sh` uses the same order and the same per-pass rule.
@@ -880,10 +998,56 @@ bin/scanner-worker.sh stop
 ```
 
 The lane carries the same sources the websocket relay serves
-(`issue_lane`, `fix_ci`, `fix_review`) as well as the lane-only rework. To
+(`issue_lane`, `fix_ci`, `fix_review`) as well as the rework rows. To
 keep the two consumers off the same item, the scanner worker's REST poll
 claims only `HIVE_SCANNER_REST_SOURCES`, which defaults to
-`rework_author_owned`; issue and fix work stays on the websocket. A pod with
+`rework_author_owned`; issue and fix work stays on the websocket.
+
+**An idle relay is handed the rework rows too**
+([#26249](https://github.com/hivecommons/hive/issues/26249)). The
+`rework_author_owned` rows are the returned PRs that are not in the fix queue,
+so a relay, which is handed only actionable issues and fix-queue items, never
+saw them: 14 of 22 connected scanner relays sat idle on `no_matching_work`
+while the lane listed 53 unclaimed rows. With `contribute.relay_lane_rework`
+on (the default), a relay that holds an issue-lane role and finds neither a
+queued fix nor an admissible issue is offered its lane's rework rows, in the
+lane's order. A row it may take is put in the fix queue and handed out as an
+ordinary `fix-pr` task at that `ready`. What decides:
+
+- **One PR, one worker.** The booking re-reads the lane's claims under the
+  same lock a lane claim takes, so a row a farm worker claimed is skipped and a
+  row a relay was handed answers a lane claim `held`
+  (see [A PR a lane worker is fixing is not dispatched](contributor-relay.md)).
+- **What is offered.** The lane's own verdict, asked again at hand-out time:
+  this hive's owners' PRs only, a head the hive can push, not held, not
+  settling after a push, not judged to need no work.
+- **Who may take it.** A relay whose contributor can push the PR's branch with
+  their own login (the branch is in the repository and the login has write, or
+  a fork that allows maintainer edits), or one the hive lends a push key under
+  `hub.contribute_fix_lent_push`. The relay needs the role (and, for a Clanker,
+  the grant) and the repository inside its acknowledged scope. No other
+  credential is involved.
+- **Whose rework it is.** With `contribute.rework_takeover` on (the default)
+  the PR's author keeps no monopoly: another contributor's relay takes the
+  rework over, adds its own signed-off commits on top of the author's (the
+  `fix-pr` prompt says not to squash or re-author them), and the board's
+  `rework.actor` and the row's holder name that contributor. The author's own
+  relays get first refusal for `contribute.rework_author_first_window` (10m)
+  from the moment the PR was returned, and only while one of them is online.
+- **Pacing.** One head is handed out at most once per
+  `contribute.rework_requeue_interval` (15m) and at most
+  `contribute.relay_rework_max_handouts` (6) times in all, counted on the
+  PR's stage record together with lost-delivery requeues.
+
+A relay that is still handed nothing is told why: the `filtered` counts of its
+`task_unavailable` answer carry `rework_claimed`, `rework_cannot_push`,
+`rework_author_first`, `rework_other_author`, `rework_cooldown`,
+`rework_handouts_spent`, `rework_operator_hold`, `rework_repo_out_of_scope`,
+`rework_disabled_repo`, `rework_no_stage_record`, `rework_no_longer_offered`,
+`rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
+filters, and a queue with no issue but with filtered rework answers
+`no_matching_work`, not `queue_empty`. Hive-authored PRs at
+`stage/070-fixing` are not lane rework rows and are not handed out this way. A pod with
 no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
 everything. The lane's own `withheld` rows are never in `items`, and an item
 another live worker holds (`claimed_by`) is skipped and logged once; a claim
@@ -911,6 +1075,122 @@ The worker also announces itself through
 All agents as a runner with no active items, exactly as a reviewer farm
 worker does. Presence is display only; it is never a claim or a liveness
 signal.
+
+## New work is shared round-robin across contributors
+
+New work used to go to whichever worker asked first. Both hand-out paths are
+pulls (a relay's `ready`, a lane worker's claim), so the contributor with the
+most workers asked most often and took nearly all of it: one login's 50
+scanner workers were busy while a second login's 2 scanners sat idle for hours
+([#26265](https://github.com/hivecommons/hive/issues/26265)). With
+`contribute.contributor_round_robin` on (the default) new work is dealt in
+turn to **contributors** (GitHub logins), not to workers.
+
+**What is rotated.** An unclaimed actionable issue, and PR rework nobody holds
+(a fix-queue item served at a `ready`, a lane rework row, a lane claim on a PR
+row). A renewal of a claim the worker already holds, a resumed task, an issue
+the contributor's own unexpired lease or claim still names, a fix pushed to a
+connected relay and an author's own recorded direction are not hand-outs of
+new work and are not rotated. The rotation is kept per role lane,
+so the scanner lane has one rotation whatever mix of relays and lane workers
+serves it.
+
+**Who counts.** A contributor is *waiting* while one of its workers asked for
+work within `contribute.round_robin_turn_pass_after` (90s), passed every
+worker-level gate, and was given nothing. Eligibility is not changed: the role
+grant, the tier limits, a quota hold, a failure streak, the repository scope
+and every per-item hold and cooldown decide exactly as before. A relay asks
+with its `ready`; a relay that closes or is handed work stops counting at
+once. A `ready` with `fix_only` — the steady state of a relay that has used
+up its task batch — is an ask for rework only: its contributor waits on
+rework alone, so only a rework item can be reserved for it, and its queued
+fixes are filtered by whose turn it is like any other hand-out. A lane worker
+asks when it lists the lane with its `instance`
+(`bin/scanner-worker.sh` sends `instance` and `sources` on its idle poll); a
+worker that holds a claim, or whose login is at the grant's `max_runners`, is
+not waiting. A listing without an instance is not an ask, so an older worker
+is never reserved anything, and is still refused an item reserved for another
+contributor.
+
+**Whose turn.** Among the waiting contributors, the one whose last turn is
+oldest is next. When a worker asks about an item and such a contributor was
+served less recently than the asker's, the item is **reserved** for that
+contributor, its turn is spent, and the asker goes on to its next candidate.
+A contributor is reserved at most one item per idle worker, so nobody is ever
+kept from the rest of the queue: a login with 50 idle workers and a login with
+2 are dealt items alternately until the smaller one's two workers are spoken
+for, and the larger one takes everything after that at once.
+
+**Which item.** The rotation never reorders anything. Each path walks its own
+order (the operator pin, end-user, priority tier, age; the priority-items
+arrangement of [#26224](https://github.com/hivecommons/hive/issues/26224)
+where it applies) and asks about each item in that order, so the items are
+dealt highest priority first: the contributor whose turn it is gets the higher
+item, and an asker out of turn is never handed it. A **priority item** is
+never reserved for anybody: the first eligible worker takes it. "Priority
+item" is the verdict of the hive's one priority-items classifier
+(`hub.priority_items`, [#26224](https://github.com/hivecommons/hive/issues/26224)):
+a star from a counted role, an end-user customer's issue, or a high-priority
+label. The rotation holds no definition of its own, so with
+`hub.priority_items` off nothing bypasses a reservation. A fix-queue item and
+a lane claim on a PR carry no labels at that point, so a star is what marks
+those; a lane rework row uses the verdict the lane already stamped on it.
+
+**A reservation is bounded twice.** It is released at once when a worker of
+that contributor asks and takes nothing (a relay's `ready` that ends
+empty-handed; a lane worker's second listing since the reservation), and it
+lapses `contribute.round_robin_turn_pass_after` after it was made, whoever is
+waiting. Either way the turn passed on, is counted as `passed`, and the item
+is anybody's. Nothing waits on an absent worker.
+
+**Continuity.** Rework on a PR is kept for the contributor who opened it or
+last worked it on this lane, for `contribute.round_robin_continuity_window`
+(unset: the value of `contribute.rework_author_first_window`, 10m) from the
+moment the PR came back, and only while that contributor is waiting. That
+contributor takes it without spending a turn (`continued`). After the window,
+when that contributor has no idle worker, or once its worker asked and did not
+take it, the rework is shared in turn like any new work. It is a preference
+with a time limit, never a lock.
+
+**What a withheld worker sees.**
+
+- A relay goes on to its next candidate. One that ends with nothing is
+  answered `no_matching_work` whose `filtered` counts carry
+  `contributor_turn` or `contributor_continuity`, with the reason in
+  `message` and `retry_after_s` (a third of the turn bound, 30s by default).
+  A relay that reads `retry_after_s` asks again then instead of backing off to
+  five minutes; a fix-only relay's `fix_only_no_fix` answer carries the same
+  `message` and `retry_after_s`, and the relay honours the hint over its batch
+  poll interval. The hive also sends it to an idle relay while an item is
+  reserved for its contributor, or while another contributor is waiting on a
+  lane that handed out work in the last ten turn bounds, because an item
+  reserved for a relay that comes back in five minutes has lapsed long before;
+  on a quiet lane relays back off as before.
+- A lane claim is answered `409` with `status: "withheld"`,
+  `withheld_reason` (`contributor_turn` or `contributor_continuity`), `turn`
+  (the contributor it is reserved for), `turn_until` and a plain `reason`
+  ("another contributor's turn: ..."). The worker takes its next candidate.
+  The lane page carries a `rotation` object: `enabled`, `turn`, `your_turn`,
+  `waiting`, `turn_pass_after_s`, `retry_after_s`. A worker whose
+  `HIVE_SCANNER_POLL_SEC` is not below `turn_pass_after_s` polls every
+  `retry_after_s` instead, so it still counts as waiting.
+
+**Where the state lives.** Per lane: the hand-out sequence, each
+contributor's place in it, its `given` / `continued` / `passed` counts and who
+last worked each PR, in `contributor-rotation.json` in the contributors data
+directory beside the lane claim ledger. It is read back at start, so a restart
+resumes the rotation where it stopped. Who is waiting and what is reserved is
+not stored: every idle worker says so again on its next ask, within one poll,
+and the next ask about an item reserves it again.
+
+**Where to see it.** `GET /api/status` carries `contributorRotation` beside
+`clankerAgents` (the All agents rows): `enabled`, `turnPassAfterS`,
+`continuityWindowS` and `lanes[]`, each with `role`, `turn` and
+`contributors[]` of `login`, `given`, `continued`, `passed`, `inFlight`,
+`idleWorkers`, `reserved`, `turn` and `lastGivenAt`.
+
+The reviewer lane is not rotated; see
+[#26271](https://github.com/hivecommons/hive/issues/26271).
 
 ## Deliver an outside review verdict
 

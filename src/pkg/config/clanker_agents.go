@@ -55,6 +55,37 @@ func ClankerAgentRoleFloor(role string) string {
 // supervisor manages the fleet.
 const ClankerRoleSupervisor = "supervisor"
 
+// ClankerRoleHiveDoctor is the external diagnostic role. It needs no resident
+// agent, so it may be permitted and granted on a hive that configures no agent
+// of that name, and it is never reported as orphaned.
+const ClankerRoleHiveDoctor = "hive-doctor"
+
+// clankerNeverRunnableRoles is the complete, deliberate exclusion list: the
+// roles no operator setting can make runnable by a Clanker, each with the
+// reason shown to the operator. Every other role is decided by the hive's own
+// configured agents, never by a built-in list. A role belongs here only when
+// delegating it would hand over control of the hive itself.
+var clankerNeverRunnableRoles = map[string]string{
+	ClankerRoleSupervisor: "supervisor manages the fleet and is never runnable by a Clanker",
+}
+
+// ClankerNeverRunnableRoles returns a copy of the exclusion rule (role to
+// reason) so the settings API can show it instead of leaving the exclusion
+// visible only as an absence from the choice list.
+func ClankerNeverRunnableRoles() map[string]string {
+	out := make(map[string]string, len(clankerNeverRunnableRoles))
+	for role, reason := range clankerNeverRunnableRoles {
+		out[role] = reason
+	}
+	return out
+}
+
+// ClankerRoleNeverRunnable reports whether role is on the exclusion rule.
+func ClankerRoleNeverRunnable(role string) bool {
+	_, never := clankerNeverRunnableRoles[normalizeClankerRole(role)]
+	return never
+}
+
 func normalizeClankerLogin(login string) string {
 	return strings.ToLower(strings.TrimSpace(login))
 }
@@ -124,7 +155,7 @@ func (h HubConfig) ClankerAgentAllowed(login, role string) (bool, string) {
 	if role == "" {
 		return false, "a Clanker-run hive agent must name a role"
 	}
-	if role == ClankerRoleSupervisor {
+	if ClankerRoleNeverRunnable(role) {
 		return false, fmt.Sprintf("agent role %q is never runnable by a Clanker", role)
 	}
 	if !h.ClankerAgentRoleSet()[role] {
@@ -193,29 +224,39 @@ func (c *Config) AgentRoleConfigured(role string) bool {
 	return ok
 }
 
-// ClankerAgentRoleCandidates is every role a Clanker may be offered: each
-// configured, enabled agent's effective role, excluding supervisor, replica
-// and review-head overlays, deduplicated and sorted. Disabled here means an
-// explicit `enabled: false` (AgentEnabledByConfigDefault), so a loaded config
-// that never wrote the key still lists its running agents; admission is the
-// stricter gate and refuses a disabled agent outright.
+// ClankerAgentRoleCandidates is every role a Clanker may be offered. The list
+// is derived from the agents this hive has configured at the moment it is
+// read, never from a built-in set: adding an agent makes it a candidate,
+// removing one takes it away. Each configured, enabled agent contributes its
+// own NAME (the key a Clanker names in its role claim, so an agent named after
+// its function such as adjudicator is offered under that name) and, when it
+// names one, its effective Role (which AgentForRole resolves as well).
+// Replica and review-head overlays are skipped because their base agent is the
+// role, and the never-runnable rule (ClankerNeverRunnableRoles) is applied to
+// both spellings. Disabled here means an explicit `enabled: false`
+// (AgentEnabledByConfigDefault), so a loaded config that never wrote the key
+// still lists its running agents; admission is the stricter gate and refuses
+// a disabled agent outright. Being a candidate permits nothing: an operator
+// still ticks the role and grants it per contributor.
 func (c *Config) ClankerAgentRoleCandidates() []string {
 	if c == nil {
 		return nil
 	}
 	seen := map[string]bool{}
 	for name, agent := range c.Agents {
-		if agent.ReplicaOf != "" || agent.ReviewHead != "" {
+		if agent.ReplicaOf != "" || agent.ReviewHead != "" || !AgentEnabledByConfigDefault(agent) {
 			continue
 		}
-		role := normalizeClankerRole(agent.Role)
-		if role == "" {
-			role = normalizeClankerRole(name)
-		}
-		if role == "" || role == ClankerRoleSupervisor || !AgentEnabledByConfigDefault(agent) {
+		key := normalizeClankerRole(name)
+		if ClankerRoleNeverRunnable(key) {
 			continue
 		}
-		seen[role] = true
+		for _, role := range []string{key, normalizeClankerRole(agent.Role)} {
+			if role == "" || ClankerRoleNeverRunnable(role) {
+				continue
+			}
+			seen[role] = true
+		}
 	}
 	out := make([]string, 0, len(seen))
 	for role := range seen {
@@ -223,6 +264,80 @@ func (c *Config) ClankerAgentRoleCandidates() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ClankerAgentOrphans is what hub.clanker_agent_roles and
+// hub.clanker_agent_grants still hold for agents this hive no longer
+// configures. The entries stay in the config so removing an agent never
+// rewrites an operator's settings behind their back, but they admit nobody
+// (admission refuses a role with no configured agent) and they are reported
+// here so the settings view can show them for removal.
+type ClankerAgentOrphans struct {
+	Roles  []string            `json:"roles"`
+	Grants []ClankerAgentGrant `json:"grants"`
+}
+
+// clankerRoleOrphaned reports whether a permitted or granted role no longer
+// names a configured agent. The external hive-doctor role needs no agent, and
+// a never-runnable role is refused by its own rule rather than called orphaned.
+func (c *Config) clankerRoleOrphaned(role string) bool {
+	role = normalizeClankerRole(role)
+	if role == "" || role == ClankerRoleHiveDoctor || ClankerRoleNeverRunnable(role) {
+		return false
+	}
+	return !c.AgentRoleConfigured(role)
+}
+
+// ClankerAgentOrphans lists the permitted roles and the grants whose agent is
+// no longer configured, sorted, with empty (never nil) slices when there are
+// none so the JSON form is always two arrays.
+func (c *Config) ClankerAgentOrphans() ClankerAgentOrphans {
+	out := ClankerAgentOrphans{Roles: []string{}, Grants: []ClankerAgentGrant{}}
+	if c == nil {
+		return out
+	}
+	seen := map[string]bool{}
+	for _, raw := range c.Hub.ClankerAgentRoles {
+		role := normalizeClankerRole(raw)
+		if seen[role] || !c.clankerRoleOrphaned(role) {
+			continue
+		}
+		seen[role] = true
+		out.Roles = append(out.Roles, role)
+	}
+	sort.Strings(out.Roles)
+	for _, grant := range c.Hub.ClankerAgentGrants {
+		if !c.clankerRoleOrphaned(grant.Role) {
+			continue
+		}
+		out.Grants = append(out.Grants, ClankerAgentGrant{
+			Login:      normalizeClankerLogin(grant.Login),
+			Role:       normalizeClankerRole(grant.Role),
+			MaxRunners: grant.MaxRunners,
+		})
+	}
+	sort.SliceStable(out.Grants, func(i, j int) bool {
+		if out.Grants[i].Role != out.Grants[j].Role {
+			return out.Grants[i].Role < out.Grants[j].Role
+		}
+		return out.Grants[i].Login < out.Grants[j].Login
+	})
+	return out
+}
+
+// ClankerAgentAllowedOnHive is ClankerAgentAllowed plus the check that the
+// role still names a configured agent, so a permission or grant left behind by
+// a removed agent is refused with a reason that says so instead of admitting a
+// runner for an agent the hive no longer has.
+func (c *Config) ClankerAgentAllowedOnHive(login, role string) (bool, string) {
+	if c == nil {
+		return false, "hive configuration unavailable: a Clanker-run agent role cannot be resolved"
+	}
+	role = normalizeClankerRole(role)
+	if role != "" && !ClankerRoleNeverRunnable(role) && c.clankerRoleOrphaned(role) {
+		return false, fmt.Sprintf("agent role %q is not configured on this hive (its agent was removed or never added); a Clanker cannot run it until an agent of that name or role exists", role)
+	}
+	return c.Hub.ClankerAgentAllowed(login, role)
 }
 
 // NormalizeClankerAgentSettings trims and lower-cases the two persisted lists
@@ -254,6 +369,7 @@ func (c *Config) ValidateClankerAgentSettings(roles []string, grants []ClankerAg
 // on load the values are normalized first, so the same input a PUT refuses
 // still loads.
 func (c *Config) validateClankerAgentSettings(roles []string, grants []ClankerAgentGrant, strict bool) error {
+	stored := c.Hub.ClankerAgentRoleSet()
 	for _, raw := range roles {
 		role := normalizeClankerRole(raw)
 		if role == "" {
@@ -265,8 +381,14 @@ func (c *Config) validateClankerAgentSettings(roles []string, grants []ClankerAg
 		if role == ClankerRoleSupervisor {
 			return fmt.Errorf("hub.clanker_agent_roles: supervisor is never runnable by a Clanker; remove it")
 		}
-		// hive-doctor is an external diagnostic role that needs no resident agent.
-		if !c.AgentRoleConfigured(role) && role != "hive-doctor" {
+		// A role whose agent is not configured is refused only when an operator
+		// newly writes it. On load, and when a write merely carries an entry
+		// that is already stored, it is an ORPHAN: the agent was removed after
+		// the role was permitted. Refusing it there would stop the hive loading
+		// (or block every unrelated settings save) because someone deleted an
+		// agent. It admits nobody either way (ClankerAgentAllowedOnHive) and is
+		// reported by ClankerAgentOrphans.
+		if strict && c.clankerRoleOrphaned(role) && !stored[role] {
 			return fmt.Errorf("hub.clanker_agent_roles: %q is not a configured agent role", role)
 		}
 	}
@@ -285,6 +407,11 @@ func (c *Config) validateClankerAgentSettings(roles []string, grants []ClankerAg
 		if !permitted[role] {
 			return fmt.Errorf("hub.clanker_agent_grants: %q grants role %q, which hub.clanker_agent_roles does not permit; add the role there first", grant.Login, role)
 		}
+		// A NEW grant for a role whose agent is gone could never take effect;
+		// one that is already stored is an orphan and is carried, as above.
+		if strict && c.clankerRoleOrphaned(role) && !c.Hub.HasClankerAgentGrant(grant.Login, role) {
+			return fmt.Errorf("hub.clanker_agent_grants: %q grants role %q, which is not a configured agent role", grant.Login, role)
+		}
 		// 0 is the documented "no cap" value, so only a negative is invalid.
 		// It is refused on load as well as on write: silently reading -1 as
 		// "no cap" would widen a limit an operator meant to tighten.
@@ -298,8 +425,11 @@ func (c *Config) validateClankerAgentSettings(roles []string, grants []ClankerAg
 // validateClankerAgents is the LOAD path: it normalizes the persisted spelling
 // first, then applies the shared rules without the write-only case refusal, so
 // an existing hive with a hand-edited "Scanner" keeps loading and admits
-// exactly what the lower-case form admits. supervisor and an unconfigured role
-// are still refused, because those are genuinely invalid rather than cosmetic.
+// exactly what the lower-case form admits. supervisor is still refused,
+// because it is genuinely invalid rather than cosmetic. A role or grant whose
+// agent has since been removed loads as an orphan (ClankerAgentOrphans): it
+// admits nobody, and failing the load over it would take the whole hive down
+// because one agent was deleted.
 func (c *Config) validateClankerAgents() error {
 	c.Hub.NormalizeClankerAgentSettings()
 	return c.validateClankerAgentSettings(c.Hub.ClankerAgentRoles, c.Hub.ClankerAgentGrants, false)
