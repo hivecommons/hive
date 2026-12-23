@@ -81,10 +81,9 @@ type GitHubProxy struct {
 	// localInferenceResponse, so per-path DEBUG lines do not repeat.
 	localInferencePaths sync.Map
 	// timeoutWarnAt holds the last WARN time per throttle key: a fixed timeout
-	// message, or "proxy: CONNECT dial failed " plus the CONNECT host. Bursts
-	// emit one WARN per window (see allowTimeoutWarn); expired entries are
-	// pruned on insert and the map is capped so the client-chosen host cannot
-	// grow it without bound.
+	// message, or connectDialTimeoutWarnKey for every CONNECT dial timeout.
+	// Bursts emit one WARN per window (see allowTimeoutWarn); expired entries
+	// are pruned on insert and the map is capped as a backstop.
 	timeoutWarnMu sync.Mutex
 	timeoutWarnAt map[string]time.Time
 	listenAddr    string

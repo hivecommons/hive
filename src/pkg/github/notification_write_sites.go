@@ -123,7 +123,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).relayNotAgentWorkNote":                 {Class: NotificationClassAttention},
 	"github.(*Client).relayScannerNote":                      {Class: NotificationClassAttention},
 	"github.(*Client).remindAttention":                       {Class: NotificationClassAttention},
-	"github.(*Client).resolveDuplicateFixGroup":              {Class: NotificationClassAttention},
+	"github.(*Client).resolveDuplicateFixPair":               {Class: NotificationClassAttention},
 	"github.(*Client).parkFixerSupersededClaim":              {Class: NotificationClassAttention},
 	"github.(*Client).upsertScannerNote":                     {Class: NotificationClassAttention},
 	"github.(*Client).warnProwLgtmUnbound":                   {Class: NotificationClassAttention},

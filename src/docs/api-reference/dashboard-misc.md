@@ -24,6 +24,15 @@ the caption reads `CI stuck · …` and `active` is false.
 that runs only on push): the merge gate does not block on them, so they count in
 `checks_passed`, never in `checks_pending`, and are never called stuck.
 
+The response also carries `base_preparation[]`: the durable base-refresh FIFO per
+repository and destination (`{repo, base_ref, observed_at, state, message?,
+owner?, waiting[]}`, each ticket `{role, behind, since, head_sha, state, detail,
+number, current_head?, pipeline?}` — ownership and backlog evidence, never merge
+authorization). The field keeps its `base_preparation` name for compatibility;
+the board renders it as one merge train — the front as *merge train · 1st of N ·
+refreshing on the new base*, a waiting pull request as *merge train · k of n* —
+never as a second queue with its own name.
+
 Every open issue and PR row (and each `linked_prs[]` entry that mirrors a listed
 PR) also carries `human_gate`: `{reasons, actions, ci?, answered?, answered_by?, answered_via?, waiting_on?}`.
 `reasons` are the things a person is owed right now (`review`, `decision`,

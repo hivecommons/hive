@@ -766,7 +766,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).relayNotAgentWorkNote` | `attention` | scanner not-agent-work verdict: posted once with its marker and parks the issue on `needs-human`; an identical repeat records a suppressed comment (#18675) |
 | `github.(*Client).relayScannerNote` | `attention` | scanner PR note: an unchanged or edited note records a suppressed comment (#18451) |
 | `github.(*Client).remindAttention` | `attention` | attention-pilot reminder: at most one per unresolved episode per `reminder_interval`; write-back gate consulted first |
-| `github.(*Client).resolveDuplicateFixGroup` | `attention` |  |
+| `github.(*Client).resolveDuplicateFixPair` | `attention` |  |
 | `github.(*Client).parkFixerSupersededClaim` | `attention` | a fixer's superseded report the hive did not close on: one owner question per PR under its marker, then the `needs-human` park (#25979) |
 | `github.(*Client).upsertScannerNote` | `attention` | one scanner note per PR; a new comment only for the first note or when the author must act on a new head (#18451) |
 | `github.(*Client).warnProwLgtmUnbound` | `attention` | once per PR when the `prow/lgtm` status cannot be set (statuses write missing or failed) |
