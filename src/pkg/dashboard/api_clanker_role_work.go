@@ -2514,10 +2514,10 @@ func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number
 	// left its stage, grew an owner or lost its red since it was listed is
 	// refused rather than handed out.
 	if canonical, ok := s.claimInFixingLane(ctx, role, repo, number); ok {
-		return canonical, true
+		return canonical, true, true
 	}
 	if canonical, ok := s.claimInStaleClaimLane(ctx, role, repo, number); ok {
-		return canonical, true
+		return canonical, true, true
 	}
 	// An author-owned rework PR is in the lane without being an actionable
 	// issue: the fix list carries it (contribute_author_owned_lane.go), so the
