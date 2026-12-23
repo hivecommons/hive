@@ -300,6 +300,32 @@ func TestLogConnectDialFailedTimeoutThrottled(t *testing.T) {
 	}
 }
 
+// TestLogConnectDialFailedTimeoutThrottledAcrossHosts pins #26274: a spoke
+// whose outbound path is down times out on every host an agent CLI dials, so
+// the throttle spans hosts; a per-host key let five WARNs through in one
+// window and filed a fleet self-report for a network outage.
+func TestLogConnectDialFailedTimeoutThrottledAcrossHosts(t *testing.T) {
+	var buf bytes.Buffer
+	p := &GitHubProxy{logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	err := &net.OpError{Op: "dial", Err: errors.New("i/o timeout")}
+	hosts := []string{"chatgpt.com:443", "ab.chatgpt.com:443", "api.openai.com:443", "auth.openai.com:443", "api.anthropic.com:443"}
+	for _, h := range hosts {
+		p.logConnectDialFailed(h, err)
+	}
+	if n := strings.Count(buf.String(), "level=WARN"); n != 1 {
+		t.Errorf("want 1 WARN across %d hosts, got %d: %q", len(hosts), n, buf.String())
+	}
+	if n := strings.Count(buf.String(), "level=DEBUG"); n != len(hosts)-1 {
+		t.Errorf("want %d DEBUG lines, got %d: %q", len(hosts)-1, n, buf.String())
+	}
+	// A non-timeout failure is not throttled: a refused dial still warns.
+	buf.Reset()
+	p.logConnectDialFailed("chatgpt.com:443", errors.New("connection refused"))
+	if !strings.Contains(buf.String(), "level=WARN") {
+		t.Errorf("refused dial must still WARN inside the timeout window, got %q", buf.String())
+	}
+}
+
 // TestAllowTimeoutWarnPrunesExpiredKeys pins #22774: inserting a fresh key drops
 // entries whose window has elapsed, so the map keeps only live keys.
 func TestAllowTimeoutWarnPrunesExpiredKeys(t *testing.T) {

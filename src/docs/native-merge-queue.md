@@ -25,7 +25,10 @@ The existing Features settings panel shows native-queue configuration and
 links here. Configuration remains in `hive.yaml`; the panel does not change
 GitHub rules or activate a queue. Hive's visual train is not GitHub's FIFO
 queue. A pending native group can still block later landings, and a queue's
-merge limits do **not** combine CI builds or eliminate head-of-line blocking.
+merge limits combine CI builds only for PRs that are in the queue at the same
+time; they do **not** eliminate head-of-line blocking. See
+[Merge trains on a queue base](#merge-trains-on-a-queue-base) for how a
+train's members enter the queue together.
 
 ## Opting in
 
@@ -1002,6 +1005,44 @@ The variable and Hive's explicit `skip_current_base_gate` must be activated
 together as above. #15836 owns conventional direct-mode preparation;
 GitHub owns opted-in queue freshness. Existing return-to-author repair
 handles rejected/broken heads; there is no second fixer or merge engine.
+
+## Merge trains on a queue base
+
+A merge train (PRs on one base whose changed files overlap) keeps its order
+on a native-queue base, but it no longer feeds GitHub's queue one PR at a
+time ([#26268](https://github.com/hivecommons/hive/issues/26268)). Before,
+only the train's front was enqueued and every sibling stayed at
+`merge-train:queued-behind` until the front had merged, so GitHub's queue
+never held more than one of the train's PRs and the train took one full CI
+run per member, end to end.
+
+Now a seated sibling goes to its lane's normal path, which enqueues it,
+once every member ahead of it in the train is in the queue on the hive's
+own entry at the head the train seated. The train enters GitHub's queue in
+the hive's order, one member after another, and GitHub tests each entry
+together with the entries ahead of it in a merge group, with no new head on
+any PR branch. The hive never asks GitHub to jump the queue: a jump rebuilds
+every merge group in flight. A sibling keeps waiting behind the front, as
+before, when:
+
+- the base has no merge queue, the repository or base is not in
+  `auto_merge.native_merge_queue`, or the hive has no App transport;
+- the sibling conflicts with its base;
+- a member ahead of it is not in the queue on the hive's entry at its
+  current head: still being evaluated, an enqueue GitHub refused or
+  rejected, an entry a person or another App made, a moved head, or a
+  verdict from a different lane;
+- the pass is observe-only.
+
+Every enqueued member still passes its lane's own gates (approvals, trust,
+holds, review, CI, soak), and the withdrawal rules above apply to each
+entry. GitHub's queue removes a member whose merge group fails and rebuilds
+the groups behind it; the hive's train then re-plans without it. With
+`skip_current_base_gate` off, a behind sibling is still brought up to date
+by the lane before it is enqueued, exactly as any other PR on the base.
+
+There is no separate switch: turning `auto_merge.native_merge_queue` off for
+the repository or base restores the front-only train.
 
 ## Shared files that conflict across concurrent PRs
 

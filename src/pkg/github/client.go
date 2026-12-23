@@ -1484,7 +1484,13 @@ type IssueClaimContext struct {
 	// ReopenedAt is set with Decision ClaimDecisionReopenedAfterMerge: when a
 	// person reopened the issue after the PR named here merged.
 	ReopenedAt time.Time `json:"reopened_at,omitempty"`
-	Decision   string    `json:"decision"`
+	// NeverMerges marks a claim whose PR can never deliver the work: a
+	// draft, or one carrying a never-merge marker (a do-not-merge label,
+	// hivecommons/hive#25907). It is not a cover — the issue derives its
+	// unclaimed stage and stays workable — but it is still live context,
+	// so the kick and the dashboard can name the PR.
+	NeverMerges bool   `json:"never_merges,omitempty"`
+	Decision    string `json:"decision"`
 	// CoveredLabelSynthesized records that annotateIssueWithClaim added
 	// stage/040-covered-by-pr to the in-memory Issue.Labels because the
 	// forge payload did not carry it. The issue stage sweep strips it again

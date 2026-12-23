@@ -287,7 +287,8 @@ same-repo closing claims also emit `CoveredBy` facts on `opened`, `reopened`,
 `edited` and `ready_for_review`, moving those issues to `040-covered-by-pr`.
 This runs in the background with a two-minute timeout and can read issues
 and write labels; the zero-call cost above applies only to the ledger and
-snapshot work. External PRs and non-closing references remain the stage
+snapshot work. Draft and `do-not-merge` PRs (never-merge claims) emit no `CoveredBy` facts and
+cover nothing for preemption. External PRs and non-closing references remain the stage
 sweep's responsibility. See `coverIssuesForWebhookPR` in
 `src/pkg/github/webhook_pr_claims.go`.
 
