@@ -11,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // Claim lifecycle states, exactly the accepted #4255 lifecycle.
@@ -213,7 +215,7 @@ func (l *Ledger) lockAndRefreshLocked() (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening mutation claim ledger lock %s: %w", lockPath, err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := filelock.LockExclusive(f, filelock.DefaultWait); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("locking mutation claim ledger %s: %w", lockPath, err)
 	}

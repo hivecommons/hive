@@ -10,7 +10,7 @@ Descriptions below name the task; implementation keys and incident history
 belong in the destination. **Operator**, **developer**, **design/proposal**,
 and **historical** labels distinguish pages that are not installation steps.
 
-Documentation for the current Hive line (branch `v5`; the code and docs live under the `src/` directory). The `v2` branch was retired in August 2026 — operators upgrading a v2 deployment should start with the [v2 → v4 migration guide](migration-v2-v4.md), and v4 operators should use the [v4 → v5 migration guide](migration-v4-v5.md).
+Documentation for the current Hive line (branch `v6`, the default branch and the line that owns `stable` since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut; the code and docs live under the `src/` directory). The `v2` branch was retired in August 2026 — operators upgrading a v2 deployment should start with the [v2 → v4 migration guide](migration-v2-v4.md), and v4 operators should use the [v4 → v5 migration guide](migration-v4-v5.md).
 
 ## Operations
 
@@ -113,7 +113,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Moving a Hive between hosts, same runtime](move-host.md) — **Documented, not executed:** preserve identity/state on Compose or Quadlet moves; stop the source before starting the target.
 - [Cross-runtime moves](move-cross-runtime.md) — Podman → Docker (the reverse of `backup-restore.md`'s executed Docker → Podman migration), and Compose/Quadlet ↔ Kubernetes: volume ↔ PVC, secrets ↔ Kubernetes Secrets, and which host-bound settings must change. Documented, not executed.
 - [v2 → v4 migration](migration-v2-v4.md) — upgrading a v2 deployment: the config is compatible unmodified, and what actually changes is the image tag, the published `7681` port, and the Compose/Kubernetes security settings.
-- [v4 → v5 migration](migration-v4-v5.md) — upgrading a v4 deployment before the 2026-12-21 EOL: channel/tag changes, additive config deltas, Kubernetes/Compose/Podman rollout steps, verification, and digest rollback.
+- [v4 → v5 migration](migration-v4-v5.md) — upgrading a v4 deployment (v4 reached EOL on 2026-12-21): channel/tag changes, additive config deltas, Kubernetes/Compose/Podman rollout steps, verification, and digest rollback.
 - [Major-version upgrade guide](../../UPGRADE.md) — preparing for v4 → v5 and future major-version boundaries.
 - [Dashboard route and health checks](health-checks.md) — `dashboard-route-rbac.yaml`, `route_exists`, listener probes, and alert behavior.
 - [Fleet health: the verdict and remediation hints](fleet-health.md) — read green/amber/red/unknown health states and choose the matching recovery action.
@@ -330,7 +330,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Discord reaction-consensus issue promotion](design/discord-issue-promotion.md) — proposed design for turning Discord reaction consensus into an audited Hive label write that composes with `project.issue_filter.require_labels` (RFC #6239).
 - [GitHub @-mention triggers](design/github-mention-triggers.md) — **v6 development branch only:** summon agents from issues/PRs with the existing permission guards; not a v5 feature.
 - [Podman Compose-provider selection spike](podman-compose-provider-spike.md) — why `podman compose` must name its provider explicitly, and which provider needs no Docker tooling.
-- [Sourcing token metering from ccusage behind a tokens.Source seam](design/token-metering-ccusage.md) — proposed design for ccusage-backed token metering with attribution preservation, Bob fallback, and cutover diagnostics (RFC #6234).
+- [Sourcing token metering from ccusage behind a tokens.Source seam](design/token-metering-ccusage.md) — accepted design for ccusage-backed token metering with attribution preservation, Bob fallback, and cutover diagnostics (RFC #6234; implementation tracked in #26111).
 - [Trajectory review](trajectory-review.md) — trajectory safety lane and review signals.
 - [Central stage engine implementation plan](stage-engine-plan.md) — companion to [ADR-0025](adr/0025-central-stage-engine.md): the PR-by-PR plan that landed `pkg/stageengine` as the single writer of `stage/*` labels.
 - [Podman Quadlet `.container`/`.pod` spike](podman-quadlet-container-pod-spike.md) — feasibility result for explicit Quadlet units: readiness via `Notify=healthy`, the startup-timeout trap, and what the generator does not validate.

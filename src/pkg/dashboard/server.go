@@ -4640,6 +4640,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			body["status"] = "degraded"
 		}
 	}
+	// A lock file held elsewhere past its wait, or replaced as stale, is named
+	// here (#26101) instead of showing only as a growing goroutine count.
+	if st, detail, entries, ok := fileLockHealth(time.Now()); ok {
+		body[healthCheckFileLocks] = map[string]any{"status": st, "detail": detail, "locks": entries}
+		body["status"] = "degraded"
+	}
 	jsonResponse(w, body)
 }
 
@@ -5052,6 +5058,17 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		checks[healthCheckDataDisk] = diskCheck
+	}
+
+	// State lock files held elsewhere or replaced as stale (#26101).
+	if st, detail, entries, ok := fileLockHealth(time.Now()); ok {
+		checks[healthCheckFileLocks] = map[string]any{"status": st, "detail": detail, "locks": entries}
+		if st == "fail" {
+			failCount++
+		}
+		if overall == "ok" {
+			overall = "degraded"
+		}
 	}
 
 	// Per-agent UID isolation (#11713). Omitted unless the deployment was
@@ -6508,6 +6525,17 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 		case "fail":
 			fails++
 		case "warn":
+			warns++
+		}
+	}
+
+	// State lock files held elsewhere or replaced as stale (#26101). Counted,
+	// so the header pill shows it.
+	if st, detail, _, ok := fileLockHealth(time.Now()); ok {
+		checks = append(checks, check{Name: healthCheckFileLocks, Status: st, Detail: detail})
+		if st == "fail" {
+			fails++
+		} else {
 			warns++
 		}
 	}
