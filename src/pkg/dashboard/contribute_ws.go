@@ -3564,6 +3564,19 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.profile.AssignedAgentRole = assignedRole
 			c.profile.AgentRoleGrants = append([]string(nil), grants...)
 		}
+		if assignedRole == "" {
+			// hivecommons/hive#26279: the owner removed the assignment. This relay
+			// keeps the role it has until it reconnects; its next connect has
+			// no owner assignment, so its own HIVE_AGENT_ROLE applies.
+			c.assignedRole = ""
+			c.mu.Unlock()
+			if c.ws != nil {
+				if err := c.send(WSMessage{Type: "notice", Seq: h.nextSeq(), Message: "role assignment removed: restart this relay to use its own HIVE_AGENT_ROLE"}); err != nil {
+					h.logger.Warn("[contribute-ws] failed to send role assignment notice", "error", err)
+				}
+			}
+			continue
+		}
 		wasClanker := c.clankerAgent
 		wasByOwner := c.clankerAgentByOwner
 		oldRole := c.role
@@ -4324,6 +4337,16 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			h.logger.Info("[contribute-ws] owner-assigned ClankeR role not admitted; general work instead",
 				"username", profile.GitHubUsername, "role", requestedRole, "reason", reason)
 			requestedRole = ""
+		}
+	}
+	// hivecommons/hive#26278: with no owner assignment, a relay that asks for an
+	// owner-assignable ClankeR role (reviewer) with HIVE_AGENT_ROLE joins the
+	// ClankeR path when its login passes the same grant gate. A login without
+	// the grant falls through to the ordinary check below, unchanged.
+	if !clankerAgent && !hasOwnerAgentRoleAssignment(profile) && ownerAssignableClankerRoles[requestedRole] {
+		probe := &ContributorConnection{profile: profile}
+		if ok, _ := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
+			clankerAgent = true
 		}
 	}
 	probeContributor := &ContributorConnection{profile: profile}

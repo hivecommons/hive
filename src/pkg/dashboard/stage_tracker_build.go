@@ -714,6 +714,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Claimant = stageTrackerPRClaimant(stageTrackerClaimInputs{Ledger: s.stageTrackerLedgerClaim(repoName, pr.Number), HiveID: status.HiveID,
 				Worker: worker, Since: it.StageSince, Labels: pr.Labels, Author: it.Author, AuthorKind: it.AuthorKind, HiveAgent: pr.HiveAgent})
 		}
+		// The relay working the row's rework holds it, whoever opened the PR
+		// (hivecommons/hive#26249).
+		stageTrackerReworkWorkerClaimant(&it)
 		add(it)
 	}
 	for _, repo := range status.Repos {
@@ -860,6 +863,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// Identity facts (relay id, tier, live role/admission, current load) are
 	// filled once here so every avatar hover is a client-side map lookup.
 	s.enrichStageTrackerPeople(resp.People)
+	s.stageTrackerApplyPriority(resp.Items)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	return resp

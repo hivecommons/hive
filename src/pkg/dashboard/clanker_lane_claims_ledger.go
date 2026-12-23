@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/atomicfile"
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // ── durable claim ledger (hivecommons/hive#25906) ──────────────────────────
@@ -170,23 +172,14 @@ func (st *clankerLaneClaimStore) lockLedgerLocked() func() {
 		slog.Warn("lane claim ledger lock unavailable; claim stays process-local", "path", lockPath, "error", err)
 		return nil
 	}
-	deadline := time.Now().Add(clankerLaneClaimLockWait)
-	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if err != syscall.EWOULDBLOCK && err != syscall.EINTR {
-			_ = f.Close()
-			slog.Warn("lane claim ledger lock failed; claim stays process-local", "path", lockPath, "error", err)
-			return nil
-		}
-		if time.Now().After(deadline) {
-			_ = f.Close()
+	if err := filelock.LockExclusive(f, clankerLaneClaimLockWait); err != nil {
+		_ = f.Close()
+		if errors.Is(err, filelock.ErrBusy) {
 			slog.Warn("lane claim ledger lock timed out; claim stays process-local", "path", lockPath, "wait", clankerLaneClaimLockWait)
-			return nil
+		} else {
+			slog.Warn("lane claim ledger lock failed; claim stays process-local", "path", lockPath, "error", err)
 		}
-		time.Sleep(10 * time.Millisecond)
+		return nil
 	}
 	st.lockHeld = true
 	st.refreshLocked()

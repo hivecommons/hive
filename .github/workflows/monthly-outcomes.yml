@@ -1,9 +1,13 @@
 name: Monthly outcomes
 
 on:
-  schedule:
-    # Prior month, after every merge has the existing 14-day maturation period.
-    - cron: '17 6 15 * *'
+  # No schedule: no evidence owner has been named, so both scheduled runs since
+  # this cadence landed (2026-11-15 and 2026-12-15) failed closed without
+  # publishing anything (#26066). An owner who supplies MONTHLY_OUTCOMES_INPUT
+  # and the existing TOPUP_PUSH_TOKEN restores it with:
+  #   schedule:
+  #     # Prior month, after every merge has the existing 14-day maturation period.
+  #     - cron: '17 6 15 * *'
   workflow_dispatch:
     inputs:
       month:
@@ -53,7 +57,7 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: v5
+          ref: v6
           fetch-depth: 0
           token: ${{ secrets.TOPUP_PUSH_TOKEN }}
           persist-credentials: true

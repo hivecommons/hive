@@ -221,6 +221,17 @@ type clankerRoleWorkItem struct {
 	PriorityTier  int  `json:"priority_tier,omitempty"`
 	PriorityLabel bool `json:"priority_label,omitempty"`
 	PriorityRank  int  `json:"priority_rank,omitempty"`
+	// Priority marks a priority item (hub.priority_items,
+	// hivecommons/hive#26224): starred by a user whose role counts, an
+	// end-user customer's issue, or carrying a high-priority label.
+	// PriorityReasons names which ("starred", "end_user", "high_priority").
+	// The lane lists priority items first (priority_items.go); the mark moves
+	// an item up the list and never makes a withheld item offerable.
+	Priority        bool     `json:"priority,omitempty"`
+	PriorityReasons []string `json:"priority_reasons,omitempty"`
+	// priorityLabels are the item's forge labels as the lane build knew
+	// them, kept only to classify the item; they are not served.
+	priorityLabels []string
 	// OwnerDirection is the standing owner direction on an issue-lane item
 	// (github.Issue.UnparkDecision: the text of the newest accepted
 	// `/hive decision` / `/hive approve`), so a worker reading the lane
@@ -1110,6 +1121,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// One ledger read for the whole page, not one per queue entry.
 		claimRecords := s.clankerLaneClaims().claimRecords(role)
 		withheldRows := []clankerRoleWorkWithheld{}
+		offerable := []clankerRoleWorkItem{}
 		offerableTotal := 0
 		refusal := s.reviewerLaneVerdictRefusal(username)
 		for _, entry := range queue {
@@ -1125,26 +1137,34 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			offerableTotal++
-			if len(resp.Items) >= limit {
-				continue
-			}
-			item := clankerRoleWorkItem{
-				Source:   string(clankerLaneReviewQueue),
-				Role:     role,
-				Repo:     entry.Repo,
-				Number:   entry.Number,
-				HeadSHA:  entry.HeadSHA,
-				Title:    entry.Title,
-				URL:      entry.URL,
-				Author:   entry.Author,
-				ClaimKey: clankerLaneClaimKey(role, entry.Repo, entry.Number),
-			}
-			if claim, ok := claimRecords[item.ClaimKey]; ok {
-				item.ClaimedBy = claim.Holder
-				item.ClaimExpiresAt = laneClaimWireTime(claim.ExpiresAt)
-			}
-			resp.Items = append(resp.Items, item)
+			offerable = append(offerable, clankerRoleWorkItem{
+				Source:         string(clankerLaneReviewQueue),
+				Role:           role,
+				Repo:           entry.Repo,
+				Number:         entry.Number,
+				HeadSHA:        entry.HeadSHA,
+				Title:          entry.Title,
+				URL:            entry.URL,
+				Author:         entry.Author,
+				ClaimKey:       clankerLaneClaimKey(role, entry.Repo, entry.Number),
+				priorityLabels: entry.Labels,
+			})
 		}
+		// Priority items lead the offerable heads, in review-queue order
+		// inside each class (hivecommons/hive#26224). The page is cut AFTER
+		// the ordering, so a starred head past the first page of the review
+		// queue is still on the first page of the lane.
+		offerable = s.arrangeLanePriority(offerable)
+		if len(offerable) > limit {
+			offerable = offerable[:limit]
+		}
+		for i := range offerable {
+			if claim, ok := claimRecords[offerable[i].ClaimKey]; ok {
+				offerable[i].ClaimedBy = claim.Holder
+				offerable[i].ClaimExpiresAt = laneClaimWireTime(claim.ExpiresAt)
+			}
+		}
+		resp.Items = offerable
 		// The totals are the PRE-page depths, the same rule the issue lane's
 		// clankerUnclaimedItems applies: the withheld array is one page capped
 		// at clankerLaneWorkMaxLimit, but lane_total counts every withheld
@@ -1259,6 +1279,11 @@ func (s *Server) clankerUnclaimedLane(ctx context.Context, role string) (items [
 	// (#queue-reorder), then the shared end-user/priority/age order.
 	s.sortUnclaimedByOperatorPin(items)
 	sortUnclaimedItems(items)
+	// Priority items (a counted star, an end-user issue, a high-priority
+	// label) lead the unclaimed set, each class in the order above
+	// (hivecommons/hive#26224). Only offerable items are here: a withheld
+	// item is never moved into the offer by its star.
+	items = s.arrangeLanePriority(items)
 	if items == nil {
 		items = []clankerRoleWorkItem{}
 	}
@@ -1306,6 +1331,11 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	items = []clankerRoleWorkItem{}
 	withheld = []clankerRoleWorkWithheld{}
 	queued := map[string]bool{}
+	// One tracker read serves both halves: the labels of the queued PRs (the
+	// fix queue keeps none, and a high-priority label is one of the things
+	// that makes a PR a priority item) and the author-owned rework rows.
+	trackerItems, trackerOK := s.contributeTrackerItems(ctx)
+	prLabels := s.trackerPRLabels(trackerItems)
 	for _, it := range hub.fixQueue().Queued("") {
 		source := clankerLaneSourceFixCI
 		if it.HumanChangesRequested {
@@ -1333,6 +1363,8 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 			AgeMinutes:   prAgeMinutes(it, now),
 			PriorityTier: prPriorityTier,
 			ClaimKey:     clankerLaneClaimKey(role, it.Repo, it.Number),
+
+			priorityLabels: prLabels[authorOwnedLaneItemKey(s.canonicalLaneRepo(it.Repo), it.Number)],
 		}
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
@@ -1346,7 +1378,7 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// owner identity's clanker is offered to the shared lane when that clanker
 	// has no live relay here (measured live, 2026-12-21). Items already queued
 	// above are not listed twice.
-	reworkItems, reworkWithheld := s.authorOwnedReworkLaneItems(ctx, role, queued, now)
+	reworkItems, reworkWithheld := s.authorOwnedReworkLaneItems(trackerItems, trackerOK, role, queued, now)
 	// A rework row a relay is already fixing from the fix queue names that
 	// relay as its holder, read live (hivecommons/hive#25978).
 	s.markFixQueueHolders(reworkItems)
@@ -1472,6 +1504,7 @@ func (s *Server) clankerIssueLaneItems(role string, limit int) ([]clankerRoleWor
 				PriorityLabel:  rank.PriorityLabel,
 				PriorityRank:   rank.PriorityRank,
 				OwnerDirection: res.offered.UnparkDecision,
+				priorityLabels: stringSliceFromAny(issue["labels"]),
 			}
 			if claims != nil {
 				if claim, ok := claims.claimRecord(role, repo.Full, ref.Number); ok {
