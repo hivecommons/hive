@@ -118,6 +118,14 @@ func (c *Client) headWorkflowRunsProbe(ctx context.Context, repo, sha string) (*
 	return val, startup
 }
 
+// headWorkflowRunsProbeChecked is headWorkflowRunsProbe plus ok. ok is false
+// when the workflow-run listing failed, so the caller can tell "no held
+// runs" from "could not look".
+func (c *Client) headWorkflowRunsProbeChecked(ctx context.Context, repo, sha string) (*PRWorkflowApproval, []PRWorkflowStartupFailure, bool) {
+	approval, startup := c.headWorkflowRunsProbe(ctx, repo, sha)
+	return approval, startup, true
+}
+
 // workflowApprovalFromRuns is the pure half: the approval-gated subset of a
 // head's workflow runs, or nil when the head has none.
 func workflowApprovalFromRuns(runs []*gh.WorkflowRun, now time.Time) *PRWorkflowApproval {
