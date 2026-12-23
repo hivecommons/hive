@@ -345,6 +345,12 @@ type clankerRoleWorkResponse struct {
 	// withheld rows are as old as this; claimed_by and claim_expires_at are
 	// read per request and are not. Absent on the review and CI lanes.
 	LaneSnapshotAt time.Time `json:"lane_snapshot_at,omitzero"`
+	// Rotation tells the caller where it stands in the contributor
+	// round-robin on an issue lane (hivecommons/hive#26265): whose turn it
+	// is, whether this listing registered the caller's worker as waiting,
+	// and how soon to list again. Absent when the round-robin is off and on
+	// the review and CI lanes.
+	Rotation *clankerRoleWorkRotation `json:"rotation,omitempty"`
 }
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
@@ -843,6 +849,16 @@ func (st *clankerLaneClaimStore) CountByHolder(role, holder string) int {
 	return st.countByHolderLocked(normalizeAgentRole(role), holder)
 }
 
+// CountByLogin counts the live claims of role held by every worker instance of
+// login together: the figure a grant's max_runners bounds.
+func (st *clankerLaneClaimStore) CountByLogin(role, login string) int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.refreshIfChangedLocked()
+	st.pruneLocked(st.now())
+	return st.countByLoginLocked(normalizeAgentRole(role), login)
+}
+
 // countByHolderLocked is CountByHolder with st.mu held and role already
 // normalized, so ClaimCapped can count and take under the one lock.
 func (st *clankerLaneClaimStore) countByHolderLocked(role, holder string) int {
@@ -1197,6 +1213,11 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.OfferableTotal = len(snap.items)
 		resp.LaneTotal = len(snap.items) + len(snap.withheld)
 		resp.Total = resp.LaneTotal
+		// A worker that lists with its instance is idle and asking: that is
+		// what makes its contributor count in the round-robin. `sources`
+		// names the lane sources it takes (default: all of them).
+		q := r.URL.Query()
+		resp.Rotation = s.laneRotationAsk(role, username, q.Get("instance"), q.Get("sources"), time.Now())
 	}
 	jsonResponse(w, resp)
 }
@@ -1609,7 +1630,7 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling",
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld,
 		"status": status,
 	}
 	if claim.ClaimKey != "" {
@@ -1634,6 +1655,11 @@ func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneCla
 		// with the reason mirrors "held".
 		code = http.StatusConflict
 		out["reason"] = "item was released after a push and is settling with CI/review; it is offered again when its head moves or the settle window lapses"
+	case laneClaimStatusWithheld:
+		// Kept for another contributor (the round-robin, or a pull request's
+		// own contributor): 409 like "held", so a worker takes its next
+		// candidate. The caller's reason is in extra.
+		code = http.StatusConflict
 	case "not_held":
 		out["reason"] = "no claim to renew or release for this item"
 	case "not_in_lane":
@@ -2076,7 +2102,45 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	limit := s.clankerLaneCapacity(username, role)
 	fleetLimit := s.clankerGrantMaxRunners(username, role)
 	holder := laneClaimHolder(username, req.Instance)
+	// WHO may take it (hivecommons/hive#26265). The lane has no server-side
+	// "who is next" of its own: every worker lists the same rows and the
+	// first claim used to win, so the login with the most workers took
+	// nearly everything. A new claim on an issue lane is granted only when
+	// it is the caller's contributor's turn; otherwise it is answered
+	// `withheld` with the reason, and the turn passes on by itself at
+	// contribute.round_robin_turn_pass_after. A renewal of the caller's own
+	// claim is not a hand-out and is never asked.
+	var turnItem rotationItem
+	turn := rotationVerdict{}
+	rotated := false
+	if lane.Kind == clankerLaneIssues {
+		if own, ok := claims.liveClaim(role, canonicalRepo, req.Number); !ok || !strings.EqualFold(own.Holder, holder) {
+			rotated = true
+			turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
+			turn = s.laneRotationVerdict(role, username, turnItem, time.Now())
+		}
+	}
+	if turn.Withheld {
+		extra := map[string]any{
+			"role": role, "repo": canonicalRepo, "number": req.Number,
+			"withheld_reason": turn.Reason,
+			"turn":            turn.For,
+			"held_by":         turn.For,
+			"reason":          rotationWithheldSentence(turn),
+		}
+		if !turn.Until.IsZero() {
+			extra["turn_until"] = laneClaimWireTime(turn.Until)
+		}
+		writeClaimResult(w, laneClaimStatusWithheld, clankerLaneClaim{}, nil, extra)
+		return
+	}
+	// takeLaneClaim keeps the stage-070 fixing rows exclusive per pull
+	// request across the issue lanes and the CI queue (this PR) while the
+	// rotation above decides whose turn it is (upstream #26265).
 	claim, status, blocked, running, fleetCapped := s.takeLaneClaim(r.Context(), claims, lane, role, canonicalRepo, req.Number, holder, limit, username, fleetLimit)
+	if rotated && status == "claimed" {
+		s.laneRotationGranted(role, username, holder, turnItem, turn.Continuity, time.Now())
+	}
 	extra := map[string]any{
 		"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit,
 		// The live claim lifetime, so a worker renews at a fraction of what

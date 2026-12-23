@@ -259,6 +259,13 @@ if [[ "$(grep -c 'held acme/widget#1' "$tmp/case1/state/logs/worker.log")" == "1
 else
   bad "the held item was not logged exactly once"
 fi
+# hivecommons/hive#26265: the idle poll names this worker's instance and the
+# lane sources it takes, so the hive can count its login as waiting for a turn.
+if [[ "$(count_requests GET 'role-work\?role=scanner&limit=[0-9]+&instance=[A-Za-z0-9._-]+-worker-[A-Za-z0-9._-]+&sources=\* ')" == "1" ]]; then
+  ok "the idle poll carries the worker's instance and its lane sources"
+else
+  bad "the lane poll did not carry instance and sources: $(jq -r 'select(.method == "GET") | .path' "$requests" | tr '\n' ' ')"
+fi
 
 # ── 2. a failed turn releases the claim (hive and local ledger) ─────────────
 state="$(instance case2)"
