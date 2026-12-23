@@ -401,13 +401,23 @@ gate_check() {
   [[ "$allowed" == "true" ]]
 }
 
+# lane_json [ask] reads the lane. With `ask` (the worker's own idle poll, never
+# the `lane` command) the request also names this worker's instance and the
+# lane sources it takes: that is what tells the hive an idle worker of this
+# login is waiting, so the login gets its turn when new work is shared
+# round-robin across contributors (hivecommons/hive#26265). A hive that does
+# not know the two parameters ignores them.
 lane_json() {
   if [[ -n "${HIVE_SCANNER_LANE_FILE:-}" ]]; then
     set_http_code 200
     cat "$HIVE_SCANNER_LANE_FILE"
     return
   fi
-  http GET "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$LANE_LIMIT"
+  local ask=""
+  if [[ "${1:-}" == "ask" && -n "${LANE_CLAIMS_INSTANCE:-}" ]]; then
+    ask="&instance=$LANE_CLAIMS_INSTANCE&sources=$(printf '%s' "$REST_SOURCES" | tr -cd 'A-Za-z0-9_,*')"
+  fi
+  http GET "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$LANE_LIMIT$ask"
 }
 
 # rest_source_allowed filters .items to the lane-only sources this poll owns.
@@ -515,10 +525,12 @@ Hard rules:
   CLAUDE.md, PR title and base-branch rules.
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
-- When Source is rework_author_owned, the item is a pull request this hive's
-  author owns that was returned at stage/072-returned-to-contributor: push the
-  fix to that pull request's own head branch, address the review or CI reason
-  it came back for, and do not open a second pull request for the same work.
+- When Source is rework_author_owned, the item is a pull request in rework
+  (the Stage line says which: stage/072-returned-to-contributor, or
+  stage/070-fixing for a pull request the hive opened itself): push the fix
+  to that pull request's own head branch, address the conflict, review or CI
+  reason it waits on, and do not open a second pull request for the same
+  work. Add commits on top of the branch; never force-push it.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
@@ -740,6 +752,24 @@ on_worker_signal() {
   exit 143
 }
 
+# rotation_poll_sec <lane json> prints how long to sleep before the next idle
+# poll. It is POLL_SEC, except when the hive shares new work round-robin
+# across contributors (hivecommons/hive#26265) and POLL_SEC would outlive the
+# hive's turn bound: an idle worker counts as waiting for its login's turn
+# only for that bound after a poll, so the worker then polls at the hive's own
+# retry hint (`rotation.retry_after_s`) instead of never being waited for.
+rotation_poll_sec() {
+  local hint bound retry
+  hint="$(printf '%s' "$1" | jq -r 'if (.rotation.waiting // false) then "\(.rotation.turn_pass_after_s // 0) \(.rotation.retry_after_s // 0)" else "0 0" end' 2>/dev/null || printf '0 0')"
+  bound="${hint%% *}"
+  retry="${hint##* }"
+  if [[ "$POLL_SEC" =~ ^[0-9]+$ && "$bound" =~ ^[1-9][0-9]*$ && "$retry" =~ ^[1-9][0-9]*$ ]] && (( POLL_SEC >= bound )); then
+    printf '%s\n' "$retry"
+  else
+    printf '%s\n' "$POLL_SEC"
+  fi
+}
+
 # one_cycle is the loop body: gate, lane, claim, turn, release. It returns 0
 # when there was nothing to do or the turn succeeded, non-zero when a retryable
 # read failed.
@@ -751,7 +781,7 @@ one_cycle() {
   fi
 
   local lane total candidates rows
-  if ! lane="$(lane_json 2>/dev/null)"; then
+  if ! lane="$(lane_json ask 2>/dev/null)"; then
     log "could not read the scanner lane (HTTP $(http_code))"
     return 1
   fi
@@ -759,6 +789,7 @@ one_cycle() {
     log "the hive refused the scanner lane (HTTP $(http_code)): $(printf '%s' "$lane" | lane_reason 2>/dev/null || true)"
     return 1
   fi
+  NEXT_POLL_SEC="$(rotation_poll_sec "$lane")"
   total="$(lane_total "$lane" 2>/dev/null || printf '0')"
   if [[ "$total" == "0" ]]; then
     # Nothing offered at all. Forget the held set so a future hold logs again.
@@ -970,12 +1001,13 @@ run_loop() {
     if [[ -z "${PRESENCE_PID:-}" ]]; then
       start_presence_loop "scanner-${WORKER_ID}"
     fi
+    NEXT_POLL_SEC="$POLL_SEC"
     one_cycle || true
     if [[ -n "$once" ]]; then
       log "exiting after one cycle"
       return 0
     fi
-    sleep "$POLL_SEC"
+    sleep "${NEXT_POLL_SEC:-$POLL_SEC}"
   done
 }
 

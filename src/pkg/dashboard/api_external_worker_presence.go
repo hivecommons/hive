@@ -40,9 +40,16 @@ package dashboard
 // DISPLAY-ONLY GUARANTEE: a presence record is never a relay connection. It
 // holds no ContributorConnection, is not in the hub's connections map, and is
 // read only by the display builders (ClankerAgents, unregisteredClankerRoles).
-// It cannot claim a lane item, satisfy contributor-first coverage, keep a task
-// alive, count toward max_runners, or make liveness true. The test
-// TestExternalPresenceIsNeverALiveRelay pins that separation.
+// It cannot claim a lane item, satisfy contributor-first coverage, keep a fix
+// task alive, count toward max_runners, or make a relay's liveness true. The
+// test TestExternalPresenceIsNeverALiveRelay pins that separation.
+//
+// ONE EXCEPTION (hivecommons/hive#25724): laneHolderLive
+// (api_clanker_role_work.go) reads these rows as the liveness of a role-work
+// lane claim's holder once the claim's last renewal is older than the
+// presence window. A row can only keep the announcer's OWN claim in flight
+// (rows are keyed on the verified login), which renewing the claim already
+// does, so no trust boundary moves.
 //
 // GET /api/contribute/worker-presence returns the live workers and the granted
 // roles with no live or presence row, so an operator can see what is running

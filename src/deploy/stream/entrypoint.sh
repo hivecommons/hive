@@ -30,15 +30,20 @@
 # Audio packets are tiny, so the audio queue stays deep.
 #
 # Watchdog (stream-watchdog.sh, run alongside ffmpeg_loop): samples ffmpeg's
-# -progress file every WATCHDOG_EVERY s and asks Twitch whether
-# TWITCH_CHANNEL_LOGIN is actually live every LIVE_CHECK_EVERY s. A stall, or
-# LIVE_OFFLINE_THRESHOLD consecutive "offline" answers, SIGTERMs ffmpeg so
-# ffmpeg_loop relaunches it; LIVE_RESTART_LIMIT relaunches with the channel
-# still offline make the watchdog exit, which ends this supervisor so the
-# orchestrator restarts the container. It touches $RUN_DIR/stream-healthy only
-# while frames advance and the channel is live; healthcheck.sh turns a stale
+# -progress file every WATCHDOG_EVERY s, asks Twitch whether
+# TWITCH_CHANNEL_LOGIN is actually live every LIVE_CHECK_EVERY s, and polls
+# authproxy's /-/authproxy/readyz — the kiosk content verdict cached from live
+# traffic (503 names the failure: dashboard unreachable, or DASHBOARD_TOKEN
+# rejected / hub login required). A stall, or LIVE_OFFLINE_THRESHOLD
+# consecutive "offline" answers, SIGTERMs ffmpeg so ffmpeg_loop relaunches it;
+# LIVE_RESTART_LIMIT relaunches with the channel still offline make the
+# watchdog exit, which ends this supervisor so the orchestrator restarts the
+# container. It touches $RUN_DIR/stream-healthy only while frames advance, the
+# channel is live and the kiosk content is fine; healthcheck.sh turns a stale
 # heartbeat into a failed liveness probe. ffmpeg sitting at speed=1x after
-# Twitch dropped the ingest session is exactly the failure this catches.
+# Twitch dropped the ingest session is exactly the failure this catches; a
+# live stream showing a 502 or login page is the failure the readyz poll
+# catches (#26046).
 set -euo pipefail
 
 : "${DASHBOARD_URL:?DASHBOARD_URL is required (https origin of the hive dashboard)}"
@@ -71,8 +76,10 @@ RUN_DIR="${RUN_DIR:-/run/stream}"
 # Watchdog knobs (WATCHDOG_EVERY, STALL_FRAMES_SECONDS, SLOW_SPEED, SLOW_SECONDS,
 # HEALTH_SAMPLES, TWITCH_CHANNEL_LOGIN, LIVE_CHECK_EVERY, LIVE_GRACE_SECONDS,
 # LIVE_OFFLINE_THRESHOLD, LIVE_RESTART_BACKOFF_MIN/MAX, LIVE_RESTART_LIMIT,
-# TWITCH_LIVE_CHECK_CLIENT_ID, TWITCH_HELIX_CLIENT_ID/_SECRET) are read with
-# their defaults by stream-watchdog.sh, which inherits this environment.
+# TWITCH_LIVE_CHECK_CLIENT_ID, TWITCH_HELIX_CLIENT_ID/_SECRET; the kiosk
+# content check reuses AUTHPROXY_LISTEN and honours KIOSK_CHECK_TIMEOUT) are
+# read with their defaults by stream-watchdog.sh, which inherits this
+# environment.
 BACKOFF_MIN=2
 BACKOFF_MAX=60
 KEYINT=$(( FPS * 2 ))                          # Twitch wants a 2 s keyframe interval

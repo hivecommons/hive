@@ -75,6 +75,10 @@ intent:
 
 While `enforce` is off, both merge lanes that share the refusal predicate — `merge-eligible.json` and the App self-merge sweep — compute the enforced verdict and record `shadow.intent.would_have_blocked` (with `reason`, `tier`, and `confidence`, the alignment model's confidence when it reported one, else 1) on the PR head's evidence bundle and in the log (`intent shadow gate`). In `merge-eligible.json` only PRs that are otherwise eligible are recorded. The self-merge sweep records an unavailable changed-file list as `would_have_blocked: true` with reason `intent-evidence`. Shadow never blocks a merge; with `enforce: true` it is ignored and enforcement behaves as above. Recording needs `evidence` enabled and an existing bundle for the head; if `evidence.signing_key_path` points at a key that exists but fails to load, the shadow write is skipped with a warning rather than rewriting a signed bundle unsigned (an absent key path or missing key file still records unsigned). The dashboard Settings → Security tab exposes the toggle.
 
+### Enforcement default policy
+
+Enforcement stays opt-in by default as a recorded policy, not pending work (decided in [#26052](https://github.com/hivecommons/hive/issues/26052)). The shadow measurement that would justify a default flip is per deployment: `would_have_blocked` verdicts land in each hive's own evidence bundles and audit log, so there is no hive-wide aggregate that could justify turning a merge-blocking default on for every operator at once. An operator whose shadow window shows a would-have-blocked rate they consider acceptable can enable enforcement today with `intent.enforce: true`. Flipping the default remains a maintainer decision that would need published shadow evidence from real deployments, not an automatic milestone.
+
 Optional pattern overrides:
 
 ```yaml

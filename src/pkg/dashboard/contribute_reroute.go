@@ -215,9 +215,8 @@ func (h *ContributeWSHub) ReroutePickedUp(user, repo string, number int) bool {
 	if h == nil {
 		return false
 	}
-	sched := h.fixQueue()
 	key := fixqueue.Key(repo, number)
-	for _, d := range sched.LiveInFlight(time.Now(), h.reworkAcceptWindow()) {
+	for _, d := range h.liveFixDispatches(time.Now()) {
 		for _, it := range d.Items {
 			if it.Key() == key {
 				return true
@@ -261,10 +260,13 @@ func (h *ContributeWSHub) FixInFlight(repo string, number int) bool {
 		return false
 	}
 	key := fixqueue.Key(h.canonicalRepoKey(repo), number)
-	// LiveInFlight, not InFlight: an expired or never-leased dispatch is not
-	// somebody working the PR, and treating it as one is what kept the
-	// release and adopt paths refusing for hours (hivecommons/hive#25168).
-	for _, d := range h.fixQueue().LiveInFlight(time.Now(), h.reworkAcceptWindow()) {
+	// liveFixDispatches, not InFlight or LiveInFlight alone: a dispatch whose
+	// lease expired, that nobody ever leased, or whose holder's presence
+	// expired mid-item is not somebody working the PR. Treating one as a
+	// holder kept the release and adopt paths refusing for hours
+	// (hivecommons/hive#25168) and let a dead dispatch keep #25460 withheld
+	// as in_flight with nobody behind it (hivecommons/hive#25724).
+	for _, d := range h.liveFixDispatches(time.Now()) {
 		for _, it := range d.Items {
 			if it.Key() == key {
 				return true
@@ -308,6 +310,19 @@ func (h *ContributeWSHub) ReleaseToQueue(req RerouteRequest) fixqueue.Item {
 	if sched == nil {
 		sched = h.fixQueue()
 	}
+	// A dispatch no live holder is working is recalled FIRST, so the
+	// holder-less enqueue below lands in the queue instead of refreshing a
+	// dead in-flight record in place and leaving the item neither offered nor
+	// withheld until the next cleanup tick (hivecommons/hive#25724). A live
+	// dispatch is never recalled; the handler's FixInFlight gate has already
+	// refused the release in that case.
+	//
+	// Call the shared releaseOrphanedFixes rather than hand-inlining its
+	// wiring: the re-arm of a still-progressing lease, the mid-send guard
+	// (#24085) and the stale-sweep closures must stay identical between the
+	// operator release route and the cleanup tick, or a future fix to one
+	// silently misses the other.
+	h.releaseOrphanedFixes(sched, time.Now())
 	// Queued copies only: an in-flight dispatch keeps its items and settles
 	// on its own, so the removal never recalls mid-run work. An item that
 	// went in flight after the handler's gate check is refreshed in place

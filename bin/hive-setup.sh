@@ -148,9 +148,42 @@ if [[ -z "$AGENTS" ]]; then
   esac
 fi
 
-# Auto-generate dashboard token if not provided
+# Auto-generate dashboard token if not provided. The token is the dashboard's
+# only credential, so generation must never silently downgrade to a predictable
+# value (#26059): the old `|| echo "hive-$(date +%s)"` fallback produced a token
+# guessable from the install time whenever openssl was missing — and openssl's
+# stderr was discarded, so the operator never saw the downgrade. Try openssl
+# first, then /dev/urandom, and fail closed (require --dashboard-token) when
+# neither strong source is available. stderr is deliberately not silenced: a
+# degraded path must be visible in the install log.
+generate_dashboard_token() {
+  local hex=""
+  if command -v openssl >/dev/null 2>&1; then
+    hex="$(openssl rand -hex 16)" || hex=""
+  else
+    echo "hive-setup: openssl not found; generating dashboard token from /dev/urandom" >&2
+  fi
+  if [[ "$hex" =~ ^[0-9a-f]{32}$ ]]; then
+    printf '%s\n' "$hex"
+    return 0
+  fi
+  if [[ -n "$hex" ]]; then
+    echo "hive-setup: openssl rand failed; generating dashboard token from /dev/urandom" >&2
+  fi
+  hex="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" || hex=""
+  if [[ "$hex" =~ ^[0-9a-f]{32}$ ]]; then
+    printf '%s\n' "$hex"
+    return 0
+  fi
+  return 1
+}
+
 if [[ -z "$DASHBOARD_TOKEN" ]]; then
-  DASHBOARD_TOKEN=$(openssl rand -hex 16 2>/dev/null || echo "hive-$(date +%s)")
+  if ! DASHBOARD_TOKEN="$(generate_dashboard_token)"; then
+    echo "ERROR: cannot generate a strong dashboard auth token (no openssl, no readable /dev/urandom)"
+    echo "       Pass --dashboard-token explicitly."
+    exit 1
+  fi
 fi
 
 TARGET_ORG="${TARGET_REPO%%/*}"

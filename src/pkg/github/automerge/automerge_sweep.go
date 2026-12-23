@@ -258,6 +258,12 @@ type Options struct {
 	// CIAwarenessCache overrides the process-wide cache of head run
 	// listings and CI run-time statistics. nil shares it (tests set one).
 	CIAwarenessCache *CIAwarenessCache
+	// CIRerun returns the live auto_merge.ci_rerun policy
+	// (automerge_unattended_ci_rerun.go). nil means off.
+	CIRerun func() CIRerunPolicy
+	// RequeueTurnsPerPass returns auto_merge.merge_train.requeue_turns_per_pass
+	// (automerge_stranded_queue.go); config holds its default. nil means off.
+	RequeueTurnsPerPass func() int
 	// ForkPRAutomation returns the live fork-PR automation policy
 	// (auto_merge.fork_prs.*). nil means both actions are off.
 	ForkPRAutomation func() ForkPRAutomationPolicy
@@ -375,6 +381,12 @@ type Options struct {
 	// again; nil records nothing.
 	HotspotRecorder          HotspotRecorder
 	IntegrationFilesObserved func(repo, head string, files []string)
+	// PROverlap returns the live auto_merge.pr_overlap.* policy and
+	// PROverlapRecorder receives every listed head and its file list for the
+	// early head comparison (automerge_pr_overlap.go, hivecommons/hive#26250);
+	// a nil recorder reads nothing extra.
+	PROverlap         func() PROverlapPolicy
+	PROverlapRecorder PROverlapRecorder
 	// isolatedSweepMemory gives the engine a sweep memory of its own
 	// instead of the transport's shared one: a read-only evaluation must
 	// not mark a head as tried (automerge_sweep_memory.go).
@@ -547,6 +559,8 @@ type Engine struct {
 	contributorLanePolicy             func() ContributorLanePolicy
 	ciAwarenessPolicy                 func() CIAwarenessPolicy
 	ciAwarenessCache                  *CIAwarenessCache
+	ciRerunPolicy                     func() CIRerunPolicy
+	requeueTurnsPerPass               func() int
 	contributorRegistryTier           ContributorRegistryTierFunc
 	contributorLaneVerdict            ContributorLaneVerdictFunc
 	contributorSoak                   *ContributorSoakTracker
@@ -736,6 +750,8 @@ func New(transport Transport, opts Options) *Engine {
 		contributorLanePolicy:             opts.ContributorLanePolicy,
 		ciAwarenessPolicy:                 opts.CIAwareness,
 		ciAwarenessCache:                  opts.CIAwarenessCache,
+		ciRerunPolicy:                     opts.CIRerun,
+		requeueTurnsPerPass:               opts.RequeueTurnsPerPass,
 		contributorLaneVerdict:            opts.ContributorLaneVerdict,
 		forkPRAutomation:                  opts.ForkPRAutomation,
 		forkOKToTestApplied:               make(map[string]string),
@@ -766,6 +782,7 @@ func New(transport Transport, opts Options) *Engine {
 		fixDispatch:                       opts.FixDispatchStatus,
 		hotspotRecorder:                   opts.HotspotRecorder,
 		integrationFilesObserved:          opts.IntegrationFilesObserved,
+		mergeTrainState:                   mergeTrainState{prOverlapPolicy: opts.PROverlap, prOverlap: opts.PROverlapRecorder},
 		observeOnly:                       opts.observeOnly,
 		selfSatisfyPolicyFn:               opts.SelfSatisfyPolicy,
 		selfSatisfyAudit:                  opts.SelfSatisfyAudit,
