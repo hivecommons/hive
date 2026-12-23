@@ -20,11 +20,22 @@ import (
 // branch with it. The key is minted only after the relay accepts the task,
 // never rides in task_assign, is renewed with the heartbeat and is revoked
 // when the task ends. No key is ever logged.
+//
+// Since hivecommons/hive#26397 the same lending covers a relay that holds no
+// GitHub credential of its own even when its login may push: such a relay
+// declares so (capNoOwnGitHubCredential), is never handed a non-lent fix-pr
+// it could not deliver, and in fallback mode does not wait out the hour for
+// a pusher it can never be.
 
 const (
 	// capFixLentPush: the relay keeps a lent key apart from its primary
 	// task's key and pushes with it ($HIVE_FIX_PUSH).
 	capFixLentPush = "fix_lent_push_v1"
+	// capNoOwnGitHubCredential: the relay holds no GitHub credential of its
+	// own — its git credential helper answers an empty password, so a push
+	// the hub expects the contributor's own login to make is refused
+	// (hivecommons/hive#26397).
+	capNoOwnGitHubCredential = "no_own_github_credential_v1"
 	// fixLentPushWait is how long a PR waits for a relay that can push with
 	// its own login before fallback mode lends it.
 	fixLentPushWait = time.Hour
@@ -75,6 +86,31 @@ func relaySupportsFixLentPush(c *ContributorConnection) bool {
 	return c != nil && c.capabilities != nil && c.capabilities.DeclaresCapability(capFixLentPush)
 }
 
+// relayLacksOwnGitHubCredential reports whether c's relay declared it holds
+// no GitHub credential of its own (hivecommons/hive#26397): a relay started
+// without GH_TOKEN, a supported state, whose git credential helper answers an
+// empty password. Such a relay can never push a fix-pr the hub expects its
+// login to push, no matter what the login's repository permissions allow —
+// so it takes a PR only lent a key. A relay that declared nothing (every
+// relay before #26397, and one that cannot tell, such as a local-mode relay
+// on a host whose credential store is not the relay's to inspect) is assumed
+// to hold one. Like every capability this is a self-report that gates
+// routing, never a trust signal.
+func relayLacksOwnGitHubCredential(c *ContributorConnection) bool {
+	return c != nil && c.capabilities != nil && c.capabilities.DeclaresCapability(capNoOwnGitHubCredential)
+}
+
+// fixRepoOnGitHub reports whether repo is served by GitHub, so a GitHub push
+// key could be lent for it and a missing GitHub credential matters. A hub
+// with no config reads as GitHub: that is the default forge and the direct
+// test construction.
+func (h *ContributeWSHub) fixRepoOnGitHub(repo string) bool {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return true
+	}
+	return h.server.deps.Config.RepoOnGitHub(repo)
+}
+
 // fixLentPushSettings returns the resolved mode and minimum tier.
 func (h *ContributeWSHub) fixLentPushSettings() (mode, minTier string) {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
@@ -99,7 +135,9 @@ func (h *ContributeWSHub) fixLentPushCanMint(repo string) bool {
 // fixLentPushRefusal says why c's relay may not be lent a push key for
 // repo#number. "" means it may. It reads the config, the connection, the
 // stage store and the caches #25016 fills. It never calls GitHub. The
-// caller has already found c's contributor denied (fixAccessDenied).
+// caller has already found c's contributor denied (fixAccessDenied), or
+// allowed with a relay that holds no GitHub credential of its own
+// (hivecommons/hive#26397).
 func (h *ContributeWSHub) fixLentPushRefusal(c *ContributorConnection, repo string, number int, now time.Time) string {
 	mode, minTier := h.fixLentPushSettings()
 	if mode == config.FixLentPushOff {
@@ -142,12 +180,28 @@ func (h *ContributeWSHub) fixLentPushRefusal(c *ContributorConnection, repo stri
 	if hasRec && rec.LentPushRefusedHead != "" && strings.EqualFold(rec.LentPushRefusedHead, facts.headSHA) {
 		return "refused-at-head"
 	}
-	if mode == config.FixLentPushFallback && !h.fixNoPusher(repo, number) {
+	if mode == config.FixLentPushFallback && !h.fixNoPusher(repo, number) &&
+		!h.fixLentPushNoWaitFor(c, login, repo, number) {
 		if !hasRec || rec.EnteredAt.IsZero() || now.Sub(rec.EnteredAt) < fixLentPushWait {
 			return "waiting-for-pusher"
 		}
 	}
 	return ""
+}
+
+// fixLentPushNoWaitFor reports whether the fallback wait (fixLentPushWait)
+// must not hold repo#number back from c's relay (hivecommons/hive#26397):
+// the relay declares it holds no GitHub credential of its own while its
+// login already has push access to the PR. The lent key then grants nothing
+// the login lacks, and this relay can never be the "pusher with its own
+// login" the hour waits for — waiting would only cool the PR down for
+// nothing. It reads the access caches only, never GitHub.
+func (h *ContributeWSHub) fixLentPushNoWaitFor(c *ContributorConnection, login, repo string, number int) bool {
+	if !relayLacksOwnGitHubCredential(c) {
+		return false
+	}
+	a, ok := h.fixCachedPushAccess(login, repo, number)
+	return ok && a == fixAccessAllowed
 }
 
 // fixLentPushFacts reads the cached PR facts and login's permission level
@@ -178,20 +232,43 @@ func (h *ContributeWSHub) fixLentPushFacts(login, repo string, number int) (fact
 // fixTakeFor says how c's relay (login) may take repo#number. author is the
 // PR's author from the stage record (may be empty). It may read GitHub, so
 // it never runs under the scheduler's lock. A nil c is never lent a key.
+//
+// A relay that holds no GitHub credential of its own
+// (relayLacksOwnGitHubCredential, hivecommons/hive#26397) can never cash an
+// own-login push, whatever the login's permissions: its container's git
+// credential helper answers an empty password and GitHub refuses the push.
+// For such a relay an allowed or unchecked login is no better than a denied
+// one — it takes the PR only lent a key, and otherwise the PR stays queued
+// for a relay that can push. On a repository not served by GitHub there is
+// no key to lend and no GitHub credential to miss, so the rule does not
+// apply.
 func (h *ContributeWSHub) fixTakeFor(ctx context.Context, c *ContributorConnection, login, repo string, number int, author string) fixTake {
-	switch h.fixPushAccessFor(ctx, login, repo, number) {
-	case fixAccessDenied:
+	lent := func() fixTake {
 		if c != nil && h.fixLendable(c, login, repo, number) {
 			return fixTakeLent
 		}
 		return fixTakeNo
+	}
+	noCredential := relayLacksOwnGitHubCredential(c) && h.fixRepoOnGitHub(repo)
+	switch h.fixPushAccessFor(ctx, login, repo, number) {
+	case fixAccessDenied:
+		return lent()
 	case fixAccessUnknown:
 		// GitHub is unreadable: only the author is offered it this time,
-		// and an unknown answer is never a lent case.
-		if author != "" && strings.EqualFold(author, login) {
+		// and an unknown answer is never a lent case. The author exception
+		// is an own-push hope a relay with no credential cannot cash
+		// (#26397), so that relay falls through to lending like a denied
+		// login.
+		if !noCredential && author != "" && strings.EqualFold(author, login) {
 			return fixTakeOwn
 		}
+		if noCredential {
+			return lent()
+		}
 		return fixTakeNo
+	}
+	if noCredential {
+		return lent()
 	}
 	return fixTakeOwn // allowed, or unchecked
 }

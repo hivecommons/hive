@@ -2207,6 +2207,38 @@ function detectRelayVersion() {
   }
 }
 
+// ownsGitHubCredential() — does this relay hold a GitHub credential of its
+// own, one a `git push` outside any task would actually authenticate with?
+//
+// In a hive contributor container the launcher (bin/contributor-agent.sh)
+// bakes the launch-time GH_TOKEN into the git credential helper it configures
+// globally; GH_TOKEN empty at launch is a supported state and leaves that
+// helper answering an EMPTY password, which GitHub refuses ("Invalid username
+// or token"). Task-delivered tokens (the GH_TOKEN_CACHE a task_assign or
+// token_refresh writes) are lent per task and revoked with it, so they are
+// NOT the relay's own.
+//
+// Returns true when a credential is present, false when the hive credential
+// helper exists and provably holds no token, and null when the relay cannot
+// tell (no helper and no token env — a local-mode relay whose host git
+// configuration is not the relay's to inspect). Only the false answer is
+// actionable (hivecommons/hive#26397): it is declared as the
+// no_own_github_credential_v1 capability so the hub never hands this relay a
+// non-lent fix-pr it could never push.
+function ownsGitHubCredential() {
+  if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) return true;
+  const helper = process.env.HIVE_GIT_CREDENTIAL_HELPER ||
+    path.join(process.env.HOME || require('os').homedir() || '', '.git-credential-hive');
+  let raw;
+  try {
+    raw = fs.readFileSync(helper, 'utf8');
+  } catch (_) {
+    return null; // No hive helper: not ours to judge (local mode).
+  }
+  const m = /^password=(.*)$/m.exec(raw);
+  return !!(m && m[1].trim());
+}
+
 // RELAY_CAPABILITIES is this relay's OUTBOUND capability set — the mirror of the
 // hub's server_capabilities (kubestellar/hive#6954). It is DECLARED to the hub in
 // auth_response so the hub gates on what the relay ADVERTISES, not on a
@@ -2222,9 +2254,14 @@ function detectRelayVersion() {
 // contributorProtocolVersion), so RELAY_PROTOCOL_VERSION is deliberately NOT
 // bumped here and stays in step with the hub, keeping
 // TestRelayProtocolVersionMatchesHub honest. Lent push is advertised only
-// outside admission checks and when Git is at least 2.31.
+// outside admission checks and when Git is at least 2.31. A relay that
+// provably holds no GitHub credential of its own says so
+// (hivecommons/hive#26397): an old hub ignores the token, a new one lends the
+// rework a push key or leaves it queued instead of handing out work the relay
+// could never push.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1'];
 if (!CHECK_ADMISSION && fixPush.supportsGit()) RELAY_CAPABILITIES.push('fix_lent_push_v1');
+if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.push('no_own_github_credential_v1');
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
 // When one of this contributor's earlier PRs goes red the hub pushes a
@@ -19498,6 +19535,11 @@ if (CHECK_ADMISSION) {
     // test can assert the relay advertises quota_preflight_v1 rather than the hub
     // inferring it from the protocol version.
     RELAY_CAPABILITIES,
+    // Whether this relay holds a GitHub credential of its own
+    // (hivecommons/hive#26397): true, false, or null when it cannot tell.
+    // Exported so the no_own_github_credential_v1 declaration is tested
+    // behaviourally here, not just asserted from the Go side.
+    ownsGitHubCredential,
     parseProtocolVersion,
     classifyPeerProtocol,
     warnOnProtocolDrift,

@@ -325,7 +325,9 @@ func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool)
 //     be pushed;
 //  4. otherwise the relay's contributor must be able to push to the PR's
 //     head branch, or the hive must be willing to lend the relay a push key
-//     for it (fixTakeFor, hivecommons/hive#25022).
+//     for it (fixTakeFor, hivecommons/hive#25022). A relay that holds no
+//     GitHub credential of its own can never cash an own-login push, so for
+//     it every GitHub PR is lend-or-nothing (hivecommons/hive#26397).
 //
 // One fixPRStateTimeout deadline bounds the whole pass: a PR not read in
 // time counts as unknown. The map is rebuilt on each dispatch turn; the
