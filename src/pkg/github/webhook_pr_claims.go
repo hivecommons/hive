@@ -236,7 +236,21 @@ func (l *ClaimLedger) ApplyPRDelivery(d PRClaimDelivery) (recorded, released int
 			dropped[key] = true
 		}
 	}
+	// This PR's waiting claims are re-recorded below if it is still open
+	// and still names the issue; a closed or merged PR must not wait.
+	waitingKeys := make([]string, 0, len(l.displaced))
+	for key := range l.displaced {
+		waitingKeys = append(waitingKeys, key)
+	}
+	for _, key := range waitingKeys {
+		l.forgetDisplacedLocked(key, d.Repo, d.Number)
+	}
 	if d.State == PRStateClosed {
+		// Another open PR that covers the same issue takes the slot back
+		// (hivecommons/hive#26307).
+		for key := range dropped {
+			l.promoteDisplacedLocked(key)
+		}
 		return 0, len(dropped)
 	}
 	for _, c := range d.Claims {
@@ -262,6 +276,10 @@ func (l *ClaimLedger) ApplyPRDelivery(d PRClaimDelivery) (recorded, released int
 			recorded++
 			delete(dropped, c.Key())
 		}
+	}
+	// An issue this PR stopped naming goes to another open PR that covers it.
+	for key := range dropped {
+		l.promoteDisplacedLocked(key)
 	}
 	return recorded, len(dropped)
 }
