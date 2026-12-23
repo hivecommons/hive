@@ -80,45 +80,10 @@ async function fetchJson(endpoint, fallback = '{}') {
   }
 }
 
-// The snapshot page needs no sign-in, but /api/status is the signed-in
-// payload: its deepHealth file_locks check carries the raw error text of a
-// failed lock replacement, which names absolute paths (#26437). Bake that
-// check with the wording of the public /api/health/deep instead, or with no
-// detail when the public check is absent. A status without the check is baked
-// byte for byte as fetched.
-function publicStatusLiteral(statusRaw, parsedStatus, publicHealthRaw) {
-  const checks = parsedStatus && parsedStatus.deepHealth && parsedStatus.deepHealth.checks;
-  if (!Array.isArray(checks) || !checks.some((check) => check && check.name === 'file_locks')) {
-    return statusRaw;
-  }
-  let publicCheck;
-  try {
-    const publicHealth = JSON.parse(publicHealthRaw || '{}');
-    publicCheck = publicHealth && publicHealth.checks && publicHealth.checks.file_locks;
-  } catch {
-    publicCheck = undefined;
-  }
-  for (const check of checks) {
-    if (!check || check.name !== 'file_locks') continue;
-    if (publicCheck && typeof publicCheck.detail === 'string') {
-      check.detail = publicCheck.detail;
-    } else {
-      delete check.detail;
-    }
-  }
-  // Escaped as Go's encoder does, so no string can close the inline script.
-  return JSON.stringify(parsedStatus)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-}
-
 async function main() {
   console.log(`Fetching data from ${dashboardUrl} (mode: ${snapshotMode})...`);
 
-  const [statusRaw, historyRaw, trendsRaw, timelineRaw, configRaw, versionRaw, nousStatusRaw, nousLedgerRaw, nousPrinciplesRaw, kbStatsRaw, kbFactsRaw, contributorsRaw, leaderboardRaw, auditRaw, publicHealthRaw] = await Promise.all([
+  const [statusRaw, historyRaw, trendsRaw, timelineRaw, configRaw, versionRaw, nousStatusRaw, nousLedgerRaw, nousPrinciplesRaw, kbStatsRaw, kbFactsRaw, contributorsRaw, leaderboardRaw, auditRaw] = await Promise.all([
     fetchJson('/api/status'),
     fetchJson('/api/history', '[]'),
     fetchJson('/api/trends?range=week', '[]'),
@@ -137,9 +102,6 @@ async function main() {
     // at "Loading…" forever in the read-only preview. (/api/inception/state
     // was retired with the inception API and now answers 410.)
     fetchJson('/api/audit', '{"entries":[]}'),
-    // The public form of the deep health checks, for the file_locks wording
-    // the page may show (see publicStatusLiteral).
-    fetchJson('/api/health/deep'),
   ]);
 
   // Validate status
@@ -161,8 +123,6 @@ async function main() {
   if (parsedStatus && parsedStatus.error) {
     console.warn(`WARNING: /api/status returned an error payload (${parsedStatus.error}); snapshot will render with no live GitHub App / repo-target state baked in.`);
   }
-
-  const statusLiteral = publicStatusLiteral(statusRaw, parsedStatus, publicHealthRaw);
 
   const config = JSON.parse(configRaw || '{}');
   const projectName = config.projectName || 'Hive';
@@ -350,7 +310,10 @@ async function main() {
     // zero/false/"" values), and render()'s own truthy checks already treat
     // that omission as "no problem" — so no extra normalization is needed
     // here for the App-install / repo-target banners to read true state.
-    var _snapStatus = ${statusLiteral};
+    // The status is the signed-in payload, and this page needs no sign-in:
+    // whether a published snapshot should carry check details (such as the
+    // file_locks error text) is a separate decision for the owner (#26437).
+    var _snapStatus = ${statusRaw};
     render(_snapStatus);
 
     // Render Experiment Lab (Nous)

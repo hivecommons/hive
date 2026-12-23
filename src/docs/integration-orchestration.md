@@ -665,10 +665,7 @@ and the hivectl profiles file. Those are not replaced automatically.
 `GET /api/health` and `GET /api/health/deep` need no sign-in, so they give
 each lock file's base name and a `reason` (`busy`, `replace_failed` or
 `replaced`) and never its path or the error text of a failed replacement. The
-error text is in the health summary behind the header pill. `GET /api/snapshot`
-and the baked `/snapshot` page, which need no sign-in when `hub.auto_snapshot`
-is on, carry that health summary with the `file_locks` check's detail in the
-same public wording.
+error text is in the health summary behind the header pill.
 
 ## Existing merge train visibility
 
