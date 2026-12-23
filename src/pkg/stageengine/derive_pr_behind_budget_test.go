@@ -73,6 +73,13 @@ func TestClassifyStageBehindBudgetNeedsReadyHead(t *testing.T) {
 			detail:    stageDetail{VerdictKnown: true, Verdict: prstage.ReviewVerdict{Configured: true, Verdict: "incomplete"}},
 			wantStage: stagelabels.ReviewPending,
 		},
+		{
+			name:       "configured review with every reviewer paused is review-pending, naming the pause",
+			lane:       stageLaneContributor,
+			detail:     stageDetail{VerdictKnown: true, Verdict: prstage.ReviewVerdict{Configured: true, Verdict: "incomplete", ReviewPaused: true}},
+			wantStage:  stagelabels.ReviewPending,
+			wantReason: stagelabels.ReviewersPausedReason,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ClassifyStage(stageObservation{Lane: tc.lane, HeadSHA: head, Reason: autoMergeReasonBehindBudgetExhausted, Detail: tc.detail})
