@@ -15,8 +15,9 @@ import (
 // of its own.
 
 // relayOrdinaryIsDue reports whether the guard makes an ordinary item due:
-// run priority items were handed out in a row and ordinaryAfter is
-// hub.priority_items.ordinary_after. 0 turns the guard off, as on the lanes.
+// run priority items were handed out in a row and ordinaryAfter is the
+// ordinary_after setting of hub.priority_items. 0 turns the guard off, as
+// on the lanes.
 func relayOrdinaryIsDue(run, ordinaryAfter int) bool {
 	return ordinaryAfter > 0 && run >= ordinaryAfter
 }

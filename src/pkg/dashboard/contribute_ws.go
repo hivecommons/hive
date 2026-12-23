@@ -2185,8 +2185,8 @@ type ContributeWSHub struct {
 	standbyMu         sync.Mutex
 	selectMu          sync.Mutex
 	// relayPriorityRun counts, per role, the priority items handed out in a
-	// row on the relay path; it backs the ordinary-item guard of
-	// hub.priority_items.ordinary_after (hivecommons/hive#26453,
+	// row on the relay path; it backs the ordinary-item guard of the
+	// ordinary_after setting of hub.priority_items (hivecommons/hive#26453,
 	// contribute_select_priority.go). In memory only: a restart starts the
 	// count again. relayPriorityMu guards it and is a leaf lock.
 	relayPriorityMu  sync.Mutex
