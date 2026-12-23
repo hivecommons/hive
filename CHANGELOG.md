@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.374.7)
+
+### Fixed
+
+- With the new opt-in `auto_merge.ci_rerun.enabled` (off by default) the hive re-runs the CI of a pull request a worker found nothing to change on, and an optional check that timed out, at most twice per head and never a cancelled run, and hands the pull request to a person with the reason when that does not help. A "nothing to change" withhold also lifts on a new change request, a conflict or a changed check. A required check no job reports is named, hive-authored pull requests no longer stay queued behind a front that already merged, and board rows name the real blocker ([#26368](https://github.com/hivecommons/hive/issues/26368), [#26370](https://github.com/hivecommons/hive/issues/26370), [#26371](https://github.com/hivecommons/hive/issues/26371), [#26372](https://github.com/hivecommons/hive/issues/26372)).
+
+## 2026-12-23 (v6.374.6)
+
+### Fixed
+
+- The open-PR guard's listing refused below the GitHub API critical reserve (or shed by the pacing transport, or answered with a GitHub rate limit) now logs a Debug deferral instead of a WARN: the guard still admits the claim on ledger evidence alone, but a sustained API budget crunch no longer files an `open_pr_guard_listing_failed` fleet report once per failure window — the same stand-down the verify-close sweep already applies; other listing failures still report ([#26393](https://github.com/hivecommons/hive/issues/26393)).
+
 ## 2026-12-23 (v6.374.5)
 
 ### Fixed

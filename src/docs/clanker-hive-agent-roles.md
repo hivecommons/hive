@@ -553,7 +553,13 @@ ledger, for every role. Until that head moves the pull request is withheld from
 the fix lanes with reason `pr_superseded` or `pr_no_work_needed` (the relay's
 `no_work_verdict` key) instead of being offered to the next worker, the claim
 endpoint refuses it `not_in_lane` with that `withheld_reason`, and the
-websocket fix dispatcher skips it too (a person's reroute still goes out). The
+websocket fix dispatcher skips it too (a person's reroute still goes out). A
+`no_work_needed` record also lifts on the same head when a review newer than it
+asks for changes, when the pull request starts to conflict with its base, or
+when its checks settle with a different result; a re-run that ends the same way
+is not new. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
+on re-runs the red runs itself, except cancelled ones (see
+[hive-merge](hive-merge.md)); otherwise a person does. The
 release answer reports what happened under `no_work`: `outcome`, `withheld`,
 `withheld_reason`, `head_sha`, and for a superseded report `superseded_by`,
 `resolution` (`closed`, `parked`, `already-parked`, `suppressed`, `kept`,
@@ -811,7 +817,9 @@ status is one of:
   own when its head or stage changes. On an issue lane, a pull request a fixer
   already released as `superseded` or `no_work_needed` answers the same way,
   with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
-  head moves.
+  head moves. A `pr_no_work_needed` withhold also lifts on the same head when a
+  newer review asks for changes, the pull request starts to conflict with its
+  base, or its checks settle with a different result.
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone
