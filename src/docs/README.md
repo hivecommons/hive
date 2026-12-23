@@ -48,7 +48,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - [Operator reference](operator-reference.md) — top-level config blocks, hive flags/env, GitHub token scopes, and image provenance.
 - [Token mint](token-mint.md) — the opt-in `mint:` block (`pkg/mint`): what a minted token grants, key lifecycle, and the trust boundary an operator must get right before enabling it. Companion to [ADR-0007](adr/0007-token-mint.md).
 - [Changelog](../../CHANGELOG.md) — recent user-visible changes and release notes.
-- [Release channels](release-channels.md) — `stable`/`candidate`/`edge` moving image tags, per-line channel ownership (`v6` → `candidate`, `v7` → `edge`, the promotion workflow → `stable` and `latest`, `v5` → transitional `latest` only, `v4` → none), switching a hive to a channel, and the version pill.
+- [Release channels](release-channels.md) — `stable`/`candidate`/`edge` moving image tags, per-line channel ownership (`v6` → `candidate`, `v7` → `edge`, the promotion workflow → `stable` and `latest`, `v5` and `v4` → none), switching a hive to a channel, and the version pill.
 - [Digest-verifiable rollback](release-rollback.md) - the operator runbook for pinning a hive back to a prior immutable short-SHA build for all three images (`hive`, `hive-contributor`, `hive-hub`), stopping the hub automation that would undo it, and verifying by digest rather than by tag that the pin landed on the running spoke.
 - [v5 GA readiness bar](v5-ga.md) — measurable release-train, migration, safety, and governance criteria that must be evidenced before v5 can be promoted beyond the active-development `edge` channel.
 - [v5 GA candidate week sequencing](v5-candidate-week.md) — dependency-ordered plan for the remaining human-gated GA-bar steps: candidate-SHA designation, candidate-pinned measurements, the two bound exercises, and the v4 freeze evaluation.
@@ -124,6 +124,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - **[Hub](hosted-hub.md):** the service that registers hives, receives their periodic status reports (heartbeats), and shows the fleet.
 - **[Contributors and ClankeR relay](contributor-relay.md):** a way for trusted contributors to donate compute and run delegated work with permissions checked by the hub.
 - **[Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md):** the default-deny grant model, `role-trust` and `role-work`, the role-to-lane table and claims, `bin/reviewer-farm.sh`, external review verdicts, the `ci-maintainer` lane, and the `hive-doctor` role with its filing caps.
+- **[Clanker autoscaler](clanker-autoscaler.md):** the process that sizes a fleet of ClankeR worker Deployments on Kubernetes: the single-owner rule (no KEDA `ScaledObject` or HPA on a Deployment it manages), hold on a bad read, the utilisation gate, bounded scale-up steps, and every knob with its default.
 - **[Contributor MCP trust tiers](contributor-mcp-trust.md):** the trust tiers, claim and filing caps, kill switch, rate limits and audit log the contributor MCP will enforce on external agents once its claim/submit tools (#25286) wire the policy in; nothing calls it yet.
 
 ## How it works

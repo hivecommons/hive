@@ -177,8 +177,8 @@ func TestMergeTrainPushOnSeatedHeadStillEjects(t *testing.T) {
 }
 
 // TestMergeTrainSiblingsKeepOrderAfterFrontMerge: the front merges and the
-// train updates the behind members; they keep their seats in order rather
-// than all being ejected for the update.
+// train updates the incoming front only; the members keep their seats in
+// order rather than being ejected for the update.
 func TestMergeTrainSiblingsKeepOrderAfterFrontMerge(t *testing.T) {
 	c, api, prs, now, logs := mtRefreshTrain(t)
 	plan := plan0(c, prs)
@@ -187,11 +187,12 @@ func TestMergeTrainSiblingsKeepOrderAfterFrontMerge(t *testing.T) {
 	updates := append([]int(nil), api.updates...)
 	api.closed = map[int]bool{31: true}
 	api.mu.Unlock()
-	if !reflect.DeepEqual(updates, []int{32, 33}) {
-		t.Fatalf("update-branch on %v, want [32 33]", updates)
+	// Only the incoming front gets a new head (hivecommons/hive#26258):
+	// #33 is updated when it fronts, not once per merge ahead of it.
+	if !reflect.DeepEqual(updates, []int{32}) {
+		t.Fatalf("update-branch on %v, want [32]", updates)
 	}
 	mtMoveHead(api, prs[1], "sha32b")
-	mtMoveHead(api, prs[2], "sha33b")
 	*now = now.Add(10 * time.Minute)
 	plan = plan0(c, prs[1:])
 	if !plan.isFront(32) || !plan.isSibling(33) {
