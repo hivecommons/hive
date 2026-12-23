@@ -133,12 +133,16 @@ HIVE_K8S_ISOLATION=hardened HIVE_K8S_EGRESS_FQDN_POLICY=cilium \
 The generator then emits, **next to** the standard NetworkPolicy, a
 `CiliumNetworkPolicy` whose `toFQDNs` name the worker's destinations exactly:
 the hive, GitHub (`github.com` and `api.github.com`), and the model endpoint.
-For `just contribute-k8s` the model endpoint is `ANTHROPIC_BASE_URL` or a
-litellm `HIVE_LITELLM_ENDPOINT` when either is set, `api.anthropic.com` for a
-plain claude backend, and whatever `HIVE_K8S_EGRESS_FQDN_HOSTS` names for a
-backend that picks its provider's host from its own configuration (goose,
-cline). For `just contribute-k8s-brokered` it is the broker's two configured
-URLs; the task pod needs no host names, its policy names the broker pod.
+A comma-separated `HIVE_HUB` (one registration token per hub) names every
+hub's host; with `HIVE_HUB` unset the named hive is the default public hive
+the relay dials. For `just contribute-k8s` the model endpoint is
+`ANTHROPIC_BASE_URL` or a litellm `HIVE_LITELLM_ENDPOINT` when either is set,
+`api.anthropic.com` for a plain claude backend, and whatever
+`HIVE_K8S_EGRESS_FQDN_HOSTS` names for a backend that picks its provider's
+host from its own configuration (goose, cline). For
+`just contribute-k8s-brokered` the named destinations are the hive and the
+model endpoint of the recipe's two configured URLs; the task pod needs no
+host names, its policy names the broker pod.
 
 The standard NetworkPolicy keeps its DNS rule and **drops its address rule
 entirely**: Cilium allows whatever either policy allows, so a
