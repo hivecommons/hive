@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.382.1)
+
+### Fixed
+
+- A relay started without `GH_TOKEN` (a supported state) now tells the hub it holds no GitHub credential of its own (`no_own_github_credential_v1`), and the hub stops handing such a relay `fix-pr` rework it could never push: the PR is lent a push key where `hub.contribute_fix_lent_push` allows, otherwise it stays queued for a relay that can push, and in `fallback` mode the relay no longer waits out the hour when its own login already has push access. A rerouted PR follows the same rule, and a PR that closed while queued is still cleared. Rework runs are no longer done and thrown away on a refused `git push`; relays need the updated relay code to declare this ([#26397](https://github.com/hivecommons/hive/issues/26397)).
+- A ClankeR worker that is running but refused for its role (the role is not permitted, or its login has no grant) now shows in All agents as not authorized, with the reason and the owner's Authorize button, instead of being missing as if it were not running ([#26473](https://github.com/hivecommons/hive/issues/26473)).
+
 ## 2026-12-23 (v6.382.0)
 
 ### Added

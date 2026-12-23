@@ -235,6 +235,10 @@ func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *githu
 			"Nothing to adjudicate — stand down this kick. Do NOT go hunting for other work.\n", idleReason
 	}
 
+	// The rows this kick hands the in-pod adjudicator are its own for the
+	// hold window: a farm adjudicator is not offered them meanwhile.
+	noteReviewerLaneInPodOffer(time.Now())
+
 	// The shipped template renders the same contract from
 	// pkg/policies/defaults/reviewer-lane.md. It is proven byte-identical to the
 	// fallback below by TestReviewerLaneTemplate_ByteIdenticalToBuilder, so this
@@ -434,6 +438,27 @@ type ciFailingRow struct {
 // ci-failing.json bytes, unsorted; formatReviewerWorkList renders them and
 // ReviewerLaneQueuedWork counts them, so the two cannot disagree.
 func reviewerWorkRows(data []byte) []ciFailingRow {
+	all := reviewerLaneAllRows(data)
+	claimed := reviewerLaneFarmClaimed.Load()
+	if claimed == nil {
+		return all
+	}
+	// A farm adjudicator holds a live lane claim on the row
+	// (hivecommons/hive#26216): it is that worker's, so it is left out of
+	// the in-pod work list and count until the claim is released or expires.
+	rows := make([]ciFailingRow, 0, len(all))
+	for _, row := range all {
+		if (*claimed)(row.Repo, row.Number) {
+			continue
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// reviewerLaneAllRows is every row awaiting adjudication, whoever is working
+// it: escalated, hive-authored, and carrying none of the three verdict labels.
+func reviewerLaneAllRows(data []byte) []ciFailingRow {
 	var payload struct {
 		Items     []ciFailingRow `json:"ci_failing"`
 		Escalated []ciFailingRow `json:"escalated"`
@@ -509,19 +534,7 @@ func formatReviewerWorkList(data []byte) string {
 	// ci-failing.json written by an older hub, or a forge that omitted the
 	// field) sort LAST and keep the old proxy among themselves: an unproven
 	// age must not jump ahead of a measured one.
-	sort.Slice(rows, func(i, j int) bool {
-		a, b := rows[i], rows[j]
-		if a.CreatedAt.IsZero() != b.CreatedAt.IsZero() {
-			return !a.CreatedAt.IsZero()
-		}
-		if !a.CreatedAt.IsZero() && !a.CreatedAt.Equal(b.CreatedAt) {
-			return a.CreatedAt.Before(b.CreatedAt)
-		}
-		if a.Repo != b.Repo {
-			return a.Repo < b.Repo
-		}
-		return a.Number < b.Number
-	})
+	sortReviewerLaneRows(rows)
 
 	var b strings.Builder
 	for i, pr := range rows {
@@ -564,4 +577,22 @@ func orUnknown(v string) string {
 		return "unknown"
 	}
 	return v
+}
+
+// sortReviewerLaneRows orders rows oldest first by true creation time, rows
+// of unknown age last (see formatReviewerWorkList for why).
+func sortReviewerLaneRows(rows []ciFailingRow) {
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.CreatedAt.IsZero() != b.CreatedAt.IsZero() {
+			return !a.CreatedAt.IsZero()
+		}
+		if !a.CreatedAt.IsZero() && !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
+		if a.Repo != b.Repo {
+			return a.Repo < b.Repo
+		}
+		return a.Number < b.Number
+	})
 }
