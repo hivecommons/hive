@@ -26,7 +26,7 @@ History point limits, timestamp cutoffs, incremental cost reads and ETag/304 beh
 | Customers | [`api-reference/customers.md`](api-reference/customers.md) | 13 |
 | Dashboard miscellaneous | [`api-reference/dashboard-misc.md`](api-reference/dashboard-misc.md) | 57 |
 | Hub SaaS | [`api-reference/hub-saas.md`](api-reference/hub-saas.md) | 102 |
-| Hub server | [`api-reference/hub-server.md`](api-reference/hub-server.md) | 50 |
+| Hub server | [`api-reference/hub-server.md`](api-reference/hub-server.md) | 52 |
 
 ## Health, status, events
 
@@ -746,4 +746,6 @@ always resolved server-side from the validated token.
 | `GET` | `/cncf-reference-architecture/bluefin` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1989` |
 | `GET` | `/{$}` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2006` |
 | `GET` | `/og-card.png` | Hub handler-specific | OGCard | `pkg/hub/server.go:2011` |
+| `GET` | `/healthz` | Public | Hub liveness probe ([#26022](https://github.com/hivecommons/hive/issues/26022)): static — answers 200 `{"status":"ok"}` whenever the hub's HTTP server answers, and deliberately checks nothing, because a restart is the only remedy liveness has and none of the hub's failure modes is fixed by one. Unauthenticated like the spoke's public probe paths; the `hive-hub` Deployment's livenessProbe points here | `pkg/hub/probes.go` |
+| `GET` | `/readyz` | Public | Hub readiness probe ([#26022](https://github.com/hivecommons/hive/issues/26022)): 200 with `{status, customer_store, registry_save_ok_at}` when the hub can do its job, 503 `{"status":"not_ready","reasons":[…]}` when it cannot — the colony customer store must be open (not json fallback mode), the registry save loop alive (it stamps a tick every 30 s) and its most recent save attempt successful, and the process not shutting down. The `hive-hub` Deployment's readinessProbe points here; see [Hub deployment](hub-deployment.md#health-and-readiness-endpoints) | `pkg/hub/probes.go` |
 | `GET` | `/` | Public | Static asset fallback (`http.FileServerFS` over the embedded `static/` tree) for any path no other route claims | `pkg/hub/server.go:2013` |
