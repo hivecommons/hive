@@ -123,7 +123,12 @@ func blockedOutsideFilterReason(reason string) string {
 // rememberBlockedOutside records, for the next enumeration, the
 // outside-event reason the sweep read from a comment marker: the
 // enumeration reads only issue bodies, and the relay's marker is a comment.
+// It drops any remembered owner-action reason: blockedReasonFor reads that
+// one first, so an issue whose newest marker moved from owner-action to
+// outside-event (hivecommons/hive#26504) would otherwise keep reading as
+// waiting on its owner.
 func (c *Client) rememberBlockedOutside(repo string, number int, reason string) {
+	c.blockedOwnerReasons.Delete(blockedOwnerKey(repo, number))
 	c.blockedOutsideReasons.Store(blockedOwnerKey(repo, number), cleanBlockedOwnerReason(reason))
 }
 

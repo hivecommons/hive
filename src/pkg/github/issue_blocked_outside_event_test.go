@@ -245,3 +245,78 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 		t.Fatalf("enumeration reason = %q", got)
 	}
 }
+
+// An issue whose newest marker changes kind keeps only the newest kind's
+// remembered reason: blockedReasonFor reads the owner-action memory first, so
+// a stale owner reason left behind would hide the outside event the issue now
+// waits on (the migration path of hivecommons/hive#26504), and an artifact
+// marker clears both.
+func TestReconcileBlockedIssuesMarkerKindTransitionForgetsOtherKind(t *testing.T) {
+	comments := map[string][]string{
+		// Owner-action first, outside-event newest.
+		"/repos/o/r/issues/94/comments": {
+			"relay\n" + BlockedOwnerMarker("a maintainer to decide the release cadence"),
+			"relay\n" + BlockedOutsideEventMarker("the first outside usage report", time.Time{}),
+		},
+		// Outside-event first, owner-action newest.
+		"/repos/o/r/issues/95/comments": {
+			"relay\n" + BlockedOutsideEventMarker("an upstream CLI release", time.Time{}),
+			"relay\n" + BlockedOwnerMarker("the owner to rotate the token"),
+		},
+		// Outside-event first, artifact newest.
+		"/repos/o/r/issues/96/comments": {
+			"relay\n" + BlockedOutsideEventMarker("an upstream CLI release", time.Time{}),
+			"relay\n" + BlockedArtifactMarker("release-notes"),
+		},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments"):
+			out := []map[string]any{}
+			for i, b := range comments[r.URL.Path] {
+				out = append(out, map[string]any{"id": i + 1, "body": b})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
+			_, _ = io.WriteString(w, `{"id":9}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	// What earlier sweeps remembered, before each newest marker was posted.
+	c.rememberBlockedOwner("o/r", 94, "a maintainer to decide the release cadence")
+	c.rememberBlockedOutside("o/r", 95, "an upstream CLI release")
+	c.rememberBlockedOutside("o/r", 96, "an upstream CLI release")
+	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
+		"o/r": {Issues: []RepoWorkIssue{
+			{Repo: "o/r", Number: 94, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"},
+			{Repo: "o/r", Number: 95, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"},
+			{Repo: "o/r", Number: 96, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"},
+		}},
+	}}
+	_ = ReconcileBlockedIssues(context.Background(), c, result, nil)
+
+	if got, want := c.blockedReasonFor("o/r", 94, ""), "blocked outside-event: the first outside usage report"; got != want {
+		t.Errorf("owner→outside reason = %q, want %q", got, want)
+	}
+	if _, ok := c.blockedOwnerReasons.Load(blockedOwnerKey("o/r", 94)); ok {
+		t.Errorf("owner→outside kept the stale owner-action reason")
+	}
+	if got, want := c.blockedReasonFor("o/r", 95, ""), blockedOwnerFilterReason("the owner to rotate the token"); got != want {
+		t.Errorf("outside→owner reason = %q, want %q", got, want)
+	}
+	if _, ok := c.blockedOutsideReasons.Load(blockedOwnerKey("o/r", 95)); ok {
+		t.Errorf("outside→owner kept the stale outside-event reason")
+	}
+	if _, ok := c.blockedOutsideReasons.Load(blockedOwnerKey("o/r", 96)); ok {
+		t.Errorf("outside→artifact kept the stale outside-event reason")
+	}
+}

@@ -809,6 +809,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		}
 		if !ok && artifact {
 			c.forgetBlockedOwner(t.repo, t.number)
+			c.forgetBlockedOutside(t.repo, t.number)
 			reconcileBlockedArtifact(ctx, c, t, artifactName, artifactLanded, &res, logger)
 			continue
 		}
@@ -1173,15 +1174,18 @@ func blockedFilterReasonFor(repo string, number int, body string) string {
 	return blockedFilterReason(body)
 }
 
-// blockedOwnerKey keys the owner-action reason cache.
+// blockedOwnerKey keys the owner-action and outside-event reason caches.
 func blockedOwnerKey(repo string, number int) string {
 	return strings.ToLower(repo) + "#" + strconv.Itoa(number)
 }
 
 // rememberBlockedOwner records, for the next enumeration, the owner-action
 // reason the sweep read from a comment marker: the enumeration reads only
-// issue bodies, and the relay's marker is a comment.
+// issue bodies, and the relay's marker is a comment. It drops any remembered
+// outside-event reason, so a newer owner-action marker is not hidden behind
+// an older one of the other kind.
 func (c *Client) rememberBlockedOwner(repo string, number int, reason string) {
+	c.blockedOutsideReasons.Delete(blockedOwnerKey(repo, number))
 	c.blockedOwnerReasons.Store(blockedOwnerKey(repo, number), cleanBlockedOwnerReason(reason))
 }
 
