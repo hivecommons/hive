@@ -116,6 +116,23 @@ type ContributeConfig struct {
 	// leave it to the stage engine and the lane's own workers
 	// (0/unset = DefaultRelayReworkMaxHandouts). Never below ReworkRequeueMax.
 	RelayReworkMaxHandouts int `yaml:"relay_rework_max_handouts,omitempty" json:"relay_rework_max_handouts,omitempty"`
+	// HiveAuthoredRework decides whether the PRs this hive opened itself
+	// (author kind hive) that wait in rework (stage 070 fixing and 072
+	// returned: conflicting, failing checks, changes requested) are offered to
+	// scanner workers, on the REST role-work lane and to relays, instead of
+	// waiting for the hive's one resident fixer (hivecommons/hive#26253). One
+	// worker per pull request: the resident fixer yields to a worker that
+	// holds the PR and a PR the fixer is working is withheld. Unset = on.
+	// Off restores the lane as it was: owner-authored 072 rows only.
+	// Resolved by HiveAuthoredReworkEnabled.
+	HiveAuthoredRework *bool `yaml:"hive_authored_rework,omitempty" json:"hive_authored_rework,omitempty"`
+	// ReworkBaseOnlyLast orders rework whose only problem is its base (a
+	// conflict or needs-rebase, no failing check and no changes requested)
+	// after rework with a defect of its own, inside each priority class, so
+	// a worker is not spent on a rebase the next sibling merge undoes
+	// (hivecommons/hive#26253). Unset = on. Resolved by
+	// ReworkBaseOnlyLastEnabled.
+	ReworkBaseOnlyLast *bool `yaml:"rework_base_only_last,omitempty" json:"rework_base_only_last,omitempty"`
 	// ContributorRoundRobin decides whether new work (an unclaimed actionable
 	// issue, or PR rework nobody holds) is shared in turn across the
 	// contributors that have an idle, eligible worker asking for it, instead
@@ -135,6 +152,16 @@ type ContributeConfig struct {
 	// after it the rework is shared in turn like any new work. Go duration.
 	// Unset = ReworkAuthorFirstWindow's value, so one number governs both.
 	RoundRobinContinuityWindow string `yaml:"round_robin_continuity_window,omitempty" json:"round_robin_continuity_window,omitempty"`
+}
+
+// HiveAuthoredReworkEnabled resolves contribute.hive_authored_rework (default on).
+func (c ContributeConfig) HiveAuthoredReworkEnabled() bool {
+	return c.HiveAuthoredRework == nil || *c.HiveAuthoredRework
+}
+
+// ReworkBaseOnlyLastEnabled resolves contribute.rework_base_only_last (default on).
+func (c ContributeConfig) ReworkBaseOnlyLastEnabled() bool {
+	return c.ReworkBaseOnlyLast == nil || *c.ReworkBaseOnlyLast
 }
 
 // Defaults of the contributor round-robin (hivecommons/hive#26265).

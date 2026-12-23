@@ -1142,6 +1142,8 @@ decides, not against the Activity Monitor's cached payload:
   ordinary work when there is none), and the hub logs `fix queue: skipped a PR
   a lane worker is fixing` with the holder at debug level. It is dispatchable
   again as soon as the lane claim is released or lapses.
+- **The hive's resident fixer yields, and is yielded to.** See
+  [The resident fixer joins the rule](#the-resident-fixer-joins-the-rule).
 - **Fixing lanes exclude each other on a pull request.** Claims are keyed per
   role, so two roles could each hold the same PR (a `ci-maintainer` on the CI
   queue and a `scanner` on the issue lane). The second role's claim is now
@@ -1267,6 +1269,61 @@ hive-authored one or comments on a later one a person or relay contributor
 opened. It works per repository, so a pair split across two repositories is
 not resolved by it.
 
+### The resident fixer joins the rule
+
+The fix kick the review dispatcher plans for `review.fixer_agent` is a third
+channel that pushes to PR branches, and since
+[#26253](https://github.com/hivecommons/hive/issues/26253) scanner workers are
+offered the PRs it used to have to itself. One pull request has one worker
+across the hive's agents, relays and lane workers:
+
+- **The fixer yields to a worker.** A PR a lane worker claimed or a relay is
+  fixing gets no fix kick: the cycle logs the exclusion
+  `held-by-lane-worker-or-relay` naming the holder, spends no attempt, records
+  no hold, and plans the fix again once the holder lets go. The repair queues
+  that list red and conflicting PRs for the hive's agents (the FIX-BEFORE-NEW
+  block, the shared CI queue, the PR list) mark the same PR `busy` and
+  suggest-only while a worker holds it, the hive's own PRs included.
+- **A worker is not offered a PR the fixer is working.** "Working" is a fix
+  kick that was delivered for the PR's **current head** less than
+  `review.pending_fix_ttl` (2h) ago. Such a PR is withheld on the lane
+  (`in_flight`, "the hive's resident fixer is working this head"), a claim on
+  it is refused naming the fixer agent, it is not dispatched to a relay, and a
+  relay's idle answer counts it under `rework_resident_fixer`. A kick for an
+  older head, or one past its window, holds nothing: the dispatch state keeps
+  a PR's rows for as long as the PR is open, and reading every one of them as
+  a hold would keep most of the hive's rework from the workers for good. A kick
+  that was planned but deferred because the fixer's session is busy holds
+  nothing either.
+- **Lapse returns the PR to both.** A lane claim that expires or is released,
+  a relay's dispatch whose lease ends, and a fix kick past its window each stop
+  holding at once. Nothing has to be cleared by hand.
+- **Restart.** Every side is read from a store that outlives the process: lane
+  claims from the claim ledger, the fixer's kicks from
+  `review-dispatch-state.json`, and a relay's hand-out from the PR's stage
+  record. A relay's dispatch itself is in memory, so after a restart the fixer
+  also leaves alone a PR whose hand-out was booked less than
+  `contribute.rework_requeue_interval` (15m) ago, until the relay reconnects
+  and takes its task back.
+- **The kick decides, not the plan.** A fix is planned early in the eval cycle
+  and its kick goes out later, so the plan's look at who holds the PR can be
+  out of date. Right before the send the hive asks again and records the
+  fixer's hold in one step, under the same lock a lane claim and a relay
+  dispatch are decided under. Whichever comes second is refused: a PR a worker
+  took since the plan gets no kick (`review fix kick not sent` in the log,
+  planned again next cycle), and a claim made while a kick is being sent is
+  answered `held` by the fixer.
+- **When the fixer's hold ends.** The hold lasts as long as the kicked turn,
+  also after the fixer has pushed a new head. It ends when the send fails, when
+  the runtime reports the turn over (even with nothing pushed), or at
+  `review.pending_fix_ttl`.
+- **What this does not cover.** The repair queues give an agent a list of red
+  PRs, not one PR, and record no hold. Such a list says `busy` for a PR a
+  worker holds when the list is written; a worker that claims a listed PR
+  afterwards is not known to that agent. A push that loses such a race is
+  refused by git as a non-fast-forward, and the worker prompt says to add
+  commits and not to force-push.
+
 ## Run a scanner worker
 
 A scanner that is connected only over the relay websocket never sees
@@ -1337,12 +1394,11 @@ ordinary `fix-pr` task at that `ready`. What decides:
 A relay that is still handed nothing is told why: the `filtered` counts of its
 `task_unavailable` answer carry `rework_claimed`, `rework_cannot_push`,
 `rework_author_first`, `rework_other_author`, `rework_cooldown`,
-`rework_handouts_spent`, `rework_operator_hold`, `rework_repo_out_of_scope`,
+`rework_resident_fixer`, `rework_handouts_spent`, `rework_operator_hold`, `rework_repo_out_of_scope`,
 `rework_disabled_repo`, `rework_no_stage_record`, `rework_no_longer_offered`,
 `rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
 filters, and a queue with no issue but with filtered rework answers
-`no_matching_work`, not `queue_empty`. Hive-authored PRs at
-`stage/070-fixing` are not lane rework rows and are not handed out this way. A pod with
+`no_matching_work`, not `queue_empty`. A pod with
 no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
 everything. The lane's own `withheld` rows are never in `items`, and an item
 another live worker holds (`claimed_by`) is skipped and logged once; a claim
@@ -1363,6 +1419,85 @@ lane claim on an issue a relay is working and never hands a relay an issue a
 lane worker holds ([One issue, one worker](#one-issue-one-worker)). On an
 issue the worker also re-checks cover right before the agent's `gh pr create`
 and releases with `covered` instead of opening a duplicate.
+
+**The hive's own pull requests are rework a scanner may take**
+([#26253](https://github.com/hivecommons/hive/issues/26253)). Measured on a
+live hive: 147 pull requests in rework, 111 of them opened by the hive itself,
+68 conflicting or wearing `needs-rebase` (the oldest for more than 15 hours),
+and about 15 scanner workers mostly idle. Nothing offered a hive-authored PR to
+a scanner: the lane admitted this hive's owners' PRs at
+`stage/072-returned-to-contributor` only, and the hive's one resident fixer
+works one PR at a time. With `contribute.hive_authored_rework` on (the
+default) the lane also lists a hive-authored PR at `stage/070-fixing` or
+`stage/072-returned-to-contributor` as a `rework_author_owned` row with
+`hive_authored: true`, so both hand-out paths carry it: a lane worker claims it
+on the REST endpoint and an idle relay is handed it as a `fix-pr` task. Who
+opened the PR does not decide who may rework it. Any contributor's scanner
+that holds the role (and the grant, for a Clanker) may take it; neither
+`contribute.rework_takeover` nor the author's first refusal applies to a
+hive-authored row, since there is no author relay to keep it for.
+
+- **What is a hive-authored row.** The row's author kind is `hive` and the
+  login that opened it is one of the hive's posting identities (the App bot,
+  `project.ai_author`) or one of this hive's owners. A label alone
+  (`author/hive`, `agent/*`) never admits a PR, so a stranger's branch is never
+  handed to a credentialed session.
+- **What is offered.** A row with a defect a push repairs: the branch conflicts
+  with its base or wears `needs-rebase`, a check on the current head is red, or
+  a reviewer asked for changes on it. A row with none of these is not rework.
+  Not offered at all: a fork the hive cannot push, a superseded PR, and a row
+  that waits on a person or a dependency (`needs-human`, `needs-decision`,
+  `blocked`, a draft).
+- **What is withheld, by name.** A row something else has in hand stays in the
+  lane's `withheld` list as `in_flight` with the reason in `detail`: checks
+  still running on the head, an operator hold, a rebase attempt a delivered
+  kick handed to the hive's fixer (until its deadline; an attempt that is only
+  queued behind the fixer's one session holds nothing), a maintainer's
+  rebase-then-merge follow-through, a head
+  the hive deferred to an open incident, and the resident fixer working the
+  head.
+- **One worker per pull request, the resident fixer included.** See
+  [The resident fixer joins the rule](#the-resident-fixer-joins-the-rule).
+- **The credential.** Nothing new is lent. A relay takes the row when its
+  contributor can push the PR's branch with their own login, or when
+  `hub.contribute_fix_lent_push` lends that one task a key (default `off`; this
+  change does not touch it). A lane worker (`bin/scanner-worker.sh`) is lent
+  nothing: it pushes with the git login of its own machine, so the claim is
+  refused `not_in_lane` with `withheld_reason: rework_cannot_push` and the
+  reason in words when that login cannot push the branch, and the caller's
+  later listings move the row to `withheld` instead of offering it again. A
+  relay that cannot push counts the row under `rework_cannot_push`.
+- **Order.** The lane's one order, unchanged: the operator's pin, then
+  [priority items](#priority-items-what-is-handed-out-first) (a counted star, an end-user issue,
+  a high-priority label), then age. Inside one priority class, rework whose
+  only problem is its base (a conflict or `needs-rebase`, no red check, no
+  changes requested; `base_only: true` on the row) is offered after rework
+  with a defect of its own, because the next sibling merge moves the base
+  again and undoes the rebase. `contribute.rework_base_only_last: false` puts
+  age back in charge.
+- **Merge trains.** Only the front of a train should get a new head, and a
+  waiting member whose only problem is its base should be rebased by nobody
+  ([#26263](https://github.com/hivecommons/hive/issues/26263), not built). The
+  lane's verdict has the hook for it (`reworkTrainWithhold`): when the rule
+  exists, a row it withholds is reported `in_flight` with its words and both
+  hand-out paths leave it alone. Until then the base-only ordering above is
+  the whole of it.
+- **What the board shows.** A row a worker holds reads `Remediating` and names
+  the worker (login, role and instance) through the live-holder rule every
+  070 and 072 row follows; the lane row carries `claimed_by`; and the roster
+  lists the item under that worker.
+- **The pushed head.** A worker adds signed-off commits on top of the branch
+  and never force-pushes it. The new head is a new head like any other: the
+  review verdict is keyed by head, so it is reviewed again (or carried only
+  under the content rules that apply to every head), CI runs, and the merge
+  gates read the result. The sign-off check passes mixed sign-offs on a
+  bot-authored PR. A rebase-then-merge follow-through that sees a worker's head
+  fails closed with `foreign-head` instead of merging content the approval
+  never saw.
+
+`contribute.hive_authored_rework: false` restores the lane to this hive's
+owners' 072 rows and switches the resident fixer's half of the one-fixer rule
+off with it.
 
 The worker also announces itself through
 `POST /api/contribute/worker-presence` for its whole life

@@ -55,7 +55,7 @@ func TestPlanReviewDispatch_DeltaReReviewFetchesCompareAndScopesKick(t *testing.
 	redirectReviewPaths(t)
 	writePriorVerdict(t, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", review.VerdictApprove)
 	differ := &fakeDeltaDiffer{diff: review.DeltaDiff{Known: true, Files: []review.DeltaFile{{Path: "pkg/x/x.go", Additions: 40}}}}
-	plan := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionableWithPR("hive-bot"), nil, nil, differ, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionableWithPR("hive-bot"), nil, nil, differ, nil, restoreTestLogger())
 	if len(differ.calls) != 1 || differ.calls[0] != "hivecommons/hive#bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.."+reviewTestSHA {
 		t.Fatalf("compare calls = %v", differ.calls)
 	}
@@ -71,7 +71,7 @@ func TestPlanReviewDispatch_DeltaTrivialRestampIsRecorded(t *testing.T) {
 	redirectReviewPaths(t)
 	writePriorVerdict(t, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", review.VerdictApprove)
 	differ := &fakeDeltaDiffer{diff: review.DeltaDiff{Known: true}}
-	plan := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionableWithPR("hive-bot"), nil, nil, differ, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionableWithPR("hive-bot"), nil, nil, differ, nil, restoreTestLogger())
 	if len(plan.ReviewKicks) != 0 || len(plan.DeltaRestamps) != 1 {
 		t.Fatalf("kicks=%d restamps=%d, want 0/1", len(plan.ReviewKicks), len(plan.DeltaRestamps))
 	}
@@ -85,7 +85,7 @@ func TestPlanReviewDispatch_DeltaTrivialRestampIsRecorded(t *testing.T) {
 	}
 	// The next cycle sees the head as judged: no compare, no kick, no restamp.
 	differ.calls = nil
-	again := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionableWithPR("hive-bot"), nil, nil, differ, restoreTestLogger())
+	again := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionableWithPR("hive-bot"), nil, nil, differ, nil, restoreTestLogger())
 	if len(differ.calls) != 0 || len(again.ReviewKicks) != 0 || len(again.DeltaRestamps) != 0 {
 		t.Fatalf("judged head re-planned: calls=%v kicks=%d restamps=%d", differ.calls, len(again.ReviewKicks), len(again.DeltaRestamps))
 	}
@@ -94,7 +94,7 @@ func TestPlanReviewDispatch_DeltaTrivialRestampIsRecorded(t *testing.T) {
 func TestPlanReviewDispatch_DeltaNotFetchedWithoutPriorOrWhenOff(t *testing.T) {
 	redirectReviewPaths(t)
 	differ := &fakeDeltaDiffer{diff: review.DeltaDiff{Known: true}}
-	plan := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionableWithPR("hive-bot"), nil, nil, differ, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionableWithPR("hive-bot"), nil, nil, differ, nil, restoreTestLogger())
 	if len(differ.calls) != 0 || len(plan.ReviewKicks) != 1 || plan.ReviewKicks[0].DeltaPreviousHead != "" {
 		t.Fatalf("first review touched the compare API or became a delta: calls=%v kicks=%+v", differ.calls, plan.ReviewKicks)
 	}
@@ -103,7 +103,7 @@ func TestPlanReviewDispatch_DeltaNotFetchedWithoutPriorOrWhenOff(t *testing.T) {
 	cfg := reviewSwarmConfig()
 	off := false
 	cfg.Review.DeltaRereview = &off
-	plan = planReviewDispatchWith(context.Background(), cfg, actionableWithPR("hive-bot"), nil, nil, differ, restoreTestLogger())
+	plan = planReviewDispatchWith(context.Background(), cfg, actionableWithPR("hive-bot"), nil, nil, differ, nil, restoreTestLogger())
 	if len(differ.calls) != 0 || len(plan.ReviewKicks) != 1 || plan.ReviewKicks[0].DeltaPreviousHead != "" || len(plan.DeltaRestamps) != 0 {
 		t.Fatalf("delta_rereview: false still planned a delta: calls=%v kicks=%+v restamps=%d", differ.calls, plan.ReviewKicks, len(plan.DeltaRestamps))
 	}
@@ -130,7 +130,7 @@ func TestPlanReviewDispatch_HiveBaseSyncCarriesApprove(t *testing.T) {
 		BaseFiles: []string{"pkg/base/b.go"},
 		PRFiles:   []string{"pkg/x/x.go"},
 	}}
-	plan := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionable, nil, nil, differ, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionable, nil, nil, differ, nil, restoreTestLogger())
 	if len(differ.baseRefs) != 1 || differ.baseRefs[0] != "main" {
 		t.Fatalf("base refs passed to the compare = %v, want [main]", differ.baseRefs)
 	}
@@ -150,7 +150,7 @@ func TestPlanReviewDispatch_HiveBaseSyncCarriesApprove(t *testing.T) {
 	redirectReviewPaths(t)
 	writePriorVerdict(t, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", review.VerdictApprove)
 	differ.diff.PRFiles = append(differ.diff.PRFiles, "pkg/base/b.go")
-	plan = planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionable, nil, nil, differ, restoreTestLogger())
+	plan = planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionable, nil, nil, differ, nil, restoreTestLogger())
 	if len(plan.ReviewKicks) != 1 || len(plan.DeltaRestamps) != 0 || plan.ReviewKicks[0].DeltaPreviousHead == "" {
 		t.Fatalf("intersecting base-sync: kicks=%+v restamps=%d, want one delta kick", plan.ReviewKicks, len(plan.DeltaRestamps))
 	}
