@@ -66,3 +66,8 @@ func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text
 	}
 	return "", "", nil
 }
+
+// prFiledForHelpHeldOverlap is a stub. Step 3 of the issue replaces it.
+func (c *Client) prFiledForHelpHeldOverlap(ctx context.Context, owner, repo, base, head, agent string, released func(createdAt time.Time) bool) (target, filer, file string) {
+	return "", "", ""
+}
