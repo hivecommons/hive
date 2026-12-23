@@ -680,10 +680,10 @@ hub:
 A change takes effect on the next lane build (an issue lane is rebuilt at most
 every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 
-Not covered yet: the websocket relay's task selection and the hive's own
-agents still order issues by the earlier ranking (end-user issue, priority
-tier and label, age) and do not read stars, and the merge and branch-update
-order does not read the mark (hivecommons/hive#26234).
+The hive's own agents are kicked with the same order: priority items lead its
+issue list. Not covered yet: the websocket relay's task selection does not read
+stars, and the hive fixer's kick order and the merge and branch-update order do
+not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
 
