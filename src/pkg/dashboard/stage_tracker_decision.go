@@ -400,6 +400,11 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		// person is not being asked to decide, the hive is saying what it
 		// cannot do (hivecommons/hive#15099).
 		return decisionForBlocker(it, held, bctx)
+	case it.Kind == "issue" && it.BlockedOwnerReason != "" && !it.Mirrored:
+		// An owner-action block (#26500): the blocked-on marker names a
+		// step only a person can take, so the ask keeps "Let hive decide"
+		// off and offers the person's own moves.
+		return decisionForBlockedOwner(it, held)
 	case it.Kind == "pr" && it.FiledForHelpIssue > 0 && (it.Stage == stagelabels.NeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
 		// Parked because its agent filed the issue it works on for outside
 		// help: only releasing that issue moves it (hivecommons/hive#24141).
@@ -431,9 +436,12 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		// leads with the close; the churn-triaged label stays a GitHub
 		// action named in the caption (hivecommons/hive#25797).
 		return decisionForIssueChurn(it, held)
-	case it.Kind == "issue" && stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel):
+	case it.Kind == "issue" && (stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel) || stageTrackerOwnershipReasonCode(it) == OwnershipReasonVerifiedDone):
 		// The scanner verified it complete; the hive only stopped short of
-		// closing it. The answer is Close, one click.
+		// closing it. The answer is Close, one click. The ownership pass
+		// also reads hive/already-done, hive/likely-done and a covered-by-pr
+		// label with no open PR as verified done (#26500), so its decision
+		// drives the same ask and the two ladders cannot disagree.
 		return decisionForVerifyClose(it, held)
 	case it.Kind == "issue" && it.Mirrored:
 		// The issue rides its covering PR; the PR's own row (nested under
@@ -524,10 +532,28 @@ func stageTrackerHasLabel(labels []string, want string) bool {
 
 // decisionForVerifyClose is the verify-close lane's popover: the scanner
 // verified the issue complete, a guard kept the hive from closing it
-// itself (its status card says which), and Close leads, one click.
+// itself (its status card says which), and Close leads, one click. The
+// ownership pass admits the same verdict through hive/already-done,
+// hive/likely-done and hive/covered-by-pr (#26500); the label named as the
+// one to remove is whichever the row actually carries.
 func decisionForVerifyClose(it StageTrackerItem, held bool) *StageTrackerDecision {
-	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: decisionAskedByScanner, BlockerReason: "label:" + ghpkg.VerifyCloseLabel}
-	d.Question = "The scanner verified this issue complete. Close it, or remove " + ghpkg.VerifyCloseLabel + " if work remains?"
+	label := ghpkg.VerifyCloseLabel
+	askedBy := decisionAskedByScanner
+	switch {
+	case stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel):
+	case stageTrackerHasLabel(it.Labels, ownershipLabelAlreadyDone):
+		label, askedBy = ownershipLabelAlreadyDone, decisionAskedByHiveAgent
+	case stageTrackerHasLabel(it.Labels, ownershipLabelCoveredByPR):
+		label, askedBy = ownershipLabelCoveredByPR, decisionAskedByHiveAgent
+	case stageTrackerHasLabel(it.Labels, ownershipLabelLikelyDone):
+		label, askedBy = ownershipLabelLikelyDone, decisionAskedByHiveAgent
+	}
+	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: askedBy, BlockerReason: "label:" + label}
+	question := "The hive verified this issue is done but could not close it."
+	if label == ghpkg.VerifyCloseLabel {
+		question = "The scanner verified this issue complete."
+	}
+	d.Question = question + " Close it, or remove " + label + " if work remains?"
 	d.Blocker = "The hive did not close it on its own; the reason is in the issue's status card. No agent picks it up while it waits here."
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)

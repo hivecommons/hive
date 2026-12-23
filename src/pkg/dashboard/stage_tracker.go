@@ -408,8 +408,14 @@ type StageTrackerItem struct {
 	// as the ownership pass does (stageReasonFor). Not serialized: it is a
 	// property of this build's read, not of the row.
 	reasonOnOtherHead bool
-	ClaimReference    bool `json:"claim_reference,omitempty"`
-	IsTracker         bool `json:"is_tracker,omitempty"`
+	// ReasonHead is the commit the stage pass read Reason on
+	// (Record.ActivityHead), "" when unrecorded. Unlike reasonOnOtherHead
+	// it survives the payload's JSON round-trip, so the rework lanes that
+	// read the memoised payload can tell a change request on a commit the
+	// PR has since replaced from one on its head (hivecommons/hive#26470).
+	ReasonHead     string `json:"reason_head,omitempty"`
+	ClaimReference bool   `json:"claim_reference,omitempty"`
+	IsTracker      bool   `json:"is_tracker,omitempty"`
 
 	ReviewConversationBlocker string `json:"review_conversation_blocker,omitempty"`
 
@@ -1167,7 +1173,10 @@ type StageTrackerLinkedPR struct {
 	// hover can say it left its train while under repair.
 	LeftTrain *StageTrackerLeftTrain `json:"left_train,omitempty"`
 	Overlap   *StageTrackerOverlap   `json:"overlap,omitempty"`
-	Soak      *StageTrackerSoak      `json:"soak,omitempty"`
+	// HeadOverlap mirrors the nested PR's own early head comparison
+	// (stage_tracker_head_overlap.go) so its sub-row wears the same chip.
+	HeadOverlap *StageTrackerHeadOverlap `json:"head_overlap,omitempty"`
+	Soak        *StageTrackerSoak        `json:"soak,omitempty"`
 	// Adoption mirrors the nested PR's own row field (hivecommons/hive#14524).
 	Adoption *StageTrackerAdoption `json:"adoption,omitempty"`
 	// LastOperatorAction / OperatorActionCount mirror the nested PR's own

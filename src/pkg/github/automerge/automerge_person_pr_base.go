@@ -78,7 +78,10 @@ func (c *Engine) gatePersonPRBase(ctx context.Context, owner, repo string, numbe
 
 // mergeGateSkipReason maps a refusal of the engine's last-word merge gates
 // (the person's-PR base gate, then the open change-request gate) onto the
-// sweep's skip reason. ok is false for any other error.
+// sweep's skip reason. ok is false for any other error. A merge lane calls
+// Engine.mergeGateRefusalReason instead, which refines a change request
+// standing only on an older commit into re-review-requested
+// (hivecommons/hive#26470).
 func mergeGateSkipReason(err error) (reason string, ok bool) {
 	if wait := preparationWaitReason(err); wait != "" {
 		return wait, true // the merge train's stack no longer proves this merge

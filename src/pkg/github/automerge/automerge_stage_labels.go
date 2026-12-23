@@ -1910,6 +1910,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			var evidence stagelabels.Evidence
 			route, evidence = c.routeHuman(ctx, tracker, key, obs, verdict.Stage, now)
 			pass.Route = &evidence
+			if keepStageWhileChecksUnreadable(prevRec, hadPrev, obs.HeadSHA, route, evidence) {
+				c.debug("stage labels: stage kept while the head's checks are unreadable", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "stage", prevRec.Stage.String())
+				result.Skipped++
+				continue
+			}
 			if approver := evidence.HumanApprover; approver != "" && obs.HeadSHA != "" && obs.Detail.HumanApprovalHead != obs.HeadSHA {
 				// The route read the approval no lane noted this pass
 				// (headTrustedApproval): the steps below see it too.

@@ -208,6 +208,18 @@
     .oc-clanker-item-ref { color: var(--blue); font-variant-numeric: tabular-nums; }
     .oc-clanker-item-state { color: var(--muted); }
     .oc-clanker-idle { font-size: var(--fs-2xs); color: var(--muted); font-style: italic; }
+    /* Live roster detail (hivecommons/hive#26140): the head, how long, the
+       claim behind an item, when the instance was last heard from, and the
+       flag for a heartbeat and a claim ledger that disagree. */
+    .oc-clanker-item-head, .oc-clanker-item-since, .oc-clanker-item-claim, .oc-clanker-seen { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .oc-clanker-item-unclaimed { color: var(--yellow); }
+    .oc-clanker-seen { flex: 0 0 auto; margin-left: auto; }
+    .oc-clanker-mismatch { flex: 0 0 auto; color: var(--yellow); border: 1px solid var(--yellow); border-radius: var(--radius-sm); padding: 0 var(--sp-1); }
+    /* The section's own freshness line, and the rows greyed when the roster
+       is stale: old rows must never look live. */
+    .oc-clanker-freshness { padding: 0 var(--sp-2) var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .oc-clanker-freshness-stale { color: var(--yellow); font-weight: 600; }
+    .oc-clanker-agent-list.oc-clanker-stale { opacity: 0.5; filter: grayscale(1); }
     /* A granted role with no live instance: visible, quiet, and never counted
        as a live agent. */
     .oc-clanker-unregistered { cursor: default; opacity: 0.8; }

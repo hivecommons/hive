@@ -150,6 +150,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// one human-need rule must read it as no reason (human_need.go),
 			// as the ownership pass's stageReasonFor already does.
 			it.reasonOnOtherHead = stageTrackerReasonOnOtherHead(rec, it.Head)
+			it.ReasonHead = strings.TrimSpace(rec.ActivityHead)
 			stageTrackerRegression(it, rec)
 			it.NudgeCount = rec.NudgeCount
 			if !rec.LastNudgeAt.IsZero() {

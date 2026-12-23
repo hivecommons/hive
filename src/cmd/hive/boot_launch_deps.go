@@ -40,9 +40,13 @@ type bootLaunchDeps struct {
 	serve       func(srv *dashboard.Server) error
 }
 
-func defaultBootLaunchDeps() bootLaunchDeps {
+// defaultBootLaunchDeps takes the daemon's logger so the spawn it installs can
+// attribute the loops it starts (#26055): the loop's name is logged at spawn
+// time, and a panic in the loop is logged with that name, the panic value and
+// the stack before the process dies as it always did.
+func defaultBootLaunchDeps(logger *slog.Logger) bootLaunchDeps {
 	return bootLaunchDeps{
-		spawn: func(_ string, fn func()) { go fn() },
+		spawn: func(name string, fn func()) { spawnBackgroundLoop(logger, name, fn) },
 		startDashChat: func(ctx context.Context, cfg dashchat.Config, agentNames []string, logger *slog.Logger) (*dashchat.Bot, error) {
 			bot := dashchat.NewBot(cfg, logger)
 			bot.SetAgentNames(agentNames)
