@@ -174,8 +174,18 @@ var defaultRule = Rule{
 // A stage that flaps while one is in flight is not a loop nobody acts on,
 // so the fallback never fires on them (Danathar/dns-failover#305, where a
 // 50-minute advisory job parked an approved, required-green PR for a person).
+// The merge lane's own waits (a release in progress, no free base-refresh
+// slot) end the same way.
 var waitReasons = []string{
 	prstage.CIAwarenessReasonInFlight,
+	// The merge lane pauses while a release is cut (automerge_sweep.go,
+	// releaseInProgressStatusContext); the reason ends when the release
+	// finishes. hivecommons/hive#26348 was parked on it while approved.
+	"release-in-progress",
+	// Every base-refresh slot on the base branch is in use by other merge
+	// trains (automerge_merge_train_front.go, basePreparationSlotsInUse);
+	// the reason ends when a slot frees.
+	"base-refresh:refresh-slots-in-use",
 }
 
 // isWaitReason reports whether class is one of waitReasons, alone or with

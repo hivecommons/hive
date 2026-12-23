@@ -796,6 +796,19 @@ type StageTrackerItem struct {
 	// repository (stageTrackerChangesRequestedBy), on any commit. At 090 the
 	// decision card says that review is what GitHub will not merge past.
 	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
+	// changesRequestedOnOlderCommit records that the newest trusted human
+	// change request standing on the PR was submitted against an older
+	// commit than the head (prChangeRequestOnOlderCommit): GitHub keeps it
+	// blocking after the push, so the merge-queue wait names it as the
+	// blocker it is (hivecommons/hive#26394). Unexported: the sentence, not
+	// the fact, is the payload.
+	changesRequestedOnOlderCommit bool
+	// mergePoolBlockedNote is the clause naming the labelled PRs in this
+	// repository's merge pool a standing change request blocks, for the
+	// rows queued behind them (stageTrackerResolveHumanGates fills it):
+	// "waits behind #N, which a change request from @x blocks". Empty when
+	// no pool member is blocked (hivecommons/hive#26394).
+	mergePoolBlockedNote string
 	// HumanMergeReason is, at 090, the compact code naming why a person
 	// and not the hive merges this PR (prstage.HumanMergeReason*:
 	// "workflow-files", "untrusted-author", "branch-protection", …;
