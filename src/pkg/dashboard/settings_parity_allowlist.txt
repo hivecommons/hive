@@ -271,6 +271,10 @@ auto_merge.pr_overlap.consolidation_min_file_share_pct # shared-file share that 
 auto_merge.pr_overlap.outside_trains_first # PRs outside merge trains are handed out before train members (#26263); yaml-only
 auto_merge.pr_overlap.outside_trains_threshold # PRs outside trains that may wait before train members are put after them (#26263); yaml-only
 auto_merge.pr_overlap.train_member_max_wait_minutes # longest a train member is put after the others or withheld for its turn (#26263); yaml-only
+auto_merge.pr_overlap.trial_merge.enabled # exact overlap from trial merges on a local mirror (#26264); yaml-only
+auto_merge.pr_overlap.trial_merge.mirror_dir # where the read-only trial-merge mirrors live (#26264); yaml-only
+auto_merge.pr_overlap.trial_merge.max_mirror_size_mb # disk bound past which a mirror stops fetching (#26264); yaml-only
+auto_merge.pr_overlap.trial_merge.max_per_pass # merge-tree runs one trial pass may spend per repository (#26264); yaml-only
 auto_merge.hive_superseding.auto_merge # hive-authored superseding PRs auto-merge without an operator decision; yaml-only
 auto_merge.queue_on_approve_and_unhold[] # per-repo L5 opt-in; yaml-only (#13629)
 auto_merge.repos.<key>.required_checks[] # TODO #11854

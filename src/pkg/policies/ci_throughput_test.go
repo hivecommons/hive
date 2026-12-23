@@ -32,7 +32,7 @@ func TestCIPoliciesRequireThroughputAndMergeOrder(t *testing.T) {
 		[]byte("Saturated runners."),
 		[]byte("actions/runners"),
 		[]byte("git merge-tree --write-tree --name-only"),
-		[]byte("<!-- hive-pr-overlap -->"),
+		[]byte("head_overlap"),
 		[]byte("update-branch"),
 		[]byte("defer to the preparation owner"),
 		[]byte("auto_merge.require_current_base"),

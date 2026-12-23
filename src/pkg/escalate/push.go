@@ -68,6 +68,9 @@ func (s *NtfySink) Deliver(ctx context.Context, ev Event) error {
 	// ASCII-only titles pass through unchanged.
 	req.Header.Set("Title", mime.QEncoding.Encode("utf-8", cleanHeader(ev.Title)))
 	req.Header.Set("Priority", ntfyPriority(ev.Severity))
+	if actions := ntfyActions(ev.Link); actions != "" {
+		req.Header.Set("Actions", actions)
+	}
 	if s.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.Token)
 	}
@@ -82,6 +85,39 @@ func ntfyMessage(body, link string) string {
 		body = truncateBytes(body, ntfyMaxBodyBytes-len(link)-1)
 	}
 	return truncateBytes(strings.TrimSpace(body+"\n"+link), ntfyMaxBodyBytes)
+}
+
+// ntfyAction is one button in ntfy's JSON form of the Actions header.
+// https://docs.ntfy.sh/publish/#action-buttons
+type ntfyAction struct {
+	Action string `json:"action"`
+	Label  string `json:"label"`
+	URL    string `json:"url"`
+}
+
+// ntfyActions returns the Actions header for an escalation: one "view" button
+// that opens the surface where the reader can act (#26030). It returns "" when
+// the event has no web link.
+//
+// SECURITY: only "view" actions belong here. An "http" or "broadcast" action
+// would carry its credential to every subscriber of the topic, and a tap does
+// not say who made it, so it could not pass the trusted-merger or owner checks
+// that guard a decision. A view button opens GitHub or the dashboard, which
+// authenticate the person as they always do.
+func ntfyActions(link string) string {
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	label := "Open dashboard"
+	if strings.EqualFold(u.Hostname(), "github.com") {
+		label = "Open on GitHub"
+	}
+	b, err := json.Marshal([]ntfyAction{{Action: "view", Label: label, URL: u.String()}})
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 func ntfyPriority(s Severity) string {

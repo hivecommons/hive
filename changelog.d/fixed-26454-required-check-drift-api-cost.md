@@ -1,1 +1,0 @@
-- The required-check drift sweep no longer lists every workflow's runs and jobs for a repository whose required checks already show on its default-branch tip or recent pull request heads. On a 13-repository hive the sweep was the largest user of the GitHub API budget, about 2,000 of 5,000 calls an hour, and one failed jobs listing could mark a healthy repository unknown (#26454).

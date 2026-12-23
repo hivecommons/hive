@@ -160,8 +160,14 @@ session.
 
 A refused direction is shown on the row and booked in the item's action log
 as failed with the reason, never as "no change". **Approve** on an issue that
-is not parked still answers "issue is not waiting on a decision": there is no
-recommendation to accept.
+is not parked is answered by what the board says about the issue. When the
+row carries the needs-decision marker (the Simple row's *Needs decision*, the
+same marker that offers the Approve button), the approval is recorded as the
+direction "go with the recommendation": `approved-direction` is added and Hive
+replies once, exactly as the table's "open and not parked" row describes for a
+typed direction, and the row answers "Direction recorded". On an issue no row
+asks about, Approve still answers "issue is not waiting on a decision": there
+is no recommendation to accept.
 
 In a comment, `/hive decision <text>` is read on a parked issue and on an
 issue that still carries the hive's "What to reply" notice (above). On an
