@@ -1417,7 +1417,9 @@ func (r Record) ReworkPushed() (head string, at time.Time, ok bool) {
 // store already knows (the enumerate's ActivityHead, or the last push) is
 // not one, and nothing is booked for a record whose head was never seen
 // — a first read cannot tell a push from the initial head. A zero or
-// future instant reads as now.
+// future instant reads as now. Booking is monotonic: a read whose instant is
+// not after the last booked push is an older read landing late, and is
+// refused so it cannot move the record's head backward.
 func (s *Store) NotePush(key, sha string, at time.Time) bool {
 	sha = strings.TrimSpace(sha)
 	if sha == "" {
@@ -1439,6 +1441,9 @@ func (s *Store) NotePush(key, sha string, at time.Time) bool {
 	now := s.now()
 	if at.IsZero() || at.After(now) {
 		at = now
+	}
+	if r.LastPushSha != "" && !r.LastPushAt.IsZero() && !at.After(r.LastPushAt) {
+		return false
 	}
 	r.LastPushAt, r.LastPushSha = at, sha
 	s.items[key] = r
@@ -2795,6 +2800,20 @@ const AdoptBlockedOperatorAdmission = "operator-admission"
 // or one of this hive's owners): there is no contributor hive to be
 // offline, so the hive asks the author instead (hivecommons/hive#15202).
 const AdoptBlockedAuthorPerson = "author-is-person"
+
+// AdoptBlockedReleasedToWorkers is the AdoptBlockedBy reason for a due
+// adoption of a hive owner's pull request that the owner's own worker opened
+// (author kind clanker). Nobody pushed it by hand, so it is not a person's; the
+// hive still opens no copy of it, because the shared worker lane carries the
+// rework on the pull request itself (hivecommons/hive#26488).
+const AdoptBlockedReleasedToWorkers = "released-to-workers"
+
+// AdoptBlockedOwnersPR reports a refusal recorded for a hive owner's or a
+// person's pull request: terminal for the request that asked, whichever of the
+// two reasons it carries.
+func AdoptBlockedOwnersPR(reason string) bool {
+	return reason == AdoptBlockedAuthorPerson || reason == AdoptBlockedReleasedToWorkers
+}
 
 // AdmittedByOperatorApprovalPrefix prefixes AdmittedBy when the admission
 // came from a person's Approve: "operator-approval:octocat".

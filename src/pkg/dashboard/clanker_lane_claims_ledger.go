@@ -78,6 +78,9 @@ type clankerLaneClaimLedgerFile struct {
 	// NoWork are the nothing-to-push outcomes recorded on pull request heads
 	// (clanker_lane_no_work.go), so a restart does not re-offer them.
 	NoWork map[string]clankerLaneNoWork `json:"no_work,omitempty"`
+	// Rulings are the adjudication verdicts recorded on pull request heads
+	// (clanker_adjudication_ruling.go), so a restart does not re-offer them.
+	Rulings map[string]clankerLaneRuling `json:"rulings,omitempty"`
 	// DeadHolders is the per-item dead-holder history (attempts and the
 	// backoff's not_before), so a restart or a sibling process applies the
 	// same backoff to an item that keeps losing its holder.
@@ -165,6 +168,7 @@ func (st *clankerLaneClaimStore) readLedgerLocked(fi os.FileInfo) {
 	st.deadHolders = deadHolders
 	st.releaseLog = append([]clankerLaneReleaseRecord(nil), file.Releases...)
 	st.noWork = file.NoWork
+	st.rulings = file.Rulings
 	st.publishNoWorkLocked()
 }
 
@@ -267,6 +271,7 @@ func (st *clankerLaneClaimStore) persistLocked() {
 		Settled:     settled,
 		Releases:    st.releaseLog,
 		NoWork:      st.noWork,
+		Rulings:     st.rulings,
 		DeadHolders: st.deadHolders,
 	}, "", "  ")
 	if err != nil {

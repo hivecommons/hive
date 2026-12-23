@@ -1,9 +1,12 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,7 +46,7 @@ func adjudicationTestServer(t *testing.T, rows ...scheduler.ReviewerLaneRow) (*S
 	writeContributorProfileForTest(t, &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"})
 	orig := adjudicationRowsFunc
 	t.Cleanup(func() { adjudicationRowsFunc = orig })
-	adjudicationRowsFunc = func() ([]scheduler.ReviewerLaneRow, bool) { return rows, true }
+	adjudicationRowsFunc = func() ([]scheduler.ReviewerLaneRow, error) { return rows, nil }
 	delivered := &[]adjDelivery{}
 	origDeliver := adjudicationDeliverFunc
 	t.Cleanup(func() { adjudicationDeliverFunc = origDeliver })
@@ -150,8 +153,12 @@ func TestAdjudicationLaneListingAndDemand(t *testing.T) {
 		t.Fatalf("limit=1 page: err=%v items=%d offerable=%d, want 1 item and offerable 3", err, len(page.Items), page.OfferableTotal)
 	}
 
-	// An unreadable work file is an error, never an empty lane.
-	adjudicationRowsFunc = func() ([]scheduler.ReviewerLaneRow, bool) { return nil, false }
+	// An unreadable work file is an error, never an empty lane, and the log
+	// names the cause.
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	const cause = "open /metrics/ci-failing.json: permission denied"
+	adjudicationRowsFunc = func() ([]scheduler.ReviewerLaneRow, error) { return nil, errors.New(cause) }
 	if rec := roleWorkGet(t, s, "/api/contribute/role-work?role=adjudicator", "alice"); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("unreadable work list = %d, want 500", rec.Code)
 	}
@@ -160,6 +167,49 @@ func TestAdjudicationLaneListingAndDemand(t *testing.T) {
 	}
 	if rec := adjPost(t, s, "claim", "alice", 11, nil); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("claim with an unreadable list = %d, want 500", rec.Code)
+	}
+	if out := logs.String(); !strings.Contains(out, `"level":"ERROR"`) || !strings.Contains(out, cause) {
+		t.Fatalf("the log does not name the cause at ERROR: %s", out)
+	}
+}
+
+// Between a restart and the first eval cycle the work file does not exist: the
+// lane is empty and says why, a claim is refused as not in the lane, a claim
+// that outlived the restart is not judged gone, nothing is logged as a fault,
+// and the lane fills on the next read (hivecommons/hive#26530).
+func TestAdjudicationLaneBeforeTheFirstEvalCycle(t *testing.T) {
+	s, _ := adjudicationTestServer(t, adjRow(11))
+	written := adjudicationRowsFunc
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	adjudicationRowsFunc = func() ([]scheduler.ReviewerLaneRow, error) {
+		return nil, fmt.Errorf("%w: ci-failing.json", scheduler.ErrReviewerLaneNotWritten)
+	}
+
+	resp := adjList(t, s, "alice")
+	if resp.Items == nil || len(resp.Items) != 0 || resp.OfferableTotal != 0 || resp.LaneTotal != 0 || resp.Reason != adjudicationLaneNotWrittenReason {
+		t.Fatalf("unwritten list = %+v, want an empty lane with the reason", resp)
+	}
+	if got := s.clankerRoleLaneDemand("adjudicator"); got != 0 {
+		t.Fatalf("demand = %d, want 0", got)
+	}
+	rec := adjPost(t, s, "claim", "alice", 11, nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not_in_lane") || !strings.Contains(rec.Body.String(), adjudicationLaneNotWrittenReason) {
+		t.Fatalf("claim = %d %s, want 409 not_in_lane with the reason", rec.Code, rec.Body.String())
+	}
+	if _, _, inLane, known, err := s.claimInLane(t.Context(), "alice", "adjudicator", adjTestRepo, 11); inLane || known || err != nil {
+		t.Fatalf("membership = in lane %v known %v err %v, want unknown without an error, so a live claim is kept", inLane, known, err)
+	}
+	if strings.Contains(logs.String(), `"level":"ERROR"`) {
+		t.Fatalf("a list not written yet was logged as a fault: %s", logs.String())
+	}
+
+	adjudicationRowsFunc = written
+	if resp := adjList(t, s, "alice"); len(resp.Items) != 1 || resp.Reason != "" {
+		t.Fatalf("after the list was written = %+v, want #11 and no reason", resp)
+	}
+	if rec := adjPost(t, s, "claim", "alice", 11, nil); rec.Code != http.StatusOK {
+		t.Fatalf("claim after the list was written = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }
 

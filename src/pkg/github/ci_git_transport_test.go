@@ -171,3 +171,46 @@ func scan(path, format string, id *int) bool {
 	}
 	return path == fmt.Sprintf(format, *id) && !strings.Contains(path, " ")
 }
+
+// hivecommons/hive#26444: Danathar/exult#608, run 50933813773 attempt 2
+// (2026-12-23 00:58Z). GitHub found no macOS runner for the job, cancelled it
+// after 15 minutes and ended the run `failure`. Only that shape reads as
+// "never got a runner".
+func TestRunNeverGotRunner(t *testing.T) {
+	const said = "The job was not acquired by Runner of type hosted even after multiple attempts"
+	job := func(id int64, conclusion string, runner int64, steps int) *gh.WorkflowJob {
+		j := &gh.WorkflowJob{ID: gh.Ptr(id), Conclusion: gh.Ptr(conclusion), RunnerID: gh.Ptr(runner)}
+		for i := 0; i < steps; i++ {
+			j.Steps = append(j.Steps, &gh.TaskStep{})
+		}
+		return j
+	}
+	notes := func(msgs map[int64]string) func(int64) []string {
+		return func(id int64) []string {
+			if msg, ok := msgs[id]; ok {
+				return []string{"Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.", msg}
+			}
+			return nil
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		conclusion string
+		jobs       []*gh.WorkflowJob
+		notes      map[int64]string
+		want       bool
+	}{
+		{"the incident", "failure", []*gh.WorkflowJob{job(1, "cancelled", 0, 0), job(2, "skipped", 0, 0)}, map[int64]string{1: said}, true},
+		{"the run itself was cancelled", "cancelled", []*gh.WorkflowJob{job(1, "cancelled", 0, 0)}, map[int64]string{1: said}, false},
+		{"GitHub wrote no such annotation", "failure", []*gh.WorkflowJob{job(1, "cancelled", 0, 0)}, nil, false},
+		{"the job had a runner", "failure", []*gh.WorkflowJob{job(1, "cancelled", 7, 0)}, map[int64]string{1: said}, false},
+		{"the job ran steps", "failure", []*gh.WorkflowJob{job(1, "cancelled", 0, 2)}, map[int64]string{1: said}, false},
+		{"a real failure beside it", "failure", []*gh.WorkflowJob{job(1, "cancelled", 0, 0), job(2, "failure", 7, 3)}, map[int64]string{1: said}, false},
+		{"only passed and skipped jobs", "failure", []*gh.WorkflowJob{job(1, "success", 7, 3), job(2, "skipped", 0, 0)}, nil, false},
+		{"no jobs", "failure", nil, nil, false},
+	} {
+		if got := runNeverGotRunner(tc.conclusion, tc.jobs, notes(tc.notes)); got != tc.want {
+			t.Fatalf("%s: runNeverGotRunner = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
