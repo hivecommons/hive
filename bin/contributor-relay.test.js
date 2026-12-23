@@ -27997,8 +27997,8 @@ test('remote-task mode: the local-CLI capabilities are not advertised and local-
     assert.ok(!relay.RELAY_CAPABILITIES.includes('fix_lent_push_v1'), 'a remote-task relay must not offer the lent push credential');
     assert.strictEqual(relay.relaySupportsParallelFixes(), false, 'a remote-task relay runs one hand-off at a time');
 
-    const { hubs, sentA } = attachHubSinks(relay);
-    relay.handleMessage(JSON.stringify({ type: 'clanker_review_assign', task_id: 'rev-1', task_gen: 1, repo: 'foo/bar', number: 3 }), hubs[0]);
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'clanker_review_assign', task_id: 'rev-1', task_gen: 1, repo: 'foo/bar', number: 3 }), hub);
     assert.ok(sentA.some(m => m.type === 'task_declined' && m.reason === 'review_remote_tasks'),
       'a review assignment must be declined, not run in a local sandbox');
     assert.strictEqual(relay.getCurrentTask(), null);
@@ -28007,8 +28007,8 @@ test('remote-task mode: the local-CLI capabilities are not advertised and local-
   const evalRelay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
     env: { ...remoteSplitEnv('http://127.0.0.1:1'), HIVE_EVAL_OPT_IN: '1' } });
   try {
-    const { hubs, sentA } = attachHubSinks(evalRelay);
-    evalRelay.handleMessage(JSON.stringify({ type: 'eval_assign', task_id: 'ev-1', task_gen: 1, repo: 'foo/bar', number: 3 }), hubs[0]);
+    const { hub, sent: sentA } = attachSingleHubSink(evalRelay);
+    evalRelay.handleMessage(JSON.stringify({ type: 'eval_assign', task_id: 'ev-1', task_gen: 1, repo: 'foo/bar', number: 3 }), hub);
     assert.ok(sentA.some(m => m.type === 'task_declined' && m.reason === 'eval_remote_tasks'),
       'an eval assignment must be declined, not run in a local sandbox');
     assert.strictEqual(evalRelay.getCurrentTask(), null);
@@ -28036,9 +28036,9 @@ test('remote-task mode: a task is declared to the broker, claimed by a task pod,
   const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
     env: remoteSplitEnv(broker.url) });
   try {
-    const { hubs, sentA } = attachHubSinks(relay);
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
     relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-1', task_gen: 4, kind: 'issue',
-      repo: 'org/repo', number: 9, title: 'remote work', prompt: 'fix the thing', github_token: 'ghs_testremote' }), hubs[0]);
+      repo: 'org/repo', number: 9, title: 'remote work', prompt: 'fix the thing', github_token: 'ghs_testremote' }), hub);
     assert.ok(sentA.some(m => m.type === 'task_accepted' && m.task_id === 'rm-1'), 'the task was not accepted');
 
     // The declaration reaches the broker before any pod can claim: no
@@ -28095,9 +28095,9 @@ test('remote-task mode: a task with no GitHub credential anywhere is failed, not
   delete process.env.GH_TOKEN;
   delete process.env.GITHUB_TOKEN;
   try {
-    const { hubs, sentA } = attachHubSinks(relay);
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
     relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-2', task_gen: 1, kind: 'issue',
-      repo: 'org/repo', number: 10, title: 'tokenless', prompt: 'fix the thing' }), hubs[0]);
+      repo: 'org/repo', number: 10, title: 'tokenless', prompt: 'fix the thing' }), hub);
     await splitWaitFor(() => sentA.some(m => m.type === 'task_failed' && m.task_id === 'rm-2'), 'the task failure');
     const failed = sentA.find(m => m.type === 'task_failed' && m.task_id === 'rm-2');
     assert.ok(failed.reason.includes('no GitHub token'), `unexpected failure reason: ${failed.reason}`);
