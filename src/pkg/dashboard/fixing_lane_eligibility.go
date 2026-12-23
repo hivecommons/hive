@@ -99,9 +99,13 @@ const (
 	fixingWithheldCINotReady     = "fixing_ci_not_ready"
 	fixingWithheldForkUnpushable = "fixing_fork_not_pushable"
 	fixingWithheldAuthorEngaged  = "fixing_author_engaged"
-	fixingWithheldBotAuthor      = "fixing_bot_authored"
-	fixingWithheldHeld           = "fixing_held"
-	fixingWithheldTaken          = "fixing_already_taken"
+	// fixingWithheldHumanAuthor withholds a stage-070 PR a person opened:
+	// the hive does not push to PRs it did not author, so the row waits for
+	// the adoption path (stage/074) instead of a lane worker.
+	fixingWithheldHumanAuthor = "fixing_human_author"
+	fixingWithheldBotAuthor   = "fixing_bot_authored"
+	fixingWithheldHeld        = "fixing_held"
+	fixingWithheldTaken       = "fixing_already_taken"
 	// fixingWithheldNoFixableSignal is a 070 row parked on a reason that names
 	// no red a fixer can act on — a bare human changes-requested token, a
 	// required-check-never-reported: that is still unread, or prose the lane

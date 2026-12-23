@@ -319,7 +319,8 @@ func TestFixingLaneWithholdsUnpushableFork(t *testing.T) {
 // TestFixingLaneWithholdsEngagedHumanAuthor pins the author-engagement
 // exclusion: a person who pushed the current head is working their own PR, so
 // the lane does not offer it; the same PR with an idle human author is
-// offered, because then the fix is the hive's/adopter's to do.
+// withheld too, because the hive does not push to PRs a person opened unless
+// an operator adopts them (stage/074).
 func TestFixingLaneWithholdsEngagedHumanAuthor(t *testing.T) {
 	s := fixingLaneTestServer(t)
 	engaged := fixingBoardRow(206, "pat", authorKindHuman)
@@ -337,8 +338,11 @@ func TestFixingLaneWithholdsEngagedHumanAuthor(t *testing.T) {
 	if w, ok := laneWithheldByNumber(resp)[206]; !ok || w.Reason != fixingWithheldAuthorEngaged {
 		t.Fatalf("withheld = %+v, want reason %q", resp.Withheld, fixingWithheldAuthorEngaged)
 	}
-	if _, ok := items[207]; !ok {
-		t.Fatalf("a human-authored PR with no engagement evidence must be offered; lane = %+v", resp.Items)
+	if _, ok := items[207]; ok {
+		t.Fatal("a human-authored PR the hive has not adopted must not be offered: the hive does not push to PRs it did not author")
+	}
+	if w, ok := laneWithheldByNumber(resp)[207]; !ok || w.Reason != fixingWithheldHumanAuthor {
+		t.Fatalf("withheld = %+v, want reason %q", resp.Withheld, fixingWithheldHumanAuthor)
 	}
 	// The board agrees on WHY: the same push is pickup evidence, so the row
 	// reads a fix pushed by the author, not "Unassigned".
