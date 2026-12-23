@@ -529,6 +529,17 @@ jobs:
       - name: Supply-chain pin guard
         run: bash deploy/test_supply_chain_pins.sh
 
+      # #26122: the clanker autoscaler ran only as a ConfigMap on a cluster, so
+      # none of its rules were tested and five of them were wrong in one night:
+      # a second scaler (KEDA) owned the same Deployments, a fixed lane bound of
+      # 200 rejected a real backlog, an unavailable lane scaled the fleet UP on
+      # raw board counts, one decision could jump 20 -> 100, and idle workers
+      # were ignored. This runs the script against fakes of the hive and the
+      # Kubernetes API, with the logged lines as fixtures, and asserts the
+      # shipped manifests carry no second scaler. Needs the PyYAML step above.
+      - name: Clanker autoscaler rules (#26122)
+        run: bash deploy/test_clanker_autoscaler.sh
+
       # #4804: HEAD-only tagging made every completed build in a merge burst
       # exit green without publishing anything. Exercise the real publisher
       # against a fake registry and pin both halves of the replacement policy:
