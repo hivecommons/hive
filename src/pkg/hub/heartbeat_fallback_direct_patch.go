@@ -116,7 +116,8 @@ func (s *HubServer) patchHeartbeatFallbackDirectly(hive *SaaSHive, cluster *Clus
 // rides the moving channel tag and so remains exposed to tag-churn livelock.
 // The SHA-tag pin would no longer read as drift (the same target was already
 // recorded by noteChannelUpgradeSent), so the reason for the channel tag is
-// historical; changing it is deliberately deferred to #12108.
+// historical (#12108, closed); pinning this fallback too is deliberately left
+// out of #26212's scope.
 func heartbeatFallbackDirectPatchImage(hive *SaaSHive, target string) string {
 	tag := shortSHA(target)
 	if hive != nil && isReleaseChannel(hive.TrackedChannel) {
