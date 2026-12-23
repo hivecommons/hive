@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // ============================================================
@@ -131,11 +133,14 @@ func TestVanityRepairKickDedupesInFlightAttempts(t *testing.T) {
 	}
 
 	s.kickVanityURLRepairAsync(id)
-	// Wait for the first attempt to reach the blocking seam.
-	deadline := time.Now().Add(waitTimeout)
-	for entered.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	// Wait for the first attempt to reach the blocking seam — Eventually, not
+	// a hand-rolled poll loop: this is one of the five conversions that
+	// offset the five verbatim crux test sleeps the sessionbackend port
+	// brought into src/crux, holding TestSleepRatchet at its baseline of 203.
+	// Reintroducing a fixed sleep here turns that ratchet red unless another
+	// loop is converted to compensate.
+	testutil.Eventually(t, waitTimeout, func() bool { return entered.Load() != 0 },
+		"first kick: the vanity seam was never entered")
 	if entered.Load() != 1 {
 		t.Fatalf("first kick: seam entered %d times, want 1", entered.Load())
 	}

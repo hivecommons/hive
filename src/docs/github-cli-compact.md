@@ -103,6 +103,7 @@ The prose may be reworded; the codes are stable identifiers:
 | `author_identity_unresolved`, `author_mismatch` | wrapper | `--author` gate (#3072/#3982/#4044) |
 | `enumeration_disabled` | wrapper | `gh issue list` / `gh pr list` for staff agents. `gh pr list --state merged` (no `--search`) is allowed: merged PRs are history, not a work queue. The denial names the reads that still work |
 | `relay_missing` | wrapper | `hive-open-pr` shim absent |
+| `issue_covered_by_open_pr` | wrapper | a contributor's `gh pr create` into its task's repository while an open pull request already closes the task's issue; the agent is told to stop and report `no_work_needed` (`HIVE_PR_COVER_CHECK=off` disables it, #26157) |
 | `mode_no_github`, `mode_advisory`, `mode_issues_only`, `mode_issues_and_prs`, `mode_unrecognized` | wrapper | agent-mode gates |
 | `supervisor_no_issues`, `acmm_level` | wrapper | level-based fallback gates |
 | `merge_no_identifier`, `merge_not_eligible`, `merge_gate_unavailable` | wrapper | merge-eligibility gate |

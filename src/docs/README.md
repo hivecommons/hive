@@ -48,7 +48,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - [Operator reference](operator-reference.md) — top-level config blocks, hive flags/env, GitHub token scopes, and image provenance.
 - [Token mint](token-mint.md) — the opt-in `mint:` block (`pkg/mint`): what a minted token grants, key lifecycle, and the trust boundary an operator must get right before enabling it. Companion to [ADR-0007](adr/0007-token-mint.md).
 - [Changelog](../../CHANGELOG.md) — recent user-visible changes and release notes.
-- [Release channels](release-channels.md) — `stable`/`candidate`/`edge` moving image tags, per-line channel ownership (`v6` → `candidate`, `v7` → `edge`, the promotion workflow → `stable` and `latest`, `v5` → transitional `latest` only, `v4` → none), switching a hive to a channel, and the version pill.
+- [Release channels](release-channels.md) — `stable`/`candidate`/`edge` moving image tags, per-line channel ownership (`v6` → `candidate`, `v7` → `edge`, the promotion workflow → `stable` and `latest`, `v5` and `v4` → none), switching a hive to a channel, and the version pill.
 - [Digest-verifiable rollback](release-rollback.md) - the operator runbook for pinning a hive back to a prior immutable short-SHA build for all three images (`hive`, `hive-contributor`, `hive-hub`), stopping the hub automation that would undo it, and verifying by digest rather than by tag that the pin landed on the running spoke.
 - [v5 GA readiness bar](v5-ga.md) — measurable release-train, migration, safety, and governance criteria that must be evidenced before v5 can be promoted beyond the active-development `edge` channel.
 - [v5 GA candidate week sequencing](v5-candidate-week.md) — dependency-ordered plan for the remaining human-gated GA-bar steps: candidate-SHA designation, candidate-pinned measurements, the two bound exercises, and the v4 freeze evaluation.
@@ -74,7 +74,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - [Moving a Hive between hosts, same runtime](move-host.md) — host-to-host move procedures preserving hive identity and state for Docker Compose → Compose, Podman Quadlet rootless → rootless (including a different `/etc/subuid` base on the target), and Podman Quadlet rootful → rootful: what's host-bound, a target preflight checklist, exact volumes/paths to archive, the stop-source-before-start-target rule, and post-restore verification. All procedures are DOCUMENTED, NOT EXECUTED.
 - [Cross-runtime moves](move-cross-runtime.md) — Podman → Docker (the reverse of `backup-restore.md`'s executed Docker → Podman migration), and Compose/Quadlet ↔ Kubernetes: volume ↔ PVC, secrets ↔ Kubernetes Secrets, and which host-bound settings must change. Documented, not executed.
 - [v2 → v4 migration](migration-v2-v4.md) — upgrading a v2 deployment: the config is compatible unmodified, and what actually changes is the image tag, the published `7681` port, and the Compose/Kubernetes security settings.
-- [v4 → v5 migration](migration-v4-v5.md) — upgrading a v4 deployment before the 2026-12-21 EOL: channel/tag changes, additive config deltas, Kubernetes/Compose/Podman rollout steps, verification, and digest rollback.
+- [v4 → v5 migration](migration-v4-v5.md) — upgrading a v4 deployment (v4 reached EOL on 2026-12-21): channel/tag changes, additive config deltas, Kubernetes/Compose/Podman rollout steps, verification, and digest rollback.
 - [Major-version upgrade guide](../../UPGRADE.md) — preparing for v4 → v5 and future major-version boundaries.
 - [Dashboard route and health checks](health-checks.md) — `dashboard-route-rbac.yaml`, `route_exists`, listener probes, and alert behavior.
 - [Fleet health: the verdict and remediation hints](fleet-health.md) — the per-hive green/amber/red/unknown verdict on `/fleet`: what each state means, ACMM-banded output expectations, precedence (App broken beats provider limit beats budget beats generic no-output), the cause → remediation table, detector semantics (error streaks, consent wedge, no cadence, channel lag) with the carry-forward rule that lets a recovered hive clear its own alarm, and a symptom → fix troubleshooting table.
@@ -124,6 +124,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - **[Hub](hosted-hub.md):** the service that registers hives, receives their periodic status reports (heartbeats), and shows the fleet.
 - **[Contributors and ClankeR relay](contributor-relay.md):** a way for trusted contributors to donate compute and run delegated work with permissions checked by the hub.
 - **[Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md):** the default-deny grant model, `role-trust` and `role-work`, the role-to-lane table and claims, `bin/reviewer-farm.sh`, external review verdicts, the `ci-maintainer` lane, and the `hive-doctor` role with its filing caps.
+- **[Clanker autoscaler](clanker-autoscaler.md):** the process that sizes a fleet of ClankeR worker Deployments on Kubernetes: the single-owner rule (no KEDA `ScaledObject` or HPA on a Deployment it manages), hold on a bad read, the utilisation gate, bounded scale-up steps, and every knob with its default.
 - **[Contributor MCP trust tiers](contributor-mcp-trust.md):** the trust tiers, claim and filing caps, kill switch, rate limits and audit log the contributor MCP will enforce on external agents once its claim/submit tools (#25286) wire the policy in; nothing calls it yet.
 
 ## How it works
@@ -158,7 +159,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - [Deprecated knowledge entries](knowledge-deprecations.md) — stale knowledge-store entries and the page that now owns each claim.
 - [Documentation map](documentation-map.md)
 
-Current docs target branch `v5`; use the [documentation map](documentation-map.md) for v2 → v4 and v4 → v5 migration pointers.
+Current docs target branch `v6` — the default branch and, since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut, the release line that owns `stable`; the published site ([docs.hivecommons.dev](https://docs.hivecommons.dev)) syncs its `src/docs/` from that line ([#26042](https://github.com/hivecommons/hive/issues/26042)). Use the [documentation map](documentation-map.md) for v2 → v4 and v4 → v5 migration pointers.
 
 ## Contributor reference: maintaining security documentation
 
