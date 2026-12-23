@@ -234,6 +234,18 @@ func (c *Client) SweepDuplicateFixPRs(ctx context.Context, opts DuplicateFixSwee
 				byNumber[pr.GetNumber()] = pr
 			}
 		}
+		// closes maps a PR number to every issue key it closes, so a later
+		// PR that also fixes an issue the keeper does not is not treated as
+		// a duplicate (hivecommons/hive#26308).
+		closes := map[int]map[string]bool{}
+		for key, issueLinks := range idx.byIssue {
+			for _, l := range issueLinks {
+				if closes[l.PRNumber] == nil {
+					closes[l.PRNumber] = map[string]bool{}
+				}
+				closes[l.PRNumber][key] = true
+			}
+		}
 		for _, key := range sortedKeys(idx.byIssue) {
 			if result.Actions() >= maxActions {
 				break
@@ -243,7 +255,7 @@ func (c *Client) SweepDuplicateFixPRs(ctx context.Context, opts DuplicateFixSwee
 				continue
 			}
 			result.Pairs++
-			events, err := c.resolveDuplicateFixGroup(ctx, repo, links, byNumber, now())
+			events, err := c.resolveDuplicateFixGroup(ctx, repo, links, byNumber, closes, now())
 			if err != nil {
 				return result, err
 			}
@@ -282,7 +294,7 @@ func sortedKeys(m map[string][]OpenPRLink) []string {
 
 // resolveDuplicateFixGroup resolves one issue's open PRs: the earliest is
 // the keeper, every later one is decided against it.
-func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, links []OpenPRLink, byNumber map[int]*gh.PullRequest, now time.Time) ([]DuplicateFixEvent, error) {
+func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, links []OpenPRLink, byNumber map[int]*gh.PullRequest, closes map[int]map[string]bool, now time.Time) ([]DuplicateFixEvent, error) {
 	owner, repoName := c.splitRepo(repo)
 	keeperLink := links[0]
 	keeper := byNumber[keeperLink.PRNumber]
@@ -316,6 +328,14 @@ func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, link
 		// An operator's hold or exemption is an instruction to leave the PR
 		// alone, as every other sweep honours it.
 		if c.isHeld(labels) || c.isExempt(labels) {
+			continue
+		}
+		// A later PR that also closes an issue the keeper does not close is
+		// not a duplicate: closing it would drop the only fix for that issue.
+		if extra := duplicateFixExtraIssues(closes[later.GetNumber()], closes[keeper.GetNumber()]); len(extra) > 0 {
+			c.logger.Info("duplicate-fix sweep: later PR also closes issues the keeper does not, left open",
+				slog.String("repo", repo), slog.Int("issue", link.Issue), slog.Int("keeper", keeper.GetNumber()),
+				slog.Int("pr", later.GetNumber()), slog.String("other_issues", strings.Join(extra, ",")))
 			continue
 		}
 		// A stage-074 adoption pair is not a duplicate: the superseding App
@@ -406,6 +426,19 @@ func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, link
 		events = append(events, event)
 	}
 	return events, nil
+}
+
+// duplicateFixExtraIssues lists, sorted, the issue keys later closes that
+// keeper does not.
+func duplicateFixExtraIssues(later, keeper map[string]bool) []string {
+	var extra []string
+	for key := range later {
+		if !keeper[key] {
+			extra = append(extra, key)
+		}
+	}
+	sort.Strings(extra)
+	return extra
 }
 
 // prSupersedesRe matches the "Supersedes #N" line the adoption writes into
