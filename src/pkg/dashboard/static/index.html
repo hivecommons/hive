@@ -1859,6 +1859,7 @@
     .ham-badge.ham-watch-eye { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     .ham-badge-sha-hold.ham-sha-waived { color: var(--text-muted); border-color: color-mix(in srgb, var(--text-muted) 45%, transparent); }
     .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-badge.ham-badge-priority { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-push { text-decoration: none; }
     .ham-badge-push:hover { color: var(--text-muted); }
     .ham-presence { display: inline-flex; align-items: center; gap: 2px; margin-right: var(--sp-1); vertical-align: middle; flex: none; }
@@ -2530,6 +2531,7 @@
       .ham-phone-person { display: inline-flex; align-items: center; justify-content: center; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--ham-phone-soft-line); border-radius: var(--r-pill); background: var(--ham-phone-soft-bg); color: var(--ham-phone-soft-ink); }
       .ham-phone-person .ham-person-ico { width: var(--fs-base); height: var(--fs-base); }
       .ham-phone-state .ham-badge-customer { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
+      .ham-phone-state .ham-badge-priority { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
       .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
       .ham-phone-strip > .ham-strip { display: none; }
       .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
@@ -29221,6 +29223,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const label = 'Filed by an end-user customer' + who + '; listed first for pickup';
       return `<span class="ham-badge ham-badge-customer" title="${esc(label)}" aria-label="${esc(label)}">end user</span>`;
     }
+    // A priority item (hub.priority_items): the server's `priority_reasons`
+    // says why the hive hands this row out before others. One chip carries
+    // the word; its hover and accessible name list the reasons in plain
+    // words. An end-user issue whose only reason is `end_user` already wears
+    // the "end user" chip, which says the same thing, so it gets no second
+    // chip. The chip describes the offer order only: a held or held-back row
+    // keeps its own chip.
+    function stageTrackerPriorityChipHtml(item) {
+      const reasons = item && Array.isArray(item.priority_reasons) ? item.priority_reasons.filter(r => typeof r === 'string' && r) : [];
+      if (!reasons.length) return '';
+      if (item.kind === 'issue' && item.end_user_issue === true && reasons.every(r => r === 'end_user')) return '';
+      const words = { starred: 'starred by a user whose stars count', end_user: 'filed by an end-user customer', high_priority: 'carries a high-priority label' };
+      const label = 'Priority item, handed out first: ' + reasons.map(r => (Object.prototype.hasOwnProperty.call(words, r) ? words[r] : r)).join('; ');
+      return `<span class="ham-badge ham-badge-priority" title="${esc(label)}" aria-label="${esc(label)}">priority</span>`;
+    }
     // The note on the lit Open chevron, beside the stage word.
     function stageTrackerSHAHoldNoteHtml(item) {
       const h = stageTrackerSHAHoldOf(item);
@@ -29279,7 +29296,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // per-viewer, from GET /api/pr-follow).
       const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
       const withheldChip = typeof stageTrackerWithheldChipHtml === 'function' ? stageTrackerWithheldChipHtml(item) : '';
-      const lead = person + endUser + withheldChip + sentinel + watch;
+      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
+      const lead = person + endUser + priorityChip + withheldChip + sentinel + watch;
       // needs-human / needs-decision are never a modifier pill: the one
       // human pill above (or the gate pill beside these chips) is their only
       // rendering (operator, 2026-12-21). A row that also carries another
@@ -31170,6 +31188,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // The same end-user mark the desktop strip shows; the phone card has no
       // badges row, so it rides the state line.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
+      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
@@ -31207,7 +31226,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${titleTag}${title}
         </div>
         <div class="ham-phone-state">
-          ${person}${endUser}
+          ${person}${endUser}${priorityChip}
           <span class="ham-strip-row ham-phone-strip">${strip}${pill}${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}</span>
           ${age}${claim}
         </div>
