@@ -307,7 +307,9 @@ func TestFixingLaneParkedReasonsThatAreNotFixes(t *testing.T) {
 
 // TestFixingLaneOffersTheProductionReasonsOnTheLane takes the three reasons
 // the stuck production rows carried through the real endpoints: each is
-// listed in items, and each can be claimed.
+// listed in items, and each can be claimed. The rows are a contributor
+// clanker's, not the hive's own: the hive's PRs are the rework path's rows
+// (contribute_hive_authored_rework.go, #26253), never board fixing rows.
 func TestFixingLaneOffersTheProductionReasonsOnTheLane(t *testing.T) {
 	s := fixingLaneTestServer(t)
 	reasons := map[int]string{
@@ -317,7 +319,7 @@ func TestFixingLaneOffersTheProductionReasonsOnTheLane(t *testing.T) {
 	}
 	rows := make([]StageTrackerItem, 0, len(reasons))
 	for number, reason := range reasons {
-		row := fixingBoardRow(number, "hivecommons-hive[bot]", authorKindHive)
+		row := fixingBoardRow(number, "zoe", authorKindClanker)
 		row.Reason = reason
 		// The production rows carry the author as the claimant, which is
 		// authorship, never pickup.

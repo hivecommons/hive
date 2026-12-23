@@ -457,7 +457,9 @@ operations, telemetry, sec-check, experimenter) reads the same sources. It
 offers, in ONE order:
 
 - actionable issues (`source: issue_lane`);
-- the board's own stage-070 rows that need remediation — a reviewer
+- the board's own stage-070 rows that need remediation and are NOT the
+  hive's own pull requests (those are the rework path's rows,
+  `contribute.hive_authored_rework`, hivecommons/hive#26253) — a reviewer
   `changes_requested` on the current head (`source: fix_review`), a branch
   conflicting with its base or wearing `needs-rebase` (`source: fix_conflict`),
   or a red check (`source: fix_ci`) — each carrying `head_sha`,

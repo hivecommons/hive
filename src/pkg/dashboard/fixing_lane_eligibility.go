@@ -626,6 +626,20 @@ func (s *Server) clankerFixingLaneItems(ctx context.Context, role string) ([]cla
 		if it.Superseded != nil || it.SupersededBy != 0 {
 			continue
 		}
+		// The hive's own pull requests are the rework path's rows
+		// (contribute_hive_authored_rework.go, hivecommons/hive#26253):
+		// offered under its one-worker-per-PR rule with the resident fixer,
+		// withheld or dropped by its own reading — with the
+		// `rework` source and the `hive_authored` mark, never as board
+		// fixing rows, which would double-list the PR and bypass that
+		// path's admission (a stranger's PR wearing `author/hive` is not
+		// admitted by the label there; an owner-login PR is admitted there
+		// even though its author kind is human). Every row drawn as the
+		// hive's kind, or authored by one of the hive's posting identities,
+		// stays off this lane, offered or withheld alike.
+		if it.AuthorKind == authorKindHive || s.hiveAuthoredReworkItem(it) {
+			continue
+		}
 		key := clankerLaneClaimKey(role, it.Repo, it.Number)
 		if seen[key] {
 			continue
