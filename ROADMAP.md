@@ -321,11 +321,17 @@ discipline):
   ([#7629](https://github.com/hivecommons/hive/issues/7629),
   [design doc](https://github.com/hivecommons/hive/blob/v6/src/docs/design/standby-contributors.md),
   [RFC doc](https://github.com/hivecommons/hive/blob/v6/docs/rfc-7629-standby-contributors.md)).
-  **S0–S7 merged on `v6`** (design
+  **S0–S8 merged on `v6`** (design
   [#8038](https://github.com/hivecommons/hive/pull/8038); config floor,
   matcher, manual dispatch, outcome ledger and suspend rule, item-tier
-  matching: [#8083](https://github.com/hivecommons/hive/pull/8083)–[#8163](https://github.com/hivecommons/hive/pull/8163)).
-  S8 waits on live-hive runbook evidence.
+  matching: [#8083](https://github.com/hivecommons/hive/pull/8083)–[#8163](https://github.com/hivecommons/hive/pull/8163);
+  automatic dispatch: [#8633](https://github.com/hivecommons/hive/pull/8633)).
+  The RFC closed on 2026-09-24 with the live-hive runbook evidence S8 was
+  gated on: an isolated LKE v6 hive proved opt-in auto dispatch end to end
+  and restored `auto_dispatch` to `false` after capture, and a second
+  self-hosted S5/S6 run followed
+  ([#7563](https://github.com/hivecommons/hive/issues/7563)). Automatic
+  dispatch stays opt-in per lane and off by default, per the design.
 - **Long-running runs** — a spec, plan or implement stage, or an audit
   campaign, modelled as one task lease whose stage advances by generation,
   with admission, verification and publication as three separate gates and
