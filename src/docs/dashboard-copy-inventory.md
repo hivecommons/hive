@@ -138,8 +138,8 @@ old name).
 
 ## Base refresh on the board: one term, merge train (hivecommons/hive#26259)
 
-The owner's ruling: one term only — merge train. *Preparation train* and *base
-preparation* are gone from everything a person reads; the base refresh is a step
+The owner's ruling: one term only — merge train. The scheduler's *preparation*
+vocabulary is gone from everything a person reads (`TestOneTermMergeTrain` guards it); the base refresh is a step
 the front of a merge train goes through, not a second queue with its own name.
 Stored lane reasons (`base-refresh:*`), the payload field
 `/api/stage-tracker.base_preparation` and Go identifiers keep their names and are
@@ -147,7 +147,7 @@ mapped at the display layer.
 
 | Builder | Reaches | Before | After | Held by |
 |---|---|---|---|---|
-| `stageTrackerPreparationHeaderHtml` (`tracker-preparation.js`) | train header chip | *Preparation train · 3 PRs · front: #45* | *Merge train · 3 PRs · front: #45* | `stage_tracker_preparation_visual.test.js` |
+| `stageTrackerPreparationHeaderHtml` (`tracker-preparation.js`) | train header chip | the retired name, *· 3 PRs · front: #45* | *Merge train · 3 PRs · front: #45* | `stage_tracker_preparation_visual.test.js` |
 | `stageTrackerPreparationPlace` | header/node help, off-page member lines | *Preparing* / *Waiting 2nd for preparation* / *Waiting for preparation · position not yet confirmed* | *merge train · 1st of 3 · refreshing on the new base* / *merge train · 3rd of 3* / *merge train · position not yet confirmed* | same |
 | `stageTrackerPreparationCommentHtml` | row comment | *… · preparing base* | *… · refreshing on the new base* | same |
 | `stageTrackerPreparationWord` / `stageTrackerPreparationChipHtml` (`tracker-queue.js`) | fallback badge, Merge queue popover | *Preparing base* / *Waiting for preparation behind #7* | *Merge train · refreshing on the new base* / *Merge train · waiting behind #7* | `TestStageTrackerPreparationRendering` |

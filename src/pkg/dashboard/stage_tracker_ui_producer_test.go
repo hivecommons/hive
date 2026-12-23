@@ -10,8 +10,8 @@ import (
 // the producer helper loaded and pins the owner's rule on the Hive activity
 // monitor: a clanker's relay work under the person's own contributor id draws
 // the clanker indicator (with its session id), a dashboard action by that same
-// id draws human, and an old item that recorded neither draws a visibly
-// distinct unknown rather than a confident guess.
+// id draws human, and an old item that recorded neither draws no glyph: no
+// confident guess, and no "?" (hivecommons/hive#26485).
 func TestStageTrackerProducerIndicator(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -36,13 +36,11 @@ assert.ok(!row.includes('ham-producer-clanker') && !row.includes('ham-producer-s
 
 // An old item: neither field on the wire.
 row = stageTrackerRowHtml(Object.assign({}, base, { author: 'clubanderson', author_kind: 'clanker' }), stages, ctx);
-assert.ok(row.includes('ham-producer ham-producer-unknown'), 'absent means unknown: ' + row);
-assert.ok(!row.includes('ham-producer-human') && !row.includes('ham-producer-clanker'), 'unknown is visibly distinct from both: ' + row);
-assert.ok(row.includes('aria-label="Producer: unknown"'), 'the unknown indicator says so in words: ' + row);
+assert.ok(!row.includes('ham-producer') && !/Producer/.test(row), 'nothing recorded, nothing drawn: ' + row);
 
-// An unrecognized label is unknown too, never echoed.
+// An unrecognized label draws nothing either, and is never echoed.
 row = stageTrackerRowHtml(Object.assign({}, base, { actor_kind: 'robot', actor_session: 'x' }), stages, ctx);
-assert.ok(row.includes('ham-producer ham-producer-unknown') && !row.includes('robot'), 'an unknown actor_kind degrades to unknown: ' + row);
+assert.ok(!row.includes('ham-producer') && !row.includes('robot'), 'an unknown actor_kind draws nothing: ' + row);
 
 // A linked PR carries the same label object; TestStageTrackerResolveActivityActorsStampsLinkedPRs
 // pins that the server stamps it there too.

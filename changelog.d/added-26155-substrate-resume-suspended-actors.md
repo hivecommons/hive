@@ -1,1 +1,0 @@
-- The Substrate runtime's `snapshot_on_idle` snapshot is now resumed on the agent's next kick (same atespace and pinned image) instead of every kick cold-booting a new actor; the suspended actor's template is kept with it and reclaimed together when superseded, and a failed resume leaves the snapshot for the next kick ([#26155](https://github.com/hivecommons/hive/issues/26155)).

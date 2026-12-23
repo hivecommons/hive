@@ -1,0 +1,37 @@
+{
+	"session": [
+		{
+			"agent": "copilot",
+			"cacheCreationTokens": 0,
+			"cacheReadTokens": 2000,
+			"inputTokens": 1000,
+			"metadata": {
+				"lastActivity": "2026-04-21T12:00:00.000Z",
+				"projectPath": "/data/agents/reviewer/work"
+			},
+			"modelBreakdowns": [
+				{
+					"cacheCreationTokens": 0,
+					"cacheReadTokens": 2000,
+					"cost": 0.00327,
+					"inputTokens": 1000,
+					"modelName": "gpt-5.2",
+					"outputTokens": 500
+				}
+			],
+			"modelsUsed": ["gpt-5.2"],
+			"outputTokens": 500,
+			"period": "copilot-sess-1",
+			"totalCost": 0.00327,
+			"totalTokens": 3500
+		}
+	],
+	"totals": {
+		"cacheCreationTokens": 0,
+		"cacheReadTokens": 2000,
+		"inputTokens": 1000,
+		"outputTokens": 500,
+		"totalCost": 0.00327,
+		"totalTokens": 3500
+	}
+}

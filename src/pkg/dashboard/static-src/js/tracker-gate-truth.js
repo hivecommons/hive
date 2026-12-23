@@ -209,9 +209,18 @@
     }
     // Pure: the action precondition — whether a gate verb would act on the
     // row. Only the decide:* verbs have one; the rest post on the row itself.
+    // On a PR with an open sentinel alert Let hive decide only records the
+    // hive's view: its approval is deferred until a person clears the label
+    // (delegatedPlanGateSentinel), so the pill does not offer it there
+    // (hivecommons/hive#26485). The row menu keeps it and says so.
     function stageTrackerGateAccepts(item, id) {
       if (String(id || '').indexOf('decide:') !== 0) return true;
-      return stageTrackerGateTargets(item, id).length > 0;
+      const targets = stageTrackerGateTargets(item, id);
+      if (id === 'decide:delegate' && targets.length === 1 && stageTrackerGateSentinelOpen(targets[0])) return false;
+      return targets.length > 0;
+    }
+    function stageTrackerGateSentinelOpen(item) {
+      return !!(item && item.sentinel_alert && !item.sentinel_notice);
     }
     // Pure: whether the reviewer's sign-off ask on this head is no longer
     // open — the verdict still reads human_decision but the hive does not

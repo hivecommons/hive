@@ -329,6 +329,9 @@ var filteredMapKeys = map[string]bool{
 // the string the relay already prints. Ladder codes that ARE filtered keys
 // (the repository gates, the live gate) pass through unchanged.
 func withheldFilteredKey(reason string) string {
+	if spec, ok := laneWithheldReasons[reason]; ok {
+		return spec.filtered
+	}
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
@@ -346,7 +349,7 @@ func withheldFilteredKey(reason string) string {
 		return filterConfigFilter
 	case withheldReasonAssignedToOther:
 		return filterAssignedToOthers
-	case withheldReasonReviewSettled:
+	case withheldReasonReviewSettled, withheldReasonAdjudicated:
 		// Not offered at all: the aggregate verdict already answered this
 		// head. "excluded" is the relay's existing key for that class.
 		return filterExcluded
@@ -374,6 +377,9 @@ func withheldFilteredKey(reason string) string {
 // "claimed by @Karibhou". It names the evidence, not just the code, so an
 // operator can act without opening the Withheld panel.
 func withheldShortPhrase(w AdmissionWithheldItem) string {
+	if spec, ok := laneWithheldReasons[w.Reason]; ok {
+		return spec.short
+	}
 	switch w.Reason {
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
 		if n := withheldClaimPRNumber(w.ClaimURL); n > 0 {
@@ -438,6 +444,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "nothing to push at this head"
 	case withheldReasonMergeTrainWaits:
 		return "waiting member of a merge train"
+	case withheldReasonAdjudicated:
+		return "already adjudicated"
 	case withheldReasonInPodAdjudicator:
 		return "in-pod adjudicator"
 	case withheldReasonContributorFilter, filterConfigFilter:

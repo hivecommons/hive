@@ -1,6 +1,6 @@
 # Contribute-App Distribution Roadmap — apptainer/homebrew one-command install
 
-Status: planning (hold-gated) · Owner: strategist · Refs: #6635, #6641
+Status: Phase 2 shipped 2026-09-25 · Phase 1 tracked in #26172 · Phase 3 declined 2026-12-22 (#26086) · Owner: strategist · Refs: #6635, #6641
 
 Issue #6635 (castrojo) proposes collapsing the contribute on-ramp into a single
 command:
@@ -17,8 +17,10 @@ a contribution tool than the current flow.
 
 This document places that work on the roadmap: phases, acceptance criteria,
 and the upstream-vs-tap-repo ownership split, so each piece lands as a small
-reviewable PR instead of one ad-hoc drop. Implementation stays with #6635;
-this doc tracks planning only.
+reviewable PR instead of one ad-hoc drop. The brew install itself shipped
+2026-09-25 (homebrew-hive#1; #6635 and #6641 closed 2026-09-11); this doc now records the shipped outcome,
+the one remaining tracked phase, and the declined one, per the #26086
+decision.
 
 ## Why this matters
 
@@ -30,7 +32,7 @@ targets set up. A one-command install is the single highest-leverage
 adoption improvement available, and the KVM/gVisor detection strengthens the
 "your credentials never leave your machine" story with actual confinement.
 
-## Ownership split (decision to ratify in review)
+## Ownership split (ratified — Phase 2 shipped on it)
 
 - **Upstream (this repo)** owns: the contributor OCI image
   (`ghcr.io/hivecommons/hive-contributor`, already published multi-arch by
@@ -40,10 +42,11 @@ adoption improvement available, and the KVM/gVisor detection strengthens the
 - **Tap repo ([`hivecommons/homebrew-hive`](https://github.com/hivecommons/homebrew-hive))**
   owns: the GitHub Action that runs the apptainer conversion and publishes the
   brew formula. Upstream's only contract is a stable image reference and
-  tag/digest discipline — scanner has confirmed this precondition is already
-  satisfied, so no upstream publishing changes are required for Phase 2.
-  Phase 2 is tracked there as
-  [homebrew-hive#1](https://github.com/hivecommons/homebrew-hive/issues/1).
+  tag/digest discipline — a precondition confirmed satisfied before Phase 2
+  published, so no upstream publishing changes were required. Phase 2 was
+  tracked there as
+  [homebrew-hive#1](https://github.com/hivecommons/homebrew-hive/issues/1)
+  (closed 2026-09-25).
 
 ## Phases
 
@@ -67,7 +70,7 @@ impression:
   weaker sandbox posture than the launch flags request — undercutting the
   KVM/gVisor confinement story this roadmap claims.
 
-Acceptance (all must land before Phase 2 publishes the formula):
+Acceptance (met; all landed before Phase 2 published the formula):
 - #6654 fixed: the prompt emits a `gh`-valid clone/fork sequence that lands
   the checkout at the #2545 contract path, with an owner==contributor branch
   path.
@@ -78,10 +81,24 @@ Acceptance (all must land before Phase 2 publishes the formula):
   command exits 0), also added to Phase 1 acceptance so the distroless image
   cannot regress it.
 
+**Complete 2026-09-11.** #6654 and #6653 are closed, the sequencing gate
+(#6656) and the epic (#6635) closed the same day, and the first-run smoke
+surface lives in CI as the `pinned` lane of the backend-smoke workflow
+(`.github/workflows/backend-smoke.yml`), which runs the real relay inside
+`ghcr.io/hivecommons/hive-contributor:latest` against a fake hub.
+
 Implementation belongs to the bug issues; this phase is a sequencing gate
 only.
 
 ### Phase 1 — Distroless contribute container
+
+**Tracked in #26172** (opened 2026-12-22 by the #26086 decision). The
+rationale stayed live after the tap shipped: #9151 (closed 2026-09-28)
+documented the first `just contribute-tui` run silently pulling the 1.8 GiB
+hive release image (`ghcr.io/hivecommons/hive`, the bootstrap image). That pull
+is a first-run failure mode of the same contributor path but is not the image
+this phase rebuilds; Phase 1 shrinks `hive-contributor`, so it does not by
+itself remove that pull.
 
 New contributor image: distroless base, roughly half current size, chunked
 for delta-pull performance, reproducible builds, all in GHA.
@@ -96,36 +113,49 @@ Acceptance:
 
 ### Phase 2 — Homebrew tap GitHub Action
 
-The apptainer conversion action in the tap repo, consuming the Phase 1 image
-by digest. Blocked on Phase 0 completion (#6656).
+**Shipped 2026-09-25** (homebrew-hive#1); the epic (#6635) and this roadmap's tracker (#6641)
+closed 2026-09-11, and the tap's own Phase 2 tracker
+([homebrew-hive#1](https://github.com/hivecommons/homebrew-hive/issues/1))
+closed 2026-09-25. The formula installs `hive-contribute`, pinning the
+contributor image by digest; the tap repo owns the apptainer conversion and
+the release automation that publishes it.
 
-Acceptance:
+The original plan — the apptainer conversion action in the tap repo,
+consuming the image by digest, blocked on Phase 0 completion (#6656) — is
+what shipped.
+
+Acceptance (met, except the README item):
 - `brew install hivecommons/hive/contribute` produces a working binary on
   macOS and Linux (Windows path documented separately).
-- Binary name decided and recorded here (open question below).
+- Binary name decided and recorded: `hive-contribute` (open question 1
+  below).
 - KVM/gVisor detection behavior documented, including the fallback when
   neither is present.
 - README "Contribute to a Hive" section updated to lead with the brew
   one-liner; the just-based flow remains documented as the from-source path.
+  **Not done:** README.md has no brew line; the install is documented in src/docs/contributor-relay.md#homebrew.
 
 ### Phase 3 — Agent-harness integration (omp / pi.dev)
 
-"Hive as a plugin to an agent harness": oh-my-pi integration for caching and
-throughput. Explicitly last — it depends on the Phase 1/2 surface being
-stable and has the largest design surface (cf. the T3 refusal gate landed for
-`omp` in #6626).
-
-Acceptance:
-- A design note lands before implementation, covering the harness boundary
-  and what hive-side configuration it reads.
+**Declined 2026-12-22 (#26086).** Three months after the tap shipped, this
+phase had no named owner, no open tracker, and no merged work, and the #26086
+decision took Option B for it: the distribution roadmap's completed scope is
+recorded as Phase 2, and this phase is explicitly not pursued. `omp` support
+itself is not affected — it is a shipped contributor backend (#6626) and a
+hub-agent method; what is declined is only the deeper "hive as a plugin to an
+agent harness" integration (caching and throughput). If someone wants to own
+that integration, they should open a new issue carrying the design note this
+phase's acceptance required (the harness boundary and what hive-side
+configuration it reads) rather than reopening this roadmap.
 
 Out of scope for this roadmap: the "review version" castrojo mentions
 (requires hive/bluefin syncing) — it should get its own issue when proposed.
 
 ## Open questions
 
-1. **Binary name** — `contribute` (as in the formula path), `hive-contribute`,
-   or `clanker`? Needs a maintainer decision in #6635 before Phase 2 ships.
+1. ~~**Binary name** — `contribute` (as in the formula path), `hive-contribute`,
+   or `clanker`?~~ **Answered by the shipped formula:** `hive-contribute`
+   (the `contribute-candidate` variant installs `hive-contribute-candidate`).
 2. ~~**Tap repo location and ownership** — under `kubestellar` or
    `hivecommons`?~~ **Answered:** `hivecommons`. The tap is
    [`hivecommons/homebrew-hive`](https://github.com/hivecommons/homebrew-hive),
@@ -133,8 +163,11 @@ Out of scope for this roadmap: the "review version" castrojo mentions
    artifacts belong in the same org as the image they wrap; routing them
    through `kubestellar` would have split ownership of one install path across
    two orgs mid-migration (see the HiveCommons org migration tracker).
-3. **Channel policy** — does the formula track the `candidate` channel or
-   only tagged releases?
+3. ~~**Channel policy** — does the formula track the `candidate` channel or
+   only tagged releases?~~ **Answered by the shipped tap:** `contribute`
+   tracks the `stable` image channel; `contribute-candidate`, built from the
+   `candidate` channel, is labelled as a pre-release and is not the default
+   install path.
 
 ## Success signals
 
