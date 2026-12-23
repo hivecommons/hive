@@ -28136,3 +28136,27 @@ test('remote-task mode: a revoke cancels the hand-off so a task pod stops its CL
       'a late result completed revoked work');
   } finally { teardown(relay); await broker.close(); }
 });
+
+test('remote-task mode: a refreshed task token is re-declared to the broker', async () => {
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  try {
+    const { hub } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-4', task_gen: 3, kind: 'issue',
+      repo: 'org/repo', number: 12, title: 'long work', prompt: 'fix the thing', github_token: 'ghs_before_refresh' }), hub);
+    const declared = await splitWaitFor(() => broker.seen.find(s => s.method === 'POST' && s.path === '/internal/task'), 'the task declaration');
+    assert.strictEqual(declared.body.github_token, 'ghs_before_refresh');
+
+    // A mid-task renewal: the hub re-mints the credential while the task pod
+    // is still working. The re-declaration must carry the NEW token — the
+    // broker injects what the hub just minted, not the expired credential
+    // the task started with.
+    relay.handleMessage(JSON.stringify({ type: 'token_refresh', task_id: 'rm-4', github_token: 'ghs_after_refresh',
+      token_expires_at: new Date(Date.now() + 3600_000).toISOString() }), hub);
+    const redeclared = await splitWaitFor(() => broker.seen.find(s => s.method === 'POST' && s.path === '/internal/task' && s.body.github_token === 'ghs_after_refresh'),
+      'the refreshed task declaration');
+    assert.strictEqual(redeclared.body.task_id, 'rm-4');
+    assert.deepStrictEqual(redeclared.body.repos, ['org/repo']);
+  } finally { teardown(relay); await broker.close(); }
+});

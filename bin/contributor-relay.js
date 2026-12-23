@@ -18969,6 +18969,11 @@ function handleMessage(data, hub) {
         } else {
           injectGhToken(msg.github_token);
         }
+        // The record is the task's live credential from here on: assignment
+        // copied the hub's first token onto currentTask, and without this a
+        // later reader — the re-declaration below, the resume path's
+        // re-inject — would still see the credential the task STARTED with.
+        currentTask.github_token = msg.github_token;
         // Remote-task mode (#26330): the broker injects the task token on the
         // task pod's GitHub calls, so a renewed token must reach the broker
         // the moment this process has it — the task pod's next push or PR
