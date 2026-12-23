@@ -2874,9 +2874,9 @@ func (h *ContributeWSHub) verifyReportedPRDetail(assignedRepo, prURL, contributo
 	// relay-token rescue (acceptRelayAppTokenPR) decides right after this
 	// whether it still counts, so this is not yet a no-PR outcome and must not
 	// be WARNed as one — on a surge hive, 49 of these in 10 minutes tripped the
-	// unclassified_error_repeated self-report. The rescue logs its own verdict;
-	// a PR it leaves unverified keeps its reason on the run record
-	// (PRVerifyReason) and the completion summary either way.
+	// unclassified_error_repeated self-report. The rescue logs only an
+	// acceptance; a PR it declines keeps its reason on the run record
+	// (PRVerifyReason) and the completion summary.
 	if res.AuthorMismatch {
 		if bot := strings.TrimSpace(h.server.deps.GHClient.AppBotLogin()); bot != "" && strings.EqualFold(res.Author, bot) {
 			h.logger.Info("[contribute-ws] reported PR authored by the hive's App bot; the relay-token rescue decides whether it counts",

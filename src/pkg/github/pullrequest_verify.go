@@ -238,6 +238,9 @@ const prVerifyGraphQLQuery = `query($owner: String!, $name: String!, $number: In
       merged
       mergedAt
       title
+      createdAt
+      body
+      headRefName
       author { __typename login }
       baseRepository { nameWithOwner }
     }
@@ -250,11 +253,14 @@ const prVerifyGraphQLQuery = `query($owner: String!, $name: String!, $number: In
 type prVerifyGraphQLResponse struct {
 	Repository *struct {
 		PullRequest *struct {
-			State    string     `json:"state"`
-			Merged   bool       `json:"merged"`
-			MergedAt *time.Time `json:"mergedAt"`
-			Title    string     `json:"title"`
-			Author   *struct {
+			State       string     `json:"state"`
+			Merged      bool       `json:"merged"`
+			MergedAt    *time.Time `json:"mergedAt"`
+			Title       string     `json:"title"`
+			CreatedAt   time.Time  `json:"createdAt"`
+			Body        string     `json:"body"`
+			HeadRefName string     `json:"headRefName"`
+			Author      *struct {
 				TypeName string `json:"__typename"`
 				Login    string `json:"login"`
 			} `json:"author"`
@@ -278,6 +284,11 @@ type prVerifyGraphQLResponse struct {
 //     types (Mannequin, Organization, EnterpriseUserAccount) and a deleted
 //     author (null) are not mapped either. Those pull requests stay unverified
 //     through the fallback, exactly as they were before it existed.
+//   - CreatedAt, Body and HeadRef: carried straight from the GraphQL pull
+//     request; they are REST's createdAt, body and head.ref, which the
+//     completion path's stale-PR check reads (hivecommons/hive#19985). Below
+//     the critical reserve the fallback is the common verification path, so
+//     leaving them zero would silently disable that check.
 func prVerificationFromGraphQL(out prVerifyGraphQLResponse) (PRVerification, error) {
 	if out.Repository == nil || out.Repository.PullRequest == nil {
 		return PRVerification{}, errors.New("graphql returned no pull request")
@@ -290,6 +301,9 @@ func prVerificationFromGraphQL(out prVerifyGraphQLResponse) (PRVerification, err
 		return PRVerification{}, fmt.Errorf("pull request author is a %q account; its REST login cannot be derived with certainty", pr.Author.TypeName)
 	}
 	v := PRVerification{Author: pr.Author.Login, Merged: pr.Merged, Title: pr.Title}
+	v.CreatedAt = pr.CreatedAt
+	v.Body = pr.Body
+	v.HeadRef = pr.HeadRefName
 	switch pr.State {
 	case "OPEN":
 		v.State = "open"
