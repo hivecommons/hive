@@ -94,6 +94,7 @@ import (
 	"github.com/hivecommons/hive/pkg/slack"
 	"github.com/hivecommons/hive/pkg/snapshot"
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/startrec"
 	"github.com/hivecommons/hive/pkg/telegram"
 	"github.com/hivecommons/hive/pkg/tokens"
@@ -648,6 +649,9 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	}
 
 	if deps.getenv("HIVE_MODE") == "hub" {
+		// The hub gets the spoke's runtime signals and tracing too (#26087):
+		// this branch returns before the wiring at the bottom of the phase.
+		b.wireHubRuntimeObservability(deps)
 		deps.runHub(b.logger, b.configPath)
 		return false
 	}
@@ -2661,22 +2665,21 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// pass. The adoption lane opens the same episode on the hive's own copy
 	// of a contributor PR whose head would not replay onto the base
 	// (hivecommons/hive#15307), with RequestedBy naming it.
-	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy {
-		if b.cfg == nil {
-			return automerge.DefaultMergeTrainPolicy
-		}
-		return automerge.MergeTrainPolicy{Enabled: b.cfg.AutoMerge.MergeTrain.IsEnabled(), MaxRebaseAttempts: b.cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts()}
-	}
+	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(b.cfg) }
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.
 	autoMergeOpts.HotspotRecorder = hotspotRecorder{store: hotspotStore()}
+	// Early head comparison (pr_overlap.go): every listed head and the file
+	// lists the lanes read go to the store the stage tracker asks.
+	autoMergeOpts.PROverlap = func() automerge.PROverlapPolicy { return prOverlapPolicy(prOverlapConfig(b.cfg)) }
+	autoMergeOpts.PROverlapRecorder = prOverlapStore()
 	b.requestRelays = newRequestRelaySupervisor(b.ctx, func(ctx context.Context, client *github.Client) <-chan struct{} {
 		laneGate := relayLanePolicyGate(autoMergeOpts)(client)
 		setMergeEligibleLaneGate(laneGate)
 		relaysDone := deps.startRequestRelays(ctx, client, requestRelays{
 			prOpen:    b.agentMgr.AuthorizePROpen,
 			holdLabel: holdLabel,
-			issueOpen: b.agentMgr.AuthorizeIssueOpen,
+			issueOpen: b.drainGatedIssueOpen(),
 			review:    b.agentMgr.AuthorizeReviewRequest,
 			merge:     bindMergeAuthz(b.agentMgr.AuthorizeMerge),
 			// Lane policy on relayed merges: a contributor PR an agent asks
@@ -2688,6 +2691,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// the lanes through GitHub's merge queue, so a relayed direct
 			// merge refused there with 405 raises no banner.
 			nativeQueueOptedIn: relayNativeQueueOptedIn(autoMergeOpts),
+			// The merge train's last tested-tree check on the merges this
+			// client lands outside the lanes (the merge relay, the
+			// dashboard's merge-now), so no hive merge puts on a base a tree
+			// the repository's listed checks never passed there (#26341).
+			mergeTrainLandGate: relayMergeTrainLandGate(autoMergeOpts),
 			// Per-repo forge (#14113): a repo on GitLab/Gitea merges through
 			// its forge.Merger after the same merge-eligible binding; GitHub
 			// repos keep the path above unchanged.
@@ -2725,7 +2733,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// runtime has one, and denied otherwise (#19997).
 	if deps.startForgeRequestRelay != nil {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
-			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
+			b.agentMgr.AuthorizePROpen, b.drainGatedIssueOpen(), b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
 			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict).
 			withMergeRelay(bindMergeAuthz(b.agentMgr.AuthorizeMerge), forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger))
 		relay.pushAppBotIdentity = func() (int64, string) {
@@ -2962,6 +2970,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
+	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }})
 	b.dashSrv.SetMutationStats(func() interface{} {
 		if b.mutationStats == nil {
 			return nil
@@ -3018,6 +3027,16 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// pod's remaining entries go to its spill file for the new holder to merge.
 	b.preShutdownHooks.add("release-audit-writer", func() {
 		b.dashSrv.ReleaseAuditWriter()
+	})
+	// Flush the shared stage-label store before the process goes away
+	// (#25959): a pod roll runs two pods over one ReadWriteMany /data, and
+	// the sweeps save at their own cadence — anything recorded since the
+	// last save would otherwise be lost to the replacement pod. The save
+	// merges with the file, so it cannot drop the replacement's records.
+	b.preShutdownHooks.add("flush-stage-label-store", func() {
+		if err := stagelabels.Shared().Save(); err != nil {
+			b.logger.Warn("stage labels: flushing state at shutdown failed", "error", err)
+		}
 	})
 	// Monthly per-repo complexity/static-analysis snapshot (RFC #12062,
 	// #12363). Report-only: it writes evidence files and never touches merge
@@ -4025,6 +4044,10 @@ func (b *boot) bootSupervision() {
 	// #18488: a live claim on a non-App PR (or its linked issue) keeps the
 	// repair queues from sending an agent to push onto that branch.
 	b.sched.SetPRLeaseLookup(claimsPRLeaseLookup(b.issueClaims, b.cfg.Project.Org))
+	// #26253: a scanner worker holding a PR (a lane claim or a relay's fix
+	// task) keeps every hive agent off that branch, the hive's own PRs
+	// included: the repair queues list it as suggest-only while it is held.
+	b.sched.SetPRWorkerHoldLookup(b.dashSrv.ReviewFixerHeld)
 	// Dashboard maintainer notes on a listed item ride its kick as private
 	// context (pkg/scheduler/kick_maintainer_notes.go).
 	b.sched.SetMaintainerNotesLookup(maintainernotes.Default().List)

@@ -957,6 +957,19 @@ function noWorkRetryDelayMs(streak) {
   return Math.min(NO_WORK_BACKOFF_MAX_MS, TASK_UNAVAILABLE_RETRY_MS * Math.pow(NO_WORK_BACKOFF_FACTOR, Math.max(0, streak - 1)));
 }
 
+// hubRetryHintMs: the hive's own answer to "when should I ask again", on a
+// task_unavailable (retry_after_s, hivecommons/hive#26265). The hive sends it
+// when new work is shared in turn across contributors and another contributor
+// is waiting on this relay's lane: a turn kept for this relay lapses after a
+// short bound, so backing off to minutes would lose every turn. 0 when the
+// hive sent none. Bounded both ways, whatever the hive says.
+const RETRY_HINT_MIN_MS = 5000;
+function hubRetryHintMs(msg) {
+  const seconds = Number(msg && msg.retry_after_s);
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  return Math.min(NO_WORK_BACKOFF_MAX_MS, Math.max(RETRY_HINT_MIN_MS, Math.round(seconds * 1000)));
+}
+
 function formatRetryInterval(ms) {
   const seconds = Math.round(ms / MS_PER_SECOND);
   if (seconds < SECONDS_PER_MINUTE) return `${seconds} seconds`;
@@ -1064,6 +1077,24 @@ const FILTERED_WORDS = {
   forgejo_capability_required: 'on Forgejo, which this relay does not declare',
   forgejo_tier_ineligible: 'on Forgejo, closed to your trust tier',
   forgejo_external_execution_unsupported: 'on Forgejo, which cannot run external tasks',
+  // PR rework the role-work lane lists (hivecommons/hive#26249).
+  rework_claimed: 'PR rework another worker is fixing',
+  rework_resident_fixer: "PR rework the hive's own fixer is working",
+  rework_repo_out_of_scope: 'PR rework outside your repository scope',
+  rework_disabled_repo: 'PR rework in a repository switched off on this hive',
+  rework_operator_hold: 'PR rework held by the hive owner',
+  rework_other_author: 'PR rework kept for its author (takeover is off on this hive)',
+  rework_author_first: 'PR rework its author still has first refusal on',
+  rework_cooldown: 'PR rework handed out a moment ago',
+  rework_handouts_spent: 'PR rework that has used up its hand-outs on this head',
+  rework_no_stage_record: 'PR rework the hive has no stage record for',
+  rework_cannot_push: 'PR rework on a branch you cannot push to',
+  rework_no_longer_offered: 'PR rework the lane withdrew',
+  rework_not_checked_yet: 'PR rework not checked yet on this request',
+  rework_queued_cannot_push: 'queued PR fixes on a branch you cannot push to',
+  // New work is shared in turn across contributors (hivecommons/hive#26265).
+  contributor_turn: 'kept for another contributor whose turn it is',
+  contributor_continuity: 'PR rework kept for the contributor who opened it or last worked it',
 };
 const FILTERED_KEY_RE = /^[a-z0-9_]{1,64}$/;
 const FILTERED_MAX_KEYS = 32;
@@ -18553,12 +18584,19 @@ function handleMessage(data, hub) {
       }
       // hivecommons/hive#22785: a fix-only ask with no rework waiting. Ask
       // again at the batch poll interval, and say so once, not every retry.
+      // hivecommons/hive#26265: the hive's retry hint outranks the poll
+      // interval — an item reserved for this contributor, or another
+      // contributor waiting on the lane, is only worth coming back for inside
+      // the turn bound; at the batch poll interval a reserved item has long
+      // lapsed.
       if (msg.reason === FIX_ONLY_NO_FIX_REASON) {
+        const fixOnlyDelayMs = hubRetryHintMs(msg) || BATCH_CONFIG.pollMs;
         if (hub.noWorkReason !== msg.reason) {
-          console.log(`No fix-pr rework waiting on ${hiveShortName(hub)} (fix-only mode); asking again every ${Math.round(BATCH_CONFIG.pollMs / 1000)}s`);
+          console.log(`No fix-pr rework waiting on ${hiveShortName(hub)} (fix-only mode); asking again every ${Math.round(fixOnlyDelayMs / 1000)}s`);
+          if (msg.message) console.log(sanitizeHubText(msg.message));
         }
         hub.noWorkReason = msg.reason;
-        scheduleReadyRetry(hub, 'fix_only', BATCH_CONFIG.pollMs);
+        scheduleReadyRetry(hub, 'fix_only', fixOnlyDelayMs);
         break;
       }
       // #2436 finding 1/2/3 (and #2546): the hub explicitly declined to assign
@@ -18578,7 +18616,7 @@ function handleMessage(data, hub) {
         hub.noWorkStreak = sameAnswer ? (hub.noWorkStreak || 0) + 1 : 1;
         hub.noWorkReason = msg.reason;
         const backoff = msg.reason === NO_MATCHING_WORK_REASON && hubs.length === 1;
-        const delayMs = backoff ? noWorkRetryDelayMs(hub.noWorkStreak) : TASK_UNAVAILABLE_RETRY_MS;
+        const delayMs = hubRetryHintMs(msg) || (backoff ? noWorkRetryDelayMs(hub.noWorkStreak) : TASK_UNAVAILABLE_RETRY_MS);
         const said = noWorkLogLine(hub, msg.reason, delayMs);
         if (said) {
           // hivecommons/hive#23616: the hive counts the listed items each
@@ -19026,6 +19064,7 @@ if (CHECK_ADMISSION) {
     handleClaudeExitedAtConsent,
     getCLINotReadyReason: () => cliNotReadyReason,
     noWorkRetryDelayMs,
+    hubRetryHintMs,
     describeNoWork,
     hiveShortName,
     queueStatusRow,
