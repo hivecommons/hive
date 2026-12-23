@@ -2868,6 +2868,22 @@ func (h *ContributeWSHub) verifyReportedPRDetail(assignedRepo, prURL, contributo
 	if res.Err != nil {
 		logArgs = append(logArgs, "error", res.Err.Error())
 	}
+	// #25717/#26185: when the only failed check is the author and the author
+	// is the hive's own App bot, the PR is one a contributor relay pushed with
+	// the task token, so the author check can never pass for it. The
+	// relay-token rescue (acceptRelayAppTokenPR) decides right after this
+	// whether it still counts, so this is not yet a no-PR outcome and must not
+	// be WARNed as one — on a surge hive, 49 of these in 10 minutes tripped the
+	// unclassified_error_repeated self-report. The rescue logs only an
+	// acceptance; a PR it declines keeps its reason on the run record
+	// (PRVerifyReason) and the completion summary.
+	if res.AuthorMismatch {
+		if bot := strings.TrimSpace(h.server.deps.GHClient.AppBotLogin()); bot != "" && strings.EqualFold(res.Author, bot) {
+			h.logger.Info("[contribute-ws] reported PR authored by the hive's App bot; the relay-token rescue decides whether it counts",
+				logArgs...)
+			return res
+		}
+	}
 	h.logger.Warn("[contribute-ws] reported PR NOT verified — treating completion as no-PR", logArgs...)
 	return res
 }
@@ -5518,7 +5534,16 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// provable: the credential leaves the hub only once acceptance is
 		// recorded, never bundled with the metadata. In EXPLICIT-accept mode the
 		// hub withholds here and waits for a task_accepted (handled below).
-		if !h.requireExplicitAccept() && !contributorSupportsQuotaPreflight(s.contributor) {
+		//
+		// A fix-pr task carries no task credential to withhold
+		// (hivecommons/hive#26397): an own-push fix uses the relay's own
+		// credential, and a lent one gets its key from deliverFixPushKey after
+		// task_accepted. Logging "credential withheld" here made every fix-pr
+		// dispatch look like a delivery problem when there was nothing to
+		// deliver.
+		if task.Kind == taskKindFixPR {
+			// Nothing to deliver or withhold for a fix-pr task.
+		} else if !h.requireExplicitAccept() && !contributorSupportsQuotaPreflight(s.contributor) {
 			h.deliverTaskCredential(s.contributor, "auto_accept")
 		} else {
 			h.logger.Info("[contribute-ws] credential withheld pending explicit acceptance",
