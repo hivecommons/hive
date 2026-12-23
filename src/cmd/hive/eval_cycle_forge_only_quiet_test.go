@@ -61,6 +61,21 @@ func TestRunEvalCycle_ForgeOnlyQuietHiveLogsNoWarnings(t *testing.T) {
 	review.ReviewOutcomesPath = filepath.Join(t.TempDir(), review.ReviewOutcomesFile)
 	t.Cleanup(func() { review.ReviewOutcomesPath = origOutcomes })
 
+	// The merge-eligibility pass also rewrites merge-eligible.json and
+	// ci-failing.json under /var/run/hive-metrics. Self-hosted runners can
+	// create that directory; GitHub-hosted ones cannot, and since #26530 a
+	// failed ci-failing write logs at ERROR — which is exactly what this
+	// test exists to flag. Point both at a temp dir so the cycle stays
+	// hermetic on every runner pool (same pattern as forge_merge_test.go).
+	dir := t.TempDir()
+	origMerge, origFail := mergeEligiblePath, ciFailingPath
+	mergeEligiblePath = filepath.Join(dir, "merge-eligible.json")
+	ciFailingPath = filepath.Join(dir, "ci-failing.json")
+	t.Cleanup(func() {
+		mergeEligiblePath = origMerge
+		ciFailingPath = origFail
+	})
+
 	srv := newQuietForgejoAPI(t)
 	cfg := &config.Config{}
 	cfg.HiveID = "forge-only-quiet"
