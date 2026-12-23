@@ -66,7 +66,6 @@ func TestSelfSatisfySkipReasonEligibilityMatrix(t *testing.T) {
 		{name: "needs human", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "needs-human") }, want: "label:needs-human"},
 		{name: "045 decision", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "stage/045-needs-decision") }, want: "label:stage/045-needs-decision"},
 		{name: "085 decision", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "stage/085-needs-decision") }, want: "label:stage/085-needs-decision"},
-		{name: "overlap conflict", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "conflicts-with-open-pr") }, want: "label:conflicts-with-open-pr"},
 		{name: "WIP", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "WIP") }, want: "label:wip"},
 		{name: "WIP prefix", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "WIP: do not review") }, want: "label:wip: do not review"},
 		{name: "size XL", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "size/XL") }, want: "label:size/xl"},

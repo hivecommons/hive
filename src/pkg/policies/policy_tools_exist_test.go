@@ -37,7 +37,7 @@ var policyCommandAllowlist = map[string]string{}
 // policyCommandWord matches a command word at the start of a code span or
 // after a shell separator: an in-repo script path, hivectl, or a hive-* tool.
 // Anchoring on command position keeps marker names such as
-// `<!-- hive-pr-overlap -->` and labels such as `hive-pause/<id>` out.
+// `<!-- hive-question-answer -->` and labels such as `hive-pause/<id>` out.
 var policyCommandWord = regexp.MustCompile(`(?:^|&&|\|\||[|;(]|\$\()\s*((?:src/scripts|bin)/[\w.-]+\.sh|hivectl|hive-[A-Za-z0-9_.-]+)(?:\s|$|[;|)&])`)
 
 var policyCodeSpan = regexp.MustCompile("`([^`\n]+)`")
