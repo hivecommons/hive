@@ -368,7 +368,7 @@ Some documents describe planned or design-only work rather than live features. T
 - [Quadlet update and rollback: moving the image, and getting back](podman-quadlet-update-rollback.md) — update or roll back by digest with the helper; includes failed-update timing and data-preservation evidence in both root modes.
 
 - [Health-aware auto-update: whether it works on this unit, and what it costs](podman-auto-update.md) — **Opt-in:** inspect rollback behavior, recurring bad-update downtime, digest-pin precedence, and measured results in both root modes.
-- [Architecture Decision Records](adr/README.md) — lightweight ADR process and records 0001-0017.
+- [Architecture Decision Records](adr/README.md) — lightweight ADR process and records 0001-0103.
 - [Intent verification](intent-verification.md) — tier-based change authorization for merge eligibility.
 - [Rootless Podman CI seam](podman-rootless-ci.md) — documented test intent and static contract for contributor-container runtime handling.
 - [Release-line carry-forward guard](release-line-guard.md) — the nine workflows pinned to hardcoded version-branch names, the single source of truth they are asserted against, and what to edit when a new release line is cut.

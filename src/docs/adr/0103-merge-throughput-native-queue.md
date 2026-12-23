@@ -4,9 +4,11 @@ Status: Accepted
 
 ## Context
 
-On a base governed only by the hive's own current-base rule, with
-`auto_merge.merge_train.skip_disjoint_refresh` off (the owner's decision:
-it stays off), every merge leaves every other open pull request behind,
+On a base governed only by the hive's own current-base rule, where a
+behind pull request is refreshed unless its changes are disjoint from
+the base delta (`preparationMayPass` in
+`src/pkg/github/automerge/automerge_base_preparation.go`; there is no
+config toggle for this), every merge leaves every other open pull request behind,
 and a behind pull request is not merged without a CI run on the new base.
 The base therefore merges **one pull request per CI cycle** (C): N ready
 pull requests cost N × C wall time and one refresh head each.
@@ -49,7 +51,7 @@ scan of every organization repository's rulesets on 2026-12-23 found no
 agreed. The queue row above is therefore construction, not measurement;
 the pilot rollout in
 [native-merge-queue.md](../native-merge-queue.md) is how those numbers
-get produced. The CI side is prepared: 6 of 113 workflows already
+get produced. The CI side is prepared: 4 of 113 workflows already
 trigger on `merge_group`, including the required suites
 (`v2-ci.yml`, `v2-tests.yml`, `go-security-analysis.yml`) and
 `native-queue-policy`, and the hive's App opens pull requests and
