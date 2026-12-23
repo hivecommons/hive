@@ -1454,6 +1454,9 @@ worker_once() {
     if [[ "$hub_claimed" == "1" ]]; then
       lane_claims_release "$chosen_repo" "$chosen_number" abandoned
     fi
+    # The claim is gone, so the worker holds nothing: say idle, not the
+    # "claiming" set before the pass, or the All-agents row keeps claiming.
+    presence_set_phase "$wid" idle
     return 0
   fi
 

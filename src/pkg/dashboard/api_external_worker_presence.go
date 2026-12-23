@@ -791,9 +791,24 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 		"items":        rec.Items,
 		// The lane claims this heartbeat kept alive (see
 		// renewClaimsFromHeartbeat). Presence still grants nothing.
-		"claims_renewed": s.renewClaimsFromHeartbeat(role, login, instance, items),
+		"claims_renewed": s.renewClaimsFromHeartbeat(role, login, heartbeatClaimInstance(instance, claimInstance), items),
 		"phase":          rec.Phase,
 	})
+}
+
+// heartbeatClaimInstance is the instance a heartbeat's lane claims are held
+// under: the claim_instance the worker says it sends on lane claims when it
+// sent one, else its presence instance. The farm's presence instance
+// (worker-<id>) is not its claim instance (<host>-worker-<id>), so composing
+// the holder from the presence instance alone never matched a farm claim and
+// the #26188 renewal backstop renewed nothing for farm workers. The holder is
+// still the verified login's, so a heartbeat can only renew a claim that
+// login could renew itself.
+func heartbeatClaimInstance(instance, claimInstance string) string {
+	if claimInstance = strings.TrimSpace(claimInstance); claimInstance != "" {
+		return claimInstance
+	}
+	return instance
 }
 
 // renewClaimsFromHeartbeat renews the lane claims the heartbeating worker

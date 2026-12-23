@@ -907,7 +907,10 @@ the check falls due. A re-check GitHub answers 401 for ends the login at once
 A reviewer claim does not rebuild the review queue: it builds the one entry
 it asks about, and an item another worker holds is answered `held` from the
 claim store alone. A heartbeat that names the item its own instance holds
-renews that claim (`claims_renewed` in the answer), and the shared claim
+renews that claim (`claims_renewed` in the answer); the instance is the
+heartbeat's `claim_instance` when it sends one (the farm's presence instance
+`worker-<id>` is not the `<host>-worker-<id>` it claims under), else its
+presence `instance`. The shared claim
 client asks an unanswered renewal again after 2 seconds, three tries in all
 per heartbeat tick (`LANE_CLAIMS_RENEW_TRIES`, `LANE_CLAIMS_RENEW_RETRY_S`),
 so one lost renew call does not lapse a claim under a live worker.
