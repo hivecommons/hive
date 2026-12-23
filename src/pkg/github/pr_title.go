@@ -110,7 +110,24 @@ func prTitleEmojiEqual(a, b string) bool {
 	return strip(a) == strip(b)
 }
 
-// StripPRTitleIssueTags removes issue tags from an emoji-convention PR title.
+var (
+	prTitleLeadingEmojiRE  = regexp.MustCompile(`^[\p{So}\x{FE0F}\x{200D}]+\s`)
+	prTitleParenIssueTagRE = regexp.MustCompile(`\s*\(\s*#[0-9]+(?:\s*,\s*#[0-9]+)*\s*\)`)
+	prTitleBareIssueTagRE  = regexp.MustCompile(`#([0-9]+)\b`)
+	prTitleSpaceRunRE      = regexp.MustCompile(`\s{2,}`)
+)
+
+// StripPRTitleIssueTags removes issue tags from a PR title that uses the
+// emoji convention, whose PR Issue gate fails any "#123" in the title
+// (issueTagInStr in pkg/prgate; hivecommons/hive#26247). A parenthesised
+// group of tags such as " (#26040)" is dropped; any other "#123" loses only
+// its "#". A title with no leading emoji, or with no issue tag, is returned
+// unchanged, so repositories with another title convention keep theirs.
 func StripPRTitleIssueTags(title string) string {
-	return title
+	if !prTitleLeadingEmojiRE.MatchString(title) || !prTitleBareIssueTagRE.MatchString(title) {
+		return title
+	}
+	stripped := prTitleParenIssueTagRE.ReplaceAllString(title, "")
+	stripped = prTitleBareIssueTagRE.ReplaceAllString(stripped, "${1}")
+	return strings.TrimSpace(prTitleSpaceRunRE.ReplaceAllString(stripped, " "))
 }
