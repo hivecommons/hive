@@ -26,6 +26,10 @@ const { test, after } = require('node:test');
 const { createBroker, loadConfig, leakGuard, HIVE_ROUTES, isLoopbackAddress, parsePushCommands } = require('../clanker-broker.js');
 
 const BIN = path.join(__dirname, '..');
+// The task-side library under test (bin/lib/clanker-broker.sh): sourced by
+// the spawned bash below. Named as a constant so the wired-or-declared
+// inventory (bin/test_shell_scripts_wired.sh) sees this suite exercise it.
+const BROKER_LIB = path.join(BIN, 'lib', 'clanker-broker.sh');
 const FAKE_HIVE_TOKEN = 'FAKE-HIVE-TOKEN-not-a-secret-0001';
 const FAKE_GITHUB_TOKEN = 'FAKE-GITHUB-TOKEN-not-a-secret-0002';
 const FAKE_MODEL_KEY = 'FAKE-MODEL-KEY-not-a-secret-0003';
@@ -309,7 +313,7 @@ test('git: fetch of an allowed repository is forwarded; a push is refused', asyn
 test('git: a real git client in the task environment reaches GitHub only through the broker', async () => {
   const f = await fixture();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-git-'));
-  const script = `. "${BIN}/lib/clanker-broker.sh"; clanker_broker_enter test && git ls-remote https://github.com/acme/widget`;
+  const script = `. "${BROKER_LIB}"; clanker_broker_enter test && git ls-remote https://github.com/acme/widget`;
   await run('bash', ['-c', script], { HOME: home, PATH: process.env.PATH, HIVE_CLANKER_BROKER_URL: f.broker.url });
   fs.rmSync(home, { recursive: true, force: true });
   assert.ok(f.git.seen.length >= 1, 'git never reached the broker');
