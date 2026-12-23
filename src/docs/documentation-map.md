@@ -10,7 +10,7 @@ Descriptions below name the task; implementation keys and incident history
 belong in the destination. **Operator**, **developer**, **design/proposal**,
 and **historical** labels distinguish pages that are not installation steps.
 
-Documentation for the current Hive line (branch `v6`, the default branch and the line that owns `stable` since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut; the code and docs live under the `src/` directory). The `v2` branch was retired in August 2026 — operators upgrading a v2 deployment should start with the [v2 → v4 migration guide](migration-v2-v4.md), and v4 operators should use the [v4 → v5 migration guide](migration-v4-v5.md).
+Documentation for the current Hive line (branch `v6`, the default branch and the line that owns `stable` since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut; the code and docs live under the `src/` directory). The `v2` branch was retired in August 2026 — operators upgrading a v2 deployment should start with the [v2 → v4 migration guide](migration-v2-v4.md), v4 operators should use the [v4 → v5 migration guide](migration-v4-v5.md), and v5 operators the [v5 → v6 migration guide](migration-v5-v6.md).
 
 ## Operations
 
@@ -113,6 +113,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Moving a Hive between hosts, same runtime](move-host.md) — **Documented, not executed:** preserve identity/state on Compose or Quadlet moves; stop the source before starting the target.
 - [Cross-runtime moves](move-cross-runtime.md) — Podman → Docker (the reverse of `backup-restore.md`'s executed Docker → Podman migration), and Compose/Quadlet ↔ Kubernetes: volume ↔ PVC, secrets ↔ Kubernetes Secrets, and which host-bound settings must change. Documented, not executed.
 - [v2 → v4 migration](migration-v2-v4.md) — upgrading a v2 deployment: the config is compatible unmodified, and what actually changes is the image tag, the published `7681` port, and the Compose/Kubernetes security settings.
+- [v5 → v6 migration](migration-v5-v6.md) — moving a deployment off `v5-latest` or a v5 short-SHA tag before v5's end of life on 2027-02-05: channel/tag changes, config compatibility, rollout, verification, and rollback.
 - [v4 → v5 migration](migration-v4-v5.md) — upgrading a v4 deployment (v4 reached EOL on 2026-12-21): channel/tag changes, additive config deltas, Kubernetes/Compose/Podman rollout steps, verification, and digest rollback.
 - [Major-version upgrade guide](../../UPGRADE.md) — preparing for v4 → v5 and future major-version boundaries.
 - [Dashboard route and health checks](health-checks.md) — `dashboard-route-rbac.yaml`, `route_exists`, listener probes, and alert behavior.

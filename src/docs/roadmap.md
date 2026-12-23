@@ -10,7 +10,7 @@ decision record below preserves the original evidence.
 
 | Line | Availability | What an operator should know |
 |---|---|---|
-| v5 | Former stable line (stable 2026-09-21 until the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut); still cuts `v5.x.y` tags | Publishes only `v5-latest`; `stable`, `candidate` and `latest` now follow v6 ([release channels](release-channels.md)). Freeze/EOL is undecided ([#26018](https://github.com/hivecommons/hive/issues/26018)). |
+| v5 | Former stable line (stable 2026-09-21 until the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut); still cuts `v5.x.y` tags | Publishes only `v5-latest`; `stable`, `candidate` and `latest` now follow v6 ([release channels](release-channels.md)). Feature-frozen since 2026-12-23 (security and critical fixes only, [#26399](https://github.com/hivecommons/hive/issues/26399)); EOL 2027-02-05 ([#26400](https://github.com/hivecommons/hive/issues/26400)), then CI retirement ([#26401](https://github.com/hivecommons/hive/issues/26401)); decision: [#26018](https://github.com/hivecommons/hive/issues/26018). |
 | v4 | Closed — EOL **2026-12-21** reached | No further releases or image retags: retired from CI on 2026-12-11 ([#23260](https://github.com/hivecommons/hive/pull/23260)) and read-only in effect (its required checks no longer run, so nothing can merge). Use [v4 → v5 migration](migration-v4-v5.md). |
 | v6 | Default branch and release line since 2026-11-07 (cuts `v6.x.y` tags) | Owns `candidate`; `stable` and `latest` are promoted by digest from the v6 candidate after soak ([release channels](release-channels.md)). |
 
