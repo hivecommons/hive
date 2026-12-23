@@ -11,6 +11,29 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.371.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the `agent/sessionbackend` seam merged upstream in hivecommons/crux (#214, #219): spawn/capture/send/wait-idle/kill behind the tmux default and the opt-in libghostty-vt backend (`-tags libghostty` plus `CRUX_SESSION_BACKEND=libghostty`, refused cleanly in default builds), with the shared conformance tests and the tmux-vs-libghostty A/B harness. A host such as hive-lite can now select a session backend through the seam instead of forking Crux ([hivecommons/crux#209](https://github.com/hivecommons/crux/issues/209), [hivecommons/crux#216](https://github.com/hivecommons/crux/issues/216)).
+
+## 2026-12-23 (v6.370.0)
+
+### Added
+
+- The contribute live-activity SSE stream (`/api/contribute/events`) is now observable server-side ([#26075](https://github.com/hivecommons/hive/issues/26075)). Every stream end is logged as a WARN naming the reason (client disconnect, write error, or registry close) and its duration, a subscriber that falls behind logs how many events were discarded for it, and `/metrics` gains `hive_sse_subscribers`, `hive_sse_events_dropped_total` and `hive_sse_streams_ended_total{reason}` — so a fleet of wedged or silently-dead streams, which until now rendered stale queue data as current with no server-side trace, is detectable by an operator.
+- New work is shared round-robin across contributors. Both hand-out paths are pulls, so the login with the most workers asked most often and took nearly all new work (measured: one login's 50 scanner workers busy, a second login's 2 scanners idle for hours). With `contribute.contributor_round_robin` on (default) an unclaimed issue or PR rework nobody holds is dealt, in turn, to the contributor (GitHub login) whose last turn is oldest among those with an idle, eligible worker asking, on the relay path and on `POST /api/contribute/role-work/claim` alike. An item that is another contributor's turn is reserved for it (at most one per idle worker of that contributor) and the asker takes its next candidate, so nobody is kept from the rest of the queue; eligibility and the order of the items are unchanged, a priority item (`hub.priority_items`: starred, end-user, high-priority label) is never reserved, and a contributor with no idle worker never holds a turn. A worker refused a reserved item is told so (`filtered.contributor_turn` and `retry_after_s` on the relay's `task_unavailable`, 409 `status: withheld` with `withheld_reason` and `turn` on a lane claim), and a reservation is released when that contributor's worker asks and takes nothing, or after `contribute.round_robin_turn_pass_after` (90s). PR rework is kept for the contributor who opened or last worked it for `contribute.round_robin_continuity_window` (unset: `contribute.rework_author_first_window`, 10m) while that contributor is waiting. The rotation survives a restart (`contributor-rotation.json` in the contributors data directory), and `GET /api/status` carries `contributorRotation` with per-contributor `given`, `continued`, `passed`, `inFlight`, `idleWorkers`, `reserved` and `turn`. `bin/scanner-worker.sh` sends its `instance` and `sources` on its idle poll so a lane worker's login counts as waiting, and `bin/contributor-relay.js` honours `retry_after_s` (#26265).
+
+### Security
+
+- `bin/hive-setup.sh` no longer silently falls back to a predictable, timestamp-based dashboard auth token when `openssl` is unavailable (#26059): token generation now reads from `/dev/urandom` as a fallback, logs the degraded path instead of discarding it, and fails closed — asking for `--dashboard-token` — when no strong random source exists, so an install can never end up running the dashboard on a credential guessable from its install time.
+
+## 2026-12-23 (v6.369.2)
+
+### Fixed
+
+- The standby-configuration comments no longer claim the `standby:` block is unread: `src/pkg/config/standby.go` and `src/crux/config/agent_config.go` still described the S2 state ("NOTHING reads it to make a decision") long after manual dispatch, the qualified-count tile and automatic dispatch (#8633) shipped, so an operator reading the config source after S0–S8 landed got the opposite of the recorded truth. The comments now name where the block is read and where the per-lane `StandbyConfig` type lives ([#26053](https://github.com/hivecommons/hive/issues/26053)).
+
 ## 2026-12-23 (v6.369.1)
 
 ### Fixed

@@ -231,6 +231,20 @@ type clankerRoleWorkItem struct {
 	// is takeable. The next claim, renew or release of ANY item prunes it.
 	ClaimedBy      string    `json:"claimed_by,omitempty"`
 	ClaimExpiresAt time.Time `json:"claim_expires_at,omitzero"`
+	// HiveAuthored marks a rework row whose pull request the hive opened
+	// itself (contribute.hive_authored_rework, hivecommons/hive#26253): any
+	// worker that holds the role and can push the branch may take it,
+	// whoever opened it.
+	HiveAuthored bool `json:"hive_authored,omitempty"`
+	// BaseOnly marks rework whose only problem is its base (a conflict or
+	// needs-rebase, no failing check, no changes requested). The shared
+	// order offers it after rework with a defect of its own
+	// (contribute.rework_base_only_last).
+	BaseOnly bool `json:"base_only,omitempty"`
+	// residentFixer marks a row whose claimed_by is the hive's resident
+	// fixer (markResidentFixerHolders), so a relay's idle answer can name
+	// that reason apart from another worker's claim. Never serialised.
+	residentFixer bool
 }
 
 // clankerRoleWorkWithheld is one lane item the hive withholds from offer and
@@ -1186,6 +1200,10 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp.Items, resp.Withheld = s.issueLanePage(snap, role, limit)
+		// A hive-authored rework row this caller is known not to be able to
+		// push is withheld from its page with the reason: a lane worker is
+		// lent no credential (hivecommons/hive#26253).
+		resp.Items, resp.Withheld = s.withoutUnpushableHiveRework(username, resp.Items, resp.Withheld)
 		resp.LaneSnapshotAt = snap.builtAt.UTC()
 		resp.OfferableTotal = len(snap.items)
 		resp.LaneTotal = len(snap.items) + len(snap.withheld)
@@ -1340,6 +1358,10 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	s.markFixQueueHolders(reworkItems)
 	items = append(items, reworkItems...)
 	withheld = append(withheld, reworkWithheld...)
+	// A row whose PR the hive's resident fixer holds a pending fix kick on
+	// names that fixer the same way, so the listing never offers what the
+	// claim refuses as held (hivecommons/hive#26253).
+	s.markResidentFixerHolders(items)
 	return items, withheld
 }
 
@@ -1942,6 +1964,13 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// carries, so a worker skips it instead of retrying the claim.
 			extra["withheld_reason"] = withheldReason
 			extra["reason"] = "item is withheld from the " + role + " lane: " + withheldReasonLabel(withheldReason)
+		} else if reason, detail := s.hiveAuthoredReworkWithheld(r.Context(), lane.Kind, role, req.Repo, req.Number); reason != "" {
+			// A hive-authored rework row the lane withholds (the resident
+			// fixer is on its head, the hive's rebase loop has it, ...):
+			// answered with the words its withheld row carries, so the
+			// worker knows who has it (hivecommons/hive#26253).
+			extra["withheld_reason"] = reason
+			extra["reason"] = "item is withheld from the " + role + " lane: " + detail
 		} else if rec, ok := s.clankerLaneClaims().noWorkAtHead(s.canonicalLaneRepo(req.Repo), req.Number, ""); ok && lane.Kind == clankerLaneIssues {
 			// A fixer reported nothing to push on this pull request and its
 			// head has not moved: say so, as the listing's withheld row does.
@@ -1961,6 +1990,20 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		if refusal := s.issueLaneClaimAdmission(r.Context(), role, canonicalRepo, req.Number, laneClaimHolder(username, req.Instance)); refusal != nil {
 			writeIssueLaneClaimRefusal(w, role, canonicalRepo, req.Number, refusal)
 			return
+		}
+		// A hive-authored rework row goes only to a worker that can push the
+		// PR's branch with its own login: the claim lends no credential, so a
+		// claim that could only fail is refused here, with the reason
+		// (hivecommons/hive#26253). Read before the exclusion lock is taken.
+		// An issue is never a rework row, so it pays no tracker read.
+		if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
+			if reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number); reason != "" {
+				writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
+					"role": role, "repo": canonicalRepo, "number": req.Number,
+					"withheld_reason": filterReworkCannotPush, "reason": reason,
+				})
+				return
+			}
 		}
 	}
 	claims := s.clankerLaneClaims()
@@ -1995,6 +2038,8 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		heldExtra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number}
 		if viaFixQueue {
 			heldExtra["reason"] = "a relay is already fixing this pull request from the fix queue: held by " + fixer.Holder + " until " + fixer.ExpiresAt.UTC().Format(time.RFC3339)
+		} else if fixer.Source == fixerHolderSourceResidentFixer {
+			heldExtra["reason"] = "the hive's resident fixer already holds a pending fix kick on this pull request (agent " + fixer.Holder + "): the lane takes it back once that fix lands a head or its window lapses"
 		} else if fixer.Source == issueHolderSourceRelayTask {
 			heldExtra["reason"] = relayIssueHeldReason(*fixer)
 		}

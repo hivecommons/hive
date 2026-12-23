@@ -44,6 +44,8 @@ var stageDriverOnlyAtOneSite = map[string]string{
 	"OnTerminalHold":               "engine loop: dependency-bot terminal hold hand-off",
 	"IntentGate":                   "engine loop: self-merge intent gate",
 	"HotspotRecorder":              "engine loop: merge-hotspot advisor intake",
+	"PROverlap":                    "engine loop: early head-comparison policy (auto_merge.pr_overlap); the intake is nil-safe, so the governor's pass simply does not feed it",
+	"PROverlapRecorder":            "engine loop: early head-comparison intake (pr_overlap.go), reporting only — no stage pass reads it",
 	"QueueOnApproveAndUnhold":      "governor sweep: queued lane's approve-and-unhold",
 }
 

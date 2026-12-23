@@ -338,6 +338,17 @@ It counts under **Needs attention**. Before the merge gate only the held-workflo
 
 #### Merge train
 
+**Early view of the trains.** Each PR row of `GET /api/stage-tracker` also
+carries `head_overlap` once its head has been compared with the other open
+heads (`auto_merge.pr_overlap.*`,
+[#26250](https://github.com/hivecommons/hive/issues/26250)): the pull
+requests it overlaps with, its position in the merge train those relations
+form, and which merge will force it to rebase. The payload's
+`head_overlap.repos[]` lists every such train with its members in order,
+their heads, the rebases sibling merges caused and a consolidation signal.
+The monitor does not draw these fields yet; they are in the payload. See
+[hive-merge.md](../hive-merge.md#merge-trains-seen-early-every-open-head-compared).
+
 **Preparation is a separate, not-yet-ready train.** Its compact gold header and
 original thin rail annotate actual preparation members without changing their
 CI/review stages. Before pagination, complete issue/PR row units form a contiguous

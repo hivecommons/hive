@@ -70,6 +70,7 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 	}
 	presence := s.stageTrackerPresence()
 	claims := s.clankerLaneClaims()
+	baseOnlyLast := s.reworkBaseOnlyLastEnabled()
 	items = []clankerRoleWorkItem{}
 	withheld = []clankerRoleWorkWithheld{}
 	for _, it := range trackerItems {
@@ -111,6 +112,12 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 
 			priorityLabels: it.Labels,
 		}
+		// The hive's own PR, offered to any worker that can push it
+		// (hivecommons/hive#26253): the row says so, and rework whose only
+		// problem is its base is marked so the shared order puts it after
+		// rework with a defect of its own.
+		item.HiveAuthored = s.hiveAuthoredLaneRow(it)
+		item.BaseOnly = baseOnlyLast && stageTrackerReworkDefects(it).baseOnly()
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
 				item.ClaimedBy = claim.Holder
@@ -194,6 +201,14 @@ type authorOwnedLaneVerdict struct {
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
+	if s.hiveAuthoredLaneRow(it) {
+		// The hive's own PR in rework (070 or 072) has its own admission
+		// rule: no owner presence to wait for, and the resident fixer to
+		// keep apart from (hivecommons/hive#26253). With
+		// contribute.hive_authored_rework off this branch is never taken and
+		// the lane is exactly what it was.
+		return s.hiveAuthoredReworkLaneVerdict(it, role, claims)
+	}
 	if !stageTrackerAuthorOwnedLaneStage(it.Stage) || !s.authorOwnedReworkItem(it) {
 		return authorOwnedLaneVerdict{skip: true}
 	}
