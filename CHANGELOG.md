@@ -11,6 +11,72 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.385.0)
+
+### Added
+
+- A pull request now takes the priority mark of the open issues it closes. A pull request that fixes an end-user customer's issue, a starred issue or a high-priority issue is listed first on the issue lanes and the reviewer lane, is not kept for another contributor's turn, and leads its merge train, the same as the issue; until now only its own star or label counted, so the fix for a priority issue could queue behind ordinary work. A `Refs` link gives nothing, a closed issue gives nothing, and `hub.priority_items` and its per-signal switches still decide everything ([#26447](https://github.com/hivecommons/hive/issues/26447)).
+
+## 2026-12-23 (v6.384.1)
+
+### Fixed
+
+- The stall fallback no longer counts stage moves recorded before a pull request's current commit was first seen, so a pull request with older history is not marked "Stalled" and labelled `needs-human` minutes after a new commit is pushed ([#26349](https://github.com/hivecommons/hive/issues/26349)). A loop on the new commit itself is still counted and still escalates.
+
+## 2026-12-23 (v6.384.0)
+
+### Added
+
+- On a forge, a new queue-admission pass applies the `automerge` and `dco` labels to a change request whose recorded review verdict approves its head once CI is green and whose non-merge commits all carry a `Signed-off-by` trailer (the `dco` label is derived from those trailers, never applied on trust), through a second Forgejo identity configured with `forgejo.integration.queue_audience` (a non-author write user, such as the repository admin); an approved, green, signed-off change request — including one the hive's own relays opened, which the hive's own user cannot label — now enters the merge queue instead of waiting for a person to add the labels ([#25939](https://github.com/hivecommons/hive/issues/25939)).
+- `crux substrate-bridge` is now a real subcommand of the crux binary, closing the gap between the default Substrate `bridge_command` and what the prototype actually ran: an actor whose entrypoint is `/usr/local/bin/crux substrate-bridge` now serves the in-actor bridge (workspace push/pull, run) on `$HIVE_SUBSTRATE_BRIDGE_PORT` until the actor stops it, with no token because the atenet-router mTLS tunnel is the only way in. Publishing the digest-pinned sandbox image that ships it is still pending ([#26155](https://github.com/hivecommons/hive/issues/26155)).
+
+### Fixed
+
+- A contributor relay's reported pull request is again verified when the hive's own GitHub API critical reserve refuses the REST read below `github.api_critical`: the GraphQL fallback — a separate rate-limit bucket the reserve does not refuse — now answers that refusal too, instead of booking the completion as a no-PR run with no shipped verdict, claim or PR credit until the window reset. A reported PR authored by the hive's own App bot (a relay push with the task token) no longer logs a misleading "treating completion as no-PR" warning before the relay-token rescue decides — 49 of those in 10 minutes tripped an `unclassified_error_repeated` fleet self-report — and any remaining critical-reserve refusals in warnings are classed as rate-limit noise rather than unclassified errors, and the fallback carries the PR's creation time, body and head branch so the stale-PR check still applies ([#26185](https://github.com/hivecommons/hive/issues/26185)).
+- The clanker autoscaler now sizes the adjudicator pool on its own adjudication lane (`offerable_total` of `GET /api/contribute/role-work?role=adjudicator`, divided by `ADJUDICATOR_ITEMS_PER_REPLICA`, within `ADJUDICATOR_MIN` and `ADJUDICATOR_MAX`), as it does for scanner and reviewer: a lane that cannot be read holds the pool, a lane the hive refuses leaves it at its floor, and a dormant lane's reason is repeated on the decision line. The board's count of rows that mention adjudication is still printed, marked `seen but not used`, and no longer sizes the pool, because it also matches pull requests already handed to a person or already ruled on. The shipped `ADJUDICATOR_FARM_ROLE` is `adjudicator` instead of `reviewer` (with `reviewer` a Deployment labelled adjudicator ran plain review turns), and `ADJUDICATOR_ITEMS_PER_REPLICA` is 1 instead of 3 (a farm adjudicator delivers one verdict per turn). Operators running the autoscaler should set both keys in their own `clanker-autoscaler-config` and restart it; see `src/docs/clanker-autoscaler.md` (#26216).
+- On a contributor's card, a ClankeR role the hive does not permit yet now looks locked (greyed, with a not-allowed cursor) and explains itself: its tooltip and hint say to turn the role on in Settings > Hub > ClankeR-run hive agent roles, and the hint links straight to that setting, instead of looking like an empty checkbox that does not work ([#26480](https://github.com/hivecommons/hive/issues/26480)).
+
+## 2026-12-23 (v6.383.0)
+
+### Added
+
+- The `hive-unattended-jobs` alert group now also watches the daily CephFS usage report: a failed `ceph-usage-report` Job pages within the hour (`HiveCephUsageReportJobFailed`) and a report that has not succeeded in over 26 hours stays paged until it succeeds again (`HiveCephUsageReportStale`), so a suspended or broken usage report no longer leaves the shared-pool picture silently aging. The rules read standard kube-state-metrics series pinned to the named workload and fire only when the report CronJob runs on the same cluster as the monitored hive (#26069).
+- A ClankeR running the `adjudicator` role now has its own work lane, `adjudication_queue`, instead of running review turns on the review queue ([#26216](https://github.com/hivecommons/hive/issues/26216)). The lane lists the hive-authored pull requests escalated to `needs-human` that no adjudicator has ruled on, the same rows the in-pod adjudicator is handed, under the same ACMM level 5 gate. A claim is exclusive with other adjudicator workers, with the in-pod adjudicator, with reviewer workers and with the fixing lanes. The worker delivers one verdict with its release (`repair`, `de-escalate`, `recommend-close` or `hand-off`) and the hive records it on the pull request itself; a farm verdict never closes or merges. `offerable_total` on `GET /api/contribute/role-work?role=adjudicator` is the lane's demand, for sizing a pool. `bin/scanner-worker.sh` runs the role with `HIVE_SCANNER_ROLE=adjudicator`, and a reviewer farm started with that role hands over to it. Permitting and granting `adjudicator` does not let a ClankeR lift `needs-human`: that is the separate `hub.clanker_adjudicator_lifts_needs_human`, off by default. With it off a `repair` or `de-escalate` is recorded and handed to a maintainer, whose `/hive approve` lifts the hold; with it on the hive lifts only a `needs-human` it applied itself, never a person's. The worker announces its pull request to All agents with kind `adjudication`.
+
+### Fixed
+
+- The hive no longer merges a PR when a commit message on its head closes an issue (`Fixes #N`) that the PR body says stays open: the merge is refused with `closing-contradiction-commit:#N` until the commit message is reworded or the body changed, so a merge can no longer close an issue the PR left open ([#26452](https://github.com/hivecommons/hive/issues/26452)).
+
+## 2026-12-23 (v6.382.1)
+
+### Fixed
+
+- A relay started without `GH_TOKEN` (a supported state) now tells the hub it holds no GitHub credential of its own (`no_own_github_credential_v1`), and the hub stops handing such a relay `fix-pr` rework it could never push: the PR is lent a push key where `hub.contribute_fix_lent_push` allows, otherwise it stays queued for a relay that can push, and in `fallback` mode the relay no longer waits out the hour when its own login already has push access. A rerouted PR follows the same rule, and a PR that closed while queued is still cleared. Rework runs are no longer done and thrown away on a refused `git push`; relays need the updated relay code to declare this ([#26397](https://github.com/hivecommons/hive/issues/26397)).
+- A ClankeR worker that is running but refused for its role (the role is not permitted, or its login has no grant) now shows in All agents as not authorized, with the reason and the owner's Authorize button, instead of being missing as if it were not running ([#26473](https://github.com/hivecommons/hive/issues/26473)).
+
+## 2026-12-23 (v6.382.0)
+
+### Added
+
+- The dashboard auth proxy now keeps one request record per request it serves in the `proxy` log source, closing the blind spot the Go request log documents for itself: terminal websocket sessions (recorded as `101` on handoff, `401` on a refusal), the 401/403 the proxy's auth gates answer themselves, and every proxy error path now appear in `log_read` for the first time. Each record carries the time, level, method, path with query values removed, status, duration and the proxy's own auth outcome (`public` / `ok` / `session` / `failed` / `none`), and its request id is echoed in an `X-Hive-Request-Id` response header and in the proxy's failure lines, so a client-visible refusal can be matched to the proxy's own record and failure lines ([#26032](https://github.com/hivecommons/hive/issues/26032)).
+
+### Fixed
+
+- A pull request parked for held workflow runs no longer leaves the park when the hive fails to list the runs on its head (for example while the GitHub API budget is below the critical reserve): a failed listing now counts as "unknown", so the park is kept and the stall fallback no longer adds `needs-human` for the round trip (#26421).
+- An agent that filed an issue for outside help can no longer open its own pull request for the same fix by leaving the issue number out: while someone else holds that issue, the agent's pull request is refused when it changes a file the issue cites, so a contributor's work is not overtaken by the agent that asked for it (#26434).
+
+## 2026-12-23 (v6.381.0)
+
+### Added
+
+- **Pull requests outside merge trains are handed out first, and a waiting train member is no longer rebased before its turn** ([#26263](https://github.com/hivecommons/hive/issues/26263)). A pull request that is behind or in conflict with a sibling ahead of it in its merge train used to be offered as rework at once; a worker rebased it and the next sibling merge made it stale again. With `auto_merge.pr_overlap.outside_trains_first` (default on) the role-work lanes and the relay's fix selection hand out priority items first, then pull requests in no train, then train members, and of a train only the front is offered for rework whose only cause is its base; the others are on `withheld` with reason `merge_train_waits_for_front` until they reach the front (a priority item is exempt and is offered at once), and a member with a defect of its own is offered with `merge_train_no_rebase`. Train members are put after the others only while more than `outside_trains_threshold` (default 0) pull requests outside trains wait in the repository, and never for longer than `train_member_max_wait_minutes` (default 240). The tracker row says why a member waits (`head_overlap.handout`), and `/api/status` counts the pull requests in and outside trains (`merge_trains`).
+
+## 2026-12-23 (v6.380.2)
+
+### Fixed
+
+- The ci-awareness gate's "released an advisory hold at the bound" notice no longer files an `unclassified_error_repeated` fleet self-report: the line is the `max_advisory_hold_minutes` bound working as designed (logged once per head and workflow, with the merge lane proceeding on the required checks), but a busy hive merging several PRs whose advisory runs outlive the bound crossed the repeat threshold in one window; the notice stays in local logs, and the gate's actual read failures keep their own messages and stay reportable ([#26369](https://github.com/hivecommons/hive/issues/26369)).
+
 ## 2026-12-23 (v6.380.1)
 
 ### Fixed

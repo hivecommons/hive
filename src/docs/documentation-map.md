@@ -10,7 +10,7 @@ Descriptions below name the task; implementation keys and incident history
 belong in the destination. **Operator**, **developer**, **design/proposal**,
 and **historical** labels distinguish pages that are not installation steps.
 
-Documentation for the current Hive line (branch `v6`, the default branch and the line that owns `stable` since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut; the code and docs live under the `src/` directory). The `v2` branch was retired in August 2026 — operators upgrading a v2 deployment should start with the [v2 → v4 migration guide](migration-v2-v4.md), and v4 operators should use the [v4 → v5 migration guide](migration-v4-v5.md).
+Documentation for the current Hive line (branch `v6`, the default branch and the line that owns `stable` since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut; the code and docs live under the `src/` directory). The `v2` branch was retired in August 2026 — operators upgrading a v2 deployment should start with the [v2 → v4 migration guide](migration-v2-v4.md), v4 operators should use the [v4 → v5 migration guide](migration-v4-v5.md), and v5 operators the [v5 → v6 migration guide](migration-v5-v6.md).
 
 ## Operations
 
@@ -51,6 +51,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [v5 GA candidate week sequencing](v5-candidate-week.md) — dependency-ordered plan for the remaining human-gated GA-bar steps: candidate-SHA designation, candidate-pinned measurements, the two bound exercises, and the v4 freeze evaluation.
 - [v6 readiness bar](v6-readiness.md) - what the `v6` line must demonstrate before any build from it reaches operators through a release channel.
 - [v6 readiness live-exercise runbook](v6-readiness-runbook.md) - **Maintainer:** the live exercises that finish the v6 readiness bar on a real hive.
+- [Forge operation readiness bar](forge-readiness.md) - the per-forge conformance and live-exercise checklist that separates "adapters available" from "complete hive operation", and the proving-exercise-or-adapter-only decision it feeds ([#26029](https://github.com/hivecommons/hive/issues/26029)).
 - [Stable soak and promotion policy (v5 line)](stable-soak-policy.md) — **Release maintainer:** normal promotion gates, emergency checklist, closure evidence, and per-image rollback ledger.
 - [HiveCommons migration tracker](hivecommons-migration.md) — phased org/package migration status, operator promises, and sequenced closeout checklist.
 - [v4 → v5 forward-port sync policy](v5-sync-policy.md) — proposed cadence, ownership, merge-commit top-up procedure, and the PR/review contract for keeping `v5` topped up with `v4`; protects the v5 GA bar from unbounded drift.
@@ -114,6 +115,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Cross-runtime moves](move-cross-runtime.md) — Podman → Docker (the reverse of `backup-restore.md`'s executed Docker → Podman migration), and Compose/Quadlet ↔ Kubernetes: volume ↔ PVC, secrets ↔ Kubernetes Secrets, and which host-bound settings must change. Documented, not executed.
 - [v2 → v4 migration](migration-v2-v4.md) — upgrading a v2 deployment: the config is compatible unmodified, and what actually changes is the image tag, the published `7681` port, and the Compose/Kubernetes security settings.
 - [v4 → v5 migration](migration-v4-v5.md) — upgrading a v4 deployment (v4 reached EOL on 2026-12-21): channel/tag changes, additive config deltas, Kubernetes/Compose/Podman rollout steps, verification, and digest rollback.
+- [v5 → v6 migration](migration-v5-v6.md) — moving a deployment off `v5-latest` or a v5 short-SHA tag before v5's end of life on 2027-02-05: channel/tag changes, config compatibility, rollout, verification, and rollback.
 - [Major-version upgrade guide](../../UPGRADE.md) — preparing for v4 → v5 and future major-version boundaries.
 - [Dashboard route and health checks](health-checks.md) — `dashboard-route-rbac.yaml`, `route_exists`, listener probes, and alert behavior.
 - [Fleet health: the verdict and remediation hints](fleet-health.md) — read green/amber/red/unknown health states and choose the matching recovery action.
@@ -195,6 +197,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md) — newcomer/contributor/trusted/merger/advisor semantics, **Acting as**, grants, and delegatable roles.
 - [Contributor MCP trust tiers](contributor-mcp-trust.md) — the trust tiers, claim and filing caps, kill switch, public-endpoint rate limits and audit log the contributor MCP will enforce on external agents once its claim/submit tools (#25286) wire the policy in; nothing calls it yet.
 - [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md) — **v6:** role eligibility checks, role work lanes and claiming, the CI lane, the reviewer verdict path and hive doctor reporting, and how the hive records a contributor-run role.
+- [Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md) — **v6 operator:** the short path to one working reviewer and one working scanner, the limits that bound throughput (replicas, `max_runners`, tier limits, verdict grants and rate limits), day-to-day operation, and a troubleshooting table.
 - [Clanker autoscaler](clanker-autoscaler.md) — **v6:** sizing a fleet of ClankeR worker Deployments on Kubernetes: the single-owner rule (no KEDA `ScaledObject` or HPA on a managed Deployment), hold on a bad read, the utilisation gate, bounded scale-up steps, and every knob.
 - [Credly badges](credly-badges.md) — planned integration design; currently a placeholder mapping only.
 - [Battle Log and Hive of the Week](hive-of-the-week.md) — the public showpiece feed for leaderboard pages: scrubbed activity feed, the featured project with embed snippets, and the Gource log.
@@ -369,7 +372,7 @@ Some documents describe planned or design-only work rather than live features. T
 - [Quadlet update and rollback: moving the image, and getting back](podman-quadlet-update-rollback.md) — update or roll back by digest with the helper; includes failed-update timing and data-preservation evidence in both root modes.
 
 - [Health-aware auto-update: whether it works on this unit, and what it costs](podman-auto-update.md) — **Opt-in:** inspect rollback behavior, recurring bad-update downtime, digest-pin precedence, and measured results in both root modes.
-- [Architecture Decision Records](adr/README.md) — lightweight ADR process and records 0001-0017.
+- [Architecture Decision Records](adr/README.md) — lightweight ADR process and records 0001-0103.
 - [Intent verification](intent-verification.md) — tier-based change authorization for merge eligibility.
 - [Rootless Podman CI seam](podman-rootless-ci.md) — documented test intent and static contract for contributor-container runtime handling.
 - [Release-line carry-forward guard](release-line-guard.md) — the nine workflows pinned to hardcoded version-branch names, the single source of truth they are asserted against, and what to edit when a new release line is cut.

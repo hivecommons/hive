@@ -471,6 +471,7 @@
        ordinary work. Non-interactive, so the phone tap-target rules leave it
        alone; the words carry the meaning, the tint only reinforces it. */
     .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-badge.ham-badge-priority { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-push { text-decoration: none; }
     .ham-badge-push:hover { color: var(--text-muted); }
     /* Presence indicator on a waiting-on pill (hive PR 15051): who the row
@@ -1638,6 +1639,7 @@
       /* The end-user mark rides the state line, at the phone pill scale and
          never wider than the line; non-interactive, so it adds no target. */
       .ham-phone-state .ham-badge-customer { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
+      .ham-phone-state .ham-badge-priority { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
       .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
       .ham-phone-strip > .ham-strip { display: none; }
       .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }

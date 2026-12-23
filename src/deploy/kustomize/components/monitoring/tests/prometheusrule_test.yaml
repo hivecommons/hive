@@ -291,3 +291,97 @@ tests:
                 nothing to restore it. Check whether the CronJob is suspended
                 or its Jobs are failing.
               runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivesurgerywatchdogstale
+
+  # A failed CephFS usage-report Job (#26069): the same series shape, watched
+  # in namespace hive-ceph-report. The lookalike in hive must not fire.
+  - interval: 1m
+    input_series:
+      - series: 'kube_job_status_failed{namespace="hive-ceph-report", job_name="ceph-usage-report-27123456"}'
+        values: '0x10 1x90'
+      - series: 'kube_job_status_failed{namespace="hive", job_name="ceph-usage-report-27123499"}'
+        values: '0x10 1x90'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HiveCephUsageReportJobFailed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveCephUsageReportJobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: hive-ceph-report
+              job_name: ceph-usage-report-27123456
+            exp_annotations:
+              summary: A CephFS usage report Job failed
+              description: >-
+                Report Job ceph-usage-report-27123456 exited non-zero within
+                the last hour, so this run produced no report: the
+                ceph-usage-report ConfigMap and the ntfy notification were
+                not updated. Check the Job's pod logs (Ceph CLI failures and
+                keyring, RBAC or ConfigMap drift are the usual causes) and
+                confirm the next scheduled run succeeds.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivecephusagereportjobfailed
+
+  # kube-state-metrics moves a failed Job to a new reason-labelled series
+  # that starts at 1; increase() on it is 0 (#26069).
+  - interval: 1m
+    input_series:
+      - series: 'kube_job_status_failed{namespace="hive-ceph-report", job_name="ceph-usage-report-27123500"}'
+        values: '0x10'
+      - series: 'kube_job_status_failed{namespace="hive-ceph-report", job_name="ceph-usage-report-27123500", reason="BackoffLimitExceeded"}'
+        values: '_x10 1x120'
+      - series: 'kube_job_status_failed{namespace="hive-ceph-report", job_name="ceph-usage-report-27123500", reason="DeadlineExceeded"}'
+        values: '_x10 0x120'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HiveCephUsageReportJobFailed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveCephUsageReportJobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: hive-ceph-report
+              job_name: ceph-usage-report-27123500
+            exp_annotations:
+              summary: A CephFS usage report Job failed
+              description: >-
+                Report Job ceph-usage-report-27123500 exited non-zero within
+                the last hour, so this run produced no report: the
+                ceph-usage-report ConfigMap and the ntfy notification were
+                not updated. Check the Job's pod logs (Ceph CLI failures and
+                keyring, RBAC or ConfigMap drift are the usual causes) and
+                confirm the next scheduled run succeeds.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivecephusagereportjobfailed
+      - eval_time: 90m
+        alertname: HiveCephUsageReportJobFailed
+        exp_alerts: []
+
+  # Report freshness: 25h stays under the 26h threshold, 27h fires.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="hive-ceph-report", cronjob="ceph-usage-report"}'
+        values: '0x1700'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: HiveCephUsageReportStale
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: HiveCephUsageReportStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: hive-ceph-report
+              cronjob: ceph-usage-report
+            exp_annotations:
+              summary: The CephFS usage report has not succeeded in over 26 hours
+              description: >-
+                The CephFS usage report CronJob ceph-usage-report has not
+                completed successfully in over 26 hours (schedule 23 6 * * *,
+                so at least one daily report has been missed or has failed).
+                The report ConfigMap and the ntfy notification are the only
+                visibility into pool fill, per-namespace usage and orphan
+                subvolumes, so that picture is silently aging. Check whether
+                the CronJob is suspended, its Jobs are failing, or the
+                keyring Secret has drifted.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivecephusagereportstale

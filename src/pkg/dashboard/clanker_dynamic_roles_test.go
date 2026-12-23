@@ -38,8 +38,8 @@ func TestClankerAdjudicatorIsOfferedPermittedAndGrantedByName(t *testing.T) {
 	}
 	lanes, _ := hub["clanker_agent_role_lanes"].(map[string]any)
 	lane, _ := lanes["adjudicator"].(map[string]any)
-	if lane["lane"] != string(clankerLaneReviewQueue) {
-		t.Fatalf("adjudicator lane = %v, want %s (its Role is reviewer)", lanes["adjudicator"], clankerLaneReviewQueue)
+	if lane["lane"] != string(clankerLaneAdjudication) {
+		t.Fatalf("adjudicator lane = %v, want %s (the agent named adjudicator adjudicates, whatever its Role)", lanes["adjudicator"], clankerLaneAdjudication)
 	}
 	if never, _ := hub["clanker_agent_roles_never_runnable"].(map[string]any); never[config.ClankerRoleSupervisor] == nil {
 		t.Fatalf("never-runnable rule = %v, want supervisor named", hub["clanker_agent_roles_never_runnable"])

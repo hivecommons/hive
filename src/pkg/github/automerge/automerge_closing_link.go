@@ -93,6 +93,14 @@ func (c *Engine) closingKeywordPRGate(ctx context.Context, owner, repo string, p
 		if err != nil {
 			return linkedIssueReasonCheck, err
 		}
+		// A commit message that closes an issue the PR body says stays open
+		// would close it on merge (hivecommons/hive#26452). The body is
+		// compared on every tick, so a body edit releases the same head.
+		if issues := hgithub.CommitClosingContradictions(pr.GetBody(), fullRepo, fromCommits); len(issues) > 0 {
+			reason := prstage.ClosingContradictionCommitReason(issues[0])
+			c.info("automerge: a commit message closes an issue the PR body says stays open", "repo", fullRepo, "pr", pr.GetNumber(), "issue", issues[0], "reason", reason)
+			return reason, nil
+		}
 		targets = append(targets, fromCommits...)
 	}
 	seen := map[int]bool{}

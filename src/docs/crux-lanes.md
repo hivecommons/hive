@@ -330,6 +330,25 @@ is a separate configured capability, and ownership is not a
 remote administrator grant. Operators provision reviewed generations through
 configuration, coordinating migration/replay before retiring the old one.
 
+## Observability
+
+Operators can see the lane broker's state without reading NATS directly:
+
+- `GET /v1/health` carries a `lanes` member with the broker's NATS connection
+  `state` (`connected`, `reconnecting`, `disconnected`, ...) and a `connected`
+  boolean. It is absent when the server runs without `--lanes-config`. A
+  disconnected broker degrades lane requests (503) but does not fail health.
+- The `crux.lanes.operations` OpenTelemetry counter counts lane operations
+  with two bounded attributes: `lane` (a configured registry lane) and
+  `operation` (`claim`, `claim_retry`, `ack`, `nack`, `renew`, `recover`,
+  `capacity_rejected`, `conflict`). It never carries group names, receipts or
+  payloads, and records nothing unless a meter provider is configured.
+- Warn-level log lines record broker connection lost/reestablished, async
+  broker errors, capacity rejections, exhausted compare-and-set retries, group
+  recovery, and the server-side cause of each failed lane request
+  (`crux serve: lane request failed`, with `code`, `status` and `err`). The
+  HTTP response stays generic; the log keeps the cause.
+
 ## Hive adapter
 
 Set `HIVE_LANES_ADDRESS`, `HIVE_LANES_TOKEN`, `HIVE_LANES_LANE` and
