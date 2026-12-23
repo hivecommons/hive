@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# clanker-brokered-k8s.sh - print Kubernetes manifests for a reviewer ClankeR
-# whose credentials live OUTSIDE the pod that runs model-written code.
+# clanker-brokered-k8s.sh - print Kubernetes manifests for a reviewer (or,
+# with HIVE_BROKERED_ROLE=scanner, a scanner) ClankeR whose credentials live
+# OUTSIDE the pod that runs model-written code.
 #
 # Opt-in. Nothing else in the repository calls this, and no existing worker
 # changes. Design, threat model and limits: src/docs/clanker-isolation.md.
@@ -11,7 +12,8 @@
 #   broker pod   runs bin/clanker-broker.js and nothing else. It mounts the
 #                Secret with the hive token, the GitHub token and the model
 #                key. It runs no model output.
-#   task pod     runs bin/reviewer-farm.sh and the coding CLI. It references
+#   task pod     runs bin/reviewer-farm.sh (or bin/scanner-worker.sh) and the
+#                coding CLI. It references
 #                no Secret, mounts no service-account token, and its
 #                NetworkPolicy allows exactly two destinations: the broker
 #                pod's port and cluster DNS.
@@ -27,7 +29,19 @@
 #   HIVE_URL                  hive base URL the broker calls (required)
 #   HIVE_BROKER_MODEL_URL     model endpoint base, what precedes /v1/... (required)
 #   HIVE_BROKER_REPOS         owner/name[,owner/*...] the worker may read and
-#                             review (required)
+#                             review, or (scanner) claim from and push to
+#                             (required)
+#   HIVE_BROKERED_ROLE        reviewer (default) or scanner. A scanner's broker
+#                             also lets it push to branches under the push
+#                             prefix and open pull requests from them. Each
+#                             role gets its own broker and task names, so both
+#                             can share a namespace (and the Secret, when one
+#                             GitHub token may do both).
+#   HIVE_BROKER_PUSH_PREFIX   scanner only: the branch prefix the worker owns,
+#                             ending in "/" (default clanker/)
+#   HIVE_BROKERED_SCANNER_SOURCES  scanner only: HIVE_SCANNER_REST_SOURCES for
+#                             the task (default *: the task pod runs no relay,
+#                             so every lane source is served by this poll)
 #   HIVE_BROKER_MODEL_AUTH    bearer (default), x-api-key or both
 #   HIVE_BROKERED_SECRET      name of the existing Secret
 #                             (default clanker-broker-credentials)
@@ -35,7 +49,8 @@
 #                             (default ghcr.io/hivecommons/hive-contributor:v6-latest)
 #   HIVE_BROKERED_WORKERS     task replicas (default 1)
 #   HIVE_BROKERED_MODEL       model name handed to the coding CLI (optional)
-#   HIVE_BROKERED_AGENT_CMD   HIVE_REVIEWER_FARM_AGENT_CMD for the task (optional)
+#   HIVE_BROKERED_AGENT_CMD   HIVE_REVIEWER_FARM_AGENT_CMD (or HIVE_SCANNER_AGENT_CMD)
+#                             for the task (optional)
 #   HIVE_K8S_RUNTIME_CLASS    RuntimeClass for the TASK pod (e.g. gvisor, kata-qemu)
 #   HIVE_K8S_EGRESS_CIDRS     CIDR blocks the BROKER may reach (default: public
 #                             addresses only)
@@ -50,13 +65,13 @@ source "$BIN_DIR/lib/k8s-isolation.sh"
 readonly DEFAULT_NAMESPACE="hive-clanker"
 readonly DEFAULT_SECRET="clanker-broker-credentials"
 readonly DEFAULT_IMAGE="ghcr.io/hivecommons/hive-contributor:v6-latest"
-readonly BROKER_NAME="clanker-broker"
-readonly TASK_NAME="clanker-reviewer-task"
 readonly BROKER_PORT=8377
 readonly CREDENTIAL_DIR="/var/run/clanker-broker"
 # Where src/Dockerfile.contributor puts the scripts and the reviewer policy.
 readonly IMAGE_BIN="/usr/local/bin"
-readonly IMAGE_POLICY="/usr/local/share/hive/policies/reviewer-queue.md"
+readonly IMAGE_POLICY_DIR="/usr/local/share/hive/policies"
+readonly DEFAULT_PUSH_PREFIX="clanker/"
+readonly DEFAULT_SCANNER_SOURCES="*"
 # The broker forwards bytes; the task runs a coding CLI and a checkout.
 readonly BROKER_CPU_REQUEST="50m"
 readonly BROKER_CPU_LIMIT="500m"
@@ -84,6 +99,39 @@ HIVE_BASE="${HIVE_BASE%/}"
 MODEL_BASE="${HIVE_BROKER_MODEL_URL:-}"
 MODEL_BASE="${MODEL_BASE%/}"
 REPOS="${HIVE_BROKER_REPOS:-}"
+ROLE="${HIVE_BROKERED_ROLE:-reviewer}"
+case "$ROLE" in
+  reviewer)
+    # The reviewer's names are the ones this generator always emitted.
+    BROKER_NAME="clanker-broker"
+    TASK_NAME="clanker-reviewer-task"
+    BROKER_COMPONENT="broker"
+    TASK_COMPONENT="task"
+    TASK_WHAT="reviewer farm worker"
+    ;;
+  scanner)
+    BROKER_NAME="clanker-scanner-broker"
+    TASK_NAME="clanker-scanner-task"
+    BROKER_COMPONENT="scanner-broker"
+    TASK_COMPONENT="scanner-task"
+    TASK_WHAT="scanner worker"
+    ;;
+  *) die "HIVE_BROKERED_ROLE must be reviewer or scanner" ;;
+esac
+PUSH_PREFIX=""
+SCANNER_SOURCES=""
+if [[ "$ROLE" == "scanner" ]]; then
+  PUSH_PREFIX="${HIVE_BROKER_PUSH_PREFIX:-$DEFAULT_PUSH_PREFIX}"
+  # The broker refuses a malformed prefix at start; refusing it here too
+  # keeps a broken manifest from being applied at all.
+  [[ "$PUSH_PREFIX" =~ ^([A-Za-z0-9_-][A-Za-z0-9._-]*/)+$ && "$PUSH_PREFIX" != *.lock/* ]] ||
+    die "HIVE_BROKER_PUSH_PREFIX must be branch-name segments ending in / (for example clanker/)"
+  SCANNER_SOURCES="${HIVE_BROKERED_SCANNER_SOURCES:-$DEFAULT_SCANNER_SOURCES}"
+  [[ "$SCANNER_SOURCES" =~ ^[A-Za-z0-9_*]+(,[A-Za-z0-9_*]+)*$ ]] ||
+    die "HIVE_BROKERED_SCANNER_SOURCES must be comma-separated lane source names or *"
+elif [[ -n "${HIVE_BROKER_PUSH_PREFIX:-}" ]]; then
+  die "HIVE_BROKER_PUSH_PREFIX applies to HIVE_BROKERED_ROLE=scanner only"
+fi
 
 # Every value below lands in YAML. Each is checked against the narrow shape
 # it must have, so nothing needs quoting tricks and nothing can inject a key.
@@ -112,9 +160,11 @@ BROKER_URL="http://${BROKER_NAME}.${NS}.svc:${BROKER_PORT}"
 BROKER_PORTS=()
 while IFS= read -r port; do BROKER_PORTS+=("$port"); done < <(k8s_iso_ports "$HIVE_BASE" "$MODEL_BASE")
 
-labels() { # labels IND COMPONENT
+labels() { # labels IND broker|task
+  local component="$BROKER_COMPONENT"
+  [[ "$2" == "task" ]] && component="$TASK_COMPONENT"
   printf '%sapp.kubernetes.io/name: hive-clanker\n' "$1"
-  printf '%sapp.kubernetes.io/component: %s\n' "$1" "$2"
+  printf '%sapp.kubernetes.io/component: %s\n' "$1" "$component"
 }
 
 cat <<YAML
@@ -134,7 +184,7 @@ metadata:
   labels:
 $(labels "    " broker)
 data:
-  HIVE_BROKER_ROLE: "reviewer"
+  HIVE_BROKER_ROLE: "${ROLE}"
   HIVE_BROKER_LISTEN_PORT: "${BROKER_PORT}"
   HIVE_BROKER_REPOS: "${REPOS}"
   HIVE_BROKER_HIVE_URL: "${HIVE_BASE}"
@@ -143,6 +193,11 @@ data:
   HIVE_BROKER_HIVE_TOKEN_FILE: "${CREDENTIAL_DIR}/hive-token"
   HIVE_BROKER_GITHUB_TOKEN_FILE: "${CREDENTIAL_DIR}/github-token"
   HIVE_BROKER_MODEL_KEY_FILE: "${CREDENTIAL_DIR}/model-key"
+YAML
+if [[ "$ROLE" == "scanner" ]]; then
+  printf '  HIVE_BROKER_PUSH_PREFIX: "%s"\n' "$PUSH_PREFIX"
+fi
+cat <<YAML
 ---
 # Task configuration: a broker address and nothing that is a credential.
 apiVersion: v1
@@ -155,6 +210,21 @@ $(labels "    " task)
 data:
   HIVE_CLANKER_BROKER_URL: "${BROKER_URL}"
   HOME: "${K8S_ISO_HOME}"
+YAML
+if [[ "$ROLE" == "scanner" ]]; then
+  cat <<YAML
+  HIVE_SCANNER_CONFIG: "/dev/null"
+  HIVE_SCANNER_ROLE: "scanner"
+  # Same reason as the reviewer's farm allowlist: a claim for a repo the
+  # broker does not list is refused, so the worker must not offer one.
+  HIVE_SCANNER_REPOS: "${REPOS}"
+  HIVE_SCANNER_REST_SOURCES: "${SCANNER_SOURCES}"
+  HIVE_SCANNER_POLICY: "${IMAGE_POLICY_DIR}/scanner.md"
+  # A hint for the agent's branch name; the broker enforces its own copy.
+  HIVE_CLANKER_PUSH_PREFIX: "${PUSH_PREFIX}"
+YAML
+else
+  cat <<YAML
   HIVE_REVIEWER_FARM_CONFIG: "/dev/null"
   HIVE_REVIEWER_FARM_ROLE: "reviewer"
   # The farm must offer only the lane repos the broker will forward claims
@@ -164,13 +234,18 @@ data:
   # the same rows forever and never runs a turn. Same validated list, same
   # owner/* wildcard spelling the broker allowlist matches.
   HIVE_REVIEWER_FARM_REPOS: "${REPOS}"
-  HIVE_REVIEWER_FARM_POLICY: "${IMAGE_POLICY}"
+  HIVE_REVIEWER_FARM_POLICY: "${IMAGE_POLICY_DIR}/reviewer-queue.md"
 YAML
+fi
 if [[ -n "$MODEL_NAME" ]]; then
   printf '  ANTHROPIC_MODEL: "%s"\n' "$MODEL_NAME"
 fi
 if [[ -n "$AGENT_CMD" ]]; then
-  printf '  HIVE_REVIEWER_FARM_AGENT_CMD: "%s"\n' "$AGENT_CMD"
+  if [[ "$ROLE" == "scanner" ]]; then
+    printf '  HIVE_SCANNER_AGENT_CMD: "%s"\n' "$AGENT_CMD"
+  else
+    printf '  HIVE_REVIEWER_FARM_AGENT_CMD: "%s"\n' "$AGENT_CMD"
+  fi
 fi
 
 cat <<YAML
@@ -248,7 +323,7 @@ $(labels "    " broker)
       port: ${BROKER_PORT}
       targetPort: ${BROKER_PORT}
 ---
-# The task: runs the reviewer farm worker and the coding CLI. No Secret, no
+# The task: runs the ${TASK_WHAT} and the coding CLI. No Secret, no
 # service-account token, no credential in its environment.
 apiVersion: apps/v1
 kind: Deployment
@@ -284,9 +359,13 @@ cat <<YAML
           imagePullPolicy: Always
           command:
             - /bin/bash
-            - ${IMAGE_BIN}/reviewer-farm.sh
-            - worker
-            - "1"
+YAML
+if [[ "$ROLE" == "scanner" ]]; then
+  printf '            - %s/scanner-worker.sh\n            - run\n' "$IMAGE_BIN"
+else
+  printf '            - %s/reviewer-farm.sh\n            - worker\n            - "1"\n' "$IMAGE_BIN"
+fi
+cat <<YAML
           envFrom:
             - configMapRef:
                 name: ${TASK_NAME}-config
@@ -367,6 +446,10 @@ YAML
   echo "# Create the credential Secret once, from files, so no value is typed on a command line:"
   echo "#   kubectl -n ${NS} create secret generic ${SECRET} \\"
   echo "#     --from-file=hive-token=<file> --from-file=github-token=<file> --from-file=model-key=<file>"
+  if [[ "$ROLE" == "scanner" ]]; then
+    echo "# The scanner's github-token needs contents and pull-request write on the listed repositories;"
+    echo "#   the broker lets it push only to branches under ${PUSH_PREFIX} and open pull requests from them."
+  fi
   echo "# Then: kubectl apply -f <the YAML above>"
   if [[ -z "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
     echo "# NOTE: HIVE_K8S_RUNTIME_CLASS is unset: the task pod is locked down but shares the node's kernel."

@@ -86,7 +86,10 @@
 #                                relay). Issue and fix work stay on the
 #                                websocket, so the channels never double-pull.
 #   HIVE_SCANNER_REPOS           optional comma-separated allowlist of repos
-#                                (owner/name) this worker may claim from. Empty
+#                                (owner/name, or owner/* for every repository
+#                                of an owner, the spelling the credential
+#                                broker's HIVE_BROKER_REPOS uses) this worker
+#                                may claim from. Empty
 #                                (default) means every repo in the lane. A
 #                                reviewer farm that hands over to this worker
 #                                passes its HIVE_REVIEWER_FARM_REPOS here.
@@ -106,6 +109,20 @@
 #                                instead of opening a duplicate
 #                                (bin/hive-pr-cover-gh.sh); `0` disables it.
 #   HIVE_SCANNER_POLICY          scanner policy handed to the agent
+#   HIVE_CLANKER_BROKER_URL      opt-in credential broker mode: the base URL of
+#                                bin/clanker-broker.js (http://host:port) run
+#                                with HIVE_BROKER_ROLE=scanner. The worker then
+#                                holds no token (the token settings above must
+#                                be absent: a credential in reach is a refusal
+#                                to start, exit 78), every hive call goes
+#                                through the broker, and the agent pushes and
+#                                opens pull requests through it, to branches
+#                                under the broker's push prefix only. Only the
+#                                scanner role runs in this mode. See
+#                                src/docs/clanker-isolation.md.
+#   HIVE_CLANKER_PUSH_PREFIX     broker mode: the broker's push prefix, told to
+#                                the agent so it names its branch to match (the
+#                                broker enforces its own copy)
 #   HIVE_SCANNER_ROLE            the role whose lane is taken (default scanner).
 #                                `adjudicator` takes the adjudication lane: one
 #                                escalated pull request per turn, one verdict
@@ -140,6 +157,20 @@ if [[ -r "$CONFIG_FILE" ]]; then
   source "$CONFIG_FILE"
 fi
 
+# Opt-in credential broker mode (src/docs/clanker-isolation.md), the same
+# split the reviewer farm makes. With HIVE_CLANKER_BROKER_URL set this worker
+# is the sandboxed half: it holds no hive, GitHub or model credential and
+# reaches all three through bin/clanker-broker.js, which runs outside the
+# sandbox. A credential found here (environment, config file, home) is a
+# refusal to start, never a fallback. Unset (the default), nothing changes.
+# The library is only loaded when the mode is on.
+clanker_broker_enabled() { return 1; }
+if [[ -n "${HIVE_CLANKER_BROKER_URL:-}" ]]; then
+  # shellcheck source=bin/lib/clanker-broker.sh
+  source "$ROOT_DIR/bin/lib/clanker-broker.sh" || exit 78
+  clanker_broker_enter "scanner-worker" || exit "$CLANKER_BROKER_EX_CONFIG"
+fi
+
 HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
 HIVE_URL="${HIVE_URL%/}"
 # The agent may talk to the same hive, so export the URL it must use.
@@ -151,6 +182,13 @@ export HIVE_URL
 # the release (see build_adjudication_prompt and read_turn_outcome).
 ROLE="${HIVE_SCANNER_ROLE:-scanner}"
 ROLE="$(printf '%s' "$ROLE" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '_')"
+# The broker serves one role's routes, and its GitHub write allowlist is the
+# scanner's (push to its own branches, open a pull request). Another lane's
+# turn (an adjudicator repairs an existing head) cannot work through it.
+if clanker_broker_enabled && [[ "$ROLE" != "scanner" ]]; then
+  echo "scanner-worker: broker mode serves role scanner only, not $ROLE (fail closed)" >&2
+  exit "$CLANKER_BROKER_EX_CONFIG"
+fi
 STATE="${HIVE_SCANNER_WORKER_STATE:-$HOME/.local/state/hive/scanner-worker}"
 LEDGER="${HIVE_SCANNER_LEDGER:-$HOME/.local/state/hive/scanner-lane}"
 WORKER_ID="${HIVE_SCANNER_WORKER_ID:-$(basename "$STATE")}"
@@ -369,6 +407,12 @@ stop_presence_loop() {
 }
 
 load_token() {
+  if clanker_broker_enabled; then
+    # The broker holds the token. Nothing is read from the environment or a
+    # file, so there is no direct path to fall back to.
+    TOKEN="$CLANKER_BROKER_PLACEHOLDER"
+    return 0
+  fi
   if [[ -n "${HIVE_SCANNER_TOKEN:-}" ]]; then
     TOKEN="$HIVE_SCANNER_TOKEN"
   else
@@ -496,7 +540,8 @@ lane_rows() {
   jq -r --arg allow "$REST_SOURCES" --arg repos "$REPOS" --arg me "$LANE_CLAIMS_INSTANCE" \
     "$LANE_CLAIMS_EXPIRY_JQ $REST_SOURCES_JQ"' | (.repo // "" | ascii_downcase) as $item_repo
     | ($repos | ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $repo_allow
-    | select(($repo_allow | length) == 0 or ($repo_allow | index($item_repo)) != null)
+    | select(($repo_allow | length) == 0 or ($repo_allow | index($item_repo)) != null
+             or ($repo_allow | index(($item_repo | split("/") | .[0]) + "/*")) != null)
     | (.claimed_by // "") as $holder
     | (.claim_expires_at | lane_claim_expiry) as $expiry
     | (if ($holder | endswith("#" + $me)) or ($expiry != null and $expiry <= now) then "" else $holder end) as $held_by
@@ -771,6 +816,13 @@ prepare_cover_check() { # <repo> <number> <source>
   AGENT_ENV=()
   rm -f "$COVER_FILE" 2>/dev/null || true
   [[ "$PR_COVER_CHECK" != "0" && "$source" == "$LANE_SOURCE_ISSUE" ]] || return 0
+  # In broker mode gh has no login and the cover query is GraphQL, which the
+  # broker refuses; the agent opens its pull request with the broker's REST
+  # route instead, so there is no `gh pr create` to intercept.
+  if clanker_broker_enabled; then
+    log "broker mode: $repo#$number runs without the pre-create cover check"
+    return 0
+  fi
   real_gh="$(command -v gh 2>/dev/null || true)"
   if [[ -z "$real_gh" || "$real_gh" == "$GH_SHIM_DIR/gh" ]]; then
     log "no gh on PATH: $repo#$number runs without the pre-create cover check"
@@ -1106,7 +1158,12 @@ one_cycle() {
   local turn_rc=0
   rm -f "$OUTCOME_FILE" 2>/dev/null || true
   prepare_cover_check "$chosen_repo" "$chosen_number" "$chosen_source"
-  run_agent "$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage")" || turn_rc=$?
+  local turn_prompt
+  turn_prompt="$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage")"
+  if clanker_broker_enabled; then
+    turn_prompt+=$'\n\n'"$(clanker_broker_scanner_prompt_note)"
+  fi
+  run_agent "$turn_prompt" || turn_rc=$?
 
   stop_renewer
   # The turn is over: report idle from the next beat on.

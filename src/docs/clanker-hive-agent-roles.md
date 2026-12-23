@@ -1127,10 +1127,11 @@ signal reaches it. The presence lifetime is the backstop for a worker that
 could not sign off (an OOM kill, a lost node): three missed heartbeats, 90
 seconds at the default 30 second interval.
 
-On Kubernetes a reviewer worker can run with its credentials in a separate
-pod: with `HIVE_CLANKER_BROKER_URL` set, the worker and the agent it starts
-hold no hive, GitHub or model credential and reach all three through a broker
-that enforces an allowlist. It is opt-in and off by default; see
+On Kubernetes a reviewer worker (and a scanner worker, which also pushes to
+branches under a prefix and opens pull requests from them) can run with its
+credentials in a separate pod: with `HIVE_CLANKER_BROKER_URL` set, the worker
+and the agent it starts hold no hive, GitHub or model credential and reach all
+three through a broker that enforces an allowlist. It is opt-in and off by default; see
 [ClankeR isolation](clanker-isolation.md).
 
 The hive decides which heads are reviewer work, once, for the listing, the

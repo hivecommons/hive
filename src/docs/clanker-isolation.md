@@ -175,8 +175,9 @@ wildcards. Do not unset it: a farm that walks the hive's whole reviewer lane
 while the broker refuses claims for unlisted repos never gets past them.
 
 The broker pod's own settings (the keys of its ConfigMap, read by
-`bin/clanker-broker.js`) are `HIVE_BROKER_ROLE` (`reviewer`, the only
-implemented role), `HIVE_BROKER_LISTEN_HOST` / `HIVE_BROKER_LISTEN_PORT`
+`bin/clanker-broker.js`) are `HIVE_BROKER_ROLE` (`reviewer`, or `scanner` for
+the [brokered scanner worker](#the-brokered-scanner-worker)),
+`HIVE_BROKER_PUSH_PREFIX` (scanner only), `HIVE_BROKER_LISTEN_HOST` / `HIVE_BROKER_LISTEN_PORT`
 (`0.0.0.0:8377`), `HIVE_BROKER_HIVE_URL`, `HIVE_BROKER_MODEL_URL`,
 `HIVE_BROKER_MODEL_AUTH`, `HIVE_BROKER_GITHUB_API_URL`
 (`https://api.github.com`) and `HIVE_BROKER_GITHUB_GIT_URL`
@@ -240,12 +241,80 @@ bytes. The broker has no endpoint that returns or describes a credential.
 - It has been tested against fake upstreams and by inspecting the generated
   manifests. It has not yet been run on a live cluster against a live hive.
 
+## The brokered scanner worker
+
+The scanner worker (`bin/scanner-worker.sh`) runs the same split. It differs
+from the reviewer in one way: its agent delivers a pull request, so the
+broker lets it write to GitHub, narrowly.
+
+```bash
+HIVE_BROKERED_ROLE=scanner \
+HIVE_BROKER_PUSH_PREFIX=clanker/ \
+HIVE_URL=https://hive.example.org \
+HIVE_BROKER_MODEL_URL=https://models.example.org \
+HIVE_BROKER_REPOS=acme/widget,acme/gadget \
+HIVE_BROKERED_SECRET=clanker-scanner-credentials \
+HIVE_K8S_RUNTIME_CLASS=gvisor \
+  just contribute-k8s-brokered my-clankers > brokered-scanner.yaml
+```
+
+The objects are named `clanker-scanner-broker` and `clanker-scanner-task`, so
+a reviewer and a scanner can share a namespace. The scanner's `github-token`
+needs contents and pull-request write on the listed repositories; give it its
+own Secret (`HIVE_BROKERED_SECRET`) when the reviewer's token is read-only.
+The task ConfigMap sets `HIVE_SCANNER_REPOS` to the broker's list (the
+scanner's allowlist reads the same `owner/*` wildcards),
+`HIVE_SCANNER_REST_SOURCES` to `*` (the pod runs no relay, so this poll
+serves every lane source; override with `HIVE_BROKERED_SCANNER_SOURCES`) and
+`HIVE_CLANKER_PUSH_PREFIX` to the prefix, which the agent is told.
+
+What the scanner's broker adds to the reviewer's table:
+
+| Route | Allowed | Refused |
+| --- | --- | --- |
+| `/hive/...` | `role-trust`, `role-work`, `role-work/claim`, `renew`, `release` (which carries the turn's outcome) and `worker-presence`, with role `scanner` | The reviewer's routes (`review-queue`, `pr-read`, `review-verdict`), any other role |
+| `/git/...` | Fetch, and a push (`git-receive-pack`) whose every ref update names a branch `refs/heads/<prefix><name>` of a listed repository | A push that touches any other ref: the default branch, any other branch, a tag, `refs/pull/...`; a branch deletion; a signed push; a compressed push body; a body that is not a plain update request |
+| `/github/...` | Reads as for the reviewer, and `POST /repos/<owner>/<name>/pulls` whose `head` is a branch under the prefix (bare, or `<owner>:` of the same repository) and whose body has only `title`, `body`, `head`, `base`, `draft`, `maintainer_can_modify` | Every other write: merges, reviews, comments, labels, issue edits, ref and content writes, forks, `head_repo`, issue conversion, GraphQL |
+
+How the push check works: git's smart-HTTP push sends its ref-update commands
+as pkt-lines at the start of the `git-receive-pack` request body, ended by a
+flush packet, before the pack data. The broker reads that list (at most 1 MiB)
+before it opens the upstream connection, checks every command, and refuses
+the request if any one names a ref outside the prefix. Only then does it
+forward the bytes it read, unchanged, followed by the rest of the body as it
+streams. GitHub applies exactly the commands the broker read: there is one
+command list per push request, and the broker refuses the forms that could
+carry a second one (a push certificate, a protocol v2 delimiter) or hide it (a
+`Content-Encoding` other than identity). Push options after the list are
+passed through. A body that is a lone flush packet, which git sends as an
+auth probe before a push too large for one buffer, updates no ref and is
+forwarded.
+
+The worker refuses to start in broker mode with a credential in reach, and
+with any role other than `scanner` (an adjudicator repairs an existing head,
+which the prefix rule would refuse).
+
+### Limits specific to the scanner
+
+- `gh` does not work (no login, and GraphQL is refused), so the agent opens
+  its pull request with `curl` against `$HIVE_CLANKER_GITHUB_API`; the prompt
+  shows how. The pre-create cover check (`bin/hive-pr-cover-gh.sh`) is a `gh`
+  shim and does not run in this mode; the hive's own claim is still the
+  first guard against a duplicate.
+- Rework of a pull request whose head is not under the prefix cannot be
+  pushed. The agent is told to say so and end the turn as failed.
+- The broker does not know which commits a push carries or whether it is a
+  force push; it bounds WHERE a push lands, not what it contains. Branch
+  protection on the default branch is still what guards it.
+- Like the reviewer mode, it has been tested against fake upstreams and by
+  inspecting the generated manifests, not on a live cluster.
+
 ## Other worker shapes
 
 | Shape | Status | What it needs |
 | --- | --- | --- |
 | Reviewer farm worker | Brokered (this page) | |
-| Scanner farm worker | Not brokered | A GitHub write allowlist in the broker: push to the worker's own branches and open a pull request, nothing else |
+| Scanner farm worker | Brokered (this page) | |
 | Relay | Not brokered | The broker has to hold the websocket: the registration token is sent in a message body and the task token arrives in-band, so the task side cannot own that connection |
 | Scheduled producers | Not brokered | Follows the relay |
 
@@ -268,7 +337,9 @@ desktop app gets neither setting.
 
 ## Tests
 
-- `bin/lib/clanker-broker.test.js`: the allowlist per route family, that the
+- `bin/lib/clanker-broker.test.js`: the allowlist per route family (for the
+  scanner: a push to any ref outside the prefix is refused, and a pull request
+  from any other head is refused), that the
   caller's credentials are dropped, that no request returns a credential even
   from an upstream that reflects it, that the broker cannot be used to reach
   another host, and that a process started by a brokered worker finds no
