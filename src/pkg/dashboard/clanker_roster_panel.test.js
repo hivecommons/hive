@@ -53,6 +53,14 @@ const FUNCS = [
   '_clankerGroupKey', '_clankerSinceMs', '_clankerRowGroups', '_clankerItemsText', '_sidebarClankerAgents',
   '_sidebarUnregisteredClankerRoles', '_clankerPersistKey', '_clankerDomKey', '_clankerSafeURL',
   '_clankerActiveItemURL', '_clankerActiveItemHTML', '_clankerInstanceHTML', '_sidebarDoctors',
+  // The shipped ocUpdateSidebarAgents also renders the governor's cadence
+  // markers (#26195) and the drain-mode markers (#26131) on the same clanker
+  // rows this roster feeds, so its helpers ride along exactly as
+  // sidebar_clanker_group.test.js extracts them; without them the render
+  // path dies on a ReferenceError long before the roster's own behaviour.
+  'agentDrainPaused', 'drainPauseReason', 'drainPauseUntilText', 'drainPauseLabel', 'drainPauseMarkerHTML',
+  'roleCadenceFor', 'roleCadenceTimeText', 'roleCadenceState', 'roleCadenceLabel', 'roleCadenceTip',
+  'roleCadenceMarkerHTML', '_sidebarRoleCadences',
   'ocUpdateSidebarAgents',
 ];
 
@@ -83,6 +91,11 @@ function page(options) {
     esc,
     escapeHtml: esc,
     safeJsonParse: () => collapsed,
+    // The drain and cadence markers format their deadline through the
+    // dashboard's own formatter; a fixed stand-in keeps the test independent
+    // of the runner's time zone (same stand-in as sidebar_clanker_group.test.js).
+    formatDashboardDateTime: (d, opts, iso) => 'HH:MM<' + iso + '>',
+    isNaN,
     _sidebarAgents: () => [],
     _sidebarBuildGroups: () => [{ name: null, agents: [] }],
     agentQueueEffectRenderChips() {},
@@ -105,7 +118,8 @@ function page(options) {
     },
   };
   ctx.window.document = ctx.document;
-  vm.runInNewContext(CONSTS.map(n => extractConst(html, n)).concat(
+  vm.runInNewContext(['let _drainRowsDrained = false;'].concat(
+    CONSTS.map(n => extractConst(html, n)),
     FUNCS.map(n => extractFunction(html, n)),
     'const OC_NAV_AVATAR_PX = 18;',
     'this.api = { state: _clankerRoster, poll: ocPollClankerRoster, tick: ocTickClankerRosterFreshness, start: ocStartClankerRosterPoll,' +
