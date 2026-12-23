@@ -1,0 +1,148 @@
+package dashboard
+
+import (
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/github"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// The row names the real blocker (hivecommons/hive#26372).
+//
+// A stage's own caption says what usually holds a pull request there. These
+// rows were held by something else the hive already knew: GitHub's conflict
+// with the base, a run the merge gate refuses, a worker's "nothing to change".
+// Each case below reads the same fact the merge gate or the lane reads.
+
+const (
+	mergeGateReasonConflicting = "conflicting"
+
+	noChangeWaitRunning = "CI is running again"
+	noChangeWaitRerun   = "waiting for the hive to re-run its CI"
+	noChangeWaitPerson  = "waiting for a person to re-run or look at its CI"
+)
+
+// humanizeRealBlockerReason words the reasons of the bounded CI re-run and of
+// a queue place whose front is gone, "" for any other.
+func humanizeRealBlockerReason(reason string) string {
+	if runs, ok := strings.CutPrefix(reason, stageengineprstage.StageReasonCIRerunExhaustedPrefix); ok {
+		return "the hive re-ran " + runs + " as often as it may and it is still not green; a maintainer must look at the run"
+	}
+	if runs, ok := strings.CutPrefix(reason, stageengineprstage.StageReasonCIRerunCancelledPrefix); ok {
+		return runs + " was cancelled on this head and the hive does not re-run a cancelled run; a maintainer must re-run it or look at why it was cancelled"
+	}
+	switch reason {
+	case stageengineprstage.StageReasonCIRerunRunning:
+		return "the hive re-ran CI on this head and waits for the result"
+	case stageengineprstage.StageReasonBaseRefreshFrontLeft:
+		return "the PR ahead of it merged or closed; next in line for a base refresh"
+	}
+	return ""
+}
+
+// prConflictsWithBase reports GitHub's merge conflict with the base. The
+// needs-rebase label counts only while GitHub has no answer: it lags a rebase.
+func prConflictsWithBase(pr github.PullRequest) bool {
+	switch strings.ToLower(strings.TrimSpace(pr.MergeableState)) {
+	case "dirty", "conflicting":
+		return true
+	case "", "unknown":
+		return labelSet(pr.Labels)["needs-rebase"]
+	}
+	return false
+}
+
+// stageTrackerApplyRealBlocker rewrites the caption, the next mover and the
+// merge gate of a PR row whose stage words name the wrong blocker.
+func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string) {
+	if it == nil || it.Kind != "pr" {
+		return
+	}
+	stage := stageByNumber(it.Stage)
+	switch stage {
+	case stagelabels.Reviewed, stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak:
+		if it.baseConflict && it.MergeTrain == nil { // a train rebases its own members and says so
+			base := nonEmpty(strings.TrimSpace(it.BaseRef), "its base branch")
+			it.Caption = "Approved, but it conflicts with " + base + "; it cannot merge until the conflict is resolved"
+			stageTrackerSetNextMover(it, stageTrackerConflictMover(it), "a merge conflict with "+base+" has to be resolved")
+			stageTrackerHoldMergeGate(it, mergeGateReasonConflicting)
+			return
+		}
+		if runs, ok := strings.CutPrefix(it.Reason, stageengineprstage.CIAwarenessReasonFailedRun+":"); ok {
+			it.Caption = "Approved, but the merge gate holds it: the latest run of a workflow on this head is not green (" + runs + ")"
+			stageTrackerHoldMergeGate(it, it.Reason)
+		}
+	case stagelabels.ReviewPending, stagelabels.Fixing, stagelabels.NeedsAuthor, stagelabels.ReturnedToContributor:
+		if it.Reason == stageengineprstage.StageReasonBaseRefreshFrontLeft && stageTrackerActivityOnHead(it, it.ReviewActivity) && it.ReviewActivity.State == "approved" {
+			it.Caption = stageTrackerApprovedWord(it.ReviewActivity) + " · " + humanizeRealBlockerReason(it.Reason)
+			it.Actor = "automerge lane"
+			return
+		}
+		if stage == stagelabels.ReviewPending && !it.ciRed {
+			return
+		}
+		rec, ok := s.standingNoWork(s.clankerLaneClaims(), repo, it.Number, it.Head)
+		if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded {
+			return
+		}
+		wait := noChangeWaitPerson
+		switch {
+		case it.Reason == stageengineprstage.StageReasonCIRerunRunning || it.ciUnsettled:
+			wait = noChangeWaitRunning
+		case it.ciRed && s.ciRerunEnabled():
+			wait = noChangeWaitRerun
+		}
+		it.Caption = "Nothing to change at this head, a worker reported; withheld from fixers, " + wait
+		if rec.Reason != "" {
+			it.Caption += ". Its note: " + rec.Reason
+		}
+		it.noChangeWait = wait
+		mover := StageActorHive
+		if wait == noChangeWaitPerson {
+			mover = StageActorHuman
+		}
+		stageTrackerSetNextMover(it, mover, "nothing to change at this head; "+wait)
+	}
+}
+
+func (s *Server) ciRerunEnabled() bool {
+	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.AutoMerge.CIRerun.IsEnabled()
+}
+
+func stageTrackerConflictMover(it *StageTrackerItem) string {
+	if it.AuthorKind == authorKindHive {
+		return StageActorHive
+	}
+	return StageActorHuman
+}
+
+// stageTrackerSetNextMover sets who acts next: the hive, or a person (the
+// author where the row has one, since a conflict is theirs).
+func stageTrackerSetNextMover(it *StageTrackerItem, kind, why string) {
+	since := it.StageSince
+	it.StageActor = &StageTrackerActor{Kind: kind, Why: why, Since: since}
+	if kind == StageActorHive {
+		it.Actor = "the hive"
+		return
+	}
+	it.Actor = nonEmpty(it.Author, "maintainer")
+	if it.noChangeWait == noChangeWaitPerson {
+		it.Actor = "maintainer"
+		it.StageActor.HumanReason = "CI needs a person"
+		return
+	}
+	it.StageActor.Login = it.Author
+	it.StageActor.HumanReason = "resolve the conflict"
+}
+
+// stageTrackerHoldMergeGate stops a gate that reads "ready" or "soaking".
+func stageTrackerHoldMergeGate(it *StageTrackerItem, reason string) {
+	if it.MergeGate == nil {
+		return
+	}
+	switch it.MergeGate.State {
+	case MergeGateStateReady, MergeGateStateSoaking, MergeGateStatePending:
+		it.MergeGate.State, it.MergeGate.Reason = MergeGateStatePending, reason
+	}
+}

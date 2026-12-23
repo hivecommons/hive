@@ -213,7 +213,14 @@ func (s *Store) writerLock() (func(), error) {
 		}
 		s.removeOlderLiveLinks()
 	}
-	_ = filelock.WriteOwner(lock, filelock.Owner{Generation: generation})
+	if err := filelock.WriteOwner(lock, filelock.Owner{Generation: generation}); err != nil {
+		// The lock is held and the caller's write goes ahead. Only the record
+		// that tells other processes who holds the lock, and since when, is
+		// missing. Say so once for this acquisition and count it.
+		s.ownerWriteFailures++
+		slog.Warn("integration journal lock: holder record could not be written; the lock is held, but other processes cannot see who holds it or since when",
+			"lock", filepath.Base(s.lockPath()), "generation", generation, "owner_write_failures", s.ownerWriteFailures, "error", err)
+	}
 	return unlock, nil
 }
 

@@ -552,6 +552,49 @@
     .oc-nav-item.drain-paused .oc-nav-text {
       opacity: 0.55;
     }
+    .oc-nav-item.drain-paused {
+      flex-wrap: wrap;
+    }
+    .oc-nav-drain-pause {
+      order: 99;
+      flex-basis: 100%;
+      display: flex;
+      align-items: center;
+      gap: var(--sp-1);
+      min-width: 0;
+      color: var(--yellow);
+      font-size: var(--fs-2xs);
+    }
+    .oc-nav-drain-pause-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .oc-nav-item.has-role-cadence {
+      flex-wrap: wrap;
+    }
+    .oc-nav-role-cadence {
+      order: 98;
+      flex-basis: 100%;
+      display: flex;
+      align-items: center;
+      gap: var(--sp-1);
+      min-width: 0;
+      color: var(--muted);
+      font-size: var(--fs-2xs);
+    }
+    .oc-nav-role-cadence.rc-paused,
+    .oc-nav-role-cadence.rc-invalid {
+      color: var(--yellow);
+    }
+    .oc-nav-role-cadence-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .oc-qe-chip-drain {
+      color: var(--yellow);
+    }
     .oc-effect-badge {
       flex-shrink: 0;
       display: inline-flex;
@@ -1531,6 +1574,14 @@
     .agent-activity-empty { color: var(--muted); font-size: var(--fs-sm); }
     #activity-monitor-section { --ham-sticky-bar-h: 36px; }
     :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
+    :root {
+      --ham-tab-w: 30px;
+      --ham-tab-glyph-size: var(--fs-sm);
+      --ham-tab-stripe-w: var(--sp-1);
+      --ham-tab-starred: var(--amber);
+      --ham-tab-priority: var(--status-attention);
+      --ham-tab-ink: var(--surface-0);
+    }
     :root { --cue-flight-size: var(--fs-3xl); --cue-flight-halo: drop-shadow(0 0 2px color-mix(in srgb, var(--text) 45%, transparent)) drop-shadow(0 1px 2px color-mix(in srgb, var(--surface-0) 40%, transparent)); }
     .ham-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
     .ham-toolbar label { display: inline-flex; align-items: center; gap: var(--sp-2); }
@@ -1601,7 +1652,7 @@
     .ham-engine .ham-engine-warn { color: var(--status-error); border-color: var(--status-error); }
     .ham-pager { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .ham-pager .ham-chip:disabled { opacity: 0.4; cursor: default; }
-    .ham-cols { position: sticky; top: calc(var(--navbar-sticky-height) + var(--ham-sticky-bar-h)); z-index: var(--z-sticky); background: var(--panel); padding: 0 var(--sp-2) var(--sp-2); border-bottom: var(--line-width) solid var(--line-subtle); margin-bottom: var(--sp-2); }
+    .ham-cols { position: sticky; top: calc(var(--navbar-sticky-height) + var(--ham-sticky-bar-h)); z-index: var(--z-sticky); background: var(--panel); padding: 0 var(--sp-2) var(--sp-2) calc(var(--ham-tab-w) + var(--sp-2)); border-bottom: var(--line-width) solid var(--line-subtle); margin-bottom: var(--sp-2); }
     .ham-cols .ham-strip { height: auto; }
     .ham-cols .ham-seg { background: transparent; clip-path: none; color: var(--text-faint); font-size: var(--fs-xs); justify-content: center; }
     .ham-cols .ham-since { color: var(--text-faint); font-family: inherit; }
@@ -1611,7 +1662,7 @@
     .ham-cols .ham-sorted { color: var(--text); font-weight: var(--fw-semibold); }
     .ham-cols .ham-sorted[data-ham-sort-dir="desc"]::after { content: '\2193'; margin-left: var(--sp-1); }
     .ham-cols .ham-sorted[data-ham-sort-dir="asc"]::after { content: '\2191'; margin-left: var(--sp-1); }
-    .ham-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-4) var(--sp-2); }
+    .ham-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-4) var(--sp-2) var(--sp-4) calc(var(--ham-tab-w) + var(--sp-2)); }
     .ham-row + .ham-row { border-top: var(--line-width) solid var(--line-subtle); }
     .ham-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); border-radius: var(--r-sm); }
     .ham-row-head { position: relative; display: flex; align-items: flex-start; gap: var(--sp-3); font-size: var(--fs-sm); min-width: 0; line-height: 1.3; }
@@ -1698,23 +1749,23 @@
     .ham-repo-chip.ham-repo-primary { --ham-repo-tint: var(--text-muted); }
     .ham-base-pill { flex: 0 0 auto; display: inline-block; font: inherit; font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.5; padding: 0 var(--sp-2); border-radius: var(--r-sm); border: var(--line-width) solid var(--line-subtle); color: var(--text-faint); white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; }
     .ham-pr-line { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; overflow: hidden; }
-    .ham-group { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2); margin-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); border-bottom: var(--line-width) solid var(--line-subtle); background: var(--panel); font-size: var(--fs-sm); color: var(--text); min-width: 0; }
+    .ham-group { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) calc(var(--ham-tab-w) + var(--sp-2)); margin-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); border-bottom: var(--line-width) solid var(--line-subtle); background: var(--panel); font-size: var(--fs-sm); color: var(--text); min-width: 0; }
     .ham-cols + .ham-group { margin-top: 0; border-top: 0; }
-    .ham-train-head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2) 0 var(--sp-5); margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); min-width: 0; position: relative; }
+    .ham-train-head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2) 0 calc(var(--ham-tab-w) + var(--sp-5)); margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); min-width: 0; position: relative; }
     .ham-train-head, .ham-row.ham-train { --ham-train-accent: var(--line-strong); }
     .ham-train-head.ham-train-k0, .ham-row.ham-train.ham-train-k0 { --ham-train-accent: var(--blue); }
     .ham-train-head.ham-train-k1, .ham-row.ham-train.ham-train-k1 { --ham-train-accent: var(--purple); }
     .ham-train-head.ham-train-k2, .ham-row.ham-train.ham-train-k2 { --ham-train-accent: var(--cyan); }
     .ham-train-head.ham-train-k3, .ham-row.ham-train.ham-train-k3 { --ham-train-accent: var(--amber); }
-    .ham-train-head::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: 50%; bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent); }
+    .ham-train-head::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px); top: 50%; bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-train-chip { display: inline-flex; align-items: center; gap: 0.4em; padding: 0 0.6em; border: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); border-radius: var(--r-pill); line-height: 1.6; color: var(--text); font-size: var(--fs-xs); white-space: nowrap; }
     .ham-train-icon { width: 14px; height: 14px; flex: 0 0 auto; vertical-align: -2px; }
     .ham-seg-t .ham-col-ico { display: inline-block; margin-right: 0.3em; }
     .ham-train-files { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .ham-row.ham-train { padding-left: var(--sp-5); position: relative; }
-    .ham-row.ham-train::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: 0; bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent); }
+    .ham-row.ham-train { padding-left: calc(var(--ham-tab-w) + var(--sp-5)); position: relative; }
+    .ham-row.ham-train::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px); top: 0; bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-row.ham-train-last::before { bottom: 50%; }
-    .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
+    .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
     .ham-row.ham-train-front::after { background: var(--text); }
     .ham-badge.ham-train-state { color: var(--text); border-color: var(--ham-train-accent, var(--line-strong)); }
     .ham-badge.ham-train-state.ham-train-state-person { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); }
@@ -1808,6 +1859,7 @@
     .ham-badge.ham-watch-eye { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     .ham-badge-sha-hold.ham-sha-waived { color: var(--text-muted); border-color: color-mix(in srgb, var(--text-muted) 45%, transparent); }
     .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-badge.ham-badge-priority { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-push { text-decoration: none; }
     .ham-badge-push:hover { color: var(--text-muted); }
     .ham-presence { display: inline-flex; align-items: center; gap: 2px; margin-right: var(--sp-1); vertical-align: middle; flex: none; }
@@ -1992,14 +2044,14 @@
     .ham-also-closes { color: var(--muted); }
     .ham-also-closes a { color: inherit; text-decoration: none; }
     .ham-also-closes a:hover { color: var(--text); text-decoration: underline; }
-    .ham-row.ham-shared-child { position: relative; padding-left: var(--sp-6); }
-    .ham-row.ham-shared-child::before { content: ''; position: absolute; left: var(--sp-3); top: 0; bottom: 0; border-left: var(--line-width) solid var(--line-strong); pointer-events: none; }
+    .ham-row.ham-shared-child { position: relative; padding-left: calc(var(--ham-tab-w) + var(--sp-6)); }
+    .ham-row.ham-shared-child::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-3)); top: 0; bottom: 0; border-left: var(--line-width) solid var(--line-strong); pointer-events: none; }
     .ham-row.ham-shared-child.ham-shared-last::before { bottom: 50%; }
-    .ham-row.ham-shared-child::after { content: ''; position: absolute; left: var(--sp-3); top: 50%; width: var(--sp-3); border-top: var(--line-width) solid var(--line-strong); pointer-events: none; }
+    .ham-row.ham-shared-child::after { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-3)); top: 50%; width: var(--sp-3); border-top: var(--line-width) solid var(--line-strong); pointer-events: none; }
     .ham-row.ham-shared-child + .ham-row.ham-shared-child { border-top-color: transparent; }
     .ham-row.ham-shared-head + .ham-row.ham-shared-child { border-top-color: transparent; }
     .ham-row.ham-shared-head { position: relative; }
-    .ham-row.ham-shared-head::before { content: ''; position: absolute; left: var(--sp-3); top: 50%; bottom: 0; border-left: var(--line-width) solid var(--line-strong); pointer-events: none; }
+    .ham-row.ham-shared-head::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-3)); top: 50%; bottom: 0; border-left: var(--line-width) solid var(--line-strong); pointer-events: none; }
     .ham-shared-toggle { appearance: none; background: none; border: 0; padding: 0 var(--sp-1) 0 0; margin: 0; font: inherit; color: inherit; cursor: pointer; line-height: 1; vertical-align: baseline; }
     .ham-shared-toggle:hover .ham-group-caret, .ham-shared-toggle:focus-visible .ham-group-caret { color: var(--text); }
     .ham-shared-toggle:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; border-radius: var(--r-sm); }
@@ -2148,11 +2200,17 @@
     .ham-empty { color: var(--muted); font-size: var(--fs-sm); padding: var(--sp-4) 0; }
     #activity-monitor-panel { position: relative; padding-left: var(--ham-gutter); }
     .ham-row { position: relative; }
+    .ham-row.ham-tabbed { isolation: isolate; }
+    .ham-tab { position: absolute; z-index: -1; left: 0; top: 0; bottom: 0; width: var(--ham-tab-w); box-sizing: border-box; display: flex; align-items: flex-start; justify-content: center; padding-top: var(--sp-3); border-radius: var(--r-sm) 0 0 var(--r-sm); background: var(--ham-tab-starred); color: var(--ham-tab-ink); font-size: var(--ham-tab-glyph-size); line-height: 1; pointer-events: none; overflow: hidden; }
+    .ham-tab.ham-tab-priority { background: var(--ham-tab-priority); }
+    .ham-tab.ham-tab-priority.ham-tab-starred::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--ham-tab-stripe-w); background: var(--ham-tab-starred); }
+    .ham-tab-glyph::before { content: '\2605'; }
+    .ham-tab.ham-tab-priority:not(.ham-tab-starred) .ham-tab-glyph::before { content: '!'; font-weight: var(--fw-bold); }
     .ham-row:focus-visible { outline: var(--focus-ring-width) solid var(--accent); outline-offset: calc(-1 * var(--focus-ring-width)); border-radius: var(--r-sm); }
     .ham-row.ham-selected { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset var(--sp-1) 0 0 var(--accent); border-radius: var(--r-sm); }
     .ham-row-tools { position: absolute; left: calc(-1 * var(--ham-gutter)); top: var(--sp-4); width: var(--ham-gutter); display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); }
     .ham-sub.ham-selected { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset var(--sp-1) 0 0 var(--accent); border-radius: var(--r-sm); }
-    .ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--sp-2)); }
+    .ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--ham-tab-w) - var(--sp-2)); }
     .ham-sub.ham-selected .ham-sel, .ham-sub.ham-selected .ham-kebab, .ham-sub:hover .ham-sel, .ham-sub:hover .ham-kebab, .ham-sub:focus-within .ham-sel, .ham-sub:focus-within .ham-kebab { opacity: 1; }
     .ham-sel, .ham-kebab { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
     .ham-star { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
@@ -2462,7 +2520,7 @@
 
     .ham-fresh { display: none; }
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
-      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: column; gap: var(--ham-phone-row-gap); padding: var(--ham-phone-row-pad-y) var(--sp-4); }
+      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: column; gap: var(--ham-phone-row-gap); padding: var(--ham-phone-row-pad-y) calc(var(--ham-tab-w) + var(--sp-4)); }
       .ham-phone-title { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
       .ham-phone-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--ham-phone-chip-fs); color: var(--ham-phone-meta-ink); }
       .ham-phone-line .ham-repo-chip, .ham-phone-line .ham-base-pill { font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); color: var(--ham-phone-soft-ink); }
@@ -2473,6 +2531,7 @@
       .ham-phone-person { display: inline-flex; align-items: center; justify-content: center; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--ham-phone-soft-line); border-radius: var(--r-pill); background: var(--ham-phone-soft-bg); color: var(--ham-phone-soft-ink); }
       .ham-phone-person .ham-person-ico { width: var(--fs-base); height: var(--fs-base); }
       .ham-phone-state .ham-badge-customer { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
+      .ham-phone-state .ham-badge-priority { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
       .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
       .ham-phone-strip > .ham-strip { display: none; }
       .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
@@ -2526,7 +2585,7 @@
       #activity-monitor-section #activity-monitor-panel { padding-bottom: var(--chat-fab-clearance); }
     }
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
-      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
+      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) calc(var(--ham-tab-w) + var(--sp-3)); }
       #activity-monitor-section .ham-phone-title { flex: 1 1 100%; flex-direction: row; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); }
       #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
       #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
@@ -2543,7 +2602,8 @@
       #activity-monitor-section .ham-phone-meta { display: none; }
       #activity-monitor-section .ham-row-phone:has(.ham-phone-person) .ham-phone-meta { display: block; order: 5; flex: 1 1 100%; margin-top: 0; }
       #activity-monitor-section .ham-row-phone > .cue-event, #activity-monitor-section .ham-row-phone > .ham-current-stage { display: none; }
-      #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: var(--sp-3); }
+      #activity-monitor-section .ham-row-phone .ham-superseded-note { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+      #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: calc(var(--ham-tab-w) + var(--sp-3)); }
       #activity-monitor-section .ham-row-phone.ham-shared-child::before, #activity-monitor-section .ham-row-phone.ham-shared-child::after, #activity-monitor-section .ham-row-phone.ham-shared-head::before { content: none; }
     }
 
@@ -2563,8 +2623,8 @@
     .ham-filter-sheet-extra { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: var(--line-width) solid var(--line); }
     .ham-filter-sheet-title { color: var(--text-muted); font-size: var(--fs-sm); }
     .ham-filter-sheet-extra .ham-chip { min-height: var(--tap-target-touch); }
-    .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
-    .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
+    .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) calc(var(--ham-tab-w) + var(--sp-5)); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
+    .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-native-rail .ham-native-head { flex-wrap: wrap; padding-left: 0; margin-top: 0; }
     .ham-native-rail .ham-native-head::before { content: none; }
     .ham-native-sum { color: var(--text-faint); font-variant-numeric: tabular-nums; min-width: 0; }
@@ -2591,7 +2651,7 @@
     .ham-native-group { margin: var(--sp-2) 0; padding-left: var(--sp-3); border-left: var(--line-width) solid var(--line-subtle); }
     .ham-native-group-head { color: var(--text); margin-bottom: var(--sp-1); }
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
-      .ham-native-rail { padding-left: var(--sp-4); }
+      .ham-native-rail { padding-left: calc(var(--ham-tab-w) + var(--sp-4)); }
       .ham-native-list > li { grid-template-columns: minmax(0, 1fr); }
       .ham-native-scope { white-space: normal; }
       .ham-native-list .ham-merged-meta { white-space: normal; }
@@ -5055,6 +5115,7 @@
       box-shadow: 0 4px 12px rgba(0,0,0,0.4); line-height: 1.4;
       pointer-events: none;
     }
+    .config-tip-host .config-tooltip { display: none; }
     .config-tooltip-portal { display: block; position: fixed; }
     .config-tooltip-portal[hidden] { display: none; }
     .contributor-online-tooltip {
@@ -5273,7 +5334,12 @@
     .contrib-clanker-body { display: flex; flex-direction: column; gap: var(--sp-2); }
     .contrib-clanker-body[hidden] { display: none; }
     .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
-    .contrib-clanker .clanker-role-note { flex-basis: 100%; }
+    .contrib-clanker .clanker-role-note { flex-basis: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    .contrib-clanker-locked { cursor: not-allowed; }
+    .contrib-clanker-locked input[type="checkbox"] { pointer-events: none; opacity: 0.4; filter: grayscale(1); }
+    .contrib-clanker-locked label { cursor: not-allowed; color: var(--muted); opacity: 0.7; }
+    .contrib-clanker-locked .clanker-role-note a { color: var(--blue); text-decoration: underline; cursor: pointer; }
+    .contrib-clanker-locked:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
     .gov-bulk-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-5); }
     .gov-bulk-all { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
@@ -11399,7 +11465,7 @@ html[data-ff="phone"] .hive-row-menu {
            in every governor mode until released. Producers below render dimmed
            while engaged. State and toggle live in sidebar.js. -->
       <div class="oc-drain" id="oc-drain">
-        <label class="oc-drain-toggle" title="Drain mode pauses every producing agent (strategist, outreach, architect, quality, sec-check, redteam, scanner, telemetry) in every governor mode. Resume restores their saved cadences.">
+        <label class="oc-drain-toggle" title="Drain mode pauses every producer (strategist, outreach, architect, quality, sec-check, redteam, telemetry, guide, operations): the hive's own producing agents in every governor mode, and Clanker producers, which are handed no work and start no producer turn. Drainers and checkers keep working, and exempt roles (brainstorm unless configured otherwise) are never paused. Producers resume by themselves when it ends.">
           <input type="checkbox" id="oc-drain-toggle" data-change-action="toggleDrainMode" data-arg-types="t" data-stop="1" aria-label="Drain mode: pause every producing agent">
           <span class="oc-drain-text">Drain mode</span>
           <span class="oc-drain-until" id="oc-drain-until" hidden></span>
@@ -19537,8 +19603,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     };
     const QUEUE_EFFECT_ROLE_DEFAULTS = {
       strategist: 'produces', outreach: 'produces', architect: 'produces', quality: 'produces',
-      'sec-check': 'produces', redteam: 'produces', telemetry: 'produces',
-      scanner: 'resolves', adjudicator: 'resolves', dedupe: 'resolves', 'ci-maintainer': 'resolves', operations: 'resolves',
+      'sec-check': 'produces', redteam: 'produces', telemetry: 'produces', guide: 'produces', operations: 'produces',
+      scanner: 'resolves', adjudicator: 'resolves', dedupe: 'resolves', 'ci-maintainer': 'resolves',
       reviewer: 'gates', 'final-review': 'gates', supervisor: 'gates',
     };
     // Chip order is the row order. 'paused' is a state, not a category: it
@@ -19569,8 +19635,128 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     function agentQueueEffectMatches(a, filter) {
       if (!filter) return true;
-      if (filter === 'paused') return agentQueueEffectPaused(a);
+      if (filter === 'paused') return agentQueueEffectPaused(a) || agentDrainPaused(a);
       return agentQueueEffect(a) === filter;
+    }
+
+    // ── Drain mode pause (hivecommons/hive#26131) ──────────────────────────
+    // The server marks every producer Drain mode is holding, hive agent or
+    // Clanker, with pauseSource 'drain' (and pauseUntil, the deadline). The
+    // roster reads only that mark, so a row is never drawn as drained from a
+    // guess, and the mark clears with the next status frame once Drain mode
+    // ends. A manual pause carries no mark and is counted apart.
+    function agentDrainPaused(a) {
+      return !!a && a.pauseSource === 'drain';
+    }
+
+    // The operator's reason is owner-only: it arrives on the owner's status
+    // payload, or on the Drain control's own state. Anyone else sees no reason.
+    function drainPauseReason() {
+      const status = window._lastStatus || {};
+      const hold = (status.governor && status.governor.producer_hold) || {};
+      const st = window._drainState || {};
+      return String(hold.reason || (st.engaged === true ? st.reason : '') || '').trim();
+    }
+
+    function drainPauseUntilText(until) {
+      if (!until) return 'until turned off';
+      const d = new Date(until);
+      if (isNaN(d.getTime())) return 'until ' + until;
+      return 'until ' + formatDashboardDateTime(d, { hour: '2-digit', minute: '2-digit', hour12: false }, until);
+    }
+
+    // "paused by drain until 14:30 (reason)": the sentence a held row shows.
+    function drainPauseLabel(row) {
+      const reason = drainPauseReason();
+      return 'paused by drain ' + drainPauseUntilText(row && row.pauseUntil) + (reason ? ' (' + reason + ')' : '');
+    }
+
+    // The pause marker and its sentence, or '' for a row Drain mode is not
+    // holding. Hive agent rows and Clanker rows share it.
+    function drainPauseMarkerHTML(row) {
+      if (!agentDrainPaused(row)) return '';
+      const label = drainPauseLabel(row);
+      return `<span class="oc-nav-drain-pause" data-pause-source="drain" title="${esc(label)}"><span class="oc-nav-drain-pause-glyph" aria-hidden="true">⏸</span><span class="oc-nav-drain-pause-text">${esc(label)}</span></span>`;
+    }
+
+    // ── Governor cadence of a Clanker-run role (hivecommons/hive#26195) ────
+    // The server decides, per role, the cadence the governor gives it in the
+    // current mode, when its last turn ran and when the next is due
+    // (status.clankerRoleCadences). The roster only words that decision, so
+    // a Clanker row shows its cadence the way a hive agent row does and is
+    // never drawn as waiting from a guess.
+    function roleCadenceFor(list, role) {
+      const want = String(role || '').toLowerCase();
+      if (!want || !Array.isArray(list)) return null;
+      for (const c of list) {
+        if (c && String(c.role || '').toLowerCase() === want) return c;
+      }
+      return null;
+    }
+
+    function roleCadenceTimeText(iso) {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso);
+      return formatDashboardDateTime(d, { hour: '2-digit', minute: '2-digit', hour12: false }, iso);
+    }
+
+    // The state of the decision: 'paused', 'waiting', 'invalid', 'due',
+    // 'info' (shown, not enforced) or '' (nothing to show).
+    function roleCadenceState(c) {
+      if (!c || !c.mode) return '';
+      if (c.enforced !== true) return c.cadence ? 'info' : '';
+      if (c.refusal === 'governor_paused') return 'paused';
+      if (c.refusal === 'governor_cadence') return 'waiting';
+      if (c.refusal === 'governor_cadence_invalid') return 'invalid';
+      return c.cadence ? 'due' : '';
+    }
+
+    // The short sentence a row shows: "30m in busy · next 15:30".
+    function roleCadenceLabel(c) {
+      const state = roleCadenceState(c);
+      if (!state) return '';
+      if (state === 'paused') return 'paused by governor in ' + c.mode;
+      if (state === 'invalid') return 'governor cadence invalid in ' + c.mode;
+      const base = c.cadence + ' in ' + c.mode;
+      if (state === 'waiting') return base + ' · next ' + (roleCadenceTimeText(c.next_allowed_at) || 'turn pending');
+      if (state === 'due') return base + ' · due now';
+      return base + ' · not enforced';
+    }
+
+    // The hover: mode, cadence and where it came from, the last turn, the
+    // next allowed time and the server's own reason for waiting.
+    function roleCadenceTip(c) {
+      if (!c || !c.mode) return '';
+      const lines = ['Governor mode: ' + c.mode];
+      lines.push('Cadence: ' + (c.cadence || 'none set') + (c.source ? ' (' + c.source + ')' : '') +
+        (c.enforced === true ? '' : ' - not enforced for this class'));
+      const t = c.last_turn;
+      if (t && t.started_at) {
+        let turn = 'Last turn: started ' + roleCadenceTimeText(t.started_at);
+        if (t.finished_at) turn += ', finished ' + roleCadenceTimeText(t.finished_at);
+        if (t.status) turn += ', ' + t.status;
+        if (t.finished_at) turn += ', ' + Number(t.issues_filed || 0) + ' issues filed';
+        if (t.by) turn += ', by ' + t.by;
+        if (t.reported === false) turn += ' (allowed by the hive; the worker did not report it)';
+        lines.push(turn);
+      } else {
+        lines.push('Last turn: none recorded');
+      }
+      if (c.next_allowed_at) lines.push('Next allowed: ' + roleCadenceTimeText(c.next_allowed_at));
+      if (c.reason) lines.push((c.refusal ? 'Waiting: ' : '') + c.reason);
+      return lines.join('\n');
+    }
+
+    // The cadence marker of a Clanker row, or '' when there is nothing to say.
+    function roleCadenceMarkerHTML(c) {
+      const state = roleCadenceState(c);
+      if (!state) return '';
+      const glyph = state === 'paused' ? '⏸' : (state === 'waiting' ? '⏳' : (state === 'invalid' ? '⚠' : '⏱'));
+      return `<span class="oc-nav-role-cadence rc-${state}" data-role-cadence="${state}"` +
+        (c.refusal ? ` data-cadence-wait="${esc(c.refusal)}"` : '') +
+        ` title="${esc(roleCadenceTip(c))}"><span class="oc-nav-role-cadence-glyph" aria-hidden="true">${glyph}</span>` +
+        `<span class="oc-nav-role-cadence-text">${esc(roleCadenceLabel(c))}</span></span>`;
     }
 
     // One badge per agent row in the left menu: the glyph is the badge, the
@@ -19590,15 +19776,39 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<span class="gov-agent-qe qe-${effect}" data-queue-effect="${effect}" title="${esc(q.tip)}">${q.glyph} ${effect}</span>`;
     }
 
-    function agentQueueEffectChipsHTML(agents) {
+    // clankerAgents are the Clanker-run rows of the same roster. They are not
+    // filtered by the chips, but a Clanker producer Drain mode is holding is
+    // counted in the drain figures, so "by drain" is every held producer.
+    function agentQueueEffectChipsHTML(agents, clankerAgents) {
       const list = Array.isArray(agents) ? agents : [];
+      const clankers = Array.isArray(clankerAgents) ? clankerAgents : [];
+      const drained = list.filter(agentDrainPaused).length + clankers.filter(agentDrainPaused).length;
       return QUEUE_EFFECT_FILTERS.map(key => {
-        const n = list.filter(a => agentQueueEffectMatches(a, key)).length;
         const on = _agentQueueEffectFilter === key;
         const label = key === 'paused' ? 'Paused' : QUEUE_EFFECTS[key].chip;
         const glyph = key === 'paused' ? '⏸' : QUEUE_EFFECTS[key].glyph;
-        const tip = key === 'paused' ? 'Show agents paused by the operator or held by the governor cadence' : 'Show agents that ' + QUEUE_EFFECTS[key].tip;
-        return `<button type="button" class="oc-qe-chip qe-${key}${on ? ' active' : ''}" data-action="ocSetAgentQueueEffectFilter" data-arg0="${key}" data-queue-effect-chip="${key}" aria-pressed="${on}" title="${esc(tip)}">${glyph} ${label} <span class="oc-qe-chip-count">${n}</span></button>`;
+        let tip = key === 'paused' ? 'Show agents paused by the operator or held by the governor cadence' : 'Show agents that ' + QUEUE_EFFECTS[key].tip;
+        let count;
+        let drainAttr = '';
+        let drainMark = '';
+        if (key === 'paused') {
+          // Manual and cadence pauses first, Drain mode's held producers
+          // apart: "6 + 9 by drain" (hivecommons/hive#26131).
+          const manual = list.filter(a => agentQueueEffectPaused(a) && !agentDrainPaused(a)).length;
+          count = drained > 0 ? manual + ' + ' + drained + ' by drain' : String(manual);
+          if (drained > 0) {
+            drainAttr = ` data-drain-paused="${drained}" data-manual-paused="${manual}"`;
+            tip += '. ' + drained + ' more are producers Drain mode is holding; they resume when it ends';
+          }
+        } else {
+          count = String(list.filter(a => agentQueueEffectMatches(a, key)).length);
+          if (key === 'produces' && drained > 0) {
+            drainAttr = ` data-drain-paused="${drained}"`;
+            drainMark = ` <span class="oc-qe-chip-drain">⏸ ${drained} paused</span>`;
+            tip += '. Drain mode is holding ' + drained + ' of them (hive agents and Clankers)';
+          }
+        }
+        return `<button type="button" class="oc-qe-chip qe-${key}${on ? ' active' : ''}${drainAttr ? ' drain-paused' : ''}" data-action="ocSetAgentQueueEffectFilter" data-arg0="${key}" data-queue-effect-chip="${key}"${drainAttr} aria-pressed="${on}" title="${esc(tip)}">${glyph} ${label} <span class="oc-qe-chip-count">${count}</span>${drainMark}</button>`;
       }).join('');
     }
 
@@ -19615,9 +19825,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return shown;
     }
 
-    function agentQueueEffectRenderChips(agents) {
+    function agentQueueEffectRenderChips(agents, clankerAgents) {
       const row = document.getElementById('oc-agent-qe-chips');
-      if (row) row.innerHTML = agentQueueEffectChipsHTML(agents);
+      if (row) row.innerHTML = agentQueueEffectChipsHTML(agents, clankerAgents);
     }
 
     // Chip click: select a filter, or clear it when the active chip is clicked.
@@ -19736,10 +19946,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const label = a.displayName || a.name;
       const emojiHtml = a.emoji ? `<span class="oc-nav-emoji">${a.emoji}</span>` : '';
       const modeHtml = (a.modeEmoji || a.mode) ? `<span class="oc-nav-mode" title="${esc(a.mode || '')}">${a.modeEmoji || modeEmoji(a.mode)}</span>` : '';
-      // #22459: while Drain mode is engaged, producers are dimmed so the
-      // paused set is obvious. The badge itself is agent-queue-effect.js.
-      const drainPaused = !!(window._drainState && window._drainState.engaged && agentQueueEffect(a) === 'produces');
-      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></a>`;
+      // #22459 / #26131: a producer Drain mode is holding is dimmed and
+      // carries a pause marker saying so and until when. The server's
+      // pauseSource mark decides it (agent-queue-effect.js), so a producer
+      // the operator paused by hand is not drawn as drained.
+      const drainPaused = agentDrainPaused(a);
+      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span>${drainPauseMarkerHTML(a)}</a>`;
     }
 
     // variant 'stat' renders the tile as a Governor-section .gov-stat; the
@@ -20331,6 +20543,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return Array.isArray(status.clankerAgents) ? status.clankerAgents : [];
     }
 
+    // The governor's cadence decision per Clanker-run role
+    // (hivecommons/hive#26195). Like the Clanker rows, the fast agent frame
+    // carries it and the full status payload is the fallback.
+    function _sidebarRoleCadences() {
+      if (Array.isArray(window._lastClankerRoleCadences)) return window._lastClankerRoleCadences;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.clankerRoleCadences) ? status.clankerRoleCadences : [];
+    }
+
     function _sidebarDoctors() {
       if (Array.isArray(window._lastDoctors)) return window._lastDoctors;
       const status = window._lastStatus || {};
@@ -20533,6 +20754,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const groupKey = _clankerPersistKey(m[1], m[2]);
         if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, groupKey)) clankerCollapsed[groupKey] = false;
       });
+      const roleCadences = _sidebarRoleCadences();
       if (clankerAgents.length) {
         html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents a ClankeR runs">' +
           _clankerRowGroups(clankerAgents).map(function(group) {
@@ -20570,6 +20792,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               if (unauthorizedReasons.indexOf(reason) === -1) unauthorizedReasons.push(reason);
             });
             const instance = n === 1 ? String((first && first.instance) || '') : '';
+            // Drain mode holds a producer role, so it holds every instance
+            // of the group; the first marked one carries the deadline.
+            const drainHeld = group.filter(agentDrainPaused)[0] || null;
+            // The governor's cadence for the role (hivecommons/hive#26195).
+            // Drain mode's answer wins, so a drained row shows only that.
+            const roleCadence = drainHeld ? null : roleCadenceFor(roleCadences, role);
             const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
@@ -20602,6 +20830,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               tip += '\n' + externalCount + ' of ' + n + ' instances are presence heartbeats, display only';
             }
             if (itemsText) tip += '\n' + itemsText;
+            if (drainHeld) tip += '\n' + drainPauseLabel(drainHeld) + ' - the hive hands this role no new work until Drain mode ends';
+            if (roleCadence) tip += '\n' + roleCadenceTip(roleCadence);
             if (unauthorizedCount > 0) {
               tip += '\n' + (unauthorizedCount === n ? 'not authorized' : unauthorizedCount + ' of ' + n + ' instances are not authorized') +
                 ' - the hub would refuse this role claim today:' +
@@ -20655,7 +20885,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
               .map(_clankerInstanceHTML).join('');
             return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
-              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + '"' +
+              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + (drainHeld ? ' drain-paused' : '') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '"' +
               ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
@@ -20671,6 +20901,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
+              drainPauseMarkerHTML(drainHeld) +
+              roleCadenceMarkerHTML(roleCadence) +
               badge + unauthPill + '</button>' +
               authRow +
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
@@ -20690,17 +20922,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             const role = String((u && u.role) || '');
             const logins = Array.isArray(u && u.grantedLogins) ? u.grantedLogins : [];
             const reason = String((u && u.reason) || 'no live relay and no presence heartbeat');
-            const tip = role + ': ' + reason + (logins.length ? '\nGranted to: ' + logins.join(', ') : '');
-            return '<div class="oc-nav-item oc-clanker-agent oc-clanker-missing" data-clanker-unregistered="' + esc(role) + '"' +
+            // A role run as scheduled one-shot turns holds no connection and
+            // sends no heartbeat, so it lands here. When the hive has heard
+            // from it (a turn, or a recent ask) the row says so and carries
+            // the governor's cadence instead of reading as nobody running it
+            // (hivecommons/hive#26195).
+            const roleCadence = roleCadenceFor(roleCadences, role);
+            const scheduled = !!(roleCadence && (roleCadence.last_turn || roleCadence.last_asked_at));
+            const tip = role + ': ' + (scheduled ? 'runs as scheduled one-shot turns; no relay or heartbeat is connected between turns' : reason) +
+              (logins.length ? '\nGranted to: ' + logins.join(', ') : '') +
+              (roleCadence ? '\n' + roleCadenceTip(roleCadence) : '');
+            return '<div class="oc-nav-item oc-clanker-agent ' + (scheduled ? 'oc-clanker-scheduled' : 'oc-clanker-missing') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '" data-clanker-unregistered="' + esc(role) + '"' +
+              (scheduled ? ' data-clanker-scheduled="1"' : '') +
               ' title="' + esc(tip) + '">' +
-              '<span class="oc-nav-emoji" aria-hidden="true">⚠️</span>' +
-              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">no runner registered</span></span></div>';
+              '<span class="oc-nav-emoji" aria-hidden="true">' + (scheduled ? '🗓️' : '⚠️') + '</span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + (scheduled ? 'scheduled turns' : 'no runner registered') + '</span></span>' +
+              roleCadenceMarkerHTML(roleCadence) + '</div>';
           }).join('') + '</div>';
       }
       tree.innerHTML = html;
       // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
       // the rows in place; hidden rows keep their DOM for drag ordering.
-      agentQueueEffectRenderChips(agents);
+      agentQueueEffectRenderChips(agents, clankerAgents);
       agentQueueEffectApplyFilter(tree, agentMap);
       const collapsed = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
       tree.querySelectorAll('.oc-sidebar-group[data-group-name]').forEach(g => {
@@ -20714,8 +20957,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
       _sidebarAttachDragHandlers();
       // Refresh Drain mode state (throttled) so an automatic expiry release is
-      // reflected here without its own poller.
-      ocRefreshDrainState(false);
+      // reflected here without its own poller. When the rows' own drain marks
+      // appear or disappear (engaged elsewhere, released, or the timer ran
+      // out) the control is re-read at once, so the checkbox and the reason
+      // follow the rows without a reload (hivecommons/hive#26131). It is
+      // forced once per change, never per render.
+      const rowsDrained = agents.some(agentDrainPaused) || clankerAgents.some(agentDrainPaused);
+      const drainRowsChanged = rowsDrained !== _drainRowsDrained;
+      _drainRowsDrained = rowsDrained;
+      ocRefreshDrainState(drainRowsChanged);
       ocUpdateSidebarDoctors();
       if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
@@ -20831,6 +21081,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // ── Drain mode (#22459) ────────────────────────────────────────────────
     let _drainStateFetchedAt = 0;
+    // Whether the last roster render carried any row marked paused by drain.
+    let _drainRowsDrained = false;
 
     // Every .oc-drain root (left menu and Settings → Agents header) is painted
     // from the server state in window._drainState, never from the click.
@@ -29029,6 +29281,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const label = 'Filed by an end-user customer' + who + '; listed first for pickup';
       return `<span class="ham-badge ham-badge-customer" title="${esc(label)}" aria-label="${esc(label)}">end user</span>`;
     }
+    // A priority item (hub.priority_items): the server's `priority_reasons`
+    // says why the hive hands this row out before others. One chip carries
+    // the word; its hover and accessible name list the reasons in plain
+    // words. An end-user issue whose only reason is `end_user` already wears
+    // the "end user" chip, which says the same thing, so it gets no second
+    // chip. The chip describes the offer order only: a held or held-back row
+    // keeps its own chip.
+    function stageTrackerPriorityChipHtml(item) {
+      const reasons = item && Array.isArray(item.priority_reasons) ? item.priority_reasons.filter(r => typeof r === 'string' && r) : [];
+      if (!reasons.length) return '';
+      if (item.kind === 'issue' && item.end_user_issue === true && reasons.every(r => r === 'end_user')) return '';
+      const words = { starred: 'starred by a user whose stars count', end_user: 'filed by an end-user customer', high_priority: 'carries a high-priority label' };
+      const label = 'Priority item, handed out first: ' + reasons.map(r => (Object.prototype.hasOwnProperty.call(words, r) ? words[r] : r)).join('; ');
+      return `<span class="ham-badge ham-badge-priority" title="${esc(label)}" aria-label="${esc(label)}">priority</span>`;
+    }
     // The note on the lit Open chevron, beside the stage word.
     function stageTrackerSHAHoldNoteHtml(item) {
       const h = stageTrackerSHAHoldOf(item);
@@ -29087,7 +29354,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // per-viewer, from GET /api/pr-follow).
       const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
       const withheldChip = typeof stageTrackerWithheldChipHtml === 'function' ? stageTrackerWithheldChipHtml(item) : '';
-      const lead = person + endUser + withheldChip + sentinel + watch;
+      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
+      const lead = person + endUser + priorityChip + withheldChip + sentinel + watch;
       // needs-human / needs-decision are never a modifier pill: the one
       // human pill above (or the gate pill beside these chips) is their only
       // rendering (operator, 2026-12-21). A row that also carries another
@@ -30524,6 +30792,41 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       </div>${typeof stageTrackerGroupColumnsHtml === 'function' ? stageTrackerGroupColumnsHtml(g, groupWorkflow, stages, ctx) : ''}`;
     }
 
+    // ---- left-edge row tabs (HAM) -------------------------------------
+    // The row's left edge carries a notebook-page tab for two states, both
+    // already in the payload: the operator's ★ (per-user, `ctx.starred`)
+    // and an issue an end-user customer filed (`item.end_user_issue`, the
+    // hive's own end-user classification that also sorts these rows
+    // first). No new backend field: the tab reflects data the row already
+    // has. A row can be both; there the priority tab is the base and the
+    // starred state rides inside it (an amber stripe plus the ★ glyph).
+    // Pure: which tab a row earns.
+    function stageTrackerRowTabFlags(item, ctx) {
+      const starred = typeof stageTrackerItemStarred === 'function' ? stageTrackerItemStarred(item, ctx && ctx.starred) : false;
+      const priority = !!item && item.kind === 'issue' && item.end_user_issue === true;
+      return { starred: starred, priority: priority };
+    }
+    // Pure: the row's tab classes ('' when it earns none). `ham-tabbed`
+    // marks a row that draws the tab; the variants name the meaning.
+    function stageTrackerRowTabClass(item, ctx) {
+      const f = stageTrackerRowTabFlags(item, ctx);
+      if (!f.starred && !f.priority) return '';
+      return ' ham-tabbed' + (f.priority ? ' ham-tab-priority' : '') + (f.starred ? ' ham-tab-starred' : '');
+    }
+    // Pure: the tab itself — decoration only (absolutely positioned in the
+    // channel the row always reserves, so it never changes the row's width
+    // or reflows its content). Accessibility never depends on colour: the
+    // glyph (★ / !) and the aria-label both name the meaning. The existing
+    // star button keeps its own aria-pressed alongside this.
+    function stageTrackerRowTabHtml(item, ctx) {
+      const f = stageTrackerRowTabFlags(item, ctx);
+      if (!f.starred && !f.priority) return '';
+      const label = f.priority && f.starred ? 'End-user priority and starred'
+        : f.priority ? 'End-user priority (filed by an end-user customer)'
+          : 'Starred';
+      return `<span class="ham-tab${f.priority ? ' ham-tab-priority' : ''}${f.starred ? ' ham-tab-starred' : ''}" role="img" aria-label="${esc(label)}" title="${esc(label)}"><span class="ham-tab-glyph" aria-hidden="true"></span></span>`;
+    }
+
     // Row = title line (number, title, chips, since) + thin strip. Non-active
     // chevrons carry only a grey icon; the active one carries words.
     // Everything else is in the tooltip on the row's own #N link: the issue
@@ -30698,7 +31001,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           actionsHtml: typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : ''
         });
       }
-      return `<div class="ham-row${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : ''}${trainClass}${prepClass}${sharedCls}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
+      return `<div class="ham-row${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : ''}${trainClass}${prepClass}${sharedCls}${typeof stageTrackerRowTabClass === 'function' ? stageTrackerRowTabClass(item, ctx) : ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
+        ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">
           ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(item) : '') + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
@@ -30922,7 +31226,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       shown = shown || item;
       const key = typeof stageTrackerItemKey === 'function' ? stageTrackerItemKey(item) : '';
       const cue = typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : '';
-      const classes = 'ham-row ham-row-phone' + cue + (extra.extraClass || '');
+      const tabClass = typeof stageTrackerRowTabClass === 'function' ? stageTrackerRowTabClass(item, ctx) : '';
+      const classes = 'ham-row ham-row-phone' + cue + (extra.extraClass || '') + tabClass;
       const chipCtx = { repoChips: { primary: (ctx && ctx.repoChips && ctx.repoChips.primary) || '', active: (ctx && ctx.repoChips && ctx.repoChips.active) || '' } };
       const repoChip = typeof stageTrackerRepoChipHtml === 'function' ? stageTrackerRepoChipHtml(item.repo, chipCtx) : '';
       const basePill = typeof stageTrackerBasePillHtml === 'function' ? stageTrackerBasePillHtml(item.base_ref || shown.base_ref, item.number) : '';
@@ -30941,6 +31246,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // The same end-user mark the desktop strip shows; the phone card has no
       // badges row, so it rides the state line.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
+      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
@@ -30972,12 +31278,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const trainKey = extra.trainKey || '';
       const sharedUnder = Number(extra.sharedUnder) || 0;
       return `<div class="${classes}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
+        ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         <div class="ham-phone-title">
           <div class="ham-phone-line">${kindIco}${repoChip}${basePill}${ref}</div>
           ${titleTag}${title}
         </div>
         <div class="ham-phone-state">
-          ${person}${endUser}
+          ${person}${endUser}${priorityChip}
           <span class="ham-strip-row ham-phone-strip">${strip}${pill}${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}</span>
           ${age}${claim}
         </div>
@@ -33833,6 +34140,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             if (entry) out.waiting.push(entry);
           }
         }
+        // One term on the board (hivecommons/hive#26259): every confirmed
+        // member of the destination reads as its place in one merge train
+        // ("merge train · 2nd of 4"), so each entry carries the train's
+        // confirmed size next to its own position.
+        // The front always holds 1st place, so a waiter's ordinal is
+        // position + 1 even when the recorded front is unconfirmed or absent;
+        // the total never reads smaller than the last confirmed place.
+        const total = Math.max(out.members.filter(m => m.state === 'current').length,
+          ...out.members.filter(m => m.state === 'current' && m.role === 'waiting' && m.position > 0).map(m => m.position + 1));
+        out.members.forEach(m => { m.total = total; });
         return out;
       });
     }
@@ -33840,10 +34157,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "unverified"/"preparation" vocabulary stays in the data, not the row
     // (hivecommons/hive#17335: "Recorded preparation owner · unverified ·
     // Head changed; current preparation unverified" read as jargon).
+    // One term only — merge train (hivecommons/hive#26259): the front is a
+    // train member in its first place with the refresh as its step, a
+    // waiter reads "merge train · k of n", never a second queue's name.
     function stageTrackerPreparationPlace(entry) {
       if (entry.state === 'unverified') return entry.role === 'owner' ? 'Recorded first for the base refresh' : 'Recorded base-refresh ticket';
-      if (entry.role === 'owner') return 'Preparing';
-      return entry.position > 0 ? 'Waiting ' + stageTrackerOrdinal(entry.position) + ' for preparation' : 'Waiting for preparation · position not yet confirmed';
+      if (entry.role === 'owner') return 'merge train · 1st' + (entry.total >= 2 ? ' of ' + entry.total : '') + ' · refreshing on the new base';
+      return entry.position > 0 ? 'merge train · ' + stageTrackerOrdinal(entry.position + 1) + (entry.total >= 2 ? ' of ' + entry.total : '') : 'merge train · position not yet confirmed';
     }
     // Why a recorded ticket is not (yet) confirmed, in plain language. The
     // server's Detail strings are the signal; this is their wording.
@@ -33912,8 +34232,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const q = group.queue;
       const details = [`${q.repo || 'Repository unknown'} → ${q.base_ref || 'base unknown'}`,
         q.message || 'FIFO follows first qualifying admission, not PR age or guaranteed merge order.',
-        'The recorded front is first, then waiting tickets in preparation FIFO. Complete issue/PR row units stay together; ticket positions remain explicit when related PRs share one issue.',
-        'Preparation is not CI, review approval, a ready train seat, or native queue membership.'];
+        'The recorded front is first, then waiting tickets in merge-train FIFO. Complete issue/PR row units stay together; ticket positions remain explicit when related PRs share one issue.',
+        'The base refresh is the front\'s step on the merge train, not CI, review approval, readiness, or native queue membership.'];
       if (q.observed_at) details.push('Snapshot ' + q.observed_at);
       for (const e of group.members) {
         details.push('#' + e.ticket.number + ' · ' + stageTrackerPreparationPlace(e)
@@ -33936,10 +34256,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         : shown.length === current.length ? current.length + ' PRs' : shown.length + ' of ' + current.length + ' PRs here';
       const front = q.owner && q.owner.state !== 'inactive'
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number : '';
-      const text = 'Preparation train · ' + (q.state !== 'observed' ? 'unavailable' : count + front)
+      const text = 'Merge train · ' + (q.state !== 'observed' ? 'unavailable' : count + front)
         + (continuation ? ' · continuation' : '');
       const id = 'ham-prep-head-' + encodeURIComponent((q.repo || '') + '|' + (q.base_ref || '') + '|' + suffix);
-      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Preparation train')} ${esc(text)}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
+      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Merge train')} ${esc(text)}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
     }
     // A lone ticket is the base-refresh lock holder, not a train: its row
     // comment already says owner/waiting and verified/unverified. The header
@@ -34009,7 +34329,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!caption) parts.push('Current pipeline blocker unknown');
       const preparation = e.state === 'unverified'
         ? stageTrackerPreparationPlace(e) + ' · ' + stageTrackerPreparationPlainDetail(e)
-        : e.role === 'owner' ? 'preparing base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : ' · owner unknown');
+        : e.role === 'owner' ? 'refreshing on the new base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : ' · owner unknown');
       if (!caption.split(/\s+[·—]\s+/).includes(preparation)) parts.push(preparation);
       parts.push(stageTrackerPreparationIssued(e.ticket));
       if (e.row.nested) parts.push('shown under issue #' + e.row.host.number);
@@ -41281,9 +41601,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Pure: the popover body.
     function stageTrackerPreparationWord(p) {
       if (!p) return '';
-      if (p.state === 'inactive') return 'Inactive preparation ticket · ' + (p.detail || 'not currently eligible');
+      if (p.state === 'inactive') return 'Inactive merge-train ticket · ' + (p.detail || 'not currently eligible');
       if (p.state !== 'current') return (p.role === 'owner' ? 'Recorded first for the base refresh' : 'Recorded base-refresh ticket') + ' · ' + (p.detail || 'current state unknown').replace(/\bunverified\b/gi, 'not yet confirmed').replace(/\bpreparation\b/gi, 'base refresh');
-      return p.role === 'owner' ? 'Preparing base' : (Number(p.behind) > 0 ? 'Waiting for preparation behind #' + Number(p.behind) : 'Waiting for preparation; owner not confirmed');
+      return p.role === 'owner' ? 'Merge train · refreshing on the new base' : (Number(p.behind) > 0 ? 'Merge train · waiting behind #' + Number(p.behind) : 'Merge train · waiting; front not confirmed');
     }
     function stageTrackerPreparationAge(p, nowMs) {
       const since = Date.parse(p && p.since || '');
@@ -41297,22 +41617,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerPreparationRepresented === 'function' && stageTrackerPreparationRepresented(item)) return '';
       const word = stageTrackerPreparationWord(p);
       const label = p.state === 'current' ? word : 'Base refresh · not yet confirmed';
-      return `<span class="ham-badge" title="${esc(word + ' · ticket head ' + p.head_sha + ' · ' + stageTrackerPreparationAge(p, Date.now()) + '. Preparation is not CI, review approval, or a ready merge-train seat.')}">${esc(label)}</span>`;
+      return `<span class="ham-badge" title="${esc(word + ' · ticket head ' + p.head_sha + ' · ' + stageTrackerPreparationAge(p, Date.now()) + '. The base refresh is not CI, review approval, or readiness.')}">${esc(label)}</span>`;
     }
     function stageTrackerPreparationPopHtml(queues, nowMs) {
       return (Array.isArray(queues) ? queues : []).map(q => {
         const recorded = (q.owner ? [q.owner] : []).concat(q.waiting || []);
         const members = recorded.filter(p => p.state !== 'inactive');
         const inactive = recorded.length - members.length;
-        const heading = `<div class="ham-queue-train">Base preparation · ${esc(q.repo || '')} → ${esc(q.base_ref || 'unknown base')}</div>`;
-        if (q.state !== 'observed') return heading + `<div class="ham-empty">${esc(q.message || 'Preparation unknown')}</div>`;
+        const heading = `<div class="ham-queue-train">Merge train · ${esc(q.repo || '')} → ${esc(q.base_ref || 'unknown base')}</div>`;
+        if (q.state !== 'observed') return heading + `<div class="ham-empty">${esc(q.message || 'Merge train unknown')}</div>`;
         const rows = members.map(p => {
           const identity = 'Ticket head ' + (p.head_sha || 'unknown') + (p.current_head ? '; snapshot head ' + p.current_head : '');
           const meta = [stageTrackerPreparationWord(p), stageTrackerPreparationAge(p, nowMs), p.pipeline ? 'Pipeline snapshot: ' + p.pipeline : '', identity].filter(Boolean).join(' · ');
           return `<li><span class="ham-merged-num">#${Number(p.number) || 0}</span><span class="ham-merged-meta">${esc(meta)}</span></li>`;
         }).join('');
         const observed = Date.parse(q.observed_at || '');
-        return heading + (rows ? `<ol class="ham-merged-list ham-queue-list ham-preparation-list">${rows}</ol>` : `<div class="ham-empty">${esc(q.message || 'No currently eligible preparation tickets')}</div>`) + `<div class="ham-merged-pop-foot">Persisted FIFO tickets, not ready train seats or GitHub native queue membership; ticket order is not guaranteed merge order. ${inactive ? esc(String(inactive)) + ' inactive tickets excluded. ' : ''}Owner head changes are unverified here. Read ${esc(Number.isFinite(observed) ? new Date(observed).toISOString() : 'time unknown')}; CI / Review stages remain unchanged.</div>`;
+        return heading + (rows ? `<ol class="ham-merged-list ham-queue-list ham-preparation-list">${rows}</ol>` : `<div class="ham-empty">${esc(q.message || 'No currently eligible merge-train tickets')}</div>`) + `<div class="ham-merged-pop-foot">Persisted FIFO tickets of one merge train, not GitHub native queue membership; ticket order is not guaranteed merge order. ${inactive ? esc(String(inactive)) + ' inactive tickets excluded. ' : ''}Front head changes are not yet confirmed here. Read ${esc(Number.isFinite(observed) ? new Date(observed).toISOString() : 'time unknown')}; CI / Review stages remain unchanged.</div>`;
       }).join('');
     }
     function stageTrackerQueuePopHtml(items, nowMs, preparation) {
@@ -41357,14 +41677,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const prepOwners = _stageTrackerPreparationQueues.filter(q => q.owner && q.owner.state !== 'inactive').length;
       const prepWaiting = _stageTrackerPreparationQueues.reduce((n, q) => n + (q.waiting || []).filter(p => p.state === 'current').length, 0);
       const prepUnverified = _stageTrackerPreparationQueues.reduce((n, q) => n + (q.waiting || []).filter(p => p.state === 'unverified').length, 0);
-      const prepSummary = prepOwners + ' owner · ' + prepWaiting + ' waiting' + (prepUnverified ? ' · ' + prepUnverified + ' unverified tickets' : '');
+      const prepSummary = prepOwners + ' front · ' + prepWaiting + ' waiting' + (prepUnverified ? ' · ' + prepUnverified + ' tickets not yet confirmed' : '');
       const prepUnknown = _stageTrackerPreparationQueues.some(q => q.state !== 'observed');
       chip.hidden = !trains.length && !_stageTrackerPreparationQueues.length;
       if (chip.hidden && typeof hamQueueToggle === 'function') hamQueueToggle(false);
       const nEl = chip.querySelector('.ham-queue-n');
-      const count = _stageTrackerPreparationQueues.length ? n + ' train PRs · ' + (prepUnknown ? 'prep unknown' : prepSummary) : String(n);
+      const count = _stageTrackerPreparationQueues.length ? n + ' train PRs · ' + (prepUnknown ? 'merge train unknown' : prepSummary) : String(n);
       if (nEl && nEl.textContent !== count) nEl.textContent = count;
-      const title = (trains.length ? 'Merge queue: ' + n + ' PRs in ' + trains.length + (trains.length === 1 ? ' train' : ' trains') + (stalled ? ' · stalled' : '') : 'Merge queue: no ready train') + (_stageTrackerPreparationQueues.length ? ' · base preparation: ' + (prepUnknown ? 'state unknown' : prepSummary + ' (not readiness; excludes inactive tickets)') : '');
+      const title = (trains.length ? 'Merge queue: ' + n + ' PRs in ' + trains.length + (trains.length === 1 ? ' train' : ' trains') + (stalled ? ' · stalled' : '') : 'Merge queue: no ready train') + (_stageTrackerPreparationQueues.length ? ' · merge train: ' + (prepUnknown ? 'state unknown' : prepSummary + ' (not readiness; excludes inactive tickets)') : '');
       if (chip.title !== title) chip.title = title;
       chip.classList.toggle('ham-queue-stalled', stalled);
       stageTrackerQueuePopDraw(nowMs);
@@ -75209,12 +75529,18 @@ function burnAreaChart() {
        clanker_agent block of /api/contributors, and every write goes through
        the settings panel's own PUT /api/config/governor/hub, which is
        owner-only on the server. A role that hub.clanker_agent_roles does not
-       permit is shown disabled with the reason; ticking it there is refused
-       and nothing else is offered, so the card points at Settings -> Hub
-       instead of failing silently. The trust floor is stated up front: a tick
+       permit is locked on purpose: permitting a role is a hive-wide decision
+       made in Settings, never a side effect of a tick here. The row looks
+       locked, and its tooltip and hint say where to turn the role on. The
+       trust floor is stated up front: a tick
        for a below-floor identity saves (the grant is real) but admission
        still refuses the claim until the tier reaches the floor. */
     const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
+
+    // Where a role is permitted, in the words Settings uses for it, and the
+    // link that opens Settings on that control (handleSettingHash).
+    const CLANKER_ROLES_SETTING_PATH = 'Settings > Hub > ClankeR-run hive agent roles';
+    const CLANKER_ROLES_SETTING_HREF = '#settings/hub.clanker_agent_roles';
 
     function contributorCanGrantClankerRole() {
       return _clankerAgent !== null &&
@@ -75280,7 +75606,8 @@ function burnAreaChart() {
         const belowFloor = tierRank < (CONTRIB_CLANKER_TIER_RANK[floor] === undefined ? 2 : CONTRIB_CLANKER_TIER_RANK[floor]);
         let note;
         if (!isPermitted) {
-          note = 'not permitted yet: enable it in Settings > Hub > ClankeR-run hive agent roles';
+          note = 'Not permitted on this hive yet. Turn it on in <a href="' + CLANKER_ROLES_SETTING_HREF + '">' +
+            esc(CLANKER_ROLES_SETTING_PATH) + '</a>.';
         } else if (belowFloor) {
           note = 'needs trust tier ' + esc(floor) + '; this identity is ' + esc(tier || 'newcomer') +
             ', so the grant is saved but admission refuses the claim until the tier reaches ' + esc(floor);
@@ -75300,15 +75627,25 @@ function burnAreaChart() {
             ' data-change-action="setContributorClankerMaxRunners" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,N">' +
             ' runners, running ' + running + '</span>'
           : '';
-        return '<div class="clanker-role-option contrib-clanker-row">' +
+        // A locked row is one tooltip trigger, so the box, its label and the
+        // hint all explain the lock. It takes focus itself because a disabled
+        // checkbox cannot; title is the fallback for the shared tooltip.
+        const lockTip = isPermitted ? '' : 'Not permitted on this hive yet. Turn it on in ' + CLANKER_ROLES_SETTING_PATH +
+          (isGranted ? ' and save. The grant is already here.' : ', save, then tick it here.');
+        return '<div class="clanker-role-option contrib-clanker-row' +
+          (lockTip
+            ? ' contrib-clanker-locked config-tip-host" role="group" tabindex="0" aria-label="' + roleEsc + ', not permitted"' +
+              ' aria-describedby="' + inputId + '-note" title="' + esc(lockTip) + '">'
+            : '">') +
           '<input type="checkbox" data-ux-tier="advanced" id="' + inputId + '"' +
           (isGranted ? ' checked' : '') +
-          (isPermitted ? '' : ' disabled') +
+          (isPermitted ? '' : ' disabled aria-disabled="true"') +
           ' data-change-action="setContributorClankerGrant" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,c"' +
           ' aria-describedby="' + inputId + '-note">' +
           '<label for="' + inputId + '">' + roleEsc + '</label>' +
           '<span class="clanker-role-note" id="' + inputId + '-note">' + note + '</span>' +
           capControl +
+          (lockTip ? '<span class="config-tooltip" role="tooltip">' + esc(lockTip) + '</span>' : '') +
           '</div>';
       }).join('');
       const chips = Array.from(granted).sort()
@@ -76424,6 +76761,7 @@ function burnAreaChart() {
       window._lastDoctors = data.doctors || [];
       window._lastClankerAgents = data.clankerAgents || [];
       window._lastUnregisteredClankerRoles = data.unregisteredClankerRoles || [];
+      window._lastClankerRoleCadences = data.clankerRoleCadences || [];
       window._configuredAgents = data.configuredAgents || [];
       window._lastRuns = dashboardRunsFromStatus(data);
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';
@@ -81688,7 +82026,8 @@ function burnAreaChart() {
     dashboardSetInterval('security-advisories', refreshSecurityAdvisories, SECURITY_ADVISORIES_POLL_MS);
     // ── Shared help-tooltip helper ──
     // Every `.config-info` trigger (card "?" marks, settings help marks, Overview
-    // ⓘ terms) renders its `.config-tooltip` into one body-level fixed portal.
+    // ⓘ terms), and every `.config-tip-host` (an element that explains itself
+    // without a mark), renders its `.config-tooltip` into one body-level fixed portal.
     // Contract: hover opens after a short delay, focus opens immediately, moving
     // into the portal keeps it open (some tooltips carry buttons/links), leaving
     // both trigger and portal hides after a short grace, and Escape / outside
@@ -81766,6 +82105,12 @@ function burnAreaChart() {
       portal.innerHTML = sourceTip.innerHTML;
       portal.hidden = false;
       info.setAttribute('aria-describedby', portal.id);
+      // A host's title is its fallback; drop it while the portal shows, or the
+      // browser draws the same text a second time.
+      if (info.classList.contains('config-tip-host') && info.title) {
+        info.dataset.tipTitle = info.title;
+        info.removeAttribute('title');
+      }
       const rect = info.getBoundingClientRect();
       const tipW = portal.offsetWidth || CONFIG_TOOLTIP_DEFAULT_WIDTH_PX;
       let left = rect.left + rect.width / 2 - tipW / 2;
@@ -81802,6 +82147,10 @@ function burnAreaChart() {
       if (info) {
         if (_configTooltipOriginalDescribedBy) info.setAttribute('aria-describedby', _configTooltipOriginalDescribedBy);
         else info.removeAttribute('aria-describedby');
+        if (info.dataset && info.dataset.tipTitle) {
+          info.title = info.dataset.tipTitle;
+          delete info.dataset.tipTitle;
+        }
       }
       _configTooltipTrigger = null;
       _configTooltipOriginalDescribedBy = '';
@@ -81820,7 +82169,7 @@ function burnAreaChart() {
     }
 
     function configTooltipPointerOver(target) {
-      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger') : null;
+      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger, .config-tip-host') : null;
       if (info) { scheduleConfigTooltipOpen(info); return; }
       if (configTooltipOwns(target)) { cancelConfigTooltipClose(); return; }
       // Pointer is over something else: a sibling, a modal overlay that now
@@ -81830,13 +82179,13 @@ function burnAreaChart() {
 
     function configTooltipPointerOut(target, relatedTarget) {
       if (configTooltipOwns(relatedTarget)) return;
-      if (relatedTarget && relatedTarget.closest && relatedTarget.closest('.config-info, .contributor-online-trigger')) return;
-      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger') : null;
+      if (relatedTarget && relatedTarget.closest && relatedTarget.closest('.config-info, .contributor-online-trigger, .config-tip-host')) return;
+      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger, .config-tip-host') : null;
       if (info || configTooltipOwns(target)) scheduleConfigTooltipHide();
     }
 
     function configTooltipFocusIn(target) {
-      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger') : null;
+      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger, .config-tip-host') : null;
       if (info) { positionConfigTooltip(info); return; }
       if (configTooltipOwns(target)) { cancelConfigTooltipClose(); return; }
       if (configTooltipIsOpen()) hideConfigTooltip();
@@ -86992,6 +87341,7 @@ function burnAreaChart() {
           window._lastDoctors = payload.doctors || [];
           window._lastClankerAgents = payload.clankerAgents || [];
           window._lastUnregisteredClankerRoles = payload.unregisteredClankerRoles || [];
+          window._lastClankerRoleCadences = payload.clankerRoleCadences || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
           if (window._lastStatus) {
             window._lastStatus.agents = payload.agents || [];
@@ -93478,7 +93828,7 @@ function burnAreaChart() {
           </div>
         </div>
 
-        <div class="config-field">
+        <div class="config-field" data-setting-key="hub.clanker_agent_roles">
           <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR, so the hive reports that agent as running in the ClankeR rather than in the hive. This is a SEPARATE, STRICTER path than Contributor Agent Roles above: being delegatable to a contributor relay never makes a role runnable by a ClankeR, and scanner is refused here by default even though it is delegatable there. Both this list and the grants below ship EMPTY, so no contributor and no role is permitted until you tick one here and add a grant for that same role below. supervisor is never runnable by a ClankeR.`)}</label>
           <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role hub.clanker_agent_grants[].max_runners"></span>
           <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
@@ -93488,6 +93838,7 @@ function burnAreaChart() {
               const lane = clankerLanes[r] || {};
               const laneLabel = lane.lane === 'review_queue' ? 'review queue'
                 : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
+                : lane.lane === 'adjudication_queue' ? 'adjudication queue (escalated hive pull requests; lifting needs-human is the separate switch below)'
                 : lane.lane === 'issue_lane' ? 'issue lane' : '';
               const hasLane = laneLabel !== '';
               const note = hasLane
@@ -93504,6 +93855,12 @@ function burnAreaChart() {
             }).join('')}
             ${clankerNeverNames.length === 0 ? '' : '<div class="config-help clanker-help" id="hub-clanker-never-runnable">Never runnable by a ClankeR, whatever is ticked: ' + clankerNeverNames.map(function(r) { return esc(r) + ' (' + esc(String(clankerNever[r] || '')) + ')'; }).join('; ') + '. Every other role follows the agents this hive has configured.</div>'}
           </div>
+        </div>
+
+        <div class="config-toggle">
+          <div class="config-toggle-switch ${hub.clanker_adjudicator_lifts_needs_human ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="hub" data-key="clanker_adjudicator_lifts_needs_human"></div>
+          <span class="config-toggle-label">ClankeR adjudicator may lift needs-human ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR adjudicator may lift needs-human', `Off by default, and separate from the adjudicator role tick and its grant. Off: a ClankeR adjudicator's REPAIR or DE-ESCALATE verdict is recorded and handed to a maintainer, and needs-human stays until a trusted merger replies /hive approve. On: the hive lifts a needs-human it applied itself as soon as the verdict is delivered, so the pull request can merge on green with no person involved. A needs-human a person applied is never lifted by a ClankeR verdict.`)}</span>
+          <span hidden data-setting-keys="hub.clanker_adjudicator_lifts_needs_human"></span>
         </div>
 
         <div class="config-field">
@@ -107142,11 +107499,27 @@ function burnAreaChart() {
       };
     }
 
-    // externalVerdictRepoName returns the trimmed owner/name repository, or ''
-    // when the value is not exactly one slash with a segment on each side.
+    // externalVerdictRepoName returns the trimmed grant scope: an owner/name
+    // repository, or the @managed sentinel for every repository this hive
+    // manages. Anything else returns ''.
     function externalVerdictRepoName(value) {
       const repo = String(value || '').trim();
+      if (repo.toLowerCase() === '@managed') return '@managed';
       return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : '';
+    }
+
+    // externalVerdictUncoveredByLogin maps each saved grant's login to the
+    // managed repositories the server reports it does not reach
+    // (external_verdicts.grant_coverage[].uncovered_managed_repos).
+    function externalVerdictUncoveredByLogin(saved) {
+      const out = {};
+      const coverage = (saved && Array.isArray(saved.grant_coverage)) ? saved.grant_coverage : [];
+      coverage.forEach(c => {
+        const login = String((c && c.login) || '').trim().toLowerCase();
+        const repos = (c && Array.isArray(c.uncovered_managed_repos)) ? c.uncovered_managed_repos.map(r => String(r == null ? '' : r).trim()).filter(Boolean) : [];
+        if (login && repos.length) out[login] = repos;
+      });
+      return out;
     }
 
     function externalVerdictsWithGrant(value, login, repos) {
@@ -107225,14 +107598,21 @@ function burnAreaChart() {
       return `<span class="ev-repo-chip" data-repo="${esc(repo)}"><code>${esc(repo)}</code><button type="button" class="ev-repo-chip-x" data-ux-tier="advanced" data-action="gh109" data-arg0="${esc(String(index))}" data-arg1="${esc(repo)}" data-arg-types="s,s" aria-label="Remove repository ${esc(repo)} from this grant">&times;</button></span>`;
     }
 
-    function externalVerdictGrantRowHtml(grant, index) {
+    // A grant with no repositories covers every repository the hive manages,
+    // so the empty cell says so. uncovered is the managed repositories the
+    // saved grant does not reach: an explicit list is never widened by the
+    // hive, so the gap is shown with the two ways to close it.
+    function externalVerdictGrantRowHtml(grant, index, uncovered) {
       const g = grant || {};
       const repos = Array.isArray(g.repos) ? g.repos : [];
+      const missing = Array.isArray(uncovered) ? uncovered : [];
+      const allManaged = repos.length ? '' : '<span class="text-muted ev-grant-all-managed">Every repository this hive manages</span>';
+      const drift = missing.length ? `<p class="config-help ev-grant-drift" role="note">Not covered: ${missing.map(r => `<code>${esc(r)}</code>`).join(', ')}. This hive manages ${missing.length === 1 ? 'this repository' : 'these repositories'}, but the grant does not name ${missing.length === 1 ? 'it' : 'them'}, so reviews there are withheld. Add ${missing.length === 1 ? 'it' : 'them'}, or add <code>@managed</code> to follow every repository this hive manages.</p>` : '';
       return `<tr class="ev-grant-row" data-index="${esc(String(index))}">
               <td><input type="text" class="ev-grant-login" data-ux-tier="advanced" value="${esc(g.login || '')}" placeholder="lower-case GitHub login" spellcheck="false" autocomplete="off" aria-label="Granted GitHub login, lower-case" data-change-action="gh107"></td>
-              <td><div class="ev-repo-chips">${repos.map(r => externalVerdictRepoChipHtml(r, index)).join('')}</div>
+              <td><div class="ev-repo-chips">${repos.map(r => externalVerdictRepoChipHtml(r, index)).join('')}${allManaged}</div>${drift}
                 <div class="ev-repo-add">
-                  <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
+                  <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name or @managed" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name, or @managed for every repository this hive manages" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
                   <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-ux-tier="advanced" data-action="gh111" data-arg0="${esc(String(index))}" data-arg-types="s">add repo</button>
                 </div></td>
               <td class="ev-grant-role" data-role="${esc(g.role || '')}"><code>${esc(g.role || '(none)')}</code></td>
@@ -107248,9 +107628,12 @@ function burnAreaChart() {
       const saved = (rv && rv.external_verdicts) || {};
       const staged = ((_configState.dirty || {}).review || {}).external_verdicts;
       const ev = externalVerdictsNormalized(staged || saved);
-      const rows = ev.grants.map((g, i) => externalVerdictGrantRowHtml(g, i)).join('');
+      // The coverage report describes the saved grants, so it is shown only
+      // while nothing is staged: a staged edit may already have closed the gap.
+      const uncovered = staged ? {} : externalVerdictUncoveredByLogin(saved);
+      const rows = ev.grants.map((g, i) => externalVerdictGrantRowHtml(g, i, uncovered[String(g.login || '').trim().toLowerCase()])).join('');
       return `<div class="settings-subsection" id="rv-external-verdicts">
-          <div class="settings-subsection-title">External review verdicts ${yamlHint('review.external_verdicts.enabled')} ${settingHelpMark('review-swarm', 'configuration', 'External review verdicts', `Lets a reviewer that runs outside the hive record a review verdict, so the Review n/5 counter can advance for it. Off by default. A granted login may record a verdict only for the repositories named on its grant.`)}</div>
+          <div class="settings-subsection-title">External review verdicts ${yamlHint('review.external_verdicts.enabled')} ${settingHelpMark('review-swarm', 'configuration', 'External review verdicts', `Lets a reviewer that runs outside the hive record a review verdict, so the Review n/5 counter can advance for it. Off by default. A granted login may record a verdict only for the repositories its grant covers. A grant with no repositories covers every repository this hive manages.`)}</div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${ev.enabled ? 'on' : ''}" id="rv-external-verdicts-switch" data-ux-tier="advanced" data-action="gh106" role="switch" aria-checked="${ev.enabled ? 'true' : 'false'}"></div>
             <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
@@ -107271,7 +107654,7 @@ function burnAreaChart() {
             <label for="rv-external-verdicts-pr-reviews">Reviews per PR per hour ${yamlHint('review.external_verdicts.pr_reviews_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviews per PR per hour', `How many complete reviews (one verdict per perspective) one PR may receive in an hour: the first full perspective set plus re-reviews of newer heads. Default 3. The per-PR limit is the perspective count times this, or the per-PR limit above when that is larger. Between 1 and 60.`)}</label>
             <input id="rv-external-verdicts-pr-reviews" type="number" min="1" max="60" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_reviews_per_hour == null ? '' : ev.pr_reviews_per_hour))}" placeholder="3" data-change-action="gh112">
           </div>
-          <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
+          <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict only for the repositories its grant covers. A grant with no repositories covers every repository this hive manages, including one added later, and nothing outside that set. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
           <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">
             <thead><tr><th scope="col">Login ${yamlHint('review.external_verdicts.grants[].login')}</th><th scope="col">Repositories ${yamlHint('review.external_verdicts.grants[].repos[]')}</th><th scope="col">Role ${yamlHint('review.external_verdicts.grants[].role')}</th><th scope="col">Actions</th></tr></thead>
             <tbody>${rows || '<tr><td colspan="4" class="text-muted">No grants. Add one to name a reviewer.</td></tr>'}</tbody>
@@ -112613,7 +112996,7 @@ function burnAreaChart() {
             source: '/api/stage-tracker.base_preparation',
             state: Array.isArray(tracker.base_preparation) ? 'observed' : 'unavailable',
             queues: Array.isArray(tracker.base_preparation) ? tracker.base_preparation : null,
-            meaning: 'Preparation ownership/backlog only; not green or approved train seats, and not native queue membership.'
+            meaning: 'Merge-train ownership/backlog only; not green or approved seats, and not native queue membership.'
           };
         } else {
           data.preparation = { state: 'unavailable', reason: `Tracker HTTP ${preparation.status}` };
@@ -117767,7 +118150,7 @@ function burnAreaChart() {
         const index = parseInt(A[0], 10);
         const input = document.getElementById(`ev-grant-repo-${index}`);
         const next = externalVerdictsWithRepo(externalVerdictsCurrent(), index, input ? input.value : '');
-        if (!next) { showToast('Repositories are owner/name, e.g. hivecommons/hive', 'error'); return; }
+        if (!next) { showToast('Repositories are owner/name, e.g. hivecommons/hive, or @managed for every repository this hive manages', 'error'); return; }
         externalVerdictsStage(next, { focus: `#ev-grant-repo-${index}` });
       },
       gh95: function (event, A) {

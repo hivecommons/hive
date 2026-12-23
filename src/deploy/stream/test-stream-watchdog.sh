@@ -60,6 +60,8 @@ launches() { wc -l < "$RUN_DIR/ffmpeg.launches" | tr -d ' '; }
 launches_is() { [ "$(launches)" = "$1" ]; }
 launches_at_least() { [ "$(launches)" -ge "$1" ]; }
 heartbeat_mtime() { stat -c %Y "$RUN_DIR/stream-healthy" 2>/dev/null || stat -f %m "$RUN_DIR/stream-healthy" 2>/dev/null || echo 0; }
+# Usable with wait_for: re-evaluates heartbeat_mtime on every poll.
+heartbeat_newer_than() { [ "$(heartbeat_mtime)" -gt "$1" ]; }
 # wait_for <seconds> <command…>: poll until the command succeeds.
 wait_for() { local t=$1; shift; local i; for (( i = 0; i < t * 10; i++ )); do "$@" && return 0; sleep 0.1; done; return 1; }
 pass() { echo "PASS: $*"; }
@@ -116,7 +118,9 @@ check "grace: logged once" test "$(grep -c 'grace period' "$WD_LOG")" = 1
 cleanup_case
 
 # ---- 5. unknown (lookup error) never counts -----------------------------------
-start_case unknown 1000 TWITCH_CHANNEL_LOGIN=chan LIVE_OFFLINE_THRESHOLD=1
+# KIOSK_CHECK_CMD is stubbed to "ok" so the only "returned no answer" warning
+# is the Twitch one this case counts (no authproxy runs in the test harness).
+start_case unknown 1000 TWITCH_CHANNEL_LOGIN=chan LIVE_OFFLINE_THRESHOLD=1 KIOSK_CHECK_CMD='echo ok'
 set_verdict garbage
 sleep 1.5
 check "unknown: no restart on a failed lookup" test "$(launches)" = 1
@@ -140,6 +144,42 @@ touch "$RUN_DIR/freeze"
 check "stall: ffmpeg restarted after STALL_FRAMES_SECONDS" wait_for 5 launches_at_least 2
 check "stall: reason logged" log_has 'no new frames for'
 rm -f "$RUN_DIR/freeze"
+cleanup_case
+
+# ---- 8. kiosk content: authproxy readyz withholds the heartbeat ----------------
+# KIOSK_CHECK_CMD replaces the readyz curl with a verdict file, the same way
+# TWITCH_LIVE_CHECK_CMD stubs the Twitch query. Frames keep advancing
+# throughout, so only the kiosk verdict moves the heartbeat.
+# KIOSK_CHECK_CMD quotes $RUN_DIR on purpose (escaped, so shellcheck sees the
+# literal too): it must resolve inside the watchdog, which has this case's
+# RUN_DIR in its environment — at this point RUN_DIR still names the previous
+# case's directory.
+start_case kiosk 1000 TWITCH_CHANNEL_LOGIN=chan KIOSK_CHECK_CMD="cat \"\$RUN_DIR/kiosk\""
+set_verdict live
+printf 'ok\n' > "$RUN_DIR/kiosk"
+check "kiosk: heartbeat while content ok" wait_for 3 test -e "$RUN_DIR/stream-healthy"
+check "kiosk: ok is logged once" test "$(grep -c 'kiosk content ok$' "$WD_LOG")" = 1
+hb0=$(heartbeat_mtime); sleep 1.1
+check "kiosk: heartbeat advances while ok" test "$(heartbeat_mtime)" -gt "$hb0"
+printf 'token-rejected since test\n' > "$RUN_DIR/kiosk"
+check "kiosk: breakage reaches health.json" wait_for 3 grep -q '"kiosk":"token-rejected"' "$RUN_DIR/health.json"
+hb1=$(heartbeat_mtime); sleep 1.1
+check "kiosk: heartbeat withheld while broken" test "$(heartbeat_mtime)" = "$hb1"
+check "kiosk: breakage logged once, naming the reason" test "$(grep -c 'kiosk content broken (token-rejected)' "$WD_LOG")" = 1
+check "kiosk: ffmpeg not restarted over content" test "$(launches)" = 1
+printf 'ok\n' > "$RUN_DIR/kiosk"
+check "kiosk: recovery is logged" wait_for 3 log_has 'kiosk content ok (was: token-rejected)'
+check "kiosk: heartbeat resumes on recovery" wait_for 3 heartbeat_newer_than "$hb1"
+check "kiosk: health.json records recovery" wait_for 2 grep -q '"kiosk":"ok"' "$RUN_DIR/health.json"
+cleanup_case
+
+# ---- 9. kiosk check failure ("unknown") never withholds ------------------------
+start_case kiosk-unknown 1000 KIOSK_CHECK_CMD="echo garbage"
+check "kiosk-unknown: heartbeat still written" wait_for 3 test -e "$RUN_DIR/stream-healthy"
+check "kiosk-unknown: verdict reaches health.json" wait_for 3 grep -q '"kiosk":"unknown"' "$RUN_DIR/health.json"
+hb0=$(heartbeat_mtime); sleep 1.1
+check "kiosk-unknown: heartbeat keeps advancing" test "$(heartbeat_mtime)" -gt "$hb0"
+check "kiosk-unknown: warned once, not per tick" test "$(grep -c 'readyz returned no answer' "$WD_LOG")" = 1
 cleanup_case
 
 echo

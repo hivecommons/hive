@@ -93,14 +93,22 @@ func (c *Client) workflowRunsAwaitingApproval(ctx context.Context, repo, sha str
 // window and derives both the approval-gated runs and the runs that failed
 // to start from that one listing. Both are nil when the listing failed.
 func (c *Client) headWorkflowRunsProbe(ctx context.Context, repo, sha string) (*PRWorkflowApproval, []PRWorkflowStartupFailure) {
+	approval, startup, _ := c.headWorkflowRunsProbeChecked(ctx, repo, sha)
+	return approval, startup
+}
+
+// headWorkflowRunsProbeChecked is headWorkflowRunsProbe plus ok. ok is false
+// when the workflow-run listing failed, so the caller can tell "no held
+// runs" from "could not look".
+func (c *Client) headWorkflowRunsProbeChecked(ctx context.Context, repo, sha string) (*PRWorkflowApproval, []PRWorkflowStartupFailure, bool) {
 	if c == nil || c.client == nil || strings.TrimSpace(sha) == "" {
-		return nil, nil
+		return nil, nil, false
 	}
 	key := repo + "@" + sha
 	evictStaleWorkflowApprovals(time.Now())
 	if cached, ok := workflowApprovalCache.Load(key); ok {
 		if e, ok := cached.(workflowApprovalEntry); ok && time.Since(e.at) < workflowApprovalCacheTTL {
-			return e.val, e.startup
+			return e.val, e.startup, true
 		}
 	}
 	owner, name := c.splitRepo(repo)
@@ -110,12 +118,12 @@ func (c *Client) headWorkflowRunsProbe(ctx context.Context, repo, sha string) (*
 	})
 	if err != nil || runs == nil {
 		c.logger.Debug("failed to list workflow runs for head", "repo", repo, "sha", sha, "error", err)
-		return nil, nil
+		return nil, nil, false
 	}
 	val := workflowApprovalFromRuns(runs.WorkflowRuns, time.Now().UTC())
 	startup := workflowStartupFailuresFromRuns(runs.WorkflowRuns)
 	workflowApprovalCache.Store(key, workflowApprovalEntry{at: time.Now(), val: val, startup: startup})
-	return val, startup
+	return val, startup, true
 }
 
 // workflowApprovalFromRuns is the pure half: the approval-gated subset of a

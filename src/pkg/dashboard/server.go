@@ -336,6 +336,11 @@ type Server struct {
 	// use (contributor_rotation.go, hivecommons/hive#26265).
 	rotation     *contributorRotation
 	rotationOnce sync.Once
+	// roleTurnStore is the durable record of Clanker-run role turns the
+	// governor's cadence is decided from (role_cadence.go,
+	// hivecommons/hive#26195). Loaded on first use.
+	roleTurnStore *roleTurnStore
+	roleTurnOnce  sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.
@@ -1020,6 +1025,12 @@ type StatusPayload struct {
 	// and no fresh presence heartbeat (see Server.unregisteredClankerRoles).
 	// Stamped at serve time like ClankerAgents; display only.
 	UnregisteredClankerRoles []FrontendUnregisteredClankerRole `json:"unregisteredClankerRoles,omitempty"`
+	// ClankerRoleCadences is the governor's cadence decision per Clanker-run
+	// role (hivecommons/hive#26195): every role with a recorded turn or a
+	// recent ask, and every role a clankerAgents row names. A scheduled
+	// one-shot role has no row in clankerAgents, so this is where its
+	// cadence, last turn, next allowed time and waiting reason are read.
+	ClankerRoleCadences []roleCadenceInfo `json:"clankerRoleCadences,omitempty"`
 	// Doctors lists the Clanker-run hive doctors currently connected (see
 	// ContributeWSHub.ClankerDoctors), stamped at serve time for the same
 	// reason as ClankerAgents.
@@ -1386,6 +1397,29 @@ type FrontendClankerAgent struct {
 	// ExpiresAt is when an external worker's heartbeat lapses and its row
 	// disappears. Empty for a relay row, whose liveness is its socket.
 	ExpiresAt string `json:"expiresAt,omitempty"`
+	// PauseSource is "drain" while Drain mode is holding this runner's role:
+	// the role's queue effect is `produces`, so the hub hands the relay no
+	// task and refuses its producer turns until the hold ends
+	// (hivecommons/hive#26131). PauseUntil is the hold's deadline (RFC3339),
+	// empty when it has none.
+	PauseSource string `json:"pauseSource,omitempty"`
+	PauseUntil  string `json:"pauseUntil,omitempty"`
+	// The governor's cadence for this runner's role in the current mode
+	// (hivecommons/hive#26195), the Clanker counterpart of a hive agent
+	// row's cadence. CadenceMode is the governor mode, Cadence the effective
+	// value ("30m", "pause", "" when no mode sets one) and CadenceSource the
+	// config key it came from. CadenceEnforced reports whether the hive
+	// holds the role to it (governor.clanker_cadence_classes). CadenceWait is
+	// why the role is not due ("governor_cadence", "governor_paused"), empty
+	// when a turn may start; NextAllowedAt is when the next one is due and
+	// LastTurnAt when the role's last turn started (both RFC3339).
+	CadenceMode     string `json:"cadenceMode,omitempty"`
+	Cadence         string `json:"cadence,omitempty"`
+	CadenceSource   string `json:"cadenceSource,omitempty"`
+	CadenceEnforced bool   `json:"cadenceEnforced,omitempty"`
+	CadenceWait     string `json:"cadenceWait,omitempty"`
+	NextAllowedAt   string `json:"nextAllowedAt,omitempty"`
+	LastTurnAt      string `json:"lastTurnAt,omitempty"`
 }
 
 // FrontendUnregisteredClankerRole names a role the hive has granted to a
@@ -1438,6 +1472,13 @@ type FrontendAgent struct {
 	PausedReason  string         `json:"pausedReason,omitempty"`
 	PausedTrigger string         `json:"pausedTrigger,omitempty"`
 	PausedBy      string         `json:"pausedBy,omitempty"`
+	// PauseSource is "drain" while Drain mode is what holds this agent: it is
+	// a producer whose running cadence the hold replaced with a pause
+	// (hivecommons/hive#26131). Empty for a manual pause, which PausedBy
+	// names, and for every other reason an agent is not scheduled.
+	// PauseUntil is the hold's deadline (RFC3339), empty when it has none.
+	PauseSource string `json:"pauseSource,omitempty"`
+	PauseUntil  string `json:"pauseUntil,omitempty"`
 	// OperatorStopped is true when the agent was stopped explicitly (not by a
 	// crash), so the governor will not revive it.
 	OperatorStopped bool   `json:"operatorStopped,omitempty"`
@@ -4541,7 +4582,7 @@ func agentRunnersSignature(p *AgentStatusPayload) string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf("%v|%v|%v", p.Doctors, p.ClankerAgents, p.UnregisteredClankerRoles)
+	return fmt.Sprintf("%v|%v|%v|%v", p.Doctors, p.ClankerAgents, p.UnregisteredClankerRoles, roleCadenceSignature(p.ClankerRoleCadences))
 }
 
 // agentStatusSkippedAfterFull reports whether the fast agent-status frame is
@@ -4573,6 +4614,7 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 		now := time.Now()
 		payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
 		payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
+		payload.ClankerRoleCadences = s.clankerRoleCadences(payload.ClankerAgents, now)
 		payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	}
 	// Refresh the cached snapshot FIRST, ahead of the skip below: even when the
@@ -4612,6 +4654,7 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	now := time.Now()
 	payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
 	payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
+	payload.ClankerRoleCadences = s.clankerRoleCadences(payload.ClankerAgents, now)
 	payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	// Refresh the cached snapshot immediately so /api/status stays fresh.
 	s.RefreshAgentSnapshot(payload)
@@ -5231,7 +5274,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	s.statusMu.RUnlock()
 	payload := statusWithWebhooks{
 		statusWithWriteback:          snapshot,
-		Governor:                     frontendGovernorWithHold{FrontendGovernor: snapshot.Governor, ProducerHold: s.liveProducerHoldState()},
+		Governor:                     frontendGovernorWithHold{FrontendGovernor: snapshot.Governor, ProducerHold: s.producerHoldStatusFor(r)},
 		Webhooks:                     s.webhookHealthSnapshot(),
 		CIFailureSignals:             github.CIFailureSignals().Snapshot(),
 		MatrixEnabled:                s.currentMatrixConfig().Active(),
@@ -5243,6 +5286,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	payload.UpgradeProgress = s.upgradeProgress(status, now)
 	payload.Hotspots = s.HotspotStatusBlock()
+	payload.MergeTrains = s.MergeTrainStatusBlock()
 	// Child beads land straight in the architect's store (the daemon ingests
 	// the plan file the architect writes), which does not rebuild this snapshot. /api/plan/{id} reads the store
 	// live, so serving the snapshot's planning block made the two surfaces

@@ -197,7 +197,8 @@
       shown = shown || item;
       const key = typeof stageTrackerItemKey === 'function' ? stageTrackerItemKey(item) : '';
       const cue = typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : '';
-      const classes = 'ham-row ham-row-phone' + cue + (extra.extraClass || '');
+      const tabClass = typeof stageTrackerRowTabClass === 'function' ? stageTrackerRowTabClass(item, ctx) : '';
+      const classes = 'ham-row ham-row-phone' + cue + (extra.extraClass || '') + tabClass;
       const chipCtx = { repoChips: { primary: (ctx && ctx.repoChips && ctx.repoChips.primary) || '', active: (ctx && ctx.repoChips && ctx.repoChips.active) || '' } };
       const repoChip = typeof stageTrackerRepoChipHtml === 'function' ? stageTrackerRepoChipHtml(item.repo, chipCtx) : '';
       const basePill = typeof stageTrackerBasePillHtml === 'function' ? stageTrackerBasePillHtml(item.base_ref || shown.base_ref, item.number) : '';
@@ -216,6 +217,7 @@
       // The same end-user mark the desktop strip shows; the phone card has no
       // badges row, so it rides the state line.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
+      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
@@ -247,12 +249,13 @@
       const trainKey = extra.trainKey || '';
       const sharedUnder = Number(extra.sharedUnder) || 0;
       return `<div class="${classes}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
+        ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         <div class="ham-phone-title">
           <div class="ham-phone-line">${kindIco}${repoChip}${basePill}${ref}</div>
           ${titleTag}${title}
         </div>
         <div class="ham-phone-state">
-          ${person}${endUser}
+          ${person}${endUser}${priorityChip}
           <span class="ham-strip-row ham-phone-strip">${strip}${pill}${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}</span>
           ${age}${claim}
         </div>

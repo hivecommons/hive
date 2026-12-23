@@ -15,7 +15,7 @@ near-term work plan (Now / Next / Later, item by item), see the
 | Line | Branch | Status | Publishes channels |
 | --- | --- | --- | --- |
 | v4 | `v4` | Historical: retired from CI on 2026-12-11 by [#23260](https://github.com/hivecommons/hive/pull/23260); EOL reached 2026-12-21 and the line is closed (see [v4 section](#v4--maintenance-line)) | none (it published `v4-latest` and short-SHA tags only, [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
-| v5 | `v5` | Release line (cuts `v5.x.y` tags) | `v5-latest`; its `docker.yml` still writes `latest` (and may retag `candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges) until a v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)) |
+| v5 | `v5` | Release line (cuts `v5.x.y` tags) | `v5-latest` only: it stopped retagging `candidate` with [#23194](https://github.com/hivecommons/hive/pull/23194) and stopped writing `latest` with [#25615](https://github.com/hivecommons/hive/pull/25615) ([#25245](https://github.com/hivecommons/hive/issues/25245)); lifecycle decided on [#26018](https://github.com/hivecommons/hive/issues/26018): feature freeze since 2026-12-23 ([#26399](https://github.com/hivecommons/hive/issues/26399)), EOL 2027-02-05 ([#26400](https://github.com/hivecommons/hive/issues/26400)), then CI retirement ([#26401](https://github.com/hivecommons/hive/issues/26401)) |
 | v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `latest` (moved with `stable`), plus `v6-latest` |
 | v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml`; edge-only by design (see [v7 section](#v7--crux-integration-line-edge-only)) | `edge` (plus `v7-latest`); its `docker.yml` case gives `v7` the `edge` channel |
 
@@ -79,7 +79,7 @@ tags only.
   remains available to a maintainer as optional hardening; it is not required
   for the line to be considered closed.
 
-## v5 — Current Stable Line
+## v5 — Former Stable Line
 
 v5 was the supported stable line (GitHub's default branch is now `v6`): from the
 2026-09-21 cut-over ([#7721](https://github.com/hivecommons/hive/issues/7721)
@@ -87,7 +87,9 @@ Phases 1–3, releases v5.0.0–v5.2.0) until the #23260 re-cut, every green mer
 to `v5` retagged `candidate` and `latest`, and `stable` advanced by digest
 through the soak-gated promotion workflow. Since the re-cut `v6` owns
 `candidate`, the promotion workflow moves `stable` and `latest` together, and
-`v5` only still writes `latest` until a v5-side change lands (#25245). Structural changes were gated by public
+`v5` publishes only `v5-latest` (it stopped writing `latest` with #25615, closing
+#25245). v5 still cuts `v5.x.y` tags until its end of life (lifecycle below).
+Structural changes were gated by public
 `[v5 RFC]` issues during development. Accepted workstreams:
 
 - **Reviewer lane.** A dedicated agent role with authority to adjudicate
@@ -129,16 +131,18 @@ through the soak-gated promotion workflow. Since the re-cut `v6` owns
   re-cut, `v6` builds publish `candidate` and `v7` builds publish `edge`, the stable-promotion
   workflow advances `stable` and `latest` by digest from the v6 candidate after
   the soak/evidence/blocker/smoke gate (and reconciles `latest` when `stable`
-  is already current), and `v5` still writes `latest` (it may still retag
-  `candidate` until #23194 merges) until a v5-side change lands; `v4` is
+  is already current), and `v5` publishes only `v5-latest` and no channel (it stopped retagging
+  `candidate` with #23194 and writing `latest` with #25615); `v4` is
   retired. Remaining work is digest-verifiable deployment, so
   what a spoke runs is provable rather than inferred from a tag
   ([#26127](https://github.com/hivecommons/hive/issues/26127)). See
   [release channels](src/docs/release-channels.md).
 - **Multi-spoke constellations.** A production external deployment
   (tunaos.org: a self-hosted hub coordinating two spokes at ACMM L5/L6
-  across 43 repos) showed that large adopters need hub-level fleet
-  visibility without making the hub a hard control plane. The accepted
+  across 43 repos, before its move to the hive-lite fork
+  ([#26085](https://github.com/hivecommons/hive/issues/26085))) showed
+  that large adopters need hub-level fleet visibility without making
+  the hub a hard control plane. The accepted
   v5 constellation RFC anchors repo-claim overlap warnings (phase 1
   shipped in [#5705](https://github.com/hivecommons/hive/pull/5705)),
   spoke charters, fleet headroom, GitHub App budget display,
@@ -146,6 +150,11 @@ through the soak-gated promotion workflow. Since the re-cut `v6` owns
   ([#5691](https://github.com/hivecommons/hive/issues/5691),
   [RFC doc](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5691-constellation.md),
   [#5796](https://github.com/hivecommons/hive/pull/5796)).
+  Of those, only phase 1 (repo-claim overlap warnings) shipped; the
+  remaining slices are enumerated with their RFC-settled shapes —
+  charters first, because a charter makes an overlap warning
+  actionable — in the constellation follow-ups tracker
+  ([#26148](https://github.com/hivecommons/hive/issues/26148)).
 - **Per-repo policy scoping.** Decided on [#6208](https://github.com/hivecommons/hive/issues/6208) (closed 2026-09-09): one repo-scoped policy model for pause ([#6211](https://github.com/hivecommons/hive/issues/6211)) and per-repo agents ([#6215](https://github.com/hivecommons/hive/issues/6215)) is accepted and shipped — see [repo pause](src/docs/repo-pause.md) and [per-repo agents](src/docs/per-repo-agents.md); per-repo ACMM levels were **not** accepted (#6111 on hold, #6235 declined). Hive-wide ACMM remains the ceiling.
 - **Commons contributor-onboarding health.** Gap, not yet a workstream —
   the public Commons join funnel (`just contribute-tui` →
@@ -168,12 +177,18 @@ through the soak-gated promotion workflow. Since the re-cut `v6` owns
   ([#5698](https://github.com/hivecommons/hive/issues/5698),
   [RFC doc](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5698-backend-capacity-model-inventory-placement.md),
   [#5784](https://github.com/hivecommons/hive/pull/5784)).
-- **Capability-aware contributor task assignment.** Proposed — the design is
-  written down but not adopted, and five decisions in it are still open
-  (benchmark source and licensing, acceptable model-only proxies, where task
-  assessments and maintainer overrides live, how contributor-offered inventory
-  extends the shared v5 contracts, and which launch paths may select
-  automatically). Extends the capacity RFC above to contributor-owned
+- **Capability-aware contributor task assignment.** Parked (2026-12-22,
+  [#26067](https://github.com/hivecommons/hive/issues/26067)) — the design is
+  written down but not adopted, and its five decisions (benchmark source and
+  licensing, acceptable model-only proxies, where task assessments and
+  maintainer overrides live, how contributor-offered inventory extends the
+  shared v5 contracts, and which launch paths may select automatically)
+  are left unsettled with no owner advancing them: current effort is on the
+  v6/v7 release lines, so the proposal stays proposal-only until multi-spoke
+  fleets report capability-mismatch pain. Revisit means settling those five
+  decisions in the open and opening a fresh implementation-decomposition
+  issue that cites the merged RFC directly, as the #6825 close calls for.
+  Extends the capacity RFC above to contributor-owned
   resources: match a task's assessed capability requirement against the
   configurations a contributor has *offered*, advisory first, with automatic
   selection a later opt-in. Keeps imported benchmark evidence separate from
@@ -187,6 +202,35 @@ The [v5 GA readiness bar](https://github.com/hivecommons/hive/blob/v5/src/docs/v
 closed 2026-09-21) governed this line's promotion to `stable`; the
 post-hoc soak evidence for the emergency promotion is recorded in
 [#8062](https://github.com/hivecommons/hive/issues/8062).
+
+### v5 lifecycle (decided 2026-12-23)
+
+The owner decision on [#26018](https://github.com/hivecommons/hive/issues/26018) (Option A) applies the v4
+precedent to v5 — the feature freeze of
+[#6346](https://github.com/hivecommons/hive/issues/6346), the 90-day support window of
+[#8168](https://github.com/hivecommons/hive/issues/8168), and the CI retirement of
+[#23260](https://github.com/hivecommons/hive/pull/23260):
+
+- **Feature freeze — declared 2026-12-23**, the date of the decision
+  ([#26399](https://github.com/hivecommons/hive/issues/26399)). v5 now accepts security fixes and critical fixes
+  only, and v5→v6 movement is cherry-pick-only, each cherry-pick carrying its
+  own DCO-valid sign-off. New features land on `v6`. Enforcement mirrors v4's:
+  a required `freeze-gate` check on `v5` that passes only for PRs labelled
+  `security`, `agent/security`, `priority/critical-urgent` or
+  `v5-freeze-exempt`; until that check lands, reviewers apply the rule by
+  hand.
+- **Support window: v5 reaches end-of-life on 2027-02-05** — 90 days after
+  the v6 line cut (2026-11-07; `CHANGELOG.md` dates the v6.0.0 release
+  2026-11-08), the same window
+  v4 had ([#26400](https://github.com/hivecommons/hive/issues/26400)). Until that date v5 receives security and
+  critical fixes only; after it, no further `v5.x.y` tags or `v5-latest`
+  retags are produced. Operators still on `v5-latest`, a v5 short-SHA tag or
+  manifests copied from the v5 branch should follow the
+  [v5→v6 migration guide](src/docs/migration-v5-v6.md).
+- **CI retirement** follows the EOL: `v5` leaves `release_lines` and the
+  workflows that still build it, and the branch keeps its protection so no
+  further commit can merge, the v4 end state of
+  [#26084](https://github.com/hivecommons/hive/issues/26084) ([#26401](https://github.com/hivecommons/hive/issues/26401)).
 
 ## v6 — Dashboard-Optional Operation (line open)
 
@@ -537,9 +581,14 @@ Direction:
 
 - **Hosted is the funnel, self-hosted is the destination.** The hosted hub
   exists to let adopters evaluate and run small hives without
-  infrastructure; larger fleets are expected to graduate to a self-hosted
-  hub (as tunaos.org did). Feature work lands in the shared codebase so
-  both deployments stay equivalent.
+  infrastructure; larger fleets are expected to move to a self-hosted hub.
+  There is no supported end-to-end migration to another hub: an owner
+  spoke backup carries the hive's config and bead ledger, but gateway keys
+  and the hub's records of the hive stay behind. The runbook for moving a
+  hive onto your own infrastructure is
+  [hosted-hub.md](src/docs/hosted-hub.md#6-graduating-from-the-hosted-hub).
+  Feature work lands in the shared codebase so both deployments stay
+  equivalent.
 - **Fleet features land on the hosted hub first.** The v5 constellation
   ([#5691](https://github.com/hivecommons/hive/issues/5691)) and backend
   capacity/placement ([#5698](https://github.com/hivecommons/hive/issues/5698))
@@ -565,6 +614,49 @@ Direction:
   [hub-deployment.md](src/docs/hub-deployment.md),
   [spoke-wildcard-tls.md](src/docs/spoke-wildcard-tls.md), and
   [troubleshooting.md](src/docs/troubleshooting.md).
+
+## Community forks (hive-lite)
+
+This records what actually runs at the project's flagship production adopter
+and how the project positions itself toward the fork, so the steering
+documents stop describing the pre-switch constellation. tunaos.org tore
+down its full hive on 2026-12-17 and moved the same fleet to **hive-lite**,
+a lightweight
+community fork maintained in the tuna-os org and reviewed in the open RFC
+[#24964](https://github.com/hivecommons/hive/issues/24964) (that thread also
+carries the lite-era throughput evidence and the member design review).
+[ADOPTERS.md](ADOPTERS.md) describes both eras of that deployment. This is
+a different thing from [lite
+enrollment](src/docs/lite-enrollment.md), Hive's own zero-secret on-ramp,
+which is unchanged.
+
+Positioning, recorded per the #24964 member reviews:
+
+- **A community fork, not a Hive product.** hive-lite is not maintained,
+  tracked, or shipped by this repository, and it is not a Hive release line
+  or tier. Nothing here commits Hive to its roadmap.
+- **On-ramp peer while contract parity holds.** The fork is treated as an
+  on-ramp-tier peer as long as it carries over the crux agent runner, stage
+  labels with matching semantics, and the `human_merge_paths` names, so a
+  fleet can graduate from it to full Hive; it is treated as a competitor if
+  it forks labels and config instead.
+- **One home for proven upstream candidates.** Pieces of the fork that Hive
+  might want back are tracked in one place,
+  [#26175](https://github.com/hivecommons/hive/issues/26175): a candidate
+  enters it only once the fork's own audits show it proven, and then ships
+  as its own small PR — where Hive already has the mechanism (paged check
+  runs, `human_merge_paths`, partial PRs), the contribution is a regression
+  fixture or test, not a second implementation.
+
+The v5 constellation
+([#5691](https://github.com/hivecommons/hive/issues/5691)) and backend
+capacity ([#5698](https://github.com/hivecommons/hive/issues/5698))
+workstreams keep their tunaos.org evidence as pre-switch production
+evidence; adoption evidence remains this project's main steering input, and
+the fork's stated upgrade triggers (a second writer, more than ~5 repos, a
+need for self-generated work, an unexplained bad write, a compliance ask)
+and SQLite-to-stage-labels migration path are recorded in the #24964
+reviews.
 
 ## Recently shipped (September 2026)
 

@@ -336,7 +336,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		// The lane's own claim-time question, asked again now: the listing
 		// is a snapshot, and a row that was held, pushed or taken by its
 		// owner since must not go out.
-		if _, offered := s.claimInAuthorOwnedReworkLane(context.Background(), role, repo, row.Number); !offered {
+		if _, offered, _ := s.claimInAuthorOwnedReworkLane(context.Background(), role, repo, row.Number); !offered {
 			filtered[filterReworkNoLongerOffered]++
 			continue
 		}

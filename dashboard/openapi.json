@@ -26034,6 +26034,371 @@
         }
       }
     },
+    "/api/contribute/role-turn": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Report the start or finish of a Clanker-run role turn",
+        "description": "A worker running a hive agent role outside the pod (bin/producer-entrypoint.sh, for example) reports that a turn of its role started or finished and how many issues it filed. The hive keeps one durable record per role and decides the governor's cadence from it (GET /api/contribute/producer-allowed), and the dashboard shows it. The report is accounting only: it never grants a turn, and a hive that never receives one still paces the role from the moment it allowed the turn. Resolves the caller using a dashboard session or a validated GitHub token and applies the same role and grant gate as producer-allowed. A started report that quotes the turn_id producer-allowed returned confirms that turn in place; any other turn_id is recorded as a turn starting now. A finished report closes the role's current turn, and is answered ok with recorded false, changing nothing, when turn_id names an earlier turn.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "role",
+                  "phase"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "description": "Hive agent role the turn ran as."
+                  },
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "started",
+                      "finished"
+                    ]
+                  },
+                  "turn_id": {
+                    "type": "string",
+                    "description": "The turn_id producer-allowed returned. Optional: a finished report without one closes the role's current turn."
+                  },
+                  "status": {
+                    "type": "string",
+                    "description": "Outcome of a finished turn, for example ok, turn_failed or turn_timeout. At most 64 characters."
+                  },
+                  "issues_filed": {
+                    "type": "integer",
+                    "description": "Issues the turn reported filing. Clamped to 0-1000."
+                  },
+                  "issues_verified": {
+                    "type": "integer",
+                    "description": "Issues the worker confirmed exist. Clamped to 0-1000."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Report accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "recorded",
+                    "role",
+                    "phase"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "recorded": {
+                      "type": "boolean",
+                      "description": "False when a finished report named a turn that is not the role's current one; nothing was changed."
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "phase": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "turn": {
+                      "type": "object",
+                      "description": "A turn of the role as the hive recorded it.",
+                      "properties": {
+                        "turn_id": {
+                          "type": "string"
+                        },
+                        "transport": {
+                          "type": "string",
+                          "description": "How the hive learned of the turn: one_shot (a scheduled turn that asked producer-allowed or reported itself) or relay (a task handed to a relay)."
+                        },
+                        "by": {
+                          "type": "string",
+                          "description": "GitHub login that ran the turn."
+                        },
+                        "started_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "finished_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "Absent while the turn is running, and for a turn whose end was never reported."
+                        },
+                        "status": {
+                          "type": "string",
+                          "description": "running until a finish is reported, then the status the worker reported (for example ok, turn_failed, turn_timeout)."
+                        },
+                        "issues_filed": {
+                          "type": "integer"
+                        },
+                        "issues_verified": {
+                          "type": "integer"
+                        },
+                        "reported": {
+                          "type": "boolean",
+                          "description": "False when the hive only knows it allowed the turn: the worker never confirmed it."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON, or a phase other than started or finished"
+          },
+          "401": {
+            "description": "Caller identity unknown (refusal identity_unknown)"
+          },
+          "403": {
+            "description": "Unknown role, or the caller is not granted the role (refusal agent_role_not_permitted)"
+          }
+        }
+      }
+    },
+    "/api/contribute/producer-allowed": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Ask whether a one-shot scheduled turn of a role may start",
+        "description": "The question a one-shot Clanker turn (bin/producer-entrypoint.sh) asks before it starts. Resolves the caller using a dashboard session or a validated GitHub token and re-applies the role-trust gate. The answer comes from the role's queue effect, not from the launcher: while Drain mode is engaged and not past its deadline, a turn of a role classed produces is refused with refusal producer_drain; a turn of a role that resolves or gates work (dedupe, adjudicator) is allowed; and a role on governor.drain_exempt_roles (brainstorm by default) is allowed with exemption drain_exempt. After Drain mode, the governor's cadence decides: for a role whose class is on governor.clanker_cadence_classes (produces by default) the turn is allowed only when the cadence the governor gives the role in its current mode has elapsed since the role's last recorded turn, and is refused with governor_cadence (next_allowed_at says when) or governor_paused otherwise. An allowed answer starts the turn: the hive records it and returns turn_id, so the next ask inside the interval is refused even if the worker never reports. Pass peek=true to read the answer without starting a turn. Always answers 200: the caller must not start a turn unless allowed is true.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Hive agent role the turn runs as, for example quality or sec-check."
+          },
+          {
+            "name": "peek",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "true (or 1) computes the same answer and records nothing: an allowed peek does not start a turn. For dashboards and autoscalers that only read."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Producer turn decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "allowed"
+                  ],
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    },
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "refusal": {
+                      "type": "string",
+                      "description": "Machine-readable code when allowed is false: producer_drain, governor_cadence, governor_paused, governor_cadence_invalid, agent_role_not_permitted or identity_unknown."
+                    },
+                    "exemption": {
+                      "type": "string",
+                      "description": "drain_exempt when Drain mode is engaged and the turn is allowed because the role is on governor.drain_exempt_roles (brainstorm by default)."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Sentence for the refusal when allowed is false, or for the exemption."
+                    },
+                    "github_username": {
+                      "type": "string",
+                      "description": "Present when the caller's GitHub identity is verified."
+                    },
+                    "queue_effect": {
+                      "type": "string",
+                      "description": "The role's queue effect on this hive: produces, resolves, gates or unknown."
+                    },
+                    "drain": {
+                      "type": "object",
+                      "description": "Present for an admitted caller whenever Drain mode is engaged, whether or not this turn is allowed. The operator's free-text reason is owner-only and never appears here.",
+                      "required": [
+                        "engaged"
+                      ],
+                      "properties": {
+                        "engaged": {
+                          "type": "boolean"
+                        },
+                        "until": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When Drain mode ends by itself. Absent when it has no deadline."
+                        }
+                      }
+                    },
+                    "mode": {
+                      "type": "string",
+                      "description": "Governor mode the answer was decided in: surge, busy, quiet or idle."
+                    },
+                    "cadence": {
+                      "type": "object",
+                      "description": "The governor's cadence decision for the role in the current mode. Present on every answer that passed the identity and grant gate. The same object is an entry of clankerRoleCadences in GET /api/status.",
+                      "required": [
+                        "role",
+                        "mode",
+                        "enforced",
+                        "cadence",
+                        "source",
+                        "paused",
+                        "due"
+                      ],
+                      "properties": {
+                        "role": {
+                          "type": "string"
+                        },
+                        "mode": {
+                          "type": "string",
+                          "description": "Governor mode the cadence was resolved in: surge, busy, quiet or idle."
+                        },
+                        "queue_effect": {
+                          "type": "string",
+                          "description": "The role's class: produces, resolves or gates. Absent for an unclassified role."
+                        },
+                        "enforced": {
+                          "type": "boolean",
+                          "description": "Whether the hive holds this role to the cadence: its class is on governor.clanker_cadence_classes (produces by default). When false the block is information only and due is always true."
+                        },
+                        "cadence": {
+                          "type": "string",
+                          "description": "Effective cadence: an interval such as 30m, pause, continuous, a times or cron summary, or empty when no mode sets one."
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "mode_cadence",
+                            "mode_policy",
+                            "idle_cadence",
+                            "idle_policy",
+                            "agent_paused",
+                            "on_demand",
+                            "unset"
+                          ],
+                          "description": "Where the cadence came from: the current mode's entry for the role, the current mode's policies line for its class, the idle mode's entry or policy (the fallback), a manual pause of the hive agent, an on-demand hive agent, or no mode at all."
+                        },
+                        "interval_seconds": {
+                          "type": "integer",
+                          "description": "Interval of an interval cadence, in seconds. Absent otherwise."
+                        },
+                        "paused": {
+                          "type": "boolean"
+                        },
+                        "due": {
+                          "type": "boolean",
+                          "description": "Whether a turn may start now as far as the cadence goes. Drain mode is decided separately and wins."
+                        },
+                        "refusal": {
+                          "type": "string",
+                          "enum": [
+                            "governor_cadence",
+                            "governor_paused",
+                            "governor_cadence_invalid"
+                          ],
+                          "description": "Why due is false."
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "next_allowed_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the next turn is due. Absent when a turn is due now and when the role is paused."
+                        },
+                        "last_turn": {
+                          "type": "object",
+                          "description": "A turn of the role as the hive recorded it.",
+                          "properties": {
+                            "turn_id": {
+                              "type": "string"
+                            },
+                            "transport": {
+                              "type": "string",
+                              "description": "How the hive learned of the turn: one_shot (a scheduled turn that asked producer-allowed or reported itself) or relay (a task handed to a relay)."
+                            },
+                            "by": {
+                              "type": "string",
+                              "description": "GitHub login that ran the turn."
+                            },
+                            "started_at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "finished_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "description": "Absent while the turn is running, and for a turn whose end was never reported."
+                            },
+                            "status": {
+                              "type": "string",
+                              "description": "running until a finish is reported, then the status the worker reported (for example ok, turn_failed, turn_timeout)."
+                            },
+                            "issues_filed": {
+                              "type": "integer"
+                            },
+                            "issues_verified": {
+                              "type": "integer"
+                            },
+                            "reported": {
+                              "type": "boolean",
+                              "description": "False when the hive only knows it allowed the turn: the worker never confirmed it."
+                            }
+                          }
+                        },
+                        "last_asked_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the role last asked whether it may run."
+                        }
+                      }
+                    },
+                    "next_allowed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the next turn is due, for a governor_cadence refusal. Repeats cadence.next_allowed_at."
+                    },
+                    "turn_id": {
+                      "type": "string",
+                      "description": "The turn an allowed answer started. Quote it on POST /api/contribute/role-turn. Absent for a refusal and for a peek."
+                    },
+                    "peek": {
+                      "type": "boolean",
+                      "description": "true when the caller passed peek=true: nothing was recorded."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/review-queue": {
       "get": {
         "tags": [
@@ -27416,7 +27781,7 @@
           "Contribute"
         ],
         "summary": "Announce an external Clanker worker's presence and active items",
-        "description": "A Clanker running any configured agent role WITHOUT a contributor relay socket heartbeats its instance and the items it is working on, so the dashboard's All agents view lists it. The caller authenticates with the same server-verified identity other contributor routes use and must pass the same localClankerGate as role-work (hub.clanker_agent_roles, hub.clanker_agent_grants and the role's trust tier). Presence is idempotent per (login, role, instance), is bounded by a short TTL (default 120 s, clamped to 30-900 s), and is DISPLAY ONLY: it is never a relay connection, never a lane claim, never contributor-first coverage, never liveness and never a task lease. An empty items list clears the instance's active work while keeping the row until its TTL lapses; omitting items only refreshes the lease and leaves the reported work untouched. One announcement carries at most 16 items and each repo is at most 140 characters. The display re-checks every row against the live role, grant and trust tier; a worker the gate refuses stays listed with notAuthorized and the hub's own authorizationReason (it never covers the role in the unregistered view). Any external runner (a reviewer farm worker, a CI Clanker, a quality Clanker) calls this same endpoint.",
+        "description": "A Clanker running any configured agent role WITHOUT a contributor relay socket heartbeats its instance and the items it is working on, so the dashboard's All agents view lists it. The caller authenticates with the same server-verified identity other contributor routes use and must pass the same localClankerGate as role-work (hub.clanker_agent_roles, hub.clanker_agent_grants and the role's trust tier). Presence is idempotent per (login, role, instance), is bounded by a short TTL (default 120 s, clamped to 30-900 s), and is DISPLAY ONLY: it is never a relay connection, never a lane claim, never contributor-first coverage, never liveness and never a task lease. An empty items list clears the instance's active work while keeping the row until its TTL lapses; omitting items only refreshes the lease and leaves the reported work untouched. One announcement carries at most 16 items and each repo is at most 140 characters. The display re-checks every row against the live role, grant and trust tier; a worker the gate refuses stays listed with notAuthorized and the hub's own authorizationReason (it never covers the role in the unregistered view). A caller the gate refuses is answered 403 and, when its login has a contributor profile, is listed the same way with no items for as long as it keeps heartbeating. Any external runner (a reviewer farm worker, a CI Clanker, a quality Clanker) calls this same endpoint.",
         "requestBody": {
           "required": true,
           "content": {
@@ -27587,7 +27952,7 @@
           "Contribute"
         ],
         "summary": "List work for a local Clanker role",
-        "description": "Returns the role's ranked review queue, the ranked CI queue of open pull requests with failing or unstable checks for the ci_queue lane (the ci-maintainer role), or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
+        "description": "Returns the role's ranked review queue, the ranked CI queue of open pull requests with failing or unstable checks for the ci_queue lane (the ci-maintainer role), the escalated hive-authored pull requests awaiting a verdict for the adjudication_queue lane (the adjudicator role; empty with a reason below ACMM level 5), or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
         "parameters": [
           {
             "name": "role",
@@ -27611,7 +27976,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap. On the issue lanes and the reviewer lane, priority items (hub.priority_items: a star from a user whose role counts, an end-user customer's issue, or a high-priority label) are listed first, each row carrying priority and priority_reasons, with one ordinary row after every ordinary_after priority rows; the page is cut after that ordering.",
+            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap. On the issue lanes and the reviewer lane, priority items (hub.priority_items: a star from a user whose role counts, an end-user customer's issue, or a high-priority label) are listed first, each row carrying priority and priority_reasons, with one ordinary row after every ordinary_after priority rows; the page is cut after that ordering. While Drain mode holds the role (its queue effect is produces and the role is not on governor.drain_exempt_roles) the lane is not read: the page is a 200 with no offerable items, refusal producer_drain, reason saying until when, and drain {engaged, until}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27629,6 +27994,7 @@
                       "enum": [
                         "review_queue",
                         "ci_queue",
+                        "adjudication_queue",
                         "issue_lane",
                         "none"
                       ]
@@ -27653,6 +28019,27 @@
                     "offerable_total": {
                       "type": "integer",
                       "description": "How many items the dispatcher would actually hand out; a queue-depth autoscaler scales on this number."
+                    },
+                    "refusal": {
+                      "type": "string",
+                      "enum": [
+                        "producer_drain"
+                      ],
+                      "description": "Present only while Drain mode holds this role: the lane offers nothing until the hold ends, whatever it contains, and reason says until when."
+                    },
+                    "drain": {
+                      "type": "object",
+                      "description": "Present with refusal producer_drain. The operator's free-text reason is owner-only and never appears here.",
+                      "properties": {
+                        "engaged": {
+                          "type": "boolean"
+                        },
+                        "until": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "The hold's deadline, absent for an open-ended hold."
+                        }
+                      }
                     },
                     "withheld": {
                       "type": "array",
@@ -27907,7 +28294,7 @@
             "description": "Role is unknown or not permitted for this caller."
           },
           "409": {
-            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work."
+            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work. While Drain mode holds the role a new claim is refused with status drained, refusal producer_drain, reason saying until when and drain {engaged, until}; renew and release are not refused, so a worker finishes the item it already holds."
           },
           "429": {
             "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again. The claim's own cap refusal is also a 429 but keeps the claim-result shape with status at_cap and no reason_code: read status or reason_code, not the status code alone."
@@ -27965,13 +28352,13 @@
           "Contribute"
         ],
         "summary": "Release the caller's Clanker role-work claim",
-        "description": "Frees the claim without recording the work result, which belongs on the forge or in the review-verdict endpoint. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "description": "Frees the claim without recording the work result, which belongs on the forge or in the review-verdict endpoint. Uses the same identity and role grant as GET /api/contribute/role-work. One lane is the exception: on the adjudication_queue lane a release whose outcome is repair, de-escalate, recommend-close or hand-off IS the result. The hive records the verdict on the pull request with its own identity (comment, then labels) before it frees the claim, needs the evidence in reason and, for hand-off, the one maintainer action in next_step. A repair or de-escalate lifts needs-human only when hub.clanker_adjudicator_lifts_needs_human is on (default off) and the hive applied the label itself; otherwise the verdict is recorded, needs-human stays and the pull request is handed to a maintainer, and the answer's adjudication object carries needs_human_lifted false with needs_human_kept (setting_off, person_applied or applier_unknown). It answers 409 when the caller does not hold the live claim, another release of that claim is already recording a verdict, or the lane is dormant, 400 for an incomplete verdict, and 502 with the claim kept when the forge write fails.",
         "requestBody": {
           "$ref": "#/components/requestBodies/ClankerRoleClaim"
         },
         "responses": {
           "200": {
-            "description": "Status is released or not_held; includes the echoed outcome and the result path. A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read."
+            "description": "Status is released or not_held; includes the echoed outcome and the result path. A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read. A delivered adjudication verdict adds adjudication: outcome, labels_added, labels_removed, closed (always false), needs_human_lifted and, when needs-human stayed, needs_human_kept, awaiting and setting."
           },
           "400": {
             "description": "Invalid claim request."
@@ -27990,6 +28377,9 @@
           },
           "500": {
             "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "502": {
+            "description": "adjudication_queue lane only: the verdict could not be fully recorded on the forge. The claim is kept."
           },
           "503": {
             "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
@@ -36857,6 +37247,79 @@
                     "shadow": {
                       "type": "boolean",
                       "description": "Evaluate the review-approval gate as require_approval would but never hold the PR; records shadow.review_gate.would_have_held on the evidence bundle (hivecommons/hive#12104)."
+                    },
+                    "external_verdicts": {
+                      "type": "object",
+                      "description": "The review.external_verdicts block, always present so off is explicit. Limits carry their effective values.",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "grants": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "login": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string",
+                                "description": "Always reviewer."
+                              },
+                              "repos": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Grant scopes: owner/name, owner/*, @managed or *. Omitted or empty means @managed, every repository this hive manages, resolved when the grant is used (hivecommons/hive#26099)."
+                              }
+                            }
+                          }
+                        },
+                        "reviewer_limit_per_hour": {
+                          "type": "integer"
+                        },
+                        "pr_limit_per_hour": {
+                          "type": "integer"
+                        },
+                        "reviews_per_runner_per_hour": {
+                          "type": "integer"
+                        },
+                        "pr_reviews_per_hour": {
+                          "type": "integer"
+                        },
+                        "grant_coverage": {
+                          "type": "array",
+                          "description": "Read-only. One entry per grant, in grants order: the grant's reach measured against the repositories this hive manages, so a grant that enumerates repositories and has fallen behind project.repos is visible (hivecommons/hive#26099). Ignored on PUT.",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "login": {
+                                "type": "string"
+                              },
+                              "effective_repos": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "The scopes the grant is matched with: its repos, or [\"@managed\"] when it has none."
+                              },
+                              "covers_all_managed": {
+                                "type": "boolean",
+                                "description": "True when the grant carries @managed (written or defaulted) or *, so it cannot drift."
+                              },
+                              "uncovered_managed_repos": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Managed repositories the grant does not reach. Empty when it reaches all of them."
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -37095,7 +37558,7 @@
           "System"
         ],
         "summary": "Ranked PR review queue (agent and contributor PRs)",
-        "description": "Every open PR in the governed repos, agent- or contributor-authored, in one ranked order (class, then confidence band, then CI, then age) with the reasons for each position. Reads only the last enumeration snapshot and the review verdict artifact, so a request never calls GitHub. Paged with limit/offset.",
+        "description": "Every open PR in the governed repos, agent- or contributor-authored, in one ranked order (class, then confidence band, then CI, then age) with the reasons for each position. Reads the last enumeration snapshot, the review verdict artifact and the stage-label store, so a request never calls GitHub. Each PR's head is the freshest the hive knows (hivecommons/hive#25983): a PR the stage engine recorded a push for after the snapshot was generated is re-headed to that push (its CI reads pending and reasons says so), so a verdict for an older head never settles it. snapshot_at (per item and top level) and head_known_at say how old a row's evidence is. Paged with limit/offset.",
         "parameters": [
           {
             "name": "limit",
@@ -37154,7 +37617,7 @@
                     },
                     "items": {
                       "type": "array",
-                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha), restack_bound (head is about to be superseded), and the per-head review timing fields review_requested_at, perspectives and throttled_intervals (hivecommons/hive#24919).",
+                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha), restack_bound (head is about to be superseded), and the per-head review timing fields review_requested_at, perspectives and throttled_intervals (hivecommons/hive#24919), and snapshot_at and head_known_at (hivecommons/hive#25983).",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -37163,6 +37626,16 @@
                           },
                           "restack_bound": {
                             "type": "boolean"
+                          },
+                          "snapshot_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "The enumeration snapshot this row was built from (hivecommons/hive#25983)."
+                          },
+                          "head_known_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the hive last confirmed head_sha: the snapshot's time, or the time of the push the stage engine booked for a re-headed row; never older than snapshot_at (hivecommons/hive#25983)."
                           },
                           "review_requested_at": {
                             "type": "string",
@@ -38202,7 +38675,7 @@
           "System"
         ],
         "summary": "Review pipeline stage per PR",
-        "description": "One card per review-queue PR, placed in its review pipeline stage (unreviewed, reviewing, changes_requested, fixing, human_hold, approved, merged, abandoned) by the pure pkg/review/pipeline derivation, with since, reviewers, P0-P3 severity counts, loop count vs cap, the next action and the reasons. Reads only the last enumeration snapshot, the review verdict artifact, the review dispatch state and the review-links ledger, so a request never calls GitHub. Keeps review-queue order; repo and stage filter before paging with limit/offset.",
+        "description": "One card per review-queue PR, placed in its review pipeline stage (unreviewed, reviewing, changes_requested, fixing, human_hold, approved, merged, abandoned) by the pure pkg/review/pipeline derivation, with since, reviewers, P0-P3 severity counts, loop count vs cap, the next action and the reasons. Reads the last enumeration snapshot, the stage-label store (a push it recorded after the snapshot re-heads the card, as on the queue), the review verdict artifact, the review dispatch state and the review-links ledger, so a request never calls GitHub. Keeps review-queue order; repo and stage filter before paging with limit/offset.",
         "parameters": [
           {
             "name": "repo",
@@ -65078,7 +65551,15 @@
                 },
                 "outcome": {
                   "type": "string",
-                  "description": "Release outcome, e.g. completed, failed or abandoned (advisory). On an issue lane's pull request two outcomes are acted on: superseded (with superseded_by; the hive verifies it, then closes its own pull request or asks the owner once) and no_work_needed (with reason). Either withholds that head from the fix lanes until it moves. Ignored for claim and renew."
+                  "description": "Release outcome, e.g. completed, failed or abandoned (advisory on most lanes). On an issue lane's pull request two outcomes are acted on: superseded (with superseded_by; the hive verifies it, then closes its own pull request or asks the owner once) and no_work_needed (with reason). Either withholds that head from the fix lanes until it moves. On the adjudication_queue lane the outcome is the verdict and is acted on: repair, de-escalate, recommend-close or hand-off (with the evidence in reason and, for hand-off, next_step); the hive records it on the pull request before it frees the claim. Ignored for claim and renew."
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "On a release: the releasing worker's account of how the task ended. Required with no_work_needed, and the evidence for an adjudication verdict."
+                },
+                "next_step": {
+                  "type": "string",
+                  "description": "With outcome hand-off on the adjudication_queue lane: the one action a maintainer must take, on a single line. Required for hand-off."
                 },
                 "superseded_by": {
                   "type": "string",

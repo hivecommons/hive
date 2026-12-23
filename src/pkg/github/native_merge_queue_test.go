@@ -59,6 +59,12 @@ func TestNativeMergeQueueGraphQL(t *testing.T) {
 						t.Errorf("mode=%s input=%v", mode, input)
 					}
 					if mode == "enqueue" {
+						// The hive orders its own entries (hivecommons/hive#26268) and
+						// never jumps the queue: a jump rebuilds every merge group in
+						// flight.
+						if _, jump := input["jump"]; jump {
+							t.Errorf("enqueue asked to jump the queue: %v", input)
+						}
 						if !strings.Contains(body.Query, "enqueuePullRequest") || input["expectedHeadOid"] != "validated" {
 							t.Errorf("query=%s input=%v", body.Query, input)
 						}
