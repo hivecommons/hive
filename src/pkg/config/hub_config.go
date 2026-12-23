@@ -643,6 +643,22 @@ type HubConfig struct {
 	// defaults in hub_priority_items.go; resolve through the PriorityItems*
 	// accessors, and it is validated by ValidatePriorityItems.
 	PriorityItems *PriorityItemsConfig `yaml:"priority_items,omitempty" json:"priority_items,omitempty"`
+	// ClankerAdjudicatorLiftsNeedsHuman decides what a ClankeR adjudicator's
+	// REPAIR or DE-ESCALATE verdict does to the hive's own `needs-human`
+	// (hivecommons/hive#26216). It is a SEPARATE switch from permitting and
+	// granting the adjudicator role on purpose: clanker_agent_roles and
+	// clanker_agent_grants let a contributor's ClankeR work the adjudication
+	// lane and record verdicts, and they never, by themselves, let that
+	// ClankeR release a hold a person is waiting behind.
+	//   - false (DEFAULT, and the zero value): the verdict is recorded and the
+	//     pull request is handed to a maintainer for confirmation. needs-human
+	//     stays; a trusted merger's `/hive approve` lifts it.
+	//   - true: the hive lifts a needs-human IT applied when the verdict is
+	//     delivered. A needs-human a person applied is never lifted by a
+	//     ClankeR verdict, whatever this says.
+	// Read from the live config on every verdict, so a change applies to the
+	// next one without a restart.
+	ClankerAdjudicatorLiftsNeedsHuman bool `yaml:"clanker_adjudicator_lifts_needs_human,omitempty" json:"clanker_adjudicator_lifts_needs_human,omitempty"`
 	// ClankerLaneHolderBootGraceS is how long after the hive process starts
 	// a lane claim holder's missing presence is NOT read as the holder being
 	// gone. Relay heartbeats and worker-presence rows live in the process's

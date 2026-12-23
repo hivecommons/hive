@@ -11,6 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.382.1)
+
+### Fixed
+
+- A relay started without `GH_TOKEN` (a supported state) now tells the hub it holds no GitHub credential of its own (`no_own_github_credential_v1`), and the hub stops handing such a relay `fix-pr` rework it could never push: the PR is lent a push key where `hub.contribute_fix_lent_push` allows, otherwise it stays queued for a relay that can push, and in `fallback` mode the relay no longer waits out the hour when its own login already has push access. A rerouted PR follows the same rule, and a PR that closed while queued is still cleared. Rework runs are no longer done and thrown away on a refused `git push`; relays need the updated relay code to declare this ([#26397](https://github.com/hivecommons/hive/issues/26397)).
+- A ClankeR worker that is running but refused for its role (the role is not permitted, or its login has no grant) now shows in All agents as not authorized, with the reason and the owner's Authorize button, instead of being missing as if it were not running ([#26473](https://github.com/hivecommons/hive/issues/26473)).
+
+## 2026-12-23 (v6.382.0)
+
+### Added
+
+- The dashboard auth proxy now keeps one request record per request it serves in the `proxy` log source, closing the blind spot the Go request log documents for itself: terminal websocket sessions (recorded as `101` on handoff, `401` on a refusal), the 401/403 the proxy's auth gates answer themselves, and every proxy error path now appear in `log_read` for the first time. Each record carries the time, level, method, path with query values removed, status, duration and the proxy's own auth outcome (`public` / `ok` / `session` / `failed` / `none`), and its request id is echoed in an `X-Hive-Request-Id` response header and in the proxy's failure lines, so a client-visible refusal can be matched to the proxy's own record and failure lines ([#26032](https://github.com/hivecommons/hive/issues/26032)).
+
+### Fixed
+
+- A pull request parked for held workflow runs no longer leaves the park when the hive fails to list the runs on its head (for example while the GitHub API budget is below the critical reserve): a failed listing now counts as "unknown", so the park is kept and the stall fallback no longer adds `needs-human` for the round trip (#26421).
+- An agent that filed an issue for outside help can no longer open its own pull request for the same fix by leaving the issue number out: while someone else holds that issue, the agent's pull request is refused when it changes a file the issue cites, so a contributor's work is not overtaken by the agent that asked for it (#26434).
+
+## 2026-12-23 (v6.381.0)
+
+### Added
+
+- **Pull requests outside merge trains are handed out first, and a waiting train member is no longer rebased before its turn** ([#26263](https://github.com/hivecommons/hive/issues/26263)). A pull request that is behind or in conflict with a sibling ahead of it in its merge train used to be offered as rework at once; a worker rebased it and the next sibling merge made it stale again. With `auto_merge.pr_overlap.outside_trains_first` (default on) the role-work lanes and the relay's fix selection hand out priority items first, then pull requests in no train, then train members, and of a train only the front is offered for rework whose only cause is its base; the others are on `withheld` with reason `merge_train_waits_for_front` until they reach the front (a priority item is exempt and is offered at once), and a member with a defect of its own is offered with `merge_train_no_rebase`. Train members are put after the others only while more than `outside_trains_threshold` (default 0) pull requests outside trains wait in the repository, and never for longer than `train_member_max_wait_minutes` (default 240). The tracker row says why a member waits (`head_overlap.handout`), and `/api/status` counts the pull requests in and outside trains (`merge_trains`).
+
+## 2026-12-23 (v6.380.2)
+
+### Fixed
+
+- The ci-awareness gate's "released an advisory hold at the bound" notice no longer files an `unclassified_error_repeated` fleet self-report: the line is the `max_advisory_hold_minutes` bound working as designed (logged once per head and workflow, with the merge lane proceeding on the required checks), but a busy hive merging several PRs whose advisory runs outlive the bound crossed the repeat threshold in one window; the notice stays in local logs, and the gate's actual read failures keep their own messages and stay reportable ([#26369](https://github.com/hivecommons/hive/issues/26369)).
+
 ## 2026-12-23 (v6.380.1)
 
 ### Fixed

@@ -2352,8 +2352,10 @@ in it only once it is green and approved. `auto_merge.pr_overlap.*`
 ([#26250](https://github.com/hivecommons/hive/issues/26250)) compares the
 heads of **all** open pull requests of a repository as soon as each head is
 listed, so the same trains are visible while their members are still at CI or
-review. It reads and reports. It changes no merge gate, no review gate and
-no hand-out; the lanes merge exactly as before.
+review. The comparison itself reads and reports: it changes no merge gate
+and no review gate, and the lanes merge exactly as before. The hand-out
+order that is built on it is described under
+[Outside merge trains first](#outside-merge-trains-first).
 
 **Cost: one read per head, none per pair.** Each automerge lane pass reports
 every pull request it lists to the comparison (`observePROverlap` in
@@ -2441,13 +2443,76 @@ or retarget pull requests because of it.
 
 **Limits.** Repositories with auto-merge off are not compared, because no
 lane lists them. A file list longer than 300 files is cut there and the row
-says `truncated`. Nothing yet acts on the order: which member is reworked,
-rebased or updated first is unchanged
-([#26258](https://github.com/hivecommons/hive/issues/26258),
-[#26263](https://github.com/hivecommons/hive/issues/26263)). The board's
+says `truncated`. The hand-out of rework and review follows the trains
+([Outside merge trains first](#outside-merge-trains-first)); which member
+gets the branch update and the merge slot first is unchanged
+([#26258](https://github.com/hivecommons/hive/issues/26258)). The board's
 drawing of these fields is
 [#26260](https://github.com/hivecommons/hive/issues/26260); trial merges are
 [#26264](https://github.com/hivecommons/hive/issues/26264).
+
+### Outside merge trains first
+
+Every merge into a base can make the members of a merge train stale again,
+so work spent on a waiting member is the work most likely to be redone. A
+pull request in no train has no such risk. With
+`auto_merge.pr_overlap.outside_trains_first` (default on,
+[#26263](https://github.com/hivecommons/hive/issues/26263)) the hive hands
+out in this order:
+
+1. priority items, in a train or not, in the order the priority rule gives
+   them ([#26224](https://github.com/hivecommons/hive/issues/26224));
+2. pull requests outside every merge train, in the lane's own order (oldest
+   first);
+3. members of merge trains, in the lane's own order.
+
+On the issue lanes an item the operator pinned in the queue is still listed
+ahead of all three. The pin is order only: a member withheld by the rule
+below stays withheld.
+
+Step 3 comes after step 2 only while more than `outside_trains_threshold`
+(default 0) pull requests outside trains are ready to merge or up for rework
+in the same repository. With the default the trains are worked as soon as
+nothing else is waiting.
+
+**Only the front is rebased.** A train member that is not the front and
+whose only problem is its base (it is behind or conflicting, has no failing
+check of its own and no changes requested) is not offered at all. It is on
+the lane's `withheld` list with reason `merge_train_waits_for_front` and
+reads "merge train · 3rd of 5 · rebased when it reaches the front". A
+waiting member with a defect of its own is still offered and carries
+`merge_train_no_rebase`: fix the defect, do not rebase or update the branch.
+That mark is information for the worker; the hive does not refuse a push
+that rebases. A priority item is exempt from the withhold: a waiting member
+that is one is offered even when its base is its only problem, and then
+without the mark, because the rebase is the work.
+
+**No member waits for ever.** A member that has been in its current stage
+for `train_member_max_wait_minutes` (default 240) is handed out like a pull
+request outside trains, and its row says "waited past the limit, handed out
+now". A member with no stage record is counted from when the hive first saw
+it in a train; that time is kept in memory, so a restart starts it again.
+
+**Where it applies.** The role-work lanes of
+`GET /api/contribute/role-work` (rework for the issue lanes, review order
+for the reviewer lane, where nothing is withheld) and the fix selection of
+connected relays. The rework an idle relay is handed from its lane
+([#26249](https://github.com/hivecommons/hive/issues/26249)) and the
+hive-authored rework offered to scanner workers
+([#26253](https://github.com/hivecommons/hive/issues/26253)) are read from
+that same lane, so they follow it too. The rule is one function, `github.DecideMergeTrainHandout` with
+`github.ArrangeMergeTrainHandout`, fed by the facts the stage-tracker build leaves
+in memory; a hand-out point that has no facts younger than ten minutes (or than
+two tracker cache lifetimes, `dashboard.stage_tracker.cache_ttl_s`, when that
+is longer) hands out as before. It does not yet order the hive's own fixer, the fix queue's
+stored order, or the branch-update and merge slot
+([#26258](https://github.com/hivecommons/hive/issues/26258)).
+
+**Seeing it.** A train member's row carries `head_overlap.handout` with the
+reason and the line "merge train · worked after 3 pull requests outside
+trains". `GET /api/status` carries `merge_trains`: per repository the pull
+requests in trains, outside trains, not yet compared, waiting outside
+trains, withheld and put after.
 
 ### Trusted-author auto-merge
 
@@ -3226,6 +3291,13 @@ GitHub acts on a closing keyword anywhere in a commit message, even inside
 backticks. When the hive builds the squash message it rewrites a reference
 quoted in code, so `Fixes #12` given as an example lands as `Fixes issue 12`
 and closes nothing. A closing trailer outside code is kept.
+
+A closing trailer in a commit message is not kept when the PR body says that
+issue stays open (`#N stays open`, or a `Refs #N` / `Part of #N` line that says
+the work is partial): the merge would close an issue the PR left open. The
+hive refuses the merge with `closing-contradiction-commit:#N` until the commit
+message is reworded or the body no longer says the issue stays open
+([#26452](https://github.com/hivecommons/hive/issues/26452)).
 
 ### Issues close only after the merge
 

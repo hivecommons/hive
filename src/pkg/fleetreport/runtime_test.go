@@ -1124,6 +1124,7 @@ func TestIsGitHubRateLimited(t *testing.T) {
 		// stand-down; per-caller WARNs carrying it self-reported as
 		// unclassified_error_repeated (hivecommons/hive#26189).
 		`Get "https://api.github.com/repos/o/r/issues/269": github pacing: request refused below the GitHub API critical reserve (caller hive, 246 core calls left, critical 250, reset in 3m14s)`,
+		`Get "https://api.github.com/repos/o/r/pulls/303": github pacing: request refused below the GitHub API critical reserve (caller hive:pullrequest_verify, 246 core calls left, critical 250, reset in 2m46s)`,
 	} {
 		if !IsGitHubRateLimited(m) {
 			t.Errorf("%q not recognised as rate limited", m)
@@ -1423,6 +1424,23 @@ func TestIsBenignMessageReviewDispatchPromoted(t *testing.T) {
 	for _, m := range []string{
 		"review dispatch exhausted; holding PR for a human",
 		"review fix forced",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("%q wrongly benign", m)
+		}
+	}
+}
+
+// hivecommons/hive#26369: the advisory-hold release notice is the
+// max_advisory_hold_minutes bound working as designed; the gate's read
+// failures must stay reportable.
+func TestIsBenignMessageAdvisoryHoldReleased(t *testing.T) {
+	if !IsBenignMessage("ci awareness: released an advisory hold at the bound; the lane proceeds on the required checks") {
+		t.Error("advisory-hold release notice not benign")
+	}
+	for _, m := range []string{
+		"ci awareness: could not read the repository's CI run times; the configured soak stands",
+		"ci awareness: could not read a workflow's run times",
 	} {
 		if IsBenignMessage(m) {
 			t.Errorf("%q wrongly benign", m)

@@ -49,14 +49,18 @@ spec:
 
     # Unattended scheduled Jobs (#26069). The hive-hub disaster-recovery
     # backup (src/deploy/k8s/backup-cronjob.yaml, daily 03:17 UTC in
-    # hive-hub) and the break-glass surgery watchdog
-    # (src/deploy/k8s/surgery-watchdog-cronjob.yaml, every 5m in hive) are
-    # designed to exit non-zero so the failed Job IS the alert — nothing in
-    # the binaries can page when the process that would notice is the one
+    # hive-hub), the break-glass surgery watchdog
+    # (src/deploy/k8s/surgery-watchdog-cronjob.yaml, every 5m in hive) and
+    # the CephFS usage report (src/deploy/vllm-d/ceph-usage-report/
+    # cronjob.yaml, daily 06:23 UTC in hive-ceph-report) are designed to
+    # exit non-zero so the failed Job IS the alert — nothing in the
+    # binaries can page when the process that would notice is the one
     # that died. These rules are the missing other half: they read
     # kube-state-metrics series (bundled with kube-prometheus-stack; without
-    # kube-state-metrics these rules simply never fire), pinned to the two
-    # named workloads only.
+    # kube-state-metrics these rules simply never fire), pinned to the three
+    # named workloads only. The ceph-usage-report rules additionally need
+    # the report CronJob deployed on the same cluster as this Prometheus
+    # (it is applied separately, by default to the storage cluster).
     #
     # The failed-Job rules are edge-based (failed now, not failed an hour ago,
     # folded across kube-state-metrics' reason-labelled series) on purpose: a
@@ -134,3 +138,38 @@ spec:
               nothing to restore it. Check whether the CronJob is suspended
               or its Jobs are failing.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivesurgerywatchdogstale
+        - alert: HiveCephUsageReportJobFailed
+          expr: >-
+            max by (namespace, job_name) (kube_job_status_failed{namespace="hive-ceph-report", job_name=~"ceph-usage-report-[0-9]+"}) > 0
+            unless on (namespace, job_name)
+            max by (namespace, job_name) (kube_job_status_failed{namespace="hive-ceph-report", job_name=~"ceph-usage-report-[0-9]+"} offset 1h) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: A CephFS usage report Job failed
+            description: >-
+              Report Job {{ $labels.job_name }} exited non-zero within the
+              last hour, so this run produced no report: the
+              ceph-usage-report ConfigMap and the ntfy notification were
+              not updated. Check the Job's pod logs (Ceph CLI failures and
+              keyring, RBAC or ConfigMap drift are the usual causes) and
+              confirm the next scheduled run succeeds.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivecephusagereportjobfailed
+        - alert: HiveCephUsageReportStale
+          # Daily schedule plus grace for the run itself
+          # (activeDeadlineSeconds: 1800, backoffLimit: 1): 26h.
+          expr: time() - kube_cronjob_status_last_successful_time{namespace="hive-ceph-report", cronjob="ceph-usage-report"} > 26 * 60 * 60
+          labels:
+            severity: warning
+          annotations:
+            summary: The CephFS usage report has not succeeded in over 26 hours
+            description: >-
+              The CephFS usage report CronJob ceph-usage-report has not
+              completed successfully in over 26 hours (schedule 23 6 * * *,
+              so at least one daily report has been missed or has failed).
+              The report ConfigMap and the ntfy notification are the only
+              visibility into pool fill, per-namespace usage and orphan
+              subvolumes, so that picture is silently aging. Check whether
+              the CronJob is suspended, its Jobs are failing, or the
+              keyring Secret has drifted.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivecephusagereportstale
