@@ -2235,8 +2235,12 @@ function ownsGitHubCredential() {
   } catch (_) {
     return null; // No hive helper: not ours to judge (local mode).
   }
-  const m = /^password=(.*)$/m.exec(raw);
-  return !!(m && m[1].trim());
+  // The launcher's helper is a shell script that prints the credential with
+  // `echo "password=<token>"`, so match that line (and a bare `password=`
+  // line, the protocol's own form), not only a line starting with `password=`.
+  const m = /^[ \t]*(?:echo[ \t]+)?["']?password=([^"'\r\n]*)["']?[ \t]*$/m.exec(raw);
+  if (!m) return null; // No password line at all: cannot tell.
+  return !!m[1].trim();
 }
 
 // RELAY_CAPABILITIES is this relay's OUTBOUND capability set — the mirror of the
