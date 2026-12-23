@@ -241,7 +241,7 @@ Workstreams (details and sequencing in
 `v6`-branch status, not a stable-release claim** — none of this code exists
 on `v4` or `v5`. Since the #23260 re-cut, `edge` is built from `v7` (v6 plus crux),
 so an operator tracking `edge` runs these surfaces as active-development
-builds; operators on `stable`/`candidate` (v5) do not have them:
+builds; operators on `stable`/`candidate` (v6 builds) do have them, while `v5` (`v5-latest`) does not:
 
 - **`pkg/chat` spine** — the transport-agnostic core of the Discord bot
   (command router, dashboard REST/SSE client, notification fan-out) so every
