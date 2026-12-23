@@ -106,8 +106,10 @@ artifact** (PR, workflow run, dashboard state), never on intent.
       `top-up` job is skipped on release, schedule **and** manual dispatch,
       and a `frozen` job writes the reason into the run summary. The
       workflow automated **batch** forward-merges — exactly what the accepted
-      policy forbids post-freeze. `v6-topup` (v5→v6) is unaffected and keeps
-      running. Evidence: the workflow (this runbook's PR); after the flag is
+      policy forbids post-freeze. `v6-topup` (v5→v6) is unaffected by the
+      **v4** freeze; from the v5 freeze on it takes the same disposition
+      behind `V5_FEATURE_FREEZE` ([#26399](https://github.com/hivecommons/hive/issues/26399)).
+      Evidence: the workflow (this runbook's PR); after the flag is
       set, the first run showing `frozen` and a skipped `top-up`.
 - [x] The cherry-pick procedure replacing it is documented below
       (§ Cherry-pick procedure). Evidence: this doc.

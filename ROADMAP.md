@@ -254,8 +254,12 @@ precedent to v5 — the feature freeze of
 The `v6` branch was opened by maintainer decision on 2026-09-18, cut from
 v5 at `c66a944bd`. This supersedes the earlier "designation, not a line"
 policy for this section: v6-targeted implementation PRs are in scope **on
-the `v6` branch only** — they remain out of scope on v4 and v5, and v6
-tracks v5 through the same forward-merge convention v5 uses for v4.
+the `v6` branch only** — they remain out of scope on v4 and v5. While v5
+was open, v6 tracked it through the same forward-merge convention; since
+the v5 feature freeze (2026-12-23, [#26018](https://github.com/hivecommons/hive/issues/26018))
+v5 → v6 movement is cherry-pick-only — see
+[v5 lifecycle](#v5-lifecycle-decided-2026-12-23) above and
+[#26399](https://github.com/hivecommons/hive/issues/26399).
 The epic tracking the whole line is
 [#7563](https://github.com/hivecommons/hive/issues/7563).
 
