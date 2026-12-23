@@ -977,7 +977,11 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		}
 		state, reason, err := h.fixPRStateOf(context.Background(), it)
 		if err != nil {
-			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "pr", it.Key(), "error", err)
+			if fixPRReadDeferred(err) {
+				h.logger.Debug("[contribute-ws] fix queue: PR state read deferred by api pacing; holding the dispatch", "pr", it.Key(), "error", err)
+			} else {
+				h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "pr", it.Key(), "error", err)
+			}
 			return dropped, true
 		}
 		if state == fixPRStateArchived {
@@ -2120,9 +2124,9 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	sched := h.fixQueue()
 	lentKey := h.fixPushKeyOf(msg.TaskID)
 	defer h.endFixPushKey(msg.TaskID)
-	if relayDidNotTakeFix(msg) {
-		// The relay never started the fix (it was polling another hive):
-		// nothing about the PR failed, so no attempt is booked toward
+	if relayDidNotTakeFix(msg) || lentPushUnusable(lentKey, msg) {
+		// The relay never started the fix (it was polling another hive), or
+		// handed it back because it could not use its push key: nothing about the PR failed, so no attempt is booked toward
 		// fixTaskMaxAttempts.
 		returned := sched.Return(user, msg.TaskID, fixTaskRetryBackoff)
 		for _, it := range returned {

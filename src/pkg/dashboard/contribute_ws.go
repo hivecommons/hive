@@ -2195,6 +2195,13 @@ type ContributeWSHub struct {
 	standbyDispatches map[string][]time.Time
 	standbyMu         sync.Mutex
 	selectMu          sync.Mutex
+	// relayPriorityRun counts, per role, the priority items handed out in a
+	// row on the relay path; it backs the ordinary-item guard of the
+	// ordinary_after setting of hub.priority_items (hivecommons/hive#26453,
+	// contribute_select_priority.go). In memory only: a restart starts the
+	// count again. relayPriorityMu guards it and is a leaf lock.
+	relayPriorityMu  sync.Mutex
+	relayPriorityRun map[string]int
 	// assignmentTimes records, per contributor account (accountOf), the wall-clock
 	// times of the task_assign messages that account has been handed. It backs the
 	// #2436/#2566 per-tier rate gate: tier_limits.max_per_hour / max_per_day were
@@ -3743,7 +3750,16 @@ func (h *ContributeWSHub) SetContributorTrustTier(contributorID, tier string) {
 	}
 }
 
-const maxWSConnections = 50
+// maxWSConnections is the hub's cap on relay WebSockets, live plus still
+// authenticating: contribute.max_relay_connections (default 50, clamped to
+// config.MaxMaxRelayConnections; hivecommons/hive#26297). It is read on every
+// dial, so a saved change applies to the next connection without a restart.
+func (h *ContributeWSHub) maxWSConnections() int64 {
+	if h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
+		return int64(h.server.deps.Config.Contribute.EffectiveMaxRelayConnections())
+	}
+	return config.DefaultMaxRelayConnections
+}
 
 // wsDrainRetryAfterSeconds is the Retry-After a draining hub sends with its 503
 // refusal. The replacement pod is already Ready (maxSurge=1/maxUnavailable=0);
@@ -3788,9 +3804,12 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	// Add-then-check leaves no such window: once a dial completes, its slot is
 	// already counted, and concurrent handlers each see the other's
 	// reservation.
-	if int64(count)+h.pendingConns.Add(1) > maxWSConnections {
+	if limit := h.maxWSConnections(); int64(count)+h.pendingConns.Add(1) > limit {
 		h.pendingConns.Add(-1)
-		http.Error(w, "too many WebSocket connections", http.StatusServiceUnavailable)
+		// Named in the body, not logged per dial: a flood of refused dials
+		// must not become a flood of log lines.
+		http.Error(w, fmt.Sprintf("too many WebSocket connections (cap %d, contribute.max_relay_connections)", limit),
+			http.StatusServiceUnavailable)
 		return
 	}
 	// Held for the whole handler: a socket occupies a slot from reservation
@@ -7577,8 +7596,8 @@ func (h *ContributeWSHub) taskHeldByAnotherConnection(candidate *ContributorConn
 //
 // h.connections is keyed by a random per-socket connID that the heartbeat loop
 // never sees, so the lookup is by VALUE: scan for the pointer. The map is capped
-// at maxWSConnections (50), so this is a bounded scan once per 30s tick per
-// connection — negligible next to the network write it guards.
+// by contribute.max_relay_connections (default 50, at most 1000), so this is a
+// bounded scan once per 30s tick per connection — negligible next to the network write it guards.
 //
 // Pointer identity is the right test rather than any field comparison: it is
 // exactly "is the object I was started for still the registered one", which is
@@ -7773,7 +7792,7 @@ func (h *ContributeWSHub) cleanupLoop() {
 			// up to wsCloseFrameDeadline against a peer that has stopped reading — which
 			// is exactly what a stale connection is. Doing that while holding h.mu would
 			// hold the hub-wide lock for up to one second PER stale socket, serially:
-			// against the maxWSConnections cap of 50 that is a worst case near a minute
+			// against the default relay connection cap of 50 that is a worst case near a minute
 			// during which no contributor can register, no sequence number can be
 			// allocated, and every other hub operation stalls. The bare c.ws.Close() this
 			// replaced could not block, so the risk arrived with the close frame and is
@@ -8103,7 +8122,8 @@ const wsDrainReason = "hub restarting for upgrade"
 //
 // closeWithReason writes a Close frame with a wsCloseFrameDeadline (1s) write
 // deadline, so a peer that has stopped reading can stall a single close for up
-// to a second. Against the maxWSConnections cap of 50 a serial drain is a 50s
+// to a second. Against the default relay connection cap of 50 (and more so a
+// raised contribute.max_relay_connections) a serial drain is a 50s-or-longer
 // worst case — longer than terminationGracePeriodSeconds (30s), which would
 // mean the drain itself delays the exit past the point where SIGKILL lands and
 // the archive hook that follows it never runs. The budget makes that

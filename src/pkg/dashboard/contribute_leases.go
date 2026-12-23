@@ -1291,7 +1291,7 @@ func (h *ContributeWSHub) taskLeasesPath() string {
 // order and leave the file describing an OLDER registry than the one in memory —
 // and the whole point of the file is that it is what the next process boots from.
 // The cost is negligible: the file holds one record per held task (bounded by
-// maxWSConnections times the tier's max_concurrent) and every mutation site is
+// contribute.max_relay_connections times the tier's max_concurrent) and every mutation site is
 // low-frequency —
 // assignment, release, and one task_progress per relay per PROGRESS_REPORT_INTERVAL_MS.
 //
