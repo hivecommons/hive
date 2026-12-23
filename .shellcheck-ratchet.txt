@@ -45,9 +45,11 @@ bin/kick-governor.sh SC2206 1
 bin/kick-outcome-tracker.sh SC2034 3
 bin/lib/contributor-agent-env.sh SC2148 1
 bin/lib/knowledge-export.sh SC2034 1
-bin/lib/lane-claims.sh SC2034 6
+bin/lib/lane-claims.sh SC2034 7
 bin/reviewer-farm.sh SC2034 1
 bin/reviewer-farm.sh SC2155 2
+bin/reviewer-farm.test.sh SC2034 5
+bin/reviewer-farm.test.sh SC2206 1
 bin/scanner-worker.test.sh SC2155 1
 bin/supervisor.sh SC1090 1
 bin/test_backend_smoke.sh SC2038 1
@@ -70,7 +72,4 @@ dashboard/api-collector.sh SC2155 1
 dashboard/health-check.sh SC2034 1
 dashboard/health-check.sh SC2155 1
 dashboard/token-collector.sh SC2034 1
-install.sh SC1090 1
-install.sh SC2034 1
 scripts/bob-guard-validate.sh SC2034 1
-uninstall.sh SC1090 1

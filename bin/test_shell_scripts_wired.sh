@@ -65,7 +65,6 @@ UNWIRED_ON_PURPOSE=(
   "bin/hive-merge.sh|runtime relay; needs a live hive watcher to drain the merge-request queue"
   "bin/hive-pr-read.sh|runtime relay; needs the live hive's /api/contribute/pr-read endpoint"
   "bin/hive-prereq-check.sh|operator tool; probes the host LXC container's prerequisites"
-  "bin/hive-setup.sh|operator bootstrap; installs Docker and writes config on a fresh host"
   "bin/hive-status.sh|runtime relay; needs the live hive's status-requests queue (#20372)"
   "bin/hive.sh|host CLI entry point, installed to /usr/local/bin by install.sh and exec'd by the deployed units"
   "bin/install-copilot-exec-shim.sh|host-specific operator fix; wraps the Copilot platform binary through the glibc loader (#17729)"
@@ -92,8 +91,6 @@ UNWIRED_ON_PURPOSE=(
   "scripts/bob-guard-validate.sh|validation kit that needs a real Bob client (#24445); manual only"
   "scripts/bump-litellm-catalog.sh|maintainer bump tool; rewrites the pinned catalog and fixture against the live GitHub API"
   "scripts/gocacheprog-bench.sh|benchmark; needs the remote Go build cache and runs minutes-long builds (#24164)"
-  "install.sh|operator host installer; copies bin/ and systemd/ into place and enables the units (#26016)"
-  "uninstall.sh|operator host uninstaller; removes /usr/local/bin scripts and systemd units (#26016)"
 )
 
 failures=0
