@@ -49,6 +49,11 @@ func fixingBoardRow(number int, author, authorKind string) StageTrackerItem {
 // installFixingBoard installs the board's tracker body (the memoised
 // /api/stage-tracker payload the lane and the board both read) for the test
 // server, and makes sure the server has a status so the payload is readable.
+// A board installed mid-case also drops the lane's shared snapshot: the
+// listing is served from it for the snapshot TTL, so a test that reinstalls
+// the board (a moved head, a row that left it) would otherwise be answered
+// from the lane the old board built — the same invalidation recordNoWork and
+// a settled release perform when they change what the lane offers.
 func installFixingBoard(t *testing.T, s *Server, items ...StageTrackerItem) {
 	t.Helper()
 	body, err := json.Marshal(struct {
@@ -63,8 +68,9 @@ func installFixingBoard(t *testing.T, s *Server, items ...StageTrackerItem) {
 	}
 	s.statusMu.Unlock()
 	s.stageTrackerCacheMu.Lock()
-	defer s.stageTrackerCacheMu.Unlock()
 	s.stageTrackerCache = stageTrackerCache{body: body, etag: "test", generatedAt: time.Now()}
+	s.stageTrackerCacheMu.Unlock()
+	s.laneSnapshots().invalidate()
 }
 
 // decodeLaneBody reads one role-work response body.
