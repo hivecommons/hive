@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.375.1)
+
+### Fixed
+
+- The move of an issue to covered-by-pr after its pull request opens no longer files unclassified self-reports under GitHub API pressure ([hivecommons/hive#26189](https://github.com/hivecommons/hive/issues/26189)). A deadline, pacing shed or critical-reserve refusal on that best-effort, off-request-path move is now logged at Debug as a deferral (the stage sweep converges the labels on its next cycle), the same stand-down the legacy decision-label retirement already used, and the repeated-error feed recognises the critical-reserve refusal text as rate limiting, so one pacing window no longer crosses the repeat threshold as `unclassified_error_repeated` — it repeated 51 times in ten minutes on one hive. Real failures (a 403, a 404) still log at Warn and stay reportable.
+
 ## 2026-12-23 (v6.375.0)
 
 ### Added
