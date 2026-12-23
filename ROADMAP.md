@@ -197,6 +197,23 @@ Structural changes were gated by public
   ([#6825](https://github.com/hivecommons/hive/issues/6825),
   [RFC doc](docs/rfc-6825-capability-aware-contributor-task-assignment.md)).
 
+**Feature freeze — in effect since 2026-12-23**, the date of the owner
+decision on [#26018](https://github.com/hivecommons/hive/issues/26018)
+(Option A: apply the v4 precedent,
+[#6346](https://github.com/hivecommons/hive/issues/6346); execution tracker
+[#26399](https://github.com/hivecommons/hive/issues/26399)). The freeze is
+armed by the `V5_FEATURE_FREEZE` repository variable, which the freeze
+marshal sets to the v5 SHA and date at the freeze line. From that moment v5
+accepts **security fixes and critical fixes only** (a PR targeting `v5` must
+carry `security`, `agent/security`, `priority/critical-urgent`, or
+`v5-freeze-exempt` to pass the required `freeze-gate` check), and v5→v6
+movement is **cherry-pick-only** — no batch syncs: `v6-topup.yml` disables
+itself behind the same variable, and each cherry-pick carries its own
+DCO-valid `Signed-off-by`. Support window: v5 reaches end-of-life on
+**2027-02-05** (90 days after `v6.0.0`, tagged 2026-11-07); a v5→v6
+migration guide and the eventual CI retirement each get their own tracker
+under the same decision.
+
 The [v5 GA readiness bar](https://github.com/hivecommons/hive/blob/v5/src/docs/v5-ga.md)
 (live tracker: [#6016](https://github.com/hivecommons/hive/issues/6016),
 closed 2026-09-21) governed this line's promotion to `stable`; the
