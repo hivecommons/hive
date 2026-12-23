@@ -1401,9 +1401,14 @@ head branch is left to `gh`, and a forge that cannot be read does not block
 the create.
 
 Should two pull requests for one issue be opened anyway, the duplicate-fix
-sweep still resolves them: it keeps the earliest, and closes a later
-hive-authored one or comments on a later one a person or relay contributor
-opened — unless the later PR also closes an issue the keeper does not,
+sweep still resolves them: it keeps the most ready pull request — merge
+labels, an approving head review, green checks, a green mergeable fresh
+head, the more complete diff, then age
+([#26367](https://github.com/hivecommons/hive/issues/26367)); the same fix
+on two different base branches is the release process, not a duplicate —
+and closes the other hive-authored ones on the line or comments on ones a
+person or relay contributor opened — unless the losing PR also closes an
+issue the keeper does not,
 in which case it is left untouched so that issue keeps its only fix
 ([#26308](https://github.com/hivecommons/hive/issues/26308)). It works per
 repository, so a pair split across two repositories is not resolved by it.

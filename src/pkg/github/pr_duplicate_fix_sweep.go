@@ -30,7 +30,11 @@ import (
 // untouched, so that issue keeps its only fix (hivecommons/hive#26308).
 // A close the sweep announced but could not finish (the comment landed and
 // a later write failed) is retried on every later sweep until it lands;
-// a pull request a person reopened after the announcement is left alone.
+// a pull request a person reopened after the announcement is left alone,
+// and so is one whose announced keeper has since closed. Only a notice one
+// of the hive's own accounts posted counts — anyone can type the marker —
+// and a pull request that still owes an announced close is never picked as
+// the keeper.
 // A person's PR is never closed by this sweep: it gets the comment and
 // stays open where it is. A registered relay contributor's PR
 // (hivecommons/hive#15469) is the hive's own agent for the write-back gate
@@ -436,9 +440,10 @@ func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, link
 }
 
 // resolveDuplicateFixLine resolves one base line of an issue's open PRs:
-// the most ready PR (DuplicateFixBetter) is the keeper, every other
-// eligible member is decided against it, and a member the sweep already
-// announced a close on gets that close finished unless a person reopened it.
+// the most ready PR (DuplicateFixBetter) that does not already owe the
+// sweep a close is the keeper, every other eligible member is decided
+// against it, and a member the sweep already announced a close on gets that
+// close finished unless a person reopened it.
 func (c *Client) resolveDuplicateFixLine(ctx context.Context, repo, issueRepo string, issueNumber int, prs []*gh.PullRequest, closes map[int]map[string]bool, now time.Time) ([]DuplicateFixEvent, error) {
 	owner, repoName := c.splitRepo(repo)
 	var eligible []*gh.PullRequest
@@ -468,11 +473,79 @@ func (c *Client) resolveDuplicateFixLine(ctx context.Context, repo, issueRepo st
 		}
 		facts[pr.GetNumber()] = f
 	}
-	keeper := eligible[0]
-	for _, pr := range eligible[1:] {
-		if DuplicateFixBetter(facts[pr.GetNumber()].candidate, facts[keeper.GetNumber()].candidate) {
-			keeper = pr
+	// A PR carrying one of the sweep's own close-flavour notices already owes
+	// the sweep a close (or a person reopened it, which the retry honours
+	// too). Winning the readiness pick would settle the group around a PR
+	// the sweep has promised to close, and could close the notice's keeper
+	// as a duplicate of its own announced duplicate, so such a PR is demoted
+	// from keeper candidacy and the pick runs again without it; its own
+	// close is finished in the loser loop below. Notices are cached so the
+	// demotion loop and the no-keeper fallback read each PR once.
+	notices := map[int]*gh.IssueComment{}
+	noticeFor := func(pr *gh.PullRequest) (*gh.IssueComment, error) {
+		if n, ok := notices[pr.GetNumber()]; ok {
+			return n, nil
 		}
+		n, err := c.findDuplicateFixComment(ctx, owner, repoName, pr.GetNumber())
+		if err != nil {
+			return nil, err
+		}
+		notices[pr.GetNumber()] = n
+		return n, nil
+	}
+	owesAnnouncedClose := func(pr *gh.PullRequest) (bool, error) {
+		notice, err := noticeFor(pr)
+		if err != nil {
+			return false, err
+		}
+		return notice != nil && strings.Contains(notice.GetBody(), duplicateFixClosePhrase), nil
+	}
+	var keeper *gh.PullRequest
+	demoted := map[int]bool{}
+	for {
+		var best *gh.PullRequest
+		for _, pr := range eligible {
+			if demoted[pr.GetNumber()] {
+				continue
+			}
+			if best == nil || DuplicateFixBetter(facts[pr.GetNumber()].candidate, facts[best.GetNumber()].candidate) {
+				best = pr
+			}
+		}
+		if best == nil {
+			break
+		}
+		owes, err := owesAnnouncedClose(best)
+		if err != nil {
+			return nil, err
+		}
+		if !owes {
+			keeper = best
+			break
+		}
+		demoted[best.GetNumber()] = true
+	}
+	if keeper == nil {
+		// Every member already owes the sweep a close, so there is no keeper
+		// to resolve against: finish each announcement directly.
+		var events []DuplicateFixEvent
+		for _, pr := range eligible {
+			notice, err := noticeFor(pr)
+			if err != nil {
+				return events, err
+			}
+			if notice == nil {
+				continue
+			}
+			ev, acted, err := c.finishAnnouncedDuplicateFixClose(ctx, repo, owner, repoName, issueRepo, issueNumber, pr, notice)
+			if err != nil {
+				return events, err
+			}
+			if acted {
+				events = append(events, ev)
+			}
+		}
+		return events, nil
 	}
 	keeperFacts := facts[keeper.GetNumber()]
 
@@ -563,9 +636,12 @@ func (c *Client) resolveDuplicateFixPair(ctx context.Context, repo string, keepe
 		return nil, err
 	}
 	if notice != nil {
-		// The sweep already spoke on this PR. When that notice announced a
-		// close that never landed, finish it (hivecommons/hive#26367); every
-		// other flavour meant the PR to stay open, so it is left as it is.
+		// The sweep already spoke on this PR (findDuplicateFixComment only
+		// returns one of the hive's own comments, so a forged marker neither
+		// suppresses the pair nor directs a close). When that notice
+		// announced a close that never landed, finish it
+		// (hivecommons/hive#26367); every other flavour meant the PR to stay
+		// open, so it is left as it is.
 		ev, acted, err := c.finishAnnouncedDuplicateFixClose(ctx, repo, owner, repoName, issueRepo, issue, later, notice)
 		if err != nil {
 			return nil, err
@@ -736,11 +812,16 @@ func (c *Client) duplicateFixApprovedOnHead(ctx context.Context, owner, repo str
 // notice landed, a later write — the label, the close — failed, and the
 // marker used to make every later sweep skip the PR for good, so #26138 and
 // #26161 carried the comment and never got hive/superseded. The close is
-// retried while the PR is still open, the notice still names its keeper, no
-// person reopened the PR after the announcement, its author is still not a
-// person's, and the write-back gate still allows the sweep to write on it.
-// Every other notice flavour (a person's PR, a relay's, an escalation)
-// announced no close, so it is left as it is.
+// retried while the PR is still open, the notice still names its keeper,
+// that keeper is still open (one that closed without merging since the
+// announcement may have been the wrong pick, and closing the announced
+// duplicate now could drop the issue's only remaining fix), no person
+// reopened the PR after the announcement, its author is still not a
+// person's, and the write-back gate — evaluated with the same forcing the
+// fresh close path applies, so the retry can never be stricter than the
+// announcement — still allows the sweep to write on it. Every other notice
+// flavour (a person's PR, a relay's, an escalation) announced no close, so
+// it is left as it is.
 func (c *Client) finishAnnouncedDuplicateFixClose(ctx context.Context, repo, owner, repoName, issueRepo string, issueNumber int, pr *gh.PullRequest, notice *gh.IssueComment) (DuplicateFixEvent, bool, error) {
 	body := notice.GetBody()
 	if !strings.Contains(body, duplicateFixClosePhrase) {
@@ -751,6 +832,22 @@ func (c *Client) finishAnnouncedDuplicateFixClose(ctx context.Context, repo, own
 		return DuplicateFixEvent{}, false, nil
 	}
 	if supersessionHasLabel(pr, SupersessionKeepOpenLabel) {
+		return DuplicateFixEvent{}, false, nil
+	}
+	// The keeper is read from the notice, not the current group, so it must
+	// be re-read from the forge before its name is acted on: a merged keeper
+	// closes the issue (and a closed issue never reaches this retry), but
+	// one that closed without merging leaves the announced duplicate as
+	// possibly the issue's only remaining fix.
+	keeperPR, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repoName, keeper)
+	if err != nil {
+		c.logger.Warn("duplicate-fix sweep: could not read the announced keeper, skipping the close retry",
+			slog.String("repo", repo), slog.Int("pr", pr.GetNumber()), slog.Int("keeper", keeper), slog.String("error", err.Error()))
+		return DuplicateFixEvent{}, false, nil
+	}
+	if keeperPR != nil && !strings.EqualFold(keeperPR.GetState(), "open") {
+		c.logger.Info("duplicate-fix sweep: the announced keeper is no longer open, leaving the announced close unfinished",
+			slog.String("repo", repo), slog.Int("pr", pr.GetNumber()), slog.Int("keeper", keeper))
 		return DuplicateFixEvent{}, false, nil
 	}
 	// The hive only closes, never reopens, so a reopened event after the
@@ -766,11 +863,22 @@ func (c *Client) finishAnnouncedDuplicateFixClose(ctx context.Context, repo, own
 	}
 	// The author may have been re-attributed since the announcement; a
 	// person's PR is never closed and a relay's is its own hive's to close.
-	if c.duplicateFixIsHuman(pr) || c.duplicateFixIsRelay(pr) {
+	laterRelay := c.duplicateFixIsRelay(pr)
+	laterHuman := !laterRelay && c.duplicateFixIsHuman(pr)
+	if laterHuman || laterRelay {
 		return DuplicateFixEvent{}, false, nil
 	}
+	// Write-back gate with the same forcing the fresh close path applies
+	// (resolveDuplicateFixPair): a loser that is not a person's passes as
+	// the hive's own, so announce and retry cannot apply different gate
+	// policies to the same PR — an agent's PR under a person's login would
+	// otherwise be refused in a default-mode repo without the opt-in label,
+	// stranding the announced close exactly as before #26367.
 	item := c.sentinelWritebackItem(pr)
+	item.HiveAuthored = item.HiveAuthored || !laterHuman
 	if d := c.WritebackAllowed(repo, item, writeback.KindDuplicateFixNotice, body); !d.Allowed {
+		c.logger.Info("duplicate-fix sweep: write-back gate refused the announced close retry",
+			slog.String("repo", repo), slog.Int("pr", pr.GetNumber()), slog.Int("keeper", keeper), slog.String("reason", d.Reason))
 		return DuplicateFixEvent{}, false, nil
 	}
 	if err := c.labelAndCloseSupersededPR(ctx, owner, repoName, pr.GetNumber()); err != nil {
@@ -869,24 +977,24 @@ func (c *Client) duplicateFixIsHuman(pr *gh.PullRequest) bool {
 }
 
 // findDuplicateFixComment returns the sweep's marker comment on the PR, nil
-// when none has been posted.
+// when none has been posted. Only one of the hive's own accounts counts
+// (markerAuthorTrusted, the findOwnMarkerComment rule): anyone who can
+// comment can type the marker, and the notice drives privileged writes —
+// the announced-close retry and the park release both read state back out
+// of it — so a comment of unverified authorship must not be read as the
+// hive's. A hive that cannot name its own accounts keeps the legacy
+// any-author rule.
 func (c *Client) findDuplicateFixComment(ctx context.Context, owner, repo string, number int) (*gh.IssueComment, error) {
-	opts := &gh.IssueListCommentsOptions{ListOptions: gh.ListOptions{PerPage: 100}}
-	for {
-		comments, resp, err := c.client.Issues.ListComments(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repo, number, opts)
-		if err != nil {
-			return nil, fmt.Errorf("listing comments on %s/%s#%d: %w", owner, repo, number, err)
-		}
-		for _, cm := range comments {
-			if strings.Contains(cm.GetBody(), duplicateFixMarker) {
-				return cm, nil
-			}
-		}
-		if resp == nil || resp.NextPage == 0 {
-			return nil, nil
-		}
-		opts.Page = resp.NextPage
+	comment, found, err := findMarkerCommentWhere(WithRESTCaller(ctx, "hive:duplicate_fix"), c.client, owner, repo, number, duplicateFixMarker, func(cm *gh.IssueComment) bool {
+		return c.markerAuthorTrusted(cm.GetUser())
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing comments on %s/%s#%d: %w", owner, repo, number, err)
 	}
+	if !found || comment == nil {
+		return nil, nil
+	}
+	return comment, nil
 }
 
 // duplicateFixCheckState rolls the latest check runs on the PR head up to

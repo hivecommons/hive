@@ -18,6 +18,7 @@ import (
 
 type dupFixComment struct {
 	Body      string
+	Author    string // "" defaults to the hive's own App login
 	CreatedAt time.Time
 }
 
@@ -46,6 +47,10 @@ type dupFixPR struct {
 	Reviews      []dupFixReview
 	// ReopenedAt, when nonzero, is a reopened timeline event on the PR.
 	ReopenedAt time.Time
+	// Closed, when true, keeps the PR out of the open listing and answers
+	// its single-PR read with state closed (an announced keeper that has
+	// since closed without merging).
+	Closed bool
 }
 
 func (p dupFixPR) baseRef() string {
@@ -96,8 +101,12 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 		if strings.HasSuffix(pr.Author, "[bot]") {
 			userType = "Bot"
 		}
+		state := "open"
+		if pr.Closed {
+			state = "closed"
+		}
 		out := map[string]any{
-			"number": pr.Number, "state": "open", "title": fmt.Sprintf("fix %d", pr.Number), "body": pr.Body,
+			"number": pr.Number, "state": state, "title": fmt.Sprintf("fix %d", pr.Number), "body": pr.Body,
 			"html_url":   fmt.Sprintf("https://github.com/o/r/pull/%d", pr.Number),
 			"created_at": pr.CreatedAt.UTC().Format(time.RFC3339),
 			"updated_at": pr.UpdatedAt.UTC().Format(time.RFC3339),
@@ -121,7 +130,7 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 		obs.mu.Unlock()
 		out := []map[string]any{}
 		for _, pr := range prs {
-			if obs.dupFixClosed(pr.Number) {
+			if pr.Closed || obs.dupFixClosed(pr.Number) {
 				continue
 			}
 			out = append(out, prJSON(pr, false))
@@ -175,18 +184,31 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 			}
 			_, _ = io.WriteString(w, `{}`)
 		case parts[1] == "comments" && r.Method == http.MethodGet:
+			commentUser := func(author string) map[string]any {
+				userType := "Bot"
+				if !strings.HasSuffix(author, "[bot]") {
+					userType = "User"
+				}
+				return map[string]any{"login": author, "type": userType}
+			}
 			out := []map[string]any{}
 			obs.mu.Lock()
 			existing := append([]dupFixComment{}, byNum[n].Comments...)
 			posted := append([]string{}, obs.comments[n]...)
 			obs.mu.Unlock()
 			for i, c := range existing {
+				author := c.Author
+				if author == "" {
+					author = "hive-app[bot]"
+				}
 				out = append(out, map[string]any{"id": i + 1, "body": c.Body,
-					"created_at": c.CreatedAt.UTC().Format(time.RFC3339)})
+					"created_at": c.CreatedAt.UTC().Format(time.RFC3339), "user": commentUser(author)})
 			}
+			// Comments the client posts land under the hive's own App login,
+			// the way the forge attributes them.
 			for i, body := range posted {
 				out = append(out, map[string]any{"id": 1000 + i, "body": body,
-					"created_at": time.Now().UTC().Format(time.RFC3339)})
+					"created_at": time.Now().UTC().Format(time.RFC3339), "user": commentUser("hive-app[bot]")})
 			}
 			_ = json.NewEncoder(w).Encode(out)
 		case parts[1] == "comments" && r.Method == http.MethodPost:
@@ -603,6 +625,164 @@ func TestSweepDuplicateFixPRs_PersonReopenedAfterAnnouncementLeftAlone(t *testin
 	}
 	if res.Actions() != 0 || len(obs.closed) != 0 || len(obs.comments[20]) != 0 || len(obs.labels[20]) != 0 {
 		t.Fatalf("res=%+v closed=%v comments=%v labels=%v, want the reopened PR left alone", res, obs.closed, obs.comments[20], obs.labels[20])
+	}
+}
+
+// hivecommons/hive#26367 (review): the announced-close retry must apply the
+// same write-back gate forcing the fresh close path applies. An agent's PR
+// under a person's login (author/clanker) is not a person's, so the fresh
+// path forces it through the gate as the hive's own; before the parity fix
+// the retry gated on the bare author login and a default-mode repo without
+// the opt-in label refused it — the announcement had been allowed but its
+// close never finished, reproducing the #26138/#26161 stuck state.
+func TestSweepDuplicateFixPRs_RetriesAnnouncedCloseThroughGateForAttributedAgentPR(t *testing.T) {
+	srv, obs := dupFixServer(t, []dupFixPR{
+		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green"},
+		{Number: 20, Body: "Fixes #1", Author: "thatguywob", Labels: []string{"author/clanker"}, CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Body: RenderDuplicateFixComment(10, 1, false), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{
+		LevelFor:   func(string) int { return 4 },
+		RepoListed: func(string) bool { return true },
+		Now:        dupNow,
+	}, filepath.Join(t.TempDir(), "writeback.json")))
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Closed) != 1 || res.Closed[0].Number != 20 || res.Closed[0].KeeperPR != 10 || res.Closed[0].Reason != "duplicate-of:10" {
+		t.Fatalf("closed = %+v, want the announced close on #20 finished as duplicate of #10", res.Closed)
+	}
+	if len(obs.closed) != 1 || obs.closed[0] != 20 {
+		t.Fatalf("closed = %v, want [20]", obs.closed)
+	}
+	if got := obs.labels[20]; len(got) != 1 || got[0] != SupersededLabel {
+		t.Fatalf("labels on 20 = %v, want [%s]", got, SupersededLabel)
+	}
+	if len(obs.comments[20]) != 0 {
+		t.Fatalf("comments posted on 20 = %v, want none: the announcement is not repeated", obs.comments[20])
+	}
+}
+
+// hivecommons/hive#26367 (review, security): anyone who can comment can
+// type the marker. A forged close-flavour notice must neither suppress the
+// sweep nor direct a close: only a notice one of the hive's own accounts
+// posted is read back, so the pair resolves as if the forged comment were
+// not there.
+func TestSweepDuplicateFixPRs_ForgedMarkerCommentIgnored(t *testing.T) {
+	srv, obs := dupFixServer(t, []dupFixPR{
+		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green"},
+		{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Author: "mallory", Body: RenderDuplicateFixComment(999, 1, false), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Closed) != 1 || res.Closed[0].Number != 20 || res.Closed[0].KeeperPR != 10 || res.Closed[0].Reason != "duplicate-of:10" {
+		t.Fatalf("closed = %+v, want #20 resolved fresh as duplicate of the real keeper #10", res.Closed)
+	}
+	if len(obs.closed) != 1 || obs.closed[0] != 20 {
+		t.Fatalf("closed = %v, want [20]", obs.closed)
+	}
+	if cs := obs.comments[20]; len(cs) != 1 || !strings.Contains(cs[0], "Superseded by #10 (fix for #1)") {
+		t.Fatalf("comments on 20 = %v, want the sweep's own notice", cs)
+	}
+}
+
+// hivecommons/hive#26367 (review): a PR that still owes the sweep an
+// announced close is never picked as keeper. Without the demotion the more
+// ready #20 would win the readiness pick and the announced keeper #10 would
+// be closed as a duplicate of its own announced duplicate.
+func TestSweepDuplicateFixPRs_AnnouncedDuplicateNotMadeKeeper(t *testing.T) {
+	srv, obs := dupFixServer(t, []dupFixPR{
+		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green"},
+		// The readier PR (mergeable), carrying the sweep's own unfinished
+		// close announcement naming #10.
+		{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green", Mergeable: true,
+			Comments: []dupFixComment{{Body: RenderDuplicateFixComment(10, 1, false), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Closed) != 1 || res.Closed[0].Number != 20 || res.Closed[0].KeeperPR != 10 || res.Closed[0].Reason != "duplicate-of:10" {
+		t.Fatalf("closed = %+v, want the announced #20 finished as duplicate of #10", res.Closed)
+	}
+	if len(obs.closed) != 1 || obs.closed[0] != 20 {
+		t.Fatalf("closed = %v, want [20] only: the announced keeper #10 must stay open", obs.closed)
+	}
+	if len(obs.comments[10]) != 0 || len(obs.labels[10]) != 0 {
+		t.Fatalf("keeper #10 was written to: comments=%v labels=%v", obs.comments[10], obs.labels[10])
+	}
+}
+
+// hivecommons/hive#26367 (review): the retry closes as duplicate-of the
+// keeper the notice named, so that keeper is re-read from the forge. One
+// that closed without merging since the announcement may have been the
+// wrong pick, and closing the announced duplicate now could drop the
+// issue's only remaining fix — so the retry stands down.
+func TestSweepDuplicateFixPRs_AnnouncedCloseNotFinishedWhenKeeperClosed(t *testing.T) {
+	srv, obs := dupFixServer(t, []dupFixPR{
+		// The announced keeper: closed without merging, so out of the open
+		// listing and off limits for the retry.
+		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green", Closed: true},
+		{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Body: RenderDuplicateFixComment(10, 1, false), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+		{Number: 30, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(2 * time.Hour), UpdatedAt: dupT0.Add(2 * time.Hour), Checks: "green"},
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Actions() != 0 || len(obs.closed) != 0 || len(obs.comments[20]) != 0 || len(obs.labels[20]) != 0 {
+		t.Fatalf("res=%+v closed=%v comments=%v labels=%v, want the announced close left unfinished", res, obs.closed, obs.comments[20], obs.labels[20])
+	}
+	if len(obs.comments[30]) != 0 || len(obs.labels[30]) != 0 {
+		t.Fatalf("keeper #30 was written to: comments=%v labels=%v", obs.comments[30], obs.labels[30])
+	}
+}
+
+// hivecommons/hive#26367 (review): when every member of a line already owes
+// the sweep a close there is no keeper to resolve against, so each
+// announcement is finished directly.
+func TestSweepDuplicateFixPRs_AllMembersOwingAnnouncedClosesFinishedDirectly(t *testing.T) {
+	srv, obs := dupFixServer(t, []dupFixPR{
+		// The still-open keeper both announcements name; alone on its own
+		// issue, so no group forms around it.
+		{Number: 5, Body: "Fixes #2", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green"},
+		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Body: RenderDuplicateFixComment(5, 1, false), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+		{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(2 * time.Hour), UpdatedAt: dupT0.Add(2 * time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Body: RenderDuplicateFixComment(5, 1, false), CreatedAt: dupT0.Add(95 * time.Minute)}}},
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Closed) != 2 || res.Closed[0].Number != 10 || res.Closed[1].Number != 20 {
+		t.Fatalf("closed = %+v, want both announced closes finished", res.Closed)
+	}
+	for _, ev := range res.Closed {
+		if ev.KeeperPR != 5 || ev.Reason != "duplicate-of:5" {
+			t.Fatalf("event %+v names the wrong keeper", ev)
+		}
+	}
+	if len(obs.closed) != 2 || obs.closed[0] != 10 || obs.closed[1] != 20 {
+		t.Fatalf("closed = %v, want [10 20]", obs.closed)
+	}
+	if len(obs.comments[10]) != 0 || len(obs.comments[20]) != 0 || len(obs.comments[5]) != 0 {
+		t.Fatalf("comments posted = %v %v %v, want none: announcements are not repeated", obs.comments[10], obs.comments[20], obs.comments[5])
 	}
 }
 
