@@ -14,8 +14,10 @@ function fn(name) {
   return found[0];
 }
 
-function load(role) {
+function load(role, response) {
   const calls = [];
+  const boxes = {};
+  const alerts = [];
   const ctx = vm.createContext({
     window: { _hiveRole: role },
     console,
@@ -27,10 +29,11 @@ function load(role) {
     JSON,
     async fetch(url, opts) {
       calls.push({ url, opts });
-      return { ok: true, status: 200, json: async () => ({}) };
+      return response || { ok: true, status: 200, json: async () => ({}) };
     },
     _inceptionAuthHeaders() { return { 'Content-Type': 'application/json' }; },
-    async hiveAlert() {},
+    async hiveAlert(msg) { alerts.push(msg); },
+    document: { getElementById(id) { return boxes[id] || null; } },
     renderContributors() {},
     restoreContributorClankerFocus() {},
     _cachedContributors: [],
@@ -60,6 +63,7 @@ function load(role) {
     ${fn('contributorClankerRolesBodyID')}
     ${fn('contributorClankerSection')}
     ${fn('contributorClankerWrite')}
+    ${fn('resetContributorClankerCheckbox')}
     ${fn('setContributorClankerGrant')}
     ${fn('removeContributorClankerGrant')}
     ${fn('setContributorClankerMaxRunners')}
@@ -82,7 +86,7 @@ function load(role) {
       setMax: setContributorClankerMaxRunners,
     };
   `, ctx);
-  return { h: ctx.harness, calls };
+  return { h: ctx.harness, calls, boxes, alerts };
 }
 
 const AGENT = {
@@ -103,14 +107,53 @@ test('owner card shows the current grant with one-action removal', () => {
   assert.match(html, /may run this role/);
 });
 
-test('a role the settings panel does not permit is disabled and explains where to enable it', () => {
+test('a role the hive does not permit yet can be ticked and says what the tick does', () => {
   const { h } = load('owner');
   h.setState(AGENT, {});
   const html = h.section({ trust_tier: 'trusted' }, 'alice');
+  assert.doesNotMatch(html, /\sdisabled/, 'no role on the card is a dead checkbox');
   const architectRow = html.slice(html.indexOf('contrib-clanker-alice-architect'));
-  assert.match(architectRow, /disabled/);
-  assert.match(architectRow, /not permitted yet/);
-  assert.match(architectRow, /Settings > Hub/);
+  assert.match(architectRow, /data-change-action="setContributorClankerGrant" data-arg0="alice" data-arg1="architect"/);
+  assert.ok(architectRow.includes('not permitted yet on this hive: ticking permits the role and grants it here'), architectRow);
+  // A below-floor identity sees both reasons, not only the first.
+  const low = h.section({ trust_tier: 'newcomer' }, 'alice');
+  const lowRow = low.slice(low.indexOf('contrib-clanker-alice-architect'));
+  assert.match(lowRow, /not permitted yet on this hive[^<]*needs trust tier trusted/);
+});
+
+test('ticking an unpermitted role permits and grants it in one save', async () => {
+  const { h, calls } = load('owner');
+  h.setState({ ...AGENT }, { bob: ['scanner'] });
+  h.grant('alice', 'architect', true);
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls.length, 1, 'one save, never a grant without its role');
+  assert.equal(calls[0].url, '/api/contribute/clanker-grant');
+  assert.equal(calls[0].opts.method, 'POST');
+  assert.deepEqual(JSON.parse(calls[0].opts.body), { login: 'alice', role: 'architect', action: 'authorize' });
+  assert.deepEqual(JSON.parse(JSON.stringify(h.grantsSnapshot())), { bob: ['scanner'], alice: ['architect'] });
+  const html = h.section({ trust_tier: 'trusted' }, 'alice');
+  assert.doesNotMatch(html, /not permitted yet/, 'the card knows the role is permitted now');
+  // The role is permitted from here on, so the next identity is a plain grant.
+  h.grant('bob', 'architect', true);
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls[1].url, '/api/config/governor/hub');
+  // Unticking removes this identity's grant only; the role list is not sent.
+  h.grant('alice', 'architect', false);
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(JSON.parse(calls[2].opts.body), {
+    clanker_agent_grants: [{ login: 'bob', role: 'architect' }, { login: 'bob', role: 'scanner' }],
+  });
+});
+
+test('a refused save puts the checkbox back and says why', async () => {
+  const { h, boxes, alerts } = load('owner', { ok: false, status: 403, json: async () => ({ error: 'owner access required' }) });
+  h.setState({ ...AGENT }, {});
+  boxes['contrib-clanker-alice-architect'] = { checked: true };
+  h.grant('alice', 'architect', true);
+  await new Promise(r => setImmediate(r));
+  assert.equal(boxes['contrib-clanker-alice-architect'].checked, false);
+  assert.match(alerts[0], /owner access required/);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.grantsSnapshot())), {});
 });
 
 test('below-floor identity is told the grant still fails at admission', () => {

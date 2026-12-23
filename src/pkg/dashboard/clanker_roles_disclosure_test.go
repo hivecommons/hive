@@ -75,7 +75,7 @@ assert.ok(out.includes('aria-controls="contrib-clanker-roles-alice"'), out);
 assert.ok(out.includes('<span class="contrib-clanker-summary">2 granted of 3 · 1 not permitted yet</span>'),
   'the summary counts the grants AND the saved-but-unpermitted one: ' + out);
 // The guidance stays in the markup (inside the collapsed body).
-assert.ok(out.includes('not permitted yet: enable it in Settings'), out);
+assert.ok(out.includes('granted, but not permitted yet on this hive: untick and tick again to permit it'), out);
 assert.ok(out.includes('may run this role in a ClankeR'), out);
 
 // --- a role that is available but not permitted is still described ---------

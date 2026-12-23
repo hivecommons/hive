@@ -1,0 +1,1 @@
+- An owner can now tick any ClankeR role on a contributor's card: a role the hive does not permit yet (for example a newly added agent, or `adjudicator`) is permitted and granted in one save, instead of being a dead checkbox that pointed to Settings ([#26480](https://github.com/hivecommons/hive/issues/26480)).

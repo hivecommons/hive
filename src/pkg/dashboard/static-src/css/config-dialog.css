@@ -830,5 +830,5 @@
     .contrib-clanker-body { display: flex; flex-direction: column; gap: var(--sp-2); }
     .contrib-clanker-body[hidden] { display: none; }
     .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
-    .contrib-clanker .clanker-role-note { flex-basis: 100%; }
+    .contrib-clanker .clanker-role-note { flex-basis: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
     .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }

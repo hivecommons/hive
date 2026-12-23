@@ -460,9 +460,9 @@
        clanker_agent block of /api/contributors, and every write goes through
        the settings panel's own PUT /api/config/governor/hub, which is
        owner-only on the server. A role that hub.clanker_agent_roles does not
-       permit is shown disabled with the reason; ticking it there is refused
-       and nothing else is offered, so the card points at Settings -> Hub
-       instead of failing silently. The trust floor is stated up front: a tick
+       permit yet can still be ticked: that one tick permits the role and
+       grants it to this identity, through the owner-only
+       POST /api/contribute/clanker-grant that All agents uses. The trust floor is stated up front: a tick
        for a below-floor identity saves (the grant is real) but admission
        still refuses the claim until the tier reaches the floor. */
     const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
@@ -529,15 +529,17 @@
         const isGranted = granted.has(role);
         const floor = String(floors[role] || 'trusted').toLowerCase();
         const belowFloor = tierRank < (CONTRIB_CLANKER_TIER_RANK[floor] === undefined ? 2 : CONTRIB_CLANKER_TIER_RANK[floor]);
-        let note;
+        const notes = [];
         if (!isPermitted) {
-          note = 'not permitted yet: enable it in Settings > Hub > ClankeR-run hive agent roles';
-        } else if (belowFloor) {
-          note = 'needs trust tier ' + esc(floor) + '; this identity is ' + esc(tier || 'newcomer') +
-            ', so the grant is saved but admission refuses the claim until the tier reaches ' + esc(floor);
-        } else {
-          note = 'may run this role in a ClankeR';
+          notes.push(isGranted
+            ? 'granted, but not permitted yet on this hive: untick and tick again to permit it'
+            : 'not permitted yet on this hive: ticking permits the role and grants it here');
         }
+        if (belowFloor) {
+          notes.push('needs trust tier ' + esc(floor) + '; this identity is ' + esc(tier || 'newcomer') +
+            ', so the grant is saved but admission refuses the claim until the tier reaches ' + esc(floor));
+        }
+        const note = notes.join('. ') || 'may run this role in a ClankeR';
         const inputId = esc(contributorClankerInputID(login, role));
         const limit = contributorClankerLimit(login, role);
         const running = contributorClankerRunning(login, role);
@@ -554,7 +556,6 @@
         return '<div class="clanker-role-option contrib-clanker-row">' +
           '<input type="checkbox" data-ux-tier="advanced" id="' + inputId + '"' +
           (isGranted ? ' checked' : '') +
-          (isPermitted ? '' : ' disabled') +
           ' data-change-action="setContributorClankerGrant" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,c"' +
           ' aria-describedby="' + inputId + '-note">' +
           '<label for="' + inputId + '">' + roleEsc + '</label>' +
@@ -598,8 +599,11 @@
     }
 
     // contributorClankerWrite PUTs the whole grant list through the settings
-    // endpoint (there is no third endpoint). The list is rebuilt from the
-    // server's flattened map, so a save never drops another identity's grant.
+    // endpoint. The list is rebuilt from the server's flattened map, so a save
+    // never drops another identity's grant. A grant for a role the hive does
+    // not permit yet would be refused there, so it goes through the authorize
+    // action instead: the server adds the role and the grant in one save, and
+    // this page's possibly stale copy of the role list is never written back.
     async function contributorClankerWrite(login, role, granted, maxRunners) {
       login = String(login || '').trim().toLowerCase();
       role = String(role || '').trim().toLowerCase();
@@ -619,17 +623,28 @@
         grants.push(nextLimit > 0 ? { login: login, role: role, max_runners: nextLimit } : { login: login, role: role });
       }
       grants.sort((a, b) => (a.role === b.role ? (a.login < b.login ? -1 : a.login > b.login ? 1 : 0) : (a.role < b.role ? -1 : 1)));
+      const permitted = (Array.isArray(_clankerAgent.roles_permitted) ? _clankerAgent.roles_permitted : [])
+        .map(r => String(r || '').toLowerCase());
+      const permits = granted && !permitted.includes(role);
       try {
-        const res = await fetch('/api/config/governor/hub', {
-          method: 'PUT',
-          headers: _inceptionAuthHeaders(),
-          body: JSON.stringify({ clanker_agent_grants: grants }),
-        });
+        const res = permits
+          ? await fetch('/api/contribute/clanker-grant', {
+            method: 'POST',
+            headers: _inceptionAuthHeaders(),
+            body: JSON.stringify({ login: login, role: role, action: 'authorize' }),
+          })
+          : await fetch('/api/config/governor/hub', {
+            method: 'PUT',
+            headers: _inceptionAuthHeaders(),
+            body: JSON.stringify({ clanker_agent_grants: grants }),
+          });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
+          resetContributorClankerCheckbox(login, role);
           await hiveAlert('Failed to save the ClankeR grant: ' + (err.error || res.statusText));
           return;
         }
+        if (permits) _clankerAgent.roles_permitted = permitted.concat(role).sort();
         const roles = _clankerGrantsByLogin.get(login) || new Set();
         if (granted) roles.add(role); else roles.delete(role);
         if (roles.size) _clankerGrantsByLogin.set(login, roles); else _clankerGrantsByLogin.delete(login);
@@ -639,8 +654,17 @@
         renderContributors(_cachedContributors);
         restoreContributorClankerFocus(login, role);
       } catch (e) {
+        resetContributorClankerCheckbox(login, role);
         await hiveAlert('Error saving the ClankeR grant: ' + e.message);
       }
+    }
+
+    // resetContributorClankerCheckbox puts a role's checkbox back to the saved
+    // grant after a refused save. The browser already flipped it, and a
+    // re-render would not help: the markup is unchanged, so it is skipped.
+    function resetContributorClankerCheckbox(login, role) {
+      const el = document.getElementById(contributorClankerInputID(login, role));
+      if (el) el.checked = contributorClankerGranted(login).has(role);
     }
 
     function setContributorClankerGrant(login, role, granted) {
