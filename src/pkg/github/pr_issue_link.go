@@ -667,6 +667,26 @@ func ClosingContradictions(body, repo string) []int {
 	return out
 }
 
+// CommitClosingContradictions returns each repo issue in commitRefs (the
+// numbers the commit messages on a PR's head close, as GitHubClosingRefs
+// returns them) that body says stays open or is only partly done, by the
+// same wording ClosingContradictions reads (hivecommons/hive#26452): the
+// messages land with the merge, so GitHub closes an issue the body keeps
+// open. The result keeps commitRefs' order; nil means none.
+func CommitClosingContradictions(body, repo string, commitRefs []int) []int {
+	if body == "" || len(commitRefs) == 0 {
+		return nil
+	}
+	text := stripClosingFalsePositiveText(body)
+	var out []int
+	for _, n := range commitRefs {
+		if issueStaysOpenPhrase(text, n) || referenceLineSaysPartial(text, repo, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // referenceLineSaysPartial reports whether one line of text references
 // repo#issue without closing it and also says the work is partial.
 func referenceLineSaysPartial(text, repo string, issue int) bool {

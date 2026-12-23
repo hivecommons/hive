@@ -3292,6 +3292,13 @@ backticks. When the hive builds the squash message it rewrites a reference
 quoted in code, so `Fixes #12` given as an example lands as `Fixes issue 12`
 and closes nothing. A closing trailer outside code is kept.
 
+A closing trailer in a commit message is not kept when the PR body says that
+issue stays open (`#N stays open`, or a `Refs #N` / `Part of #N` line that says
+the work is partial): the merge would close an issue the PR left open. The
+hive refuses the merge with `closing-contradiction-commit:#N` until the commit
+message is reworded or the body no longer says the issue stays open
+([#26452](https://github.com/hivecommons/hive/issues/26452)).
+
 ### Issues close only after the merge
 
 The hive never closes an issue for a pull request that has not merged. The
