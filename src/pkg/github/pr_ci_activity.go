@@ -24,6 +24,11 @@ type PRCIActivity struct {
 	// WorkflowApproval names workflow runs on this head that GitHub holds
 	// behind its approve-workflows gate; nil when none were observed.
 	WorkflowApproval *PRWorkflowApproval `json:"workflow_approval,omitempty"`
+	// WorkflowApprovalUnknown is true when the approval probe was wanted for
+	// this head and its workflow-run listing failed (a GitHub error, or a
+	// read refused by API pacing). Whether runs are held is then not known,
+	// which is different from a listing that found none.
+	WorkflowApprovalUnknown bool `json:"workflow_approval_unknown,omitempty"`
 	// WorkflowStartupFailures names workflow runs on this head that GitHub
 	// refused to start (startup_failure): they create no check runs, so a
 	// required check they produce is absent for good, not merely not yet

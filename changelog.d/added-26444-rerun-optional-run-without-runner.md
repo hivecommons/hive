@@ -1,0 +1,1 @@
+- With `auto_merge.ci_rerun.enabled`, the hive now also re-runs an optional workflow run that ended `failure` only because GitHub never gave its jobs a runner ("The job was not acquired by Runner ..."), at most `max_per_head` times, instead of leaving the pull request at the merge gate until a person presses re-run ([#26444](https://github.com/hivecommons/hive/issues/26444)).

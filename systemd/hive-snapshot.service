@@ -50,6 +50,12 @@ NoNewPrivileges=yes
 ProtectSystem=full
 PrivateDevices=yes
 RestrictSUIDSGID=yes
-TimeoutStartSec=120
+# TimeoutStartSec must exceed the script's own Netlify wait plus clone/build
+# time (#26070): publish-snapshot.sh polls `gh pr checks` for up to
+# NETLIFY_TIMEOUT_SECONDS=600, and at 120 systemd killed it mid-loop — the
+# snapshot PR stayed open, auto-merge was never enabled, and the script's own
+# timeout branch (the one path that sent the ntfy alert) never ran. 900s =
+# the 600s wait plus headroom for clone, build and PR creation.
+TimeoutStartSec=900
 StandardOutput=journal
 StandardError=journal

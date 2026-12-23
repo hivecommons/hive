@@ -577,6 +577,7 @@
       box-shadow: 0 4px 12px rgba(0,0,0,0.4); line-height: 1.4;
       pointer-events: none;
     }
+    .config-tip-host .config-tooltip { display: none; }
     .config-tooltip-portal { display: block; position: fixed; }
     /* The author `display: block` above outranks the UA `[hidden] { display: none }`
        rule, so without this the portal stayed on screen after `portal.hidden = true`. */
@@ -830,5 +831,14 @@
     .contrib-clanker-body { display: flex; flex-direction: column; gap: var(--sp-2); }
     .contrib-clanker-body[hidden] { display: none; }
     .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
-    .contrib-clanker .clanker-role-note { flex-basis: 100%; }
+    .contrib-clanker .clanker-role-note { flex-basis: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    /* A role the hive does not permit: greyed box and label, never mistaken for
+       an empty clickable one. The hint keeps full contrast. The box ignores the
+       pointer so hovering it reaches the row (some browsers send no mouse
+       events from a disabled input), which carries the cursor and tooltip. */
+    .contrib-clanker-locked { cursor: not-allowed; }
+    .contrib-clanker-locked input[type="checkbox"] { pointer-events: none; opacity: 0.4; filter: grayscale(1); }
+    .contrib-clanker-locked label { cursor: not-allowed; color: var(--muted); opacity: 0.7; }
+    .contrib-clanker-locked .clanker-role-note a { color: var(--blue); text-decoration: underline; cursor: pointer; }
+    .contrib-clanker-locked:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }

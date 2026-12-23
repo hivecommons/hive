@@ -98,7 +98,7 @@ func (s *Server) handleRepoItemReleaseQueue(ctx context.Context, w http.Response
 	s.contributeHub.ReleaseToQueue(RerouteRequest{
 		Repo: repoFull, Number: number, HeadSHA: facts.HeadSHA, Title: facts.Title, URL: facts.URL, OpenedAt: facts.OpenedAt,
 		Author: facts.Author, By: user, Reason: reason, Check: check,
-		HumanChangesRequested: strings.Contains(rec.Reason, "changes_requested") || strings.Contains(rec.Reason, "changes-requested"),
+		HumanChangesRequested: reasonNamesChangesRequested(rec.Reason),
 	})
 	s.audit.LogRecord(user, auditRepoItemDecisionReleaseQueue, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "type", "pr", "author", facts.Author, "label_cleared", strconv.FormatBool(cleared.label), "forced_cleared", strconv.FormatBool(cleared.forced), "reroute_cleared", strconv.FormatBool(cleared.reroute)), "", repoFull, number)
 	result := repoItemDecisionResult(repoFull, number, "pr", repoItemDecisionReleaseQueue, comment, "", "", nil)

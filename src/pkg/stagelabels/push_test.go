@@ -47,6 +47,13 @@ func TestStoreNotePushWebhook(t *testing.T) {
 	if rec, _ := s.Get(key); !rec.LastPushAt.Equal(now) || rec.LastPushSha != "ccc3333" {
 		t.Fatalf("future push instant must clamp to now: %+v", rec)
 	}
+	// An older read landing late must not move the head backward.
+	if s.NotePush(key, "bbb2222", now.Add(-time.Minute)) {
+		t.Fatal("a push older than the last booked one must be refused")
+	}
+	if rec, _ := s.Get(key); rec.LastPushSha != "ccc3333" {
+		t.Fatalf("stale push moved the head back: %+v", rec)
+	}
 	// The sweep re-stages the PR to 070 on the pushed head: the push stays
 	// on record, the waiting clock stops.
 	s.Observe(key, ReviewPending, "ci-pending")

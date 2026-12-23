@@ -277,6 +277,8 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		withheldReasonReviewNotGranted:              cardBandNotWork,
 		withheldReasonPRSuperseded:                  cardBandDecide,
 		withheldReasonPRNoWorkNeeded:                cardBandToClose,
+		withheldReasonMergeTrainWaits:               cardBandQueued,
+		withheldReasonInPodAdjudicator:              cardBandWorking,
 		contributorAdmissionReasonHeld:              cardBandHumanHold,
 		contributorAdmissionReasonAwaitingTriage:    cardBandWaitingOnItem,
 		filterUnsupportedForge:                      cardBandNotWork,

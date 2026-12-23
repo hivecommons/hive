@@ -599,7 +599,7 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 }
 
 // selectTaskInTurn is the selection itself: fix queue, issues, lane rework.
-func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) *WSMessage {
+func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) (handed *WSMessage) {
 	// hivecommons/hive#12805: an invalid or not-yet-acknowledged contributor
 	// repository scope fails closed — nothing is leased or minted at all.
 	if reason := repoScopeGateReason(c); reason != "" {
@@ -610,6 +610,18 @@ func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) *WSMessage 
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg
 	}
+	// hivecommons/hive#26131: Drain mode holds producers. A relay whose role
+	// is `produces` is handed nothing, issue or rework, until it ends.
+	if msg := h.producerDrainGate(c); msg != nil {
+		return msg
+	}
+	// hivecommons/hive#26195: the governor's cadence paces a Clanker-run
+	// role as it paces the hive agent of that role. A role that is not due
+	// is handed nothing; a task that does go out is the role's turn.
+	if msg := h.roleCadenceGate(c); msg != nil {
+		return msg
+	}
+	defer func() { h.noteRoleTurnHandedOut(c, handed) }()
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
 	// before any new issue at every task boundary. The one exception is the
@@ -929,7 +941,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// selector. Refuse here with a reason that names the route, so
 			// a relay authenticating with the role is not handed CI-labelled
 			// issues by keyword (the issue match refuses the lane kind too).
-			if lane.Kind == clankerLaneCIQueue {
+			if lane.Kind == clankerLaneCIQueue || lane.Kind == clankerLaneAdjudication {
 				lane = clankerLane{Kind: clankerLaneNone, Reason: "its work is pull requests on GET /api/contribute/role-work?role=" + requestedRole + ", not issues"}
 			}
 			if lane.Kind == clankerLaneNone {
@@ -2041,9 +2053,28 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		integrationKeys = append(integrationKeys, c.ref.Key())
 	}
 	integrationRanks := h.server.integrationAgingRanks(integrationKeys)
+	// Priority issues first, right after the operator's pin
+	// (hivecommons/hive#26453): the lanes' order (arrangeLanePriority),
+	// read from the hive's one classifier. When ordinary_after priority
+	// issues in a row were handed out for this role, ordinaryDue turns the
+	// two classes round for this ask so ordinary issues are not starved.
+	// With hub.priority_items off priorityIssue stays empty and ordinaryDue
+	// false: every candidate is in one class and the order is unchanged.
+	relayPrio, ordinaryDue := h.relayPriorityState(requestedRole)
+	priorityIssue := make(map[string]bool, len(candidates))
+	if relayPrio.Active() {
+		for _, cand := range candidates {
+			if h.server.rotationPriorityItem(relayPrio, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser) {
+				priorityIssue[cand.ref.Key()] = true
+			}
+		}
+	}
 	sort.SliceStable(ownFirst, func(i, j int) bool {
 		if ri, rj := orderRank(ownFirst[i]), orderRank(ownFirst[j]); ri != rj {
 			return ri < rj // operator-pinned (lower rank) sorts ahead
+		}
+		if ci, cj := relayPriorityClass(priorityIssue[ownFirst[i].ref.Key()], ordinaryDue), relayPriorityClass(priorityIssue[ownFirst[j].ref.Key()], ordinaryDue); ci != cj {
+			return ci < cj // priority issues ahead, or ordinary ones when one is due
 		}
 		// The repository's ONE issue order: end-user first, then priority tier
 		// and label, then oldest first. The lane endpoint sorts by the same key
@@ -2356,6 +2387,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			return nil
 		}
 	}
+
+	// The hand-out is committed: count it for the ordinary-item guard
+	// (hivecommons/hive#26453). Still under selectMu, so the next
+	// selection reads the new count.
+	h.noteRelayHandOut(requestedRole, priorityIssue[chosen.ref.Key()])
 
 	// The claim is committed and visible to every other selection; nothing below
 	// touches the shared selection state, so the fleet-wide lock is released

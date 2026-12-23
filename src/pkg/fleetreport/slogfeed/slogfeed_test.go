@@ -304,6 +304,34 @@ func TestSelfUpgradeBoundedRetryStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#26494: the trust-prompt watcher WARNs every time it finds
+// a Claude Code permission dialog on a pane that is meant to run with
+// --dangerously-skip-permissions (five in 10m on a production spoke), and the
+// operator-launch variant WARNs while deliberately leaving the dialog alone.
+// Both belong to the claude_permission_dialog class — a launch-posture
+// failure worth a named report — not to unclassified_error_repeated.
+func TestClaudePermissionDialogWarnFeedsOwnClass(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	logger.Warn("Claude Code permission dialog on screen; the agent is meant to run with --dangerously-skip-permissions — answering option 1",
+		"agent", "telemetry", "dialog", "Do you want to proceed?", "option", "1")
+	logger.Warn("Claude Code permission dialog on screen; launch_cmd does not declare --dangerously-skip-permissions, leaving it for the operator",
+		"agent", "telemetry", "dialog", "Do you want to proceed?")
+	if len(*seen) != 2 {
+		t.Fatalf("observations = %+v, want both dialog warnings", *seen)
+	}
+	for _, o := range *seen {
+		if o.class != fleetreport.ClassClaudePermissionDialog {
+			t.Fatalf("class = %q for %q, want %q", o.class, o.message, fleetreport.ClassClaudePermissionDialog)
+		}
+	}
+	if !strings.Contains((*seen)[0].diagnostics, "agent=telemetry") || !strings.Contains((*seen)[0].diagnostics, "dialog=Do you want to proceed?") {
+		t.Fatalf("diagnostics lost the agent or dialog: %q", (*seen)[0].diagnostics)
+	}
+	if n := strings.Count(out.String(), "permission dialog on screen"); n != 2 {
+		t.Fatalf("local logs lost a dialog warning: %s", out.String())
+	}
+}
+
 // #21807: the self-report publisher's own delivery failure is not a hive
 // defect. A transient transport error (the upstream is briefly unreachable;
 // the publisher retries it with backoff) stays in local logs, and a
@@ -1205,6 +1233,18 @@ func TestGitHubRateLimitStormLogsWithoutFleetReport(t *testing.T) {
 		{16784, "issue activity fetch skipped", []any{"repo", "xfce-linux", "error", "github REST budget below reserve 500; skipping issue activity for xfce-linux"}},
 		{16784, "CI trail fetch skipped", []any{"error", "github REST budget below reserve 500; skipping CI trail for org/repo#1"}},
 		{21714, "skipping MTTR issue fetch; GitHub REST budget below reserve", []any{"issue", 1639, "reserve", 500}},
+		// hivecommons/hive#26218: below github.api_critical the transport
+		// refuses the stage pass's commit read without reaching GitHub; the
+		// DCO check WARNs once per pass until the reset and self-reported as
+		// unclassified_error_repeated.
+		{26218, "stage labels: dco commit check failed", []any{"repo", "quorum", "pr", 297, "error", `listing commits for hivecommons/quorum#297: Get "https://api.github.com/repos/hivecommons/quorum/pulls/297/commits?per_page=100": github pacing: request refused below the GitHub API critical reserve (caller hive:stage_labels, 248 core calls left, critical 250, reset in 8m59s)`}},
+		// hivecommons/hive#26461: the same reserve refusal reached the
+		// fork-pr automation sweep's PR listing on a hive built before
+		// #26240 (the sweep's reads are PacingNormal, so below
+		// github.api_critical the transport refuses them); the sweep
+		// WARNed once per tick until the reset and self-reported as
+		// unclassified_error_repeated.
+		{26461, "fork-pr automation sweep failed", []any{"error", `listing open PRs for hivecommons/spektacular: Get "https://api.github.com/repos/hivecommons/spektacular/pulls?per_page=100&state=open": github pacing: request refused below the GitHub API critical reserve (caller hive, 249 core calls left, critical 250, reset in 4s)`, "cause", "tick"}},
 	}
 	for _, tc := range cases {
 		logger, seen, out := newFeed(t)

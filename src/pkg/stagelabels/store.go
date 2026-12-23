@@ -1417,7 +1417,9 @@ func (r Record) ReworkPushed() (head string, at time.Time, ok bool) {
 // store already knows (the enumerate's ActivityHead, or the last push) is
 // not one, and nothing is booked for a record whose head was never seen
 // — a first read cannot tell a push from the initial head. A zero or
-// future instant reads as now.
+// future instant reads as now. Booking is monotonic: a read whose instant is
+// not after the last booked push is an older read landing late, and is
+// refused so it cannot move the record's head backward.
 func (s *Store) NotePush(key, sha string, at time.Time) bool {
 	sha = strings.TrimSpace(sha)
 	if sha == "" {
@@ -1439,6 +1441,9 @@ func (s *Store) NotePush(key, sha string, at time.Time) bool {
 	now := s.now()
 	if at.IsZero() || at.After(now) {
 		at = now
+	}
+	if r.LastPushSha != "" && !r.LastPushAt.IsZero() && !at.After(r.LastPushAt) {
+		return false
 	}
 	r.LastPushAt, r.LastPushSha = at, sha
 	s.items[key] = r
@@ -2907,6 +2912,12 @@ func (r Record) AdoptionForced() (string, bool) {
 // person's from then on, and no further fallback runs for that reason and
 // head.
 const StallActionNeedsHuman = "needs-human"
+
+// StallActionNeedsHumanLifted records that the hive lifted its own
+// StallActionNeedsHuman after the adjudicator cleared the head. It keeps the
+// head's fallback budget spent (StallFallbackFor still matches, so no second
+// fallback) and stops the lift from re-running on a stale label view.
+const StallActionNeedsHumanLifted = "needs-human-lifted"
 
 // StallFallbackFor reports the fallback already performed for reason's class
 // on head, if any. An empty or different recorded head does not match: a new

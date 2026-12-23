@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -44,6 +43,9 @@ type producerHoldState struct {
 	SetBy      string   `json:"set_by,omitempty"`
 	SetAt      string   `json:"set_at,omitempty"`
 	Producers  []string `json:"producers,omitempty"`
+	// Exempt is the list of roles Drain mode never holds
+	// (governor.drain_exempt_roles, brainstorm by default).
+	Exempt []string `json:"exempt,omitempty"`
 }
 
 // producerHoldStatus is the reduced Drain mode summary attached to non-owner
@@ -51,10 +53,16 @@ type producerHoldState struct {
 // engaged. Owner-only metadata (reason, set_by, set_at, producers) stays behind
 // GET /api/producers/hold (requireOwnerRole) and settings_read section
 // producer_hold.
+//
+// GET /api/status additionally carries Reason and SetBy for a verified owner
+// (producerHoldStatusFor), so the owner's roster can say why producers are
+// paused without a second request (hivecommons/hive#26131).
 type producerHoldStatus struct {
 	Engaged    bool   `json:"engaged"`
 	Until      string `json:"until,omitempty"`
 	SavedCount int    `json:"saved_count"`
+	Reason     string `json:"reason,omitempty"`
+	SetBy      string `json:"set_by,omitempty"`
 }
 
 // producerHoldRequest is the POST body. Exactly one of for_s, until or neither
@@ -94,6 +102,7 @@ func producerHoldStateFor(cfg *config.Config) producerHoldState {
 		return producerHoldState{}
 	}
 	st := producerHoldStateOf(cfg.Governor)
+	st.Exempt = cfg.Governor.EffectiveDrainExemptRoles()
 	if !st.Engaged {
 		st.Producers = producerAgents(cfg)
 	}
@@ -107,7 +116,7 @@ func producerAgents(cfg *config.Config) []string {
 	seen := map[string]bool{}
 	for _, mode := range cfg.Governor.Modes {
 		for agent := range mode.Cadences {
-			if agentQueueEffect(cfg, agent) == autobalance.Produces {
+			if drainHoldsAgent(cfg, agent) {
 				seen[agent] = true
 			}
 		}
@@ -349,7 +358,9 @@ func (s *Server) producerHoldEngage(until *time.Time, hasDeadline, extend bool, 
 			continue
 		}
 		for agent, cad := range mode.Cadences {
-			if agentQueueEffect(s.deps.Config, agent) != autobalance.Produces {
+			// Producers only, and never an exempt role
+			// (governor.drain_exempt_roles; hivecommons/hive#26131).
+			if !drainHoldsAgent(s.deps.Config, agent) {
 				continue
 			}
 			if saved[modeName] == nil {
@@ -458,8 +469,8 @@ func (s *Server) producerHoldRelease(user, via string) (producerHoldState, error
 }
 
 // reconcileProducerHold runs on each status assembly: it auto-releases an
-// expired hold and reasserts or clears the Drain mode alert. It does no work
-// when the hold is off.
+// expired hold, pauses producers the hold newly holds (below), and reasserts
+// or clears the Drain mode alert. It does no work when the hold is off.
 func (s *Server) reconcileProducerHold() {
 	if s.deps == nil || s.deps.Config == nil {
 		s.ClearSystemAlert(producerHoldAlertID)
@@ -476,7 +487,101 @@ func (s *Server) reconcileProducerHold() {
 		s.ClearSystemAlert(producerHoldAlertID)
 		return
 	}
+	s.pauseNewlyHeldProducers()
 	s.AddSystemAlert(producerHoldAlertID, producerHoldAlertSeverity, producerHoldMessage(gov.ProducerHold))
+}
+
+// pauseNewlyHeldProducers pauses every producer Drain mode holds whose
+// cadence is still running and was not saved when the hold engaged. The
+// engage scan runs only on the FIRST engage, so a hold that was already
+// engaged when this hive upgraded (or when an operator changed a
+// queue_effect or governor.drain_exempt_roles entry) never scanned agents
+// that became producers after it: their cadences kept running while every
+// Drain gate refused their work, and the roster left them unmarked. Each is
+// paused and its cadence saved exactly as an engage saves it, so a release
+// restores it and producerHoldSavedRunning marks the row. A cadence that is
+// already paused, and an agent already in Saved, are left alone: the first
+// was paused before the hold and must stay unmarked, the second may have
+// been resumed by hand while the hold was on. It returns the number paused.
+func (s *Server) pauseNewlyHeldProducers() int {
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+
+	gov := &s.deps.Config.Governor
+	hold := gov.ProducerHold
+	now := time.Now().UTC()
+	if !gov.ProducerDrainActive(now) {
+		return 0
+	}
+
+	prevHold := hold
+	// hold.Saved is a map shared with prevHold: copy it before the first new
+	// entry is added, so the rollback below restores the original by
+	// assignment and the failed save leaves no half-updated snapshot behind.
+	savedCopy := make(map[string]map[string]config.Cadence, len(hold.Saved))
+	for modeName, agents := range hold.Saved {
+		cpy := make(map[string]config.Cadence, len(agents))
+		for agent, cad := range agents {
+			cpy[agent] = cad
+		}
+		savedCopy[modeName] = cpy
+	}
+	hold.Saved = savedCopy
+	prevCadences := deepCopyCadences(gov)
+
+	paused := 0
+	for modeName, mode := range gov.Modes {
+		if mode.Cadences == nil {
+			continue
+		}
+		changed := false
+		for agent, cad := range mode.Cadences {
+			if cad.IsPaused() {
+				continue
+			}
+			if _, saved := hold.Saved[modeName][agent]; saved {
+				continue
+			}
+			if !drainHoldsAgent(s.deps.Config, agent) {
+				continue
+			}
+			// savedCopy is non-nil, but a mode with nothing saved yet has no
+			// inner map to write into.
+			if hold.Saved[modeName] == nil {
+				hold.Saved[modeName] = map[string]config.Cadence{}
+			}
+			hold.Saved[modeName][agent] = cad
+			mode.Cadences[agent] = producerHoldActionPause
+			gov.ClaimCadenceOwnership(modeName, agent)
+			paused++
+			changed = true
+		}
+		if changed {
+			gov.Modes[modeName] = mode
+		}
+	}
+	if paused == 0 {
+		return 0
+	}
+	gov.ProducerHold = hold
+
+	if _, err := s.saveConfigStrict(); err != nil {
+		restoreCadences(gov, prevCadences)
+		gov.ProducerHold = prevHold
+		if s.logger != nil {
+			s.logger.Error("failed to persist newly held producer cadences", "error", err)
+		}
+		return 0
+	}
+
+	s.AuditLog("system", "producer_hold", auditDetail(
+		"engaged", "true",
+		"paused", fmt.Sprintf("%d", paused),
+		"modes", fmt.Sprintf("%d", len(hold.Saved)),
+		"via", "reconcile",
+	), "")
+	s.refreshAndPersist()
+	return paused
 }
 
 // deepCopyCadences deep-copies every mode's cadence map so a failed save can

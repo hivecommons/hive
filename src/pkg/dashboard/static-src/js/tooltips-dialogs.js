@@ -1,6 +1,7 @@
     // ── Shared help-tooltip helper ──
     // Every `.config-info` trigger (card "?" marks, settings help marks, Overview
-    // ⓘ terms) renders its `.config-tooltip` into one body-level fixed portal.
+    // ⓘ terms), and every `.config-tip-host` (an element that explains itself
+    // without a mark), renders its `.config-tooltip` into one body-level fixed portal.
     // Contract: hover opens after a short delay, focus opens immediately, moving
     // into the portal keeps it open (some tooltips carry buttons/links), leaving
     // both trigger and portal hides after a short grace, and Escape / outside
@@ -78,6 +79,12 @@
       portal.innerHTML = sourceTip.innerHTML;
       portal.hidden = false;
       info.setAttribute('aria-describedby', portal.id);
+      // A host's title is its fallback; drop it while the portal shows, or the
+      // browser draws the same text a second time.
+      if (info.classList.contains('config-tip-host') && info.title) {
+        info.dataset.tipTitle = info.title;
+        info.removeAttribute('title');
+      }
       const rect = info.getBoundingClientRect();
       const tipW = portal.offsetWidth || CONFIG_TOOLTIP_DEFAULT_WIDTH_PX;
       let left = rect.left + rect.width / 2 - tipW / 2;
@@ -114,6 +121,10 @@
       if (info) {
         if (_configTooltipOriginalDescribedBy) info.setAttribute('aria-describedby', _configTooltipOriginalDescribedBy);
         else info.removeAttribute('aria-describedby');
+        if (info.dataset && info.dataset.tipTitle) {
+          info.title = info.dataset.tipTitle;
+          delete info.dataset.tipTitle;
+        }
       }
       _configTooltipTrigger = null;
       _configTooltipOriginalDescribedBy = '';
@@ -132,7 +143,7 @@
     }
 
     function configTooltipPointerOver(target) {
-      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger') : null;
+      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger, .config-tip-host') : null;
       if (info) { scheduleConfigTooltipOpen(info); return; }
       if (configTooltipOwns(target)) { cancelConfigTooltipClose(); return; }
       // Pointer is over something else: a sibling, a modal overlay that now
@@ -142,13 +153,13 @@
 
     function configTooltipPointerOut(target, relatedTarget) {
       if (configTooltipOwns(relatedTarget)) return;
-      if (relatedTarget && relatedTarget.closest && relatedTarget.closest('.config-info, .contributor-online-trigger')) return;
-      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger') : null;
+      if (relatedTarget && relatedTarget.closest && relatedTarget.closest('.config-info, .contributor-online-trigger, .config-tip-host')) return;
+      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger, .config-tip-host') : null;
       if (info || configTooltipOwns(target)) scheduleConfigTooltipHide();
     }
 
     function configTooltipFocusIn(target) {
-      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger') : null;
+      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger, .config-tip-host') : null;
       if (info) { positionConfigTooltip(info); return; }
       if (configTooltipOwns(target)) { cancelConfigTooltipClose(); return; }
       if (configTooltipIsOpen()) hideConfigTooltip();

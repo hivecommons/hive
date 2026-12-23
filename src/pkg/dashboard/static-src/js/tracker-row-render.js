@@ -77,6 +77,41 @@
       </div>${typeof stageTrackerGroupColumnsHtml === 'function' ? stageTrackerGroupColumnsHtml(g, groupWorkflow, stages, ctx) : ''}`;
     }
 
+    // ---- left-edge row tabs (HAM) -------------------------------------
+    // The row's left edge carries a notebook-page tab for two states, both
+    // already in the payload: the operator's ★ (per-user, `ctx.starred`)
+    // and an issue an end-user customer filed (`item.end_user_issue`, the
+    // hive's own end-user classification that also sorts these rows
+    // first). No new backend field: the tab reflects data the row already
+    // has. A row can be both; there the priority tab is the base and the
+    // starred state rides inside it (an amber stripe plus the ★ glyph).
+    // Pure: which tab a row earns.
+    function stageTrackerRowTabFlags(item, ctx) {
+      const starred = typeof stageTrackerItemStarred === 'function' ? stageTrackerItemStarred(item, ctx && ctx.starred) : false;
+      const priority = !!item && item.kind === 'issue' && item.end_user_issue === true;
+      return { starred: starred, priority: priority };
+    }
+    // Pure: the row's tab classes ('' when it earns none). `ham-tabbed`
+    // marks a row that draws the tab; the variants name the meaning.
+    function stageTrackerRowTabClass(item, ctx) {
+      const f = stageTrackerRowTabFlags(item, ctx);
+      if (!f.starred && !f.priority) return '';
+      return ' ham-tabbed' + (f.priority ? ' ham-tab-priority' : '') + (f.starred ? ' ham-tab-starred' : '');
+    }
+    // Pure: the tab itself — decoration only (absolutely positioned in the
+    // channel the row always reserves, so it never changes the row's width
+    // or reflows its content). Accessibility never depends on colour: the
+    // glyph (★ / !) and the aria-label both name the meaning. The existing
+    // star button keeps its own aria-pressed alongside this.
+    function stageTrackerRowTabHtml(item, ctx) {
+      const f = stageTrackerRowTabFlags(item, ctx);
+      if (!f.starred && !f.priority) return '';
+      const label = f.priority && f.starred ? 'End-user priority and starred'
+        : f.priority ? 'End-user priority (filed by an end-user customer)'
+          : 'Starred';
+      return `<span class="ham-tab${f.priority ? ' ham-tab-priority' : ''}${f.starred ? ' ham-tab-starred' : ''}" role="img" aria-label="${esc(label)}" title="${esc(label)}"><span class="ham-tab-glyph" aria-hidden="true"></span></span>`;
+    }
+
     // Row = title line (number, title, chips, since) + thin strip. Non-active
     // chevrons carry only a grey icon; the active one carries words.
     // Everything else is in the tooltip on the row's own #N link: the issue
@@ -251,7 +286,8 @@
           actionsHtml: typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : ''
         });
       }
-      return `<div class="ham-row${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : ''}${trainClass}${prepClass}${sharedCls}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
+      return `<div class="ham-row${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : ''}${trainClass}${prepClass}${sharedCls}${typeof stageTrackerRowTabClass === 'function' ? stageTrackerRowTabClass(item, ctx) : ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
+        ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">
           ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(item) : '') + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}

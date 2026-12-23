@@ -641,8 +641,10 @@ both are wrong.
 `GET /api/integration-orchestration` reports under `journal` the lock
 generation, `superseded_records` (records replay did not fold because a
 replaced writer wrote them), `superseded_head` (the journal path holds a
-replaced writer's file and is being read from its live link) and
-`torn_tail_bytes`.
+replaced writer's file and is being read from its live link),
+`torn_tail_bytes` and `owner_write_failures` (how many times this process
+took the lock but could not write its holder record into the lock file; the
+lock was still held, and each one is also a warning in the log).
 
 The lock is not fair: a waiter polls, so under sustained contention from
 several writers that never pause, one of them can wait out `lock_wait` and be
@@ -657,17 +659,17 @@ while a lock is busy, `warn` for 24 hours after a replacement or while a
 replacement cannot be done. The same bounded wait (10 seconds) and reporting
 apply to the other state lock files that go through `pkg/filelock`: the lane
 claim ledger (2 seconds), bead stores, merge lane records, review evidence,
-base preparation, the mutation claim ledger, retro lessons, the doctor ledger
+the `base-preparation` store, the mutation claim ledger, retro lessons, the doctor ledger
 and the hivectl profiles file. Those are not replaced automatically.
 
-## Existing preparation visibility
+## Existing merge train visibility
 
 The inspector composes the existing cached
 `/api/stage-tracker.base_preparation` DTO and cached hotspot source; it adds no
 tracker polling, store reader, queue seats or preparation priority algorithm.
 Current preparation ownership/backlog, inactive tickets and unverified tickets
 are not ready-train membership or native queue entries. The standalone
-preparation visibility and bounded review-owner handoff remain useful with this
+merge train visibility and bounded review-owner handoff remain useful with this
 layer OFF. Source landing is not publication or runtime rollout.
 
 ## Design evidence and exclusions
@@ -918,7 +920,7 @@ The activity monitor adds bounded cached, archive-free captions to matching
 actual root/nested PR rows only. Exact repository, PR, full author head and base
 must match; a proof for A+B does not become A's proof. Captions distinguish stale
 unknown observations and technical success from live merge permission. Existing
-stages, sorting/filtering/tree, inline preparation rails and native queue region
+stages, sorting/filtering/tree, inline merge train rails and native queue region
 remain unchanged; there is no second gold/reference panel or new poller.
 
 There is **no claim of 5,000/day or a live candidate benchmark** from source CI,

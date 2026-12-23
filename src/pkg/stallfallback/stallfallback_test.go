@@ -302,3 +302,74 @@ func TestFailedRunFlapStillFiresFallback(t *testing.T) {
 		t.Fatalf("Next = (%q, ok=%v), want needs-human for a failed run that keeps flapping", action, ok)
 	}
 }
+
+func TestNextLiftedNeedsHumanIsTerminal(t *testing.T) {
+	reason, head := ReasonAuthorPermissionMissing, "abc123"
+	rec := stagelabels.Record{
+		History:     crux210History(),
+		StallReason: reason,
+		StallHead:   head,
+		StallAction: stagelabels.StallActionNeedsHumanLifted,
+	}
+	stall := Evaluate(rec, reason, head)
+	if !stall.Spent || !stall.Applied || string(stall.AppliedAction) != stagelabels.StallActionNeedsHumanLifted {
+		t.Fatalf("Evaluate = %+v, want spent with the lifted action applied", stall)
+	}
+	if action, _, ok := Next(rec, reason, head); ok {
+		t.Fatalf("Next after a lifted needs-human = %q, want no action (no re-park of the same head)", action)
+	}
+	// A new head is a new loop: the lift does not carry over.
+	if _, ok := rec.StallFallbackFor(reason, "other-head"); ok {
+		t.Fatal("lifted record answered for a different head")
+	}
+}
+
+// TestMergeQueueWaitFlapNeverFiresFallback pins hivecommons/hive#26348
+// (2026-12-23): an approved PR moved 050 -> 080 -> 050 -> 080 on one head
+// while a release was in progress, and the default rule labelled it
+// needs-human after 2 cycles. hivecommons/hive#26328 and #26027 were
+// parked the same way on base-refresh:refresh-slots-in-use. Both reasons
+// end without anyone acting, so the fallback must not fire on them.
+func TestMergeQueueWaitFlapNeverFiresFallback(t *testing.T) {
+	start := time.Date(2026, 12, 23, 8, 10, 41, 0, time.UTC)
+	head := "03c80f820314337aebc5ec684e3cf041fb76f3aa"
+	for _, reason := range []string{"release-in-progress", "base-refresh:refresh-slots-in-use"} {
+		history := []stagelabels.Hop{
+			hop(stagelabels.None, stagelabels.ReviewPending, reason, head, start),
+			hop(stagelabels.ReviewPending, stagelabels.AwaitingMergeAdmission, reason, head, start.Add(46*time.Minute+39*time.Second)),
+			hop(stagelabels.AwaitingMergeAdmission, stagelabels.ReviewPending, reason, head, start.Add(92*time.Minute+45*time.Second)),
+			hop(stagelabels.ReviewPending, stagelabels.AwaitingMergeAdmission, reason, head, start.Add(126*time.Minute+18*time.Second)),
+		}
+		if got, want := Cycles(history, reason, head), 2; got != want {
+			t.Fatalf("%s: Cycles = %d, want %d (the live count)", reason, got, want)
+		}
+		rec := stagelabels.Record{History: history, Reason: reason}
+		action, stall, ok := Next(rec, reason, head)
+		if ok || action != "" {
+			t.Fatalf("%s: Next = (%q, ok=%v), want no fallback while the merge lane is only waiting", reason, action, ok)
+		}
+		if stall.Spent {
+			t.Fatalf("%s: stall.Spent = true, want false", reason)
+		}
+	}
+}
+
+// TestOtherBaseRefreshReasonStillFiresFallback guards the neighbour: only
+// the two named waits are exempt. Any other base-refresh reason that flaps
+// is still a stall and still reaches a person.
+func TestOtherBaseRefreshReasonStillFiresFallback(t *testing.T) {
+	start := time.Date(2026, 12, 23, 8, 10, 41, 0, time.UTC)
+	head := "03c80f820314337aebc5ec684e3cf041fb76f3aa"
+	reason := "base-refresh:merge-guard"
+	history := []stagelabels.Hop{
+		hop(stagelabels.None, stagelabels.ReviewPending, reason, head, start),
+		hop(stagelabels.ReviewPending, stagelabels.AwaitingMergeAdmission, reason, head, start.Add(10*time.Minute)),
+		hop(stagelabels.AwaitingMergeAdmission, stagelabels.ReviewPending, reason, head, start.Add(20*time.Minute)),
+		hop(stagelabels.ReviewPending, stagelabels.AwaitingMergeAdmission, reason, head, start.Add(30*time.Minute)),
+	}
+	rec := stagelabels.Record{History: history, Reason: reason}
+	action, _, ok := Next(rec, reason, head)
+	if !ok || action != NeedsHuman {
+		t.Fatalf("Next = (%q, ok=%v), want needs-human for a base-refresh reason that is not a named wait", action, ok)
+	}
+}
