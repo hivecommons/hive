@@ -1,0 +1,1 @@
+- The dashboard's issue-activity rollup losing its GitHub connection (connection reset, unexpected EOF or a timeout) is now reported as a transient GitHub fetch instead of filing an `unclassified_error_repeated` self-report; the rollup already keeps its last snapshot and retries next refresh ([#26231](https://github.com/hivecommons/hive/issues/26231)).
