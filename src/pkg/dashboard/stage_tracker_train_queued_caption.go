@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -24,7 +25,7 @@ func stageTrackerApplyTrainQueuedCaption(it *StageTrackerItem) {
 	if it == nil || it.Kind != "pr" || stageByNumber(it.Stage) != stagelabels.ReviewPending {
 		return
 	}
-	if !strings.HasPrefix(strings.TrimSpace(it.Reason), basePreparationQueuedPrefix) {
+	if reason := strings.TrimSpace(it.Reason); !strings.HasPrefix(reason, basePreparationQueuedPrefix) && !strings.HasPrefix(reason, stageengineprstage.MergeTrainStackReasonPrefix) {
 		return
 	}
 	if !stageTrackerActivityOnHead(it, it.ReviewActivity) || it.ReviewActivity.State != "approved" {

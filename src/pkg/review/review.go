@@ -512,6 +512,7 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 		return nil, fmt.Errorf("review report must contain exactly one JSON object")
 	}
 	clampBookkeepingTitles(&report.AgentReport)
+	clampReviewerProse(&report.AgentReport)
 	if _, err := outputschema.Validate(agentReportJSON(report.AgentReport)); err != nil {
 		return nil, err
 	}

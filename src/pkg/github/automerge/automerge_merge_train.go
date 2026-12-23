@@ -424,6 +424,9 @@ type mergeTrainPlan struct {
 	// evaluates them on their normal path and the merge point holds one
 	// rather than merging past either rule (hivecommons/hive#17439).
 	issueTurns map[int]mergeTrainIssueTurn
+	// stackedBases are the bases whose ready members the stack orders.
+	stackedBases map[string]bool
+	stackWaits   map[int]string // see mergeTrainStackPlan
 }
 
 // group returns the train number rides in, if any.
@@ -433,12 +436,6 @@ func (p *mergeTrainPlan) group(number int) (*mergeTrainGroup, bool) {
 	}
 	g, ok := p.byNumber[number]
 	return g, ok
-}
-
-// isSibling reports whether number waits behind a front this pass.
-func (p *mergeTrainPlan) isSibling(number int) bool {
-	g, ok := p.group(number)
-	return ok && g.Front() != number
 }
 
 // isFront reports whether number leads a train this pass.
@@ -454,7 +451,7 @@ func (p *mergeTrainPlan) candidateOf(number int) (*mergeTrainGroup, bool) {
 		return nil, false
 	}
 	g, ok := p.candidates[number]
-	return g, ok && g.Front() > 0
+	return g, ok && g.Front() > 0 && !p.stacked(g.Base)
 }
 
 // isCandidate reports whether number shares a train's files this pass
@@ -535,6 +532,7 @@ func mergeTrainCandidate(prefilterReason string) bool {
 // train, so a failed read never blocks a merge the lane would have made.
 func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, repo string, prs []*gh.PullRequest, prefilter func(*gh.PullRequest) string) *mergeTrainPlan {
 	plan := &mergeTrainPlan{lane: lane, displayRepo: displayRepo, owner: owner, repo: repo, byNumber: map[int]*mergeTrainGroup{}, candidates: map[int]*mergeTrainGroup{}}
+	c.mergeTrainStackPlan(ctx, plan, prs)
 	c.observePROverlap(ctx, displayRepo, owner, repo, prs)
 	if !c.mergeTrainPolicyNow().Enabled || c == nil || c.gh == nil || c.observeOnly {
 		return plan
@@ -904,8 +902,10 @@ func mergeTrainSharedFiles(g *mergeTrainGroup, number int) []string {
 // tracker (so the row reads "In merge train · 3rd of 4") and logged at
 // debug only — the train's INFO line is the transition, not the wait.
 func (c *Engine) mergeTrainSkip(plan *mergeTrainPlan, number int) string {
-	g, _ := plan.group(number)
-	reason := mergeTrainSiblingReason(g, number)
+	reason := plan.stackWaits[number]
+	if g, _ := plan.group(number); reason == "" {
+		reason = mergeTrainSiblingReason(g, number)
+	}
 	c.debug("automerge skip", "repo", plan.displayRepo, "pr", number, "reason", reason, "lane", plan.lane)
 	return reason
 }
