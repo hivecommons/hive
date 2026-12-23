@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.374.1)
+
+### Changed
+
+- docs: correct stale v5 release-line status in ROADMAP and CONTRIBUTING (#26088)
+
 ## 2026-12-23 (v6.374.0)
 
 ### Added
