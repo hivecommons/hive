@@ -26,7 +26,7 @@ func TestPlanReviewDispatchYieldsToHeldPR(t *testing.T) {
 		}
 		return "alice#farm-w1", true
 	}
-	plan := planReviewDispatchWith(context.Background(), cfg, actionableWithPR("hive-bot"), mgr, nil, nil, held, discardLogger())
+	plan := planReviewDispatchWith(context.Background(), cfg, actionableWithPR("hive-bot[bot]"), mgr, nil, nil, held, discardLogger())
 	if len(plan.FixKicks) != 0 {
 		t.Fatalf("fix kicks = %+v, want none for a held PR", plan.FixKicks)
 	}
@@ -36,7 +36,7 @@ func TestPlanReviewDispatchYieldsToHeldPR(t *testing.T) {
 		t.Fatalf("exclusions = %+v, want the held-by-worker one naming the holder", plan.FixExclusions)
 	}
 
-	free := planReviewDispatchWith(context.Background(), cfg, actionableWithPR("hive-bot"), mgr, nil, nil, nil, discardLogger())
+	free := planReviewDispatchWith(context.Background(), cfg, actionableWithPR("hive-bot[bot]"), mgr, nil, nil, nil, discardLogger())
 	if len(free.FixKicks) != 1 || free.FixKicks[0].Agent != "scanner" {
 		t.Fatalf("fix kicks with no holder = %+v, want one for scanner", free.FixKicks)
 	}
