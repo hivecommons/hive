@@ -1201,6 +1201,9 @@ func noteIssueCoveringPR(client *Client, store *stagelabels.Store, key string, i
 // CoversOpenIssue: admission refuses a hive-authored non-closing reference
 // claim the agent-side duplicate guard deliberately keeps visible, so the
 // stage must read the reference as a cover too (040 with the partial reason).
+// A never-merge claim is attached the same way and the engine refuses it as
+// a cover (hivecommons/hive#25907): the issue derives its unclaimed stage
+// with the PR named in the reason, so the row stays workable.
 // A row that already carries a claim is left alone — that claim's decision
 // (a red+stale release, a reopen) is the guard's answer for this cycle — and
 // a row in any other bucket keeps it (coverSettlesBucket). The row's bucket

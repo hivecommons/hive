@@ -4310,7 +4310,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// #24113: a relay that has not worked out its model yet is admitted
 	// pending rather than refused; settleModelPending filters the name it
 	// reports later, and no work is assigned until then.
-	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort)
+	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort, msg.FusionTier)
 	modelPending := admission.modelPending
 	if admission.refusal != nil {
 		_ = sendJSON(s.conn, *admission.refusal)
@@ -4634,7 +4634,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"backend", auditRelayText(msg.CLIBackend), "model", auditRelayText(msg.Model), "tier", profile.TrustTier,
 		"relay_version", auditRelayText(declared.RelayProtocolVersion),
 		"relay_started_at", auditRelayText(declared.RelayStartedAt),
-		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort))
+		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort, msg.FusionTier))
 
 	h.logger.Info("[contribute-ws] authenticated",
 		"id", s.connID,
@@ -5506,7 +5506,16 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// provable: the credential leaves the hub only once acceptance is
 		// recorded, never bundled with the metadata. In EXPLICIT-accept mode the
 		// hub withholds here and waits for a task_accepted (handled below).
-		if !h.requireExplicitAccept() && !contributorSupportsQuotaPreflight(s.contributor) {
+		//
+		// A fix-pr task carries no task credential to withhold
+		// (hivecommons/hive#26397): an own-push fix uses the relay's own
+		// credential, and a lent one gets its key from deliverFixPushKey after
+		// task_accepted. Logging "credential withheld" here made every fix-pr
+		// dispatch look like a delivery problem when there was nothing to
+		// deliver.
+		if task.Kind == taskKindFixPR {
+			// Nothing to deliver or withhold for a fix-pr task.
+		} else if !h.requireExplicitAccept() && !contributorSupportsQuotaPreflight(s.contributor) {
 			h.deliverTaskCredential(s.contributor, "auto_accept")
 		} else {
 			h.logger.Info("[contribute-ws] credential withheld pending explicit acceptance",
@@ -6379,6 +6388,7 @@ func (c *ContributorConnection) setResolvedModelStatusLocked(status string) {
 // ledgers, rewards, and releasing the task.
 func (s *wsSession) handleTaskComplete(msg WSMessage) {
 	h := s.h
+	h.noteRoleTurnFinished(s.contributor, "ok")
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
 	// Terminal provenance is applied only once the frame is identified as a
@@ -7056,6 +7066,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 // cooldowns, and releasing the task.
 func (s *wsSession) handleTaskFailed(msg WSMessage) {
 	h := s.h
+	h.noteRoleTurnFinished(s.contributor, "failed")
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
 	// hivecommons/hive#14668: a failed fix is requeued with backoff (retried,
@@ -7749,7 +7760,24 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// long fix is never requeued mid-run (#24787 review) — but only while the
 	// holder keeps reporting progress: a quiet holder is revoked and its
 	// dispatch requeued (hivecommons/hive#24852).
-	h.sweepExpiredFixLeases(h.fixQueue())
+	//
+	// The sweep also clears dispatches whose HOLDER has no live presence, on
+	// the same tick (hivecommons/hive#25724). A raw in-flight record outlives
+	// the relay that never leased it, and one whose lease is still open but
+	// whose holder's presence expired is not work in progress either: the
+	// lane must not keep the PR withheld as in_flight and Release to the fix
+	// queue must not refuse it.
+	h.releaseOrphanedFixes(h.fixQueue(), now)
+
+	// The REST lane's claim registry has the same failure mode: a claim's TTL
+	// can outlive the worker's presence, and a claim whose holder is gone must
+	// not keep the item withheld. Sweep it on this tick so the next poll offers
+	// the item, even before a lane listing asks.
+	// The same sweep releases a claim whose item closed or merged
+	// (hivecommons/hive#25952).
+	if h.server != nil {
+		h.server.sweepLaneClaims(context.Background(), now)
+	}
 
 	// A run stage waiting on a taker must outlive leaseTTL; extend those
 	// BEFORE the prune below can drop them.

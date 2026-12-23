@@ -945,6 +945,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandDecide, code, "A fixer reported it as superseded by a merged pull request; close it or say what is left.")
 	case withheldReasonPRNoWorkNeeded:
 		return cardBand(cardBandToClose, code, "A fixer found nothing to change at this head; close it or say what is left.")
+	case withheldReasonMergeTrainWaits:
+		return cardBand(cardBandQueued, code, "It is a waiting member of a merge train; the hive rebases it when it reaches the front.")
 	case contributorAdmissionReasonIssueChurn:
 		prs := cardChurnPRs(item, row.repoFull, in.stash)
 		issueRepo := cardChurnIssueRepo(item, row.repoFull)

@@ -21,7 +21,7 @@ A plain issue or pull request is enough for a bug fix, a docs change, a dependen
 
 ### Older titles and tags
 
-Older RFCs use other prefixes: `[v5 RFC]` (for example #5480, and the `📝 [v5 RFC]` form on #16075) and `[v5] RFC:` (#5691, #5698). They are the same process: [CONTRIBUTING.md](../../CONTRIBUTING.md#branches) and [ROADMAP.md](../../ROADMAP.md#v5--current-stable-line) refer to `[v5 RFC]` issues gating structural changes on `v5`. Some RFCs carry `kind/design` as well as `proposal`. The hive treats an open issue with `proposal` or `kind/design`, or an unlabelled one whose title opens with `RFC:` or `[RFC]` after any leading emoji, and with no live claim, as **Open for discussion** (`stage/018-open-for-discussion`), not as agent work waiting to be picked up; see [stage labels](labels-and-control-signals/stage-labels.md).
+Older RFCs use other prefixes: `[v5 RFC]` (for example #5480, and the `📝 [v5 RFC]` form on #16075) and `[v5] RFC:` (#5691, #5698). They are the same process: [CONTRIBUTING.md](../../CONTRIBUTING.md#branches) and [ROADMAP.md](../../ROADMAP.md#v5--former-stable-line) refer to `[v5 RFC]` issues gating structural changes on `v5`. Some RFCs carry `kind/design` as well as `proposal`. The hive treats an open issue with `proposal` or `kind/design`, or an unlabelled one whose title opens with `RFC:` or `[RFC]` after any leading emoji, and with no live claim, as **Open for discussion** (`stage/018-open-for-discussion`), not as agent work waiting to be picked up; see [stage labels](labels-and-control-signals/stage-labels.md).
 
 ## Who decides
 

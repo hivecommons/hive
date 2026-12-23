@@ -97,7 +97,7 @@ var stageTrackerReturnedStages = []int{stagelabels.NeedsAuthor.Number(), stagela
 // approval on a repo whose auto-merge is off (decided.human_merges): its
 // projected 090 row waits on a person's merge.
 func stageTrackerWaitKind(it StageTrackerItem) (kind, who string) {
-	decided := it.Decided != nil && it.Decided.Effect != decidedEffectTimedOut && !it.Decided.HumanMerges
+	decided := it.Decided != nil && it.Decided.Effect != decidedEffectTimedOut && !it.Decided.HumanMerges && !stageTrackerDecidedHeldByMergeGate(it)
 	// An adoption queued or already recorded is the hive's work now, not a
 	// person's wait: the item leaves the "waiting on you" count at once
 	// (hivecommons/hive#24247).
@@ -212,7 +212,7 @@ func stageTrackerWaitsOnAuthorOnly(it StageTrackerItem) bool {
 // returned for changes at 050 has no needs-human flag yet is the inbox's
 // (hivecommons/hive#23669).
 func stageTrackerFallbackWait(it StageTrackerItem) bool {
-	if it.Advisory != nil || it.Decided != nil || stageTrackerWaitStandingMeta(it) {
+	if it.Advisory != nil || (it.Decided != nil && !stageTrackerDecidedHeldByMergeGate(it)) || stageTrackerWaitStandingMeta(it) {
 		return false
 	}
 	return it.Finisher == finisherPerson || (it.NeedsHumanWhy != nil && !stageTrackerWaitsOnAuthorOnly(it))
@@ -277,4 +277,17 @@ func stageTrackerWaitingOnHuman(items []StageTrackerItem) StageTrackerWaitingOnH
 	})
 	out.Count = len(out.Items)
 	return out
+}
+
+// stageTrackerDecidedHeldByMergeGate reports a row whose recorded decision
+// no longer speaks for it: the decision's effect landed, and the merge gate
+// now holds the PR on a failed workflow run, which only a person can clear
+// (ownership merge_gate_failed_run, hivecommons/hive#25791). The hive has
+// done what was decided and will not act again, so the row waits on a
+// person like any other your-turn row (Danathar/goodreads-mcp#557 sat 26
+// hours as "Queued for merge · next pass", off Waiting on you).
+func stageTrackerDecidedHeldByMergeGate(it StageTrackerItem) bool {
+	return it.Decided != nil && it.Decided.Effect == decidedEffectLanded &&
+		it.Finisher == finisherPerson && it.Ownership != nil &&
+		it.Ownership.ReasonCode == OwnershipReasonMergeGateFailedRun
 }

@@ -137,11 +137,11 @@ func (s *wsSession) recheckReportedModel(msg WSMessage) {
 // before is neither re-logged nor re-audited.
 func (h *ContributeWSHub) applyModelHold(c *ContributorConnection, model, effort string) {
 	c.mu.Lock()
-	profile, backend, prev := c.profile, c.cliBackend, c.modelHold
+	profile, backend, tier, prev := c.profile, c.cliBackend, c.fusionTier, c.modelHold
 	c.mu.Unlock()
 	var hold *modelHold
 	if model != "" {
-		if ok, _ := h.checkModelAllowedFor(profile, model); !ok {
+		if ok, _ := h.checkRelayModelAllowed(profile, backend, model, tier); !ok {
 			hold = &modelHold{Model: model, Effort: effort, Reason: taskUnavailableModelNotAccepted}
 		}
 	}

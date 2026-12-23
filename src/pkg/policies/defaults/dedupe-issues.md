@@ -131,8 +131,10 @@ for maintainers.
 | Keep | Merge into it | Reason |
 |---|---|---|
 | #1253 <title> | #1210 <title> | Same finding (<the concrete overlap>). #1253 is the post-#1252 remeasure, so it supersedes #1210. |
+| PR #1584 <title> | PR #1581 <title> | Byte-identical diff on <the files>; #1584 also carries the test. |
 
 - [ ] #1210 — close as superseded by #1253
+- [ ] PR #1581 — close as superseded by PR #1584
 
 ## Same root cause: consolidate under one tracker
 
@@ -173,6 +175,33 @@ for maintainers.
 Every row must carry the evidence you verified, in one clause: the shared path,
 the quoted error, the comment you are citing. "Looks similar" is not a reason.
 
+### The two row formats the hive can act on
+
+A "close as superseded" task line is the one row the hive will ever act on
+itself, and only when the operator turns `scanner.act_on_dedupe_findings`
+on. The row is parsed by a fixed grammar, never interpreted, so it must be
+written exactly one of these two ways — em dash, that lowercase wording,
+the item to close named first:
+
+- an **issue** pair: `- [ ] #1210 — close as superseded by #1253`
+- a **pull request** pair: `- [ ] PR #1581 — close as superseded by PR #1584`
+
+The `PR` prefix marks the pull-request row. A bare `#N` is an issue row, and
+the hive leaves the row alone when #N turns out to be a pull request. A row
+that does not parse — different wording, a missing survivor, prose instead
+of the fixed phrase — is left for a person, exactly as every other row
+always is.
+
+Before acting, the hive re-verifies the row itself; your verdict alone is
+never enough. A pull-request row acts only when both pull requests are open
+on the same base branch and the one being closed adds nothing the survivor
+does not have; it is then closed or held by the duplicate-fix sweep under
+the same author rules (a person's pull request is commented on, never
+closed). An issue row acts only on issues the hive's own App filed: a
+person's issue is never closed, and an issue with a claim, an open pull
+request, a hold label, or a comment by a person newer than this checklist
+is left alone.
+
 Never list a standing meta issue under "Candidates to close as resolved": a
 Renovate, Dependabot or mergeraptor Dependency Dashboard, or the hive's own
 advisory report. They are reopened by their bot and are structurally not work.
@@ -202,7 +231,8 @@ each `- [ ] #N …` task line once #N is closed or merged and closes the
 checklist as completed when every line is ticked, so a maintainer is never
 asked to decide the checklist — write the task lines with the item they are
 about as the **first** reference on the line (`- [ ] #15312 — close as
-superseded by #15646`).
+superseded by #15646`), and a "close as superseded" line in one of the two
+fixed row formats above when it names a pair the hive could verify itself.
 
 ## Posting — one checklist per repository, updated in place
 

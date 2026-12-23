@@ -536,8 +536,8 @@ in repositories with auto-merge off:
   maintainer's run that turns it green proves one exact head, which a merge
   of the base would discard (projectbluefin/utah-packages#1258 was merged
   over this way). Repositories
-  in `auto_merge.require_current_base` are left to the automerge preparation
-  front.
+  in `auto_merge.require_current_base` are left to the front of the
+  automerge merge train.
 - It never updates a dependency bot's branch (a `renovate/*` head or a
   dependency-bot author): Renovate stops rebasing a branch once another
   identity has committed to it, and with `rebaseWhen: "conflicted"` it does
@@ -655,8 +655,8 @@ stale-red base refresh and works the same way:
   with "allow edits by maintainers" off, dependency-bot branches (the bot
   rebases them), and PRs at `stage/072-returned-to-contributor` or
   `stage/074-adopted-by-hive`. Repositories in
-  `auto_merge.require_current_base` are left to the automerge preparation
-  front.
+  `auto_merge.require_current_base` are left to the front of the
+  automerge merge train.
 - It uses the same write-back kind (`base_refresh`), interval and caps as the
   stale-red base refresh, with its own count: at most every 5 minutes, at
   most 2 updates per repository and 6 in all per pass.
@@ -692,7 +692,9 @@ between. Two mechanisms close that gap
   the repo's open PRs (once per repo per sweep, cached for a minute) and
   parses each title/body with the claim ledger's closing-keyword grammar
   (`Fixes|Closes|Resolves #N`; a `Refs #N` is not a fix). When an open PR
-  links the issue, the claim is skipped, the issue is labelled
+  links the issue (a draft or `do-not-merge` PR is not counted, so it
+  neither skips the claim nor keeps the label; hivecommons/hive#25907),
+  the claim is skipped, the issue is labelled
   `has-open-pr` (created on first use; never re-added), the refusal is
   logged as `claim skipped: open PR already linked` with the PR number, URL
   and author, and the tracker's withheld list shows *An open pull request
@@ -700,7 +702,7 @@ between. Two mechanisms close that gap
   (reason `open_pr_linked`). The label comes off once the PR is gone: the
   issue stage-label sweep asks the same listing for every open issue
   wearing it and, when the listing succeeds and no open PR links the issue
-  any more (the PR merged or closed), removes it in the same write as the
+  any more (the PR merged, closed, turned draft or was marked do-not-merge), removes it in the same write as the
   stage, with no comment. A failed listing keeps it, and with the guard off
   the sweep leaves it alone. The hive removes it once per linking PR: if it
   comes back while still no PR links the issue, another writer owns it and
@@ -786,10 +788,53 @@ between. Two mechanisms close that gap
 | Key | Default | Meaning |
 |---|---|---|
 | `scanner.skip_issues_with_open_pr` | `true` (unset) | Set `false` to turn off both the pre-dispatch guard and the duplicate-fix sweep; the claim ledger alone then decides, as before. |
+| `scanner.act_on_dedupe_findings` | `false` (unset) | Opt-in ([#26376](https://github.com/hivecommons/hive/issues/26376)). Lets the hive act on the dedupe agent's verified duplicate findings instead of leaving every row a recommendation: the `dedupe_action` sweep reads each open `hive:dedupe-checklist` the hive's own App wrote and re-verifies each fixed-format "close as superseded by" row itself before performing the write — pull-request rows through the duplicate-fix sweep's own close-or-hold path (same author rules: a person's PR is commented on, never closed), issue rows only on issues the hive's App filed, never one with a claim, an open pull request, a hold label, or a comment by a person newer than the checklist. Every write is one audit row (`dedupe-action-*`) and at most 10 are made per pass; a row that does not parse or fails verification is left for a person, as before. |
 | `governor.max_open_hive_prs` | `0` (unset, off) | Backpressure on filing ([#21371](https://github.com/hivecommons/hive/issues/21371)). While the open hive-authored PR count is at or above this value, the governor withholds the cadence kicks of non-reviewer agents; reviewer-lane, fix and workflow hand-off kicks still go out, and withheld kicks resume once merges bring the count under the limit. |
 | `governor.auto_close_superseded` | `true` (unset) | At ACMM L6, a **hive-authored** PR whose closing targets are all closed, one of them by a different merged PR, and whose head conflicts with the base (or whose files are a subset of that PR's) is closed by the hive itself as superseded — `hive/superseded`, one notice naming the superseding PR — in the self-authored auto-merge lane (before any review cycle), the supersession sweep, and close-on-merge of the superseding PR. Human-authored PRs are never auto-closed. Set `false` to report the refusal once and leave the PR for a person, as before ([#14965](https://github.com/hivecommons/hive/pull/14965)). See [labels-and-control-signals.md § Supersession](../labels-and-control-signals/stage-labels.md#supersession-closed-issue-another-merged-pr). |
 | `governor.review.auto_decide_questions` | `true` (unset) | A review perspective that ends with a **question** rather than a finding used to park the PR at 085 "Needs human decision" on its wording alone. The dashboard now classifies the ask. **Policy sign-off** stays a person's: the PR edits `.github/workflows/*` or `.github/actions/*`, regardless of PR origin; touches OWNERS / CODEOWNERS / SECURITY / rulesets / secrets / key material; adds or removes `auto_merge`, `human_merge_paths` or `self_authored_decision_policy` config; or the ask names an owner-only guard (sentinel, GitHub/App permissions, unauthorized, tokens / secrets / credentials, branch protection). **Scope / follow-up question** — "should we also…", "merge ahead of…", "apply X from the PR body", "confirm Y is acceptable" — on a hive-authored (or hive-adopted) PR with CI green and no unresolved finding on the head runs the existing *Let hive decide* pipeline with the hive as requester: an approve verdict admits the PR to the merge queue and files the question as a `follow-up: …` issue linked to the PR; a direction verdict routes the fixer (070); an owner-only or recommend-only verdict keeps the 085 park with the hive's recommendation on the row ("needs your sign-off"). At most one auto-decide per head (a new push asks again), one INFO line `reviewer question auto-decided` per run, and `review_questions_autodecided_1h` on `/api/status`. Set `false` to park every reviewer question for a person, as before. |
 | `decisions.delegate.requires_human_default_approve` | `enabled: false` (unset, off) | Opt-in ([#22003](https://github.com/hivecommons/hive/issues/22003)). Extends the owner-delegate default-approve to a PR parked at 085 on the review swarm's `requires_human` verdict when nothing is left for a person to answer. The same sweep as `governor.review.auto_decide_questions` runs *Let hive decide* with the hive as requester only when ALL hold: the review on the current head has no findings, no backed decision finding, no `changes_requested`/`reject` perspective and no open question — a decision question or a note phrased as a question counts as answered once the recorded approval of a person other than the pull request's author stands on the head after the verdict that asked it ([#25370](https://github.com/hivecommons/hive/issues/25370)); the pull request is not the owner's own: an owner-authored PR always stays a person's, question or no question, because GitHub refuses the owner's own Approve review and the delegate default-approving would stand in as the second trusted account with no second human involved, so the ownership pass waits on a person instead ([#25460](https://github.com/hivecommons/hive/pull/25460)); the author is `role/trusted`; checks are green; DCO passes (`dco`); the head has no live sentinel alert; the security review did not route it to a person; no review note is a provenance or licence call; and the verdict has stood for `soak` (default `1h`), or `sensitive_soak` (default `4h`, never shorter than `soak`) when the head changes a sentinel or `security.sensitive_paths` path. A re-review restarts the soak and a new push asks again. Each run is recorded like other delegated decisions: a *Let hive decide* operator action with note `auto: verified requires_human ...`, the once-per-head marker (class `requires-human-verified`) and one INFO line `requires_human default-approved by delegate`; heads kept for a person log the reason at DEBUG. `decisions.delegate.enabled` / `repos.<owner/repo>.enabled` still gate it. Unset or `false` keeps every `requires_human` verdict waiting for a person, as before. |
+
+## Dedupe-action sweep (`dedupe_action`)
+
+The dedupe agent's policy forbids it to close, label or comment on anything:
+it writes one consolidation checklist per repository, and its findings wait
+for a person — also when they are mechanical. With
+`scanner.act_on_dedupe_findings` on (off by default,
+[#26376](https://github.com/hivecommons/hive/issues/26376)), a 30-minute
+sweep reads each open `hive:dedupe-checklist` **the hive's own App wrote**
+(checklists by anyone else — a person, another bot — are ignored, as is a
+checklist a person already closed) and acts on the one row kind the policy
+defines a fixed grammar for: the "close as superseded by" task line. The
+agent's judgement is never trusted; only its row format is. Each row is
+re-verified before anything is written:
+
+- A **pull-request row** (`- [ ] PR #N — close as superseded by PR #M`)
+  acts only when both PRs are open on the same base branch and #N adds
+  nothing #M does not have — every file #N touches is touched by #M with a
+  byte-identical patch, with an unreadable (withheld) patch failing closed.
+  The pair then goes through the duplicate-fix sweep's own resolution path
+  with the same author rules, which covers twins that name no common issue
+  — pairs that sweep cannot find by itself, because it pairs PRs by the
+  issue they close. A person's PR is commented on and left open; a red or
+  stale survivor facing a green duplicate is parked for the owner, and that
+  park lifts when the survivor closes, exactly as the same-issue flavour
+  does.
+- An **issue row** (`- [ ] #N — close as superseded by #M`) acts only on
+  issues **the hive's App filed** — a person's or another bot's issue is
+  never closed — and leaves the row for a person when #N has a claim (an
+  assignee, `hive/claimed-by-human`, or a ledger claim), an open pull
+  request links it, it carries a hold label, or a person commented on it
+  after the checklist was filed. When every guard holds, #N is closed as
+  *not planned* with one comment (tagged `<!-- hive:dedupe-action-close -->`)
+  linking the survivor; an issue the hive closed and a person reopened is
+  never closed again.
+
+Everything else — every other row shape, every row whose verification
+fails — stays a recommendation for a person. Each write (and each
+write-back gate suppression) is one `dedupe-action-*` audit row, and at
+most 10 writes happen per pass. When the sweep closes an item, the
+close-on-merge backfill ticks the checklist's task line and eventually
+closes the checklist itself, as it already does for rows a person worked.
 
 ## Overlap-label sweep (`overlap_label`)
 
@@ -1322,9 +1367,9 @@ A build of a release line publishes, in one multi-architecture manifest operatio
 
 - `ghcr.io/hivecommons/hive:<line>-latest` — the rolling tag for the current HEAD of that branch: `v4-latest` on `v4`, `v5-latest` on `v5`, `v6-latest` on `v6`;
 - `ghcr.io/hivecommons/hive:<git-short-sha>` — immutable per-commit tags;
-- that line's moving **release channel**, if it owns one — `v6` merge builds own `:candidate`, and `v7` merge builds own `:edge`; `v5` merge builds still write `:latest` (and may retag `:candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges); `v4` is a maintenance line and publishes **no** channel, only `v4-latest` and short-SHA tags ([#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1). Channels are retags of the same digest; see [release-channels.md](../release-channels.md).
+- that line's moving **release channel**, if it owns one — `v6` merge builds own `:candidate`, and `v7` merge builds own `:edge`; `v5` merge builds publish **no** channel, only `v5-latest` and short-SHA tags (they stopped retagging `:candidate` with [#23194](https://github.com/hivecommons/hive/pull/23194) and writing `:latest` with [#25615](https://github.com/hivecommons/hive/pull/25615)); `v4` is a maintenance line and publishes **no** channel, only `v4-latest` and short-SHA tags ([#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1). Channels are retags of the same digest; see [release-channels.md](../release-channels.md).
 
-> **`:latest` follows the `v6` `stable` digest.** The stable-promotion workflow moves `:stable` and `:latest` (hive, hive-contributor, hive-hub) together by digest, and it reconciles `:latest` even when `:stable` already carries that digest, so a stale `:latest` is repaired on the next hourly pass. `v5`'s `docker.yml` still writes `:latest` on its own merges until a v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)), so a v5 merge can re-point the tag between promotions; `hive-mx:latest` deliberately stays on the v5 line, because promotion does not move it. The channel is in transition while v5 still publishes. For production, still prefer a named channel (`stable`) or a digest over `:latest`.
+> **`:latest` follows the `v6` `stable` digest.** The stable-promotion workflow moves `:stable` and `:latest` (hive, hive-contributor, hive-hub) together by digest, and it reconciles `:latest` even when `:stable` already carries that digest, so a stale `:latest` is repaired on the next hourly pass. No line's `docker.yml` writes `:latest` since [#25615](https://github.com/hivecommons/hive/pull/25615) ([#25245](https://github.com/hivecommons/hive/issues/25245)); `hive-mx:latest` is no longer written by anything (promotion does not move it) and stays frozen at its last v5 build. For production, still prefer a named channel (`stable`) or a digest over `:latest`.
 
 Channel ownership is deliberately **per-line**: without the split, every merge to one line would silently re-point another line's channel back onto its own build minutes after a deliberate promotion (`src/scripts/publish-image-tags.sh`). Two consequences follow that are easy to get backwards:
 

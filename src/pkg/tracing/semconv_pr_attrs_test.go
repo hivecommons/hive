@@ -1,6 +1,7 @@
 package tracing
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/timeline"
@@ -86,5 +87,26 @@ func TestParseIntAttr(t *testing.T) {
 				t.Fatalf("parseIntAttr(%q) = %d, want %d", tc.in, n, tc.wantN)
 			}
 		})
+	}
+}
+
+// TestHTTPRequestAttributes covers the serving-path helper of
+// hivecommons/hive#26076: the method and path arrive on the span under the
+// standard OTel HTTP keys, so backend HTTP views pick hive serving spans up
+// without a hive-specific translation.
+func TestHTTPRequestAttributes(t *testing.T) {
+	attrs := HTTPRequestAttributes(http.MethodPost, "/api/status")
+	if len(attrs) != 2 {
+		t.Fatalf("got %d attrs, want 2", len(attrs))
+	}
+	got := map[attribute.Key]string{}
+	for _, kv := range attrs {
+		got[kv.Key] = kv.Value.AsString()
+	}
+	if got[attribute.Key(AttrHTTPRequestMethod)] != http.MethodPost {
+		t.Errorf("http.request.method = %q, want POST", got[attribute.Key(AttrHTTPRequestMethod)])
+	}
+	if got[attribute.Key(AttrURLPath)] != "/api/status" {
+		t.Errorf("url.path = %q, want /api/status", got[attribute.Key(AttrURLPath)])
 	}
 }
