@@ -53,7 +53,8 @@ described below. The worker still holds its credentials.
   role's grant ever becomes narrower than a repository.
 - NetworkPolicy is enforced only by a network plugin that implements it. On a
   cluster without one, the policy objects exist and do nothing.
-- The task pod may query cluster DNS. That is a slow channel out of the pod.
+- The task pod may query cluster DNS, and so may a hardened worker pod, with
+  or without the host-name policy. That is a slow channel out of the pod.
 - Without `HIVE_K8S_RUNTIME_CLASS` the pod shares the node's kernel.
 - Only the reviewer and scanner farm workers are brokered. The relay and
   scheduled producers are not; see
@@ -142,8 +143,11 @@ URLs; the task pod needs no host names, its policy names the broker pod.
 The standard NetworkPolicy keeps its DNS rule and **drops its address rule
 entirely**: Cilium allows whatever either policy allows, so a
 public-addresses fallback beside the FQDN policy would make the host names
-decorative. The DNS rule inside the Cilium policy allows the listed names
-only. The consequences, stated plainly:
+decorative. The name list in the Cilium policy's DNS rule is not a limit on
+DNS lookups: the standard policy's DNS rule has no name rule, and Cilium
+allows what either policy allows, so the pod can still look up any name. The
+names limit where the pod can connect, not what it can resolve. The
+consequences, stated plainly:
 
 - This is enforced only where Cilium is the network plugin. On any other
   cluster the objects apply and the worker's egress fails closed (cluster DNS
