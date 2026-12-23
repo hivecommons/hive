@@ -1700,11 +1700,14 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// A dormant lane answers 200 with nothing and says why: the role is
 		// real and granted, the hive's level is what keeps it idle.
 		resp.Reason = s.adjudicationLaneDormantReason()
-		items, withheld, offerable, ok := s.adjudicationLaneItems(role, limit, time.Now())
-		if !ok {
+		items, withheld, offerable, pending, err := s.adjudicationLaneItems(role, limit, time.Now())
+		if err != nil {
 			writeWorkerRouteFailure(w, r, http.StatusInternalServerError, workerRouteReasonReviewStateUnreadable,
-				"the adjudication work list could not be read, so the lane is neither empty nor listed; the cause is in the hive's log", "adjudication work list unreadable", 0)
+				"the adjudication work list could not be read, so the lane is neither empty nor listed; the cause is in the hive's log", "adjudication work list unreadable: "+err.Error(), 0)
 			return
+		}
+		if pending {
+			resp.Reason = adjudicationLaneNotWrittenReason
 		}
 		resp.Items, resp.Withheld = items, withheld
 		resp.OfferableTotal = offerable
@@ -2213,8 +2216,8 @@ func (s *Server) gateClaimRole(w http.ResponseWriter, r *http.Request, role stri
 // the item: a claim is released only on a positive answer, never on a failed
 // read.
 //
-// err is set only when the reviewer lane's verdict or dispatch state could not
-// be read (known is false then too). That is not "the item is not in the
+// err is set only when the reviewer lane's verdict or dispatch state, or the
+// adjudication lane's work file, could not be read (known is false then too). That is not "the item is not in the
 // lane": the claim endpoint reports it as a fault instead of telling a worker
 // to drop an item it could have claimed (#25994).
 func (s *Server) claimInLane(ctx context.Context, login, role, repo string, number int) (canonicalRepo, withheld string, inLane, known bool, err error) {
@@ -2535,7 +2538,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// (#25994). Any other unreadable lane (known=false, no err) is refused
 	// like an empty one: the worker picks another item, and a retry re-asks.
 	// The gone decision fails closed on both.
-	canonicalRepo, withheldReason, inLane, _, laneErr := s.claimInLane(r.Context(), username, role, req.Repo, req.Number)
+	canonicalRepo, withheldReason, inLane, known, laneErr := s.claimInLane(r.Context(), username, role, req.Repo, req.Number)
 	if laneErr != nil {
 		writeWorkerRouteFailure(w, r, http.StatusInternalServerError, workerRouteReasonReviewStateUnreadable,
 			"the "+role+" lane could not be read, so the claim was neither taken nor refused; the cause is in the hive's log", laneErr.Error(), 0)
@@ -2548,6 +2551,9 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// red-to-green race knows to pick another item instead of
 			// retrying this one.
 			reason = "item is not currently in the CI queue: its checks may have gone green, or a hive fixer may have taken it, since it was listed"
+		}
+		if lane.Kind == clankerLaneAdjudication && !known {
+			reason = adjudicationLaneNotWrittenReason
 		}
 		extra := map[string]any{
 			"role": role, "repo": req.Repo, "number": req.Number,

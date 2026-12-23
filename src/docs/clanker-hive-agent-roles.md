@@ -892,7 +892,7 @@ What the hive itself answers:
 |---|---|---|---|
 | `429` | `identity_rate_limited` | GitHub is rate limiting the hive's check of the caller's token. The credential was not rejected. | Wait `Retry-After` seconds (also in `retry_after_s`), then ask again. |
 | `503` | `identity_unavailable` | GitHub could not be reached, or answered something that is neither a login nor a rejection. The credential was not rejected. | Same. |
-| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed, or the adjudication lane's work list could not be read. A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
+| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed, or the adjudication lane's work list could not be read. (A work list the hive has not written yet after a start is not this: the lane answers `200` with no items and a `reason`.) A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
 | `500` | `internal_error` | The handler hit a bug. | Back off and report it; the hive's log has the detail. |
 | `401` | (none) | No credential, or GitHub rejected it. | Do not retry with the same token. |
 
@@ -2042,6 +2042,10 @@ first. `GET /api/contribute/role-work?role=adjudicator` lists them.
 pull request waiting for a farm adjudicator, including the ones farm workers
 hold a claim on at that moment (each still needs the worker that holds it). It
 is a count of lane items, not a match on board text. `lane_total` adds the withheld rows.
+
+After a restart the lane is empty, with a `reason` that says so, until the
+hive's first eval cycle has written the work list; claims answer `not_in_lane`
+until then. It fills on its own.
 
 Which agent gets the lane: the agent named `adjudicator`, and any agent whose
 `role` is `reviewer` and whose `queue_effect` is `resolves`. An agent with role
