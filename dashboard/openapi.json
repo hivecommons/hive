@@ -27692,7 +27692,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap. On the issue lanes and the reviewer lane, priority items (hub.priority_items: a star from a user whose role counts, an end-user customer's issue, or a high-priority label) are listed first, each row carrying priority and priority_reasons, with one ordinary row after every ordinary_after priority rows; the page is cut after that ordering.",
+            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap. On the issue lanes and the reviewer lane, priority items (hub.priority_items: a star from a user whose role counts, an end-user customer's issue, or a high-priority label) are listed first, each row carrying priority and priority_reasons, with one ordinary row after every ordinary_after priority rows; the page is cut after that ordering. While Drain mode holds the role (its queue effect is produces and the role is not on governor.drain_exempt_roles) the lane is not read: the page is a 200 with no offerable items, refusal producer_drain, reason saying until when, and drain {engaged, until}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27734,6 +27734,27 @@
                     "offerable_total": {
                       "type": "integer",
                       "description": "How many items the dispatcher would actually hand out; a queue-depth autoscaler scales on this number."
+                    },
+                    "refusal": {
+                      "type": "string",
+                      "enum": [
+                        "producer_drain"
+                      ],
+                      "description": "Present only while Drain mode holds this role: the lane offers nothing until the hold ends, whatever it contains, and reason says until when."
+                    },
+                    "drain": {
+                      "type": "object",
+                      "description": "Present with refusal producer_drain. The operator's free-text reason is owner-only and never appears here.",
+                      "properties": {
+                        "engaged": {
+                          "type": "boolean"
+                        },
+                        "until": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "The hold's deadline, absent for an open-ended hold."
+                        }
+                      }
                     },
                     "withheld": {
                       "type": "array",
@@ -27988,7 +28009,7 @@
             "description": "Role is unknown or not permitted for this caller."
           },
           "409": {
-            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work."
+            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work. While Drain mode holds the role a new claim is refused with status drained, refusal producer_drain, reason saying until when and drain {engaged, until}; renew and release are not refused, so a worker finishes the item it already holds."
           },
           "429": {
             "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again. The claim's own cap refusal is also a 429 but keeps the claim-result shape with status at_cap and no reason_code: read status or reason_code, not the status code alone."
