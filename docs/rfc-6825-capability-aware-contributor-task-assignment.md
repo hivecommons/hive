@@ -1,13 +1,13 @@
 # RFC #6825: Capability-aware contributor task assignment
 
-Status: proposal — open for maintainer discussion, not accepted  
+Status: parked proposal — not accepted, not advanced until multi-spoke fleets report capability-mismatch pain ([#26067](https://github.com/hivecommons/hive/issues/26067))  
 Target: Hive v5  
 Scope: Contributor relay, task selection, model capability metadata, contributor portal  
 Initially out of scope: Autonomous provider purchasing, benchmark-based blocking, changes to contributor trust, and automatic performance-based tier adjustments  
 Refs: [#6825](https://github.com/hivecommons/hive/issues/6825), [#5698](https://github.com/hivecommons/hive/issues/5698), [#5691](https://github.com/hivecommons/hive/issues/5691), [#3958](https://github.com/hivecommons/hive/issues/3958)  
 Related design: [RFC #5698: Backend capacity, model inventory, pacing, and placement](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5698-backend-capacity-model-inventory-placement.md)
 
-> **This page is the design under discussion, not an adopted one.** The text is
+> **This page is a design proposal, not an adopted one.** The text is
 > the proposal from [#6825](https://github.com/hivecommons/hive/issues/6825),
 > committed verbatim so it can be reviewed as a diff and amended in place
 > rather than edited in an issue body. Its own rollout section is explicit that
@@ -15,6 +15,15 @@ Related design: [RFC #5698: Backend capacity, model inventory, pacing, and place
 > create implementation tasks", and the five decisions in
 > [Alternatives and decisions for maintainers](#alternatives-and-decisions-for-maintainers)
 > are open. Nothing here has shipped.
+>
+> **Parked 2026-12-22** on
+> [#26067](https://github.com/hivecommons/hive/issues/26067): the authoring
+> issue closed with those five decisions deliberately unsettled and no owner
+> has stepped forward to settle them, so the proposal stays proposal-only
+> until multi-spoke fleets report capability-mismatch pain. It is not
+> declined — reviving it means settling the five decisions in the open and
+> opening the fresh implementation-decomposition issue the #6825 close calls
+> for, citing this RFC directly.
 >
 > The maintainer hold that originally sat at the top of the issue was lifted on
 > 2026-09-14; that lifted the bar on working the issue, and did not adopt the
