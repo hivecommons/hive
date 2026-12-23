@@ -171,10 +171,18 @@ decision endpoint as described above.
 ### A direction makes the issue work
 
 A recorded direction (the `approved-direction` label together with Hive's
-reply carrying the "Decision:" line) stands until a maintainer comments after
-it. While it stands, the agent that takes the issue is given the text, and
-the hive treats the issue as work to hand out even where it would otherwise
-rest ([#25980](https://github.com/hivecommons/hive/issues/25980)):
+reply carrying the "Decision:" line) stands until a maintainer changes it
+([#26503](https://github.com/hivecommons/hive/issues/26503)). A newer
+decision command — `/hive decision`, `/hive approve`, `/hive done`,
+`/hive wait-for-run`, `/fixed` (alias `/close`), or a first line of
+`Decision: <text>` — replaces it: the old text stops applying the moment the
+command is posted, and the sweep's reply then carries the new one. A comment
+that explicitly withdraws the direction ("withdraw the direction", "the
+direction no longer stands") ends it without a replacement. Any other
+maintainer comment — asking about the direction, or confirming it — leaves it
+standing. While it stands, the agent that takes the issue is given the text,
+and the hive treats the issue as work to hand out even where it would
+otherwise rest ([#25980](https://github.com/hivecommons/hive/issues/25980)):
 
 - a tracker whose listed items are all covered by open or merged pull
   requests leaves `stage/040-covered-by-pr` for `stage/010-actionable`

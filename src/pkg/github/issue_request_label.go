@@ -372,11 +372,17 @@ func (c *Client) lastRecordedUnparkDecision(comments []*gh.IssueComment) (decisi
 }
 
 // hasNewerDifferentDecisionCommand reports whether a `/hive decision` whose
-// text differs from recorded was posted after the recorded reply.
+// text differs from recorded was posted after the recorded reply, or the
+// direction was explicitly withdrawn after it (hivecommons/hive#26503):
+// either way the recorded decision no longer stands, so a park asking for a
+// decision goes through.
 func hasNewerDifferentDecisionCommand(comments []*gh.IssueComment, after time.Time, recorded string) bool {
 	for _, cm := range comments {
 		if cm == nil || !cm.GetCreatedAt().Time.After(after) {
 			continue
+		}
+		if directionWithdrawalComment(cm.GetBody()) {
+			return true
 		}
 		cmd, ok := parseUnparkCommand(cm.GetBody())
 		if !ok || cmd.Kind != unparkCommandDecision {

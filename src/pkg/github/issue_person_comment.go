@@ -373,19 +373,23 @@ func extractUnparkAcceptedDecision(body string) string {
 
 // standingUnparkDecisionRecordFromComments returns the decision recorded in
 // the newest trusted accepted un-park reply (unparkAcceptedMarker) when no
-// maintainer (OWNER, MEMBER or COLLABORATOR) commented after it
-// (hivecommons/hive#23238), with the instant that reply was posted, which is
-// when the direction dates from: evidence older than it (a merged pull
-// request, a no_work_needed verdict, a tracker's covered remainder) was
-// known when the owner gave the direction and does not answer it
-// (hivecommons/hive#25980). Returns "" and the zero time when there is no
-// such reply or a maintainer commented later.
+// maintainer (OWNER, MEMBER or COLLABORATOR) commented a change to it after
+// that reply (hivecommons/hive#23238), with the instant that reply was
+// posted, which is when the direction dates from: evidence older than it (a
+// merged pull request, a no_work_needed verdict, a tracker's covered
+// remainder) was known when the owner gave the direction and does not answer
+// it (hivecommons/hive#25980). A maintainer comment ends the direction only
+// by changing it — a new decision command, or an explicit withdrawal
+// (maintainerCommentChangesDirection, hivecommons/hive#26503); a plain
+// comment, including one confirming the direction, leaves it standing.
+// Returns "" and the zero time when there is no such reply or a maintainer
+// changed it later.
 func (c *Client) standingUnparkDecisionRecordFromComments(comments []*gh.IssueComment) (string, time.Time) {
 	var decided string
 	var decidedAt time.Time
 	var decidedID int64
-	var maintainerAt time.Time
-	var maintainerID int64
+	var changedAt time.Time
+	var changedID int64
 	for _, comment := range comments {
 		if comment == nil {
 			continue
@@ -402,20 +406,70 @@ func (c *Client) standingUnparkDecisionRecordFromComments(comments []*gh.IssueCo
 					decidedID = id
 				}
 			}
-		case c.isHumanAuthor(user) && closesOnNextRunAuthorAssociations[strings.ToUpper(strings.TrimSpace(comment.GetAuthorAssociation()))]:
-			if maintainerAt.IsZero() || at.After(maintainerAt) || (at.Equal(maintainerAt) && id > maintainerID) {
-				maintainerAt = at
-				maintainerID = id
+		case c.isHumanAuthor(user) && closesOnNextRunAuthorAssociations[strings.ToUpper(strings.TrimSpace(comment.GetAuthorAssociation()))] && maintainerCommentChangesDirection(comment.GetBody()):
+			if changedAt.IsZero() || at.After(changedAt) || (at.Equal(changedAt) && id > changedID) {
+				changedAt = at
+				changedID = id
 			}
 		}
 	}
 	if decided == "" {
 		return "", time.Time{}
 	}
-	if !maintainerAt.IsZero() && (maintainerAt.After(decidedAt) || (maintainerAt.Equal(decidedAt) && maintainerID > decidedID)) {
+	if !changedAt.IsZero() && (changedAt.After(decidedAt) || (changedAt.Equal(decidedAt) && changedID > decidedID)) {
 		return "", time.Time{}
 	}
 	return decided, decidedAt
+}
+
+// directionWithdrawalPhrases are the ways a maintainer explicitly takes a
+// recorded direction back without giving a new one. Like the prose decision
+// forms, the phrase is read off the comment's first non-empty line, never
+// inside a quote or a fence (hivecommons/hive#26503).
+var directionWithdrawalPhrases = []string{
+	"withdraw the direction", "withdraw that direction", "withdraw the decision", "withdraw that decision",
+	"direction withdrawn", "decision withdrawn", "direction is withdrawn", "decision is withdrawn",
+	"cancel the direction", "cancel the decision",
+	"revoke the direction", "revoke the decision",
+	"the direction no longer stands", "the decision no longer stands",
+}
+
+// directionWithdrawalComment reports whether a comment explicitly withdraws
+// a recorded direction (hivecommons/hive#26503).
+func directionWithdrawalComment(body string) bool {
+	line := strings.ToLower(firstNonEmptyLine(body))
+	if line == "" || strings.HasPrefix(line, ">") || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+		return false
+	}
+	for _, phrase := range directionWithdrawalPhrases {
+		if strings.Contains(line, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// maintainerCommentChangesDirection reports whether a maintainer's comment
+// changes a recorded direction rather than merely talking about it
+// (hivecommons/hive#26503): it is a new decision command the un-park sweep
+// honours — `/hive decision` (including `/hive wait-for-run`), `/hive
+// approve`, `/hive done`, `/fixed` (alias `/close`), or a prose
+// `Decision: <text>` first line — which a newer accepted reply then carries,
+// or it explicitly withdraws the direction. Any other maintainer comment —
+// confirming the direction, asking about it, musing about another option —
+// changes nothing, so the direction stands until one of these does.
+func maintainerCommentChangesDirection(body string) bool {
+	if cmd, ok := parseUnparkCommand(body); ok {
+		switch cmd.Kind {
+		case unparkCommandDecision, unparkCommandApprove, unparkCommandDone, unparkCommandFixed:
+			return true
+		}
+		return false
+	}
+	if _, ok := parseUnparkProseDecision(body); ok {
+		return true
+	}
+	return directionWithdrawalComment(body)
 }
 
 // issueUnparkDecision resolves the enumeration's decision fields for one
