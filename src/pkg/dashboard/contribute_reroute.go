@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Operator "Reroute to another clanker" (hivecommons/hive#15038).
@@ -328,6 +329,13 @@ func (h *ContributeWSHub) ReleaseToQueue(req RerouteRequest) fixqueue.Item {
 		ReleasedToQueue: true,
 	}
 	sched.Enqueue("", item)
+	// The queue is memory only: the release is also kept on the stage
+	// record, so a restart can put the item back and the row can say what
+	// became of it (contribute_release_followup.go, hivecommons/hive#26254).
+	h.stageStoreOrShared().NoteQueueRelease(key, stagelabels.QueueRelease{
+		Head: req.HeadSHA, By: req.By, At: time.Now(), Reason: req.Reason, Check: req.Check,
+		HumanChangesRequested: req.HumanChangesRequested,
+	})
 	h.logger.Info("[contribute-ws] PR released to the unclaimed fix queue", "repo", req.Repo, "pr", req.Number, "author", req.Author, "by", req.By)
 	return item
 }
