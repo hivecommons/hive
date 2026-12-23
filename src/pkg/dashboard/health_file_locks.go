@@ -91,16 +91,7 @@ func publicFileLockStatus(entries []filelock.Status, now time.Time) (status, det
 	scrubbed := make([]filelock.Status, 0, len(entries))
 	locks = make([]publicFileLock, 0, len(entries))
 	for _, entry := range entries {
-		reason := ""
-		switch {
-		case entry.Busy:
-			reason = fileLockReasonBusy
-		case entry.TakeoverError != "":
-			reason = fileLockReasonReplaceFailed
-		case entry.Takeovers > 0:
-			reason = fileLockReasonReplaced
-		}
-		locks = append(locks, publicFileLock{File: entry.File, Reason: reason, Busy: entry.Busy,
+		locks = append(locks, publicFileLock{File: entry.File, Reason: publicFileLockReason(entry), Busy: entry.Busy,
 			BusySeconds: entry.BusySeconds, BusySince: entry.BusySince, Timeouts: entry.Timeouts,
 			Takeovers: entry.Takeovers, LastTakeover: entry.LastTakeover})
 		// fileLockStatus does not read Path today; clear it anyway so a
@@ -116,6 +107,23 @@ func publicFileLockStatus(entries []filelock.Status, now time.Time) (status, det
 		return "", "", nil, false
 	}
 	return status, detail, locks, true
+}
+
+// publicFileLockReason is the reason code of one lock entry: busy first, then
+// a failed replacement, then any replacement the counter records. It uses if
+// statements rather than a tagless switch so coverage counts its conditions
+// (the cover tool leaves case expressions outside every block).
+func publicFileLockReason(entry filelock.Status) string {
+	if entry.Busy {
+		return fileLockReasonBusy
+	}
+	if entry.TakeoverError != "" {
+		return fileLockReasonReplaceFailed
+	}
+	if entry.Takeovers > 0 {
+		return fileLockReasonReplaced
+	}
+	return ""
 }
 
 // publicDeepHealth returns a copy of the signed-in health summary (the
