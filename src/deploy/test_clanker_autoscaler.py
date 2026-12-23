@@ -14,7 +14,7 @@ live fleet on 2026-12-22 (#26122):
 
 One test class per rule: single owner, lane sanity bound, hold on a bad read,
 bounded steps, utilisation, shipped defaults, "every line names its input",
-and a fresh service-account token per request.
+a fresh service-account token per request, and least-privilege manifests.
 No network and no cluster: the hive and the Kubernetes API are fakes.
 """
 
@@ -804,6 +804,46 @@ class ShippedDefaults(unittest.TestCase):
         self.assertGreater(len(read), 20)
         for key in sorted(read):
             self.assertIn("`%s`" % key, doc, "%s is read by the script but not documented" % key)
+
+
+class LeastPrivilege(unittest.TestCase):
+    """Follow-up to the security review of #26129 (#26220): the Role grants
+    only the verbs autoscaler.py calls, and the pod runs as a non-root user."""
+
+    def manifests(self):
+        for path in sorted(FLEET_DIR.glob("*.yaml")):
+            for doc in yaml.safe_load_all(path.read_text()):
+                if isinstance(doc, dict):
+                    yield doc
+
+    def rule(self, resource):
+        for doc in self.manifests():
+            if doc.get("kind") == "Role":
+                for rule in doc["rules"]:
+                    if resource in rule["resources"]:
+                        return rule
+        self.fail("the shipped Role grants nothing on %s" % resource)
+
+    def test_deployments_rule_grants_only_the_verbs_the_script_calls(self):
+        # Kube.deployment GETs by name, create_deployment POSTs and
+        # set_replicas PATCHes: the collection is never listed and no
+        # Deployment is ever replaced wholesale.
+        self.assertEqual(sorted(self.rule("deployments")["verbs"]),
+                         ["create", "get", "patch"])
+
+    def test_configmaps_rule_grants_only_the_verbs_the_script_calls(self):
+        rule = self.rule("configmaps")
+        self.assertEqual(sorted(rule["verbs"]), ["get", "patch"])
+        self.assertEqual(rule.get("resourceNames"), ["clanker-producer-config"])
+
+    def test_the_autoscaler_pod_runs_as_a_non_root_user(self):
+        for doc in self.manifests():
+            if doc.get("kind") == "Deployment":
+                ctx = doc["spec"]["template"]["spec"]["securityContext"]
+                self.assertTrue(ctx["runAsNonRoot"])
+                self.assertNotEqual(ctx["runAsUser"], 0)
+                return
+        self.fail("deployment.yaml carries no Deployment")
 
 
 class EveryLineNamesItsInput(Harness):
