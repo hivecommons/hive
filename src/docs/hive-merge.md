@@ -1742,9 +1742,9 @@ ready members is one comparator (`preparationTicketLess` in
 pull request, then arrival, then the lowest number. The priority class is
 one call site, `mergeTrainPriorityClass`: a pull request that is a priority
 item under `hub.priority_items` (starred by a user whose role counts,
-carrying a high-priority label, or closing an open issue that has either
-reason) leads an ordinary one, and with that setting
-off every pull request is the same class. The train has no
+carrying a high-priority label, or closing an open issue that is itself a
+priority item, an end-user issue included) leads an ordinary one, and with
+that setting off every pull request is the same class. The train has no
 `ordinary_after` guard.
 
 **Not every pull request is in a merge train.** A merge train is a set of
@@ -2449,8 +2449,9 @@ lane lists them. A file list longer than 300 files is cut there and the row
 says `truncated`. The hand-out of rework and review follows the trains
 ([Outside merge trains first](#outside-merge-trains-first)); which member
 gets the branch update is unchanged
-([#26258](https://github.com/hivecommons/hive/issues/26258)); the merge slot
-now follows the priority mark ([#26438](https://github.com/hivecommons/hive/issues/26438)). The board's
+([#26258](https://github.com/hivecommons/hive/issues/26258)); the merge
+slot now follows the priority mark
+([#26438](https://github.com/hivecommons/hive/issues/26438)). The board's
 drawing of these fields is
 [#26260](https://github.com/hivecommons/hive/issues/26260); trial merges are
 [#26264](https://github.com/hivecommons/hive/issues/26264).
