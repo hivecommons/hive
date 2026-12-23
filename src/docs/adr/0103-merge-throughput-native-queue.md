@@ -5,9 +5,9 @@ Status: Accepted
 ## Context
 
 On a base governed only by the hive's own current-base rule, where a
-behind pull request is refreshed unless its changes are disjoint from
-the base delta (`preparationMayPass` in
-`src/pkg/github/automerge/automerge_base_preparation.go`; there is no
+behind pull request is refreshed unless the base delta is changelog-only
+and untouched by the pull request (`behindOnlyByChangelog` in
+`src/pkg/github/automerge/automerge_current_base.go`; there is no
 config toggle for this), every merge leaves every other open pull request behind,
 and a behind pull request is not merged without a CI run on the new base.
 The base therefore merges **one pull request per CI cycle** (C): N ready
