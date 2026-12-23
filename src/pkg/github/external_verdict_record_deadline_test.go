@@ -38,8 +38,13 @@ func TestExternalVerdictRecordBudgetStartsAfterThePost(t *testing.T) {
 
 	const postDelay = 50 * time.Millisecond
 	var postReturned time.Time
-	h.client.externalVerdictState().post = func(_ context.Context, _ string, _ int, r *gh.PullRequestReviewRequest) error {
-		time.Sleep(postDelay)
+	h.client.externalVerdictState().post = func(ctx context.Context, _ string, _ int, r *gh.PullRequestReviewRequest) error {
+		// A slow post: wait out postDelay, or give up with the post's context.
+		select {
+		case <-time.After(postDelay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		h.posted = append(h.posted, r)
 		postReturned = time.Now()
 		return nil
