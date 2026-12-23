@@ -78,6 +78,12 @@ var CLIPaneMarkers = []string{
 	// launch, reuse, crash-detection and startup-kick gates keep working
 	// without treating a bare shell as a live backend.
 	AgyHeadlessReadyMarker,
+	// While a turn runs the prompt (and its ready marker) is off screen and
+	// long output can scroll the old ready line away; only the running status
+	// line remains. Without it the crash detector reads the pane as a bare
+	// shell and restarts the agent mid-turn.
+	AgyHeadlessRunningMarker,
+	ClaudeHeadlessRunningMarker,
 	// A headless_turns Claude pane runs no resident CLI either; its shim
 	// prints a ready marker at the shell prompt for the same gates.
 	ClaudeHeadlessReadyMarker,

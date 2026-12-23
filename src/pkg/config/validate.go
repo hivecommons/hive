@@ -232,6 +232,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.validateAdvisorLane(); err != nil {
 		return err
 	}
+	if err := c.Tokens.ValidateSource(); err != nil {
+		return err
+	}
 	if err := c.Hub.ValidateNPS(); err != nil {
 		return err
 	}

@@ -704,6 +704,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	summary, known := c.headChecks(ctx, tracker, key, obs, now)
 	e.Checks = stagelabels.CheckSummary{Total: summary.Total, Green: summary.Green, Pending: summary.Pending, Red: summary.Red, Failed: summary.Failed, Missing: summary.MissingRequired, Known: known}
 	e.ForkGuard = humanForkGuard(obs, summary.Red, known)
+	e.HeldChecks = humanHeldChecks(obs.Labels, summary.Red)
 	if c.hiveSupersedingPR(obs) {
 		e.HiveSuperseder = true
 		e.HiveSupersederHardStop, _ = hiveSupersederHardStop(e, contributorVerdict, c.sentinelAcknowledgedFor(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA))

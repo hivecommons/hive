@@ -59,10 +59,21 @@ and tracked stage by stage in
 [#26111](https://github.com/hivecommons/hive/issues/26111):
 
 1. **Source seam.** Add an internal interface that can return normalized usage
-   entries from either current scanners or the ccusage subprocess.
+   entries from either current scanners or the ccusage subprocess. Shipped:
+   `tokens.Source` in `src/pkg/tokens/source.go`.
 2. **ccusage implementation.** Add the pinned subprocess runner using
    `--json --offline`, fixtures for representative covered backends, and tests
-   that fail on output-shape drift.
+   that fail on output-shape drift. Shipped: `NewCCUsageSource` in
+   `src/pkg/tokens/ccusage_source.go` and the `tokens.source` block (default
+   `mode: current`). The source runs `ccusage <backend> session --json
+   --offline` with no shell, an explicit environment, a 60s timeout and a
+   16 MiB output bound; it refuses a binary that does not report the pinned
+   version, fails the whole report on any shape violation, and maps
+   `projectPath` through `AgentFromTmuxEnv`. The collector does not run it
+   yet, so no mode changes totals: the parallel-run diff (stage 3) reports
+   deltas without changing budget input, and per-backend cutover (stage 4) is
+   the first stage that changes totals. Bundling the pinned binary in
+   the image lands with the stage that first runs it.
 3. **Parallel-run diff.** Run existing scanners and ccusage side by side for
    overlapping sources, logging structured deltas without changing budget input.
 4. **Per-backend cutover.** Move one backend at a time to ccusage when the diff

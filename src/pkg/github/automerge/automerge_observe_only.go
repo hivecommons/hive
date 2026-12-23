@@ -72,6 +72,11 @@ func (c *Engine) observeAutoMergeOffRepo(ctx context.Context, lane, displayRepo 
 		c.debug("observe-only automerge pass skipped repo", "lane", lane, "repo", displayRepo, "reason", skipReason)
 		return
 	}
+	// A repo whose auto-merge is off has no merge lane, so nothing else
+	// would hand its heads to the early comparison: report them here, the
+	// same budgeted file-list reads a lane's planner spends
+	// (hivecommons/hive#26260). Reads only — this pass is read-only.
+	oc.observePROverlap(ctx, displayRepo, owner, repoName, prs)
 	for _, pr := range prs {
 		if pr == nil || pr.GetNumber() <= 0 {
 			continue

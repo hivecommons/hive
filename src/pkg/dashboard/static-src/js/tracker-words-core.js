@@ -700,6 +700,60 @@
       const tip = 'Not in the merge queue yet: ' + stageTrackerOverlapTip(item);
       return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
     }
+
+    /* ---- head overlap chip (the early comparison) -------------------------
+       head_overlap is the EARLY view of the same collisions the merge train
+       settles at the merge queue: every open PR whose head has been compared
+       carries which other open PRs change the same code, its place in the
+       train those relations form, and which merge will force it to rebase —
+       before either PR reaches 080 (hivecommons/hive#26250, #26260). A PR
+       that already rides a merge train, or carries the planner's overlap
+       hint, has the queue's own words for the same collision, so the chip is
+       for everyone else: "head train · 2nd of 3" (hover: the server's one
+       line, "overlaps #12, #15; position 2 of 3 in merge train v6#12;
+       merging #12 will require this PR to rebase"), or, when no relation
+       groups it with another PR yet, "overlaps #12, #15". */
+    // The chip's lead words, kept apart from the merge-queue train's own.
+    const STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD = 'head train · ';
+    // Pure: the row's early head comparison, or null. A row riding a merge
+    // train or carrying the planner's overlap hint keeps those words.
+    function stageTrackerHeadOverlap(item) {
+      const o = item && item.head_overlap;
+      if (!o || typeof o !== 'object' || stageTrackerTrain(item) || stageTrackerOverlap(item)) return null;
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      if (!withPRs.length && !o.train) return null;
+      return o;
+    }
+    // Pure: the chip's words — "head train · 2nd of 3" (its place in the
+    // early train), else "overlaps #12, #15" (related, but no relation of
+    // the grouping level ties it into a train yet).
+    function stageTrackerHeadOverlapBadgeText(item) {
+      const o = stageTrackerHeadOverlap(item);
+      if (!o) return '';
+      const t = o.train;
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) return STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD + stageTrackerTrainOrdinalOfN({ size: Number(t.size) }, Number(t.position));
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      return withPRs.length ? 'overlaps ' + withPRs.map(n => '#' + n).join(', ') : '';
+    }
+    // Pure: the hover sentence — the server's note, else built from the
+    // parts the same way.
+    function stageTrackerHeadOverlapTip(item) {
+      const o = stageTrackerHeadOverlap(item);
+      if (!o) return '';
+      if (o.note) return String(o.note);
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      const t = o.train;
+      const parts = ['overlaps ' + withPRs.map(n => '#' + n).join(', ')];
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) parts.push('position ' + Number(t.position) + ' of ' + Number(t.size) + ' in merge train ' + String(t.id || ''));
+      return parts.join('; ');
+    }
+    // Pure: the muted badge beside the row's chips; '' without a comparison.
+    function stageTrackerHeadOverlapBadgeHtml(item) {
+      const text = stageTrackerHeadOverlapBadgeText(item);
+      if (!text) return '';
+      const tip = 'Not in the merge queue yet: ' + stageTrackerHeadOverlapTip(item);
+      return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
+    }
     // Tooltip lines: the queue ahead and the overlapping files — or, for a
     // PR that left its train, the one muted note — or, for a PR short of
     // the merge queue, the overlap hint.

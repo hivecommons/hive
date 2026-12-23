@@ -186,6 +186,41 @@ func TestChangeRequestGateReasonUnreadable(t *testing.T) {
 	}
 }
 
+// TestMergeGateRefusalReasonRefinesStaleChangeRequest pins
+// hivecommons/hive#26470: every lane maps a merge-gate refusal through
+// mergeGateRefusalReason, so a change request on an older commit the author
+// pushed past reads re-review-requested:<login> (the PR waits on that
+// reviewer and the rework lanes do not offer it), while one on the head is
+// still human-changes-requested, the author's turn.
+func TestMergeGateRefusalReasonRefinesStaleChangeRequest(t *testing.T) {
+	realChangesRequestedGate(t)
+	for _, tt := range []struct {
+		name, reviewedOn, want string
+	}{
+		{"request on an older commit waits on the reviewer", "sha6", "re-review-requested:maint"},
+		{"request on the head is the author's turn", "sha7", autoMergeReasonHumanChangesRequested},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := newSelfSweepGuardAPI(t, selfSweepFixture{
+				reviews:     []map[string]any{humanReview(42, "maint", "CHANGES_REQUESTED", tt.reviewedOn, "not yet")},
+				permissions: map[string]string{"maint": "write"},
+			})
+			defer api.Close()
+			c := newAutoMergeSweepClient(api.URL)
+			_, err := c.executeMergeEffect(context.Background(), effects.Claim{Repo: "acme/widget", Kind: effects.KindPullRequestMerge, Target: "7"}, "acme", "widget", 7, "sha7",
+				func(context.Context) (effects.Result, error) { return effects.Result{Provenance: "merge7"}, nil })
+			reason, ok := c.mergeGateRefusalReason(context.Background(), "acme", "widget", 7, "sha7", err)
+			if !ok || reason != tt.want {
+				t.Fatalf("reason = %q, %v; want %q", reason, ok, tt.want)
+			}
+		})
+	}
+	c := newAutoMergeSweepClient("http://127.0.0.1:1")
+	if _, ok := c.mergeGateRefusalReason(context.Background(), "acme", "widget", 7, "sha7", errors.New("other")); ok {
+		t.Fatal("an error the merge gates did not raise mapped onto a skip reason")
+	}
+}
+
 // laterReview is a review submitted after humanReview's fixed time.
 func laterReview(id int64, login, state string) map[string]any {
 	rv := humanReview(id, login, state, "sha7", "")

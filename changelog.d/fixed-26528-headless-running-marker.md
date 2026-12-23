@@ -1,0 +1,1 @@
+- The crash detector no longer restarts `headless_turns` agents in the middle of a running turn: the headless running marker now counts as a live CLI pane, so a turn whose output scrolled the ready marker away is not mistaken for a bare shell (#26528).

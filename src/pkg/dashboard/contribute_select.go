@@ -2112,6 +2112,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	gateCtx, gateCancel := context.WithTimeout(context.Background(), assignGatePassBudget)
 	defer gateCancel()
 	chosenIdx := -1
+	// chosenDraft is the ended hive task's draft that covers the chosen
+	// issue, when there is one (hivecommons/hive#26549).
+	var chosenDraft *unfinishedDraft
 	noGitHubClient := false
 	// The hive's one priority-items classifier, for the round-robin: a
 	// priority item is never kept for another contributor's turn.
@@ -2138,8 +2141,29 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		reason, err := h.assignGateRefusal(gateCtx, cand.repoFull, cand.number, cand.ref)
 		if err == nil && reason == "" {
-			chosenIdx = i
-			break
+			// An ended hive task's draft is unfinished work, not fresh work
+			// (hivecommons/hive#26549): tell the worker to finish it, or
+			// do not hand the issue out. Nothing is committed yet, so a
+			// refusal needs no rollback.
+			draft, draftVerdict, draftErr := h.unfinishedDraftFor(gateCtx, cand.repoFull, cand.number, cand.forge, ownUsername, time.Now())
+			if draftErr == nil && draftVerdict == unfinishedDraftCannotPush {
+				// This relay only: other relays are still offered the issue.
+				h.bookReclaimCooldown(identityOf(c), cand.ref.Key())
+				filtered[filterReclaimCooldown]++
+				h.logger.Info("[contribute-ws] skip: the issue's unfinished draft is on a branch this relay cannot push to",
+					"repo", cand.repoFull, "number", cand.number, "pr", draft.Number)
+				continue
+			}
+			if draftErr == nil && draftVerdict != unfinishedDraftFresh {
+				chosenIdx = i
+				chosenDraft = draft
+				break
+			}
+			if draftErr != nil {
+				err = draftErr
+			} else {
+				reason = unfinishedDraftFreshReason(*draft)
+			}
 		}
 		if errors.Is(err, ghpkg.ErrNoGitHubClient) {
 			noGitHubClient = true
@@ -2559,6 +2583,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	hints.UnparkDecision = chosen.unparkDecision
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, canPush, guide, hints)
+	if chosenDraft != nil {
+		prompt += unfinishedDraftPromptSection(chosen.repoFull, *chosenDraft)
+	}
 	if chosen.bundle != nil {
 		prompt += bundleTaskPromptSection(chosen.repoFull, chosen.number, *chosen.bundle)
 	}

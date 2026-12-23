@@ -14,6 +14,10 @@ type TokensConfig struct {
 	// ledger is never built: no request id is minted, nothing is written, and
 	// the existing cumulative inference sink path is byte-identical.
 	WireLedger WireLedgerConfig `yaml:"wire_ledger,omitempty" json:"wire_ledger,omitempty"`
+	// Source selects where token usage is read from (hivecommons/hive#26111).
+	// Nil, the default, is mode current: Hive's own scanners only. See
+	// TokenSourceConfig.
+	Source *TokenSourceConfig `yaml:"source,omitempty" json:"source,omitempty"`
 }
 
 // WireLedgerConfig is `tokens.wire_ledger:`. It records metadata only: agent,

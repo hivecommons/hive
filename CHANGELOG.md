@@ -11,6 +11,48 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.390.3)
+
+### Fixed
+
+- An agent that parks a problem for a maintainer no longer files the same ask again while its earlier parked issue over the same files is still open: the repeated ask is added to that issue as a comment, so one failing job is one issue and not a new one every few days (#26428).
+- Activity Monitor rows no longer say a person is needed while offering no control: a row the your-turn decision marks as the operator's, or one whose decision popover already has an enabled option, now keeps at least the *Decide…* control (a row withheld as nothing to change keeps its own wait pill instead — its wait names the hive's CI re-run, not a decision), and an issue blocked on an owner action is the owner's turn with **Let hive decide** left off its popover (a delegated decision there would un-park the issue and send it to an agent that cannot take the step) ([#26500](https://github.com/hivecommons/hive/issues/26500)). A verified-done issue (`hive/already-done`, `hive/likely-done`, `hive/covered-by-pr`) now gets the same one-click Close popover as `hive/verify-close`, and a test runs every ownership reason code through the decision and gate builders so the rule ladders cannot disagree silently again.
+- A draft pull request that an ended hive task left on a branch of the managed repository is now handed out as "finish this pull request" work: once it has gone 30 minutes without an update, the issue is assigned to a relay that can push there, with the draft's number and branch in the task prompt, instead of being offered as fresh work that the `gh pr create` cover check then refuses. A person's own draft and a `do-not-merge` pull request are handled as before ([#26549](https://github.com/hivecommons/hive/issues/26549)).
+- An external review verdict now gets the full 15-second record budget after its review comment is posted, instead of a budget that started before the post and could be used up by a slow one. That had made the record step's pull-request read fail with "could not fetch PR to bind verdict head and body digest: context deadline exceeded", so the verdict was recorded without its bound head and body digest (#26550).
+- A pull request waiting on a person at 085 or 090 no longer drops to 060 and back when the hive fails to read its checks (for example while the GitHub API budget is below the critical reserve): the stage pass leaves it alone until the next good read, so the round trips no longer spend the stall budget and add `needs-human` (#26563).
+
+## 2026-12-23 (v6.390.2)
+
+### Fixed
+
+- A panic in one of the daemon's background loops no longer dies unattributed ([#26055](https://github.com/hivecommons/hive/issues/26055)). Every loop the boot starts — the dashboard server, the staggered agent launch and startup status refresh, the per-sweep workers, the sentinel and Clanker event queues, the agent status relay, the matrix ingest ticker, the crux supervisor and probe loops, and the governor run loop — now logs its name when it starts, and a panic in it is logged through the daemon's structured logger with the loop's name, the panic value and the stack before the process dies exactly as it always did: the process-death policy is unchanged, but the trace lands in the slog pipeline and the log file instead of only the Go runtime's raw stderr dump, and the production spawn helper no longer discards the loop name it is handed. A panicking shutdown hook, previously recovered and silently swallowed, is now logged with its hook name too, so a cleanup side effect that blew up during a pod roll is visible instead of invisible.
+- A `/hive decision` on a pull request parked with `needs-human` now takes that label off, so an approved pull request goes on to merge and one sent back returns to the fix queue ([#26560](https://github.com/hivecommons/hive/issues/26560)). If the label cannot be removed, the reply says the decision was not applied and why.
+
+## 2026-12-23 (v6.390.1)
+
+### Fixed
+
+- The shared rework lane no longer withholds a hive pull request as "CI is still running" for hours after its checks finished: a pushed head that is red, has changes requested on it, or was returned to rework is offered to workers, and a green one says it waits for review ([#26558](https://github.com/hivecommons/hive/issues/26558)).
+
+## 2026-12-23 (v6.390.0)
+
+### Added
+
+- **ClankeR isolation, opt-in and off by default.** `HIVE_K8S_ISOLATION=hardened` makes the `just contribute-k8s` worker pod non-root with no service-account token, no capabilities and a read-only root filesystem, and emits a default-deny NetworkPolicy; `just contribute-k8s-brokered` runs the reviewer farm worker as two pods so the hive token, the GitHub token and the model key live in a broker pod (`bin/clanker-broker.js`, allowlisted reverse proxy) and the pod that runs model-written code holds none and can reach only the broker. A worker that sets neither is unchanged; the hive's own agents and `HIVE_PROXY_INJECT_GH_AUTH` are not touched. See `src/docs/clanker-isolation.md` ([#26326](https://github.com/hivecommons/hive/issues/26326)).
+
+### Fixed
+
+- The role-work lane now accounts for every issue the board counts as actionable: each appears in `items` or in `withheld` with a named reason, and `actionable_total` sits beside `offerable_total`, so "10 actionable, 0 offerable" is honest instead of the board saying "waiting for the scanner" while the lane silently refused `blocked`, `needs-human`, `meta-tracker` and `partially-addressed` work (#25817).
+- The shared rework lane now offers a hive-authored pull request that conflicts with its base even while its last push is still shown as "pushed", so a conflicting hive PR at 070 is no longer left for hours with no worker ([#26533](https://github.com/hivecommons/hive/issues/26533)).
+- A review fix for a PR whose lane agent (or `review.fixer_agent`) is paused by the governor's current mode now goes to the next fixer candidate, by default `scanner`. Before, the planner chose the paused agent every cycle and the governor gate dropped the kick every cycle, so the PR sat at `stage/070-fixing` with nobody fixing it ([#26536](https://github.com/hivecommons/hive/issues/26536)).
+- The ClankeR adjudication lane no longer hands out a pull request again after a verdict on its head, or one that has closed or merged, so verdict comments stop repeating ([#26540](https://github.com/hivecommons/hive/issues/26540)). A de-escalation that lifts `needs-human` now also holds against the stall fallback for that head and the reasons already on record.
+
+## 2026-12-23 (v6.389.0)
+
+### Added
+
+- `hivectl hives list -o json` now reports each profile's own saved `backend`, `model` and `effort`, each left out when the profile saves none, so a program that starts a profile's relay can see which AI tool and model it will launch before starting it; detect it with the `hives.list_model` feature ([#26539](https://github.com/hivecommons/hive/issues/26539)).
+
 ## 2026-12-23 (v6.388.0)
 
 ### Added

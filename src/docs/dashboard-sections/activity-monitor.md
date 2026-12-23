@@ -298,7 +298,7 @@ Every row a person must settle carries exactly **one** control for it ([#17470](
 |---|---|---|---|
 | `merge` | ready for human merge (090 or a manual-merge rule: `human_merge_reason` / `manual_merge`), with no sentinel alert, hold or question in front of it; on an issue row, its covering PR's | **Approve and let hive merge** (**Merge PR…** when the hive refuses to queue the PR) · **Request changes…** · **Let hive decide** · **Decide…** | The merge verbs post the server's own merge option for the row; the others as below. Where the hive cannot carry a direction to the author, Request changes… and Decide… are greyed with the reason. |
 | `review` | the review verdict requires a human on this head (`review_activity.state: human_decision`) **and** the hive parks the PR on it (085 / `needs-decision` / ready for human merge) | **Approve** · **Request changes…** · **Let hive decide** | Approve posts `/lgtm` + `/approve` on the current head (`…/items/{n}/decision`, `approve`); Request changes opens a modal whose text is posted as `/hive decision <text>` (`decision: direction`), the author agent pushes a new head; Let hive decide records a `/hive decision` under the hive's policy. |
-| `decision` | `stage/085-needs-decision` on a PR, `045` on an issue, or a `needs-decision` / `needs-human` modifier; `needs_human` alone only on a parked row | **Approve as-is** (PR rows; *Approve* when stacked with `review`) · **Let hive decide** · **Decide…** | Decide opens a modal with the question pre-filled; the answer is posted as `/hive decision <text>`; Approve as-is is the GitHub approval of the head as it stands; Let hive decide as above. An issue with no PR offers Decide… and Let hive decide only. |
+| `decision` | `stage/085-needs-decision` on a PR, `045` on an issue, or a `needs-decision` / `needs-human` modifier; `needs_human` alone only on a parked row; and, when none of those set it, the ownership fallback ([#26500](https://github.com/hivecommons/hive/issues/26500)): a row the your-turn decision marks `your_turn`, or one whose `decision_needed` already has an enabled option, keeps the reason — so at least the **Decide…** control — and a row that says a person is needed never renders control-less. A row whose ask has its own pill (an unauthorized step, a structured blocker, a nothing-to-change withhold whose wait names the hive's CI re-run) keeps that pill instead | **Approve as-is** (PR rows; *Approve* when stacked with `review`) · **Let hive decide** · **Decide…** | Decide opens a modal with the question pre-filled; the answer is posted as `/hive decision <text>`; Approve as-is is the GitHub approval of the head as it stands; Let hive decide as above. An issue with no PR offers Decide… and Let hive decide only. |
 | `sentinel` | the `sentinel-alert` label or blocking findings on this head (`sentinel_alert`, not the trusted-author notice) | **Confirm safe** | Confirm safe comments `<!-- hive:sentinel-confirmed -->` with the person's words and removes the sentinel label (`POST …/items/{n}/sentinel-confirm`, audited `repo_item_sentinel_confirm`). **Let hive decide** is left off the pill while the alert is open: it only records the hive's view, and the approval it would give is deferred until a person clears the label. The row menu keeps it and says so. |
 | `hold` | a `hold` / `do-not-merge*` label (`hold`, `modifiers: hold`) | **Release hold** · **Let hive decide** | Release hold removes the label (`POST …/items/{n}/hold`). For a PR, the request includes `{"held": false, "type": "pr", "head": "<displayed head SHA>"}`; a missing or changed head returns `409` while a hold label is present, so refresh and review before retrying. Issue releases do not require a head. Let hive decide as above. |
 
@@ -345,15 +345,30 @@ carries `head_overlap` once its head has been compared with the other open
 heads (`auto_merge.pr_overlap.*`,
 [#26250](https://github.com/hivecommons/hive/issues/26250)): the pull
 requests it overlaps with, its position in the merge train those relations
-form, and which merge will force it to rebase. A train member's row also
-carries `head_overlap.handout`
+form, and which merge will force it to rebase. A PR short of the merge queue
+wears a muted chip for it — **head train · 2nd of 3**, or **overlaps #12,
+#15** when no relation groups it into a train yet — whose hover is the
+server's one line ("overlaps #12, #15; position 2 of 3 in merge train
+v6#12; merging #12 will require this PR to rebase"). A PR that already rides
+a merge train, or carries the planner's overlap hint, keeps the queue's own
+words for the same collision
+([#26260](https://github.com/hivecommons/hive/issues/26260)). A train
+member's row also carries `head_overlap.handout`
 ([#26263](https://github.com/hivecommons/hive/issues/26263)): whether it is
 the front, whether its base is its only problem (`base_only`), how many pull
 requests outside trains wait (`outside_waiting`), why it is not handed out now
-(`waiting`), `no_rebase`, `starved`, and the line to show (`note`). The payload's
-`head_overlap.repos[]` lists every such train with its members in order,
-their heads, the rebases sibling merges caused and a consolidation signal.
-The monitor does not draw these fields yet; they are in the payload. See
+(`waiting`), `no_rebase`, `starved`, and the line to show (`note`). The
+monitor does not draw the hand-out fields yet; they are in the payload.
+
+The per-train view is the **Early merge trains** rail above the list, beside
+the GitHub merge queues: the payload's `head_overlap.repos[]` drawn as one
+block per repository — each train with its members in merge order (linked to
+their rows, with `ready`, `priority`, heads per member, the rebases a
+sibling's merge caused and the time since the first head), the train's
+totals, the consolidation signal in words, and the `merged_in_train` /
+`merged_solo` comparison behind the numbers the trains exist to cut (heads
+per merged PR, minutes from first head to merge). The rail follows the Repo
+filter and hides when no open train exists. See
 [hive-merge.md](../hive-merge.md#merge-trains-seen-early-every-open-head-compared).
 
 **The base refresh is a step of the merge train, not a second queue.** Its

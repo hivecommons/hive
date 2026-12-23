@@ -491,6 +491,14 @@ func stageTrackerHumanGateReasons(it StageTrackerItem) []string {
 	if hold {
 		out = append(out, gateReasonHold)
 	}
+	// The ownership fallback (#26500): a row the ownership pass marks your
+	// turn, or one whose decision has an enabled option, still owes its
+	// control when no stage rule above drew one.
+	if len(out) == 0 {
+		if key := stageTrackerOwnershipGateReason(it); key != "" {
+			out = append(out, key)
+		}
+	}
 	return out
 }
 
