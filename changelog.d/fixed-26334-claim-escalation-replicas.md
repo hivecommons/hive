@@ -1,0 +1,1 @@
+- Claim escalation now counts the replicas of one agent lane (`scanner`, `scanner-2`, `scanner-3`) as one holder, so an issue that several replicas each claimed with nothing moving is labelled `needs-human` after `escalate_after_claims` claims in total, not after that many claims by every single replica (#26334).
