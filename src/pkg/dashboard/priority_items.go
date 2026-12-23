@@ -102,13 +102,6 @@ func (s *Server) ownPriorityClassifier() *ghpkg.PriorityItemClassifier {
 	return ghpkg.NewPriorityItemClassifier(policy, starred)
 }
 
-// PriorityItemClassifier is priorityClassifier for callers outside this
-// package: the merge train's order (automerge.Options.PriorityItems). Safe
-// on a nil Server, which answers nil.
-func (s *Server) PriorityItemClassifier() *ghpkg.PriorityItemClassifier {
-	return s.priorityClassifier()
-}
-
 // priorityItemLabels is the set of labels that count as high priority:
 // the labels setting plus every label governor.labels.priority maps
 // at or above the min_label_priority setting.
@@ -339,7 +332,9 @@ func (st *starStore) KeysOf(now time.Time, counts func(login, seenRole string) b
 
 // PriorityItemClassifier is priorityClassifier for callers outside this
 // package: the hive installs it as the source of its own issue order
-// (github.SetPriorityItemSource). Safe on a nil Server, which answers nil.
+// (github.SetPriorityItemSource), and the merge train reads it for its
+// order (automerge.Options.PriorityItems, hivecommons/hive#26438). Safe on
+// a nil Server, which answers nil.
 func (s *Server) PriorityItemClassifier() *ghpkg.PriorityItemClassifier {
 	return s.priorityClassifier()
 }
