@@ -8,8 +8,12 @@ entrypoint in `src/deploy/` remain the source of truth.
 
 ## v4 → v5
 
-> **Status**: v5 is released — v5.0.0 shipped 2026-09-21 and the v5 line is
-> current (see `CHANGELOG.md` for the latest v5.x.y entry). The release
+> **Status**: v5 is released — v5.0.0 shipped 2026-09-21; the line is
+> feature-frozen since 2026-12-23 and reaches end-of-life on 2027-02-05, with
+> security and critical fixes only until then
+> ([#26018](https://github.com/hivecommons/hive/issues/26018); see
+> [ROADMAP.md](ROADMAP.md#v5-lifecycle-decided-2026-12-23) and the
+> [v5 → v6 migration guide](src/docs/migration-v5-v6.md)). The release
 > channels were re-based the same day (`latest` and `candidate` followed v5,
 > `edge` followed v6); they have since moved again with the #23260 re-cut —
 > `candidate` follows v6, `edge` follows v7, and `latest` follows the v6
