@@ -680,7 +680,11 @@ func startHiveCallback(ctx context.Context, caps callback.Capabilities, logger *
 	}
 	logger.Info("hive callback endpoint serving", "addrs", ls.Addrs())
 	go func() {
-		if err := callback.NewServer(caps, token).Serve(ctx, ls); err != nil {
+		srv := callback.NewServer(caps, token)
+		// Without a Logger the server discards its records, including the
+		// Warn on every refused request (hivecommons/hive#26097).
+		srv.Logger = logger.With("component", "hive-callback")
+		if err := srv.Serve(ctx, ls); err != nil {
 			logger.Error("hive callback endpoint stopped", "error", err)
 		}
 	}()

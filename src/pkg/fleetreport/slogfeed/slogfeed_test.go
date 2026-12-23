@@ -1205,6 +1205,11 @@ func TestGitHubRateLimitStormLogsWithoutFleetReport(t *testing.T) {
 		{16784, "issue activity fetch skipped", []any{"repo", "xfce-linux", "error", "github REST budget below reserve 500; skipping issue activity for xfce-linux"}},
 		{16784, "CI trail fetch skipped", []any{"error", "github REST budget below reserve 500; skipping CI trail for org/repo#1"}},
 		{21714, "skipping MTTR issue fetch; GitHub REST budget below reserve", []any{"issue", 1639, "reserve", 500}},
+		// hivecommons/hive#26218: below github.api_critical the transport
+		// refuses the stage pass's commit read without reaching GitHub; the
+		// DCO check WARNs once per pass until the reset and self-reported as
+		// unclassified_error_repeated.
+		{26218, "stage labels: dco commit check failed", []any{"repo", "quorum", "pr", 297, "error", `listing commits for hivecommons/quorum#297: Get "https://api.github.com/repos/hivecommons/quorum/pulls/297/commits?per_page=100": github pacing: request refused below the GitHub API critical reserve (caller hive:stage_labels, 248 core calls left, critical 250, reset in 8m59s)`}},
 	}
 	for _, tc := range cases {
 		logger, seen, out := newFeed(t)
@@ -2525,6 +2530,27 @@ func TestPRGateCanaryWriteTimeoutStaysInLog(t *testing.T) {
 		"error", "POST https://api.github.com/repos/o/r/statuses/abc: 422 No commit found for SHA: abc []")
 	if len(*seen) != 1 {
 		t.Fatalf("non-timeout pr-gate canary write failure must stay reportable, observed %+v", *seen)
+	}
+}
+
+// #26039: a gate PR re-read that times out posts nothing, and the next event
+// or the backstop sweep covers the head; it is not a hive defect.
+func TestPRGateRereadTimeoutStaysInLog(t *testing.T) {
+	const msg = "pr-gate: could not re-read the PR head, nothing posted"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "repo", "hivecommons/hive", "number", 26035, "error", errors.New("context deadline exceeded"))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("pr-gate re-read timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "repo", "hivecommons/hive", "number", 26035,
+		"error", "GET https://api.github.com/repos/hivecommons/hive/pulls/26035: 404 Not Found []")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout pr-gate re-read failure must stay reportable, observed %+v", *seen)
 	}
 }
 

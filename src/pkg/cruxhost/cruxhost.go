@@ -35,6 +35,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -149,6 +150,9 @@ type Deps struct {
 	// is absent. Even when set, the capability exists only while its Enabled
 	// reports true (knowledge.sidecar_advise, default off).
 	Knowledge KnowledgeAdviseService
+	// Logger receives the callback server's per-request records and its
+	// Warn on every refused request (Handler); nil discards them.
+	Logger *slog.Logger
 }
 
 // KnowledgeAdviseService answers a sidecar runtime's mid-task knowledge
@@ -249,7 +253,9 @@ func (c *Capabilities) InferenceActivity(context.Context) (map[string]time.Time,
 // token empty means the socket's permissions are the auth (callback.Server
 // then admits only unix-tagged requests).
 func Handler(deps Deps, token string) http.Handler {
-	return callback.NewServer(New(deps), token).Handler()
+	srv := callback.NewServer(New(deps), token)
+	srv.Logger = deps.Logger
+	return srv.Handler()
 }
 
 // MintToken narrows an App token to req.Repo ∪ req.Repos at req.Tier. The

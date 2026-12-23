@@ -258,6 +258,12 @@ type Options struct {
 	// CIAwarenessCache overrides the process-wide cache of head run
 	// listings and CI run-time statistics. nil shares it (tests set one).
 	CIAwarenessCache *CIAwarenessCache
+	// CIRerun returns the live auto_merge.ci_rerun policy
+	// (automerge_unattended_ci_rerun.go). nil means off.
+	CIRerun func() CIRerunPolicy
+	// RequeueTurnsPerPass returns auto_merge.merge_train.requeue_turns_per_pass
+	// (automerge_stranded_queue.go); config holds its default. nil means off.
+	RequeueTurnsPerPass func() int
 	// ForkPRAutomation returns the live fork-PR automation policy
 	// (auto_merge.fork_prs.*). nil means both actions are off.
 	ForkPRAutomation func() ForkPRAutomationPolicy
@@ -553,6 +559,8 @@ type Engine struct {
 	contributorLanePolicy             func() ContributorLanePolicy
 	ciAwarenessPolicy                 func() CIAwarenessPolicy
 	ciAwarenessCache                  *CIAwarenessCache
+	ciRerunPolicy                     func() CIRerunPolicy
+	requeueTurnsPerPass               func() int
 	contributorRegistryTier           ContributorRegistryTierFunc
 	contributorLaneVerdict            ContributorLaneVerdictFunc
 	contributorSoak                   *ContributorSoakTracker
@@ -742,6 +750,8 @@ func New(transport Transport, opts Options) *Engine {
 		contributorLanePolicy:             opts.ContributorLanePolicy,
 		ciAwarenessPolicy:                 opts.CIAwareness,
 		ciAwarenessCache:                  opts.CIAwarenessCache,
+		ciRerunPolicy:                     opts.CIRerun,
+		requeueTurnsPerPass:               opts.RequeueTurnsPerPass,
 		contributorLaneVerdict:            opts.ContributorLaneVerdict,
 		forkPRAutomation:                  opts.ForkPRAutomation,
 		forkOKToTestApplied:               make(map[string]string),
