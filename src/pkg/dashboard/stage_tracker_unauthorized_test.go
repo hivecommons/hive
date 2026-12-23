@@ -86,7 +86,7 @@ func TestStageTrackerUnauthorizedPayload(t *testing.T) {
 func TestStageTrackerUnauthorizedJS(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		"function stageTrackerModsText(item)",
+		"function stageTrackerModsText(item, nowMs)",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("index.html lacks %q", want)
