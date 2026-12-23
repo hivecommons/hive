@@ -5333,10 +5333,6 @@
     .contrib-clanker-body[hidden] { display: none; }
     .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
     .contrib-clanker .clanker-role-note { flex-basis: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-    /* A role the hive does not permit: greyed box and label, never mistaken for
-       an empty clickable one. The hint keeps full contrast. The box ignores the
-       pointer so hovering it reaches the row (some browsers send no mouse
-       events from a disabled input), which carries the cursor and tooltip. */
     .contrib-clanker-locked { cursor: not-allowed; }
     .contrib-clanker-locked input[type="checkbox"] { pointer-events: none; opacity: 0.4; filter: grayscale(1); }
     .contrib-clanker-locked label { cursor: not-allowed; color: var(--muted); opacity: 0.7; }
