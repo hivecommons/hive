@@ -132,7 +132,7 @@ func TestFixLaneWithholdsWaitingTrainMemberRework(t *testing.T) {
 func TestAuthorOwnedClaimRefusesWaitingTrainMember(t *testing.T) {
 	s := trainWithholdTestServer(t)
 	for _, n := range []int{26300, 26302} {
-		_, ok := s.claimInAuthorOwnedReworkLane(context.Background(), "scanner", "hivecommons/hive", n)
+		_, ok, _ := s.claimInAuthorOwnedReworkLane(context.Background(), "scanner", "hivecommons/hive", n)
 		want := n != 26300
 		if ok != want {
 			t.Fatalf("claim(%d) = %v, want %v", n, ok, want)
