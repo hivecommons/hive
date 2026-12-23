@@ -26,6 +26,18 @@ package dashboard
 //
 //	{"role":"reviewer","instance":"worker-3","leaving":true}
 //
+// A heartbeat may also say where the worker is in its turn and which lane
+// claim holder it claims as, so the roster can pair the row with the claim
+// ledger exactly (clanker_roster.go, hivecommons/hive#26140):
+//
+//	{"role":"reviewer","instance":"worker-3","phase":"reviewing",
+//	 "claim_instance":"pod-a-worker-3",
+//	 "items":[{"repo":"owner/name","number":42,"kind":"review",
+//	           "state":"working","head_sha":"0a1b2c3"}]}
+//
+// All three are optional and display only: a worker that sends none of them
+// is listed exactly as before.
+//
 // which removes that one (login, role, instance) row at once instead of
 // leaving it listed, with the item it held, until the TTL lapses. The TTL is
 // the backstop for a worker that could not sign off (a hard kill, a lost
@@ -114,22 +126,39 @@ const (
 	// kind/state words, so one caller cannot push the audit or the status
 	// payload out with oversized values.
 	externalWorkerPresenceMaxFieldLen = 64
+	// externalWorkerPresenceMinHeadLen / MaxHeadLen bound an item's head_sha:
+	// an abbreviated or full hex object name, nothing else.
+	externalWorkerPresenceMinHeadLen = 7
+	externalWorkerPresenceMaxHeadLen = 64
 )
 
 var (
 	externalWorkerInstanceRE = regexp.MustCompile(fmt.Sprintf(`^[A-Za-z0-9._:-]{1,%d}$`, externalWorkerPresenceMaxFieldLen))
 	externalWorkerRepoRE     = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 	externalWorkerWordRE     = regexp.MustCompile(fmt.Sprintf(`^[a-z0-9:_-]{1,%d}$`, externalWorkerPresenceMaxFieldLen))
+	externalWorkerHeadRE     = regexp.MustCompile(fmt.Sprintf(`^[0-9a-f]{%d,%d}$`, externalWorkerPresenceMinHeadLen, externalWorkerPresenceMaxHeadLen))
 )
 
 // externalWorkerPresenceItem is one item a worker reports. It is the wire
 // shape of FrontendClankerAgentItem, decoded from the request and copied into
 // the display payload.
+//
+// HeadSHA is the head the worker is working at, when it knows one (a review
+// is of one head). Since is stamped by the store, never by the caller: when
+// the worker first reported this item, kept across heartbeats that name it
+// again, so the roster can say how long the worker has been on it.
 type externalWorkerPresenceItem struct {
-	Repo   string `json:"repo"`
-	Number int    `json:"number"`
-	Kind   string `json:"kind,omitempty"`
-	State  string `json:"state,omitempty"`
+	Repo    string    `json:"repo"`
+	Number  int       `json:"number"`
+	Kind    string    `json:"kind,omitempty"`
+	State   string    `json:"state,omitempty"`
+	HeadSHA string    `json:"head_sha,omitempty"`
+	Since   time.Time `json:"-"`
+}
+
+// externalWorkerPresenceItemKey identifies one reported item within a record.
+func externalWorkerPresenceItemKey(item externalWorkerPresenceItem) string {
+	return strings.ToLower(item.Repo) + "#" + strconv.Itoa(item.Number) + "\x00" + item.Kind
 }
 
 // externalWorkerPresenceRequest is the heartbeat body. Items is a pointer so
@@ -139,12 +168,28 @@ type externalWorkerPresenceItem struct {
 //
 // Leaving is the sign-off: the worker is stopping, and its row is removed
 // instead of refreshed. Items and TTLSec are ignored on a sign-off.
+//
+// Phase is the worker's own word for where it is in its turn (claiming,
+// reviewing, delivering, idle), so the row is right between the claim and the
+// finish. ClaimInstance is the instance the worker sends on its lane claims
+// (the claim holder is login#claim_instance), which is not always the presence
+// instance: the reviewer farm claims as "<host>-worker-<id>" and announces as
+// "worker-<id>". Both are optional and display only.
 type externalWorkerPresenceRequest struct {
-	Role     string                        `json:"role"`
-	Instance string                        `json:"instance"`
-	Items    *[]externalWorkerPresenceItem `json:"items"`
-	TTLSec   int                           `json:"ttl_s"`
-	Leaving  bool                          `json:"leaving"`
+	Role          string                        `json:"role"`
+	Instance      string                        `json:"instance"`
+	Items         *[]externalWorkerPresenceItem `json:"items"`
+	TTLSec        int                           `json:"ttl_s"`
+	Leaving       bool                          `json:"leaving"`
+	Phase         string                        `json:"phase"`
+	ClaimInstance string                        `json:"claim_instance"`
+}
+
+// externalWorkerPresenceDetail is the optional part of a heartbeat: the
+// worker's phase and the instance it claims lane items as.
+type externalWorkerPresenceDetail struct {
+	Phase         string
+	ClaimInstance string
 }
 
 // externalWorkerPresence is one live record.
@@ -155,6 +200,14 @@ type externalWorkerPresence struct {
 	Items     []externalWorkerPresenceItem
 	Since     time.Time
 	ExpiresAt time.Time
+	// LastSeen is when the newest heartbeat arrived: the row's "last heard
+	// from", which ExpiresAt alone cannot give because the lifetime a worker
+	// asks for varies.
+	LastSeen time.Time
+	// Phase and ClaimInstance are the heartbeat's optional detail (see
+	// externalWorkerPresenceRequest). Empty for a worker that sends neither.
+	Phase         string
+	ClaimInstance string
 }
 
 // externalWorkerPresenceStore is the in-memory TTL registry. One record per
@@ -228,6 +281,16 @@ func (st *externalWorkerPresenceStore) pruneLocked(now time.Time) {
 // a heartbeat that only refreshes the TTL (another tool announcing under the
 // same instance) cannot wipe the work the worker reported.
 func (st *externalWorkerPresenceStore) Announce(login, role, instance string, items []externalWorkerPresenceItem, replaceItems bool, ttl time.Duration) externalWorkerPresence {
+	return st.AnnounceDetail(login, role, instance, items, replaceItems, ttl, externalWorkerPresenceDetail{})
+}
+
+// AnnounceDetail is Announce carrying the heartbeat's optional detail. The
+// phase follows the items: a heartbeat that replaces the item list, or names
+// a phase, sets it (so a worker's own beat can clear it), while a lease-only
+// refresh from another tool leaves the worker's phase alone. A claim instance
+// is kept until a heartbeat names another one. Every item keeps the time it
+// was first reported for as long as consecutive heartbeats name it.
+func (st *externalWorkerPresenceStore) AnnounceDetail(login, role, instance string, items []externalWorkerPresenceItem, replaceItems bool, ttl time.Duration, detail externalWorkerPresenceDetail) externalWorkerPresence {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := st.now()
@@ -238,20 +301,42 @@ func (st *externalWorkerPresenceStore) Announce(login, role, instance string, it
 	if exists && !prev.Since.IsZero() {
 		since = prev.Since
 	}
-	stored := items
+	stored := append([]externalWorkerPresenceItem(nil), items...)
 	if !replaceItems {
 		stored = nil
 		if exists {
-			stored = prev.Items
+			stored = append(stored, prev.Items...)
+		}
+	} else {
+		firstSeen := make(map[string]time.Time, len(prev.Items))
+		for _, item := range prev.Items {
+			firstSeen[externalWorkerPresenceItemKey(item)] = item.Since
+		}
+		for i := range stored {
+			stored[i].Since = now
+			if at, ok := firstSeen[externalWorkerPresenceItemKey(stored[i])]; ok && !at.IsZero() {
+				stored[i].Since = at
+			}
 		}
 	}
+	phase := detail.Phase
+	if !replaceItems && phase == "" && exists {
+		phase = prev.Phase
+	}
+	claimInstance := detail.ClaimInstance
+	if claimInstance == "" && exists {
+		claimInstance = prev.ClaimInstance
+	}
 	rec := externalWorkerPresence{
-		Login:     login,
-		Role:      role,
-		Instance:  instance,
-		Items:     append([]externalWorkerPresenceItem(nil), stored...),
-		Since:     since,
-		ExpiresAt: now.Add(ttl),
+		Login:         login,
+		Role:          role,
+		Instance:      instance,
+		Items:         stored,
+		Since:         since,
+		ExpiresAt:     now.Add(ttl),
+		LastSeen:      now,
+		Phase:         phase,
+		ClaimInstance: claimInstance,
 	}
 	st.records[key] = rec
 	delete(st.refused, key)
@@ -491,21 +576,28 @@ func (s *Server) externalWorkerAgents(now time.Time) []FrontendClankerAgent {
 				break
 			}
 			items = append(items, FrontendClankerAgentItem{
-				Repo:   item.Repo,
-				Number: item.Number,
-				Kind:   item.Kind,
-				State:  item.State,
+				Repo:    item.Repo,
+				Number:  item.Number,
+				Kind:    item.Kind,
+				State:   item.State,
+				HeadSHA: item.HeadSHA,
+				Since:   clankerRosterTime(item.Since),
+				Source:  clankerItemSourcePresence,
 			})
 			rendered++
 		}
 		out = append(out, FrontendClankerAgent{
-			Login:     rec.Login,
-			Role:      rec.Role,
-			Since:     rec.Since.UTC().Format(time.RFC3339),
-			Transport: "external",
-			Instance:  rec.Instance,
-			Items:     items,
-			ExpiresAt: rec.ExpiresAt.UTC().Format(time.RFC3339),
+			Login:         rec.Login,
+			Role:          rec.Role,
+			Since:         rec.Since.UTC().Format(time.RFC3339),
+			Transport:     "external",
+			Instance:      rec.Instance,
+			Items:         items,
+			ExpiresAt:     rec.ExpiresAt.UTC().Format(time.RFC3339),
+			LastSeen:      clankerRosterTime(rec.LastSeen),
+			Phase:         rec.Phase,
+			ClaimInstance: rec.ClaimInstance,
+			State:         clankerExternalRowState(rec.Phase, items),
 
 			NotAuthorized:       !allowed,
 			AuthorizationReason: reason,
@@ -553,12 +645,18 @@ func normalizeExternalWorkerItems(items []externalWorkerPresenceItem) ([]externa
 		if state != "" && !externalWorkerWordRE.MatchString(state) {
 			return nil, "presence item state must be a short plain word"
 		}
-		key := strings.ToLower(repo) + "#" + strconv.Itoa(item.Number) + "\x00" + kind
+		head := strings.ToLower(strings.TrimSpace(item.HeadSHA))
+		if head != "" && !externalWorkerHeadRE.MatchString(head) {
+			return nil, "presence item head_sha must be a hex object name of " +
+				strconv.Itoa(externalWorkerPresenceMinHeadLen) + " to " + strconv.Itoa(externalWorkerPresenceMaxHeadLen) + " characters"
+		}
+		normalized := externalWorkerPresenceItem{Repo: repo, Number: item.Number, Kind: kind, State: state, HeadSHA: head}
+		key := externalWorkerPresenceItemKey(normalized)
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		out = append(out, externalWorkerPresenceItem{Repo: repo, Number: item.Number, Kind: kind, State: state})
+		out = append(out, normalized)
 	}
 	return out, ""
 }
@@ -664,8 +762,23 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
+	// The optional detail is validated like the item words: a short plain
+	// phase, and a claim instance in the lane claim's own alphabet, so neither
+	// can carry arbitrary text into the roster.
+	phase := strings.ToLower(strings.TrimSpace(req.Phase))
+	if phase != "" && !externalWorkerWordRE.MatchString(phase) {
+		jsonError(w, "presence phase must be a short plain word", http.StatusBadRequest)
+		return
+	}
+	claimInstance := strings.TrimSpace(req.ClaimInstance)
+	if claimInstance != "" && !clankerLaneInstanceRE.MatchString(claimInstance) {
+		jsonError(w, "presence claim_instance must be the instance sent on lane claims (letters, digits, . _ -; at most "+
+			strconv.Itoa(externalWorkerPresenceMaxFieldLen)+" characters)", http.StatusBadRequest)
+		return
+	}
 	ttl := normalizeExternalWorkerTTL(req.TTLSec)
-	rec := s.workerPresence().Announce(login, role, instance, items, replaceItems, ttl)
+	rec := s.workerPresence().AnnounceDetail(login, role, instance, items, replaceItems, ttl,
+		externalWorkerPresenceDetail{Phase: phase, ClaimInstance: claimInstance})
 	writeJSONStatus(w, http.StatusOK, map[string]any{
 		"ok":           true,
 		"display_only": true,
@@ -678,8 +791,24 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 		"items":        rec.Items,
 		// The lane claims this heartbeat kept alive (see
 		// renewClaimsFromHeartbeat). Presence still grants nothing.
-		"claims_renewed": s.renewClaimsFromHeartbeat(role, login, instance, items),
+		"claims_renewed": s.renewClaimsFromHeartbeat(role, login, heartbeatClaimInstance(instance, claimInstance), items),
+		"phase":          rec.Phase,
 	})
+}
+
+// heartbeatClaimInstance is the instance a heartbeat's lane claims are held
+// under: the claim_instance the worker says it sends on lane claims when it
+// sent one, else its presence instance. The farm's presence instance
+// (worker-<id>) is not its claim instance (<host>-worker-<id>), so composing
+// the holder from the presence instance alone never matched a farm claim and
+// the #26188 renewal backstop renewed nothing for farm workers. The holder is
+// still the verified login's, so a heartbeat can only renew a claim that
+// login could renew itself.
+func heartbeatClaimInstance(instance, claimInstance string) string {
+	if claimInstance = strings.TrimSpace(claimInstance); claimInstance != "" {
+		return claimInstance
+	}
+	return instance
 }
 
 // renewClaimsFromHeartbeat renews the lane claims the heartbeating worker
@@ -818,12 +947,29 @@ func (s *Server) handleExternalWorkerPresenceList(w http.ResponseWriter, r *http
 //
 // Title, URL and TaskID are set only for a relay row, where the hub holds the
 // task; an external announcement carries none of them.
+//
+// Since is when the runner took the item up (the dispatch time for a relay,
+// the first heartbeat naming it for an external worker, the claim time for an
+// item the claim ledger supplied). HeadSHA is the head an external worker
+// reported. Source says which record the item came from (dispatch, presence
+// or ledger). ClaimState, ClaimedAt, ClaimExpiresAt and ClaimHolder are set by
+// the roster's ledger pass for an external row (clanker_roster.go): "live"
+// with the ledger's own times when a live lane claim backs the item, "none"
+// when no live claim of this worker does (ClaimHolder then names whoever the
+// ledger says holds it, if anyone).
 type FrontendClankerAgentItem struct {
-	Repo   string `json:"repo"`
-	Number int    `json:"number"`
-	Kind   string `json:"kind,omitempty"`
-	State  string `json:"state,omitempty"`
-	Title  string `json:"title,omitempty"`
-	URL    string `json:"url,omitempty"`
-	TaskID string `json:"taskId,omitempty"`
+	Repo           string `json:"repo"`
+	Number         int    `json:"number"`
+	Kind           string `json:"kind,omitempty"`
+	State          string `json:"state,omitempty"`
+	Title          string `json:"title,omitempty"`
+	URL            string `json:"url,omitempty"`
+	TaskID         string `json:"taskId,omitempty"`
+	Since          string `json:"since,omitempty"`
+	HeadSHA        string `json:"headSha,omitempty"`
+	Source         string `json:"source,omitempty"`
+	ClaimState     string `json:"claimState,omitempty"`
+	ClaimedAt      string `json:"claimedAt,omitempty"`
+	ClaimExpiresAt string `json:"claimExpiresAt,omitempty"`
+	ClaimHolder    string `json:"claimHolder,omitempty"`
 }
