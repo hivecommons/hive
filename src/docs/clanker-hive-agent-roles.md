@@ -1006,10 +1006,56 @@ bin/scanner-worker.sh stop
 ```
 
 The lane carries the same sources the websocket relay serves
-(`issue_lane`, `fix_ci`, `fix_review`) as well as the lane-only rework. To
+(`issue_lane`, `fix_ci`, `fix_review`) as well as the rework rows. To
 keep the two consumers off the same item, the scanner worker's REST poll
 claims only `HIVE_SCANNER_REST_SOURCES`, which defaults to
-`rework_author_owned`; issue and fix work stays on the websocket. A pod with
+`rework_author_owned`; issue and fix work stays on the websocket.
+
+**An idle relay is handed the rework rows too**
+([#26249](https://github.com/hivecommons/hive/issues/26249)). The
+`rework_author_owned` rows are the returned PRs that are not in the fix queue,
+so a relay, which is handed only actionable issues and fix-queue items, never
+saw them: 14 of 22 connected scanner relays sat idle on `no_matching_work`
+while the lane listed 53 unclaimed rows. With `contribute.relay_lane_rework`
+on (the default), a relay that holds an issue-lane role and finds neither a
+queued fix nor an admissible issue is offered its lane's rework rows, in the
+lane's order. A row it may take is put in the fix queue and handed out as an
+ordinary `fix-pr` task at that `ready`. What decides:
+
+- **One PR, one worker.** The booking re-reads the lane's claims under the
+  same lock a lane claim takes, so a row a farm worker claimed is skipped and a
+  row a relay was handed answers a lane claim `held`
+  (see [A PR a lane worker is fixing is not dispatched](contributor-relay.md)).
+- **What is offered.** The lane's own verdict, asked again at hand-out time:
+  this hive's owners' PRs only, a head the hive can push, not held, not
+  settling after a push, not judged to need no work.
+- **Who may take it.** A relay whose contributor can push the PR's branch with
+  their own login (the branch is in the repository and the login has write, or
+  a fork that allows maintainer edits), or one the hive lends a push key under
+  `hub.contribute_fix_lent_push`. The relay needs the role (and, for a Clanker,
+  the grant) and the repository inside its acknowledged scope. No other
+  credential is involved.
+- **Whose rework it is.** With `contribute.rework_takeover` on (the default)
+  the PR's author keeps no monopoly: another contributor's relay takes the
+  rework over, adds its own signed-off commits on top of the author's (the
+  `fix-pr` prompt says not to squash or re-author them), and the board's
+  `rework.actor` and the row's holder name that contributor. The author's own
+  relays get first refusal for `contribute.rework_author_first_window` (10m)
+  from the moment the PR was returned, and only while one of them is online.
+- **Pacing.** One head is handed out at most once per
+  `contribute.rework_requeue_interval` (15m) and at most
+  `contribute.relay_rework_max_handouts` (6) times in all, counted on the
+  PR's stage record together with lost-delivery requeues.
+
+A relay that is still handed nothing is told why: the `filtered` counts of its
+`task_unavailable` answer carry `rework_claimed`, `rework_cannot_push`,
+`rework_author_first`, `rework_other_author`, `rework_cooldown`,
+`rework_handouts_spent`, `rework_operator_hold`, `rework_repo_out_of_scope`,
+`rework_disabled_repo`, `rework_no_stage_record`, `rework_no_longer_offered`,
+`rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
+filters, and a queue with no issue but with filtered rework answers
+`no_matching_work`, not `queue_empty`. Hive-authored PRs at
+`stage/070-fixing` are not lane rework rows and are not handed out this way. A pod with
 no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
 everything. The lane's own `withheld` rows are never in `items`, and an item
 another live worker holds (`claimed_by`) is skipped and logged once; a claim

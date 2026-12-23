@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.369.0)
+
+### Added
+
+- Chat and notification delivery now has a failure signal: a Discord bot whose token or permissions are rejected fails a new `notification_delivery` check on `/api/health/deep` and the health summary, dropped chat chunks, full-queue drops and failing ntfy/Slack/Discord webhooks warn after a streak, and `/metrics` exports `hive_notification_delivery_total`, `hive_notification_last_success_timestamp_seconds` and `hive_notification_auth_rejected` ([#26056](https://github.com/hivecommons/hive/issues/26056)).
+
+## 2026-12-23 (v6.368.1)
+
+### Fixed
+
+- A same-issue claim-conflict hold now ends on the next evaluation after the other pull request closes or merges: before holding a candidate, the gate re-reads the other PR with the same single-PR read the lane makes for a train member, so a claimants list that lags a close (a forge-state snapshot or a remembered listing) no longer parks an open PR on `merge-train:claim-conflict#<other>` past its cause; a read that fails keeps the listed state, so the hold still fails safe (#26261).
+
 ## 2026-12-22 (v6.368.0)
 
 ### Added

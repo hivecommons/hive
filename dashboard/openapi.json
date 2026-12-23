@@ -17617,6 +17617,10 @@
                       "type": "string",
                       "description": "The effect timeout in force (default 30m)."
                     },
+                    "preview_budget_effective": {
+                      "type": "string",
+                      "description": "decisions.delegate.preview_budget in force (default 3s): how long the Let hive decide preview waits for the forge before it answers reason slow."
+                    },
                     "project_repos": {
                       "type": "array",
                       "items": {
