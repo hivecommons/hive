@@ -134,6 +134,12 @@ jobs:
               /*) ;;
               *) continue ;; # not absolute: a defect verify itself must name
             esac
+            # PR-derived text reaches sudo below: accept only plain absolute
+            # paths, no traversal, so a crafted unit cannot write elsewhere.
+            if ! [[ "$path" =~ ^/[A-Za-z0-9._/+-]+$ ]] || [[ "$path" == *..* ]]; then
+              echo "::error::refusing to stub unexpected Exec path: $path"
+              exit 1
+            fi
             if [ -e "$path" ]; then
               continue
             fi
@@ -163,6 +169,10 @@ jobs:
           # cleanup step removes exactly what this step put there.
           mapfile -t unit_files < <(find systemd src/deploy/systemd -maxdepth 1 -type f | sort)
           for unit in "${unit_files[@]}"; do
+            if ! [[ "$(basename "$unit")" =~ ^[A-Za-z0-9@._-]+$ ]]; then
+              echo "::error::refusing to stage unexpected unit file name: $unit"
+              exit 1
+            fi
             sudo install -m 0644 "$unit" /etc/systemd/system/
             basename "$unit"
           done > "$RUNNER_TEMP/staged-units"
