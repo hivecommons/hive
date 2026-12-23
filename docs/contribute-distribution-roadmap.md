@@ -1,6 +1,6 @@
 # Contribute-App Distribution Roadmap — apptainer/homebrew one-command install
 
-Status: Phase 2 shipped 2026-09-11 · Phase 1 tracked in #26172 · Phase 3 declined 2026-12-22 (#26086) · Owner: strategist · Refs: #6635, #6641
+Status: Phase 2 shipped 2026-09-25 · Phase 1 tracked in #26172 · Phase 3 declined 2026-12-22 (#26086) · Owner: strategist · Refs: #6635, #6641
 
 Issue #6635 (castrojo) proposes collapsing the contribute on-ramp into a single
 command:
@@ -18,7 +18,7 @@ a contribution tool than the current flow.
 This document places that work on the roadmap: phases, acceptance criteria,
 and the upstream-vs-tap-repo ownership split, so each piece lands as a small
 reviewable PR instead of one ad-hoc drop. The brew install itself shipped
-2026-09-11 (#6635, #6641 closed); this doc now records the shipped outcome,
+2026-09-25 (homebrew-hive#1; #6635 and #6641 closed 2026-09-11); this doc now records the shipped outcome,
 the one remaining tracked phase, and the declined one, per the #26086
 decision.
 
@@ -113,8 +113,8 @@ Acceptance:
 
 ### Phase 2 — Homebrew tap GitHub Action
 
-**Shipped 2026-09-11** — the epic (#6635) and this roadmap's tracker (#6641)
-closed, and the tap's own Phase 2 tracker
+**Shipped 2026-09-25** (homebrew-hive#1); the epic (#6635) and this roadmap's tracker (#6641)
+closed 2026-09-11, and the tap's own Phase 2 tracker
 ([homebrew-hive#1](https://github.com/hivecommons/homebrew-hive/issues/1))
 closed 2026-09-25. The formula installs `hive-contribute`, pinning the
 contributor image by digest; the tap repo owns the apptainer conversion and
@@ -124,7 +124,7 @@ The original plan — the apptainer conversion action in the tap repo,
 consuming the image by digest, blocked on Phase 0 completion (#6656) — is
 what shipped.
 
-Acceptance (met):
+Acceptance (met, except the README item):
 - `brew install hivecommons/hive/contribute` produces a working binary on
   macOS and Linux (Windows path documented separately).
 - Binary name decided and recorded: `hive-contribute` (open question 1
@@ -133,6 +133,7 @@ Acceptance (met):
   neither is present.
 - README "Contribute to a Hive" section updated to lead with the brew
   one-liner; the just-based flow remains documented as the from-source path.
+  **Not done:** README.md has no brew line; the install is documented in src/docs/contributor-relay.md#homebrew.
 
 ### Phase 3 — Agent-harness integration (omp / pi.dev)
 
