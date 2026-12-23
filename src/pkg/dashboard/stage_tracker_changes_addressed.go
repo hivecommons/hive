@@ -68,6 +68,27 @@ func stageTrackerChangesRequestedBy(pr github.PullRequest) []string {
 	return out
 }
 
+// prChangeRequestOnOlderCommit reports that GitHub's review decision for pr
+// is changes requested while the newest trusted human change request was
+// submitted against an older commit than the head: the author pushed past
+// the review and GitHub still counts it against the PR
+// (hivecommons/hive#26394). The inverse of prChangeRequestOnCurrentHead: a
+// review on the current head is the author's to answer, an older one waits
+// on its reviewer. False when the latest human review is not the change
+// request (an approval outranks it) or its commit is unknown, where the
+// older-commit claim cannot be proven.
+func prChangeRequestOnOlderCommit(pr github.PullRequest) bool {
+	f := pr.Protection
+	if f == nil || f.ReviewDecision != github.ReviewDecisionChangesRequested {
+		return false
+	}
+	if f.LatestHumanReviewState != github.ReviewDecisionChangesRequested || f.LatestHumanReviewAddressed {
+		return false
+	}
+	head, commit := strings.TrimSpace(pr.HeadSHA), strings.TrimSpace(f.LatestHumanReviewCommit)
+	return head != "" && commit != "" && !strings.EqualFold(head, commit)
+}
+
 // changesAddressedQuestion is the decision popover's question for a PR
 // whose change requests are addressed and re-requested.
 func changesAddressedQuestion(reviewers []string, sha string) string {
