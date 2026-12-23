@@ -958,6 +958,16 @@ var benignSubstrings = []string{
 	// runtime defect (hivecommons/hive#17366). Exhausted dispatch and forced
 	// fixes keep their own messages and stay reportable.
 	"review dispatch promoted: head starved of a reviewer",
+	// The ci-awareness gate (src/pkg/github/automerge/automerge_ci_awareness.go
+	// noteAdvisoryReleases) logs once per head and workflow that it let an
+	// advisory run's hold go at the configured max_advisory_hold_minutes and
+	// the merge lane proceeds on the required checks: the bound working as
+	// designed, an operational signal about slow advisory workflows. A busy
+	// hive merging several PRs whose advisory runs (e.g. an E2E suite) outlive
+	// the bound has each release logged once, and the burst across unrelated
+	// PRs reads as one repeated defect (hivecommons/hive#26369). The gate's
+	// read failures keep their own messages and stay reportable.
+	"ci awareness: released an advisory hold at the bound",
 }
 
 // rateLimitSubstrings are lower-case fragments that mark a GitHub rate-limit
