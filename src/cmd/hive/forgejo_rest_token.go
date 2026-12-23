@@ -19,12 +19,24 @@ import (
 // integration.
 const forgejoRESTSubject = forgejwt.SubjectPrefix + "rest"
 
+// forgejoQueueSubject is the sub claim of the Forgejo REST JWT the queue
+// admission pass sends (hivecommons/hive#25939). The operator's queue
+// integration matches it with --claim-eq sub=hive:queue and is created for a
+// second Forgejo user — a non-author write identity — because the automerge
+// sweep releases a merge only on a label added by someone other than the
+// change request's author, and the hive's own REST identity authors the PRs
+// its relays open.
+const forgejoQueueSubject = forgejwt.SubjectPrefix + "queue"
+
 // forgejoRESTRefreshMargin is how long before expiry a cached REST JWT is
 // minted again, so a client built just before expiry still has time to work.
 const forgejoRESTRefreshMargin = 10 * time.Minute
 
 // forgejoRESTSource is the token source reported for a minted REST JWT.
 const forgejoRESTSource = "forgejo.integration.rest_audience"
+
+// forgejoQueueSource is the token source reported for a minted queue JWT.
+const forgejoQueueSource = "forgejo.integration.queue_audience"
 
 // forgejoRESTNow is the clock for minting and refresh; tests replace it.
 var forgejoRESTNow = time.Now
@@ -64,6 +76,33 @@ func forgejoRESTToken(cfg *config.Config) (token, source string, err error) {
 	if aud == "" {
 		return cfg.Forgejo.Credentials().Governor().Resolve()
 	}
+	return forgejoIntegrationToken(cfg, aud, forgejoRESTSubject, forgejoRESTSource)
+}
+
+// forgejoQueueToken is the token the forge queue-admission pass sends: a JWT
+// for the forgejo.integration.queue_audience integration, which the operator
+// creates for a second, non-author Forgejo user (hivecommons/hive#25939). An
+// empty queue_audience is an error: the caller only reaches for this token
+// when the pass is configured on.
+func forgejoQueueToken(cfg *config.Config) (token, source string, err error) {
+	in := cfg.Forgejo.Integration
+	aud := ""
+	if in != nil {
+		aud = strings.TrimSpace(in.QueueAudience)
+	}
+	if aud == "" {
+		return "", forgejoQueueSource, fmt.Errorf("%s: queue_audience is not set", forgejoQueueSource)
+	}
+	return forgejoIntegrationToken(cfg, aud, forgejoQueueSubject, forgejoQueueSource)
+}
+
+// forgejoIntegrationToken mints (or reuses) the one-hour JWT for one of the
+// hive's Forgejo REST integrations: audience aud, subject sub, reported as
+// source. It shares the REST cache — the key carries the audience, so the
+// REST and queue tokens never collide — and the key-file stamp rule: a
+// replaced key file drops every token it signed.
+func forgejoIntegrationToken(cfg *config.Config, aud, sub, source string) (token string, outSource string, err error) {
+	in := cfg.Forgejo.Integration
 	key := forgejoRESTKey{issuer: in.IssuerOrigin(), keyFile: strings.TrimSpace(in.KeyFile), audience: aud}
 	now := forgejoRESTNow()
 
@@ -80,20 +119,20 @@ func forgejoRESTToken(cfg *config.Config) (token, source string, err error) {
 	forgejoRESTCache.mu.Lock()
 	defer forgejoRESTCache.mu.Unlock()
 	if e, ok := forgejoRESTCache.m[key]; ok && statErr == nil && e.stamp == stamp && now.Add(forgejoRESTRefreshMargin).Before(e.exp) {
-		return e.token, forgejoRESTSource, nil
+		return e.token, source, nil
 	}
 	signer := forgejwt.Signer{Issuer: forgejwt.Issuer(key.issuer), KeyFile: key.keyFile, Now: func() time.Time { return now }}
-	tok, err := signer.Mint(forgejwt.Audience(aud), forgejoRESTSubject)
+	tok, err := signer.Mint(forgejwt.Audience(aud), sub)
 	if err != nil {
 		delete(forgejoRESTCache.m, key)
-		return "", forgejoRESTSource, fmt.Errorf("%s: %w", forgejoRESTSource, err)
+		return "", source, fmt.Errorf("%s: %w", source, err)
 	}
 	if statErr != nil {
 		delete(forgejoRESTCache.m, key)
-		return tok, forgejoRESTSource, nil
+		return tok, source, nil
 	}
 	forgejoRESTCache.m[key] = forgejoRESTEntry{token: tok, exp: now.Add(forgejwt.Lifetime), stamp: stamp}
-	return tok, forgejoRESTSource, nil
+	return tok, source, nil
 }
 
 // resolveForgeRESTToken is the REST token for a forge block: the Forgejo one

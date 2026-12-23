@@ -22,6 +22,18 @@ It provides:
   labelled `release: <your-helm-release>`; add that label (e.g. via a `labels:`
   patch in your overlay) or set
   `prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues=false`.
+  The same `release` label caveat applies to the `PrometheusRule` via
+  `ruleSelectorNilUsesHelmValues`.
+- **kube-state-metrics** (bundled with `kube-prometheus-stack`) for the six
+  `hive-unattended-jobs` alerts below: they read the standard
+  `kube_job_status_failed` and `kube_cronjob_status_last_successful_time`
+  series rather than Hive's own `/metrics`. Without kube-state-metrics those
+  six alerts simply never fire; the three `hive` group alerts are unaffected.
+  The two `HiveCephUsageReport*` alerts additionally need the
+  `ceph-usage-report` CronJob (applied separately via
+  `src/deploy/vllm-d/ceph-usage-report`, by default to the storage cluster)
+  running on the same cluster as this Prometheus; on any other cluster their
+  series never appear and they stay silent.
 - **Metrics Token**: Create a dedicated `hive-metrics-token` Secret in the
   `hive` namespace with a `HIVE_METRICS_TOKEN` key (commented template at the
   end of `src/deploy/k8s/secret.yaml`). The ServiceMonitor and the base Hive
@@ -77,19 +89,32 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with three alerts
-that use only series Hive exports today. Each carries `summary`, `description`
-and a `runbook_url` pointing at the matching section below.
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with nine alerts
+in two groups. The `hive` group uses only series Hive exports today; the
+`hive-unattended-jobs` group (#26069) uses standard kube-state-metrics series to
+turn the failed Jobs of the unattended CronJobs into alerts (see Prerequisites
+above). Each alert carries `summary`, `description` and a `runbook_url` pointing
+at the matching section below.
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
 | `HiveMetricsDown` | `up{job="hive"} == 0` for 10m | critical |
 | `HiveCostBurnHigh` | `increase(hive_estimated_cost_usd_total[1h])` is above the threshold | warning |
 | `HiveStageTransitionAnomalies` | `increase(hive_stage_transition_anomaly_total[30m]) > 0` | warning |
+| `HiveBackupJobFailed` | a `hive-hub-backup-*` Job failed in the last hour | warning |
+| `HiveBackupStale` | `hive-hub-backup` last succeeded more than 26h ago | critical |
+| `HiveSurgeryWatchdogJobFailed` | a `hive-surgery-watchdog-*` Job failed in the last hour | critical |
+| `HiveSurgeryWatchdogStale` | `hive-surgery-watchdog` last succeeded more than 30m ago | warning |
+| `HiveCephUsageReportJobFailed` | a `ceph-usage-report-*` Job failed in the last hour | warning |
+| `HiveCephUsageReportStale` | `ceph-usage-report` last succeeded more than 26h ago | warning |
 
 `HiveMetricsDown` assumes the scrape `job` label is `hive`. The Prometheus
 Operator sets `job` from the Service name, which is `hive` in this repository's
 manifests.
+
+The `hive-unattended-jobs` rules live in a second group, so the
+`HiveCostBurnHigh` patch path below (`/spec/groups/0/rules/1`) keeps working
+unchanged.
 
 ### HiveMetricsDown
 
@@ -126,6 +151,77 @@ minutes. The `kind`, `from` and `to` labels name the rejected transition. Look
 for the matching `stage transition` warnings in the hive logs and for items
 stuck in an unexpected stage.
 
+### HiveBackupJobFailed
+
+A `hive-hub-backup` Job (disaster-recovery backup, `src/deploy/k8s/backup-cronjob.yaml`,
+daily 03:17 UTC in `hive-hub`) exited non-zero within the last hour. The backup
+binary fails the Job on purpose so this alert can fire. The newest stored
+archive is unchanged. Check the Job's pod logs — image pull, spoke exec and OCI
+upload are the usual causes — and confirm the next scheduled run succeeds. The
+alert is edge-based (it fires for the first hour a Job is failed) and re-arms after
+an hour; `HiveBackupStale` below is the persistent signal while the backup is
+not succeeding.
+
+### HiveBackupStale
+
+The `hive-hub-backup` CronJob has not completed successfully in over 26 hours,
+so at least one daily run has been missed or has failed. Backups are the only
+recovery path for the hub PVC and every spoke's credentials
+(see `docs/HUB_DISASTER_RECOVERY.md` in the repository root), so the newest
+archive is silently aging. Check whether the CronJob is suspended
+(`kubectl -n hive-hub get cronjob hive-hub-backup`), whether its Jobs are
+failing (`kubectl -n hive-hub get jobs`), and whether the backup key, RBAC or
+Secret references have drifted. `hive-backup verify` checks the newest stored
+archive when run by hand.
+
+### HiveSurgeryWatchdogJobFailed
+
+A `hive-surgery-watchdog` Job (break-glass config-surgery watchdog,
+`src/deploy/k8s/surgery-watchdog-cronjob.yaml`, every 5 minutes in `hive`)
+exited non-zero within the last hour. By design that means a Deployment sits at
+0 replicas with no recorded surgery target — a hive serving 503, as in the
+2026-12-02/03 incident — or the watchdog itself is broken. Either way nothing
+is left to restore the replica count automatically: scale the Deployment back
+by hand (`kubectl -n hive scale deployment/hive --replicas=<n>`) and check the
+Job's pod logs. If the 0 replicas were a deliberate pause, record or resume a
+surgery window (`hive config-surgery begin`) so the watchdog has a target.
+
+### HiveSurgeryWatchdogStale
+
+The `hive-surgery-watchdog` CronJob has not completed successfully in over 30
+minutes, so the last six scheduled passes have not succeeded. While it is not
+completing, a config-surgery window that outlives its pod leaves the hive at 0
+replicas with nothing to restore it. Check whether the CronJob is suspended or
+its Jobs are failing; `HiveSurgeryWatchdogJobFailed` fires alongside this when
+the passes are failing loudly rather than not running at all.
+
+### HiveCephUsageReportJobFailed
+
+A `ceph-usage-report` Job (CephFS usage report,
+`src/deploy/vllm-d/ceph-usage-report/cronjob.yaml`, daily 06:23 UTC in
+`hive-ceph-report`) exited non-zero within the last hour, so that run produced
+no report: the `ceph-usage-report` ConfigMap and the ntfy notification were not
+updated. The report script is read-only and fails the Job on any Ceph CLI or
+Kubernetes API error. Check the Job's pod logs — keyring or ConfigMap drift,
+RBAC changes and Ceph CLI timeouts are the usual causes — and confirm the next
+scheduled run succeeds. The alert is edge-based like `HiveBackupJobFailed`
+above; `HiveCephUsageReportStale` below is the persistent signal while the
+report is not succeeding. It only fires when the report CronJob runs on the
+same cluster as this Prometheus (see Prerequisites).
+
+### HiveCephUsageReportStale
+
+The `ceph-usage-report` CronJob has not completed successfully in over 26
+hours, so at least one daily report has been missed or has failed. The report
+ConfigMap and the ntfy notification are the only visibility into shared-pool
+fill, per-namespace usage and orphan subvolumes, so that picture is silently
+aging. Check whether the CronJob is suspended
+(`kubectl -n hive-ceph-report get cronjob ceph-usage-report`), whether its Jobs
+are failing, and whether the keyring Secret has drifted; the newest stored
+report is in the `ceph-usage-report` ConfigMap (`summary.txt`, `report.json`).
+It only fires when the report CronJob runs on the same cluster as this
+Prometheus (see Prerequisites).
+
 ### Validating the rules
 
 `promtool` reads plain rule files, not the `PrometheusRule` resource.
@@ -135,7 +231,14 @@ alert to fire. CI runs it through `.github/workflows/prometheusrule-check.yml`.
 
 To see each alert fire on a kind cluster: scale the Deployment to 0 for
 `HiveMetricsDown`, patch the cost threshold to `> 0` for `HiveCostBurnHigh`,
-and trigger a rejected transition for `HiveStageTransitionAnomalies`.
+and trigger a rejected transition for `HiveStageTransitionAnomalies`. For the
+`hive-unattended-jobs` alerts (which need kube-state-metrics on the cluster):
+break the backup command for `HiveBackupJobFailed`, suspend a CronJob past its
+freshness threshold for `HiveBackupStale` / `HiveSurgeryWatchdogStale` /
+`HiveCephUsageReportStale`, leave a Deployment at 0 replicas with no recorded
+target for `HiveSurgeryWatchdogJobFailed`, and break the report's Ceph
+credentials for `HiveCephUsageReportJobFailed` (the report CronJob must be
+applied to the same cluster).
 
 ## Grafana dashboard
 
