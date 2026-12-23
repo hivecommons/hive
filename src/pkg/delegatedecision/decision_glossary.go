@@ -161,6 +161,8 @@ var glossary = []GlossaryEntry{
 		Detail: "The proposal shows neither an incident it would have prevented nor a repeated class it would end, so its value is speculative. The hive declines it for now and closes it as not planned; re-propose with evidence."},
 	{Slug: RuleAdvisoryResolved, Kind: GlossaryRule, Plain: "a hive advisory whose items are all resolved; closed as completed",
 		Detail: "The issue is a hive advisory (a dedupe checklist or triage note) and every item it lists is closed or merged, so nothing is left to read; the hive closes it as completed."},
+	{Slug: RuleVerifiedDone, Kind: GlossaryRule, Plain: "the hive had already verified the issue is done; closed as completed",
+		Detail: "The hive verified this issue is done but had not closed it, and the row asked whether to. The hive closed it as completed; reopen it if work remains."},
 	{Slug: RuleAdvisoryInProgress, Kind: GlossaryRule, Plain: "a hive advisory the hive is still working; nothing to decide",
 		Detail: "The issue is a hive advisory whose items are still being worked: the sweep ticks each as it closes or merges and closes the advisory when all are resolved. Nothing is written and nobody is parked on it."},
 	{Slug: RuleRecommendedOption, Kind: GlossaryRule, Plain: "the issue offers options and recommends one; the hive went with that one",

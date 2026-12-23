@@ -1667,8 +1667,10 @@ func (b *boot) bootGovernor() {
 	// person's-PR base gate already trusts the same record.
 	// The churn guard (#7995) withholds an issue from contributors until a
 	// maintainer says what is left; the hive's own kicks follow it too (#25707).
+	// A standing owner direction is that answer here too.
 	b.sched.SetIssueChurnLookup(func(repo string, number int) (github.IssueChurn, bool) {
-		return getClaimLedger(b.logger).Churn(repo, number)
+		churn, ok := getClaimLedger(b.logger).Churn(repo, number)
+		return churnSinceDirection(stagelabels.Shared(), qualifyClaimRepo(b.cfg.Project.Org, repo), number, churn), ok
 	})
 	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
 		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)

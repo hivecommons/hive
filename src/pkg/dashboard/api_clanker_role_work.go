@@ -2064,7 +2064,7 @@ func (s *Server) classifyIssueLaneCandidate(
 		w := clankerWithheldRow(ladder.withholdRefusal(repo, issue, ref, repoRefusal))
 		return nil, &w
 	}
-	if reason, ok := standingLabelReason(issue); ok {
+	if reason, ok := standingLabelReason(issue, hub.standingDirectionAt(repo.Full, ref.Number)); ok {
 		w := clankerWithheldRow(newWithheldItem(cand, reason))
 		return nil, &w
 	}
@@ -2132,7 +2132,13 @@ func (s *Server) classifyIssueLaneCandidate(
 // actionable issue a person's work, before the role-band match can hide it.
 // These are the reasons the 2026-12-21 lane could not state. The listing and
 // the claim path both call it, so an issue withheld here is refused there.
-func standingLabelReason(issue map[string]any) (string, bool) {
+//
+// directionAt is when the owner direction standing on the issue was recorded
+// (standingDirectionAt), zero when it has none. Partially-addressed asks a
+// person what remains, and a standing direction is that person's answer, so
+// the label withholds only without one. A pull request opened after the
+// direction spends it, and the label asks again.
+func standingLabelReason(issue map[string]any, directionAt time.Time) (string, bool) {
 	labels := stringSliceFromAny(issue["labels"])
 	switch {
 	case hasLabelFold(labels, blockedWorkflowLabel):
@@ -2141,7 +2147,7 @@ func standingLabelReason(issue map[string]any) (string, bool) {
 		return withheldReasonNeedsHuman, true
 	case hasStandingTrackerLabel(labels):
 		return withheldReasonMetaTracker, true
-	case hasLabelSegmentFold(labels, partiallyAddressedLabelSegment):
+	case directionAt.IsZero() && hasLabelSegmentFold(labels, partiallyAddressedLabelSegment):
 		return withheldReasonPartiallyAddressed, true
 	}
 	return "", false

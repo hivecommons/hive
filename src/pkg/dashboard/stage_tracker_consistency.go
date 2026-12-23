@@ -345,6 +345,13 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Marker, out.Why = simpleMarkerBlocked, blocked
 	}
 
+	if fact, why := stageTrackerDecisionFact(it, out.NeedsDecision); fact != "" {
+		out.Fact = fact
+		if why != "" {
+			out.Why = why
+		}
+	}
+
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
 	note := func(rule string, hit bool) {
