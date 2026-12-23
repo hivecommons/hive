@@ -1122,3 +1122,4 @@ links to its tracker under [#22066](https://github.com/hivecommons/hive/issues/2
 - [Getting started](getting-started.md) — first-session setup, including Step 0.
 - [Troubleshooting](troubleshooting.md) — Forge App and credential symptoms.
 - [Operator reference](operator-reference.md) — the full configuration surface.
+- [Forge operation readiness bar](forge-readiness.md) — the per-forge conformance and live-exercise checklist that separates "adapters available" from "complete hive operation", and the proving-exercise-or-adapter-only decision ([#26029](https://github.com/hivecommons/hive/issues/26029)) it feeds.

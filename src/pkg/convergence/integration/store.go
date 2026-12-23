@@ -69,6 +69,10 @@ type Store struct {
 	// a writer left that replay did not fold.
 	supersededHead    bool
 	supersededRecords int
+	// ownerWriteFailures counts the times this store took the writer lock
+	// and could not write its holder record into the lock file. It is not
+	// cleared by reset: it describes this process, not the journal.
+	ownerWriteFailures int
 	// retired is set when the file this store folded ends in a retirement
 	// record: a compaction replaced it, and this machine still resolves the
 	// journal path to it. Nothing is appended while it is set.

@@ -304,6 +304,34 @@ func TestSelfUpgradeBoundedRetryStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#26494: the trust-prompt watcher WARNs every time it finds
+// a Claude Code permission dialog on a pane that is meant to run with
+// --dangerously-skip-permissions (five in 10m on a production spoke), and the
+// operator-launch variant WARNs while deliberately leaving the dialog alone.
+// Both belong to the claude_permission_dialog class — a launch-posture
+// failure worth a named report — not to unclassified_error_repeated.
+func TestClaudePermissionDialogWarnFeedsOwnClass(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	logger.Warn("Claude Code permission dialog on screen; the agent is meant to run with --dangerously-skip-permissions — answering option 1",
+		"agent", "telemetry", "dialog", "Do you want to proceed?", "option", "1")
+	logger.Warn("Claude Code permission dialog on screen; launch_cmd does not declare --dangerously-skip-permissions, leaving it for the operator",
+		"agent", "telemetry", "dialog", "Do you want to proceed?")
+	if len(*seen) != 2 {
+		t.Fatalf("observations = %+v, want both dialog warnings", *seen)
+	}
+	for _, o := range *seen {
+		if o.class != fleetreport.ClassClaudePermissionDialog {
+			t.Fatalf("class = %q for %q, want %q", o.class, o.message, fleetreport.ClassClaudePermissionDialog)
+		}
+	}
+	if !strings.Contains((*seen)[0].diagnostics, "agent=telemetry") || !strings.Contains((*seen)[0].diagnostics, "dialog=Do you want to proceed?") {
+		t.Fatalf("diagnostics lost the agent or dialog: %q", (*seen)[0].diagnostics)
+	}
+	if n := strings.Count(out.String(), "permission dialog on screen"); n != 2 {
+		t.Fatalf("local logs lost a dialog warning: %s", out.String())
+	}
+}
+
 // #21807: the self-report publisher's own delivery failure is not a hive
 // defect. A transient transport error (the upstream is briefly unreachable;
 // the publisher retries it with backoff) stays in local logs, and a

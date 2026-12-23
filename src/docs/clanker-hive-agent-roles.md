@@ -594,7 +594,7 @@ the grant check above still applies.
 
 | Role | Lane | Where the work comes from |
 | --- | --- | --- |
-| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged: a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The merge gate finds a head's aggregate with the same lookup, so a head withheld as `review_settled` is never one the gate reads as `no-review-bundle` ([#26132](https://github.com/hivecommons/hive/issues/26132)). A head the swarm is already reviewing (a dispatch still pending for its current head, `pending_since` on the queue) is withheld too, with reason `in_flight`, so `offerable_total` counts only heads a worker will take. Three more kinds of head are withheld, because a reviewer could review them in full and never have a verdict recorded ([#25950](https://github.com/hivecommons/hive/issues/25950)): a PR the stage engine has in a stage that does not wait on a reviewer (070 fixing, 071 needs-author, 072 returned-to-contributor, 085 needs-decision) is withheld with reason `review_stage`; a head with a failed gating check is withheld with `review_red_ci`; and, for the calling reviewer only, a PR it authored (unless it is a hive owner) is withheld with `review_own_pr` and a PR in a repository its `review.external_verdicts` grant does not cover with `review_not_granted`. A grant with no `repos` covers every repository the hive manages, so `review_not_granted` there means the grant enumerates repositories and has fallen behind the managed set; `GET /api/config/review` lists the gap under `external_verdicts.grant_coverage[].uncovered_managed_repos` ([#26099](https://github.com/hivecommons/hive/issues/26099)). The last three are the verdict route's own `red_ci`, `author_self_review` and `unauthorized` refusals, decided by the same code, so the lane never offers a head the route would refuse for a reason that holds as long as the head does. A head whose CI is still running is offered, as the route admits it, and so is a PR the stage engine has not staged yet. A `rate_limited` refusal is about the clock, not the head, and withholds nothing. The claim endpoint applies the same rules for the same caller, so a withheld head is refused `not_in_lane` (with `withheld_reason`) rather than handed out behind the listing's back. |
+| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged (each PR is offered at the freshest head the hive knows: a push the stage engine booked after the enumeration snapshot re-heads the row, so a verdict for the older head no longer settles it and the old head's CI facts no longer withhold it, [#25983](https://github.com/hivecommons/hive/issues/25983)): a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The merge gate finds a head's aggregate with the same lookup, so a head withheld as `review_settled` is never one the gate reads as `no-review-bundle` ([#26132](https://github.com/hivecommons/hive/issues/26132)). A head the swarm is already reviewing (a dispatch still pending for its current head, `pending_since` on the queue) is withheld too, with reason `in_flight`, so `offerable_total` counts only heads a worker will take. Three more kinds of head are withheld, because a reviewer could review them in full and never have a verdict recorded ([#25950](https://github.com/hivecommons/hive/issues/25950)): a PR the stage engine has in a stage that does not wait on a reviewer (070 fixing, 071 needs-author, 072 returned-to-contributor, 085 needs-decision) is withheld with reason `review_stage`; a head with a failed gating check is withheld with `review_red_ci`; and, for the calling reviewer only, a PR it authored (unless it is a hive owner) is withheld with `review_own_pr` and a PR in a repository its `review.external_verdicts` grant does not cover with `review_not_granted`. A grant with no `repos` covers every repository the hive manages, so `review_not_granted` there means the grant enumerates repositories and has fallen behind the managed set; `GET /api/config/review` lists the gap under `external_verdicts.grant_coverage[].uncovered_managed_repos` ([#26099](https://github.com/hivecommons/hive/issues/26099)). The last three are the verdict route's own `red_ci`, `author_self_review` and `unauthorized` refusals, decided by the same code, so the lane never offers a head the route would refuse for a reason that holds as long as the head does. A head whose CI is still running is offered, as the route admits it, and so is a PR the stage engine has not staged yet. A `rate_limited` refusal is about the clock, not the head, and withholds nothing. The claim endpoint applies the same rules for the same caller, so a withheld head is refused `not_in_lane` (with `withheld_reason`) rather than handed out behind the listing's back. |
 | `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords` |
 | `quality` | issue lane | actionable issues in the quality lane |
 | `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
@@ -631,8 +631,19 @@ the rest. The hive has one definition of such a **priority item**
 | Reason (`priority_reasons`) | What makes it true |
 | --- | --- |
 | `starred` | A dashboard user whose role counts starred the row in the Activity Monitor. Stars are kept per user, so by default only the stars of users holding the `owner` role on this hive count; a `merger`, `read-write` or `read` user's star stays a personal pin unless `star_roles` lists that role. The role is resolved the way the dashboard authorizes that user's own requests: the hive's access list (`dashboard.authorized_users`) when it names the user, read live, so a removed or demoted user's stars stop counting at once (a hub-hosted hive's list is the hub's own, owner first, delivered on every heartbeat); otherwise, on a hive whose access list is not the gate (hub-proxied or open), the role the request path last established for that user, which on a hub-hosted hive is the hub's verified role header, noted each time the user's board reads or sets stars and trusted for as long as a dashboard session lasts (30 days); on a standalone hive that enforces its access list, a user the list does not name counts for nothing. |
-| `end_user` | The issue was opened by a person the Customers store tags `end-user`. Only an issue carries it. |
+| `end_user` | The issue was opened by a person the Customers store tags `end-user`. An issue carries it, and so does a pull request that closes such an issue (see the paragraph below the table). |
 | `high_priority` | The item carries a label that counts as high priority: `priority/high`, plus every label `governor.labels.priority` maps to `urgent` or `high` (`priority/critical-urgent` and `priority/important-soon` with the default mapping). |
+
+A pull request also takes the reasons of the open issues it closes
+([#26447](https://github.com/hivecommons/hive/issues/26447)). A
+closing link in the same repository counts: GitHub's closing reference, or a
+`Fixes`, `Closes` or `Resolves` keyword. A `Refs` link, a title reference or a
+mention gives nothing, and neither does an issue that is closed. The reason
+keeps its name, so a pull request that closes an end-user's issue carries
+`end_user`. The hive works this out on every stage-tracker build, so a mark an
+issue gains or loses reaches its pull request with the next build. There is no
+separate switch: it follows `hub.priority_items` and the switch of each
+signal.
 
 What it changes, and what it does not:
 
@@ -654,6 +665,13 @@ What it changes, and what it does not:
   ([outside merge trains first](hive-merge.md#outside-merge-trains-first)).
   The page is cut after the ordering, so a starred head is on the first page
   however deep it sits in the review queue.
+- **Relay issue selection** (a relay's `ready` on the websocket): the
+  admissible issues keep their order inside each class, priority issues
+  first, right after the operator's queue pin. A relay is handed one issue
+  per ask, so the guard below is a count here: after `ordinary_after`
+  priority issues in a row were handed out for a role, the next ask is
+  offered an ordinary issue first. The count is kept in memory and starts
+  again when the hive restarts. The fix queue does not read the mark yet.
 - **The row says why.** Each row of the issue lanes and the `reviewer` lane
   carries `priority: true` and `priority_reasons`, and each
   `GET /api/stage-tracker` row carries `priority_reasons`, so the board can
@@ -695,10 +713,10 @@ hub:
 A change takes effect on the next lane build (an issue lane is rebuilt at most
 every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 
-Not covered yet: the websocket relay's task selection and the hive's own
-agents still order issues by the earlier ranking (end-user issue, priority
-tier and label, age) and do not read stars, and the merge and branch-update
-order does not read the mark (hivecommons/hive#26234).
+Not covered yet: the websocket relay's fix queue does not read the mark, the
+hive's own agents still order issues by the earlier ranking (end-user issue,
+priority tier and label, age) and do not read stars, and the merge and
+branch-update order does not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
 
@@ -1673,8 +1691,9 @@ item" is the verdict of the hive's one priority-items classifier
 a star from a counted role, an end-user customer's issue, or a high-priority
 label. The rotation holds no definition of its own, so with
 `hub.priority_items` off nothing bypasses a reservation. A fix-queue item and
-a lane claim on a PR carry no labels at that point, so a star is what marks
-those; a lane rework row uses the verdict the lane already stamped on it.
+a lane claim on a PR carry no labels at that point, so a star, or a priority
+issue the pull request closes, is what marks those; a lane rework row uses the
+verdict the lane already stamped on it.
 
 **A reservation is bounded twice.** It is released at once when a worker of
 that contributor asks and takes nothing (a relay's `ready` that ends

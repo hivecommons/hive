@@ -524,9 +524,13 @@ func Serve(ctx context.Context, ln net.Listener, h *Handler) error {
 	go func() { errCh <- srv.Serve(ln) }()
 	select {
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// A short grace for in-flight requests, then a hard close so a
+		// lingering keep-alive connection cannot hold the entrypoint open.
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			_ = srv.Close()
+		}
 		return ctx.Err()
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
