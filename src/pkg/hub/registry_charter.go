@@ -75,8 +75,8 @@ func (s *HubServer) handleCharterOverride(w http.ResponseWriter, r *http.Request
 	// Hub operator edit right. The route is registered behind requireAdmin,
 	// which gates on the REAL (never impersonated) user; the re-check here
 	// keeps the same rule if the handler is ever mounted elsewhere.
-	if !isHubAdmin(s.getRealAuthUser(r)) {
-		http.Error(w, `{"error":"admin access required"}`, http.StatusForbidden)
+	if !isHubAdmin(username) {
+		writeJSONError(w, http.StatusForbidden, "admin access required")
 		return
 	}
 
@@ -89,24 +89,25 @@ func (s *HubServer) handleCharterOverride(w http.ResponseWriter, r *http.Request
 			Charter string `json:"charter"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
+			writeJSONError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
 		// Same shape rules the spoke's own project.charter must pass, so an
 		// override can never inject into the fleet view what a spoke could
 		// not report: one line, plain text, no markup or links, at most
-		// config.SpokeCharterMaxRunes characters. The reason is JSON-encoded
-		// rather than spliced into a literal — it quotes the offending
-		// substring, which would break the JSON body.
+		// config.SpokeCharterMaxRunes characters. The reason goes through
+		// writeJSONError rather than a literal — it quotes the offending
+		// substring, which would break a hand-written JSON body.
 		if err := config.ValidateSpokeCharter(body.Charter); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		override.Value = strings.TrimSpace(body.Charter)
 	}
 
+	// The effective values for the response are read back inside the same
+	// lock that wrote them, rather than rescanning the registry after.
+	var effective, source string
 	s.mu.Lock()
 	found := false
 	for i := range s.registry.Hives {
@@ -120,27 +121,18 @@ func (s *HubServer) handleCharterOverride(w http.ResponseWriter, r *http.Request
 			s.registry.Hives[i].CharterOverride = nil
 		}
 		s.registry.Hives[i].refreshEffectiveCharter()
+		effective, source = s.registry.Hives[i].Charter, s.registry.Hives[i].CharterSource
 		break
 	}
 	s.mu.Unlock()
 	if !found {
-		http.Error(w, `{"error":"hive not found in registry"}`, http.StatusNotFound)
+		writeJSONError(w, http.StatusNotFound, "hive not found in registry")
 		return
 	}
 	if err := s.saveRegistryNow(); err != nil {
 		s.logger.Error("charter override persist failed", "id", id, "error", err)
 		s.requestSave()
 	}
-
-	var effective, source string
-	s.mu.RLock()
-	for _, h := range s.registry.Hives {
-		if h.ID == id {
-			effective, source = h.Charter, h.CharterSource
-			break
-		}
-	}
-	s.mu.RUnlock()
 
 	if set {
 		s.logger.Info("audit: hive charter override set", "hive_id", id, "charter", effective, "by", username)
