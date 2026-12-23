@@ -136,13 +136,13 @@ type Sweeper struct {
 	// (review.Artifact.HasAggregateApproval). Nil disables the
 	// queue-admission pass.
 	ApprovedVerdict func(repo string, number int, headSHA string) bool
-	// AdmitAPI returns the queue identity's client for repo: a SECOND forge
-	// identity, a non-author write user, that applies the admission labels
-	// (hivecommons/hive#25939). The automerge sweep releases a merge only on
-	// a label added by someone other than the author, and the hive's own
-	// REST identity authors the PRs its relays open, so the pass cannot run
-	// as it. Nil disables the pass.
-	AdmitAPI func(repo string) (AdmitAPI, error)
+	// AdmitClient returns the queue identity's client for repo: a second
+	// forge identity, a non-author write user, that applies the admission
+	// labels (hivecommons/hive#25939). The automerge sweep releases a merge
+	// only on a label added by someone other than the author, and the hive's
+	// own REST identity authors the PRs its relays open, so the pass cannot
+	// run as it. Nil disables the pass.
+	AdmitClient func(repo string) (AdmitAPI, error)
 	// DCOLabel is the hive's own DCO label the pass applies beside the
 	// automerge label, so the hive's DCO reading (stagelabels.DCOFromLabels)
 	// stops reading "unknown" on a forge where no DCO bot applies it. Empty

@@ -29,8 +29,8 @@ func TestForgejoQueueAdmissionWiring(t *testing.T) {
 
 	cfg := forgejoSweepTestConfig()
 	s := forgejoSweeperFor(cfg, forgejoSweepDeps{})
-	if s.AdmitAPI != nil || s.ApprovedVerdict != nil || s.DCOLabel != "" {
-		t.Fatalf("without queue_audience: AdmitAPI set=%t ApprovedVerdict set=%t DCOLabel=%q, want the pass off", s.AdmitAPI != nil, s.ApprovedVerdict != nil, s.DCOLabel)
+	if s.AdmitClient != nil || s.ApprovedVerdict != nil || s.DCOLabel != "" {
+		t.Fatalf("without queue_audience: AdmitClient set=%t ApprovedVerdict set=%t DCOLabel=%q, want the pass off", s.AdmitClient != nil, s.ApprovedVerdict != nil, s.DCOLabel)
 	}
 
 	keyFile := filepath.Join(t.TempDir(), "forgejo-jwt.pem")
@@ -42,7 +42,7 @@ func TestForgejoQueueAdmissionWiring(t *testing.T) {
 		QueueAudience: "aud-queue",
 	}
 	s = forgejoSweeperFor(cfg, forgejoSweepDeps{})
-	if s.AdmitAPI == nil || s.ApprovedVerdict == nil {
+	if s.AdmitClient == nil || s.ApprovedVerdict == nil {
 		t.Fatal("with queue_audience: want the admission pass wired")
 	}
 	if s.DCOLabel != stagelabels.DCOLabel {
@@ -68,13 +68,13 @@ func TestForgejoQueueAdmissionWiring(t *testing.T) {
 		return &sweepAPIStub{}, nil
 	}
 	t.Cleanup(func() { newForgejoSweepAPI = prev })
-	if _, err := s.AdmitAPI("widgets"); err != nil {
+	if _, err := s.AdmitClient("widgets"); err != nil {
 		t.Fatalf("admit client: %v", err)
 	}
 	if c := jwtClaims(t, gotToken); c["sub"] != "hive:queue" || c["aud"] != "aud-queue" {
 		t.Errorf("queue client token claims = %v, want sub hive:queue and aud aud-queue", c)
 	}
-	if _, err := s.AdmitAPI("gadgets"); err == nil {
+	if _, err := s.AdmitClient("gadgets"); err == nil {
 		t.Error("a repo on another forge must refuse the queue client")
 	}
 }
@@ -94,7 +94,7 @@ func TestForgejoQueueAdmissionFailsClosedWithoutVerdicts(t *testing.T) {
 		QueueAudience: "aud-queue",
 	}
 	s := forgejoSweeperFor(cfg, forgejoSweepDeps{})
-	if s.AdmitAPI != nil || s.ApprovedVerdict != nil {
+	if s.AdmitClient != nil || s.ApprovedVerdict != nil {
 		t.Fatal("without review-verdicts.json the pass must stay off (fail closed)")
 	}
 }

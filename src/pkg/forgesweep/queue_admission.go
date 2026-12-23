@@ -2,11 +2,13 @@ package forgesweep
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 
 	"github.com/hivecommons/hive/crux/effects"
 	"github.com/hivecommons/hive/pkg/forge"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -23,11 +25,14 @@ import (
 // release.
 //
 // This pass is the missing hive-side actor. When a change request's recorded
-// review verdict approves its head and CI at that head is green, it applies
-// the automerge and DCO labels through a SECOND forge identity — the queue
-// identity, a non-author write user the operator configures — so the sweep's
-// own admission checks (label-adder != author, write access, no push after
-// the label) stay exactly as they are and keep judging the release. The
+// review verdict approves its head, CI at that head is green and every
+// non-merge commit carries a Signed-off-by trailer, it applies the automerge
+// and DCO labels through a second forge identity — the queue identity, a
+// non-author write user the operator configures — so the sweep's own
+// admission checks (label-adder != author, write access, no push after the
+// label) stay exactly as they are and keep judging the release. The DCO label
+// is derived from the change request's own commit trailers, never applied on
+// trust, exactly as the sibling queue pass (queue_labels.go) derives it. The
 // verdict is head-pinned, so a push after admission leaves the new head
 // unapproved and the sweep's pushed-after-label refusal holds.
 
@@ -41,7 +46,8 @@ type AdmitAPI interface {
 	Self(ctx context.Context) (string, error)
 }
 
-// AdmitOutcome is one change request's queue-admission verdict.
+// AdmitOutcome is one change request's verdict from this pass: admitted
+// through the queue identity, or the reason it was left alone.
 type AdmitOutcome struct {
 	Repo     string
 	Number   int
@@ -54,7 +60,7 @@ type AdmitOutcome struct {
 // sweep, so an unapproved, ungreen or already-queued PR would log the same
 // line every two minutes forever. The identity refusals
 // (admit-identity-is-author, the contributor-identity skips) are deliberately
-// NOT quiet: they name a misconfiguration worth an operator's eyes, not a
+// not quiet: they name a misconfiguration worth an operator's eyes, not a
 // change request's ordinary state, so they surface every tick until fixed.
 var admitQuietReasons = map[string]bool{
 	"draft":              true,
@@ -63,6 +69,8 @@ var admitQuietReasons = map[string]bool{
 	"already-queued":     true,
 	"no-ci":              true,
 	"no-approve-verdict": true,
+	"no-dco":             true,
+	"dco-unsigned":       true,
 }
 
 // admitQuietPrefixes are the quiet skip reasons' prefixes: the CI states
@@ -83,15 +91,15 @@ func admitQuiet(reason string) bool {
 }
 
 // AdmitApproved applies the automerge and DCO labels to every open change
-// request whose recorded review verdict approves its head and whose CI at
-// that head is green, through the queue identity (s.AdmitAPI). It is a no-op
-// when the sweeper has no queue identity, no approved-verdict source or no
-// automerge label configured, so GitLab and unconfigured Forgejo hives are
-// unchanged. Labels already present are left alone: a person's or a previous
-// pass's automerge label is judged by the sweep's own admission, not
-// re-applied.
+// request whose recorded review verdict approves its head, whose CI at that
+// head is green and whose non-merge commits all carry a Signed-off-by
+// trailer, through the queue identity (s.AdmitClient). It is a no-op when the
+// sweeper has no queue identity, no approved-verdict source or no automerge
+// label configured, so GitLab and unconfigured Forgejo hives are unchanged.
+// Labels already present are left alone: a person's or a previous pass's
+// automerge label is judged by the sweep's own admission, not re-applied.
 func (s *Sweeper) AdmitApproved(ctx context.Context) []AdmitOutcome {
-	if s.API == nil || s.AdmitAPI == nil || s.ApprovedVerdict == nil || s.AutoMergeEnabled == nil || strings.TrimSpace(s.AutoMergeLabel) == "" {
+	if s.API == nil || s.AdmitClient == nil || s.ApprovedVerdict == nil || s.AutoMergeEnabled == nil || strings.TrimSpace(s.AutoMergeLabel) == "" {
 		return nil
 	}
 	var out []AdmitOutcome
@@ -107,7 +115,15 @@ func (s *Sweeper) AdmitApproved(ctx context.Context) []AdmitOutcome {
 			s.log().Warn("forgejo queue admission: client unavailable", "repo", repo, "error", err)
 			continue
 		}
-		admit, err := s.AdmitAPI(repo)
+		// The DCO verdict is derived from the change request's own commits,
+		// so an adapter that cannot read them admits nothing: applying the
+		// hive's dco attestation without the trailers would be on trust.
+		commits, ok := api.(forge.PullCommitReader)
+		if !ok {
+			s.log().Warn("forgejo queue admission: the adapter cannot read change request commits, so no DCO verdict can be derived; queue admission is off for this repo", "repo", repo)
+			continue
+		}
+		admit, err := s.AdmitClient(repo)
 		if err != nil {
 			s.log().Warn("forgejo queue admission: queue identity unavailable", "repo", repo, "error", err)
 			continue
@@ -139,7 +155,7 @@ func (s *Sweeper) AdmitApproved(ctx context.Context) []AdmitOutcome {
 			if ctx.Err() != nil {
 				break
 			}
-			o := s.admitOne(ctx, api, admit, admitSelf, sweepSelf, repo, cr)
+			o := s.admitOne(ctx, api, commits, admit, admitSelf, sweepSelf, repo, cr)
 			if o.Admitted {
 				s.log().Info("forgejo queue admission: applied merge queue labels", "repo", repo, "pr", o.Number, "labels", strings.Join(s.admitLabels(), ", "), "head", cr.HeadSHA)
 			} else if !admitQuiet(o.Reason) {
@@ -161,7 +177,7 @@ func (s *Sweeper) admitLabels() []string {
 	return labels
 }
 
-func (s *Sweeper) admitOne(ctx context.Context, api forge.SweepAPI, admit AdmitAPI, admitSelf, sweepSelf, repo string, cr forge.ChangeRequest) AdmitOutcome {
+func (s *Sweeper) admitOne(ctx context.Context, api forge.SweepAPI, commits forge.PullCommitReader, admit AdmitAPI, admitSelf, sweepSelf, repo string, cr forge.ChangeRequest) AdmitOutcome {
 	o := AdmitOutcome{Repo: repo, Number: cr.Number}
 	skip := func(reason string) AdmitOutcome { o.Reason = reason; return o }
 	switch {
@@ -205,6 +221,31 @@ func (s *Sweeper) admitOne(ctx context.Context, api forge.SweepAPI, admit AdmitA
 	if state != "success" {
 		return skip("ci-" + nonEmpty(state, "unknown"))
 	}
+	// DCO: the hive's `dco` label is an attestation whose contract is that
+	// it is written only from the commit check, never copied (stagelabels
+	// on GitHub, the sibling queue pass here), so the pass derives it from
+	// the change request's own commit trailers instead of trusting the
+	// approve verdict. The hive's own `no-dco` verdict is final, and an
+	// unsigned non-merge commit keeps the change request out of the queue
+	// until a person handles it.
+	if dco := strings.TrimSpace(s.DCOLabel); dco != "" {
+		if hasLabel(cr.Labels, stagelabels.NoDCOLabel) {
+			return skip("no-dco")
+		}
+		cs, err := commits.PullCommits(ctx, repo, cr.Number)
+		if err != nil {
+			return skip("commits-read-failed")
+		}
+		if !commitsSignedOff(cs) {
+			return skip("dco-unsigned")
+		}
+	}
+	labels := s.admitLabels()
+	if dco := strings.TrimSpace(s.DCOLabel); dco != "" && hasLabel(cr.Labels, dco) {
+		// The DCO attestation is already on the change request: apply only
+		// the missing automerge label, as the sibling queue pass does.
+		labels = []string{s.AutoMergeLabel}
+	}
 	// An unsolicited label write on an item the hive did not open: the
 	// write-back gate decides, as it does for every other sweep write. The
 	// label set a recorded review verdict drives is KindVerdictLabel.
@@ -216,36 +257,76 @@ func (s *Sweeper) admitOne(ctx context.Context, api forge.SweepAPI, admit AdmitA
 		CreatedAt:    cr.CreatedAt,
 		HiveAuthored: sweepSelf != "" && strings.EqualFold(cr.Author, sweepSelf),
 	}
-	preview := "admit the approved change request to the merge queue (" + strings.Join(s.admitLabels(), ", ") + ")"
+	preview := "admit the approved change request to the merge queue (" + strings.Join(labels, ", ") + ")"
 	if d := s.allowed(repo, item, writeback.KindVerdictLabel, preview); !d.Allowed {
 		return skip("writeback:" + nonEmpty(d.Reason, "refused"))
 	}
-	// The label write addresses the pull request number, and unlike the
-	// merge path it carries no expected-SHA pin the forge would enforce, so
-	// the head is re-read here, immediately before the write. A push that
-	// landed between the listing and this moment puts the label on a head
-	// the verdict never approved, and the sweep's pushed-after-label
-	// refusal cannot catch it (it only marks a push AFTER the label): the
-	// new head stays unadmitted until it is reviewed again.
-	fresh, err := api.PullFacts(ctx, repo, cr.Number)
-	if err != nil {
-		return skip("head-read-failed")
-	}
-	if !strings.EqualFold(strings.TrimSpace(fresh.HeadSHA), cr.HeadSHA) {
-		return skip("head-moved")
-	}
-	labels := s.admitLabels()
+	headMoved := false
+	headReadFailed := false
 	_, err = effects.Execute(ctx, s.Mutation, effects.Claim{
 		Repo:   s.claimRepo(repo),
 		Kind:   effects.KindLabelMutation,
 		Target: strconv.Itoa(cr.Number),
 		Inputs: map[string]string{"labels": strings.Join(labels, ","), "head": cr.HeadSHA},
+		// The journal treats an identical claim as applied for its whole
+		// retention, which is wrong for a label a person can remove again
+		// (#12512): after a person removes the automerge or dco label the
+		// next pass must re-admit. The observation re-reads the labels, so
+		// an Applied entry whose labels are gone replays the write instead
+		// of reporting a phantom success.
+		ObserveApplied: func(ctx context.Context) (effects.ExternalState, error) {
+			fresh, err := api.PullFacts(ctx, repo, cr.Number)
+			if err != nil {
+				return effects.ExternalState{}, err
+			}
+			for _, l := range labels {
+				if !hasLabel(fresh.Labels, l) {
+					return effects.ExternalState{}, nil
+				}
+			}
+			return effects.ExternalState{Applied: true, Provenance: cr.HeadSHA}, nil
+		},
 	}, func(ctx context.Context) (effects.Result, error) {
+		// The label write addresses the pull request number, and unlike the
+		// merge path it carries no expected-SHA pin the forge would enforce,
+		// so the head is re-read here, inside the write. A push that landed
+		// between the listing and this moment would otherwise put the label
+		// on a head the verdict never approved, and the sweep's
+		// pushed-after-label refusal cannot catch it (it only marks a push
+		// after the label). The re-read narrows the race to the moments
+		// between it and the forge write — the same residual window the
+		// sibling queue pass leaves — and the head-pinned verdict bounds
+		// what escapes it: the new head stays unadmitted until it is
+		// reviewed again.
+		fresh, err := api.PullFacts(ctx, repo, cr.Number)
+		if err != nil {
+			headReadFailed = true
+			// Definite refusal: nothing was written, so journal NotApplied
+			// and let the next pass retry at once instead of fencing it.
+			return effects.Result{}, effects.NotApplied(errAdmitHeadUnreadable)
+		}
+		if !strings.EqualFold(strings.TrimSpace(fresh.HeadSHA), cr.HeadSHA) {
+			headMoved = true
+			return effects.Result{}, effects.NotApplied(errAdmitHeadMoved)
+		}
 		return effects.Result{Provenance: s.claimRepo(repo) + "#" + strconv.Itoa(cr.Number)}, admit.AddLabels(ctx, repo, cr.Number, labels) // writeback:gated
 	})
-	if err != nil {
+	switch {
+	case headReadFailed:
+		return skip("head-read-failed")
+	case headMoved:
+		return skip("head-moved")
+	case err != nil:
 		return skip("label-write-failed")
 	}
 	o.Admitted = true
 	return o
 }
+
+// errAdmitHeadMoved aborts an admission label write whose change request
+// head moved after the verdict was read.
+var errAdmitHeadMoved = errors.New("forgesweep: change request head moved before the admission labels were written")
+
+// errAdmitHeadUnreadable aborts an admission label write whose change
+// request head could not be re-read, so nothing is written on a stale read.
+var errAdmitHeadUnreadable = errors.New("forgesweep: change request head could not be re-read before the admission labels were written")

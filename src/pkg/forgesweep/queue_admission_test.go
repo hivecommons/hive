@@ -38,9 +38,9 @@ func (f *fakeAdmit) CreateIssueComment(context.Context, string, int, string) err
 func (f *fakeAdmit) Self(context.Context) (string, error) { return f.self, f.selfErr }
 
 // admitAPI is one change request (#7, head "abc") whose review verdict
-// approves the head and whose CI is green: everything the pass needs. The
-// PullFacts re-read the pass makes immediately before the label write sees
-// the same head.
+// approves the head, whose CI is green and whose one commit is signed off:
+// everything the pass needs. The PullFacts re-read the pass makes inside the
+// label write sees the same head.
 func admitAPI() *fakeAPI {
 	return &fakeAPI{
 		open: []forge.ChangeRequest{{
@@ -51,9 +51,10 @@ func admitAPI() *fakeAPI {
 			HeadSHA:   "abc",
 			CreatedAt: time.Unix(1700000000, 0).UTC(),
 		}},
-		pulls:  map[int]forge.PullFacts{7: {Number: 7, State: "open", Author: "hive-bot", HeadSHA: "abc", Mergeable: true}},
-		status: map[string][2]any{"abc": {"success", 2}},
-		self:   "hive-bot",
+		pulls:   map[int]forge.PullFacts{7: {Number: 7, State: "open", Author: "hive-bot", HeadSHA: "abc", Mergeable: true}},
+		status:  map[string][2]any{"abc": {"success", 2}},
+		commits: map[int][]forge.PullCommit{7: {{Message: "fix the widget\n\nSigned-off-by: A <a@example.com>"}}},
+		self:    "hive-bot",
 	}
 }
 
@@ -65,7 +66,7 @@ func admitSweeper(api *fakeAPI, admit *fakeAdmit) *Sweeper {
 		name := strings.TrimPrefix(repo, "acme/")
 		return name == "widgets" && number == 7 && headSHA == "abc"
 	}
-	s.AdmitAPI = func(string) (AdmitAPI, error) { return admit, nil }
+	s.AdmitClient = func(string) (AdmitAPI, error) { return admit, nil }
 	s.DCOLabel = "dco"
 	return s
 }
@@ -159,6 +160,22 @@ func TestAdmitApprovedGates(t *testing.T) {
 		{"ci pending", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) { a.status["abc"] = [2]any{"pending", 1} }, "ci-pending"},
 		{"no ci", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) { a.status["abc"] = [2]any{"success", 0} }, "no-ci"},
 		{"status read failed", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) { a.statusErr = errBoom }, "status-read-failed"},
+		{
+			// The hive's own no-dco verdict is final for this pass, as it
+			// is for the sibling queue pass.
+			"no-dco label", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) { a.open[0].Labels = []string{"no-dco"} }, "no-dco",
+		},
+		{
+			"commits read failed", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) { a.commitErr = errBoom }, "commits-read-failed",
+		},
+		{
+			// The dco label is an attestation derived from the commit
+			// trailers, never applied on trust: an unsigned commit keeps
+			// the change request out of the queue.
+			"unsigned commit", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) {
+				a.commits[7] = []forge.PullCommit{{Message: "fix the widget"}}
+			}, "dco-unsigned",
+		},
 		{
 			// A push landed between the listing and the label write: the
 			// head the verdict approved is no longer the pull request's
@@ -268,9 +285,9 @@ func TestAdmitApprovedOffWithoutAQueueIdentity(t *testing.T) {
 	api := admitAPI()
 	admit := &fakeAdmit{self: "hive-admin"}
 	s := admitSweeper(api, admit)
-	s.AdmitAPI = nil
+	s.AdmitClient = nil
 	if got := s.AdmitApproved(context.Background()); got != nil {
-		t.Errorf("AdmitApproved without AdmitAPI = %+v, want nil", got)
+		t.Errorf("AdmitApproved without AdmitClient = %+v, want nil", got)
 	}
 	s = admitSweeper(api, admit)
 	s.ApprovedVerdict = nil
@@ -321,5 +338,88 @@ func TestAdmitApprovedAdmissionFeedsTheAutomergeSweep(t *testing.T) {
 	merged := s.AutoMerge(context.Background())
 	if len(merged) != 1 || !merged[0].Merged {
 		t.Fatalf("AutoMerge after admission = %+v, want one merge", merged)
+	}
+}
+
+// TestAdmitApprovedObserveAppliedReplaysAfterLabelRemoval pins the claim's
+// ObserveApplied closure, the only path that re-admits a change request after
+// a person removed the labels (#12512): it reports Applied only while every
+// label the claim wrote is still on the change request.
+func TestAdmitApprovedObserveAppliedReplaysAfterLabelRemoval(t *testing.T) {
+	api := admitAPI()
+	s := admitSweeper(api, &fakeAdmit{self: "hive-admin"})
+	b := &recordingBoundary{}
+	s.Mutation = b
+	if got := s.AdmitApproved(context.Background()); len(got) != 1 || !got[0].Admitted {
+		t.Fatalf("AdmitApproved = %+v, want one admission", got)
+	}
+	observe := b.claims[0].ObserveApplied
+	if observe == nil {
+		t.Fatal("claim has no ObserveApplied")
+	}
+	// The queue identity's write does not run through the sweep API's fake,
+	// so the forge's view of the labels is seeded the way the write left it.
+	pf := api.pulls[7]
+	pf.Labels = []string{"lgtm", "dco"}
+	api.pulls[7] = pf
+	st, err := observe(context.Background())
+	if err != nil || !st.Applied {
+		t.Fatalf("labels present: state=%+v err=%v, want Applied", st, err)
+	}
+	pf.Labels = []string{"kind/bug", "dco"} // a person removed the automerge label
+	api.pulls[7] = pf
+	st, err = observe(context.Background())
+	if err != nil || st.Applied {
+		t.Fatalf("label removed: state=%+v err=%v, want not Applied so the write replays", st, err)
+	}
+}
+
+// TestAdmitApprovedRefusesAHeadThatMovedInsideTheWrite pins the head re-read
+// inside the label write: a push between the listing and the write must not be
+// labelled, or the label would postdate the push and approve unreviewed code
+// the sweep's pushed-after-label refusal cannot catch.
+func TestAdmitApprovedRefusesAHeadThatMovedInsideTheWrite(t *testing.T) {
+	api := admitAPI()
+	admit := &fakeAdmit{self: "hive-admin"}
+	s := admitSweeper(api, admit)
+	s.Mutation = &admitMovingHeadBoundary{api: api}
+	got := s.AdmitApproved(context.Background())
+	if len(got) != 1 || got[0].Admitted || got[0].Reason != "head-moved" {
+		t.Fatalf("AdmitApproved = %+v, want one head-moved skip", got)
+	}
+	if len(admit.added) != 0 {
+		t.Errorf("labels written for a moved head: %v", admit.added)
+	}
+}
+
+// admitMovingHeadBoundary pushes a new head just before the write effect runs.
+type admitMovingHeadBoundary struct{ api *fakeAPI }
+
+func (b *admitMovingHeadBoundary) Execute(ctx context.Context, _ effects.Claim, effect func(context.Context) (effects.Result, error)) (effects.Result, error) {
+	pf := b.api.pulls[7]
+	pf.HeadSHA = "def"
+	b.api.pulls[7] = pf
+	return effect(ctx)
+}
+
+// TestAdmitApprovedSkipsTheDcoLabelAlreadyPresent: the DCO attestation
+// already on the change request is not re-applied; only the missing automerge
+// label is written, as the sibling queue pass does.
+func TestAdmitApprovedSkipsTheDcoLabelAlreadyPresent(t *testing.T) {
+	api := admitAPI()
+	api.open[0].Labels = []string{"dco"}
+	admit := &fakeAdmit{self: "hive-admin"}
+	s := admitSweeper(api, admit)
+	b := &recordingBoundary{}
+	s.Mutation = b
+	got := s.AdmitApproved(context.Background())
+	if len(got) != 1 || !got[0].Admitted {
+		t.Fatalf("AdmitApproved = %+v, want one admission", got)
+	}
+	if want := map[int][]string{7: {"lgtm"}}; !reflect.DeepEqual(admit.added, want) {
+		t.Errorf("labels applied = %v, want only the automerge label %v", admit.added, want)
+	}
+	if c := b.claims[0]; c.Inputs["labels"] != "lgtm" {
+		t.Errorf("claim inputs = %v, want labels=lgtm", c.Inputs)
 	}
 }

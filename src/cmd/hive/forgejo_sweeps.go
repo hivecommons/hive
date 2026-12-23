@@ -135,7 +135,7 @@ func forgejoQueueAdmissionFor(cfg *config.Config, deps forgejoSweepDeps, s *forg
 		return
 	}
 	s.ApprovedVerdict = artifact.HasAggregateApproval
-	s.AdmitAPI = func(repo string) (forgesweep.AdmitAPI, error) { return forgejoQueueSweepAPIForRepo(cfg, repo) }
+	s.AdmitClient = func(repo string) (forgesweep.AdmitAPI, error) { return forgejoQueueSweepAPIForRepo(cfg, repo) }
 	s.DCOLabel = stagelabels.DCOLabel
 }
 

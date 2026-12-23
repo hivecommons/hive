@@ -509,13 +509,13 @@ for example an unreadable key file, builds no REST client and names
 
 The automerge sweep releases a merge only on a change request that carries
 the automerge label, added by someone other than its author with write
-access, and the hive's DCO reading comes from its own `dco` label. On GitHub
-the DCO bot applies the one and the verdict flow admits the pull request to
-the queue; on a forge nothing applied either label, so an approved, green,
-mergeable change request never entered the merge queue
-([#25939](https://github.com/hivecommons/hive/issues/25939)). The hive's own
-REST identity cannot apply them itself: it is the author of the pull requests
-its relays open, and a label the author added is never a release.
+access, and the hive's DCO reading comes from its own `dco` label. The queue
+pass above applies both to an approved, green, signed-off change request
+through the hive's own service identity — but never to one the hive authored
+itself: the sweep refuses a label the author added, and the hive's REST
+identity is the author of the pull requests its relays open, so those change
+requests are the gap this identity fills
+([#25939](https://github.com/hivecommons/hive/issues/25939)).
 
 The fix is a second identity. Create one more authorized integration, this
 time for a user that is NOT the hive's own — a non-author write identity such
@@ -537,16 +537,18 @@ forgejo:
 With `queue_audience` set, a queue-admission pass runs before the automerge
 sweep on every sweep tick. When a change request's recorded review verdict
 approves its head (the same review aggregate the merge-eligibility gate
-reads) and the combined commit status at that head is green, the pass applies
-the automerge label and the hive's own `dco` label through a one-hour JWT
-with `sub` `hive:queue` for that integration. The sweep's own admission
-checks stay exactly as they are and keep judging the release: the label
-adder (the queue identity) is not the author, a push after the label still
-refuses the merge, and the label write goes through the mutation boundary
-and the write-back gate. The verdict is head-pinned, so a push after
-admission leaves the new head unadmitted until it is reviewed again, and
-the pass re-reads the head immediately before it writes the labels, so a
-push that lands while the pass is running is not labelled either.
+reads), the combined commit status at that head is green and every non-merge
+commit carries a `Signed-off-by` trailer, the pass applies the automerge
+label and the hive's own `dco` label (derived from those trailers, never on
+trust) through a one-hour JWT with `sub` `hive:queue` for that integration.
+The sweep's own admission checks stay exactly as they are and keep judging
+the release: the label adder (the queue identity) is not the author, a push
+after the label still refuses the merge, and the label write goes through
+the mutation boundary and the write-back gate. The verdict is head-pinned,
+so a push after admission leaves the new head unadmitted until it is
+reviewed again, and the pass re-reads the head inside the label write
+itself, so a push that lands between the listing and the write is not
+labelled either.
 
 - The queue integration must be created for a different Forgejo user than
   the hive's own (`--username` above): a queue identity that authors a
@@ -561,12 +563,14 @@ push that lands while the pass is running is not labelled either.
   write-but-not-admin fallback, [#19914](https://github.com/hivecommons/hive/issues/19914)).
 - `queue_audience` must differ from every tier, `rest_audience` and
   contributor audience; `hive validate` refuses a repeated one.
-- The hive's own `dco` label is applied with admission because nothing on a
-  forge applies it — no DCO bot runs there — so the hive's DCO reading
-  stops reporting `unknown` for an admitted change request. Deriving that
-  verdict from the commits' `Signed-off-by` trailers instead of the
-  admission is the tracked follow-up in
-  [#25939](https://github.com/hivecommons/hive/issues/25939).
+- The hive's own `dco` label is derived from the change request's commit
+  trailers, exactly as the queue pass above derives it and as the GitHub DCO
+  stage pass does — never applied on trust: an unsigned non-merge commit or
+  the `no-dco` label keeps the change request out of the queue until it is
+  signed off. Like any label it persists across a later head change; the
+  head-pinned verdict still leaves the new head unadmitted until it is
+  reviewed again, and a person removing the stale automerge label lets the
+  next pass re-admit the new head once it is approved.
 - Without `queue_audience` the pass is off and an approved pull request
   waits for a person to add the labels, as before.
 
