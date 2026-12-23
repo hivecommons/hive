@@ -166,14 +166,29 @@ func TestStageTrackerRowTabDecorationOnly(t *testing.T) {
 		}
 	}
 
-	// The phone card reserves the same channel in both phone tiers.
+	// The phone card reserves the same channel in both phone tiers, with
+	// the calc inlined into the padding shorthand the way the desktop row
+	// carries it (no duplicate-selector padding-left split).
 	for _, want := range []string{
-		"padding-left: calc(var(--ham-tab-w) + var(--sp-4));",
-		"padding-left: calc(var(--ham-tab-w) + var(--sp-3));",
+		"padding: var(--ham-phone-row-pad-y) calc(var(--ham-tab-w) + var(--sp-4));",
+		"padding: var(--sp-2) calc(var(--ham-tab-w) + var(--sp-3));",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the phone card must reserve the tab channel (%q)", want)
 		}
+	}
+
+	// Reserving the channel narrows every phone card's content box by
+	// --ham-tab-w, so the card's content must shrink with it instead of
+	// scrolling sideways (the mobile-shots card probe pins
+	// scrollWidth <= clientWidth; the superseded sub-row's trailing note
+	// was the row that overflowed). The note is the one head item that
+	// never wrapped or shrank on its own (white-space: nowrap,
+	// flex: 0 0 auto upstream), so on a phone card it must shrink and
+	// ellipsize inside the head's content box — its full text stays in the
+	// note's own title tooltip.
+	if !strings.Contains(html, "#activity-monitor-section .ham-row-phone .ham-superseded-note { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }") {
+		t.Error("a phone card's superseded note must shrink and ellipsize so the row never scrolls sideways")
 	}
 
 	// Every element that shares the rows' left edge reserves the same

@@ -1620,11 +1620,11 @@
     .ham-fresh { display: none; }
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       /* The row padding out-specifies the phone tier's generic .ham-row
-         padding-block so Compact / Comfortable really own the row height. */
-      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: column; gap: var(--ham-phone-row-gap); padding: var(--ham-phone-row-pad-y) var(--sp-4); }
-      /* The phone card reserves the same left tab channel as the desktop
-         row (same selector, so it wins the shorthand's left side). */
-      #activity-monitor-section .ham-row.ham-row-phone { padding-left: calc(var(--ham-tab-w) + var(--sp-4)); }
+         padding-block so Compact / Comfortable really own the row height.
+         The left side reserves the same tab channel as the desktop row
+         (.ham-row above), inlined into the shorthand like the desktop
+         rule. */
+      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: column; gap: var(--ham-phone-row-gap); padding: var(--ham-phone-row-pad-y) calc(var(--ham-tab-w) + var(--sp-4)); }
       .ham-phone-title { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
       .ham-phone-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--ham-phone-chip-fs); color: var(--ham-phone-meta-ink); }
       .ham-phone-line .ham-repo-chip, .ham-phone-line .ham-base-pill { font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); color: var(--ham-phone-soft-ink); }
@@ -1726,8 +1726,7 @@
        the covering PR is named in the head, so the vertical rule pointed at
        nothing. Overrides only, so every desktop and card-tier rule stands. */
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
-      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
-      #activity-monitor-section .ham-row.ham-row-phone { padding-left: calc(var(--ham-tab-w) + var(--sp-3)); }
+      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) calc(var(--ham-tab-w) + var(--sp-3)); }
       #activity-monitor-section .ham-phone-title { flex: 1 1 100%; flex-direction: row; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); }
       #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
       #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
@@ -1748,6 +1747,21 @@
       #activity-monitor-section .ham-phone-meta { display: none; }
       #activity-monitor-section .ham-row-phone:has(.ham-phone-person) .ham-phone-meta { display: block; order: 5; flex: 1 1 100%; margin-top: 0; }
       #activity-monitor-section .ham-row-phone > .cue-event, #activity-monitor-section .ham-row-phone > .ham-current-stage { display: none; }
+      /* A nested PR sub-row keeps the desktop head (connector, chips, #N,
+         title, superseded note) inside the phone card. The head's content
+         box ends short of the card's right edge — the two overhanging row
+         tools reserve it (.ham-row-head's padding above) — and the
+         superseded note is the one head item that never wrapped or shrank
+         on its own (`white-space: nowrap`, `flex: 0 0 auto` upstream):
+         with every card reserving the tab channel its full text no longer
+         fits that box, and whether it pokes past the card's edge depended
+         on the font's metrics — the mobile-shots card probe pins
+         scrollWidth <= clientWidth, so a phone row must never scroll
+         sideways whatever the font. The note now shrinks and ellipsizes
+         inside the content box (its full text stays in the note's own
+         title tooltip); the one-muted-line look and the row's height are
+         unchanged. */
+      #activity-monitor-section .ham-row-phone .ham-superseded-note { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
       #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: calc(var(--ham-tab-w) + var(--sp-3)); }
       #activity-monitor-section .ham-row-phone.ham-shared-child::before, #activity-monitor-section .ham-row-phone.ham-shared-child::after, #activity-monitor-section .ham-row-phone.ham-shared-head::before { content: none; }
     }
