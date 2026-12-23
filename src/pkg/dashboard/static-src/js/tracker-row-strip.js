@@ -960,7 +960,7 @@
       else if (item.kind === 'issue' && item.linked_pr) lines.push('Covering PR: #' + item.linked_pr + (typeof stageTrackerLineageClause === 'function' ? stageTrackerLineageClause(item) : ''));
       // Why the hive is not handing this issue to a contributor while its
       // stage reads as workable (the 2026-12-20 role-work incident).
-      if (item.withheld && (item.withheld.short || item.withheld.detail)) lines.push('Held back from offer: ' + String(item.withheld.short || '') + (item.withheld.detail ? ' — ' + String(item.withheld.detail) : ''));
+      if (item.withheld && (item.withheld.short || item.withheld.detail)) lines.push('Not handed out to agents: ' + String(item.withheld.short || '') + (item.withheld.detail ? ' — ' + String(item.withheld.detail) : ''));
       let actorLine = stageTrackerActorTip(item).replace(/^ · /, '');
       // The 035 next-move why is the caption again in lower case ("a human
       // decision is owed — workflow path"): said once, the next-move line
@@ -1045,21 +1045,41 @@
       const label = String(h.pill) + (h.tip ? ' — ' + h.tip : '');
       return `<span class="ham-badge ham-badge-sha-hold ham-sha-${esc(h.state)}" title="${esc(h.tip || '')}" aria-label="${esc(label)}">${esc(h.pill)}</span>`;
     }
-    // An issue the hive withholds from contributor offer while its stage
-    // still reads as workable: the server's
-    // `withheld` carries the ladder's refusal. The chip says why in the
-    // operator's own scan ("covered by #152", "tracker", "claimed by
-    // @Karibhou") and its hover carries the ladder's sentence plus the
-    // filtered key the relay prints for the same refusal. It answers the
-    // question the live incident left open: rows read "Unassigned" beside a
-    // non-empty role-work lane while the dispatcher refused every item.
+    // An issue the hive withholds from every contributor while its stage
+    // still reads as workable. The server words the pill (withheld.pill):
+    // what holds the issue, then what releases it. It is empty when the row
+    // already shows that, and a row that draws its covering PR never wears
+    // it (hivecommons/hive#26485). The hover carries the ladder's sentence
+    // plus the filtered key the relay prints for the same refusal.
     function stageTrackerWithheldChipHtml(item) {
       const w = item && item.withheld;
-      if (!w) return '';
-      const short = String(w.short || w.reason || 'withheld');
-      const label = 'Not offerable: ' + short;
+      const text = String((w && w.pill) || '').trim();
+      if (!text || item.linked_pr || (Array.isArray(item.linked_prs) && item.linked_prs.length)) return '';
       const tip = [w.detail || '', 'reason: ' + String(w.reason || ''), 'as the relay hears it: ' + String(w.filtered || '')].filter(Boolean).join(' · ');
-      return `<span class="ham-badge ham-badge-withheld"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(label)}">${esc('held back · ' + short)}</span>`;
+      return `<span class="ham-badge ham-badge-withheld" title="${esc(tip)}" aria-label="${esc(text)}">${esc(text)}</span>`;
+    }
+    // Why a PR whose review is complete is not in the merge queue
+    // (merge_blocker, stage_tracker_merge_blocker.go): one pill that names
+    // the blocker and what clears it. The modifier each kind stands for is
+    // folded into it, so the row never says the same thing twice.
+    const STAGE_TRACKER_BLOCKER_MODS = { hold: 'hold', conflict: 'needs-rebase', permission: 'unauthorized', blocked: 'blocked', 'needs-human': 'needs-human' };
+    // Kinds whose own pill already names the blocker, with a link or the full
+    // permission text: while that pill leads the row, no second one is drawn.
+    const STAGE_TRACKER_BLOCKER_OWN_PILL = ['permission', 'blocked'];
+    // Pure: the blocker the row draws a pill for, or null. leadMod is the
+    // modifier whose own pill the row draws; a drawn Sentinel pill is itself
+    // the reason, so an alert gets this pill only while that one is deferred.
+    function stageTrackerMergeBlockerShown(item, leadMod) {
+      const b = item && item.merge_blocker;
+      if (!b || !String(b.text || '').trim()) return null;
+      if (b.kind === 'sentinel' && typeof stageTrackerSentinelPillHtml === 'function' && stageTrackerSentinelPillHtml(item)) return null;
+      if (STAGE_TRACKER_BLOCKER_OWN_PILL.indexOf(b.kind) >= 0 && leadMod === STAGE_TRACKER_BLOCKER_MODS[b.kind]) return null;
+      return b;
+    }
+    function stageTrackerMergeBlockerHtml(b) {
+      const text = String(b.text).trim();
+      const detail = String(b.detail || '').trim();
+      return `<span class="ham-badge ham-badge-merge-blocker" role="status" data-ham-merge-blocker="${esc(String(b.kind || ''))}" title="${esc(detail && detail !== text ? text + '\n' + detail : text)}" aria-label="${esc('Not merging: ' + text)}">${esc(text)}</span>`;
     }
     // An issue an end-user customer filed: the hive's own classification
     // (customers `end-user` tag) arrives as `end_user_issue`, and the server
@@ -1078,7 +1098,7 @@
     // the word; its hover and accessible name list the reasons in plain
     // words. An end-user issue whose only reason is `end_user` already wears
     // the "end user" chip, which says the same thing, so it gets no second
-    // chip. The chip describes the offer order only: a held or held-back row
+    // chip. The chip describes the offer order only: a held or withheld row
     // keeps its own chip.
     function stageTrackerPriorityChipHtml(item) {
       const reasons = item && Array.isArray(item.priority_reasons) ? item.priority_reasons.filter(r => typeof r === 'string' && r) : [];
@@ -1137,7 +1157,7 @@
       // never wears two needs-human pills.
       const allMods = Array.isArray(item.modifiers) ? item.modifiers : [];
       const person = !gated && typeof stageTrackerNeedsHumanOnlyHtml === 'function' ? stageTrackerNeedsHumanOnlyHtml(item) : '';
-      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerHeadOverlapBadgeHtml === 'function' ? stageTrackerHeadOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
       // The human pill leads, then the end-user mark (an issue a customer
       // filed), then the sentinel and the other chips.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
@@ -1147,15 +1167,17 @@
       const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
       const withheldChip = typeof stageTrackerWithheldChipHtml === 'function' ? stageTrackerWithheldChipHtml(item) : '';
       const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
-      const lead = person + endUser + priorityChip + withheldChip + sentinel + watch;
       // needs-human / needs-decision are never a modifier pill: the one
       // human pill above (or the gate pill beside these chips) is their only
       // rendering (operator, 2026-12-21). A row that also carries another
       // modifier keeps that modifier's own pill.
-      const mods = allMods.slice()
+      let mods = allMods.slice()
         .filter(m => STAGE_TRACKER_ASK_MODS.indexOf(m) < 0)
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
         .sort((x, y) => STAGE_TRACKER_MOD_PRIORITY.indexOf(x) - STAGE_TRACKER_MOD_PRIORITY.indexOf(y));
+      const blocker = typeof stageTrackerMergeBlockerShown === 'function' ? stageTrackerMergeBlockerShown(item, mods[0]) : null;
+      if (blocker) mods = mods.filter(m => m !== STAGE_TRACKER_BLOCKER_MODS[blocker.kind]);
+      const lead = (blocker ? stageTrackerMergeBlockerHtml(blocker) : '') + person + endUser + priorityChip + withheldChip + sentinel + watch;
       if (!mods.length) return lead;
       // A regression the hive is working through yields the lead pill to any
       // other modifier and, alone, draws muted as "stage reset" rather than red.
@@ -1239,7 +1261,10 @@
     function stageTrackerNeedsRebase(item) {
       if (!item) return false;
       if ((Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('needs-rebase') >= 0) return true;
-      if ((Array.isArray(item.labels) ? item.labels : []).some(l => String(l).toLowerCase() === 'needs-rebase')) return true;
+      // A label GitHub's merge state contradicts is listed as stale; a merge
+      // train lists it too, while it repairs a real conflict.
+      const outdated = !item.merge_train && Array.isArray(item.stale_labels) && item.stale_labels.indexOf('needs-rebase') >= 0;
+      if (!outdated && (Array.isArray(item.labels) ? item.labels : []).some(l => String(l).toLowerCase() === 'needs-rebase')) return true;
       const rm = item.rebase_merge;
       return !!(rm && rm.state && rm.state !== 'merged' && rm.state !== 'failed');
     }

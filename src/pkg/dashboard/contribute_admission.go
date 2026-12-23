@@ -376,6 +376,10 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 	// External work takes a parallel convergence path over the adapter-provided
 	// source edges; with no edges it is admitted just as it was before #4730.
 	if !candidate.isGitHubBacked() {
+		if h.simpleWorkflow() {
+			// An open dependency does not withhold work: it is on offer itself.
+			return contributorAdmissionDecision{admitted: true}
+		}
 		return admissionDecisionFromConvergence(convergence.Evaluate(observeExternalDependencies(candidate)))
 	}
 
@@ -491,6 +495,13 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 			reason: contributorAdmissionReasonIssueChurn,
 			churn:  churn,
 		}
+	}
+
+	if h.simpleWorkflow() {
+		// Simple workflow: an open dependency does not withhold the issue. The
+		// churn hold above stays because it is a decision for the owner, with
+		// its own control on the board (decisionForIssueChurn).
+		return contributorAdmissionDecision{admitted: true}
 	}
 
 	// Dependency-aware convergence admission (#3845). The judgment is recomputed

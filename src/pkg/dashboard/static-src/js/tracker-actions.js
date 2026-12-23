@@ -349,7 +349,7 @@
       // no decision closes — hivecommons/docs#612); its reason wins.
       const served = stageTrackerServerDelegate(item);
       const delegateOff = !!served && served.enabled === false;
-      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
+      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: item.sentinel_alert && !item.sentinel_notice ? 'records its view only; you press Confirm safe' : 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
       if (item.kind === 'pr') {
         out.push({ id: 'decide:approve', label: 'Approve (/lgtm + /approve)', enabled, why });
         out.push({ id: 'decide:close-superseded', label: 'Close as superseded by…', enabled, why, danger: true });
@@ -376,9 +376,14 @@
     // (stale_labels: a needs-triage still on a claimed issue, which the
     // reconciler removes on its next pass — hivecommons/hive#14586). '' when none.
     function stageTrackerStaleLabelsText(item) {
-      const stale = item && Array.isArray(item.stale_labels) ? item.stale_labels.filter(Boolean) : [];
-      if (!stale.length) return '';
-      return 'Stale label' + (stale.length > 1 ? 's' : '') + ': ' + stale.join(', ') + ' (stage has moved on; the hive removes it on its next pass)';
+      const all = item && Array.isArray(item.stale_labels) ? item.stale_labels.filter(Boolean) : [];
+      // Prow, not the hive, owns needs-rebase. A merge train lists it too,
+      // while it repairs a real conflict, and keeps the general wording.
+      const rebase = all.indexOf('needs-rebase') >= 0 && !(item && item.merge_train);
+      const note = rebase ? 'Out-of-date label: needs-rebase (GitHub reports no conflict on the current head; Prow removes the label)' : '';
+      const stale = rebase ? all.filter(l => l !== 'needs-rebase') : all;
+      if (!stale.length) return note;
+      return (note ? note + '. ' : '') + 'Stale label' + (stale.length > 1 ? 's' : '') + ': ' + stale.join(', ') + ' (stage has moved on; the hive removes it on its next pass)';
     }
     // Pure: the operator note for a stage the write-back gate kept off
     // GitHub (labels_suppressed: the gate's reason). The row's stage is the
@@ -2141,7 +2146,9 @@
       const sum = stageTrackerActionSummary(label, results, id);
       // One item that succeeded: its result toast says it all. A batch or
       // a failure keeps the summary line beside the per-item toasts.
-      if (toasts.length === 1 && results.length === 1 && results[0].ok) prog.done(null); else prog.done(sum.msg, sum.type);
+      // The Simple view's one line is the result toast, failed or not.
+      const simple = typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn();
+      if (toasts.length === 1 && results.length === 1 && (results[0].ok || simple)) prog.done(null); else prog.done(sum.msg, sum.type);
       stageTrackerAfterActions();
       results.toasts = toasts;
       results.pending = pending;
@@ -3230,11 +3237,13 @@
       const container = document.getElementById('toast-container');
       const el = document.createElement('div');
       el.className = 'toast ' + text.type + ' ham-result-toast';
-      const head = document.createElement('div'); head.className = 'ham-result-head'; head.textContent = text.head; el.appendChild(head);
-      if (text.outcome) { const o = document.createElement('div'); o.className = 'ham-result-outcome'; o.textContent = text.outcome; el.appendChild(o); }
-      if (text.warn) { const w = document.createElement('div'); w.className = 'ham-result-warn'; w.textContent = text.warn; el.appendChild(w); }
-      if (text.next) { const n = document.createElement('div'); n.className = 'ham-result-next'; n.textContent = text.next; el.appendChild(n); }
-      if (text.posted) { const p = document.createElement('div'); p.className = 'ham-result-posted'; p.textContent = text.posted; el.appendChild(p); }
+      // Simple view: one line, the rest of the text behind "details".
+      const body = typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn() ? stageTrackerSimpleToastBody(el, stageTrackerSimpleToastLine(result, item)) : el;
+      const head = document.createElement('div'); head.className = 'ham-result-head'; head.textContent = text.head; body.appendChild(head);
+      if (text.outcome) { const o = document.createElement('div'); o.className = 'ham-result-outcome'; o.textContent = text.outcome; body.appendChild(o); }
+      if (text.warn) { const w = document.createElement('div'); w.className = 'ham-result-warn'; w.textContent = text.warn; body.appendChild(w); }
+      if (text.next) { const n = document.createElement('div'); n.className = 'ham-result-next'; n.textContent = text.next; body.appendChild(n); }
+      if (text.posted) { const p = document.createElement('div'); p.className = 'ham-result-posted'; p.textContent = text.posted; body.appendChild(p); }
       if (text.options && text.options.length) {
         // The stuck decision's next actions (#14822): each runs the row
         // action on the toast's target; "open:github" is a link.
@@ -3253,12 +3262,12 @@
           });
           acts.appendChild(b);
         }
-        el.appendChild(acts);
+        body.appendChild(acts);
       }
       if (text.url) {
         const a = document.createElement('a'); a.className = 'ham-result-link'; a.href = text.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text.linkText + ' ↗';
         a.addEventListener('click', e => e.stopPropagation());
-        el.appendChild(a);
+        body.appendChild(a);
       }
       if (container) container.appendChild(el);
       makeToastSticky(el);
@@ -3435,6 +3444,10 @@
       const id = action;
       const rows = items.slice();
       if (!items.length) return { toasts: [], pending: [] };
+      // A Simple row's button acts on the item the row speaks for; the server
+      // already said a decision is owed on it (tracker-row-simple.js).
+      const simpleItems = typeof stageTrackerSimpleActionItems === 'function' ? stageTrackerSimpleActionItems(items, id) : null;
+      if (simpleItems) items = simpleItems;
       if (id === 'decide:close-issue') {
         // Never remap an issue close through its covering PR or fan it out.
         if (items.length !== 1 || !stageTrackerActionRequest(items[0], id)) {
@@ -3571,7 +3584,7 @@
         // parent and its sub-rows run each PR once, with every PR named in
         // the shared confirmation. A parent with one parked PR keeps
         // deciding just that PR ("Decide PR #N › Let hive decide").
-        items = [].concat(...items.map(it => stageTrackerGateTargets(it, id)))
+        items = [].concat(...(simpleItems ? [items] : items.map(it => stageTrackerGateTargets(it, id))))
           .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
         if (!items.length) { stageTrackerNothingToActOn(id, rows); return { toasts: [], pending: [] }; }
         // A decision on a head whose CI or review is still running is not

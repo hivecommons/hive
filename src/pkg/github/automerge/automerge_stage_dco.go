@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
@@ -51,6 +52,22 @@ type dcoStats struct {
 	// not the PR author, not the commit's own author. No merge method
 	// repairs that shape, so it never elects one.
 	mismatchedSignoff int
+	// firstCommitAt is when the earliest commit was authored; zero when the
+	// result came from the store.
+	firstCommitAt time.Time
+}
+
+// earliestAuthoredAt is the oldest author date among commits, which a rebase
+// keeps (it rewrites only the committer date); zero when none carries one.
+func earliestAuthoredAt(commits []*gh.RepositoryCommit) time.Time {
+	var first time.Time
+	for _, rc := range commits {
+		at := rc.GetCommit().GetAuthor().GetDate().Time
+		if !at.IsZero() && (first.IsZero() || at.Before(first)) {
+			first = at
+		}
+	}
+	return first
 }
 
 // dcoCommitStats counts the non-merge commits and those without a trailer.
@@ -191,7 +208,9 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 	if err != nil {
 		return dcoStats{}, err
 	}
-	return dcoCommitStatsForHive(all, appLogin, obs.Author, selfSquash, policy.HiveAuthor), nil
+	stats := dcoCommitStatsForHive(all, appLogin, obs.Author, selfSquash, policy.HiveAuthor)
+	stats.firstCommitAt = earliestAuthoredAt(all)
+	return stats, nil
 }
 
 // dcoGateSeen is what the last CI walk of a PR's head saw: whether a DCO

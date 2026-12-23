@@ -19,12 +19,12 @@
     {
       "name": "parked at 085 on a decision with no reviewer verdict",
       "item": { "repo": "acme/api", "number": 2, "kind": "pr", "stage": 85, "head": "bbb2222", "author_kind": "hive", "modifiers": [], "needs_human": true },
-      "want": { "reasons": ["decision"], "actions": ["gate:decide", "decide:approve", "decide:delegate"], "answered": false, "wait": "" }
+      "want": { "reasons": ["decision"], "actions": ["decide:approve", "decide:delegate", "gate:decide"], "answered": false, "wait": "" }
     },
     {
       "name": "parked decision that is also held",
       "item": { "repo": "acme/api", "number": 3, "kind": "pr", "stage": 85, "head": "ccc3333", "author_kind": "hive", "modifiers": ["needs-decision", "hold"], "hold": { "by": "octocat" } },
-      "want": { "reasons": ["decision", "hold"], "actions": ["gate:decide", "decide:approve", "decide:delegate", "release"], "answered": false, "wait": "" }
+      "want": { "reasons": ["decision", "hold"], "actions": ["decide:approve", "release", "decide:delegate", "gate:decide"], "answered": false, "wait": "" }
     },
     {
       "name": "sentinel alert on a PR still in CI: only the alert's own answer acts",
@@ -37,9 +37,25 @@
       "want": { "reasons": ["hold"], "actions": ["release"], "answered": false, "wait": "" }
     },
     {
-      "name": "ready for human merge behind a sentinel alert",
+      "name": "ready for human merge behind a sentinel alert: Let hive decide cannot clear it, so it is not offered",
       "item": { "repo": "acme/api", "number": 6, "kind": "pr", "stage": 90, "head": "fff6666", "author_kind": "hive", "modifiers": [], "needs_human": true, "human_merge_reason": "sentinel-alert", "sentinel_alert": true },
-      "want": { "reasons": ["decision", "sentinel"], "actions": ["gate:decide", "decide:approve", "decide:delegate", "gate:confirm-sentinel"], "answered": false, "wait": "" }
+      "want": { "reasons": ["decision", "sentinel"], "actions": ["decide:approve", "gate:confirm-sentinel", "gate:decide"], "answered": false, "wait": "" }
+    },
+    {
+      "name": "hive#26485: ready for human merge offers the merge, then the same verbs as every other row",
+      "item": { "repo": "acme/api", "number": 18, "kind": "pr", "stage": 90, "head": "abc1818", "author_kind": "clanker", "modifiers": [], "needs_human": true, "human_merge_reason": "untrusted-author", "human_merge_reason_text": "Hive won't merge it alone" },
+      "want": { "reasons": ["merge"], "actions": ["decide:queue-merge", "gate:request-changes", "decide:delegate", "gate:decide"], "answered": false, "wait": "" }
+    },
+    {
+      "name": "hive#26485: a merge the hive refuses to queue offers the person's own merge",
+      "item": { "repo": "acme/api", "number": 19, "kind": "pr", "stage": 90, "head": "abc1919", "author_kind": "hive", "modifiers": [], "needs_human": true, "manual_merge": true, "human_merge_reason": "breaking-change",
+        "decision_needed": { "question": "Ready to merge.", "options": [{ "action": "decide:queue-merge", "label": "Approve and let hive merge", "enabled": false, "reason_if_disabled": "Hive never merges a breaking change" }, { "action": "decide:merge-now", "label": "Merge PR…", "enabled": true }] } },
+      "want": { "reasons": ["merge"], "actions": ["decide:merge-now", "gate:request-changes", "decide:delegate", "gate:decide"], "answered": false, "wait": "" }
+    },
+    {
+      "name": "hive#26485: a parked decision on a PR with a sentinel alert",
+      "item": { "repo": "acme/api", "number": 20, "kind": "pr", "stage": 85, "head": "abc2020", "author_kind": "hive", "modifiers": ["needs-decision"], "sentinel_alert": true, "sentinel_reason": "touches .github/workflows" },
+      "want": { "reasons": ["decision", "sentinel"], "actions": ["decide:approve", "gate:confirm-sentinel", "gate:decide"], "answered": false, "wait": "" }
     },
     {
       "name": "needs-human label on a PR the hive has not parked: a direction is the only verb",
@@ -59,7 +75,7 @@
     {
       "name": "issue parked at 045",
       "item": { "repo": "acme/api", "number": 10, "kind": "issue", "stage": 45, "modifiers": [], "needs_human": true },
-      "want": { "reasons": ["decision"], "actions": ["gate:decide", "decide:delegate"], "answered": false, "wait": "" }
+      "want": { "reasons": ["decision"], "actions": ["decide:delegate", "gate:decide"], "answered": false, "wait": "" }
     },
     {
       "name": "CI running, nothing asked",
@@ -103,6 +119,28 @@
       "item": { "repo": "acme/api", "number": 17, "kind": "pr", "stage": 85, "head": "abc1717", "author_kind": "hive", "modifiers": ["draft"],
         "review_activity": { "head": "abc1717", "state": "human_decision", "caption": "Review findings · needs owner sign-off", "source": "verified-review-bundle" } },
       "want": { "reasons": [], "actions": [], "answered": false, "wait": "", "inert": true }
+    },
+    {
+      "name": "hive#26500: an owner-action block is the owner's turn and offers the decide control",
+      "item": { "repo": "hivecommons/hive", "number": 25484, "kind": "issue", "stage": 0, "modifiers": ["blocked"], "needs_human": true,
+        "blocked_owner_reason": "needs an owner action: grant the App workflows: write",
+        "ownership": { "your_turn": true, "verb": "REVIEW", "reason_code": "blocked_owner_action", "reason": "needs an owner action: grant the App workflows: write" },
+        "decision_needed": { "question": "This issue needs an owner action: grant the App workflows: write. Take that step on GitHub, then re-evaluate so the hive picks it up; close the issue if the work is not wanted.",
+          "options": [ { "action": "retry", "label": "Refresh from GitHub", "enabled": true },
+            { "action": "decide:close-wontfix", "label": "Close as won't fix", "enabled": true },
+            { "action": "decide:delegate", "label": "Let hive decide", "enabled": false, "reason_if_disabled": "Only a person can decide this; the hive would hand it to an agent that cannot act on it" },
+            { "action": "hold", "label": "Hold", "enabled": true } ] } },
+      "want": { "reasons": ["decision"], "actions": ["gate:decide"], "answered": false, "wait": "" }
+    },
+    {
+      "name": "hive#26500: a verified-done issue the filter kept offers the decide control",
+      "item": { "repo": "hivecommons/hive", "number": 26400, "kind": "issue", "stage": 0, "modifiers": [], "labels": ["hive/already-done"],
+        "ownership": { "your_turn": true, "verb": "CLOSE", "reason_code": "verified_done", "reason": "Hive verified this is done but could not close it" },
+        "decision_needed": { "question": "The hive verified this issue is done but could not close it. Close it, or remove hive/already-done if work remains?",
+          "options": [ { "action": "decide:close-issue", "label": "Close as completed", "enabled": true, "lead": true },
+            { "action": "decide:direction", "label": "Send back", "enabled": true },
+            { "action": "hold", "label": "Hold", "enabled": true } ] } },
+      "want": { "reasons": ["decision"], "actions": ["gate:decide"], "answered": false, "wait": "" }
     }
   ]
 }

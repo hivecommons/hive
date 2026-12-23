@@ -329,3 +329,10 @@ func (st *starStore) KeysOf(now time.Time, counts func(login, seenRole string) b
 	}
 	return out
 }
+
+// PriorityItemClassifier is priorityClassifier for callers outside this
+// package: the hive installs it as the source of its own issue order
+// (github.SetPriorityItemSource). Safe on a nil Server, which answers nil.
+func (s *Server) PriorityItemClassifier() *ghpkg.PriorityItemClassifier {
+	return s.priorityClassifier()
+}

@@ -134,6 +134,13 @@ pinned:
   podman-rootful-lane.yml: []
   podman-rootless-lane.yml: []
   quadlet-gate.yml: []
+  # shellcheck + systemd-analyze verify over the host-install path (#26016):
+  # install.sh/uninstall.sh and the systemd unit trees they install. The
+  # installers and units exist on every release line, but the gate lane
+  # itself lives on the v6/v7 lines only (v7 carries it through v7-sync):
+  # v5 sits upstream of the v6 top-up, so the workflow file never reaches
+  # it, and the exclusion records that gap rather than claiming v5 cover.
+  host-install-gate.yml: [ -v5]
   # scorecard.yml also runs on `main`, which is not a release line and does not
   # fit a `v*` pattern — this is why the guard asserts a set rather than
   # replacing the pins with a wildcard. It has also never run on `v2`; that is
@@ -157,11 +164,11 @@ pinned:
   # lines and nothing else: it is a pull_request-only path-gated check, and a
   # testutil regression can only reach a release line through a PR targeting
   # one.
-  # Open-PR overlap/conflict report and post-merge branch refresh (#8762).
-  # They react to PRs into, and pushes to, the lines that take feature PRs:
-  # v5 (stable + candidate) and v6 (edge). v4 is feature-frozen and takes no
-  # new PRs, so there is nothing there to order or refresh.
-  pr-overlap.yml: []
+  # Post-merge branch refresh (#8762) reacts to PRs into, and pushes to,
+  # the lines that take feature PRs: v5 (stable + candidate) and v6 (edge).
+  # v4 is feature-frozen and takes no new PRs, so there is nothing to
+  # refresh. (The open-PR overlap workflow that shared this entry is
+  # retired, #26264.)
   pr-auto-update.yml: []
   pr-auto-update-test.yml: []
   # Native queue admission is available on the active feature lines only.

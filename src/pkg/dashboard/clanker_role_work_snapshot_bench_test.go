@@ -362,7 +362,7 @@ func BenchmarkRoleWorkScannerListing(b *testing.B) {
 // reads the tracker) followed by its release.
 func BenchmarkRoleWorkScannerClaim(b *testing.B) {
 	s, _ := laneBenchServer(b, 0)
-	items, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	items, _, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
 	var target clankerRoleWorkItem
 	for _, it := range items {
 		if it.Source == clankerLaneSourceRework && it.ClaimedBy == "" {

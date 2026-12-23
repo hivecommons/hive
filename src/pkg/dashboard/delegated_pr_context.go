@@ -73,7 +73,7 @@ func delegatedCompetingNumbers(items []StageTrackerItem, repo string, pr *gh.Pul
 	return numbers
 }
 
-func (s *Server) gatherDelegatedPRContext(ctx context.Context, repo string, pr *gh.PullRequest, in *delegatedecision.Input) error {
+func (s *Server) gatherDelegatedPRContext(ctx context.Context, repo string, pr *gh.PullRequest, in *delegatedecision.Input, trackerMaxAge time.Duration) error {
 	owner, name, _ := strings.Cut(repo, "/")
 	now := time.Now().UTC()
 	in.HumanAuthor = s.delegatedHumanAuthor(in.Labels)
@@ -96,7 +96,7 @@ func (s *Server) gatherDelegatedPRContext(ctx context.Context, repo string, pr *
 	} else {
 		close(activity)
 	}
-	competing, competingErr := s.delegatedCompeting(ctx, repo, pr, now)
+	competing, competingErr := s.delegatedCompeting(ctx, repo, pr, now, trackerMaxAge)
 	<-activity
 	if onlineErr != nil {
 		return fmt.Errorf("reading contributor activity: %w", onlineErr)
@@ -116,8 +116,9 @@ func (s *Server) gatherDelegatedPRContext(ctx context.Context, repo string, pr *
 
 // delegatedCompeting reads the open PRs that cover the same issue as pr: the
 // board's own issue/PR pairing names them, and each is read live for its
-// mergeability.
-func (s *Server) delegatedCompeting(ctx context.Context, repo string, pr *gh.PullRequest, now time.Time) ([]delegatedecision.CompetingPR, error) {
+// mergeability. trackerMaxAge is how old the published pairing may be
+// (delegatedTrackerItems).
+func (s *Server) delegatedCompeting(ctx context.Context, repo string, pr *gh.PullRequest, now time.Time, trackerMaxAge time.Duration) ([]delegatedecision.CompetingPR, error) {
 	owner, name, _ := strings.Cut(repo, "/")
 	var out []delegatedecision.CompetingPR
 	s.statusMu.RLock()
@@ -126,9 +127,7 @@ func (s *Server) delegatedCompeting(ctx context.Context, repo string, pr *gh.Pul
 	if status == nil {
 		return nil, errDelegatedNoSnapshot
 	}
-	// The stage store carries the "covered by PR #N" claim records the
-	// snapshot alone does not; the live tracker reads it the same way.
-	items := s.buildStageTracker(status, s.stageStoreOrShared(), now).Items
+	items := s.delegatedTrackerItems(status, now, trackerMaxAge)
 	api := s.deps.GHClient.GoGitHub()
 	for _, number := range delegatedCompetingNumbers(items, repo, pr) {
 		other, _, err := api.PullRequests.Get(ctx, owner, name, number)
@@ -162,6 +161,27 @@ func (s *Server) delegatedCompeting(ctx context.Context, repo string, pr *gh.Pul
 		})
 	}
 	return out, nil
+}
+
+// delegatedTrackerItems are the stage tracker's rows, for the issue/PR
+// pairing. Rows published within maxAge are used as they are: the preview must
+// not wait for a tracker build, which runs beside it anyway for the board the
+// dialog was opened from. With maxAge 0 (the decision itself), or with nothing
+// published that recently, the tracker is built here.
+//
+// The rows are shared with every other reader; callers must not change them.
+func (s *Server) delegatedTrackerItems(status *StatusPayload, now time.Time, maxAge time.Duration) []StageTrackerItem {
+	if maxAge > 0 {
+		s.stageTrackerCacheMu.Lock()
+		items, at := s.stageTrackerCache.items, s.stageTrackerCache.generatedAt
+		s.stageTrackerCacheMu.Unlock()
+		if items != nil && now.Sub(at) < maxAge {
+			return items
+		}
+	}
+	// The stage store carries the "covered by PR #N" claim records the
+	// snapshot alone does not; the live tracker reads it the same way.
+	return s.buildStageTracker(status, s.stageStoreOrShared(), now).Items
 }
 
 // delegatedPersonAuthoredCompetitor reports whether a competing PR was

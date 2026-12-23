@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,12 +19,15 @@ import (
 
 // tryUnparkPullRequest answers the newest eligible `/hive …` command on a PR
 // at stage/085-needs-decision or stage/070-fixing. A PR is not
-// an issue: there is no park label to clear and no "What to reply" notice,
+// an issue: there is no "What to reply" notice,
 // because GitHub already gives a maintainer the two levers — an Approve
 // review merges the head, a changes-requested review sends it back. What
 // the sweep adds is the text path:
 //
 //   - `/hive decision approve <rationale>` records approval for the head;
+//   - every recorded decision takes `needs-human` and the 085 label off, as
+//     the dashboard's does (liftPRDecisionParkLabels); if `needs-human` will
+//     not come off, nothing is recorded and the reply says so;
 //   - other `/hive decision <text>` on a hive-authored PR is a changes_requested
 //     review in comment form: the decision is recorded against the head and
 //     the review planner kicks the author agent with <text> verbatim;
@@ -232,7 +236,30 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		if err := opts.HumanChangeRequests.Record(req); err != nil {
 			return false, fmt.Errorf("recording `/hive decision` on %s/%s#%d: %w", owner, repo, number, err)
 		}
-		event := PullRequestDecisionEvent{Repo: displayRepo, Number: number, HeadSHA: head, Actor: actor, Decision: req.Body, Mode: string(mode), CommentURL: candidate.GetHTMLURL(), AdoptedInPlace: adopted}
+		// The merge lanes skip a PR wearing needs-human whatever is recorded
+		// for its head, so the decision counts only once the label is off
+		// (hivecommons/hive#26560). Lifted after the record, so a restart in
+		// between leaves the command unanswered and the next pass redoes both.
+		lifted, failed, liftErr := c.liftPRDecisionParkLabels(ctx, req.Repo, number, head, issueLabelNames(pr.Labels))
+		if slices.Contains(failed, issueNeedsHumanLabel) {
+			if c.logger != nil {
+				c.logger.Error("pr decision not applied: needs-human could not be removed", "repo", displayRepo, "pr", number, "head", head, "mode", string(mode), "actor", actor, "comment_id", candidate.GetID(), "error", liftErr)
+			}
+			if err := opts.HumanChangeRequests.Forget(req.Repo, number, req.Source, req.SourceID); err != nil {
+				return false, fmt.Errorf("withdrawing the unapplied `/hive decision` on %s/%s#%d: %w", owner, repo, number, err)
+			}
+			if _, deferred := githubDeferral(liftErr); deferred || isRetryableGitHubError(liftErr) {
+				// GitHub will take the write later: the command stays
+				// unanswered and the next pass applies it.
+				return false, fmt.Errorf("applying `/hive decision` on %s/%s#%d: %w", owner, repo, number, liftErr)
+			}
+			if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderPRDecisionNotAppliedReply(head, mode, liftErr)); err != nil {
+				return false, err
+			}
+			result.Replies++
+			return true, nil
+		}
+		event := PullRequestDecisionEvent{Repo: displayRepo, Number: number, HeadSHA: head, Actor: actor, Decision: req.Body, Mode: string(mode), CommentURL: candidate.GetHTMLURL(), AdoptedInPlace: adopted, ParkLabelsLifted: len(lifted)}
 		result.PRDecisions = append(result.PRDecisions, event)
 		if opts.PRAudit != nil {
 			opts.PRAudit(event)
@@ -562,14 +589,9 @@ func (c *Client) reconcileAnsweredPRDecision(ctx context.Context, displayRepo, o
 
 // commentDecisionAdopted is hiveOwnsAdoptedBranch for a `/hive decision`
 // comment on a PR the hive did not open: a contributor's (author/clanker)
-// PR the hive adopted in place and owns. The comment path never lifts park
-// labels itself (the stage engine reads the decision), and while
-// `needs-human` is on the PR the engine keeps the park instead of the
-// adoption, so promising the hive's fixer would promise what nothing
-// moves: such a PR keeps the review-side reply until a person lifts it.
+// PR the hive adopted in place and owns.
 func (c *Client) commentDecisionAdopted(ctx context.Context, owner, repo string, number int, head string, pr *gh.PullRequest) bool {
-	labels := issueLabelNames(pr.Labels)
-	return c.prAuthorKind(labels) == authorkind.Clanker && !c.hasNeedsHumanLabel(labels) && c.hiveOwnsAdoptedBranch(ctx, owner, repo, number, head, pr)
+	return c.prAuthorKind(issueLabelNames(pr.Labels)) == authorkind.Clanker && c.hiveOwnsAdoptedBranch(ctx, owner, repo, number, head, pr)
 }
 
 // unparkRepliesByCommentID maps each answered command's comment ID to the
@@ -704,6 +726,19 @@ func renderPRDecisionAdoptedReply(actor, head, decision string) string {
 func renderPRDecisionApprovedReply(actor, head string) string {
 	return fmt.Sprintf("%s\nApproval recorded by @%s for %s. The hive is treating it as your answer to the review swarm's question: nothing is sent back to the author, and the PR follows the merge path on the next pass (merged when the merge gates pass, or handed to you at the ready-for-merge stage where a person has to press the button).",
 		prDecisionHeadMarkerLine(head, prDecisionApprove), actor, prHeadRef(head))
+}
+
+// renderPRDecisionNotAppliedReply answers a `/hive decision` the hive could
+// not carry out because `needs-human` would not come off. It carries no
+// recorded-decision wording or head marker, so reconcileAnsweredPRDecision
+// never re-records it.
+func renderPRDecisionNotAppliedReply(head string, mode prDecisionMode, cause error) string {
+	what := "Decision"
+	if mode == prDecisionApprove {
+		what = "Approval"
+	}
+	return fmt.Sprintf("%s NOT applied to %s: the hive could not remove the `%s` label (%s), and no lane moves a PR that wears it. Nothing was recorded and the PR stays parked. Remove `%s` by hand, then post the command again.",
+		what, prHeadRef(head), issueNeedsHumanLabel, securityAdvisoryErrorText(cause), issueNeedsHumanLabel)
 }
 
 // renderPRDecisionApprovedConflictNote ends the approval reply on a PR that

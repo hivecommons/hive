@@ -1292,9 +1292,15 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		// can be offline for it, and an operator's adoption request does
 		// not change who should fix it. Recorded so the tracker row says
 		// why. Only an explicit Adopt now (forced) takes it over.
-		store.NoteAdoptionBlocked(key, obs.HeadSHA, stagelabels.AdoptBlockedAuthorPerson, now)
+		// An owner's pull request their own worker opened is not a person's: the
+		// shared worker lane carries its rework (hivecommons/hive#26488).
+		block, why := stagelabels.AdoptBlockedAuthorPerson, "stage labels: adoption refused, a person pushed this PR themselves; asking the author instead"
+		if obs.AuthorKind == authorkind.Clanker {
+			block, why = stagelabels.AdoptBlockedReleasedToWorkers, "stage labels: not opening a hive copy of an owner's worker-written PR; the shared worker lane carries its rework"
+		}
+		store.NoteAdoptionBlocked(key, obs.HeadSHA, block, now)
 		if c.markPersonAdoptionRefusalLogged(obs, reason, requested, now) {
-			c.info("stage labels: adoption refused, a person pushed this PR themselves; asking the author instead", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "author_kind", obs.AuthorKind.String(), "reason", reason, "requested", requested, "forced", forced)
+			c.info(why, "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "author_kind", obs.AuthorKind.String(), "reason", reason, "requested", requested, "forced", forced)
 		}
 		return 0, nil
 	}
@@ -1533,7 +1539,7 @@ func (c *Engine) refuseSelfAuthoredSupersede(ctx context.Context, store *stagela
 func delegatedAdoptionAttempted(before, after stagelabels.Record) bool {
 	// A person-authored refusal is terminal for the request, not a
 	// deferral: the label must not re-ask every sweep (hivecommons/hive#15202).
-	if after.AdoptBlockedBy == stagelabels.AdoptBlockedAuthorPerson && after.AdoptBlockedHead != "" {
+	if stagelabels.AdoptBlockedOwnersPR(after.AdoptBlockedBy) && after.AdoptBlockedHead != "" {
 		return true
 	}
 	return after.AdoptedHead != before.AdoptedHead ||
