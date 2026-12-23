@@ -1430,6 +1430,23 @@ func TestIsBenignMessageReviewDispatchPromoted(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#26369: the advisory-hold release notice is the
+// max_advisory_hold_minutes bound working as designed; the gate's read
+// failures must stay reportable.
+func TestIsBenignMessageAdvisoryHoldReleased(t *testing.T) {
+	if !IsBenignMessage("ci awareness: released an advisory hold at the bound; the lane proceeds on the required checks") {
+		t.Error("advisory-hold release notice not benign")
+	}
+	for _, m := range []string{
+		"ci awareness: could not read the repository's CI run times; the configured soak stands",
+		"ci awareness: could not read a workflow's run times",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("%q wrongly benign", m)
+		}
+	}
+}
+
 func TestIsBenignMessageStageHiveHeld(t *testing.T) {
 	if !IsBenignMessage("stage labels: PR waits on the hive past the stage dwell — reviewer lane needs attention") {
 		t.Error("hive-held stage dwell warning not benign")
