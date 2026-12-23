@@ -23,7 +23,7 @@ The person glyph is reserved for an exact-current requirement. Claim ownership
 and ordinary author work instead have explicit **Claimed by** / **Next move**
 context; **Let hive decide** can be an optional delegation action, not a status
 indicator. These lines do not change stages, sorting, reference-versus-closing
-links, preparation train styling, native queues, or live notes' tuck/reopen
+links, merge-train styling, native queues, or live notes' tuck/reopen
 controls. Cleared decisions and mismatching PR heads lose the requirement.
 An operator's recorded approval is not a review verdict: current-head review
 changes requested remain the visible blocker and keep the author/rework stage.
@@ -354,20 +354,21 @@ their heads, the rebases sibling merges caused and a consolidation signal.
 The monitor does not draw these fields yet; they are in the payload. See
 [hive-merge.md](../hive-merge.md#merge-trains-seen-early-every-open-head-compared).
 
-**Preparation is a separate, not-yet-ready train.** Its compact gold header and
-original thin rail annotate actual preparation members without changing their
+**The base refresh is a step of the merge train, not a second queue.** Its
+compact gold header and
+original thin rail annotate actual train members without changing their
 CI/review stages. Before pagination, complete issue/PR row units form a contiguous
-block at the first preparation unit's position: the recorded front is first,
+block at the first train member's position: the recorded front is first,
 then waiters in durable ticket FIFO. Nonmember units retain their relative order.
-Related PRs stay with their issue; nested preparation children follow FIFO while
+Related PRs stay with their issue; nested train members follow FIFO while
 nonmember siblings retain their relative order. Explicit ticket positions remain
 the authority when one issue contains non-adjacent tickets. Adjacent members share
 one header and a continuous connector through expanded captions, row padding and
 nested PR spacing. An unrelated row or child ends the rail rather than acquiring
 misleading membership. A missing, closed or stale front is never synthesized as a
 verified owner; recorded/unverified metadata remains explicit.
-A lone ticket draws no header: one owner (or one waiter) is the base-refresh lock
-holder, not a train, so its row comment carries the role and verification state and
+A lone ticket draws no header: one owner (or one waiter) holds the base refresh
+alone, so its row comment carries the role and verification state and
 the header's count and front only appear once two recorded tickets share the base.
 A refreshed owner is the usual lone ticket — `update-branch` moves its head, so the
 ticket reads *Recorded first for the base refresh · ticket issued for an earlier head ·
@@ -772,7 +773,7 @@ Every state whose only remaining step is the merge itself reads the one word **Q
 | any stage after GitHub refused hive's merge call (`merge_gate.state: merge-failed`, `merge_failed`, `merge_failed_kind`, `merge_failed_text`, `merge_failed_at`) | **Merge failed** — or **Queued for merge** when the lane clears it on its own next pass (*· needs rebase* after the head moved, *· branch protection pending*) | the refusal translated to a short phrase — *not allowed*, *review required*, *merge method off*, or *retrying* while the sweep is on it; never GitHub's raw text | 🕓 clock — *hive tried to merge this (maintainer merge from the dashboard) 9s ago and GitHub refused — branch protection blocks it. The lane re-evaluates it on its next pass. Details: 405 Pull Request is not mergeable* |
 | a queue/gate stage after the merge call drew *N of M required status checks are expected* (`merge_failed_kind: checks-pending`, `merge_failed_checks`) | **Queued for merge** | *after CI* (the check count rides the hover) | ⟳ while the sweep is on it, else 🕓 — *hive tried to merge this (automerge sweep) 1m ago before its required checks had reported — 4 required checks haven't finished. It merges once they pass.* |
 
-A live merge call or actual queue-stage refusal lights the **Merge queue** column. A premature merge call refused for pending PR-head checks does **not** admit a PR still at 050/060: it remains **CI / Review**, and the earlier refusal is retained as history rather than current CI proof. A preparation ticket does not change that placement; forge-owned queue entries and synthetic candidate validation remain separate observations. The chevron column follows the **current** state, never the highest stage the row once reached: a PR at 070 fixing, 071 needs-author, 072 returned-to-contributor, 074 adopted-by-hive or with a red required check lights **CI / Review** even while a stale `merge_gate` (`merge-failed` from the attempt that found the conflict) or a planner-ordered `merge_train` still rides on the record (hive's own #15574 read *Fixing · conflicting* under Merge queue with the caption *fell back to Fixing — … — conflicting*; the maintainer: "why is this in merge queue if it is being fixed?"). The "fell back to …" caption keeps the history; the column follows the fallback. Go's `stageTrackerItemColumn` and the SPA's `stageTrackerAnchor` apply the same precedence; the 085 decision park is the exception that rides no train yet stays at the gate, where the person decides.
+A live merge call or actual queue-stage refusal lights the **Merge queue** column. A premature merge call refused for pending PR-head checks does **not** admit a PR still at 050/060: it remains **CI / Review**, and the earlier refusal is retained as history rather than current CI proof. A merge-train ticket does not change that placement; forge-owned queue entries and synthetic candidate validation remain separate observations. The chevron column follows the **current** state, never the highest stage the row once reached: a PR at 070 fixing, 071 needs-author, 072 returned-to-contributor, 074 adopted-by-hive or with a red required check lights **CI / Review** even while a stale `merge_gate` (`merge-failed` from the attempt that found the conflict) or a planner-ordered `merge_train` still rides on the record (hive's own #15574 read *Fixing · conflicting* under Merge queue with the caption *fell back to Fixing — … — conflicting*; the maintainer: "why is this in merge queue if it is being fixed?"). The "fell back to …" caption keeps the history; the column follows the fallback. Go's `stageTrackerItemColumn` and the SPA's `stageTrackerAnchor` apply the same precedence; the 085 decision park is the exception that rides no train yet stays at the gate, where the person decides.
 
 A refusal is scoped to the head it failed on. Once the PR head moves (merge-from-base, a new push) or the record falls back below 080 to wait on CI (`required-check-pending:*`) after the refusal, the chevron reads the live stage word (**CI running · build-and-test**, **Review pending**) and the refusal survives only in the hover — *merge attempt on previous head 92d4cef failed: branch protection* (`merge_gate.prior_head_merge_failed`, `prior_head_merge_failed_kind`, `prior_head_merge_failed_text`, `prior_head_merge_failed_at`, `prior_head_merge_failed_head`). The chevron and the caption never disagree about whether a merge is failing now ([#15611](https://github.com/hivecommons/hive/issues/15611); hive#15574 read "Merge failed · branch protection" over a caption waiting on CI for the new head).
 | 110 | **Merged** (the ✓ cap) | — | — |

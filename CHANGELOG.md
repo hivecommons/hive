@@ -11,6 +11,58 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.376.0)
+
+### Added
+
+- The Activity Monitor's stage-tracker rows now carry a coloured tab down their left edge, like the tab on a notebook page: amber for a row you starred and orange for an issue filed by an end-user customer, with the priority tab as the base when a row is both (an amber stripe and a ★ inside it). The tab is labelled for screen readers and uses a glyph as well as colour, so the two meanings stay distinguishable without relying on hue; it is drawn in a channel every row (and every header, group line and rail sharing the rows' left edge) already reserves, so a tab appearing or disappearing never reflows a row or shifts its content. Phone cards reserve the same channel — their content box narrows by it — and a superseded sub-row's trailing note now shrinks to an ellipsis (full text in its hover) so no phone row scrolls sideways (#25858).
+
+## 2026-12-23 (v6.375.2)
+
+### Fixed
+
+- When the adjudicator clears a hive pull request that the stall fallback parked with `needs-human` (DE-ESCALATE or REPAIR on the current head, every required check green), the hive now lifts that label itself; agents still cannot remove `needs-human`, and a `needs-human` labeled again after the fallback's own labeling (by a person or by an agent through the label relay) is never touched; the lift needs the adjudication marker to open the review body, and neither external review text nor a non-reviewer agent's relayed review can carry it (#25831).
+
+## 2026-12-23 (v6.375.1)
+
+### Fixed
+
+- The move of an issue to covered-by-pr after its pull request opens no longer files unclassified self-reports under GitHub API pressure ([hivecommons/hive#26189](https://github.com/hivecommons/hive/issues/26189)). A deadline, pacing shed or critical-reserve refusal on that best-effort, off-request-path move is now logged at Debug as a deferral (the stage sweep converges the labels on its next cycle), the same stand-down the legacy decision-label retirement already used, and the repeated-error feed recognises the critical-reserve refusal text as rate limiting, so one pacing window no longer crosses the repeat threshold as `unclassified_error_repeated` — it repeated 51 times in ten minutes on one hive. Real failures (a 403, a 404) still log at Warn and stay reportable.
+
+## 2026-12-23 (v6.375.0)
+
+### Added
+
+- The admin MCP endpoint now leaves a server-side trace of every `tools/call` it answers: one log record per call (Warn with the tool name, RPC error code and scrubbed reason on failure, Info on success) and a bounded `hive_admin_mcp_tool_calls_total{tool,outcome}` counter on `/metrics`, so a failing admin tool call is no longer indistinguishable from a working one — the endpoint answers JSON-RPC errors with HTTP 200, which kept the dashboard request log recording both as Info-level successes. The stdio `hive-admin-mcp` binary logs its tool calls the same way. Tool arguments are never logged and never become labels ([hivecommons/hive#26057](https://github.com/hivecommons/hive/issues/26057)).
+- On a base with GitHub's merge queue opted in through `auto_merge.native_merge_queue`, a merge train's ready members now enter the queue in the train's order, each once every member ahead of it is queued on the hive's entry, so GitHub tests them together in merge groups instead of the hive enqueuing one PR only after the previous one merged; the hive never jumps the queue ([#26268](https://github.com/hivecommons/hive/issues/26268)).
+- New opt-in setting `scanner.act_on_dedupe_findings` (default off) lets the hive act on the dedupe agent's verified duplicate findings: a sweep reads each open `hive:dedupe-checklist` the hive's App wrote and, for the two fixed "close as superseded by" row formats, re-verifies the pair itself before closing — pull-request rows through the duplicate-fix sweep's own close-or-hold path with the same author rules, issue rows only on App-filed issues with no claim, open pull request, hold label or newer person comment ([#26376](https://github.com/hivecommons/hive/issues/26376)).
+
+### Changed
+
+- The Activity Monitor and its docs now use one term for the base-refresh queue — merge train: the header chip, row places ("merge train · 1st of 4 · refreshing on the new base", "merge train · k of n"), popover, captions and help no longer say "preparation train", "base preparation" or "preparing base", while stored lane reasons, the `base_preparation` payload field and Go identifiers keep their names (hivecommons/hive#26259).
+
+### Fixed
+
+- The stream kiosk's content is now watched, not just its encoder: `authproxy` answers `/-/authproxy/readyz` with a cached verdict from live traffic (503 `upstream-unreachable` / `token-rejected` when the last proxied request failed at the dashboard or bounced to the hub login) and logs through `log/slog` with levels, and `stream-watchdog.sh` polls that verdict every tick, records it in `health.json` and withholds its heartbeat while the page is broken — so a live stream showing a 502 or login page fails the container liveness probe (restart, reason in the logs) after `HEARTBEAT_MAX_AGE_SECONDS` instead of broadcasting the broken page with every probe green ([#26046](https://github.com/hivecommons/hive/issues/26046)).
+- A reviewer verdict grant no longer falls behind the repositories the hive manages ([#26099](https://github.com/hivecommons/hive/issues/26099)). On a hive managing 16 repositories, a `review.external_verdicts` grant that listed 8 of them left up to 32 pull requests in the other 8 withheld from the reviewer lane as `review_not_granted` until the list was edited by hand, and nothing reported the gap. A grant with no `repos` (omitted or empty, which used to be refused with "repos is required") now means `@managed`: every repository this hive manages, resolved each time the grant is used, so a repository added later is covered with no grant edit. The default is bounded to the hive's own managed set and never implies `*`; a grant must still name a login and the `reviewer` role, and a malformed scope or a list of only blank entries is still refused. `PUT /api/config/review` stores such a grant as `repos: ["@managed"]`. A grant that does list repositories means exactly that list and is never widened: instead `GET /api/config/review` now reports `external_verdicts.grant_coverage` (per grant: `effective_repos`, `covers_all_managed`, `uncovered_managed_repos`), Settings, Features, Review Gate shows "Not covered: ..." under a grant that misses managed repositories, and the `review_not_granted` text and the verdict route's refusal say how to fix the grant. **Operator note:** an existing grant that enumerates repositories keeps its list after upgrade; to follow the managed set, replace the list with `@managed` (or remove it). `hub.clanker_agent_grants` entries carry no repository list and already cover every managed repository.
+- A paged MCP read that is cut to fit the size limit now returns a `next_offset` that points at the first entry it dropped, so reading on from it no longer skips entries ([#26353](https://github.com/hivecommons/hive/issues/26353)).
+
+## 2026-12-23 (v6.374.8)
+
+### Fixed
+
+- An issue whose only referencing pull request is a draft, or carries a never-merge marker (`do-not-merge` and its spellings), no longer rests at `stage/040-covered-by-pr`: such a PR can never deliver the work, so the issue is routed back to its unclaimed stage (010) with the PR named in the reason, the duplicate-PR guard keeps it actionable, and the open-PR dispatch and contribute-admission gates no longer refuse it — the row is work the board can hand out again, and the cover returns on its own once the PR is marked ready or the marker comes off ([#25907](https://github.com/hivecommons/hive/issues/25907)).
+- The crux callback server now logs through the hive's logger instead of discarding every record, so refused requests on the hive callback endpoint (`hive callback refused`, with method, path, status and refusal code, never a token) reach the operator's log ([#26097](https://github.com/hivecommons/hive/issues/26097)).
+- A hive running below its GitHub API critical reserve no longer self-reports `unclassified_error_repeated` for the calls the transport refuses to protect the budget: the stage-label DCO check (and every other sweep that logs the refusal as its error) now counts as a benign rate-limit stand-down in the fleet report feed, so the WARN stays in local logs and the next pass retries once the budget resets ([#26218](https://github.com/hivecommons/hive/issues/26218)).
+- The claim liveness reaper now releases a contributor claim that carries no holder session (a legacy write, or one rebuilt from the forge marker or an assignment) once nobody has worked the item for `governor.claims.liveness_grace_s`, and it counts a live role-work lane claim as someone working the item, so an orphaned contributor claim no longer hides an issue from every other contributor's scanner until its TTL ([#26272](https://github.com/hivecommons/hive/issues/26272)).
+- The github-proxy now throttles `proxy: CONNECT dial failed` timeout WARNs to one per 5 minutes across all hosts instead of per host, so a spoke whose outbound path is down no longer files a `proxy_connect_dial_failed` self-report just because an agent CLI dials several hosts (such as `chatgpt.com` and its siblings); later timeouts still log at Debug and refused or unreachable dials still warn ([#26274](https://github.com/hivecommons/hive/issues/26274)).
+
+## 2026-12-23 (v6.374.7)
+
+### Fixed
+
+- With the new opt-in `auto_merge.ci_rerun.enabled` (off by default) the hive re-runs the CI of a pull request a worker found nothing to change on, and an optional check that timed out, at most twice per head and never a cancelled run, and hands the pull request to a person with the reason when that does not help. A "nothing to change" withhold also lifts on a new change request, a conflict or a changed check. A required check no job reports is named, hive-authored pull requests no longer stay queued behind a front that already merged, and board rows name the real blocker ([#26368](https://github.com/hivecommons/hive/issues/26368), [#26370](https://github.com/hivecommons/hive/issues/26370), [#26371](https://github.com/hivecommons/hive/issues/26371), [#26372](https://github.com/hivecommons/hive/issues/26372)).
+
 ## 2026-12-23 (v6.374.6)
 
 ### Fixed

@@ -27,7 +27,6 @@ package github
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -114,7 +113,7 @@ func (c *Client) retireLegacyDecisionLabelDefinitions(ctx context.Context, repo 
 	for _, label := range legacyDecisionLabels {
 		items, _, err := c.client.Issues.ListByRepo(ctx, owner, name, &gh.IssueListByRepoOptions{State: "open", Labels: []string{label}, ListOptions: gh.ListOptions{PerPage: 1}})
 		if err != nil {
-			if reason, ok := legacyDecisionDeferral(err); ok {
+			if reason, ok := githubDeferral(err); ok {
 				if logger != nil {
 					logger.Debug("legacy decision label: retirement deferred by "+reason, "repo", repo, "label", label, "error", err)
 				}
@@ -139,7 +138,7 @@ func (c *Client) retireLegacyDecisionLabelDefinitions(ctx context.Context, repo 
 				}
 				return deleted
 			}
-			if reason, ok := legacyDecisionDeferral(err); ok {
+			if reason, ok := githubDeferral(err); ok {
 				if logger != nil {
 					logger.Debug("legacy decision label: retirement deferred by "+reason, "repo", repo, "label", label, "error", err)
 				}
@@ -159,20 +158,4 @@ func (c *Client) retireLegacyDecisionLabelDefinitions(ctx context.Context, repo 
 	}
 	c.legacyDecisionLabels.mark(key)
 	return deleted
-}
-
-// legacyDecisionDeferral reports whether a retirement call failed only for
-// want of time or API budget, and which: "deadline" when its context ran out
-// (directly, or via the pacing transport's slot-would-miss-deadline
-// fail-fast, which wraps context.DeadlineExceeded); "api pacing" when the
-// transport shed it or refused it below the critical reserve (both match
-// ErrPacingShed) or GitHub answered with a rate limit.
-func legacyDecisionDeferral(err error) (string, bool) {
-	switch {
-	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
-		return "deadline", true
-	case errors.Is(err, ErrPacingShed) || isRateLimitErr(err):
-		return "api pacing", true
-	}
-	return "", false
 }
