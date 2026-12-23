@@ -33,7 +33,7 @@ type clankerLaneHeadSignals struct {
 }
 
 func clankerLaneHeadSignalsOf(pr ghpkg.PullRequest) clankerLaneHeadSignals {
-	sig := clankerLaneHeadSignals{Conflict: cardConflictMergeState(pr)}
+	sig := clankerLaneHeadSignals{Conflict: prConflictsWithBase(pr)}
 	status := strings.ToLower(strings.TrimSpace(pr.CIStatus))
 	if !pr.CIChecksRunning && (status == "success" || status == "failure") {
 		failing := slices.Clone(pr.FailingChecks)

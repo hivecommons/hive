@@ -3,6 +3,7 @@ package dashboard
 import (
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -42,6 +43,18 @@ func humanizeRealBlockerReason(reason string) string {
 	return ""
 }
 
+// prConflictsWithBase reports GitHub's merge conflict with the base. The
+// needs-rebase label counts only while GitHub has no answer: it lags a rebase.
+func prConflictsWithBase(pr github.PullRequest) bool {
+	switch strings.ToLower(strings.TrimSpace(pr.MergeableState)) {
+	case "dirty", "conflicting":
+		return true
+	case "", "unknown":
+		return labelSet(pr.Labels)["needs-rebase"]
+	}
+	return false
+}
+
 // stageTrackerApplyRealBlocker rewrites the caption, the next mover and the
 // merge gate of a PR row whose stage words name the wrong blocker.
 func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string) {
@@ -51,7 +64,7 @@ func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string)
 	stage := stageByNumber(it.Stage)
 	switch stage {
 	case stagelabels.Reviewed, stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak:
-		if it.baseConflict {
+		if it.baseConflict && it.MergeTrain == nil { // a train rebases its own members and says so
 			base := nonEmpty(strings.TrimSpace(it.BaseRef), "its base branch")
 			it.Caption = "Approved, but it conflicts with " + base + "; it cannot merge until the conflict is resolved"
 			stageTrackerSetNextMover(it, stageTrackerConflictMover(it), "a merge conflict with "+base+" has to be resolved")

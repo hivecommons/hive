@@ -492,7 +492,7 @@ func stageTrackerHumanGateWaitingOn(it StageTrackerItem, now time.Time) *StageTr
 		}
 		return &StageTrackerHumanGateWait{Kind: kind, Text: "nothing to change at this head; " + it.noChangeWait}
 	}
-	if it.baseConflict || slices.Contains(it.Modifiers, modNeedsRebase) || (it.MergeTrain != nil && it.MergeTrain.State == MergeGateStateRebaseExhausted) {
+	if (it.baseConflict && it.MergeTrain == nil) || slices.Contains(it.Modifiers, modNeedsRebase) || (it.MergeTrain != nil && it.MergeTrain.State == MergeGateStateRebaseExhausted) {
 		base := strings.TrimSpace(it.BaseRef)
 		if base == "" {
 			base = "its base branch"
