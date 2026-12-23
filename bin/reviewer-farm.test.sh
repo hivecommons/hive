@@ -757,12 +757,16 @@ cat >"$tmp/scanner-hub.py" <<'PY'
 import json
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
 
 port_file, claims_log = sys.argv[1], sys.argv[2]
 # Optional 3rd argument "oldhub": the claim answer names the bare shared
 # login instead of login#instance — an older hive without instance-aware
 # holders, whose claim cannot serialize the fleet.
 oldhub = len(sys.argv) > 3 and sys.argv[3] == "oldhub"
+# Optional 4th argument: a JSON file served as the role-work lane on GET, so
+# a case can exercise queue_json's real auth_curl path (no QUEUE_FILE seam).
+lane_file = sys.argv[4] if len(sys.argv) > 4 else ""
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -777,8 +781,24 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        # Gate and queue come from the file seams; nothing here needs a body.
-        self._json(404, {"error": "not found"})
+        # GETs land in the same log (path only) so a case can assert which
+        # surface the worker actually read — the file seams above never
+        # exercise queue_json's scanner branch.
+        with open(claims_log, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"path": self.path}) + "\n")
+        url = urlparse(self.path)
+        if url.path == "/api/contribute/role-trust":
+            self._json(200, {"allowed": True, "role": "scanner",
+                             "github_username": "tester"})
+        elif url.path == "/api/contribute/role-work":
+            try:
+                with open(lane_file, encoding="utf-8") as fh:
+                    lane = json.load(fh)
+            except (OSError, ValueError):
+                lane = {"items": []}
+            self._json(200, lane)
+        else:
+            self._json(404, {"error": "not found"})
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -1055,12 +1075,12 @@ oldscanner_stub_pid=""
 # ── 6e. a scanner turn reports its own outcome on release ──────────────────
 # A pull request with nothing left to push must not come back as a plain
 # "completed" release, which the hub only records: the row would be re-offered
-# at once and the same worker — whose finished turn skips the poll nap and
-# whose local claim is already gone — would re-claim it and run another full
-# turn over it, unbounded (hivecommons/hive#25896 review). The agent writes
-# ONE line to the outcome file the prompt names, and the hub release carries
-# it: `superseded` names the merged pull request, `no_work_needed` carries a
-# one-line reason — the same words bin/scanner-worker.sh reports.
+# on the worker's next poll and — its local claim already gone — re-claimed
+# for another full turn over it (hivecommons/hive#25896 review; the poll nap
+# itself is section 6g). The agent writes ONE line to the outcome file the
+# prompt names, and the hub release carries it: `superseded` names the merged
+# pull request, `no_work_needed` carries a one-line reason — the same words
+# bin/scanner-worker.sh reports.
 scanner_outcome_agent="$tmp/scanner-outcome-agent.sh"
 cat >"$scanner_outcome_agent" <<'STUB'
 #!/bin/bash
@@ -1139,6 +1159,95 @@ if grep -q '"kind": "issue"' "$scanner_claims_log" \
   ok "a scanner worker beats presence with the scanner's work kind"
 else
   bad "a scanner worker's presence row named the wrong work kind"
+fi
+
+# ── 6f. the scanner branch of queue_json runs against the real lane URL ─────
+# Every scanner case above feeds its lane through HIVE_REVIEWER_FARM_QUEUE_FILE,
+# which short-circuits queue_json before its scanner branch: nothing exercised
+# the role actually reaching the role-work URL — the exact class of bug (a role
+# that never reaches the path that uses it) this farm's scanner support exists
+# to fix (hivecommons/hive#25896 review). Here no file seam is set: the worker
+# loads a token, passes the gate and reads the scanner lane through the real
+# auth_curl path, against a fresh stub started with a lane to serve.
+scanner_lane_file="$tmp/scanner-lane.json"
+printf '%s\n' '{"items":[
+  {"repo":"acme/widget","number":44,"title":"read over http","url":"https://example/i/44","source":"issue_lane"}
+]}' >"$scanner_lane_file"
+kill "$scanner_stub_pid" 2>/dev/null || true
+wait "$scanner_stub_pid" 2>/dev/null || true
+scanner_stub_pid=""
+rm -f "$scanner_port_file"
+: >"$scanner_claims_log"
+python3 -I "$tmp/scanner-hub.py" "$scanner_port_file" "$scanner_claims_log" "" "$scanner_lane_file" &
+scanner_stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$scanner_port_file" ]] && break
+  sleep 0.1
+done
+if [[ -s "$scanner_port_file" ]]; then
+  scanner_hive="http://127.0.0.1:$(cat "$scanner_port_file")"
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  env -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
+    HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+    HIVE_REVIEWER_TOKEN=stub-token \
+    HIVE_URL="$scanner_hive" \
+    "$FARM" worker 44 --once >"$tmp/ws44.log" 2>&1
+  if grep -q '"path": "/api/contribute/role-work?role=scanner&limit=200"' "$scanner_claims_log" \
+    && ! grep -q '/api/contribute/review-queue' "$scanner_claims_log"; then
+    ok "a scanner worker reads its role-work lane over real HTTP, not the review queue"
+  else
+    bad "the scanner lane URL was not read: $(tr '\n' ' ' <"$scanner_claims_log")"
+  fi
+  if grep -q '^Item: acme/widget#44$' "$SCANNER_PROMPT_OUT" \
+    && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then
+    ok "the lane row read over HTTP reaches the scanner prompt"
+  else
+    bad "the HTTP lane row did not reach the agent: $(cat "$tmp/ws44.log")"
+  fi
+
+  # ── 6g. a finished scanner turn still takes its poll nap ──────────────────
+  # TURN_FINISHED is what lets run_worker re-read the lane without waiting.
+  # A reviewer verdict settles the item, so the nap-free re-read is safe; a
+  # scanner turn's result lands on the forge and its item may stay in the
+  # lane (the hub settles it only on the superseded / no_work_needed outcome
+  # words), so a nap-free re-read would re-claim the same item and run
+  # unbounded back-to-back full turns over work already done
+  # (hivecommons/hive#25896 review). The loop worker below finishes one
+  # scanner turn over the still-offered item; the nap-skip log line must not
+  # follow, and the agent must have run exactly once.
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  env -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
+    HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+    HIVE_REVIEWER_TOKEN=stub-token \
+    HIVE_REVIEWER_FARM_POLL_SEC=30 \
+    HIVE_URL="$scanner_hive" \
+    "$FARM" worker 45 >"$tmp/ws45.log" 2>&1 &
+  loop_pid=$!
+  finished=0
+  for _ in $(seq 1 100); do
+    if grep -q 'finished acme/widget#44 (outcome=completed)' "$tmp/ws45.log"; then
+      finished=1
+      break
+    fi
+    sleep 0.1
+  done
+  # Give a buggy worker (one that skips the nap) a moment to make the
+  # re-claim visible; a correct worker is napping for POLL_SEC here.
+  sleep 2
+  if (( finished )) && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]] \
+    && ! grep -q 'reading the lane again without waiting' "$tmp/ws45.log"; then
+    ok "a finished scanner turn takes its poll nap before re-reading the lane"
+  else
+    bad "a finished scanner turn re-read the lane without waiting: $(tail -3 "$tmp/ws45.log")"
+  fi
+  kill "$loop_pid" 2>/dev/null || true
+  wait "$loop_pid" 2>/dev/null || true
+else
+  bad "lane-serving scanner stub did not start"
 fi
 
 kill "$scanner_stub_pid" 2>/dev/null || true
@@ -1393,6 +1502,47 @@ if [[ "$rc" != "0" ]] && [[ ! -s "$tmp/tmux.log" ]] && grep -q 'unknown role' "$
   ok "start refuses an unknown role before spawning"
 else
   bad "start accepted an unknown role (rc=$rc)"
+fi
+
+# ── 9c. a live farm cannot change role ──────────────────────────────────────
+# `start --role scanner` over a running reviewer farm used to rewrite farm.env
+# to ROLE=scanner while spawning nothing (every session answers "already
+# running"): the reviewers kept working the review queue while status and every
+# LaunchAgent restart spoke of a scanner farm. The role change must be refused
+# before farm.env is touched; the operator stops the farm first
+# (hivecommons/hive#25896 review).
+rolestate="$tmp/rolestate"
+mkdir -p "$rolestate"
+printf 'WORKERS=1\nROLE=reviewer\n' >"$rolestate/farm.env"
+: >"$tmp/tmux.log"
+set +e
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
+  FAKE_SESSIONS="reviewer-farm-1" \
+  HIVE_REVIEWER_FARM_STATE="$rolestate" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 1 --role scanner >"$tmp/start-rolechg.out" 2>"$tmp/start-rolechg.err"
+rc=$?
+set -e
+if [[ "$rc" != "0" ]] \
+  && grep -q "a farm is already running as role 'reviewer'" "$tmp/start-rolechg.err" \
+  && grep -q '^ROLE=reviewer$' "$rolestate/farm.env" \
+  && ! grep -q 'new-session' "$tmp/tmux.log"; then
+  ok "start --role scanner refuses over a live reviewer farm"
+else
+  bad "a role change over a live farm was not refused (rc=$rc)"
+fi
+
+# The same role over the same live farm is the ordinary "top up workers" path:
+# the running session is kept, farm.env is rewritten with the same role.
+: >"$tmp/tmux.log"
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
+  FAKE_SESSIONS="reviewer-farm-1" FAKE_HAS_SESSION_RC=0 \
+  HIVE_REVIEWER_FARM_STATE="$rolestate" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 1 >"$tmp/start-same.out" 2>&1
+if grep -q 'worker 1 already running' "$tmp/start-same.out" \
+  && grep -q '^ROLE=reviewer$' "$rolestate/farm.env"; then
+  ok "start over a live farm of the same role is the ordinary top-up"
+else
+  bad "start over a same-role live farm was refused: $(cat "$tmp/start-same.out")"
 fi
 
 # ── 10. stop is durable and authoritative across restarts ──────────────────

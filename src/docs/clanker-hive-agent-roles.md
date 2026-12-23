@@ -538,7 +538,11 @@ from, which serves actionable issues (no head on the row) and fix-queue or
 author-owned rework pull requests (a head on the row). The role resolved at
 `start` is embedded in every worker command the farm spawns, so
 `start --role scanner` and the environment variable are equivalent entry
-points; `status` reports the recorded role either way.
+points; `status` reports the recorded role either way. A running farm cannot
+change role: the sessions already running carry their role in their spawn
+command, so `start --role scanner` over a live reviewer farm refuses and
+names the running role instead of rewriting the recorded one — `stop` first,
+then start the other role.
 
 ```bash
 bin/reviewer-farm.sh gate

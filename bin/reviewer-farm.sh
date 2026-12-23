@@ -1392,10 +1392,10 @@ worker_once() {
     # release's outcome, exactly as bin/scanner-worker.sh reports it. The hub
     # verifies a superseded report against the forge and withholds the head
     # from the fix lanes (clanker_lane_no_work.go), so the row is not
-    # re-offered — to another worker, or back to this one on its next,
-    # nap-free poll — for another full turn over work already judged done
-    # (hivecommons/hive#25896 review). A reviewer turn has no outcome file;
-    # its result is the delivered verdict, so it stays "completed".
+    # re-offered to another worker for another full turn over work already
+    # judged done (hivecommons/hive#25896 review). A reviewer turn has no
+    # outcome file; its result is the delivered verdict, so it stays
+    # "completed".
     local turn_outcome="completed" turn_outcome_arg=""
     if [[ "$ROLE" == "scanner" ]]; then
       read_scanner_turn_outcome "$id"
@@ -1430,7 +1430,20 @@ worker_once() {
     CURRENT_REPO=""
     CURRENT_NUMBER=""
     CURRENT_HUB_CLAIMED=0
-    TURN_FINISHED=1
+    # TURN_FINISHED is what lets run_worker re-read the lane without its poll
+    # nap. Only a REVIEWER turn may set it: its verdict settles the item, so
+    # the next lane read genuinely differs from this one. A scanner turn's
+    # result lands on the forge (a pushed PR head, a relay comment), and the
+    # hub settles its row only on the superseded / no_work_needed outcome
+    # words, which cover fix-lane PRs — an issue-lane item the agent completed
+    # without opening a PR stays in the lane, so a nap-free re-read would
+    # re-claim the same item and run unbounded back-to-back full turns over
+    # work already done. bin/scanner-worker.sh, whose cycle this mirrors,
+    # always sleeps between turns; so does the farm
+    # (hivecommons/hive#25896 review).
+    if [[ "$ROLE" != "scanner" ]]; then
+      TURN_FINISHED=1
+    fi
   else
     if [[ "$ROLE" == "scanner" ]]; then
       # A scanner turn delivers no verdict, so there is no delivery count to
@@ -1609,10 +1622,12 @@ run_worker() {
     # A worker that just delivered a review is the one worker known to be
     # free, and the lane it read is a turn old: read it again now and take
     # the next head, instead of idling POLL_SEC beside unclaimed work. This
-    # cannot spin: the nap is skipped only after a turn that ran to a
-    # delivered verdict, and the next pass naps as soon as it takes nothing.
-    # A failed or NOT DELIVERED turn (cycle_rc != 0, TURN_FINISHED=0) still
-    # naps, so a broken agent or an unreachable hive is not retried hot.
+    # cannot spin: the nap is skipped only after a REVIEWER turn that ran to
+    # a delivered verdict (worker_once leaves TURN_FINISHED=0 for a scanner
+    # turn, whose item may stay in the lane), and the next pass naps as soon
+    # as it takes nothing. A failed or NOT DELIVERED turn (cycle_rc != 0,
+    # TURN_FINISHED=0) still naps, so a broken agent or an unreachable hive
+    # is not retried hot.
     if [[ "$TURN_FINISHED" == "1" && "$cycle_rc" == "0" ]]; then
       log "worker $id finished a turn; reading the lane again without waiting"
       continue
@@ -1647,6 +1662,24 @@ start_farm() {
     echo "reviewer-farm: refusing to start: $GATE_REASON" >&2
     echo "reviewer-farm: an owner must grant role '$ROLE' to this identity in the hive's contributor settings" >&2
     exit 2
+  fi
+  # A live farm cannot change role. The workers already running carry their
+  # role in the tmux spawn command (worker_spawn_command), so `start --role
+  # scanner` over a running reviewer farm would spawn nothing — every session
+  # answers "already running" — while rewriting farm.env to ROLE=scanner:
+  # the reviewers kept working the review queue while status, the sessions
+  # file and every LaunchAgent restart spoke of a scanner farm. Refuse before
+  # farm.env is touched; the operator stops the farm first. A role change
+  # with no live session is exactly the restart that makes it real.
+  if tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -q '^reviewer-farm-'; then
+    local live_role=""
+    if [[ -r "$STATE/farm.env" ]]; then
+      live_role="$(sed -n 's/^ROLE=//p' "$STATE/farm.env" | tail -n 1)"
+    fi
+    if [[ "$live_role" != "$ROLE" ]]; then
+      echo "reviewer-farm: refusing to start: a farm is already running${live_role:+ as role '$live_role'}; run 'stop' before starting role '$ROLE'" >&2
+      exit 2
+    fi
   fi
   : >"$STATE/sessions"
   printf 'WORKERS=%s\nROLE=%s\n' "$WORKERS" "$ROLE" >"$STATE/farm.env"
