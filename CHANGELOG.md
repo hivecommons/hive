@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.390.3)
+
+### Fixed
+
+- An agent that parks a problem for a maintainer no longer files the same ask again while its earlier parked issue over the same files is still open: the repeated ask is added to that issue as a comment, so one failing job is one issue and not a new one every few days (#26428).
+- Activity Monitor rows no longer say a person is needed while offering no control: a row the your-turn decision marks as the operator's, or one whose decision popover already has an enabled option, now keeps at least the *Decide…* control (a row withheld as nothing to change keeps its own wait pill instead — its wait names the hive's CI re-run, not a decision), and an issue blocked on an owner action is the owner's turn with **Let hive decide** left off its popover (a delegated decision there would un-park the issue and send it to an agent that cannot take the step) ([#26500](https://github.com/hivecommons/hive/issues/26500)). A verified-done issue (`hive/already-done`, `hive/likely-done`, `hive/covered-by-pr`) now gets the same one-click Close popover as `hive/verify-close`, and a test runs every ownership reason code through the decision and gate builders so the rule ladders cannot disagree silently again.
+- A draft pull request that an ended hive task left on a branch of the managed repository is now handed out as "finish this pull request" work: once it has gone 30 minutes without an update, the issue is assigned to a relay that can push there, with the draft's number and branch in the task prompt, instead of being offered as fresh work that the `gh pr create` cover check then refuses. A person's own draft and a `do-not-merge` pull request are handled as before ([#26549](https://github.com/hivecommons/hive/issues/26549)).
+- An external review verdict now gets the full 15-second record budget after its review comment is posted, instead of a budget that started before the post and could be used up by a slow one. That had made the record step's pull-request read fail with "could not fetch PR to bind verdict head and body digest: context deadline exceeded", so the verdict was recorded without its bound head and body digest (#26550).
+- A pull request waiting on a person at 085 or 090 no longer drops to 060 and back when the hive fails to read its checks (for example while the GitHub API budget is below the critical reserve): the stage pass leaves it alone until the next good read, so the round trips no longer spend the stall budget and add `needs-human` (#26563).
+
 ## 2026-12-23 (v6.390.2)
 
 ### Fixed
