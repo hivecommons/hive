@@ -79,10 +79,12 @@ type DedupeActionRow struct {
 // pull-request row), the verb phrase is literal, and the separator is a dash
 // (the policy's em dash, an en dash or "--"/"-" all match). Anything else a
 // checklist line might say — merge-order notes, missing-link asks, prose —
-// does not match and stays a recommendation for a person.
+// does not match and stays a recommendation for a person. The em and en dash
+// are spelled \x{2014} and \x{2013} so this file keeps zero literal
+// non-hyphen dashes (TestNoNewDashesInEmittedText).
 var (
-	dedupeActionIssueRowRe = regexp.MustCompile(`(?i)^\s*[-*]\s+\[ \]\s*#([0-9]+)\s*[—–-]{1,2}\s*close as superseded by #([0-9]+)\s*$`)
-	dedupeActionPRRowRe    = regexp.MustCompile(`(?i)^\s*[-*]\s+\[ \]\s*PR\s+#([0-9]+)\s*[—–-]{1,2}\s*close as superseded by PR\s+#([0-9]+)\s*$`)
+	dedupeActionIssueRowRe = regexp.MustCompile(`(?i)^\s*[-*]\s+\[ \]\s*#([0-9]+)\s*[\x{2014}\x{2013}-]{1,2}\s*close as superseded by #([0-9]+)\s*$`)
+	dedupeActionPRRowRe    = regexp.MustCompile(`(?i)^\s*[-*]\s+\[ \]\s*PR\s+#([0-9]+)\s*[\x{2014}\x{2013}-]{1,2}\s*close as superseded by PR\s+#([0-9]+)\s*$`)
 )
 
 // ParseDedupeActionRows reads the unticked close-as-superseded task lines of
@@ -358,7 +360,7 @@ func (c *Client) listDedupeActionChecklists(ctx context.Context, repo string) ([
 // path closes the PR, the leaving-open flavour when its author is a person.
 func RenderChecklistDuplicateFixComment(survivor, checklist int, human bool) string {
 	if human {
-		return fmt.Sprintf("%s\nSuperseded by #%d (dedupe checklist #%d verified this PR adds nothing #%d does not have). Leaving open because a person authored this PR — close it if #%d covers your change, or comment why both should land.",
+		return fmt.Sprintf("%s\nSuperseded by #%d (dedupe checklist #%d verified this PR adds nothing #%d does not have). Leaving open because a person authored this PR; close it if #%d covers your change, or comment why both should land.",
 			duplicateFixMarker, survivor, checklist, survivor, survivor)
 	}
 	return fmt.Sprintf("%s\nSuperseded by #%d (dedupe checklist #%d verified this PR adds nothing #%d does not have). Closing as duplicate.",

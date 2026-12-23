@@ -273,6 +273,11 @@ func (f *dedupeActionFixture) server() *httptest.Server {
 				_, _ = w.Write([]byte(`[]`))
 			case len(parts) == 2 && parts[1] == "labels" && r.Method == http.MethodDelete:
 				w.WriteHeader(http.StatusNotFound)
+			case len(parts) == 3 && parts[1] == "labels" && r.Method == http.MethodDelete:
+				// The close path best-effort removes the reporter-confirmation
+				// label from every issue it closes; the fixture's issues never
+				// carry it, so the honest answer is 404 (tolerated upstream).
+				w.WriteHeader(http.StatusNotFound)
 			default:
 				f.unexpected = append(f.unexpected, r.Method+" "+path)
 				w.WriteHeader(http.StatusNotFound)

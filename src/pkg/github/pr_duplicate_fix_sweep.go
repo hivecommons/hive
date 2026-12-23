@@ -350,6 +350,10 @@ type duplicateFixCommentSet struct {
 // suppression, or an error. The caller renders the four notice bodies for
 // its own flavour and computes the keeper's check state and staleness once.
 func (c *Client) resolveDuplicateFixPair(ctx context.Context, repo string, keeper, later *gh.PullRequest, issue int, issueRepo string, earlierChecks DuplicateFixCheckState, earlierStale bool, now time.Time, comments duplicateFixCommentSet) (*DuplicateFixEvent, error) {
+	// Every body posted below (comments.escalate, comments.human,
+	// comments.relay, comments.close) carries duplicateFixMarker, so a later
+	// sweep finds the pair already commented and skips it
+	// (hasDuplicateFixComment).
 	owner, repoName := c.splitRepo(repo)
 	labels := labelNames(later.Labels)
 	// An operator's hold or exemption is an instruction to leave the PR
