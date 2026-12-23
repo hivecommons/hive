@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -358,6 +359,13 @@ func buildAdjudicationVerdict(holder string, req clankerRoleClaimRequest, needsH
 	if evidence == "" {
 		return adjudicationVerdict{}, fmt.Errorf("an adjudication outcome needs its evidence in reason")
 	}
+	// The evidence is worker-supplied text the hive posts under its own
+	// identity, where it is trusted: a smuggled `/hive approve` line matches
+	// IsReviewHoldReleaseCommand on any line, and a hidden marker such as
+	// <!-- hive:unpark-reply: ... --> is honoured because the hive's own
+	// comment author wrote it. Neutralise both, as the external-verdict
+	// route does, before the evidence is composed into the comment.
+	evidence = github.SanitizeWorkerSuppliedText(evidence)
 	by := "\n\nDelivered for ClankeR adjudicator `" + holder + "`."
 	switch outcome {
 	case adjudicationOutcomeRepair, adjudicationOutcomeDeEscalate:
@@ -394,6 +402,10 @@ func buildAdjudicationVerdict(holder string, req clankerRoleClaimRequest, needsH
 		if step == "" || strings.ContainsAny(step, "\r\n") {
 			return adjudicationVerdict{}, fmt.Errorf("a hand-off needs next_step: one line naming the single action a maintainer must take")
 		}
+		// The step leads the comment, so it gets the same neutralisation as
+		// the evidence: one line, but a hidden marker or the
+		// dashboard-approval suffix must not survive from worker text.
+		step = github.SanitizeWorkerSuppliedText(step)
 		return adjudicationVerdict{
 			Outcome: outcome,
 			Comment: scheduler.ReviewerHandoffNextStepPrefix + " " + step +

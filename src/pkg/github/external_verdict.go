@@ -938,6 +938,25 @@ func externalVerdictPerspectiveList(reports []review.PerspectiveReport) string {
 	return strings.Join(names, ", ")
 }
 
+// SanitizeWorkerSuppliedText neutralises text a farm worker supplied that the
+// hive is about to post under its own identity, outside the relay path: the
+// same rules sanitizeExternalReviewText applies to an external verdict, minus
+// the relay attribution. A slash command (Prow, /hive, the dashboard approval
+// parser) is escaped, every hive marker (an HTML comment such as
+// <!-- hive-verdict: needs-decision --> or <!-- hive:unpark-reply: ... -->) is
+// rendered as prose, and the dashboard-approval attribution shape is broken.
+// A caller that composes worker evidence into a hive-authored comment runs
+// every worker-supplied field through this first: the hive's own comment
+// author is trusted by IsReviewHoldReleaseCommand (any line) and by the
+// marker readers, so unsanitized worker text could act as the hive.
+func SanitizeWorkerSuppliedText(body string) string {
+	body = NeutralizeSlashCommands(body)
+	body = strings.ReplaceAll(body, "<!--", "&lt;!--")
+	body = strings.ReplaceAll(body, prApprovalCommentSuffix,
+		" [quoted dashboard-attribution text; not a hive decision]")
+	return strings.TrimSpace(body)
+}
+
 // sanitizeExternalReviewText neutralises everything a submitted body must not
 // be able to do when the hive posts it as a review under its own App
 // identity: a slash command (Prow, /hive, the dashboard approval parser), the
