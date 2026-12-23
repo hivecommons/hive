@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.374.4)
+
+### Fixed
+
+- A PR-contents gate re-read that times out no longer files an `unclassified_error_repeated` fleet report: the gate posts nothing for that head, the next `pull_request` event retries the read and the backstop sweep covers the head, so a slow GitHub API is a transient fetch that stays in the spoke's logs — the read-side twin of the timed-out status-write handling; other re-read failures (4xx, 5xx, auth) still report ([#26039](https://github.com/hivecommons/hive/issues/26039)).
+
 ## 2026-12-23 (v6.374.3)
 
 ### Fixed
