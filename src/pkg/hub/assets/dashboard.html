@@ -11332,7 +11332,7 @@
             for (var vti = 0; vti < _channelTargets.length; vti++) {
               if (_channelTargets[vti] && _channelTargets[vti].channel === versionSel) { vT = _channelTargets[vti]; break; }
             }
-            digestChip = ' <span class="digest-chip is-verified" title="' + escAttr('Running image digest ' + shortDigest(h.imageDigest) + ' matches the ' + versionSel + ' channel digest ' + (vT && vT.digest ? shortDigest(vT.digest) : 'the hub resolved') + ' — what this hive runs is proven, not inferred from its tag (#26127)') + '">✓ verified</span>';
+            digestChip = ' <span class="digest-chip is-verified" title="' + escAttr('Running image digest ' + shortDigest(h.imageDigest) + ' matches the ' + versionSel + ' channel digest ' + (vT && vT.digest ? shortDigest(vT.digest) : 'the hub resolved') + ' — matches the digest this spoke reports running; self-reported, not independently attested (#26127)') + '">✓ verified</span>';
           } else if (h.channelDigestVerdict === 'drifted') {
             digestChip = ' <span class="digest-chip is-drifted" title="' + escAttr(h.channelDigestReason || ('Running image digest ' + shortDigest(h.imageDigest) + ' does not match the ' + versionSel + ' channel digest the hub resolved')) + '">✗ drifted</span>';
           }

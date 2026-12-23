@@ -124,23 +124,27 @@ func podImageDigestFromJSON(body []byte) string {
 
 // imageIDDigest normalizes a container status imageID into the canonical
 // "sha256:<64 hex>" form, or "" when the value carries no digest. Runtimes
-// report either a full pullable reference ("ghcr.io/repo@sha256:…"), a
-// runtime-prefixed digest ("docker://sha256:…"), or — for runtimes that have
-// no registry digest — a bare local image ID, which is not a manifest digest
-// and must read as unknown rather than be mistaken for one.
+// report a pullable reference ("ghcr.io/repo@sha256:…", optionally with a
+// "docker-pullable://" scheme) or — for runtimes with no registry digest — a
+// local image ID ("sha256:<64 hex>", "docker://sha256:<64 hex>"). The local
+// form is the image CONFIG-blob digest, not a manifest digest, so it can never
+// equal the channel's registry digest; only a value with a repository@ part is
+// a manifest digest, and everything else must read as unknown, not be mistaken
+// for one.
 func imageIDDigest(imageID string) string {
 	ref := strings.TrimSpace(imageID)
 	if ref == "" {
 		return ""
 	}
-	// Docker-style runtime prefixes carry no repository: cut the scheme so
-	// the digest underneath still parses.
+	// Cut a runtime scheme ("docker-pullable://") so the reference parses.
 	if _, rest, ok := strings.Cut(ref, "://"); ok {
 		ref = rest
 	}
-	digest := ref
-	if _, after, ok := strings.Cut(ref, "@"); ok {
-		digest = after
+	// Require repository@digest: a bare sha256:<hex> (with or without a
+	// scheme) is a local image config ID, not a registry manifest digest.
+	repo, digest, ok := strings.Cut(ref, "@")
+	if !ok || strings.TrimSpace(repo) == "" {
+		return ""
 	}
 	digest = strings.ToLower(strings.TrimSpace(digest))
 	if !strings.HasPrefix(digest, "sha256:") {

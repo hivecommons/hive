@@ -3378,6 +3378,15 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		s.logger.Debug("heartbeat: tracked-channel re-arm skipped - follower is pinned to the upgrade target it was sent",
 			"hive_id", payload.HiveID, "channel", saasHive.TrackedChannel, "reported_image", payload.ImageRef)
 	}
+	if switchTag == "" && payload.ImageRef != "" {
+		// Drop a sent record retained by a digest-only settle once the
+		// reported tag has converged, so it cannot vouch for a later switch.
+		s.mu.Lock()
+		if sent, ok := s.heartbeatSwitchSent[payload.HiveID]; ok && imageTagOf(sanitizeImageRef(payload.ImageRef)) == sent.Tag {
+			delete(s.heartbeatSwitchSent, payload.HiveID)
+		}
+		s.mu.Unlock()
+	}
 	if !spokeUpgradesPausedNow && !digestPinnedNow && switchTag == "" && saasHive != nil && isReleaseChannel(saasHive.TrackedChannel) &&
 		!payload.Upgrading && payload.ImageRef != "" && !pinnedToSentTarget &&
 		imageTagOf(sanitizeImageRef(payload.ImageRef)) != saasHive.TrackedChannel {
@@ -3427,7 +3436,13 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		if switchDone || switchDigestDone || legacyBranchDone {
 			s.mu.Lock()
 			delete(s.heartbeatSwitchTag, payload.HiveID)
-			delete(s.heartbeatSwitchSent, payload.HiveID)
+			// A digest-only settle leaves the reported tag lagging the
+			// channel, so the re-arm guard fires again next beat. Keep the
+			// sent record so switchRecentlySent throttles that re-delivery;
+			// it is dropped once the reported tag converges (below).
+			if switchDone || legacyBranchDone {
+				delete(s.heartbeatSwitchSent, payload.HiveID)
+			}
 			for i := range s.registry.Hives {
 				if s.registry.Hives[i].ID == payload.HiveID {
 					s.clearUpgradeLatch(i)

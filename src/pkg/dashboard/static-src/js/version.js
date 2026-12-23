@@ -462,7 +462,7 @@
       if (verdict === 'verified') {
         return 'Running image verified: the digest this pod runs matches the ' +
           (ch.channel ? String(ch.channel) + ' channel' : 'tracked channel') +
-          '\'s current digest, as resolved by the hub — what this hive runs is proven, not inferred from its tag (#26127)';
+          '\'s current digest, as resolved by the hub — matches the digest this spoke reports running; self-reported, not independently attested (#26127)';
       }
       return (ch.digestReason || 'The digest this pod runs does not match the tracked channel\'s current digest, as resolved by the hub') +
         ' — the pod may be stale, mid-rollout, or the channel was retagged';

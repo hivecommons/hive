@@ -63,10 +63,11 @@ func TestImageIDDigestNormalizesRuntimeShapes(t *testing.T) {
 	}{
 		{"pullable reference", "ghcr.io/hivecommons/hive@" + good, good},
 		{"registry with port", "registry:5000/repo@" + good, good},
-		{"docker-prefixed", "docker://" + good, good},
-		{"bare digest", good, good},
-		{"uppercase hex normalizes", "sha256:" + "A1B2C3D" + repeatTo64("A1B2C3D"), good},
-		{"whitespace", "  " + good + "\n", good},
+		{"docker-pullable", "docker-pullable://ghcr.io/hivecommons/hive@" + good, good},
+		{"docker local config id (64 hex)", "docker://" + good, ""},
+		{"bare local config id (64 hex)", good, ""},
+		{"uppercase hex normalizes", "repo@sha256:" + "A1B2C3D" + repeatTo64("A1B2C3D"), good},
+		{"whitespace", "  repo@" + good + "\n", good},
 		{"empty", "", ""},
 		{"bare local image id", "sha256:deadbeef", ""},
 		{"truncated digest", "sha256:a1b2c3d", ""},
@@ -83,6 +84,9 @@ func TestImageIDDigestNormalizesRuntimeShapes(t *testing.T) {
 	}
 }
 
+// pullable renders a registry-pullable imageID for a digest.
+func pullable(digest string) string { return "ghcr.io/hivecommons/hive@" + digest }
+
 // podJSON renders a Pod whose first spec container is the hive container.
 func podJSON(hiveImageID string, extra ...string) string {
 	statuses := fmt.Sprintf(`{"name":"hive","imageID":%q}`, hiveImageID)
@@ -97,7 +101,7 @@ func podJSON(hiveImageID string, extra ...string) string {
 func TestPodImageDigestFromJSONPicksHiveContainer(t *testing.T) {
 	hive := digest64("a1b2c3d")
 	sidecar := digest64("ffffff0")
-	got := podImageDigestFromJSON([]byte(podJSON(hive, sidecar)))
+	got := podImageDigestFromJSON([]byte(podJSON(pullable(hive), pullable(sidecar))))
 	if got != hive {
 		t.Fatalf("digest = %q, want the first spec container's digest %q (not the sidecar's %q)", got, hive, sidecar)
 	}
@@ -107,7 +111,8 @@ func TestPodImageDigestFromJSONShapes(t *testing.T) {
 	cases := []struct {
 		name, body, want string
 	}{
-		{"docker-prefixed imageID", podJSON("docker://" + digest64("feedbee")), digest64("feedbee")},
+		{"docker-pullable imageID", podJSON("docker-pullable://" + pullable(digest64("feedbee"))), digest64("feedbee")},
+		{"docker local config id", podJSON("docker://" + digest64("feedbee")), ""},
 		{"no digest reported", podJSON("sha256:deadbeef"), ""},
 		{"no statuses", `{"spec":{"containers":[{"name":"hive"}]},"status":{}}`, ""},
 		{"hive container missing from statuses", `{"spec":{"containers":[{"name":"hive"}]},"status":{"containerStatuses":[{"name":"other","imageID":"x"}]}}`, ""},
@@ -129,7 +134,7 @@ func TestSelfPodImageDigestReadsOwnPod(t *testing.T) {
 	var paths atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths.Store(r.URL.Path)
-		w.Write([]byte(podJSON(want)))
+		w.Write([]byte(podJSON(pullable(want))))
 	}))
 	defer srv.Close()
 	withFakeK8sAPI(t, srv)
@@ -178,7 +183,7 @@ func TestSelfPodImageDigestIssuesNoRequestOffCluster(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		w.Write([]byte(podJSON(digest64("a1b2c3d"))))
+		w.Write([]byte(podJSON(pullable(digest64("a1b2c3d")))))
 	}))
 	defer srv.Close()
 	withFakeK8sAPI(t, srv)
