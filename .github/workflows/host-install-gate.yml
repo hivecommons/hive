@@ -54,6 +54,7 @@ on:
       - 'systemd/**'
       - 'src/deploy/systemd/**'
       - '.github/workflows/host-install-gate.yml'
+      - '.github/scripts/verify-systemd-units.sh'
   pull_request:
     branches: [v6, v7]
     paths:
@@ -62,6 +63,7 @@ on:
       - 'systemd/**'
       - 'src/deploy/systemd/**'
       - '.github/workflows/host-install-gate.yml'
+      - '.github/scripts/verify-systemd-units.sh'
   workflow_dispatch:
 
 concurrency:
@@ -162,7 +164,21 @@ jobs:
             esac
           done
 
-          systemd-analyze verify "${names[@]}"
+          bash .github/scripts/verify-systemd-units.sh "${names[@]}"
+
+      # systemd only warns about an unknown directive. The gate must still
+      # reject it, or a typo ships green (#26016).
+      - name: Self-test, a unit with an unknown directive is rejected
+        run: |
+          set -euo pipefail
+          printf '%s\n' '[Unit]' 'Description=host-install-gate self-test' '[Service]' 'ExecStart=/bin/true' 'Restrat=always' \
+            | sudo tee /etc/systemd/system/hive-gate-selftest.service >/dev/null
+          echo hive-gate-selftest.service >> "$RUNNER_TEMP/staged-units"
+          if bash .github/scripts/verify-systemd-units.sh hive-gate-selftest.service; then
+            echo "::error::the gate accepted a unit with the unknown directive Restrat=, so a misspelled directive would ship green"
+            exit 1
+          fi
+          echo "rejected, as expected"
 
       - name: Remove the staged units
         if: always()
