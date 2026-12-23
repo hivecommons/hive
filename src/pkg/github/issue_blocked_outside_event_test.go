@@ -1,0 +1,247 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestBlockedOutsideEventMarkerRoundTrip(t *testing.T) {
+	at := time.Date(2027, 6, 15, 0, 0, 0, 0, time.UTC)
+	m := BlockedOutsideEventMarker("the first outside usage report", at)
+	if m != `<!-- hive:blocked-on kind=outside-event reason="the first outside usage report" recheck="2027-06-15T00:00:00Z" -->` {
+		t.Fatalf("marker = %q", m)
+	}
+	reason, recheck, ok := ParseBlockedOutsideEventMarker("text\n" + m)
+	if !ok || reason != "the first outside usage report" || !recheck.Equal(at) {
+		t.Fatalf("parse = %q, %v, %v", reason, recheck, ok)
+	}
+	// No reason, no recheck.
+	if reason, recheck, ok := ParseBlockedOutsideEventMarker(BlockedOutsideEventMarker("", time.Time{})); !ok || reason != "" || !recheck.IsZero() {
+		t.Fatalf("bare marker parse = %q, %v, %v", reason, recheck, ok)
+	}
+	// The attributes may be written in either order, and the recheck date
+	// accepts the minute form the recheck-after marker also takes.
+	swapped := `<!-- hive:blocked-on kind=outside-event recheck="2027-06-15T00:00Z" reason="an upstream change" -->`
+	if reason, recheck, ok := ParseBlockedOutsideEventMarker(swapped); !ok || reason != "an upstream change" || !recheck.Equal(at) {
+		t.Fatalf("swapped parse = %q, %v, %v", reason, recheck, ok)
+	}
+	// A reason that could close the comment or break the quoting is folded.
+	if m := BlockedOutsideEventMarker("a \"b\" --> c\nd", time.Time{}); strings.Count(m, "-->") != 1 || strings.Contains(m, "\n") || strings.Count(m, `"`) != 2 {
+		t.Fatalf("unsafe marker %q", m)
+	}
+	// An unparsable recheck date reads as none, not as a parse failure.
+	if _, recheck, ok := ParseBlockedOutsideEventMarker(`<!-- hive:blocked-on kind=outside-event reason="x" recheck="soon" -->`); !ok || !recheck.IsZero() {
+		t.Fatalf("bad recheck parse = %v, %v", recheck, ok)
+	}
+	// No other marker form matches it, and it is a blocked reason no other
+	// reader takes.
+	if _, _, ok := ParseBlockedOnMarker(m); ok {
+		t.Fatal("outside-event marker read as a PR marker")
+	}
+	if _, _, ok := parseBlockedOnIssueMarker(m); ok {
+		t.Fatal("outside-event marker read as an issue marker")
+	}
+	if _, ok := ParseBlockedOwnerMarker(m); ok {
+		t.Fatal("outside-event marker read as an owner-action marker")
+	}
+	if _, ok := ParseBlockedArtifactMarker(m); ok {
+		t.Fatal("outside-event marker read as an artifact marker")
+	}
+	reasonStr := blockedFilterReason(m)
+	if !IsBlockedIssueReason(reasonStr) {
+		t.Fatalf("reason %q is not a blocked reason", reasonStr)
+	}
+	if reasonStr != "blocked outside-event: the first outside usage report" {
+		t.Fatalf("filtered reason = %q", reasonStr)
+	}
+	if _, _, _, ok := parseBlockedOnReason(reasonStr); ok {
+		t.Fatalf("reason %q read as a PR or issue blocker", reasonStr)
+	}
+	if _, ok := ParseBlockedOwnerReason(reasonStr); ok {
+		t.Fatalf("reason %q read as an owner action", reasonStr)
+	}
+	if _, ok := ParseBlockedArtifactReason(reasonStr); ok {
+		t.Fatalf("reason %q read as an artifact wait", reasonStr)
+	}
+	if got, ok := ParseBlockedOutsideEventReason(reasonStr); !ok || got != "the first outside usage report" {
+		t.Fatalf("reason round trip = %q, %v", got, ok)
+	}
+	if got, ok := ParseBlockedOutsideEventReason(blockedFilterReason(BlockedOutsideEventMarker("", time.Time{}))); !ok || got != "" {
+		t.Fatalf("reasonless round trip = %q, %v", got, ok)
+	}
+	if _, ok := ParseBlockedOutsideEventReason("blocked"); ok {
+		t.Fatal("bare blocked is not an outside event")
+	}
+}
+
+// The marker's recheck attribute feeds the same deadline the sweep lifts a
+// recheck-after block on, so an outside-event block is re-triaged on its
+// own date; an explicit recheck-after marker still wins.
+func TestBlockedRecheckReadsOutsideEventMarker(t *testing.T) {
+	at := time.Date(2027, 6, 15, 0, 0, 0, 0, time.UTC)
+	got, _ := blockedRecheck("body\n" + BlockedOutsideEventMarker("a date", at))
+	if !got.Equal(at) {
+		t.Fatalf("recheck = %v, want %v", got, at)
+	}
+	earlier := at.Add(-24 * time.Hour)
+	got, _ = blockedRecheck("<!-- hive:recheck-after " + earlier.Format(time.RFC3339) + " -->\n" + BlockedOutsideEventMarker("a date", at))
+	if !got.Equal(earlier) {
+		t.Fatalf("recheck-after did not win: %v, want %v", got, earlier)
+	}
+	got, _ = blockedRecheck("no markers")
+	if !got.IsZero() {
+		t.Fatalf("recheck = %v, want zero", got)
+	}
+}
+
+// A relay applies `blocked` through the hive bot, so the label's actor
+// cannot tell it from a defect; its outside-event marker can. The
+// marker-carrying block survives (it is nobody's turn, never lifted as
+// marker-less and never turned into a needs-human ask) and the enumeration
+// then reports the reason.
+func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/90/comments":
+			body, _ := json.Marshal("relay\n" + BlockedOutsideEventMarker("the first outside usage report", time.Time{}) + "\nBlocked: waiting on an outside event")
+			_, _ = io.WriteString(w, `[{"id":1,"body":`+string(body)+`}]`)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
+			_, _ = io.WriteString(w, `{"id":9}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
+		"o/r": {Issues: []RepoWorkIssue{
+			// The marker is in a comment; the reason the enumeration
+			// recorded is the bare label.
+			{Repo: "o/r", Number: 90, Labels: []string{"blocked", "help wanted"}, Bucket: workBucketFiltered, Reason: "blocked"},
+			// The marker in the body shows up as the filtered reason.
+			{Repo: "o/r", Number: 91, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: blockedFilterReason(BlockedOutsideEventMarker("an upstream CLI release", time.Time{}))},
+		}},
+	}}
+	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
+	if res.Items != 2 || res.Unblocked != 0 || res.Stripped != 1 || res.AskedHuman != 0 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Items=2 Unblocked=0 Stripped=1 AskedHuman=0 Errors=0", res)
+	}
+	mu.Lock()
+	joined := strings.Join(calls, "\n")
+	mu.Unlock()
+	for _, never := range []string{"DELETE /repos/o/r/issues/90/labels/blocked", "DELETE /repos/o/r/issues/91/labels/blocked", "GET /repos/o/r/issues/90/timeline"} {
+		if strings.Contains(joined, never) {
+			t.Errorf("unexpected call %q in:\n%s", never, joined)
+		}
+	}
+	if !strings.Contains(joined, "DELETE /repos/o/r/issues/90/labels/help wanted") {
+		t.Errorf("help wanted not stripped on the outside-event block:\n%s", joined)
+	}
+	// The next enumeration reads the reason from the sweep's memory.
+	want := "blocked outside-event: the first outside usage report"
+	if got := c.blockedReasonFor("o/r", 90, ""); got != want {
+		t.Fatalf("enumeration reason = %q, want %q", got, want)
+	}
+	// The body's marker needs no memory.
+	if got := c.blockedReasonFor("o/r", 91, BlockedOutsideEventMarker("an upstream CLI release", time.Time{})); got != "blocked outside-event: an upstream CLI release" {
+		t.Fatalf("body reason = %q", got)
+	}
+}
+
+// An outside-event block with a recheck date is re-triaged on that date —
+// the sweep lifts `blocked` with the deadline note once it passes, and
+// keeps it (and the remembered reason) before it does. A date that lives
+// only in the comment marker counts too.
+func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	prev := blockedSweepNow
+	blockedSweepNow = func() time.Time { return now }
+	t.Cleanup(func() { blockedSweepNow = prev })
+	past := now.Add(-time.Hour)
+	future := now.Add(24 * time.Hour)
+
+	var mu sync.Mutex
+	var calls []string
+	comments := map[string][]string{
+		"/repos/o/r/issues/93/comments": {"relay\n" + BlockedOutsideEventMarker("3 of 12 upstream issues closing", future)},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments"):
+			out := []map[string]any{}
+			for i, b := range comments[r.URL.Path] {
+				out = append(out, map[string]any{"id": i + 1, "body": b})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
+			var payload struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			comments[r.URL.Path] = append(comments[r.URL.Path], payload.Body)
+			_, _ = io.WriteString(w, `{"id":9}`)
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
+		"o/r": {Issues: []RepoWorkIssue{
+			// The recheck date is in the body's marker: the enumeration
+			// recorded it on the row like a recheck-after deadline.
+			{Repo: "o/r", Number: 92, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: blockedFilterReason(BlockedOutsideEventMarker("the first request for another architecture", past)), RecheckAfter: past},
+			// The recheck date lives only in the comment marker.
+			{Repo: "o/r", Number: 93, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"},
+		}},
+	}}
+	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
+	if res.Items != 2 || res.Unblocked != 1 || res.Stripped != 0 || res.AskedHuman != 0 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Items=2 Unblocked=1 Errors=0", res)
+	}
+	mu.Lock()
+	joined := strings.Join(calls, "\n")
+	mu.Unlock()
+	if !strings.Contains(joined, "DELETE /repos/o/r/issues/92/labels/blocked") {
+		t.Errorf("issue 92 not unblocked on its passed recheck date:\n%s", joined)
+	}
+	for _, never := range []string{"DELETE /repos/o/r/issues/93/labels/blocked", "GET /repos/o/r/issues/93/timeline"} {
+		if strings.Contains(joined, never) {
+			t.Errorf("unexpected call %q in:\n%s", never, joined)
+		}
+	}
+	note := comments["/repos/o/r/issues/92/comments"]
+	if len(note) != 1 || !strings.Contains(note[0], "deadline "+past.Format(time.RFC3339)+" passed; re-triaging") {
+		t.Errorf("issue 92 note = %q", note)
+	}
+	// The not-yet-due wait keeps its reason for the next enumeration.
+	if got := c.blockedReasonFor("o/r", 93, ""); got != "blocked outside-event: 3 of 12 upstream issues closing" {
+		t.Fatalf("enumeration reason = %q", got)
+	}
+}
