@@ -346,7 +346,7 @@ func withheldFilteredKey(reason string) string {
 		return filterConfigFilter
 	case withheldReasonAssignedToOther:
 		return filterAssignedToOthers
-	case withheldReasonReviewSettled:
+	case withheldReasonReviewSettled, withheldReasonAdjudicated:
 		// Not offered at all: the aggregate verdict already answered this
 		// head. "excluded" is the relay's existing key for that class.
 		return filterExcluded
@@ -438,6 +438,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "nothing to push at this head"
 	case withheldReasonMergeTrainWaits:
 		return "waiting member of a merge train"
+	case withheldReasonAdjudicated:
+		return "already adjudicated"
 	case withheldReasonInPodAdjudicator:
 		return "in-pod adjudicator"
 	case withheldReasonContributorFilter, filterConfigFilter:

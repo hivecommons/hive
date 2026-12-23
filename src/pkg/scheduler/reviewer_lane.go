@@ -432,6 +432,8 @@ type ciFailingRow struct {
 	// HiveBotAuthored is the writer's verdict that one of this hive's own
 	// identities authored the PR (writeMergeEligible, hivecommons/hive#23127).
 	HiveBotAuthored bool `json:"hive_bot_authored"`
+	// HeadSHA is the head the writer's enumeration saw (hivecommons/hive#26540).
+	HeadSHA string `json:"head_sha"`
 }
 
 // reviewerWorkRows returns the adjudicable escalated rows of raw

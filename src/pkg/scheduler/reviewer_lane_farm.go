@@ -46,6 +46,9 @@ type ReviewerLaneRow struct {
 	CIStatus      string
 	Mergeable     string
 	CreatedAt     time.Time
+	// HeadSHA is the head the work file lists, which can be minutes behind
+	// the forge.
+	HeadSHA string
 }
 
 // reviewerLaneFarmClaimed reports whether a farm worker holds a live claim on
@@ -78,9 +81,20 @@ func ReviewerLaneRows() (rows []ReviewerLaneRow, ok bool) {
 		rows = append(rows, ReviewerLaneRow{
 			Repo: r.Repo, Number: r.Number, Title: r.Title, Labels: r.Labels,
 			FailingChecks: r.FailingChecks, CIStatus: r.CIStatus, Mergeable: r.Mergeable, CreatedAt: r.CreatedAt,
+			HeadSHA: r.HeadSHA,
 		})
 	}
 	return rows, true
+}
+
+// ReviewerLaneListedAt is when the work file behind ReviewerLaneRows was last
+// written, the zero time when there is none.
+func ReviewerLaneListedAt() time.Time {
+	fi, err := os.Stat(ciFailingPath)
+	if err != nil {
+		return time.Time{}
+	}
+	return fi.ModTime()
 }
 
 func reviewerLaneRowKey(repo string, number int) string {

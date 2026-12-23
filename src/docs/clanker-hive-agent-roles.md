@@ -886,6 +886,7 @@ What the hive itself answers:
 | Status | `reason_code` | Meaning | What a worker does |
 |---|---|---|---|
 | `429` | `identity_rate_limited` | GitHub is rate limiting the hive's check of the caller's token. The credential was not rejected. | Wait `Retry-After` seconds (also in `retry_after_s`), then ask again. |
+| `502`, `503` | `pull_request_unreadable` | Adjudication lane only: the pull request could not be read from GitHub. On a claim (`503`) nothing was taken; on a verdict (`502`) nothing was written and the claim is kept. | Claim: wait `Retry-After` seconds or take another item. Verdict: release again. |
 | `503` | `identity_unavailable` | GitHub could not be reached, or answered something that is neither a login nor a rejection. The credential was not rejected. | Same. |
 | `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed, or the adjudication lane's work list could not be read. A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
 | `500` | `internal_error` | The handler hit a bug. | Back off and report it; the hive's log has the detail. |
@@ -2052,6 +2053,16 @@ holds one claim and delivers one verdict per turn, and the pool is bounded by
 `max_runners` on the grant. One pass per pull request is unchanged, because a
 delivered verdict adds its label and the row leaves the lane for everyone.
 
+**One ruling per head.** The hive's work list can lag GitHub by several minutes,
+so the hive also records each delivered verdict against the pull request's head,
+in the same ledger as the lane claims. From that moment the head is withheld
+(`adjudicated_at_head`) from the farm and from the in-pod adjudicator, also
+after a restart. It can come back when its head changes, or when the hive
+records a new `needs-human` after the verdict; a pull request that still carries
+a verdict label stays out of the lane either way. A closed or merged pull
+request is not listed. The hive reads the pull request again when a claim is
+taken and when a verdict arrives, so what the list missed is refused there.
+
 **One pull request, one worker.**
 
 - Two adjudicator workers: the second claim answers `held`, naming the holder.
@@ -2085,12 +2096,16 @@ curl -sS -X POST -H "Authorization: Bearer $HIVE_SCANNER_TOKEN" -H "Content-Type
 
 `reason` carries the evidence and is required. The comment is written first and
 the labels only after it, so a verdict is never visible to the hive without its
-record. The answer is `409` when the caller does not hold the live adjudication
+record. A verdict on a head that already has one is refused with `409`, status
+`already_ruled` and `reason_code` `adjudicated_at_head`; one on a closed or
+merged pull request with status `item_gone` and `reason_code`
+`pull_request_closed`. Neither writes anything, and both free the claim. The
+answer is also `409` when the caller does not hold the live adjudication
 claim, when another release of that claim is already recording a verdict, or
 when the lane is dormant, `400` for an incomplete verdict, and `502` with
-the claim kept when the forge write fails. If the comment was written and only
-the labels failed, that comment stays on the pull request and the next verdict
-adds its own. A release with any other outcome
+the claim kept when the forge read or write fails. If the comment was written
+and only the labels failed, the next verdict on that head finishes those labels,
+posts no second comment and answers `finished_earlier_verdict`. A release with any other outcome
 frees the claim and writes nothing. A farm verdict never closes or merges a pull
 request at any level: closing after `recommend-close` stays with the in-pod
 adjudicator at level 6 or with a person.
@@ -2120,7 +2135,10 @@ hub:
 - **On.** The hive lifts a `needs-human` it applied itself as soon as the
   verdict is delivered, and the pull request can merge on green with no person
   involved. A `needs-human` a person applied is never lifted by a ClankeR
-  verdict, and neither is one whose applier the hive cannot read.
+  verdict, and neither is one whose applier the hive cannot read. A lift is
+  final for that head: the stall fallback does not ask a person again for a
+  reason that was on record when the verdict arrived. A new head or a new reason
+  still does, and the sentinel reasons always do.
 
 The setting is an owner-only write (`PUT /api/config/governor/hub` with
 `{"clanker_adjudicator_lifts_needs_human": true}`, or the toggle under the
@@ -2141,8 +2159,9 @@ What else bounds a farm verdict, and what does not:
   held by the review record, not by the label, and still needs a person's
   approval of that head.
 - There is no per-repository scope on the grant, no hourly verdict limit
-  beyond one verdict per pull request and one claim per worker, and the
-  verdict is not bound to a head SHA. The lane holds only the hive's own pull
+  beyond one verdict per pull request and one claim per worker, and a verdict
+  is recorded on the head the pull request has when it arrives, not the head the
+  worker read. The lane holds only the hive's own pull
   requests, so a worker whose login is one of the hive's identities rules on
   pull requests that login authored; there is no self-review refusal here as
   there is on the review queue.

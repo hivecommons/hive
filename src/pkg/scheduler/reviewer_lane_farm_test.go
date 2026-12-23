@@ -67,6 +67,25 @@ func TestReviewerLaneRowsMatchTheInPodLane(t *testing.T) {
 	}
 }
 
+// A row carries the head the work file lists, and the file's own write time is
+// readable, so a verdict can be told from a later escalation.
+func TestReviewerLaneRowsCarryTheListedHead(t *testing.T) {
+	row := farmLaneRow(1, time.Hour)
+	row.HeadSHA = "aaa"
+	farmLaneFile(t, row)
+	rows, _ := ReviewerLaneRows()
+	if len(rows) != 1 || rows[0].HeadSHA != "aaa" {
+		t.Fatalf("rows = %+v, want the listed head aaa", rows)
+	}
+	if ReviewerLaneListedAt().IsZero() {
+		t.Fatal("a written work file has no write time")
+	}
+	ciFailingPath = filepath.Join(t.TempDir(), "missing.json")
+	if at := ReviewerLaneListedAt(); !at.IsZero() {
+		t.Fatalf("a missing work file was written at %v", at)
+	}
+}
+
 // A row a farm adjudicator holds is left out of the in-pod work list and its
 // count, and comes back when the claim is gone. The farm's own listing still
 // shows it.
