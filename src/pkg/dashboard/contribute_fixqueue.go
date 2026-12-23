@@ -962,7 +962,11 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		}
 		state, reason, err := h.fixPRStateOf(context.Background(), it)
 		if err != nil {
-			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "pr", it.Key(), "error", err)
+			if fixPRReadDeferred(err) {
+				h.logger.Debug("[contribute-ws] fix queue: PR state read deferred by api pacing; holding the dispatch", "pr", it.Key(), "error", err)
+			} else {
+				h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "pr", it.Key(), "error", err)
+			}
 			return dropped, true
 		}
 		if state == fixPRStateArchived {
