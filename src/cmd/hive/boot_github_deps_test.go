@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,9 +16,42 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 )
 
-func newDepsTestBoot(t *testing.T, cfg *config.Config) (*boot, *bytes.Buffer) {
+// bootLogSink is the concurrency-safe log capture the boot test fakes and
+// newDepsTestBoot use in place of a bare bytes.Buffer. The boot phases hand
+// b.logger (or install it as the process default) to goroutines they spawn —
+// wireBootClosures starts the sentinel, Clanker, webhook and review queues,
+// startAgentStatusRelay its poller — so a background loop may log while the
+// test goroutine is still writing to or reading the capture. A bare
+// bytes.Buffer there is a data race under -race the moment any of those
+// loops logs (hivecommons/hive#26055's runBackgroundLoop start-log did
+// exactly that, which is what the hivecommons/hive#26309 shared-coverage
+// incident surfaced); the mutex makes every capture safe to share.
+type bootLogSink struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *bootLogSink) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *bootLogSink) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
+func (s *bootLogSink) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.buf.Reset()
+}
+
+func newDepsTestBoot(t *testing.T, cfg *config.Config) (*boot, *bootLogSink) {
 	t.Helper()
-	var log bytes.Buffer
+	var log bootLogSink
 	logger := slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

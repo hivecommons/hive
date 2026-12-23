@@ -22,12 +22,22 @@ import (
 // at most mergeTrainRefreshSeatWindow. A head that turns red, owes a review,
 // or moves again without a hive update is ejected as before.
 
-// mergeTrainRefreshSeatWindow bounds how long a seat is carried after the
-// hive updated the seated head's branch. It matches
+// mergeTrainRefreshSeatWindow is the default bound on how long a seat is
+// carried after the hive updated the seated head's branch
+// (auto_merge.merge_train.refreshed_seat_window). It matches
 // preparationRefreshCoalesceMaxWait, the wait base preparation allows the CI
 // of its own refresh, so a refresh whose CI never reports cannot hold the
 // members behind it for good.
-const mergeTrainRefreshSeatWindow = 30 * time.Minute
+const mergeTrainRefreshSeatWindow = DefaultMergeTrainRefreshedSeatWindow
+
+// mergeTrainRefreshedSeatWindow is the live
+// auto_merge.merge_train.refreshed_seat_window.
+func (c *Engine) mergeTrainRefreshedSeatWindow() time.Duration {
+	if d := c.mergeTrainPolicyNow().RefreshedSeatWindow; d > 0 {
+		return d
+	}
+	return mergeTrainRefreshSeatWindow
+}
 
 // noteMergeTrainSeatRefreshed records that the hive updated number's branch
 // from fromHead: every lane's seat held at exactly that head is marked, so
@@ -56,7 +66,13 @@ func (c *Engine) noteMergeTrainSeatRefreshed(owner, repo string, number int, fro
 // already rebound to head. A further move without a new hive update is a
 // push and is not carried.
 func mergeTrainSeatCarried(seat mergeTrainSeat, head string, now time.Time) bool {
-	return mergeTrainSeatRefreshMove(seat, head) && now.Sub(seat.refreshedAt) < mergeTrainRefreshSeatWindow
+	return mergeTrainSeatCarriedWithin(seat, head, now, mergeTrainRefreshSeatWindow)
+}
+
+// mergeTrainSeatCarriedWithin is mergeTrainSeatCarried under the window an
+// operator set (auto_merge.merge_train.refreshed_seat_window).
+func mergeTrainSeatCarriedWithin(seat mergeTrainSeat, head string, now time.Time, window time.Duration) bool {
+	return mergeTrainSeatRefreshMove(seat, head) && now.Sub(seat.refreshedAt) < window
 }
 
 // mergeTrainSeatRefreshMove reports whether the difference between the

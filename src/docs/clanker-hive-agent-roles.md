@@ -384,9 +384,31 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
 `limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
 seconds a claim taken from this lane lasts without renewal; renew at a third
-of it rather than at a compiled-in interval. Each item has `source`, `role`,
-`repo`, `number`, `title`, `url`, `lane`, `claim_key`, and, while another
-worker holds a live claim, `claimed_by` and `claim_expires_at`.
+of it rather than at a compiled-in interval. A claim whose holder stops renewing
+can also end before its TTL (hivecommons/hive#25724): once its last renewal is
+older than the presence window and the holder has no live presence, the lane
+listing and the cleanup tick release it with reason `holder_not_live`.
+Renewing is itself proof of life, so a holder that keeps renewing is never
+released this way, and with the default TTL (shorter than the presence window)
+the TTL alone ends a dead holder's claim. Presence is per worker: a
+`login#instance` holder is live through that instance's own worker-presence
+row, or a row of the same login and role naming the item as being worked - a
+sibling pod's heartbeat or the login's relay does not count - while a bare
+login is live through a relay heartbeat or any row of the login for the role.
+A hive that has just restarted judges no holder absent until the process has
+been up for the longer of `hub.clanker_lane_holder_boot_grace_s` seconds
+(default 300) and a whole presence window (15 minutes at the defaults):
+presence is in memory and empty after a restart, while claims are read back
+from the ledger, and a holder that heartbeats at its normal cadence must have
+had time to be seen here.
+An item whose holders keep vanishing is backed off: the first
+`holder_not_live` release re-offers it at once, and from the second
+consecutive one a claim of it answers `backing_off` until `not_before` (1
+minute, doubling to a 15 minute cap; a holder's own release clears the count).
+Each item has
+`source`, `role`, `repo`, `number`, `title`, `url`, `lane`, `claim_key`, and,
+while another worker holds a live claim, `claimed_by`, `claimed_since` (when
+the holder took it, RFC 3339) and `claim_expires_at`.
 
 An issue lane page (the scanner's and every other issue role's) is cut from a
 shared snapshot of the role's lane, not built for each caller. The hive
@@ -713,9 +735,12 @@ The claim has a full lifecycle, not just an acquisition:
 
 - A worker that dies mid-turn stops renewing, and its claim is gone the
   moment the TTL lapses: the next claim of that item succeeds immediately —
-  expiry-based takeover, no operator action and no manual cleanup. The TTL
-  is the only bound on how long a dead holder can keep an item away, which
-  is why it is short by default. Until something prunes it, the lapsed
+  expiry-based takeover, no operator action and no manual cleanup. With the
+  default configuration the TTL is the bound on how long a dead holder can
+  keep an item away, which is why it is short by default; when the TTL is
+  configured longer than the presence window, a holder that has stopped
+  renewing and has no live presence is released sooner, with reason
+  `holder_not_live` (see above). Until something prunes it, the lapsed
   record stays on the row with its past `claim_expires_at` — a stale record,
   visibly takeable. The next claim, renew or release of ANY item prunes every
   lapsed record, so the row may read `claimed_by` `-` for an item that is
@@ -758,6 +783,25 @@ status is one of:
 - `held`: another worker holds it. The answer is `409` and names `held_by` and
   `expires_at`.
 - `not_held`: there was no claim to renew or release.
+- `item_gone`: on a renew, the claimed item is no longer open work - it closed
+  or merged. The answer is `409` and the claim is released by it, with reason
+  `item_gone` in the release audit, so it stops counting against the worker's
+  capacity and the login's `max_runners` at once (hivecommons/hive#25952).
+  The lane listing and the cleanup tick release such a claim the same way
+  even if the worker never renews. An item counts as gone only when the last
+  enumeration ran after the claim was taken, is not a copy restored at startup
+  or a last-good copy for the item's repository, lists something open, does
+  not list the item, and the role's lane no longer carries it either. An item
+  that is still enumerated - a judged head, a pushed head whose checks are
+  running, an issue the hive withholds - keeps renewing until the holder
+  releases it, and so does an item whose lane could not be read (no status
+  snapshot yet, a tracker build failure, a review-queue read error): a claim
+  is released only on a positive answer from both halves, never on a failed
+  read. `bin/lib/lane-claims.sh` keeps beating on a status it does not
+  know, and its next heartbeat answers `not_held`, which stops it.
+- `backing_off`: on a claim, the item's previous holders vanished mid-work
+  more than once. The answer is `409` with `not_before` and `attempts`; pick
+  another item.
 - `not_in_lane`: the item is not in the role's lane now. On the reviewer lane,
   an item that is in the review queue but withheld from the caller also
   answers `not_in_lane`, with `withheld_reason` set to the code its row carries
@@ -1444,8 +1488,13 @@ The worker also announces itself through
 `POST /api/contribute/worker-presence` for its whole life
 (`HIVE_SCANNER_PRESENCE=0` disables it), so an idle scanner shows up in
 All agents as a runner with no active items, exactly as a reviewer farm
-worker does. Presence is display only; it is never a claim or a liveness
-signal.
+worker does. Presence is display only and is never a claim, with one
+exception: once a lane claim's last renewal is older than the presence window
+(possible only when `hub.clanker_lane_claim_ttl_s` is configured longer than
+that window), the worker's own unexpired presence row is what keeps the claim
+from being released as `holder_not_live`. A worker that renews its claim is
+never released that way, so disabling presence is safe at the default TTL; on
+a hive with a TTL longer than the presence window, leave presence on.
 
 ## New work is shared round-robin across contributors
 

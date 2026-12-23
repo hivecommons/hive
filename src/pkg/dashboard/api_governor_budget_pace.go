@@ -27,6 +27,7 @@ func (h *ContributeWSHub) PaceOffloadRoster(now time.Time) []governor.PaceContri
 	}
 	type sample struct {
 		login, tier, role, model string
+		backend, fusionTier      string
 		profile                  *ContributorProfile
 		online, modelHeld        bool
 	}
@@ -37,7 +38,7 @@ func (h *ContributeWSHub) PaceOffloadRoster(now time.Time) []governor.PaceContri
 			continue
 		}
 		c.mu.Lock()
-		s := sample{role: normalizeAgentRole(c.role), model: c.model, profile: c.profile}
+		s := sample{role: normalizeAgentRole(c.role), model: c.model, backend: c.cliBackend, fusionTier: c.fusionTier, profile: c.profile}
 		if c.profile != nil {
 			s.login = strings.TrimSpace(c.profile.GitHubUsername)
 			s.tier = c.profile.TrustTier
@@ -60,7 +61,7 @@ func (h *ContributeWSHub) PaceOffloadRoster(now time.Time) []governor.PaceContri
 		}
 		if s.online {
 			pc.Online = true
-			if allowed, _ := h.checkModelAllowedFor(s.profile, s.model); allowed && !s.modelHeld {
+			if allowed, _ := h.checkRelayModelAllowed(s.profile, s.backend, s.model, s.fusionTier); allowed && !s.modelHeld {
 				pc.ModelAccepted = true
 			}
 		}
