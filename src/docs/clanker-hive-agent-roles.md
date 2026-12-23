@@ -1288,6 +1288,9 @@ there is one.
   refusal tells the agent to stop and print `HIVE_VERDICT: no_work_needed`
   naming the covering pull request, which is the outcome the relay reports.
   `HIVE_PR_COVER_CHECK=off` in the agent's environment switches it off.
+  Before that check the wrapper also asks the hive whether the worker's claim
+  is still live (`pr_open_claim_refused`); see the pull-request open ask in
+  [contributor-relay.md](contributor-relay.md).
 
 The check applies to a pull request into the issue's own repository. A pull
 request into another repository is not judged (it cannot be told from one

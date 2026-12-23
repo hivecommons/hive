@@ -1214,8 +1214,9 @@ PY
   ask_file="${ask_dir}/ask-$$-$(date +%s%N).json"
   tmp_file="${ask_file}.writing"
   printf '{"repo":"%s","number":%s,"pid":%s,"at":%s}\n' \
-    "$(printf '%s' "$task_repo" | sed 's/"/\\"/g')" "$task_number" "$$" "$(date +%s)" >"$tmp_file" 2>/dev/null || return 0
-  mv "$tmp_file" "$ask_file" 2>/dev/null || return 0
+    "$(printf '%s' "$task_repo" | sed 's/"/\\"/g')" "$task_number" "$$" "$(date +%s)" >"$tmp_file" 2>/dev/null \
+    || { rm -f "$tmp_file" 2>/dev/null || true; return 0; }
+  mv "$tmp_file" "$ask_file" 2>/dev/null || { rm -f "$tmp_file" 2>/dev/null || true; return 0; }
 
   local deadline result_file
   result_file="${ask_file}.result"
@@ -1229,8 +1230,8 @@ PY
     sleep 0.2 2>/dev/null || sleep 1
   done
 
-  local allowed reason
-  allowed="$(python3 - "$result_file" <<'PY' 2>/dev/null || true
+  local allowed reason parsed
+  parsed="$(python3 - "$result_file" <<'PY' 2>/dev/null || true
 import json
 import sys
 
@@ -1240,20 +1241,12 @@ try:
 except Exception:
     raise SystemExit
 print("yes" if answer.get("allowed") else "no")
+print(" ".join(str(answer.get("reason") or "").split())[:400])
 PY
 )"
-  reason="$(python3 - "$result_file" <<'PY' 2>/dev/null || true
-import json
-import sys
-
-try:
-    with open(sys.argv[1], encoding="utf-8") as f:
-        answer = json.load(f)
-except Exception:
-    raise SystemExit
-print(str(answer.get("reason") or "")[:400])
-PY
-)"
+  allowed="${parsed%%$'\n'*}"
+  reason=""
+  [[ "$parsed" == *$'\n'* ]] && reason="${parsed#*$'\n'}"
   rm -f "$result_file" "$ask_file" 2>/dev/null || true
   [[ "$allowed" = "no" ]] || return 0
   _deny pr_open_claim_refused "the hive refused permission to open a pull request for ${task_repo}#${task_number}: ${reason}. Do NOT open the pull request, do not retry and do not work around this: stop work on this task and print 'HIVE_VERDICT: no_work_needed - the hive claim is not live for ${task_repo}#${task_number}' on its own line."
@@ -1285,7 +1278,7 @@ ADVISORY_ISSUE="${HIVE_ADVISORY_ISSUE:-}"
 # WHAT an agent is allowed to do. Contributors are EXEMPT: they fork and PR under
 # their OWN identity by design, so their gh pr create must pass through unchanged.
 #
-# The claim ask and the cover check run first: a create either refuses must
+# The claim ask and the cover check run first: a create that either check refuses must
 # not have spent stdin or rewritten the body.
 _contributor_pr_create_claim_ask
 _contributor_pr_create_cover_check
