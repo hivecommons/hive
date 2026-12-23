@@ -2364,6 +2364,7 @@ per-repository opt-in with its required checks and depth, the hive-wide
 depth, the stacks per repository, the one re-run of a failed ref, the proof
 timeout and the read interval. A repository left on with no check named is
 refused on save, exactly as hive.yaml is refused at load.
+
 ### Merge trains seen early: every open head compared
 
 The merge train above starts at the merge queue: a pull request has a place
