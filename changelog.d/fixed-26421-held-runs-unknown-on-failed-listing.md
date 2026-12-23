@@ -1,0 +1,1 @@
+- A pull request parked for held workflow runs no longer leaves the park when the hive fails to list the runs on its head (for example while the GitHub API budget is below the critical reserve): a failed listing now counts as "unknown", so the park is kept and the stall fallback no longer adds `needs-human` for the round trip (#26421).

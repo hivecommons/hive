@@ -3740,8 +3740,9 @@ func (c *Client) EnrichCIStatus(ctx context.Context, prs []PullRequest) {
 		// approve-workflows gate (dependabot, forks); only a head that may
 		// be held pays for the extra listing (hivecommons/hive#16599).
 		if workflowApprovalProbeWanted(prs[i]) {
-			approval, startup := c.headWorkflowRunsProbe(ctx, prs[i].Repo, prs[i].HeadSHA)
+			approval, startup, ok := c.headWorkflowRunsProbeChecked(ctx, prs[i].Repo, prs[i].HeadSHA)
 			prs[i].CIActivity.WorkflowApproval = c.workflowApprovalWithLedger(prs[i].Repo, prs[i].Number, prs[i].HeadSHA, approval)
+			prs[i].CIActivity.WorkflowApprovalUnknown = !ok
 			// A workflow that failed to load (startup_failure) never reports its
 			// required check: the PR is red, not running (hivecommons/hive#22916).
 			prs[i].CIActivity.WorkflowStartupFailures = startup
