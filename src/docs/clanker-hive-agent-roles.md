@@ -641,8 +641,13 @@ What it changes, and what it does not:
   class keeping its own order. A pull request used to carry no priority at
   all and queued behind every human-filed issue.
 - **Reviewer lane**: the offerable heads keep review-queue order inside each
-  class, priority heads first. The page is cut after the ordering, so a
-  starred head is on the first page however deep it sits in the review queue.
+  class, priority heads first. Among the ordinary heads, members of a merge
+  train are listed after heads outside trains while more than
+  `outside_trains_threshold` pull requests outside trains wait in the
+  repository; this lane withholds nothing for a train
+  ([outside merge trains first](hive-merge.md#outside-merge-trains-first)).
+  The page is cut after the ordering, so a starred head is on the first page
+  however deep it sits in the review queue.
 - **The row says why.** Each row of the issue lanes and the `reviewer` lane
   carries `priority: true` and `priority_reasons`, and each
   `GET /api/stage-tracker` row carries `priority_reasons`, so the board can
@@ -971,9 +976,11 @@ reviewed heads above unreviewed ones within a class, so a worker that read one
 page of it and filtered locally could be handed a page of settled heads while
 claimable ones sat past the cutoff, never seen
 ([#25953](https://github.com/hivecommons/hive/issues/25953)). The lane lists
-only the heads a reviewer can still claim, in the queue's order, and it is the
-same list `offerable_total` counts, so what the autoscaler scales the pool on
-is what a worker will take. A worker reads up to
+only the heads a reviewer can still claim, in the queue's order after
+[priority items](#priority-items-what-is-handed-out-first) and with merge-train
+members behind heads [outside trains](hive-merge.md#outside-merge-trains-first),
+and it is the same list `offerable_total` counts, so what the autoscaler
+scales the pool on is what a worker will take. A worker reads up to
 `HIVE_REVIEWER_FARM_QUEUE_LIMIT` rows of it (default and maximum 200, the
 hive's page cap). A scanner worker reads the scanner role-work lane instead, skips the rows a
 live holder already claims (`claimed_by`), and kicks one scanner turn per
@@ -1547,21 +1554,33 @@ hive-authored row, since there is no author relay to keep it for.
   reason in words when that login cannot push the branch, and the caller's
   later listings move the row to `withheld` instead of offering it again. A
   relay that cannot push counts the row under `rework_cannot_push`.
-- **Order.** The lane's one order, unchanged: the operator's pin, then
-  [priority items](#priority-items-what-is-handed-out-first) (a counted star, an end-user issue,
-  a high-priority label), then age. Inside one priority class, rework whose
-  only problem is its base (a conflict or `needs-rebase`, no red check, no
-  changes requested; `base_only: true` on the row) is offered after rework
-  with a defect of its own, because the next sibling merge moves the base
-  again and undoes the rebase. `contribute.rework_base_only_last: false` puts
-  age back in charge.
+- **Order.** The operator's pin, then [priority items](#priority-items-what-is-handed-out-first) (a counted star, an end-user issue,
+  a high-priority label), then age, with pull requests outside merge trains
+  offered before train members (see the Merge trains bullet below). Inside
+  one priority class, rework whose only problem is its base (a conflict or
+  `needs-rebase`, no red check, no changes requested; `base_only: true` on
+  the row) is offered after rework with a defect of its own, because the next
+  sibling merge moves the base again and undoes the rebase.
+  `contribute.rework_base_only_last: false` puts age back in charge.
 - **Merge trains.** Only the front of a train should get a new head, and a
-  waiting member whose only problem is its base should be rebased by nobody
-  ([#26263](https://github.com/hivecommons/hive/issues/26263), not built). The
-  lane's verdict has the hook for it (`reworkTrainWithhold`): when the rule
-  exists, a row it withholds is reported `in_flight` with its words and both
-  hand-out paths leave it alone. Until then the base-only ordering above is
-  the whole of it.
+  waiting member whose only problem is its base is rebased by nobody
+  ([#26263](https://github.com/hivecommons/hive/issues/26263), built as
+  `auto_merge.pr_overlap.outside_trains_first`, on by default). Such a
+  waiting member is not offered at all: it is on the lane's `withheld` list
+  with reason `merge_train_waits_for_front` and the line "merge train · 3rd
+  of 5 · rebased when it reaches the front", and the relay's fix selection
+  leaves it out too. A priority item is exempt and is offered, to be rebased,
+  even while it waits. A waiting member with a defect of its own is still
+  offered, marked `merge_train_no_rebase`: fix the defect, do not rebase or
+  update the branch. Train members come after the pull requests outside
+  trains only while more than `outside_trains_threshold` (default 0) pull
+  requests outside trains are ready or up for rework in the same repository,
+  and no member waits for ever: one that has been in its stage for
+  `train_member_max_wait_minutes` (default 240) is handed out like a pull
+  request outside trains — a member with no stage record is counted from when
+  the hive first saw it in a train, a time kept in memory, so a restart
+  starts it again. The whole rule, its settings and where else it
+  applies are [outside merge trains first](hive-merge.md#outside-merge-trains-first).
 - **What the board shows.** A row a worker holds reads `Remediating` and names
   the worker (login, role and instance) through the live-holder rule every
   070 and 072 row follows; the lane row carries `claimed_by`; and the roster
