@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.375.2)
+
+### Fixed
+
+- When the adjudicator clears a hive pull request that the stall fallback parked with `needs-human` (DE-ESCALATE or REPAIR on the current head, every required check green), the hive now lifts that label itself; agents still cannot remove `needs-human`, and a `needs-human` labeled again after the fallback's own labeling (by a person or by an agent through the label relay) is never touched; the lift needs the adjudication marker to open the review body, and neither external review text nor a non-reviewer agent's relayed review can carry it (#25831).
+
 ## 2026-12-23 (v6.375.1)
 
 ### Fixed
