@@ -204,8 +204,11 @@ contains "fqdn: names the hive host"                        "$FQDN_OUT" 'matchNa
 contains "fqdn: names the claude backend's default model host" "$FQDN_OUT" 'matchName: "api.anthropic.com"'
 contains "fqdn: names GitHub"                               "$FQDN_OUT" 'matchName: "api.github.com"'
 contains "fqdn: carries an operator-named host"             "$FQDN_OUT" 'matchName: "proxy.example.org"'
-contains "fqdn: DNS rule allows the named hosts only"       "$FQDN_OUT" 'matchPattern: "api.github.com"'
+contains "fqdn: Cilium DNS rule lists the named hosts"      "$FQDN_OUT" 'matchPattern: "api.github.com"'
 contains "fqdn: keeps cluster DNS"                          "$FQDN_OUT" "kubernetes.io/metadata.name"
+absent   "fqdn: manifest does not say DNS is limited to the listed names" "$FQDN_OUT" "listed names only"
+absent   "fqdn: DNS rule comment does not say names-only"                 "$FQDN_OUT" "names below only"
+contains "fqdn: manifest says the DNS name list is not a limit"           "$FQDN_OUT" "is not a limit on DNS lookups"
 contains "fqdn: keeps the hive's port"                      "$FQDN_OUT" 'port: "3001"'
 absent   "fqdn: no public-address fallback in the standard policy" "$FQDN_OUT" "0.0.0.0/0"
 absent   "fqdn: no private-range block list either"         "$FQDN_OUT" "169.254.0.0/16"
@@ -452,7 +455,7 @@ checks = {
         "app.kubernetes.io/component"] == "broker",
     "the named hosts are exactly the four upstreams": fqdn_hosts(cnp) == sorted(
         ["github.com", "api.github.com", "hive.example.io", "model.example.io"]),
-    "the DNS rule allows the same names only": dns_patterns(cnp) == sorted(
+    "the cilium DNS rule lists the same names": dns_patterns(cnp) == sorted(
         ["github.com", "api.github.com", "hive.example.io", "model.example.io"]),
     "the named hosts carry the broker's ports": sorted(
         p["port"] for r in cnp["egress"] if "toFQDNs" in r for p in r["toPorts"][0]["ports"]) == ["4000", "443"],
