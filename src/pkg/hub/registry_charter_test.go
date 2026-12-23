@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -94,6 +95,13 @@ func TestRegistryCharterFromHeartbeat(t *testing.T) {
 
 func TestRegistryCharterOverride(t *testing.T) {
 	t.Setenv(hubAdminsEnv, "") // default admin set: hubAdminUsername is admin
+	// mkUser saves through the package-level saasUsersDir, whose production
+	// default (/data/saas/users) is not creatable on a CI runner: point it at
+	// a temp dir first (the authorized_users_heartbeat_test pattern), or the
+	// first save fails with "no such file or directory".
+	origUsers := saasUsersDir
+	saasUsersDir = filepath.Join(t.TempDir(), "users")
+	t.Cleanup(func() { saasUsersDir = origUsers })
 	srv := newHubServerForTest(t)
 	srv.setHubSecret("")
 	mkUser(t, hubAdminUsername)
