@@ -48,9 +48,11 @@ function listen(server) {
 
 // fakeBroker stands in for the credential broker's /relay routes. `state`
 // holds the bundle the next claim returns (or null for "nothing right now")
-// and records every result posted.
+// and records every result posted. `state.resultReplies` is an optional queue
+// of {status, body} answers drained before the result route's default 200,
+// for scripting a refused delivery (e.g. the relay's 413).
 async function fakeBroker() {
-  const state = { bundle: null, claims: [], results: [], status: { cancelled: false } };
+  const state = { bundle: null, claims: [], results: [], resultReplies: [], status: { cancelled: false } };
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
@@ -73,8 +75,11 @@ async function fakeBroker() {
       }
       if (req.method === 'POST' && req.url === '/relay/task/result') {
         state.results.push(JSON.parse(body));
-        const out = '{"ok":true}';
-        res.writeHead(200, { 'content-type': 'application/json', 'content-length': out.length });
+        const reply = state.resultReplies.length > 0
+          ? state.resultReplies.shift()
+          : { status: 200, body: { ok: true } };
+        const out = JSON.stringify(reply.body);
+        res.writeHead(reply.status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(out) });
         res.end(out);
         return;
       }
@@ -190,6 +195,45 @@ test('the runner honours the bundle output cap and fits the ESCAPED body under t
     assert.equal(result.code, 0);
     assert.ok(Buffer.byteLength(JSON.stringify(result)) <= cap + 512 * 1024 + 4096, 'the result body exceeds the relay read limit');
     assert.ok(result.output.includes('\x1b'), 'some output must survive the trim');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a 413 from the relay re-fits the result body and resends it smaller', async () => {
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-413-');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir));
+  try {
+    // The relay's read limit shrank after the claim (a restart with a smaller
+    // output cap): the first result POST is refused as oversize and names the
+    // limit to fit under. The runner must shrink the body and resend it, not
+    // re-POST the identical bytes until its retries run out and the task dies
+    // the slow way on the relay's watchdog (hivecommons/hive#26382 review).
+    const limit = 64 * 1024;
+    broker.state.resultReplies.push({ status: 413, body: { error: 'result body too large', limit_bytes: limit } });
+    broker.state.bundle = mkBundle({
+      max_output_bytes: 1024 * 1024,
+      // Big enough that the pre-fitted body (budget: cap + 512KiB) is well
+      // over the shrunken limit the relay names.
+      command: { bin: 'node', args: ['-e', "process.stdout.write('x'.repeat(300 * 1024))"] },
+    });
+    await waitFor(() => broker.state.results.length >= 2, 'the refitted result resend');
+    const [first, second] = broker.state.results;
+    assert.ok(Buffer.byteLength(JSON.stringify(first)) > limit,
+      `the first body (${Buffer.byteLength(JSON.stringify(first))} bytes) must exceed the named limit to exercise the path`);
+    assert.ok(Buffer.byteLength(JSON.stringify(second)) <= limit,
+      `the resent body (${Buffer.byteLength(JSON.stringify(second))} bytes) must fit the named limit`);
+    assert.ok(String(second.output).includes("trimmed to fit the relay's result limit"),
+      'the resend must carry refitted, trimmed output');
+    // The refitted body was ACCEPTED: no further result POST follows (the
+    // runner does not burn its retries re-POSTing an oversize body). The
+    // settle also proves the run completed rather than stalling in report().
+    await new Promise(r => setTimeout(r, 500));
+    assert.equal(broker.state.results.length, 2,
+      `exactly two result POSTs were expected (oversize + refit), got ${broker.state.results.length}`);
   } finally {
     runner.child.kill('SIGTERM');
     await runner.done;

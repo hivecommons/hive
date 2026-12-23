@@ -28160,3 +28160,62 @@ test('remote-task mode: a refreshed task token is re-declared to the broker', as
     assert.deepStrictEqual(redeclared.body.repos, ['org/repo']);
   } finally { teardown(relay); await broker.close(); }
 });
+
+test('remote-task mode: a long streaming-backend task is not misclassified as a silent startup', async () => {
+  // The startup-deadline timer (#24793) measures the gap between spawn and
+  // first output, which only exists for a LOCAL child: in remote mode the
+  // output arrives with the result POST, so the timer firing must not mark
+  // the run startupTimedOut — a task that ran past the deadline and failed
+  // at its own is reported with its real reason (idle_timeout), not as a
+  // "printed no output" credential failure (hivecommons/hive#26382 review).
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'codex', mode: 'headless',
+    env: { ...remoteSplitEnv(broker.url), HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-5', task_gen: 5, kind: 'issue',
+      repo: 'org/repo', number: 14, title: 'long remote work', prompt: 'fix the thing', github_token: 'ghs_testremote5' }), hub);
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claim.status, 200);
+    // Past the 40ms startup deadline with no output seen: the timer has
+    // fired on the relay side. The run is still live as far as the pod knows.
+    await new Promise(r => setTimeout(r, 150));
+    // The pod's own deadline kill arrives with the CLI's captured output.
+    const result = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-5', task_gen: 5, code: null, signal: 'SIGKILL', timed_out: true,
+      output: 'worked for a long while\nthen the deadline killed the CLI\n',
+    });
+    assert.strictEqual(result.status, 200);
+    const failed = await splitWaitFor(() => sentA.find(m => m.type === 'task_failed' && m.task_id === 'rm-5'), 'the task failure');
+    assert.ok(/exceeded/.test(failed.reason), `the reason must name the real deadline kill: ${failed.reason}`);
+    assert.ok(!/printed no output/.test(failed.reason), `a long remote task must not be classified as a silent startup: ${failed.reason}`);
+    assert.strictEqual(failed.failure_reason, 'idle_timeout');
+  } finally {
+    console.log = log; console.error = err;
+    teardown(relay); await broker.close();
+  }
+});
+
+test('remote-task mode: the backstop covers the task pod\'s preparation before its own deadline starts', () => {
+  // After claim the pod may clone for up to CLONE_TIMEOUT_MS and install the
+  // repo toolchain for up to TOOLCHAIN_TIMEOUT_MS (10min + 10min,
+  // bin/clanker-relay-task.js) before the CLI spawns and bundle.timeout_ms
+  // begins. The relay's backstop must cover that preparation plus the pod's
+  // own deadline plus the delivery grace, or it fails a healthy in-deadline
+  // task while the pod is still preparing (hivecommons/hive#26382 review).
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: { ...remoteSplitEnv('http://127.0.0.1:1'), HIVE_HEADLESS_TASK_TIMEOUT_MS: String(90 * 60 * 1000) } });
+  try {
+    const task = { task_id: 'rm-wd', task_gen: 1, kind: 'issue', repo: 'org/repo', number: 15, title: 'slow prep', prompt: 'do the thing' };
+    const bundle = relay.remoteTaskBundle(task, { bin: 'fake-claude', args: [] }, 'do the thing');
+    assert.strictEqual(bundle.timeout_ms, 90 * 60 * 1000, 'the bundle carries the deadline the pod enforces from spawn');
+    const prepBudget = (10 + 10) * 60 * 1000; // the pod's clone + toolchain ceilings
+    const deliveryGrace = 10 * 60 * 1000;     // REMOTE_RESULT_GRACE_MS
+    assert.ok(relay.remoteWatchdogDelayMs() >= bundle.timeout_ms + prepBudget + deliveryGrace,
+      `the backstop (${relay.remoteWatchdogDelayMs()}ms) must cover preparation (${prepBudget}ms) ` +
+      `plus the pod's deadline (${bundle.timeout_ms}ms) plus the delivery grace (${deliveryGrace}ms)`);
+  } finally { teardown(relay); }
+});

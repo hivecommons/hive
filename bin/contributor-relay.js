@@ -560,6 +560,14 @@ const BROKER_LOCAL_URL = (process.env.HIVE_CLANKER_BROKER_LOCAL_URL || 'http://1
 // assignment and hands it back. The task pod enforces the CLI deadline
 // itself — only it can kill the child.
 const REMOTE_RESULT_GRACE_MS = 10 * 60 * 1000;
+// The task pod's preparation between claim and spawn: runOne may clone the
+// repository for up to 10 minutes (CLONE_TIMEOUT_MS) and install its declared
+// toolchain for 10 more (TOOLCHAIN_TIMEOUT_MS, bin/clanker-relay-task.js)
+// before the CLI starts and bundle.timeout_ms begins to run. The backstop
+// must cover that budget or it fails a healthy in-deadline task while the
+// pod is still preparing — the same prep runs locally before the timeout
+// clock starts.
+const REMOTE_PREP_BUDGET_MS = 20 * 60 * 1000;
 
 // Where the headless runner records its current lifecycle state as JSON, so a
 // supervising process (or a future K8s liveness/readiness probe reading the
@@ -11791,8 +11799,10 @@ function startRemoteTaskAPI() {
           if (remoteRun && remoteRun.ready && !remoteRun.claimed) {
             remoteRun.claimed = true;
             remoteRun.worker = worker;
-            // The pod's deadline runs from claim, so the backstop does too: a
-            // claim delayed past assignment+grace must not fail a live run.
+            // The backstop re-arms here so a claim delayed past the
+            // assignment must not eat into the run's own budget; its delay
+            // covers the pod's preparation and the CLI deadline that starts
+            // at spawn (see remoteWatchdogDelayMs).
             rearmRemoteWatchdog(remoteRun);
             console.log(`Remote task ${remoteRun.task.task_id} claimed by ${worker}`);
             sendJson(res, 200, remoteRun.bundle);
@@ -11812,8 +11822,10 @@ function startRemoteTaskAPI() {
           });
           if (oversize) {
             // Not 409: the pod treats 409 as "the relay already ended it" and
-            // stops; 413 tells it to resend a smaller body.
-            sendJson(res, 413, { error: 'result body too large' });
+            // stops; 413 tells it to resend a smaller body, and limit_bytes
+            // names the read limit to fit under (the cap can shrink after
+            // the claim, e.g. a relay restarted with a smaller env).
+            sendJson(res, 413, { error: 'result body too large', limit_bytes: HEADLESS_MAX_OUTPUT_BYTES + (1024 * 1024) });
             return;
           }
           const run = remoteRun;
@@ -11870,12 +11882,16 @@ function stopRemoteTaskAPI() {
   remoteTaskServer = null;
 }
 
-// startRemoteHeadlessRun is the remote half of runHeadlessTask: declare the
-// scope, queue the task for a poll, and keep the watchdog that fails the
-// assignment if no result ever comes back (a task pod killed mid-task, a
-// result POST that kept failing). The callbacks are runHeadlessTask's own
-// closures, so the report is judged by the same code that judges a local
-// child's exit.
+// rearmRemoteWatchdog is the relay's backstop for a hand-off that never
+// reports: a task pod killed mid-task, a result POST that kept failing. Its
+// delay must cover everything a healthy run may legitimately spend — the
+// pod's preparation after claim (clone, toolchain), the CLI deadline that
+// starts at spawn, and the result-delivery grace past that — or it fails a
+// task that is still inside its own deadline.
+function remoteWatchdogDelayMs() {
+  return HEADLESS_TASK_TIMEOUT_MS + REMOTE_PREP_BUDGET_MS + REMOTE_RESULT_GRACE_MS;
+}
+
 function rearmRemoteWatchdog(run) {
   if (run.watchdog) clearTimeout(run.watchdog);
   run.watchdog = setTimeout(() => {
@@ -11883,11 +11899,17 @@ function rearmRemoteWatchdog(run) {
     remoteRun = null;
     run.dispose();
     clearRemoteTaskScope();
-    failCurrentTask(`the task pod never reported a result for ${run.task.task_id} (deadline plus ${Math.round(REMOTE_RESULT_GRACE_MS / 60000)}min grace)`, { kind: 'environment', failureReason: 'idle_timeout', skipCLI: true });
-  }, HEADLESS_TASK_TIMEOUT_MS + REMOTE_RESULT_GRACE_MS);
+    failCurrentTask(`the task pod never reported a result for ${run.task.task_id} (preparation plus deadline plus ${Math.round(REMOTE_RESULT_GRACE_MS / 60000)}min grace)`, { kind: 'environment', failureReason: 'idle_timeout', skipCLI: true });
+  }, remoteWatchdogDelayMs());
   if (run.watchdog.unref) run.watchdog.unref();
 }
 
+// startRemoteHeadlessRun is the remote half of runHeadlessTask: declare the
+// scope, queue the task for a poll, and keep the watchdog that fails the
+// assignment if no result ever comes back (a task pod killed mid-task, a
+// result POST that kept failing). The callbacks are runHeadlessTask's own
+// closures, so the report is judged by the same code that judges a local
+// child's exit.
 function startRemoteHeadlessRun(task, built, prompt, hooks) {
   const run = {
     task,
@@ -11915,10 +11937,10 @@ function startRemoteHeadlessRun(task, built, prompt, hooks) {
       run.dispose();
       failCurrentTask(`the task API could not start on ${TASK_API_HOST}:${TASK_API_PORT}: ${e.message}`, { permanent: true, kind: 'environment', failureReason: 'container_or_toolchain', skipCLI: true });
     });
-    // The task pod enforces timeout_ms itself; this is the backstop past it
-    // and past the result-delivery grace, for a pod that never reports.
-    // Re-armed at claim (rearmRemoteWatchdog); this one covers a pod that
-    // never claims at all.
+    // The task pod enforces timeout_ms itself; this is the backstop past the
+    // pod's preparation, its deadline and the result-delivery grace, for a
+    // pod that never reports. Re-armed at claim (rearmRemoteWatchdog); this
+    // one covers a pod that never claims at all.
     rearmRemoteWatchdog(run);
   }, (e) => {
     if (remoteRun !== run) return;
@@ -11993,6 +12015,12 @@ function runHeadlessTask(task) {
   // #24793: kill a child that prints nothing before the startup deadline.
   let startupTimedOut = false;
   const startupTimer = HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? pausableTimer(() => {
+    // Remote mode: the CLI's output reaches this relay only with the result
+    // POST, so this clock cannot see the pod's startup — and there is no
+    // local child to kill. A long remote task must be classified by its real
+    // exit, not as a silent startup (the task-timeout timer above carries
+    // the same guard).
+    if (REMOTE_TASKS) return;
     startupTimedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_STARTUP_DEADLINE_MS) : null;
@@ -20114,6 +20142,7 @@ if (CHECK_ADMISSION) {
     remoteTasksEnabled: () => REMOTE_TASKS,
     remoteTaskWriteRepos,
     remoteTaskBundle,
+    remoteWatchdogDelayMs,
     declareRemoteTaskScope,
     cancelRemoteRun,
     startRemoteTaskAPI,

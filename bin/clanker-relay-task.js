@@ -258,20 +258,26 @@ async function runOne(bundle) {
     });
     // JSON escaping expands the text (newline, quote, backslash x2, ESC x6),
     // and the relay reads the result under its own cap plus 1MiB: fit the
-    // ESCAPED body under that, dropping the oldest output first.
-    const wireBudget = outputCap + RESULT_OVERHEAD_BYTES;
-    let outText = output.truncated()
-      ? `[clanker-relay-task: captured output truncated to the last ${outputCap} bytes]\n${output.text()}`
-      : output.text();
-    let body = buildBody(outText);
-    let wireSize = Buffer.byteLength(JSON.stringify(body));
-    while (wireSize > wireBudget && outText.length > 0) {
-      const keep = Math.max(0, Math.floor(outText.length * (wireBudget / wireSize) * 0.9));
-      outText = `[clanker-relay-task: output trimmed to fit the relay's result limit]\n${outText.slice(outText.length - keep)}`;
-      body = buildBody(outText);
-      wireSize = Buffer.byteLength(JSON.stringify(body));
-      if (keep === 0) break;
-    }
+    // ESCAPED body under that, dropping the oldest output first. A function,
+    // not a one-shot loop, because a 413 below means the relay's limit
+    // shrunk after the claim and the body must be fitted again, smaller.
+    const fitResultBody = (budget) => {
+      let outText = output.truncated()
+        ? `[clanker-relay-task: captured output truncated to the last ${outputCap} bytes]\n${output.text()}`
+        : output.text();
+      let fitted = buildBody(outText);
+      let wireSize = Buffer.byteLength(JSON.stringify(fitted));
+      while (wireSize > budget && outText.length > 0) {
+        const keep = Math.max(0, Math.floor(outText.length * (budget / wireSize) * 0.9));
+        outText = `[clanker-relay-task: output trimmed to fit the relay's result limit]\n${outText.slice(outText.length - keep)}`;
+        fitted = buildBody(outText);
+        wireSize = Buffer.byteLength(JSON.stringify(fitted));
+        if (keep === 0) break;
+      }
+      return fitted;
+    };
+    let wireBudget = outputCap + RESULT_OVERHEAD_BYTES;
+    let body = fitResultBody(wireBudget);
     // The result must land: without it the relay's watchdog fails the task
     // after the grace window, so a transient broker hiccup is retried, and
     // only a real outage gives the task back the slow way.
@@ -281,6 +287,21 @@ async function runOne(bundle) {
         if (res.status === 200 || res.status === 409) {
           if (res.status === 409) log(`result for ${taskId} refused (no such claimed task); the relay already ended it`);
           return;
+        }
+        if (res.status === 413) {
+          // The relay's read limit is smaller than the one the claim carried
+          // (it restarts with a smaller cap, say). It names the limit to fit
+          // under; without it, halve the budget. Never re-POST the identical
+          // oversize body — that only burns the retries and ends the task
+          // the slow way on the watchdog.
+          const named = res.body && Number.isFinite(res.body.limit_bytes) ? res.body.limit_bytes : null;
+          const nextBudget = named && named > 0 ? named : Math.floor(wireBudget / 2);
+          if (nextBudget < wireBudget) {
+            wireBudget = nextBudget;
+            body = fitResultBody(wireBudget);
+            log(`result for ${taskId} was oversize; refitted the body under ${wireBudget} bytes`);
+            continue;
+          }
         }
         log(`result for ${taskId} answered ${res.status}; retrying`);
       } catch (e) {
