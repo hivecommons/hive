@@ -28,7 +28,7 @@ func reviewerLaneTestServer(t *testing.T, now time.Time, cfg *config.Config, sta
 }
 
 func reviewerLaneTestConfig(replicas int) *config.Config {
-	return &config.Config{AgentRuntimeConfig: AgentRuntimeConfig{
+	return &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{
 		Agents: map[string]config.AgentConfig{
 			"reviewer": {ID: "reviewer", Enabled: true, Role: "reviewer", Replicas: replicas, ReplicaCount: replicas},
 		},
