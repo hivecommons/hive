@@ -1180,6 +1180,16 @@ same-component fold, and does not count toward the component threshold; the
 finding files normally unless an eligible sibling matches. An exact or
 canonical title match is unaffected.
 
+There is one exception for a request that is itself a decision park
+([#26428](https://github.com/hivecommons/hive/issues/26428)). It takes the
+exact file-set fold into a parked issue when the hive's bot filed that issue,
+it carries the requester's `agent/<lane>` label and no other lane's, it is
+parked on the configured needs-decision label or `stage/045-needs-decision`
+(other parking labels do not count), no pull request covers it and nobody has
+claimed it. The result is `consolidated: true` with `consolidated_reason:
+file_set`. This applies even when the finding reports a broken build or update
+path. The same-component fold never applies to a parked issue.
+
 Every consolidated result also carries `consolidated_reason`: `subject` (a
 canonical title match on a human-filed issue), `file_set` (an exact file-set
 twin) or `component:<path>` (a same-component fold on `<path>`), so the agent

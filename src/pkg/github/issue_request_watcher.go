@@ -3226,8 +3226,9 @@ func (c *Client) parkedAskTwin(is *gh.Issue, originLabel string, botLogins []str
 }
 
 // findingBreaksBuild reports whether a finding says the build or an update
-// path is broken. Such a finding is never folded (#22570): it must stay
-// claimable on its own, not wait behind an unrelated tracker.
+// path is broken. Such a finding is not folded (#22570): it must stay
+// claimable on its own, not wait behind an unrelated tracker. A repeated
+// decision park is the exception (#26428).
 func findingBreaksBuild(title, body string) bool {
 	t := strings.ToLower(title + "\n" + body)
 	for _, k := range []string{"fix(build)", "fails to build", "failing build", "build fails", "build is broken", "breaks the build", "update fails", "update path"} {
