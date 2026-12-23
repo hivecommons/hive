@@ -52,7 +52,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [v6 readiness bar](v6-readiness.md) - what the `v6` line must demonstrate before any build from it reaches operators through a release channel.
 - [v6 readiness live-exercise runbook](v6-readiness-runbook.md) - **Maintainer:** the live exercises that finish the v6 readiness bar on a real hive.
 - [Forge operation readiness bar](forge-readiness.md) - the per-forge conformance and live-exercise checklist that separates "adapters available" from "complete hive operation", and the proving-exercise-or-adapter-only decision it feeds ([#26029](https://github.com/hivecommons/hive/issues/26029)).
-- [Stable soak and promotion policy (v5 line)](stable-soak-policy.md) — **Release maintainer:** normal promotion gates, emergency checklist, closure evidence, and per-image rollback ledger.
+- [Stable soak and promotion policy (v6 line)](stable-soak-policy.md) — **Release maintainer:** normal promotion gates, emergency checklist, closure evidence, and per-image rollback ledger.
 - [HiveCommons migration tracker](hivecommons-migration.md) — phased org/package migration status, operator promises, and sequenced closeout checklist.
 - [v4 → v5 forward-port sync policy](v5-sync-policy.md) — proposed cadence, ownership, merge-commit top-up procedure, and the PR/review contract for keeping `v5` topped up with `v4`; protects the v5 GA bar from unbounded drift.
 - [v4 feature-freeze execution runbook](v4-freeze-runbook.md) — **Release maintainer / migration record:** declare the freeze, redirect work, and carry eligible fixes forward.
@@ -336,7 +336,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Customers enrichment](customers-enrichment.md) - public affiliation (gitdm, crowd.dev) and activity (devstats) for confirmed customers; enrichment defaults off, with what each source sends.
 - [Design documents](design/README.md) — browse records labelled shipped, partly shipped, design-only, or historical; proposals are not current behavior.
 - [Discord reaction-consensus issue promotion](design/discord-issue-promotion.md) — proposed design for turning Discord reaction consensus into an audited Hive label write that composes with `project.issue_filter.require_labels` (RFC #6239).
-- [GitHub @-mention triggers](design/github-mention-triggers.md) — **v6 development branch only:** summon agents from issues/PRs with the existing permission guards; not a v5 feature.
+- [GitHub @-mention triggers](design/github-mention-triggers.md) — **v6 line only:** summon agents from issues/PRs with the existing permission guards; not a v5 feature.
 - [Podman Compose-provider selection spike](podman-compose-provider-spike.md) — why `podman compose` must name its provider explicitly, and which provider needs no Docker tooling.
 - [Sourcing token metering from ccusage behind a tokens.Source seam](design/token-metering-ccusage.md) — accepted design for ccusage-backed token metering with attribution preservation, Bob fallback, and cutover diagnostics (RFC #6234; implementation tracked in #26111).
 - [Trajectory review](trajectory-review.md) — trajectory safety lane and review signals.
