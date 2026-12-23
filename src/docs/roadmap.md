@@ -24,7 +24,7 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Work | Status | Reader-facing outcome | Primary record |
 |---|---|---|---|
 | Prompt-injection controls | Foundations available; hardening continues | Check untrusted agent input and limit unsafe output. | [Security threat model](security-threat-model.md) |
-| Intent verification | Partial | Check change authority; extend review of whether work matches the requested intent. | [Intent verification](intent-verification.md) |
+| Intent verification | Foundations available; enforcement opt-in by recorded policy | Check change authority and whether work matches the requested intent; tiers, alignment review, shadow measurement, and opt-in enforcement are all available. | [Intent verification](intent-verification.md), [#26052](https://github.com/hivecommons/hive/issues/26052) |
 | Review evidence and fan-out | Foundations available; follow-on work | Make reviews structured and combine perspectives into a usable verdict. | [Review swarm](review-swarm.md) |
 | Credential-free execution | Foundations shipped opt-in on v6; graduation tracked | Keep credentials and network effects outside agent sandboxes: Substrate actors run with no credential in them and hive brokers every GitHub write. | [Substrate epic #26155](https://github.com/hivecommons/hive/issues/26155), [sandbox isolation](sandbox-isolation.md) |
 | Kubernetes-native sandboxes | Phases 1–3 shipped opt-in on v6; graduation tracked | Run agent kicks as Substrate actors — gVisor or microVM isolation, `EgressPolicy`-governed egress, credential-free with an opt-in actor-JWT write broker — where cluster policy is justified. | [Substrate epic #26155](https://github.com/hivecommons/hive/issues/26155), [ADR-0026](adr/0026-sandbox-runtime-selection.md) |
@@ -51,7 +51,30 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Memory and learning | Direction | Keep reusable knowledge durable, testable, and auditable. | [Knowledge design](design/knowledge-system.md) |
 | v6 dashboard-optional operation | Development branch available; stable promotion gated | Let people act through GitHub threads, chat, and escalation surfaces with the same permission checks. | [#7563](https://github.com/hivecommons/hive/issues/7563) |
 | v7 Hive for teams | RFC held for discussion | Shared, persistent sessions across every surface; org, project, and repo policy; multi-forge solutions; budgets and audit for more than one human at once. | [#17091](https://github.com/hivecommons/hive/issues/17091) |
-| v7 containment guardrails | RFC closed 2026-10-17; not pursued for now | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815) |
+| v7 containment guardrails | Declined for now (RFC closed 2026-10-17); reopen conditions below | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815), [#26094](https://github.com/hivecommons/hive/issues/26094) |
+
+**Containment guardrails disposition.** The runtime-guardrails RFC
+[#12815](https://github.com/hivecommons/hive/issues/12815) (deterministic
+ALLOW/ASK/DENY verdicts on agent host tool calls, with a hard floor over host
+credentials, other agents' state and runtime sockets) was closed on its filing
+day with "No need for now". That is a **decline for now, not a held
+discussion**: no engineering is scheduled for it. The gap it targets stays
+open, as the [security threat model](security-threat-model.md#residual-risks)
+records: agents share a container and are separated by Unix user ID, and the
+credential-free sandbox is not the default. Repository-side actions are
+governed separately by ACMM and the
+[authorization decision point](design/authorization-decision-point.md#relationship-to-12815-and-17091),
+which keeps a shared decision record for a later host-tool surface.
+Reopen the direction, starting with a narrow monitor-mode slice (audit
+hard-floor violations on one backend, no blocking), when any of these holds:
+
+- an incident or credible report shows an agent acting on the host outside its
+  user-ID boundary: reading another agent's state, host credentials, or a
+  runtime socket;
+- a supported backend's tool-call hooks make monitor-mode enforcement cheap to
+  add and maintain;
+- an operator or adopter needs a host-level audit trail of agent tool calls
+  that the repository-side records do not provide.
 
 ## Recently completed and available foundations
 

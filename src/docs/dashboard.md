@@ -17,36 +17,37 @@ owner to resume it. The pause is separate from the **Enabled** setting and from
 per-mode cadences: after resuming, check **Cadences** if the current governor
 mode still has no schedule.
 
-## Base preparation visibility
+## Merge train visibility
 
-The Activity Monitor shows a compact **Preparation train** pill directly above
+The Activity Monitor shows a compact **Merge train** pill directly above
 the actual tracker items and the original train's thin gold side rail through
 their rows. Existing train styling and theme tokens supply its spacing, border,
-markers and font. A white marker identifies an exact-current preparation owner;
-an outlined marker identifies unverified observations. Neither changes CI /
+markers and font. A white marker identifies the exact-current front of the train
+(the refresh owner); an outlined marker identifies unverified observations.
+Neither changes CI /
 Review chevrons or creates a ready or native queue seat. The pill is drawn only
 when two or more tickets are recorded for a base; a lone owner shows its state
 in its row comment instead.
 
 Subdued comments inside the corresponding PR row retain the current pipeline
 caption and add base-refresh context, known ticket age, and the hosting issue
-when nested. Redundant preparation-owner and waiting-behind badges are suppressed
+when nested. Redundant front and waiting-behind badges are suppressed
 only where that inline context is actually rendered. Other review, CI, hold and
 ready-train signals remain unchanged. The gold ready-queue popover does not
-duplicate preparation information; native observations stay separate.
+duplicate train information; native observations stay separate.
 
-Preparation FIFO follows first qualifying admission, not PR creation time or
+Ticket FIFO follows first qualifying admission, not PR creation time or
 number. Sorts, filters, pagination, collapsed repositories and linked issue trees
 are unchanged: a rail ends before unrelated or backwards-ordered items, with a
 continuation pill when the group resumes. A dashed rail marks missing FIFO
 members or linked-child order that differs from FIFO. Mixed issue trees mark
-only the actual preparation children, without moving or copying them.
+only the actual train members, without moving or copying them.
 
 Keyboard-focusable and hoverable node/header help provides exact identities,
-snapshot time when known, admission versus current heads, unverified positions,
-and off-page/filtered members. Unknown predecessors prevent confirmed waiting
-ordinals. Unreadable snapshots explicitly say unavailable, not zero work.
-Omitted preparation policy adds no train; inactive tickets are excluded.
+snapshot time when known, admission versus current heads, positions not yet
+confirmed, and off-page/filtered members. Unknown predecessors prevent confirmed
+waiting ordinals. Unreadable snapshots explicitly say unavailable, not zero work.
+An omitted refresh policy adds no train; inactive tickets are excluded.
 
 These are read-only lifecycle observations, not review approval, green exact-head
 CI or guaranteed merge order. Refreshed heads receive no old-head proof. The
