@@ -1566,7 +1566,11 @@ hive-authored row, since there is no author relay to keep it for.
   queued behind the fixer's one session holds nothing), a maintainer's
   rebase-then-merge follow-through, a head
   the hive deferred to an open incident, and the resident fixer working the
-  head.
+  head. A head whose last push the tracker row still shows as `pushed` is
+  withheld as checks still running too, with one exception: when the PR
+  conflicts with its base or wears `needs-rebase` the row is offered, because
+  no CI run or re-review ends a conflict
+  ([#26533](https://github.com/hivecommons/hive/issues/26533)).
 - **One worker per pull request, the resident fixer included.** See
   [The resident fixer joins the rule](#the-resident-fixer-joins-the-rule).
 - **The credential.** Nothing new is lent. A relay takes the row when its
