@@ -472,7 +472,8 @@ with its reason. The rules that keep it consistent:
 - **Motion encodes ownership.** Static for stages the item waits in with no
   one acting; active (gentle pulse) while the hive acts; needs-human (slow
   amber-to-red) only for `015`, `045`/`085`, `071`/`072`, `090`, or a
-  `stalled`/`blocked`/`needs-human`/`needs-decision`/`needs-triage` modifier.
+  `stalled`/`blocked`/`needs-human`/`needs-decision`/`needs-triage`/`unauthorized`
+  modifier (`STAGE_TRACKER_MOTION_HUMAN_MODS`).
   Derived labels (`030`/`040` by a hive or clanker author, `060`, `095`,
   `100`) always animate active, never needs-human: nobody is being asked.
 - **Every lit chevron names its owner.** The pill carries the owner word from
