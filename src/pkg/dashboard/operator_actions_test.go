@@ -317,12 +317,25 @@ func TestOperatorActionRecordedByDecisionEndpoint(t *testing.T) {
 	}
 }
 
+// stageTrackerAdoptLabelJS lifts the one adopt label as a repeatable global.
+// Test scripts combine helpers that each need it (the row-actions preamble
+// and the acted-badge bundle), and a second `const` in one scope is a
+// SyntaxError; assigning the global twice is harmless and still fails if the
+// shipped label changes.
+func stageTrackerAdoptLabelJS(t *testing.T, html string) string {
+	t.Helper()
+	line := jsConstLine(t, html, "STAGE_TRACKER_ADOPT_LABEL")
+	expr := strings.TrimSuffix(strings.TrimPrefix(line, "const STAGE_TRACKER_ADOPT_LABEL = "), ";")
+	return "globalThis.STAGE_TRACKER_ADOPT_LABEL = globalThis.STAGE_TRACKER_ADOPT_LABEL || " + expr + ";"
+}
+
 // stageTrackerActedJS lifts the "did I act on this?" badge helpers the row
 // renderer and the filter call (operator_actions.go payload fields). Callers
 // lift STAGE_TRACKER_ICONS themselves: the history badge draws from it.
 func stageTrackerActedJS(t *testing.T, html string) string {
 	t.Helper()
 	return strings.Join([]string{
+		stageTrackerAdoptLabelJS(t, html),
 		jsConstBlock(t, html, "STAGE_TRACKER_ACTED_LABELS"),
 		jsConstLine(t, html, "STAGE_TRACKER_ACTED_STATES"),
 		jsConstLine(t, html, "STAGE_TRACKER_ACTED_FILTERS"),

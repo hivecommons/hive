@@ -983,6 +983,185 @@
         }
       }
     },
+    "/api/companion/meetings/{id}/segments": {
+      "post": {
+        "tags": [
+          "Meetings"
+        ],
+        "summary": "Upload one companion text segment",
+        "description": "The companion meeting's starter (or an owner). For people who chose \"Transcribe on this computer and send text, not audio\": the body is one utterance transcribed on their own computer, sent in place of the audio chunk it was cut from. Segments are accepted in order per channel from seq 0, counted independently of the audio route; a gap answers 409 with expected_seq and a resend of a stored seq is acknowledged with duplicate: true. A hive whose Quorum has QUORUM_COMPANION_TEXT_SEGMENTS off answers 404, so the companion stops sending text.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Meeting id from the start response"
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "call",
+                "mic"
+              ]
+            },
+            "description": "call = the meeting app's audio, mic = the person's microphone"
+          },
+          {
+            "name": "seq",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Segment number per channel, from 0"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "start_ms",
+                  "end_ms",
+                  "text"
+                ],
+                "properties": {
+                  "start_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Start on the channel audio clock, in milliseconds"
+                  },
+                  "end_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "End on the channel audio clock, in milliseconds; at least start_ms"
+                  },
+                  "speech_end_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Where the last speech ended, when reported"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000,
+                    "description": "The transcription, 1 to 2000 characters"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored or recognised",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "seq": {
+                      "type": "integer"
+                    },
+                    "duplicate": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad channel, seq or segment (times out of order, text empty or over 2000 characters)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such meeting, or this hive takes no text segments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Out of order (expected_seq) or the meeting is not live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "expected_seq": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not owner or read-write, or another person's companion meeting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Meetings or companion meetings are not enabled on this hive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/companion/meetings/{id}/replies": {
       "get": {
         "tags": [
@@ -6179,7 +6358,7 @@
           "Status"
         ],
         "summary": "Hive activity monitor tracker rows",
-        "description": "One row per open issue and pull request for the Hive activity monitor strip: current stage/NNN-* label, time on the stage, humanised reason and actor, health modifiers, author kind, covering PRs, and the last stage hops from the stage store. Served from the cached status snapshot; returns {\"status\":\"initializing\"} until the first scan.",
+        "description": "One row per open issue and pull request for the Hive activity monitor strip: current stage/NNN-* label, time on the stage, humanised reason and actor, health modifiers, author kind, covering PRs, priority_reasons on a priority item (the reasons the role-work lanes order by), and the last stage hops from the stage store. Served from the cached status snapshot; returns {\"status\":\"initializing\"} until the first scan.",
         "responses": {
           "200": {
             "description": "Tracker stages and items",
@@ -6325,6 +6504,18 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "priority_reasons": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "starred",
+                                "end_user",
+                                "high_priority"
+                              ]
+                            },
+                            "description": "Why the hive hands this item out before others (hub.priority_items): starred (a user whose role counts under star_roles starred it - not necessarily the viewer), end_user (an issue an end-user customer opened) and/or high_priority (a label that counts as high priority). Absent on an ordinary item; it describes the offer order only - a held, withheld or gated row keeps its hold."
                           },
                           "linked_pr": {
                             "type": "integer"
@@ -17426,6 +17617,10 @@
                       "type": "string",
                       "description": "The effect timeout in force (default 30m)."
                     },
+                    "preview_budget_effective": {
+                      "type": "string",
+                      "description": "decisions.delegate.preview_budget in force (default 3s): how long the Let hive decide preview waits for the forge before it answers reason slow."
+                    },
                     "project_repos": {
                       "type": "array",
                       "items": {
@@ -27293,6 +27488,15 @@
           },
           "403": {
             "description": "Role is unknown, is supervisor, or is not granted to this caller."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
           }
         }
       },
@@ -27308,6 +27512,15 @@
           },
           "401": {
             "description": "No server-verified GitHub identity."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
           }
         }
       }
@@ -27398,7 +27611,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap.",
+            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap. On the issue lanes and the reviewer lane, priority items (hub.priority_items: a star from a user whose role counts, an end-user customer's issue, or a high-priority label) are listed first, each row carrying priority and priority_reasons, with one ordinary row after every ordinary_after priority rows; the page is cut after that ordering.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27500,7 +27713,7 @@
                     },
                     "items": {
                       "type": "array",
-                      "description": "ci_state, failing_checks, failing_check_run_ids, checks_url, labels, stage, held, fixer_queue_position and fixer_queue_ahead are populated only on the ci_queue lane; claimed_by and claim_expires_at only while another worker holds the item.",
+                      "description": "ci_state, failing_checks, failing_check_run_ids, checks_url, labels, stage, held, fixer_queue_position and fixer_queue_ahead are populated only on the ci_queue lane; claimed_by and claim_expires_at only while another worker holds the item; priority and priority_reasons only on the issue lanes and the reviewer lane, which list priority items first and cut the page after that ordering.",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -27590,9 +27803,30 @@
                           "claim_expires_at": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "priority": {
+                            "type": "boolean",
+                            "description": "Issue lanes and reviewer lane only: true on a priority item (hub.priority_items) - starred by a user whose role counts under star_roles, an end-user customer's issue, or an item carrying a high-priority label. The lane lists priority items first, each class in its earlier order, with one ordinary row after every ordinary_after priority rows; the mark never moves a withheld item into items. The ci_queue lane stamps neither this field nor priority_reasons."
+                          },
+                          "priority_reasons": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "starred",
+                                "end_user",
+                                "high_priority"
+                              ]
+                            },
+                            "description": "Issue lanes and reviewer lane only: why the row is a priority item. starred: a user whose role counts under hub.priority_items.star_roles starred it (not necessarily the viewer); end_user: an issue an end-user customer opened; high_priority: a label that counts as high priority."
                           }
                         }
                       }
+                    },
+                    "lane_snapshot_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Issue lanes only: when the shared snapshot of the role's lane this page was cut from started building. The lane is built at most once every 5 seconds per role and shared by every caller; items, withheld and the totals are as old as this, while claimed_by and claim_expires_at are read per request. A listing with no snapshot to serve answers 503 with Retry-After."
                     },
                     "snapshot_generated_at": {
                       "type": "string",
@@ -27637,8 +27871,14 @@
           "409": {
             "description": "Role work page with lane set to none and a reason explaining why."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
           "500": {
-            "description": "Could not read the review queue."
+            "description": "The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed (reason_code review_state_unreadable), or the handler hit a bug (reason_code internal_error). The hive logs each 5xx it answers here once at error level; a 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
           }
         }
       }
@@ -27669,8 +27909,14 @@
           "409": {
             "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again. The claim's own cap refusal is also a 429 but keeps the claim-result shape with status at_cap and no reason_code: read status or reason_code, not the status code alone."
+          },
+          "500": {
+            "description": "The lane could not be read, so the claim was neither taken nor refused (reason_code review_state_unreadable), or the handler hit a bug (reason_code internal_error). The underlying cause is in the hive's log, not the answer."
+          },
           "503": {
-            "description": "Claim store unavailable."
+            "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
           }
         }
       }
@@ -27701,8 +27947,14 @@
           "409": {
             "description": "Another worker holds the claim or the role has no work lane."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
           "503": {
-            "description": "Claim store unavailable."
+            "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
           }
         }
       }
@@ -27719,7 +27971,7 @@
         },
         "responses": {
           "200": {
-            "description": "Status is released or not_held; includes the echoed outcome and the result path."
+            "description": "Status is released or not_held; includes the echoed outcome and the result path. A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read."
           },
           "400": {
             "description": "Invalid claim request."
@@ -27733,8 +27985,14 @@
           "409": {
             "description": "Another worker holds the claim or the role has no work lane."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
           "503": {
-            "description": "Claim store unavailable."
+            "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
           }
         }
       }
@@ -43506,7 +43764,7 @@
           "Status"
         ],
         "summary": "Record an operator decision on one parked issue or pull request from the activity monitor",
-        "description": "Backs the activity monitor's row context menu / selection bar Decide actions. On an issue parked at 045 (needs-human-decision), approve and direction do exactly what a maintainer's `/hive approve` or `/hive decision <text>` comment does: the parking labels are removed, approved-direction is applied, the stage engine records the Unparked fact and a reply comment names the operator. On a pull request (type pr, parked at 085), approve posts the `/lgtm` and `/approve` commands as two comments attributed to the operator — the merge gate decides from there; nothing is reviewed, labelled or merged — and direction records the text as a human change request against the head (the `/hive decision` fix lane: the author agent is kicked with it) on a hive-authored PR only (409 otherwise). close-superseded and close-wontfix post a comment naming the operator — and, when superseded_by is given, the superseding pull request — and close the item as not planned (a superseded PR is closed through the sweep's labelled path). Nothing is merged. Same authorisation as the hold toggle plus a signed-in GitHub user; every decision is written to the audit log as repo_item_decision_approve|direction|close.",
+        "description": "Backs the activity monitor's row context menu / selection bar Decide actions. On an issue parked at 045 (needs-human-decision), approve and direction do exactly what a maintainer's `/hive approve` or `/hive decision <text>` comment does: the parking labels are removed, approved-direction is applied, the stage engine records the Unparked fact and a reply comment names the operator. On a pull request (type pr, parked at 085), approve posts the `/lgtm` and `/approve` commands as two comments attributed to the operator — the merge gate decides from there; nothing is reviewed, labelled or merged — and direction records the text as a human change request against the head (the `/hive decision` fix lane: the author agent is kicked with it) on a hive-authored PR only (409 otherwise). close-superseded and close-wontfix post a comment naming the operator — and, when superseded_by is given, the superseding pull request — and close the item as not planned (a superseded PR is closed through the sweep's labelled path). Nothing is merged. Same authorisation as the hold toggle plus a signed-in GitHub user; every decision is written to the audit log as repo_item_decision_approve|direction|close. A direction on an open issue that is NOT parked is recorded too (status `direction-recorded`: approved-direction is applied and one reply records the text; no parking label comes off and the stage is not changed directly), and the hive then offers the issue to an agent with that direction until a pull request opened after it covers the issue. A direction the hive will not act on (the issue is closed, or carries a hold label) answers 200 with status `refused` and the reason in result.outcome. An approve on an issue that is not parked still answers 409.",
         "parameters": [
           {
             "name": "owner",
@@ -64820,7 +65078,11 @@
                 },
                 "outcome": {
                   "type": "string",
-                  "description": "Advisory release outcome, e.g. completed, failed or abandoned. Ignored for claim and renew."
+                  "description": "Release outcome, e.g. completed, failed or abandoned (advisory). On an issue lane's pull request two outcomes are acted on: superseded (with superseded_by; the hive verifies it, then closes its own pull request or asks the owner once) and no_work_needed (with reason). Either withholds that head from the fix lanes until it moves. Ignored for claim and renew."
+                },
+                "superseded_by": {
+                  "type": "string",
+                  "description": "With outcome superseded on a release: the merged pull request that carries this pull request's change, as owner/repo#123, #123 or its URL. The hive verifies it and never closes on it alone."
                 }
               }
             }

@@ -133,6 +133,26 @@ old name).
 | Go: `prstage.MergeTrain.Sentence`, `stageTrackerMergeTrainFrontCaption`, `eta_basis` | gate reason, caption, hover | *front of the merge train (1st of 3)*, *Front of a merge train of N PRs* | *1st in the merge queue; merges next (1st of 3)*, *1st in a merge queue of N PRs* | `TestParseMergeTrainRejectsMalformed` |
 | "merge gate" in decision copy (`delegatedecision` glossary, ladder, dashboard decided/new/vocabulary) | glossary, ⋯ hints, PR comments | *the merge gate merges it once every check passes* | *the merge queue merges it …* | `TestStageTrackerDecisionGlossaryMirrorsGo` |
 
+## Contribute page model label (hivecommons/hive#25990)
+
+The Contribute page's fleet card, run history and both Live Activity views
+share one model formatter (`ccModelWithSource` in `contribute_landing.go`,
+mirrored by the Go `modelSourceLabel`). For a LiteLLM or router alias with no
+recorded upstream it used to print the lookup failure in red on every line.
+
+| Case | Before | After | Held by |
+|---|---|---|---|
+| Alias `rits/zai-org/glm-5-3`, proxy refused the lookup | *rits/zai-org/glm-5-3 · real model unknown (their LiteLLM proxy refused the lookup)*, the reason in red | *glm-5-3 · from alias rits/zai-org/glm-5-3*, the note muted; the cause and the contributor's fix in its tooltip | `TestCCModelFromAlias_FeedLine`, `TestModelSourceLabel_AliasDerived` |
+| Alias that is a bare name | *glm-5-3 · real model unknown (…)* | *glm-5-3 · from alias* | same |
+| Alias the proxy spreads over several models | *alias · real model unknown (this alias spreads requests over several models)*, red | unchanged | same, `TestCCModelStatusReasonInRed` |
+| Alias with no final segment (ends in `/`) | *alias · real model unknown (…)* | unchanged | same |
+| Recorded or proxy-resolved upstream | *alias → upstream* / *upstream via LiteLLM* | unchanged | `TestCCModelWithSource_Behaviour` |
+
+"from alias" is a display word. It is never stored as a model source and the
+name beside it is never stored as the resolved model, so rankings and
+admission read the same values as before
+(`TestAliasDerivedNameNeverCountsAsObserved`).
+
 ## Soaking rows (hivecommons/hive#15575)
 
 The owner read a soaking row as **🕓 Soaking · ready — merge sweep…**
@@ -171,3 +191,10 @@ Left for a follow-up under the same issue: the ⋯ decision consequences and
 | `stageTrackerEventHtml` with auto-collapse on (`tracker-motion.js`) | the row's event line, open for 30 s then tucked into a ⬡-i button | the line itself unchanged; the button adds `aria-label` *Hive note* (2) | `TestStageTrackerNoteTuckNode` |
 | `stageTrackerNoteTitle` | the button's tooltip | the line and its age: *Hive: moved to CI / Review · 2m ago* (≤ line + 3) | same |
 | `stageTrackerNoteTuckSectionHtml` (`tracker-sound.js`) | ⚙ → Hive notes | title (2), hint (≈ 70), *Auto-collapse hive notes (default on)* (5) | `TestStageTrackerNoteTuckWiring` |
+
+## Rows arriving and leaving (hivecommons/hive#25864)
+
+| Builder | Reaches | Words | Held by |
+|---|---|---:|---|
+| `stageTrackerRowSay` with `STAGE_TRACKER_ROW_SAY_NEW` (`tracker-motion.js`) | a visually hidden `.ham-row-say` word on a row that just arrived, removed when its flash ends; screen readers only, nothing visible | *new* (1) | `TestStageTrackerRowMovementWiring`, `stage_tracker_row_movement.test.js` |
+| `stageTrackerRowSay` with `STAGE_TRACKER_ROW_SAY_GONE` | the same hidden word on a row held before it leaves the list | *removed* (1) | same |

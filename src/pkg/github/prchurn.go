@@ -90,6 +90,11 @@ type IssuePRRecord struct {
 	// the pull request last appeared in a scan window, not since it was first
 	// seen.
 	ObservedAt time.Time `json:"observed_at"`
+	// PROpenedAt is when the pull request was opened (IssueClaim.PROpenedAt).
+	// IssueChurn.Since reads it to count only the pull requests spent on an
+	// issue after an owner direction (hivecommons/hive#25980). Zero on
+	// records written before the field existed.
+	PROpenedAt time.Time `json:"pr_opened_at,omitempty"`
 }
 
 // Key identifies the issue this record belongs to.
@@ -212,6 +217,7 @@ func prHistoryFromClaims(claims []IssueClaim, state string, now time.Time) []Iss
 			PRAuthor:   c.PRAuthor,
 			State:      state,
 			ObservedAt: now,
+			PROpenedAt: c.PROpenedAt,
 		})
 	}
 	return out
@@ -227,6 +233,28 @@ type IssueChurn struct {
 	// ClosedUnmerged is the count that has no other home: such a pull request
 	// produces no claim, so before #7995 it left no trace anywhere.
 	ClosedUnmerged []IssuePRRecord
+}
+
+// Since returns the churn spent on the issue after at: the pull requests
+// opened later than it. A maintainer's direction answers the churn guard's
+// question ("what is left?") for everything that came before it, so only
+// pull requests opened after the direction count toward the next hold
+// (hivecommons/hive#25980). A record with no open instant is older than the
+// field and counts as before. A zero at returns the churn unchanged.
+func (c IssueChurn) Since(at time.Time) IssueChurn {
+	if at.IsZero() {
+		return c
+	}
+	after := func(records []IssuePRRecord) []IssuePRRecord {
+		var out []IssuePRRecord
+		for _, r := range records {
+			if r.PROpenedAt.After(at) {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	return IssueChurn{Repo: c.Repo, Issue: c.Issue, Open: after(c.Open), Merged: after(c.Merged), ClosedUnmerged: after(c.ClosedUnmerged)}
 }
 
 // NeedsHumanTriage reports whether this issue has churned enough that the next

@@ -1,1 +1,0 @@
-- Include repository owners in pull request links on the Check if finished issue card and its exports ([hive#25933](https://github.com/hivecommons/hive/issues/25933)).

@@ -1,11 +1,12 @@
 # Standby contributors: protocol, configuration, state machine, and the suspend rule
 
-Status: **Partly shipped — this is step S0, the design gate, for
-[RFC #7629](https://github.com/hivecommons/hive/blob/v6/docs/rfc-7629-standby-contributors.md).
-The configuration surface below (phase S2) is in tree, defaulted and
-validated, and nothing reads it. Everything else described here is design
-only.** Target line: `v6`. Check the phase map and its issues for what has
-landed since; this page is the plan and is not rewritten as phases ship.
+Status: **Shipped on `v6` — this page began as step S0, the design gate, for
+[RFC #7629](https://github.com/hivecommons/hive/blob/v6/docs/rfc-7629-standby-contributors.md),
+which closed 2026-09-24. All of S0–S8 is merged on `v6`; automatic dispatch
+(S8, [#8633](https://github.com/hivecommons/hive/pull/8633)) is opt-in per
+lane and off by default.** Target line: `v6`. The page remains the plan as
+written and is not rewritten as phases ship; check the phase map and its
+issues for what landed where.
 
 [RFC #7629](../../../docs/rfc-7629-standby-contributors.md) proposes that a lane
 paused for budget offer its queue to approved standby contributors, behind a
@@ -17,7 +18,7 @@ filed, and the test plan each of those phases must satisfy.
 
 It is a design record, not operator documentation. Read the
 [status vocabulary](README.md) at the top of this directory: this page is
-**design only**, and it describes behaviour that does not exist.
+**shipped**, and the behaviour it describes is live on `v6`.
 
 Two neighbouring documents matter. [RFC #6825](../../../docs/rfc-6825-capability-aware-contributor-task-assignment.md)
 owns the T1/T2/T3 capability vocabulary and the offered-configuration inventory;
@@ -274,11 +275,13 @@ hub:
     - { label: kind/security, tier: T1 }
 ```
 
-`standby` is a new block on `AgentConfig` (`src/pkg/config/agent_config.go:142`); the
+`standby` is a new block on `AgentConfig` (`src/crux/config/agent_config.go:104`); the
 three `hub.standby_*` keys are new fields on `HubConfig`. Both landed in S2:
-`AgentConfig.Standby` (`src/crux/config/agent_config.go:433`) and
-`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:243`) with its two
-neighbours. The types, defaults and validation are `pkg/config/standby.go`.
+`AgentConfig.Standby` (`src/crux/config/agent_config.go:374`) and
+`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:497`) with its two
+neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch` —
+is `src/crux/config/standby.go`; the hub-side lists and the defaults and
+validation pass are `src/pkg/config/standby.go`.
 
 ### Validation rules
 
@@ -729,10 +732,16 @@ than the broader lane-depth split.
 
 ### S8 — Automatic dispatch, opt-in per lane
 
-`src/pkg/config/standby.go` (`standby.auto_dispatch`, default `false`) ·
+`src/crux/config/standby.go` (`standby.auto_dispatch`, default `false`) ·
 `src/pkg/dashboard/contribute_standby_dispatch.go` (the automatic path reuses
 `DispatchStandby`, and therefore reuses `Qualifies`, the cap, the floor and the
-hold unchanged). Gated on S5 evidence from a real-hive runbook, per the RFC.
+hold unchanged). Gated on S5 evidence from a real-hive runbook, per the RFC —
+a gate satisfied when the RFC closed: an isolated LKE v6 hive ran the runbook
+end to end on 2026-09-24, including one automatic-dispatch pass that produced
+a hold-gated, lane- and tier-marked donated PR with no manual dispatch call
+before `auto_dispatch` was restored to `false`
+([#7629](https://github.com/hivecommons/hive/issues/7629) closing evidence; a
+second self-hosted S5/S6 run: [#7563](https://github.com/hivecommons/hive/issues/7563)).
 
 **As built.** `auto_dispatch` is a per-lane standby flag and remains off unless
 an owner edits `hive.yaml`. When the governor publishes a lane as paused for
@@ -850,8 +859,11 @@ construction. The live-hive runbook above stays a human's job.
   standby consumes it; until then, "unmapped is unknown is not qualified" is the
   safe default and the out-of-the-box behaviour.
 - **Automatic dispatch policy.** S8 exists in the phase map and is deliberately
-  last, opt-in, and conditioned on evidence from S5. As shipped, the policy is
-  per-lane `standby.auto_dispatch: true`; the default is still false.
+  last, opt-in, and conditioned on evidence from S5. That evidence landed with
+  the RFC's closure (2026-09-24, [#7629](https://github.com/hivecommons/hive/issues/7629)),
+  so the condition is met and no wait remains. As shipped, the policy is
+  per-lane `standby.auto_dispatch: true`; the default stays false, and changing
+  that default would be a new decision rather than a leftover of this one.
 - **Cross-hive standby.** A contributor standing by for several hives is
   multiple independent relationships here; federation of standby state is out of
   scope.

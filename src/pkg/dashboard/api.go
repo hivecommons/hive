@@ -796,7 +796,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// /api/contribute so the middleware admits the bearer-token caller; the
 	// handler authenticates and fails closed. Registered last so the
 	// api-reference citations stay put.
-	s.mux.HandleFunc("POST /api/contribute/review-verdict", s.handleContributeReviewVerdict)
+	s.mux.HandleFunc("POST /api/contribute/review-verdict", s.workerRoute(s.handleContributeReviewVerdict))
 	// Budget pace and the pace offload recommendation (#24945,
 	// api_governor_budget_pace.go). Registered last so the api-reference
 	// citations stay put.
@@ -815,8 +815,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// localClankerGate as role-work; DISPLAY ONLY, never a relay or a claim.
 	// GET is the read-only view of live workers and granted roles with no
 	// runner. Registered last so the api-reference citations stay put.
-	s.mux.HandleFunc("POST /api/contribute/worker-presence", s.handleExternalWorkerPresence)
-	s.mux.HandleFunc("GET /api/contribute/worker-presence", s.handleExternalWorkerPresenceList)
+	s.mux.HandleFunc("POST /api/contribute/worker-presence", s.workerRoute(s.handleExternalWorkerPresence))
+	s.mux.HandleFunc("GET /api/contribute/worker-presence", s.workerRoute(s.handleExternalWorkerPresenceList))
 	// The All agents inspector's owner actions on a not-authorized Clanker
 	// row (Authorize / Block): writes hub.clanker_agent_grants through the
 	// same config path the governor hub settings use, and refuses the live

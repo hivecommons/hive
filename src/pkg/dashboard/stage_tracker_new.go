@@ -8,6 +8,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
@@ -98,7 +99,7 @@ const stageengineReporterTriageBucket = "reporter_triage"
 // stageTrackerNewState builds the 000-new narration for it, or nil when
 // the row is not new. filter is the project's issue filter (nil-safe);
 // governor carries the next cycle when published.
-func stageTrackerNewState(it StageTrackerItem, hasRec bool, filter *config.IssueFilterConfig, governor FrontendGovernor, now time.Time) *StageTrackerNew {
+func stageTrackerNewState(it StageTrackerItem, hasRec bool, filter *config.IssueFilterConfig, governor FrontendGovernor, sweep automerge.SweepState, now time.Time) *StageTrackerNew {
 	if !stageTrackerIsNew(it, hasRec) {
 		return nil
 	}
@@ -118,9 +119,21 @@ func stageTrackerNewState(it StageTrackerItem, hasRec bool, filter *config.Issue
 	// even while the bucket still says reporter_triage.
 	triageAccepted := it.Kind == "issue" && stageTrackerHasAnyLabel(it.Labels, triageLabels)
 	triagePending := it.Kind == "issue" && !triageAccepted && (it.Bucket == stageengineReporterTriageBucket || slices.Contains(it.Modifiers, modNeedsTriage))
-	if t, ok := parseGovernorNextKick(governor.NextKickAt); ok {
-		n.NextPassAt = &t
-		if left := t.Sub(now); left > 0 {
+	// Which pass moves this row depends on the kind. A pull request is placed
+	// by the automerge lanes' stage pass, whose own next full pass the sweep
+	// clock publishes (automerge.SweepState.NextFloorAt); an issue is
+	// triaged and claimed on the governor's kick. Naming the governor's kick
+	// for a PR counted down to a pass that does not stage PRs — the caption
+	// said "next pass in 5m" for days on a repo no stage pass reached
+	// (hivecommons/hive#25848), so a PR prefers the stage pass's clock and
+	// falls back to the governor's only before that clock has started.
+	nextAt, nextOK := parseGovernorNextKick(governor.NextKickAt)
+	if it.Kind == "pr" && !sweep.NextFloorAt.IsZero() {
+		nextAt, nextOK = sweep.NextFloorAt.UTC(), true
+	}
+	if nextOK {
+		n.NextPassAt = &nextAt
+		if left := nextAt.Sub(now); left > 0 {
 			n.NextPassInSeconds = int64(left / time.Second)
 		}
 	}

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/atomicfile"
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // ── durable claim ledger (hivecommons/hive#25906) ──────────────────────────
@@ -45,6 +47,9 @@ type clankerLaneClaimLedgerFile struct {
 	Claims   []clankerLaneClaim               `json:"claims,omitempty"`
 	Settled  map[string]clankerLaneSettlement `json:"settled,omitempty"`
 	Releases []clankerLaneReleaseRecord       `json:"releases,omitempty"`
+	// NoWork are the nothing-to-push outcomes recorded on pull request heads
+	// (clanker_lane_no_work.go), so a restart does not re-offer them.
+	NoWork map[string]clankerLaneNoWork `json:"no_work,omitempty"`
 }
 
 // setLedgerPath points the store at its durable ledger file and loads
@@ -122,6 +127,7 @@ func (st *clankerLaneClaimStore) readLedgerLocked(fi os.FileInfo) {
 	st.claims = claims
 	st.settled = settled
 	st.releaseLog = append([]clankerLaneReleaseRecord(nil), file.Releases...)
+	st.noWork = file.NoWork
 }
 
 // rememberStatLocked records the ledger file's stat after a read. fi nil
@@ -166,23 +172,14 @@ func (st *clankerLaneClaimStore) lockLedgerLocked() func() {
 		slog.Warn("lane claim ledger lock unavailable; claim stays process-local", "path", lockPath, "error", err)
 		return nil
 	}
-	deadline := time.Now().Add(clankerLaneClaimLockWait)
-	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if err != syscall.EWOULDBLOCK && err != syscall.EINTR {
-			_ = f.Close()
-			slog.Warn("lane claim ledger lock failed; claim stays process-local", "path", lockPath, "error", err)
-			return nil
-		}
-		if time.Now().After(deadline) {
-			_ = f.Close()
+	if err := filelock.LockExclusive(f, clankerLaneClaimLockWait); err != nil {
+		_ = f.Close()
+		if errors.Is(err, filelock.ErrBusy) {
 			slog.Warn("lane claim ledger lock timed out; claim stays process-local", "path", lockPath, "wait", clankerLaneClaimLockWait)
-			return nil
+		} else {
+			slog.Warn("lane claim ledger lock failed; claim stays process-local", "path", lockPath, "error", err)
 		}
-		time.Sleep(10 * time.Millisecond)
+		return nil
 	}
 	st.lockHeld = true
 	st.refreshLocked()
@@ -224,6 +221,7 @@ func (st *clankerLaneClaimStore) persistLocked() {
 		Claims:   claims,
 		Settled:  settled,
 		Releases: st.releaseLog,
+		NoWork:   st.noWork,
 	}, "", "  ")
 	if err != nil {
 		slog.Error("lane claim ledger marshal failed", "error", err)

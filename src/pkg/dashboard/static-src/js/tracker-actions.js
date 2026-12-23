@@ -29,7 +29,7 @@
       const it = rows[0];
       const total = Number(it.dco_total) || 0;
       const of = total > 0 ? ' of ' + total + ' commit' + (total === 1 ? '' : 's') : ' commit' + (Number(it.dco_unsigned) === 1 ? '' : 's');
-      return ' Before you do: ' + Number(it.dco_unsigned) + of + ' on ' + (rows.length > 1 ? 'the first of these' : 'this head') + ' lack a Signed-off-by (DCO). "Adopt as hive PR" is the separate choice for that; approving does not adopt.';
+      return ' Before you do: ' + Number(it.dco_unsigned) + of + ' on ' + (rows.length > 1 ? 'the first of these' : 'this head') + ' lack a Signed-off-by (DCO). "Adopt now" is the separate choice for that; approving does not adopt.';
     }
     const STAGE_TRACKER_ACTION_LABELS = {
       'decide:delegate': 'Let hive decide', 'decide:delegate-all': 'Let hive decide — all PRs', 'decide:delegate:rerun': 'Re-run decision', 'decide:approve': 'Approve', 'decide:direction': 'Give direction',
@@ -42,9 +42,11 @@
       'decide:release-filed-for-help': 'Let the filer work on it',
       'open:filed-for-help-setting': 'Release such issues after a wait…',
       'wf-dispatch': 'Send to agent',
-      'decide:adopt': 'Adopt (hive takes over)',
+      // Both decision ids are the one adopt offer; they share the one word
+      // (tracker-words.js) so the button, menu and chip never disagree.
+      'decide:adopt': STAGE_TRACKER_ADOPT_LABEL,
       'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…',
-      'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
+      'decide:adopt-now': STAGE_TRACKER_ADOPT_LABEL, 'decide:reroute': 'Reroute to another clanker',
       'decide:release-queue': 'Release to the fix queue (any lane may take it)',
       hold: 'Hold', release: 'Release hold', retry: 'Refresh from GitHub', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
       // This operator's own PR notices (#25219); the entry's label flips
@@ -504,6 +506,24 @@
       const dec = typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : null;
       const d = dec && dec.item && dec.item.decision_needed;
       const server = d && Array.isArray(d.options) ? d.options : [];
+      // The item whose payloads say what this row offers: the decision's
+      // own item (an ask may belong to a nested PR drawn on its issue
+      // row), else the row itself.
+      const src = (dec && dec.item) || item;
+      // One adopt entry per row, on the server-option path too. The ask
+      // lane lists the policy decide:adopt and, when the takeover payload
+      // also offers adoption, the takeover's decide:adopt-now among the
+      // decision options, while the row menu renders the takeover
+      // affordance itself below (stageTrackerTakeoverActions). So the
+      // policy decide:adopt is skipped when the takeover offer is live
+      // (the takeover entry is the one that renders), and a server
+      // decide:adopt-now is skipped on any row that carries a takeover
+      // payload (the hand-built entry below, with its consequence note,
+      // is the one that renders). Before, a row carrying both payload
+      // spellings drew two or three "Adopt now" entries posting different
+      // payloads.
+      const adoptTakenOver = typeof stageTrackerTakeoverAdoptNowOffered === 'function' && stageTrackerTakeoverAdoptNowOffered(src);
+      const rowHasTakeover = typeof stageTrackerTakeoverOf === 'function' && !!stageTrackerTakeoverOf(item);
       const out = [];
       for (const o of server) {
         // A server-marked lead (`lead`) heads the menu even when the
@@ -514,6 +534,8 @@
         // issue, hivecommons/hive#25797) is the row's answer and leads inline.
         const genericOnly = STAGE_TRACKER_GENERIC_ACTIONS.indexOf(o.action) >= 0 && !(o.lead && o.action === 'decide:close-issue');
         if (!o || !o.action || genericOnly || o.action.indexOf('decide:') !== 0 || (taken && taken[o.action] && !o.lead)) continue;
+        if (o.action === 'decide:adopt' && adoptTakenOver) continue;
+        if (o.action === 'decide:adopt-now' && rowHasTakeover) continue;
         const allowed = stageTrackerActionAllowed(o.action, ctx);
         const enabled = !!o.enabled && allowed.enabled;
         const why = enabled ? '' : (o.enabled ? allowed.why : (o.reason_if_disabled || 'Not available on this row'));
@@ -744,16 +766,28 @@
         out.push({ id: 'decide', label: 'Decide' + on + '…', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, submenu, target, sep: lead.length > 0 || triage });
       }
       // A nudged contributor PR the engine would adopt but for the owner's
-      // say-so (maintainer_policy: ask) offers Adopt (hivecommons/hive#14524).
+      // say-so (maintainer_policy: ask) offers the adopt action
+      // (hivecommons/hive#14524). The same offer also arrives as
+      // takeover.adopt_now; when it does, the takeover entry below is the
+      // one that renders, so the menu never shows two "Adopt now" rows.
       if (typeof stageTrackerBlockerActions === 'function') for (const a of stageTrackerBlockerActions(item, ctx)) out.push(a);
-      if (typeof stageTrackerAdoptOffered === 'function' && stageTrackerAdoptOffered(item) && !out.some(a => a.id === 'decide:adopt')) out.push({ id: 'decide:adopt', label: STAGE_TRACKER_ACTION_LABELS['decide:adopt'] + '…', hint: 'adoption', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
+      const adoptsNow = typeof stageTrackerTakeoverAdoptNowOffered === 'function' && stageTrackerTakeoverAdoptNowOffered(item);
+      if (!adoptsNow && typeof stageTrackerAdoptOffered === 'function' && stageTrackerAdoptOffered(item) && !out.some(a => a.id === 'decide:adopt')) out.push({ id: 'decide:adopt', label: STAGE_TRACKER_ACTION_LABELS['decide:adopt'] + '…', hint: 'adoption', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
       // The unclaimed-queue release, Adopt's takeover-free alternative
       // (hivecommons/hive#25040): offered wherever Adopt is, under the same
       // gate, so the two are never both hidden or both shown.
       if (typeof stageTrackerReleaseOffered === 'function' && stageTrackerReleaseOffered(item) && !out.some(a => a.id === 'decide:release-queue')) out.push({ id: 'decide:release-queue', label: STAGE_TRACKER_ACTION_LABELS['decide:release-queue'] + '…', hint: 'unclaimed fix queue', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
       // A PR waiting on a contributor's clanker offers Adopt now and Reroute
       // (hivecommons/hive#15038); each disabled with the server's reason.
-      if (typeof stageTrackerTakeoverActions === 'function') for (const a of stageTrackerTakeoverActions(item, ctx, ctx.nowMs)) out.push(a);
+      // One adopt entry per row, on this path too: when the row renders the
+      // policy ask (decide:adopt above — the takeover's offer not live), the
+      // takeover's disabled decide:adopt-now duplicate is skipped, so the
+      // menu never shows two "Adopt now" entries; the live path already
+      // keeps only the takeover's (the policy entry is suppressed above).
+      if (typeof stageTrackerTakeoverActions === 'function') for (const a of stageTrackerTakeoverActions(item, ctx, ctx.nowMs)) {
+        if (a.id === 'decide:adopt-now' && out.some(x => x.id === 'decide:adopt')) continue;
+        out.push(a);
+      }
       out.push(has('hold')
         ? { id: 'release', label: 'Release hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target }
         : { id: 'hold', label: 'Hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target });
@@ -964,7 +998,7 @@
       const tip = a.enabled ? String(a.hint || a.note || a.consequence || STAGE_TRACKER_ACTION_CONSEQUENCES[a.id] || '') : String(a.why || '');
       const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(item) : '';
       const state = a.enabled ? (tip ? ` title="${esc(tip)}"` : '') : ` aria-disabled="true" title="${esc(tip)}"`;
-      const tone = a.danger ? ' ham-menu-danger' : (a.companion ? ' ham-act-secondary' : ' ham-act-primary');
+      const tone = (typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(a) : (a.danger ? ' ham-menu-danger' : '')) || (a.companion ? ' ham-act-secondary' : ' ham-act-primary');
       // A pill that opens GitHub carries ↗ in place of the in-Hive ▸.
       const github = typeof stageTrackerActionOpensGitHub === 'function' && stageTrackerActionOpensGitHub(a);
       const where = github ? ' ham-act-github' : '';
@@ -1074,7 +1108,8 @@
       }
       // A hint stacks under the label (ham-menu-item-hinted) and wraps, so
       // the consequence line never overflows the menu (#15165).
-      return `${a.sep ? '<div class="ham-menu-sep" role="separator"></div>' : ''}<button type="button" role="menuitem" class="ham-menu-item${a.danger ? ' ham-menu-danger' : ''}${a.hint ? ' ham-menu-item-hinted' : ''}" data-ham-act="${esc(a.id)}" tabindex="-1"${dis}>${stageTrackerMenuTextHtml(a)}${a.hint ? `<span class="ham-menu-hint">${esc(a.hint)}</span>` : ''}</button>`;
+      const tone = typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(a) : (a.danger ? ' ham-menu-danger' : '');
+      return `${a.sep ? '<div class="ham-menu-sep" role="separator"></div>' : ''}<button type="button" role="menuitem" class="ham-menu-item${tone}${a.hint ? ' ham-menu-item-hinted' : ''}" data-ham-act="${esc(a.id)}" tabindex="-1"${dis}>${stageTrackerMenuTextHtml(a)}${a.hint ? `<span class="ham-menu-hint">${esc(a.hint)}</span>` : ''}</button>`;
     }
     // Pure: true when any action (or submenu action) carries a hint.
     function stageTrackerMenuHasHints(actions) {
@@ -1538,7 +1573,8 @@
       const shortLabel = { 'decide:queue-merge': 'Let hive merge', 'decide:merge-now': 'Merge now', 'decide:direction': 'Send back' };
       const primary = options && options.length ? (options.find(o => o.enabled) || options[0]) : null;
       const primaryText = primary ? (typeof stageTrackerActionText === 'function' ? stageTrackerActionText(primary, shortLabel[primary.id] || primary.label) : (shortLabel[primary.id] || primary.label)) : '';
-      const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primary.danger ? ' ham-menu-danger' : ''}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(primaryText)}</button>` : '';
+      const primaryTone = typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(primary) : (primary && primary.danger ? ' ham-menu-danger' : '');
+      const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primaryTone}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(primaryText)}</button>` : '';
       // Where the person leaves Hive: a 090 PR reviews its diff, every other
       // row opens on GitHub. Skipped when the primary already is that link.
       const mergeStage = item.kind === 'pr' && typeof STAGE_TRACKER_HUMAN_MERGE_STAGE === 'number' && Number(item.stage) === STAGE_TRACKER_HUMAN_MERGE_STAGE;
@@ -2493,12 +2529,13 @@
       for (const pl of plans || []) for (const a of pl.alternatives || []) if (a.action === action && a.enabled === false && a.reason_if_disabled) return a.reason_if_disabled;
       return '';
     }
-    // The plan gathers the PR live from GitHub (seconds). Revealing a
-    // row's decision options (the decision popover, the ⋯ menu, hovering or
-    // focusing its Let hive decide button) prefetches it; the click takes
-    // the prefetched answer when it is younger than the server's plan cache
-    // TTL (api_repo_item_decide_delegated_plan.go), else asks again — which
-    // the server's cache then answers at once (hivecommons/hive#15773).
+    // The plan gathers the PR live from GitHub. Revealing a row's decision
+    // options (the decision popover, the ⋯ menu, hovering or focusing its
+    // Let hive decide button) prefetches it; the click takes the prefetched
+    // answer when it is fresh, else asks again, which the server answers
+    // from its own cache for as long as the board still shows the row
+    // unchanged (hivecommons/hive#15773,
+    // api_repo_item_decide_delegated_plan_cache.go).
     const STAGE_TRACKER_PLAN_PREFETCH_MS = 30000;
     const _stageTrackerPlanPrefetch = new Map();
     function stageTrackerPlanRequestKey(req) { return req.url + '/plan ' + JSON.stringify(req.body); }
@@ -2582,7 +2619,37 @@
         const pl = await hit.promise;
         if (pl && !pl.error) return pl;
       }
-      return stageTrackerPostDelegatePlan(item, req, false);
+      // "Still reading" (reason slow) is the server's budget running out
+      // with its gather still going: ask again, which joins that gather,
+      // and say so in the open skeleton instead of failing the preview.
+      let pl = await stageTrackerPostDelegatePlan(item, req, false);
+      for (let i = 0; i < STAGE_TRACKER_PLAN_SLOW_RETRIES && pl && pl.reason === 'slow'; i++) {
+        stageTrackerDelegatePlanSlowNotice();
+        pl = await stageTrackerPostDelegatePlan(item, req, false);
+      }
+      return pl;
+    }
+    // The preview's server answers inside a budget (decisions.delegate.
+    // preview_budget, 3s by default). When GitHub is slower than that the
+    // answer is reason "slow" and the hive keeps reading: the dialog stays
+    // on its skeleton, the caption changes to say what is going on, and the
+    // request is repeated up to STAGE_TRACKER_PLAN_SLOW_RETRIES times before
+    // the inline error with Retry takes over.
+    const STAGE_TRACKER_PLAN_SLOW_RETRIES = 4;
+    const STAGE_TRACKER_PLAN_SLOW_CAPTION = 'GitHub is answering slowly. The hive is still reading…';
+    // Pure: the loading line once the preview is known to be slow.
+    function stageTrackerDelegatePlanSlowHtml() {
+      return '<span class="toast-spinner cue-acting-spin" aria-hidden="true"></span> ' + hiveDialogEscape(STAGE_TRACKER_PLAN_SLOW_CAPTION);
+    }
+    // Rewrites the loading line of every open preview skeleton; returns how
+    // many it changed (0 when no preview is open, as for a prefetch).
+    function stageTrackerDelegatePlanSlowNotice(root) {
+      root = root || (typeof document !== 'undefined' ? document : null);
+      if (!root || typeof root.querySelectorAll !== 'function') return 0;
+      const lines = root.querySelectorAll('.ham-plan-skeleton .ham-plan-loading');
+      let n = 0;
+      for (const el of lines || []) { el.innerHTML = stageTrackerDelegatePlanSlowHtml(); n++; }
+      return n;
     }
     // The preview opens at once as a skeleton (hivecommons/hive#15773):
     // the title, the subject the row already knows, "Asking the hive…" and
@@ -2648,6 +2715,8 @@
           return ['Could not preview ' + ref + ': ' + hive + ' did not answer (HTTP ' + pl.status + ' from the gateway in front of it).', 'The hive is restarting or its API was briefly unreachable; the gateway replaced its reply with a generic page. Retry in a few seconds.'];
         case 'not-open':
           return ['Could not preview ' + ref + ': ' + hive + ' reports it is no longer open.', pl.hint || (ref + ' was merged or closed after this row loaded, so there is nothing left to decide. Refresh the activity monitor.')];
+        case 'slow':
+          return ['Could not preview ' + ref + ' yet: ' + hive + ' is still reading it from GitHub.', pl.hint || 'GitHub is answering slowly. The hive keeps the answer once it has it; Retry shows it.'];
         case 'github':
           return ['Could not preview ' + ref + ': ' + hive + ' could not read it from GitHub' + tries + '.', (pl.hint || err) + (pl.hint ? ' (' + err + ')' : '')];
         case 'config':
@@ -2897,7 +2966,7 @@
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
         case 'decide:adopt': {
           const why = items.map(it => stageTrackerAdoptionTip(it)).filter(Boolean).join('\n');
-          return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
+          return (await hiveConfirm({ title: STAGE_TRACKER_ADOPT_LABEL + (items.length > 1 ? ' — ' + items.length + ' pull requests' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: STAGE_TRACKER_ADOPT_LABEL })) ? {} : null;
         }
         case 'claim:release': {
           // The reason is required and recorded in the claim ledger comment
@@ -2948,7 +3017,7 @@
     // login is interpolated into the wording.
     function stageTrackerAdoptNowConfirm(refs, authorOnline, preface) {
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
-      return { title: 'Adopt now', message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: 'Adopt now', danger: true };
+      return { title: STAGE_TRACKER_ADOPT_LABEL, message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: STAGE_TRACKER_ADOPT_LABEL, danger: true };
     }
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;

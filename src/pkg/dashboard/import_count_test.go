@@ -148,8 +148,20 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// and cycle counter the tracker row's stall_cycles fields and the
 	// stall-budget sweep read so a reason that keeps returning an item
 	// terminates in adopt, reroute or needs-human instead of ping-ponging
-	// (hivecommons/crux#210).
-	const maxDashboardInternalImports = 97
+	// (hivecommons/crux#210), plus pkg/checkdrift, the leaf snapshot of the
+	// last required-check drift sweep whose Findings() the /api/health/deep
+	// and health summary rows render so the board reads the same
+	// required/published pair the sweep recorded (hivecommons/pluk), plus
+	// pkg/filelock, the stdlib-only leaf every state lock file is taken
+	// through: the lane claim ledger uses its bounded wait in place of the
+	// loop it carried, and the health surfaces list the lock files it reports
+	// busy or replaced (hivecommons/hive#26101), plus
+	// pkg/deliveryhealth, the process-wide chat and notification delivery
+	// outcome registry whose Snapshot the notification_delivery health check
+	// and the hive_notification_* /metrics series read so a channel that
+	// silently stopped delivering is red on /api/health and /metrics
+	// (hivecommons/hive#26056).
+	const maxDashboardInternalImports = 100
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

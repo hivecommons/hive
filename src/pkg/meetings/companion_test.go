@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +21,8 @@ type fakeCompanionQuorum struct {
 	cmu          sync.Mutex
 	chunks       []string
 	audioErr     error
+	segments     []string
+	segmentErr   error
 	lines        []CompanionLine
 	tone         bool
 	speech       *CompanionSpeech
@@ -32,6 +36,20 @@ func (f *fakeCompanionQuorum) CompanionAudio(_ context.Context, nativeID, channe
 		return CompanionChunk{}, f.audioErr
 	}
 	f.chunks = append(f.chunks, nativeID+"/"+channel)
+	return CompanionChunk{Seq: seq}, nil
+}
+
+func (f *fakeCompanionQuorum) CompanionSegment(_ context.Context, nativeID, channel string, seq int, seg CompanionTextSegment) (CompanionChunk, error) {
+	f.cmu.Lock()
+	defer f.cmu.Unlock()
+	if f.segmentErr != nil {
+		return CompanionChunk{}, f.segmentErr
+	}
+	end := ""
+	if seg.SpeechEndMS != nil {
+		end = strconv.FormatInt(*seg.SpeechEndMS, 10)
+	}
+	f.segments = append(f.segments, fmt.Sprintf("%s/%s/%d/%d-%d/%s/%s", nativeID, channel, seq, seg.StartMS, seg.EndMS, end, seg.Text))
 	return CompanionChunk{Seq: seq}, nil
 }
 
@@ -295,6 +313,122 @@ func TestCompanionAudioRepliesAndEnd(t *testing.T) {
 	}
 }
 
+// TestCompanionTextSegments covers the text-segment relay
+// (QUORUM_COMPANION_TEXT_SEGMENTS, hivecommons/hive#25916): validation,
+// ownership, the gap answer and the not-live refusal mirror the audio
+// route, and the utterance reaches Quorum unchanged.
+func TestCompanionTextSegments(t *testing.T) {
+	q := newCompanionFake()
+	m := newTestManager(t, q, time.Minute)
+	ctx := context.Background()
+	mt, err := m.StartCompanion(ctx, validStart())
+	if err != nil {
+		t.Fatal(err)
+	}
+	speechEnd := int64(1900)
+	seg := CompanionTextSegment{StartMS: 1200, EndMS: 2100, SpeechEndMS: &speechEnd, Text: "hello Betty"}
+	if _, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelMic, 3, seg); err != nil {
+		t.Fatal(err)
+	}
+	if len(q.segments) != 1 || q.segments[0] != "qc1/mic/3/1200-2100/1900/hello Betty" {
+		t.Fatalf("segments = %v", q.segments)
+	}
+	// Without speech_end_ms the field stays absent, not zero.
+	plain := CompanionTextSegment{StartMS: 0, EndMS: 99, Text: "hi"}
+	if _, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelCall, 0, plain); err != nil {
+		t.Fatal(err)
+	}
+	if q.segments[1] != "qc1/call/0/0-99//hi" {
+		t.Fatalf("segment without speech_end_ms = %q", q.segments[1])
+	}
+	// The text seq counters are independent of the audio route's.
+	if _, err := m.CompanionAudio(ctx, mt.ID, "ana", false, CompanionChannelMic, 0, nil); err != nil {
+		t.Fatalf("audio after text = %v", err)
+	}
+	if _, err := m.CompanionSegment(ctx, mt.ID, "bob", false, CompanionChannelMic, 1, plain); !errors.Is(err, ErrCompanionNotYours) {
+		t.Fatalf("other user = %v", err)
+	}
+	if _, err := m.CompanionSegment(ctx, mt.ID, "owner", true, CompanionChannelMic, 1, plain); err != nil {
+		t.Fatalf("owner = %v", err)
+	}
+	for name, call := range map[string]func() error{
+		"bad channel": func() error {
+			_, err := m.CompanionSegment(ctx, mt.ID, "ana", false, "video", 0, plain)
+			return err
+		},
+		"negative seq": func() error {
+			_, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelMic, -1, plain)
+			return err
+		},
+		"end before start": func() error {
+			_, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelMic, 1, CompanionTextSegment{StartMS: 100, EndMS: 99, Text: "hi"})
+			return err
+		},
+		"negative start": func() error {
+			_, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelMic, 1, CompanionTextSegment{StartMS: -1, EndMS: 99, Text: "hi"})
+			return err
+		},
+		"negative speech end": func() error {
+			end := int64(-1)
+			_, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelMic, 1, CompanionTextSegment{StartMS: 0, EndMS: 99, SpeechEndMS: &end, Text: "hi"})
+			return err
+		},
+		"empty text": func() error {
+			_, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelMic, 1, CompanionTextSegment{StartMS: 0, EndMS: 99})
+			return err
+		},
+		"long text": func() error {
+			_, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelMic, 1, CompanionTextSegment{StartMS: 0, EndMS: 99, Text: strings.Repeat("x", CompanionSegmentMaxChars+1)})
+			return err
+		},
+	} {
+		if err := call(); !errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if len(q.segments) != 3 {
+		t.Fatalf("invalid segments reached Quorum: %v", q.segments)
+	}
+	// A gap answers the expected seq, like the audio route.
+	q.segmentErr = &ChunkGapError{Expected: 7}
+	var gap *ChunkGapError
+	if _, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelMic, 3, plain); !errors.As(err, &gap) || gap.Expected != 7 {
+		t.Fatalf("gap = %v", err)
+	}
+	// A Quorum with QUORUM_COMPANION_TEXT_SEGMENTS off answers 404, which
+	// reads as not found so the companion stops sending text.
+	q.segmentErr = ErrNotFound
+	if _, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelMic, 1, plain); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("feature off = %v", err)
+	}
+	q.segmentErr = nil
+
+	if _, err := m.CompanionSegment(ctx, "mtg-missing", "ana", false, CompanionChannelMic, 0, plain); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing = %v", err)
+	}
+	if _, err := m.EndCompanion(ctx, mt.ID, "ana", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CompanionSegment(ctx, mt.ID, "ana", false, CompanionChannelMic, 1, plain); !errors.Is(err, ErrNotLive) {
+		t.Fatalf("segment after end = %v", err)
+	}
+}
+
+// TestCompanionTextSegmentJSON pins the wire shape: the quorum route's
+// {start_ms, end_ms, speech_end_ms?, text} with speech_end_ms absent unless
+// the companion reported it.
+func TestCompanionTextSegmentJSON(t *testing.T) {
+	off, _ := json.Marshal(CompanionTextSegment{StartMS: 1200, EndMS: 2100, Text: "hi"})
+	if want := `{"start_ms":1200,"end_ms":2100,"text":"hi"}`; string(off) != want {
+		t.Fatalf("without speech_end_ms = %s, want %s", off, want)
+	}
+	speechEnd := int64(1900)
+	on, _ := json.Marshal(CompanionTextSegment{StartMS: 1200, EndMS: 2100, SpeechEndMS: &speechEnd, Text: "hi"})
+	if want := `{"start_ms":1200,"end_ms":2100,"speech_end_ms":1900,"text":"hi"}`; string(on) != want {
+		t.Fatalf("with speech_end_ms = %s, want %s", on, want)
+	}
+}
+
 // TestCompanionRepliesRelaySpeechAndCancelSpeech checks that speech and
 // cancel_speech reach the companion window unchanged when Quorum sends them
 // and are absent when it does not, while lines, next_seq, tone and state are
@@ -395,10 +529,11 @@ func TestCompanionRoutesRefuseOtherMeetings(t *testing.T) {
 }
 
 func TestClientCompanionRoutes(t *testing.T) {
-	var gotAuth, gotQuery string
+	var gotAuth, gotQuery, gotType, gotMethod string
 	var gotBody []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth, gotQuery = r.Header.Get("Authorization"), r.URL.RawQuery
+		gotAuth, gotQuery, gotMethod = r.Header.Get("Authorization"), r.URL.RawQuery, r.Method
+		gotType = r.Header.Get("Content-Type")
 		gotBody, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Query().Get("meeting_id") {
@@ -438,6 +573,32 @@ func TestClientCompanionRoutes(t *testing.T) {
 	}
 	if gotAuth != "Bearer tok" || gotQuery != "channel=mic&meeting_id=m1&seq=2" || string(gotBody) != "\x01\x02" {
 		t.Fatalf("request: auth=%q query=%q body=%v", gotAuth, gotQuery, gotBody)
+	}
+
+	// The text-segment route (QUORUM_COMPANION_TEXT_SEGMENTS): same query
+	// as audio, a JSON body, and quorum's answers mapped the same way.
+	speechEnd := int64(1900)
+	seg := CompanionTextSegment{StartMS: 1200, EndMS: 2100, SpeechEndMS: &speechEnd, Text: "hello Betty"}
+	sres, err := c.CompanionSegment(ctx, "m1", CompanionChannelMic, 3, seg)
+	if err != nil || sres.Seq != 2 || !sres.Duplicate {
+		t.Fatalf("segment = %+v, %v", sres, err)
+	}
+	wantBody, _ := json.Marshal(seg)
+	if gotAuth != "Bearer tok" || gotMethod != http.MethodPost || gotQuery != "channel=mic&meeting_id=m1&seq=3" ||
+		gotType != "application/json" || string(gotBody) != string(wantBody) {
+		t.Fatalf("segment request: auth=%q method=%q query=%q type=%q body=%s", gotAuth, gotMethod, gotQuery, gotType, gotBody)
+	}
+	var segGap *ChunkGapError
+	if _, err := c.CompanionSegment(ctx, "gap", CompanionChannelCall, 9, seg); !errors.As(err, &segGap) || segGap.Expected != 4 {
+		t.Fatalf("segment gap = %v", err)
+	}
+	// A Quorum with the feature off answers 404: the same not-found the
+	// companion treats as "this hive takes no text segments".
+	if _, err := c.CompanionSegment(ctx, "missing", CompanionChannelCall, 0, seg); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("segment feature off = %v", err)
+	}
+	if _, err := c.CompanionSegment(ctx, "garbled", CompanionChannelCall, 0, seg); err == nil {
+		t.Fatal("garbled segment reply should fail")
 	}
 	page, err := c.CompanionOutbox(ctx, "m1", -5)
 	if err != nil || page.NextSeq != 3 || len(page.Lines) != 1 || page.Lines[0].Text != "hi" || !page.Tone || gotQuery != "after=0&meeting_id=m1" {

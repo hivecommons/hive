@@ -665,8 +665,8 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # Bump note: see src/docs/cli-pins.md (quorum row); update QUORUM_VERSION and
 # QUORUM_SHA256 together from the release's quorum.mjs.sha256, and
 # QUORUM_DAVEY_VERSION from quorum's package-lock.json.
-ARG QUORUM_VERSION=v0.7.4
-ARG QUORUM_SHA256=653c70d52c96db498e374fff4a2bd06f8e78a76cb0fc366de1612e0d244c6152
+ARG QUORUM_VERSION=v0.7.5
+ARG QUORUM_SHA256=755a77eafb31993db64b460959724746ea8296cbc27df9ad051cfa7cb26aa36e
 ARG QUORUM_DAVEY_VERSION=0.1.12
 RUN if [ -n "${QUORUM_VERSION}" ]; then \
       test -n "${QUORUM_SHA256}" || { echo "QUORUM_SHA256 is required with QUORUM_VERSION" >&2; exit 1; } && \
