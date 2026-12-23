@@ -1,0 +1,202 @@
+package automerge
+
+// Bounded CI re-runs for heads nobody will push to, and required checks that
+// never report (hivecommons/hive#26368, hivecommons/hive#26370).
+//
+// The stage pass already re-runs a cancelled required check on an approved
+// head (automerge_cancelled_check_rerun.go). Three waits were left to a
+// person who was never told:
+//
+//   - A worker looked at a red head and reported that nothing needs to
+//     change. Its finding hid the pull request from the fix lanes, and the
+//     re-run it recommended was nobody's job.
+//   - An optional check timed out. The merge gate holds on it
+//     (auto_merge.ci_awareness.block_on_failed_runs) and nothing re-ran it.
+//   - A required check name no job produces, for example after a matrix rename.
+//     The head read "required check missing" forever, as if CI were slow.
+//
+// The first two are re-run at most auto_merge.ci_rerun.max_per_head times, and
+// only where auto_merge.ci_rerun.enabled is set: it is off by default. A
+// cancelled run is never re-run, since GitHub does not say whether a person
+// cancelled it; a head only cancelled runs hold back is parked with them named.
+// While a re-run is going the pull request reads as CI pending. Once the
+// budget is spent, or where GitHub refuses the re-run, it is parked at 085
+// with the reason. An unfinished optional run keeps blocking the merge
+// throughout: it is not known to have passed. Nothing here pushes a commit or
+// updates a branch, because a new head voids the approvals on the old one.
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/cistatus"
+	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+)
+
+// CIRerunPolicy is the live auto_merge.ci_rerun policy. The zero value is off:
+// an engine built without cmd/hive's wiring re-runs nothing.
+type CIRerunPolicy struct {
+	Enabled bool
+	// MaxPerHead bounds the re-runs of one workflow run on a head.
+	MaxPerHead int
+	// RequiredCheckReportGrace is how long a required check may stay
+	// unreported on a head whose runs all finished. 0 is off.
+	RequiredCheckReportGrace time.Duration
+	// NoChangeReported reports whether a worker's "nothing to change" stands
+	// for the pull request (repo "owner/name") at head.
+	NoChangeReported func(repo string, number int, head string) bool
+}
+
+// ciRerunTransport is the optional transport hook for the bounded re-runs
+// (hgithub.Client, ci_head_rerun.go).
+type ciRerunTransport interface {
+	RerunNoChangeHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (hgithub.CIShutdownRerunOutcome, error)
+	RerunUnfinishedOptionalHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (hgithub.CIShutdownRerunOutcome, error)
+}
+
+const workflowRunActionRequired = "action_required"
+
+func (c *Engine) currentCIRerunPolicy() CIRerunPolicy {
+	if c == nil || c.ciRerunPolicy == nil {
+		return CIRerunPolicy{}
+	}
+	return c.ciRerunPolicy()
+}
+
+// rerunUnattendedCI re-runs the red CI on obs's head when nobody will push to
+// it. running means a re-run is going: obs.Reason then says so and the pull
+// request reads as CI pending. parked is the 085 reason when the re-run was
+// refused, its budget is spent, or only cancelled runs are left.
+func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, verdict stageVerdict) (running bool, parked string) {
+	policy := c.currentCIRerunPolicy()
+	if !policy.Enabled || obs == nil || c.transport == nil || verdict.Terminal || verdict.Human ||
+		obs.Err || obs.Owner == "" || obs.Repo == "" || obs.Number <= 0 || obs.HeadSHA == "" {
+		return false, ""
+	}
+	hook, ok := c.transport.(ciRerunTransport)
+	if !ok {
+		return false, ""
+	}
+	fullRepo := obs.Owner + "/" + obs.Repo
+	red := classifyCIReason(obs.Reason) == ciReasonRed
+	unfinished, isUnfinished := prstage.UnfinishedRuns(obs.Reason)
+	noChange := !isUnfinished && policy.NoChangeReported != nil &&
+		(red || strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")) &&
+		policy.NoChangeReported(fullRepo, obs.Number, obs.HeadSHA)
+	if !isUnfinished && !noChange {
+		// Also on a red head: once a no-change record lifts, the red is a
+		// fixer's again and the missing permission is not what blocks it.
+		c.clearRerunUnauthorized(ctx, obs)
+		return false, ""
+	}
+	// The red belongs to somebody already: an incident, the base branch, or a
+	// maintainer who has to admit a fork. A held pull request is a person's.
+	if obs.SharedCIIncident > 0 || len(obs.BaseRedChecks) > 0 || len(obs.ForkGuardChecks) > 0 ||
+		obs.Detail.HumanChangeRequestHead == obs.HeadSHA || obs.Hold != nil || c.humanHeld(obs.Labels) {
+		return false, ""
+	}
+	rerun, cause := hook.RerunNoChangeHead, "no change reported"
+	if isUnfinished {
+		rerun, cause = hook.RerunUnfinishedOptionalHead, "unfinished optional run"
+	}
+	out, err := rerun(ctx, fullRepo, obs.Number, obs.HeadSHA, obs.Author, policy.MaxPerHead)
+	if err != nil {
+		c.warn("stage labels: CI re-run could not be attempted", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "cause", cause, "error", err)
+		return false, ""
+	}
+	switch {
+	case out.Rerun || out.Waiting:
+		if out.Rerun {
+			c.info("stage labels: CI re-run started", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "cause", cause, "max_per_head", policy.MaxPerHead)
+		}
+		c.clearRerunUnauthorized(ctx, obs)
+		obs.Reason = prstage.StageReasonCIRerunRunning
+		obs.LaneReason = obs.Reason
+		return true, ""
+	case out.Skipped == hgithub.CIRerunSkippedForbidden:
+		action := fmt.Sprintf("A person with write access re-runs the failed jobs from https://github.com/%s/pull/%d/checks . "+
+			"To let the hive do it, the App owner grants the App Actions read and write and the installation owner accepts the update. "+
+			"The hive asks GitHub again at most once an hour and does not push a commit to restart CI, because a new head voids the approvals on this one.",
+			fullRepo, obs.Number)
+		return false, c.markUnauthorized(ctx, obs.Display, obs.Owner, obs.Repo, observationPR(obs), obs.Number, obs.HeadSHA,
+			prstage.UnauthorizedStepRerunCI, unauthorizedPermissionActionsWrite, action)
+	case out.Skipped == hgithub.CIRerunSkippedExhausted, out.Skipped == hgithub.CIRerunSkippedCancelled:
+		names := unfinished
+		if out.Detail != nil && len(out.Detail.Runs) > 0 {
+			names = out.Detail.Runs
+		}
+		prefix := prstage.StageReasonCIRerunExhaustedPrefix
+		if out.Skipped == hgithub.CIRerunSkippedCancelled {
+			c.clearRerunUnauthorized(ctx, obs)
+			prefix = prstage.StageReasonCIRerunCancelledPrefix
+		}
+		return false, prefix + ciJoinNames(names)
+	}
+	c.debug("stage labels: CI re-run not taken", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "cause", cause, "skipped", out.Skipped)
+	return false, ""
+}
+
+// observationPR is the part of a pull request the unauthorized mark reads.
+func observationPR(obs *stageObservation) *gh.PullRequest {
+	pr := &gh.PullRequest{Head: &gh.PullRequestBranch{SHA: gh.Ptr(obs.HeadSHA)}}
+	for _, name := range obs.Labels {
+		pr.Labels = append(pr.Labels, &gh.Label{Name: gh.Ptr(name)})
+	}
+	return pr
+}
+
+// clearRerunUnauthorized takes the unauthorized mark off a head whose CI no
+// longer needs the re-run GitHub refused.
+func (c *Engine) clearRerunUnauthorized(ctx context.Context, obs *stageObservation) {
+	if hasLabelFold(obs.Labels, unauthorizedLabel) && c.gh != nil {
+		c.clearUnauthorized(ctx, obs.Display, obs.Owner, obs.Repo, observationPR(obs), obs.Number, prstage.UnauthorizedStepRerunCI)
+	}
+}
+
+// nameUnreportedRequiredCheck turns `required-check-missing:<name>` into
+// `required-check-never-reported:<name>` on an approved head when waiting
+// cannot help: the hive has known the head for the configured grace, at least
+// one workflow run exists on it, and every run has finished without producing
+// the check. The name branch protection asks for is then one no job reports,
+// which only a maintainer can fix. A head with a run held for approval keeps
+// its own reason. A head already parked this way stays parked on a pass that
+// cannot read the runs.
+func (c *Engine) nameUnreportedRequiredCheck(ctx context.Context, obs *stageObservation, verdict stageVerdict) bool {
+	grace := c.currentCIRerunPolicy().RequiredCheckReportGrace
+	if grace <= 0 || obs == nil || verdict.Terminal || obs.Err || obs.HeadSHA == "" || len(obs.HeldWorkflowRuns) > 0 ||
+		!obs.Detail.VerdictKnown || !obs.Detail.Verdict.Approved {
+		return false
+	}
+	name, ok := cistatus.CutRequiredCheckMissing(obs.Reason)
+	if !ok || name == "" {
+		return false
+	}
+	seen, ok := c.headSightingsOrShared().FirstSeen(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	if !ok || c.now().Sub(seen) < grace {
+		return false
+	}
+	reason := requiredCheckNeverReportedPrefix + name
+	runs, err := c.ciHeadRuns(ctx, obs.Owner, obs.Repo, nil, obs.HeadSHA)
+	if err != nil {
+		rec, had := c.stageStoreOrShared().Get(stageKey(obs.Owner, obs.Repo, obs.Number))
+		if !had || rec.Reason != reason || !strings.EqualFold(rec.ActivityHead, obs.HeadSHA) {
+			return false
+		}
+	} else {
+		if len(runs) == 0 {
+			return false
+		}
+		for _, r := range runs {
+			if !strings.EqualFold(r.GetStatus(), "completed") || strings.EqualFold(r.GetConclusion(), workflowRunActionRequired) {
+				return false
+			}
+		}
+	}
+	obs.Reason = reason
+	obs.LaneReason = reason
+	return true
+}

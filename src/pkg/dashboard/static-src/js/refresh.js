@@ -612,6 +612,7 @@
       window._lastDoctors = data.doctors || [];
       window._lastClankerAgents = data.clankerAgents || [];
       window._lastUnregisteredClankerRoles = data.unregisteredClankerRoles || [];
+      window._lastClankerRoleCadences = data.clankerRoleCadences || [];
       window._configuredAgents = data.configuredAgents || [];
       window._lastRuns = dashboardRunsFromStatus(data);
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';

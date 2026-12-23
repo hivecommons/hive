@@ -24,6 +24,8 @@ type BasePreparationStore struct {
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
 	items map[string]basePreparation
+	// stacks are the merge-train stacks beside this store (trainStacks).
+	stacks *mergeTrainStacks
 }
 
 type preparationCandidate struct {

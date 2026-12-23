@@ -4,11 +4,12 @@ import (
 	"strconv"
 	"strings"
 
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// basePreparationQueuedPrefix is the lane reason of a PR parked in the base
-// preparation train behind its front (automerge_base_preparation.go). The
+// basePreparationQueuedPrefix is the lane reason of a PR parked in the
+// base-refresh merge train behind its front (automerge_base_preparation.go). The
 // stage engine files every base-refresh reason under 050 whether or not the
 // head already holds a verdict, so the 050 caption composed from the stage
 // alone reads "waiting for a verdict" next to a Review 5/5 approved chevron
@@ -24,7 +25,7 @@ func stageTrackerApplyTrainQueuedCaption(it *StageTrackerItem) {
 	if it == nil || it.Kind != "pr" || stageByNumber(it.Stage) != stagelabels.ReviewPending {
 		return
 	}
-	if !strings.HasPrefix(strings.TrimSpace(it.Reason), basePreparationQueuedPrefix) {
+	if reason := strings.TrimSpace(it.Reason); !strings.HasPrefix(reason, basePreparationQueuedPrefix) && !strings.HasPrefix(reason, stageengineprstage.MergeTrainStackReasonPrefix) {
 		return
 	}
 	if !stageTrackerActivityOnHead(it, it.ReviewActivity) || it.ReviewActivity.State != "approved" {
