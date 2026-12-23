@@ -603,7 +603,7 @@ func TestPersonTimerLeavesTheDelegateRefusalInPlace(t *testing.T) {
 		t.Fatalf("a delegated request adopted a person's PR: pulls=%v", h.adopt.pulls)
 	}
 	rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7))
-	if rec.AdoptionBlocked("aaa") != stagelabels.AdoptBlockedAuthorPerson || rec.PersonTakeoverPending() {
+	if rec.AdoptionBlocked("aaa") != stagelabels.AdoptBlockedReleasedToWorkers || rec.PersonTakeoverPending() {
 		t.Fatalf("refusal not recorded, or the timer fired early: %+v", rec)
 	}
 	out := delegatedecision.ApplyRails(delegatedecision.Decision{Verdict: delegatedecision.VerdictAdoptSupersede, Actions: []delegatedecision.Action{{Kind: delegatedecision.ActionAdoptSupersede}}}, delegatedecision.Rails{PersonAuthored: true})

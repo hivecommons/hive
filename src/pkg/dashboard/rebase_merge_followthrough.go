@@ -424,6 +424,10 @@ type StageTrackerRebase struct {
 	Delivered bool `json:"delivered,omitempty"`
 }
 
+// stageTrackerRebaseQueuedWord leads the rebase text while no worker holds the
+// attempt.
+const stageTrackerRebaseQueuedWord = "Rebase queued"
+
 // applyRebaseAttempts stamps rebase onto PR rows with an open conflict
 // episode in the fixer's attempts ledger; a dispatched attempt names the
 // fixer and how long it has waited at now (hivecommons/hive#16023).
@@ -443,6 +447,11 @@ func applyRebaseAttempts(items []StageTrackerItem, now time.Time) {
 		}
 		it.Rebase = &StageTrackerRebase{Attempt: min(max(a.Count(), 1), rebasemerge.MaxRebaseAttempts), Max: rebasemerge.MaxRebaseAttempts, Exhausted: a.Exhausted(), Head: rebaseMergeShortSHA(a.Head()), Text: rebasemerge.AttemptTextAt(a, now),
 			Delivered: !a.Exhausted() && a.Delivered()}
+		if !a.Exhausted() && !it.Rebase.Delivered {
+			// Counted or routed, but no worker has it: "Rebasing" would name
+			// work nobody is doing (hivecommons/hive#26488).
+			it.Rebase.Text = stageTrackerRebaseQueuedWord + strings.TrimPrefix(it.Rebase.Text, "Rebasing")
+		}
 	}
 }
 

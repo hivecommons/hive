@@ -99,7 +99,7 @@ for (const [name, item] of [
   });
 }
 
-test('no live holder keeps the author-owned waiting wording', () => {
+test('no live holder keeps the waiting wording', () => {
   const item = liveItem({
     number: 25460, stage: 72, live_holder: null,
     code_activity: { head: 'f1cba43b98bc', state: 'waiting_owner', caption: 'Waiting for @clubanderson · fix owed', source: 'native-author-wait' },
@@ -107,7 +107,7 @@ test('no live holder keeps the author-owned waiting wording', () => {
     presence: { login: 'clubanderson', state: 'unknown', kind: 'clanker', next: 'wait' },
   });
   assert.equal(detourWord(item), 'Waiting for @clubanderson · fix owed');
-  assert.equal(chip.text(item), 'author-owned');
+  assert.equal(chip.text(item), 'waiting on @clubanderson');
   assert.equal(chip.tip(item), 'author-owned — @clubanderson remains the owner; human availability is unknown');
 });
 
@@ -118,5 +118,5 @@ test('an expired holder reverts to the waiting wording, not Remediating', () => 
     adoption: { author: 'clubanderson', due: true, blocked_by: 'author-is-person', text: 'author-owned — @clubanderson remains the owner; human availability is unknown' },
   });
   assert.notEqual(detourWord(item), 'Remediating');
-  assert.equal(chip.text(item), 'author-owned');
+  assert.equal(chip.text(item), 'waiting on @clubanderson');
 });

@@ -159,8 +159,14 @@ func stageTrackerReworkOwedBy(it StageTrackerItem) string {
 // ("Rebase failed · 2/2 — needs a person") has handed the head back, so it
 // neither makes the next move the hive's nor keeps a second writer off the
 // branch (hivecommons/hive#25969).
+//
+// An attempt that is only counted or routed is nobody's yet: it holds nothing
+// (hivecommons/hive#26488). A rebase the merge train asked for does.
 func stageTrackerRebaseInHand(it StageTrackerItem) bool {
-	return it.Rebase != nil && !it.Rebase.Exhausted
+	if it.Rebase == nil || it.Rebase.Exhausted {
+		return false
+	}
+	return it.Rebase.Delivered || (it.LeftTrain != nil && it.LeftTrain.Why == "rebasing")
 }
 
 // stageTrackerAuthorDCOReason reports a lane reason that asks the author to
