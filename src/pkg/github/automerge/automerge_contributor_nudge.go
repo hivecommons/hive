@@ -591,7 +591,11 @@ func adoptionBound(rec stagelabels.Record, obs stageObservation, policy StageLab
 // head anyway (adoptionBound) the nudge is recorded, so the adoption clock
 // runs, and dispatched to the relay, but the GitHub comment is withheld
 // (hivecommons/hive#18872); it is posted later if adoption does not happen.
-func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, presence ContributorPresence, hasPresence bool, now time.Time) (int, error) {
+// prevRec / hadPrev are the stage record as this pass started from it, before
+// the pass's verdict write replaced a merge-train seat with the lane's own
+// reason: the train-member withhold reads the seat from that record, because
+// the post-write record can no longer carry it.
+func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store, key string, prevRec stagelabels.Record, hadPrev bool, obs stageObservation, policy StageLabelPolicy, presence ContributorPresence, hasPresence bool, now time.Time) (int, error) {
 	rec, ok := store.Get(key)
 	if !ok || obs.Author == "" {
 		return 0, nil
@@ -620,7 +624,7 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 			return 0, nil
 		}
 	}
-	if c.withholdsTrainMemberRework(rec, obs, checks, asks, human) {
+	if hadPrev && c.withholdsTrainMemberRework(prevRec, obs, checks, asks, human) {
 		// A merge-train member waiting its turn whose only problem is its
 		// base (hivecommons/hive#26263): the train rebases it when it
 		// reaches the front, so no nudge, no fix task, no queue entry — a
@@ -756,7 +760,11 @@ const baseConflictAsk = "the branch conflicts with the base and needs a rebase"
 // the front, so no nudge, no fix task, no queue entry — a worker's rebase
 // would only go stale on the next sibling merge. The rule is the one #26363
 // landed, hgithub.DecideMergeTrainHandout, read here from the stage
-// record's seat. checks / asks / human are the nudge's diagnosis: anything
+// record's seat — the record as the pass started from it, not the one the
+// pass's verdict write just produced: a seated member the lane now reports
+// "conflicting" has its seat reason replaced by that lane reason before the
+// nudge runs, so the post-write record can never carry the seat the withhold
+// is deciding on. checks / asks / human are the nudge's diagnosis: anything
 // beyond the base-conflict ask means the member has a problem of its own
 // and is nudged as today (the issue's rule 2) — the asks filter is the
 // base-only reading, because nudgeDiagnosis maps exactly the base-only
