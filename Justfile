@@ -3056,7 +3056,12 @@ contribute-hive backend="" mode="docker": check-version
       # in the cleanup trap below, after the logs have been read.
       OMP_SYNC_PID=""
       CLAUDE_RESTAGE_PID=""
-    IMAGE_UPDATE_MARKER=""
+      # #26601: both are set here, not only in the opt-in auto-update block
+      # below, because cleanup_container reads them on every exit path and
+      # the recipe runs under `set -u`: an unassigned IMAGE_UPDATE_PID made
+      # every launch (auto-update off) fail in the cleanup trap.
+      IMAGE_UPDATE_MARKER=""
+      IMAGE_UPDATE_PID=""
       cleanup_container() {
         "$RUNTIME" rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
         # #25178: the Linux loopback gateway forwarder lives exactly as long

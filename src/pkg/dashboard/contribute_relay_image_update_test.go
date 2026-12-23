@@ -281,6 +281,21 @@ func TestContributeHiveStartsAndStopsTheImageUpdateWatcher(t *testing.T) {
 			t.Errorf("contribute-hive does not contain %s", want)
 		}
 	}
+	// The recipe runs under `set -u` and cleanup_container reads
+	// IMAGE_UPDATE_PID on every exit path, while it is assigned only in the
+	// opt-in block: without an initializer here every launch with
+	// auto-update off died on an unbound variable in the cleanup trap.
+	for _, want := range []string{`IMAGE_UPDATE_MARKER=""`, `IMAGE_UPDATE_PID=""`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("contribute-hive does not initialize %s before cleanup_container reads it", want)
+		}
+	}
+	// The initializer must come before the function that reads it.
+	init := strings.Index(src, `IMAGE_UPDATE_PID=""`)
+	read := strings.Index(src, `kill "${IMAGE_UPDATE_PID}"`)
+	if init < 0 || read < 0 || init > read {
+		t.Errorf("IMAGE_UPDATE_PID is not initialized before cleanup_container reads it")
+	}
 	lib, err := os.ReadFile(relayImageUpdateLib)
 	if err != nil {
 		t.Fatal(err)
