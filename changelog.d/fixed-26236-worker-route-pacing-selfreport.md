@@ -1,0 +1,1 @@
+- A GitHub pacing refusal or 502/503/504 behind a worker route's 5xx answer (the review-verdict route's PR read, say) no longer files an `unclassified_error_repeated` fleet report; the error stays in local logs while the verdict client holds its review across the outage and redelivers (#26236).

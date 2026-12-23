@@ -5117,6 +5117,23 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		checks[healthCheckWebhooks] = wh
 	}
 
+	// Chat and notification delivery (#26056): a dead bot token or a run of
+	// dropped sends degrades the verdict instead of hiding in deduped logs.
+	if st, detail, ok := notificationDeliveryCheck(); ok {
+		checks[healthCheckNotificationDelivery] = map[string]any{"status": st, "detail": detail}
+		switch st {
+		case "fail":
+			failCount++
+			if overall == "ok" {
+				overall = "degraded"
+			}
+		case "warn":
+			if overall == "ok" {
+				overall = "degraded"
+			}
+		}
+	}
+
 	// 12. Queue trend (is work being processed?)
 	s.statusMu.RLock()
 	if s.status != nil {
@@ -6572,6 +6589,17 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 	// the header pill and DeepHealth — the hive works on polling.
 	if st, detail, _ := s.webhookHealthCheck(); st != "" {
 		checks = append(checks, check{Name: healthCheckWebhooks, Status: st, Detail: detail})
+	}
+
+	// Chat and notification delivery (#26056); see health_notification_delivery.go.
+	if st, detail, ok := notificationDeliveryCheck(); ok {
+		checks = append(checks, check{Name: healthCheckNotificationDelivery, Status: st, Detail: detail})
+		switch st {
+		case "fail":
+			fails++
+		case "warn":
+			warns++
+		}
 	}
 
 	// 8. Queue
