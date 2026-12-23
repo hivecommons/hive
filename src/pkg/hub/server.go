@@ -5296,9 +5296,12 @@ func (s *HubServer) saveLoop() {
 	defer close(s.saveLoopDone)
 	// Liveness ticker for /readyz (#26022): saves are event-driven, so save
 	// timestamps alone cannot tell "nothing to save" from "the loop is
-	// wedged". The tick stamps readiness state only — no flush, no write.
-	// A tick that lands while the debounce delay below is running waits in
-	// the ticker's one-slot channel and is drained by the next select.
+	// wedged". The tick stamps readiness state and re-attempts a failed save
+	// (retryFailedRegistrySave, so readiness recovers without inbound
+	// traffic); it never flushes a clean state, so an idle hub does no
+	// registry writes. A tick that lands while the debounce delay below is
+	// running waits in the ticker's one-slot channel and is drained by the
+	// next select.
 	tick := time.NewTicker(probeSaveLoopTickInterval)
 	defer tick.Stop()
 	s.stampSaveLoopTick()
@@ -5317,6 +5320,7 @@ func (s *HubServer) saveLoop() {
 		case <-s.saveCh:
 		case <-tick.C:
 			s.stampSaveLoopTick()
+			s.retryFailedRegistrySave()
 			continue
 		}
 		s.stampSaveLoopTick()
