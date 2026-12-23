@@ -137,7 +137,7 @@ func TestAdoptNowTakesOverOwnerAuthoredPR(t *testing.T) {
 	if len(h.adopt.pulls) != 0 {
 		t.Fatalf("request adopted an owner's PR: pulls=%v", h.adopt.pulls)
 	}
-	if rec, _ := store.Get(key); rec.AdoptionBlocked("aaa") != "author-is-person" {
+	if rec, _ := store.Get(key); rec.AdoptionBlocked("aaa") != "released-to-workers" {
 		t.Fatalf("refusal not recorded: %+v", rec)
 	}
 

@@ -11,6 +11,85 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.388.0)
+
+### Added
+
+- The clanker lane claim store (the claim/renew/release/expiry/settlement protocol behind `/api/contribute/role-work` and its durable ledger) now has a Spin model in `src/formal/lane-claims/`, per the formal-verification workstream: five protocol invariants are verified exhaustively in CI, the accepted ledger lock-timeout double claim is pinned as a documented counterexample, and the pre-fix counterexample of a claim surviving its item's close (#25952) is preserved ([#26019](https://github.com/hivecommons/hive/issues/26019)).
+
+### Fixed
+
+- The duplicate-fix sweep no longer closes a pull request that also fixes an issue the earlier pull request does not, so that issue keeps its only fix ([#26308](https://github.com/hivecommons/hive/issues/26308)).
+
+## 2026-12-23 (v6.387.0)
+
+### Added
+
+- Settings → Hub → Hub settings has a new Priority items card: an owner can turn the priority items rule on or off and edit whose stars count, the label rules and the starvation guard (`hub.priority_items`) without editing `hive.yaml`, and the change applies without a restart ([#26449](https://github.com/hivecommons/hive/issues/26449)).
+
+### Changed
+
+- Activity Monitor rows now say what holds an item, and only while it is true: a fully reviewed pull request that is not in the merge queue wears one pill naming its blocker and what clears it (for example *held by the needs-human label · remove it to merge*); the `?` producer icon, the *held back* pill on issues that already show their pull request, and *unknown* fragments are gone; *needs rebase* follows GitHub's merge state for the current head; and every *Needs human* control, ready-for-human-merge rows included, lists its actions in one order and leaves out *Let hive decide* while a sentinel alert only a person can clear is open ([#26485](https://github.com/hivecommons/hive/issues/26485)).
+
+### Fixed
+
+- The ClankeR adjudication lane no longer answers HTTP 500 between a hive's restart and its first eval cycle: a work list that is not written yet now reads as an empty lane with a reason, and claims that outlived the restart are kept. A work list that really cannot be read or written now logs the file and the error ([#26530](https://github.com/hivecommons/hive/issues/26530)).
+
+## 2026-12-23 (v6.386.4)
+
+### Fixed
+
+- A returned pull request that still needs work no longer waits all day behind one worker's "nothing to change" report. The report now lifts as soon as CI finishes red after it, and otherwise ends after `governor.labels.stage.contributor_grace_online` (default 2h, doubled for each repeat on the same head, at most a day), so any worker, the author's included, is offered the pull request again. **Release to the fix queue** clears such a report at once; before, the report kept a released pull request withheld. Activity Monitor rows say who holds a returned pull request and until when instead of "author-owned", name the failed check instead of "Review · not started", end an agent's deferral after the same time, and say "Rebasing" only while a worker has the rebase (#26488).
+
+## 2026-12-23 (v6.386.3)
+
+### Changed
+
+- The hive's own issue order reads priority items. The list the hive's agents are kicked with now puts an issue an owner starred, an end-user's issue and an issue with a high-priority label first, with one ordinary issue after every `hub.priority_items.ordinary_after` of them (default 3), the same rule the scanner and reviewer lanes already follow. It changes order only, and `hub.priority_items.enabled: false` restores the earlier order ([#26442](https://github.com/hivecommons/hive/issues/26442)).
+
+## 2026-12-23 (v6.386.2)
+
+### Fixed
+
+- The contribute-ws fix queue logs a GitHub API pacing refusal of its PR reads (title/URL/head, base ref, state and queued-reason recheck) at Debug instead of Warn: below the API critical reserve every read is refused until the reset while the dispatch loops keep asking, which logged one Warn per pass (1968 in ten minutes on the reporting hive) and self-reported as an unclassified repeated error (hivecommons/hive#26465) — the same stand-down the verify-close sweep and the open-PR guard already apply.
+- **"Let hive decide" previews pull requests again, also while GitHub's rate limit is used up** ([#26489](https://github.com/hivecommons/hive/issues/26489)). On a hive with a long review history every preview of a pull request waited about 30 seconds for a stage-tracker build, well past the preview's 3-second budget, so the dialog ended in "still reading it from GitHub" and its button stayed off. The build read the prose of every stored review verdict again for each pull request on the board; it now reads only that pull request's verdicts, which also takes a large share of CPU load off such a hive. The preview uses the tracker rows already published instead of building its own. When GitHub refuses the read or is slower than `decisions.delegate.preview_budget`, a click is answered from the hive's own board: the dialog says why, when a rate limit resets and what was not read, and offers no merge button. When there is no board row to preview from, the message names a rate limit only if one is in force, and says until when the hive goes on reading.
+
+## 2026-12-23 (v6.386.1)
+
+### Fixed
+
+- fix(crux): force-close substrate bridge when graceful shutdown stalls (#26509)
+
+## 2026-12-23 (v6.386.0)
+
+### Added
+
+- The crux lanes broker now logs connection state changes, capacity rejections, exhausted compare-and-set retries and recoveries (Warn level, set from `crux serve`), counts claims, acks, nacks, retries, capacity rejections and conflicts in the `crux.lanes.operations` OpenTelemetry counter, logs the underlying cause of every failed lane request server-side, and reports the broker's NATS connection state as a degraded `lanes` field on the `crux serve` health endpoint, so a NATS outage is no longer invisible while lane claims fail (#26096).
+- The Substrate runtime's `snapshot_on_idle` snapshot is now resumed on the agent's next kick (same atespace and pinned image) instead of every kick cold-booting a new actor; the suspended actor's template is kept with it and reclaimed together when superseded, and a failed resume leaves the snapshot for the next kick ([#26155](https://github.com/hivecommons/hive/issues/26155)).
+- The hub's cap on contributor relay WebSockets, previously fixed at 50, is now the `contribute.max_relay_connections` setting (default 50, at most 1000), so an operator can raise it ahead of a growing relay fleet; a refused dial's 503 now names the cap and the setting ([#26297](https://github.com/hivecommons/hive/issues/26297)).
+- **The Activity Monitor shows which rows the hive hands out first** ([#26443](https://github.com/hivecommons/hive/issues/26443)). A row whose `priority_reasons` is not empty (a star from a user whose stars count, an end-user customer's issue, or a high-priority label) now wears a `priority` chip whose hover names the reasons, so an operator can see why the hive works on it before older rows.
+- With `auto_merge.ci_rerun.enabled`, the hive now also re-runs an optional workflow run that ended `failure` only because GitHub never gave its jobs a runner ("The job was not acquired by Runner ..."), at most `max_per_head` times, instead of leaving the pull request at the merge gate until a person presses re-run ([#26444](https://github.com/hivecommons/hive/issues/26444)).
+- Relay issue selection hands out priority issues first: a relay's `ready` now reads the same `hub.priority_items` mark the role-work lanes order by, so a starred issue, an end-user customer's issue or an issue with a high-priority label is offered right after the operator's queue pin and before the rest. After `ordinary_after` priority issues in a row (default 3) the next ask is offered an ordinary issue first, and with `hub.priority_items.enabled: false` the order is unchanged ([#26453](https://github.com/hivecommons/hive/issues/26453)).
+
+### Changed
+
+- v5 now has a lifecycle, applying the v4 precedent: it is feature-frozen since 2026-12-23 (security and critical fixes only), reaches end-of-life on 2027-02-05, 90 days after the v6 line cut (2026-11-07), and is then retired from CI. Operators still on `v5-latest` or a v5 digest should follow the new [v5 → v6 migration guide](src/docs/migration-v5-v6.md) ([#26018](https://github.com/hivecommons/hive/issues/26018)).
+
+### Fixed
+
+- The reviewer lane and the review queue now take each PR's head from the freshest source the hive knows instead of only the last enumeration snapshot, which could be tens of minutes old ([#25983](https://github.com/hivecommons/hive/issues/25983)). Previously a PR whose old head was fully reviewed was withheld as `review_settled` while its new head waited for a reviewer, and a PR whose old head was unreviewed was offered at the stale head, so the reviewer's verdict was refused as stale; now a push the stage engine recorded after the snapshot re-heads the row (its CI reads pending and each queue entry reports `snapshot_at` and `head_known_at`), so a verdict for an older head never settles a newer one.
+- The start record's heartbeat no longer fails silently: when it can no longer persist the record (disk full, permissions, a vanished output directory) it logs a warning once per failure and an info line on recovery through the daemon logger, so last-seen-alive going stale — and with it the next start's verdict on the run — is visible to operators instead of degrading crash forensics quietly (#26098).
+- A pull request the merge lane answers with `behind-update-budget-exhausted` no longer reads stage 100 (merge queue) while its own facts say it is not ready: a standing change request or a complete changes-requested review bundle sends it to its author, a red check on the head to fixing, and a configured review that has not approved it to 050; an approved, green, behind head past the budget still reads 100 ([#26262](https://github.com/hivecommons/hive/issues/26262)).
+- The activity monitor now names a standing change request as the blocker on a labelled PR sitting in the merge pool (including "on an older commit" when the review predates the head), and the pool's clean PRs say which PR they wait behind, instead of every row reading as plain "merging" while GitHub refuses the merges (hivecommons/hive#26394).
+- The PR-claim ledger (`/data/pr-claims.json`) keeps the claims and churn history both pods record during a hosted-spoke rolling update: each save takes a cross-process lock, merges what the other pod wrote, and replaces the file durably, instead of letting the last pod to save drop the other's claims and re-offer issues that already have an open PR ([#26414](https://github.com/hivecommons/hive/issues/26414)).
+- The stall fallback no longer labels a PR `needs-human` while it only waits for a release in progress or for a free base-refresh slot; approved PRs were being parked for a person because the merge lane was busy ([#26422](https://github.com/hivecommons/hive/issues/26422)).
+- A tracker or roadmap issue no longer rests at `stage/040-covered-by-pr` ("every listed item is covered by an open or merged PR"), and is no longer closed under `parent_autoclose: trackers_too`, on the strength of a pull request that was closed without merging. Such a pull request delivered nothing, so the issue stays workable ([#26430](https://github.com/hivecommons/hive/issues/26430)).
+- A closing keyword inside a parenthetical, such as "(homebrew-hive#1, closed 2026-09-25)", no longer claims the next issue named after the closing parenthesis, so the hive stops adding a closing link that would close an unrelated open issue when the PR merges ([#26435](https://github.com/hivecommons/hive/issues/26435)).
+- The integration journal no longer hides a holder record it could not write into its lock file: each time that happens it now logs a warning and counts it as `owner_write_failures` under `journal` in `GET /api/integration-orchestration`. Without the record, other hive processes cannot tell who holds the lock or since when ([#26440](https://github.com/hivecommons/hive/issues/26440)).
+- The Settings parity check now lists `integration_orchestration.lock_wait` as a setting with no Settings control, next to `lock_stale_after`, instead of passing it because a code comment spelled its name. A contributor who rewords that comment no longer gets an unrelated parity failure ([#26448](https://github.com/hivecommons/hive/issues/26448)).
+- The trust-prompt watcher's "Claude Code permission dialog on screen" warnings now self-report under a named `claude_permission_dialog` class instead of `unclassified_error_repeated` ([#26494](https://github.com/hivecommons/hive/issues/26494)). The watcher answers the dialog and restores the bypass posture per question, but the dialog itself means an agent that is meant to run with `--dangerously-skip-permissions` lost that flag on its launch — a launch-posture defect an operator can act on, and one a production spoke crossed the repeat threshold for (five in 10 minutes) without the report naming it.
+- Contributor relays accept the hive's lent push key again. GitHub's installation tokens now carry a JWT with dots and hyphens, and the relay's check allowed only letters, digits and underscores, so every lent key was dropped and finished rework could not be pushed. The relay now treats the key as opaque, logs the name of a rejected field (never its value), and hands a task whose key it cannot use straight back as `lent_push_result: unusable`, which returns the PR to the queue with no attempt counted. Relays need the updated relay code ([#26510](https://github.com/hivecommons/hive/issues/26510), [#26397](https://github.com/hivecommons/hive/issues/26397)).
+
 ## 2026-12-23 (v6.385.0)
 
 ### Added

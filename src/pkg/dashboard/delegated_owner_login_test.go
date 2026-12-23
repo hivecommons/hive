@@ -32,7 +32,7 @@ func TestGatherDelegatedPRContext_UsesInjectedOwnerLogin(t *testing.T) {
 	// HiveAuthored skips the contributor-presence read; the nil snapshot then
 	// stops the gather right after the author facts are set.
 	in := &delegatedecision.Input{Author: "owner", HiveAuthored: true}
-	err := s.gatherDelegatedPRContext(context.Background(), "acme/widgets", &gh.PullRequest{Number: gh.Ptr(7)}, in)
+	err := s.gatherDelegatedPRContext(context.Background(), "acme/widgets", &gh.PullRequest{Number: gh.Ptr(7)}, in, 0)
 	if !errors.Is(err, errDelegatedNoSnapshot) {
 		t.Fatalf("gather error = %v, want errDelegatedNoSnapshot", err)
 	}

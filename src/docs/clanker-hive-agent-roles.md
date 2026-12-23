@@ -483,9 +483,20 @@ registry is what a worker renews or releases.
 the whole lane (`offerable_total` + every withheld item; the `withheld`
 array itself is one page, capped at 200 rows); `total` equals `lane_total`.
 Scale replicas on `offerable_total`, never on `total` — a lane can be large
-while nothing in it is offerable. The one item that appears in neither list
-is one released after a push and still settling: CI/review own it until its
-head moves or the settle window lapses.
+while nothing in it is offerable. On the issue lane `actionable_total` is the
+board's own count (every row of every `repo.ActionableIssues` list): every one
+of those rows appears in `items` or `withheld`, so the lane can say "10
+actionable, 0 offerable" honestly instead of omitting rows it refuses.
+Fix-queue pull requests and author-owned rework pull requests, which the lane
+also offers in `items`, are not board rows: `offerable_total` and `lane_total`
+count them, `actionable_total` does not. The
+reserved reasons `blocked`, `needs_human`, `meta_tracker` and
+`partially_addressed` name the standing labels that make an actionable issue a
+person's work, `role_mismatch` names an issue outside the role's band, and
+`settled_after_push` names an item CI/review own until its head moves or the
+settle window lapses. Accounting reasons (`closed_row`, `unreadable_row`,
+`duplicate_row`, `unclassified`) keep a board row that is not workable in the
+totals rather than letting it disappear.
 
 `limit` defaults to 50 and is capped at 200. A caller with no credential, or
 one GitHub rejected, gets `401`; a role the caller may not run gets `403`. A
@@ -506,8 +517,8 @@ A pushed head the hive has already evaluated and returned to the owner on that
 same head (`rework.reasked` on the tracker row), or one the row says the owner
 owes the next move on (`rework.owed_by: author`), no longer counts as in
 flight: the rework is owed again and the item is offered. A head the hive's
-own rebase loop still has in hand stays withheld; a loop that gave up does not
-withhold it.
+own rebase loop still has in hand stays withheld; a loop that gave up, or an
+attempt no worker has been handed yet, does not withhold it.
 External contributors' PRs are never carried here: they stay on the nudge
 path's comment-only route and behind an explicit operator Adopt.
 End-user-opened issues and the highest-priority issues lead, then the oldest
@@ -576,7 +587,11 @@ websocket fix dispatcher skips it too (a person's reroute still goes out). A
 `no_work_needed` record also lifts on the same head when a review newer than it
 asks for changes, when the pull request starts to conflict with its base, or
 when its checks settle with a different result; a re-run that ends the same way
-is not new. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
+is not new. CI that finishes red after a record written while it still ran lifts
+it too. While the pull request still conflicts, is red or has changes requested,
+the record ends after `governor.labels.stage.contributor_grace_online` (default
+2h) in any case; each further report on the same head doubles that, up to 24
+hours. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
 on re-runs the red runs itself, except cancelled ones (see
 [hive-merge](hive-merge.md)); otherwise a person does. The
 release answer reports what happened under `no_work`: `outcome`, `withheld`,
@@ -713,10 +728,9 @@ hub:
 A change takes effect on the next lane build (an issue lane is rebuilt at most
 every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 
-Not covered yet: the websocket relay's fix queue does not read the mark, the
-hive's own agents still order issues by the earlier ranking (end-user issue,
-priority tier and label, age) and do not read stars, and the merge and
-branch-update order does not read the mark (hivecommons/hive#26234).
+The hive's own agents are kicked with the same order: priority items lead its
+issue list. Not covered yet: the hive fixer's kick order and the merge and
+branch-update order do not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
 
@@ -861,7 +875,8 @@ status is one of:
   with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
   head moves. A `pr_no_work_needed` withhold also lifts on the same head when a
   newer review asks for changes, the pull request starts to conflict with its
-  base, or its checks settle with a different result.
+  base, or its checks settle with a different result, and it ends on its own
+  while the pull request still needs work (see the `no_work_needed` outcome).
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone
@@ -888,7 +903,7 @@ What the hive itself answers:
 |---|---|---|---|
 | `429` | `identity_rate_limited` | GitHub is rate limiting the hive's check of the caller's token. The credential was not rejected. | Wait `Retry-After` seconds (also in `retry_after_s`), then ask again. |
 | `503` | `identity_unavailable` | GitHub could not be reached, or answered something that is neither a login nor a rejection. The credential was not rejected. | Same. |
-| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed, or the adjudication lane's work list could not be read. A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
+| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed, or the adjudication lane's work list could not be read. (A work list the hive has not written yet after a start is not this: the lane answers `200` with no items and a `reason`.) A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
 | `500` | `internal_error` | The handler hit a bug. | Back off and report it; the hive's log has the detail. |
 | `401` | (none) | No credential, or GitHub rejected it. | Do not retry with the same token. |
 
@@ -1381,8 +1396,10 @@ the create.
 Should two pull requests for one issue be opened anyway, the duplicate-fix
 sweep still resolves them: it keeps the earliest, and closes a later
 hive-authored one or comments on a later one a person or relay contributor
-opened. It works per repository, so a pair split across two repositories is
-not resolved by it.
+opened — unless the later PR also closes an issue the keeper does not,
+in which case it is left untouched so that issue keeps its only fix
+([#26308](https://github.com/hivecommons/hive/issues/26308)). It works per
+repository, so a pair split across two repositories is not resolved by it.
 
 ### The resident fixer joins the rule
 
@@ -2038,6 +2055,10 @@ first. `GET /api/contribute/role-work?role=adjudicator` lists them.
 pull request waiting for a farm adjudicator, including the ones farm workers
 hold a claim on at that moment (each still needs the worker that holds it). It
 is a count of lane items, not a match on board text. `lane_total` adds the withheld rows.
+
+After a restart the lane is empty, with a `reason` that says so, until the
+hive's first eval cycle has written the work list; claims answer `not_in_lane`
+until then. It fills on its own.
 
 Which agent gets the lane: the agent named `adjudicator`, and any agent whose
 `role` is `reviewer` and whose `queue_effect` is `resolves`. An agent with role

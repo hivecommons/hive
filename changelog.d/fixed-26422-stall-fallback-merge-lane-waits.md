@@ -1,1 +1,0 @@
-- The stall fallback no longer labels a PR `needs-human` while it only waits for a release in progress or for a free base-refresh slot; approved PRs were being parked for a person because the merge lane was busy ([#26422](https://github.com/hivecommons/hive/issues/26422)).
