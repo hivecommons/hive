@@ -110,7 +110,7 @@ func authorOwnedLaneTestServer(t *testing.T) *Server {
 // live human owner holds is withheld with its own reason instead of vanishing.
 func TestRoleWorkCountsAuthorOwnedRework(t *testing.T) {
 	s := authorOwnedLaneTestServer(t)
-	items, withheld, offerable, withheldTotal := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	items, withheld, offerable, withheldTotal, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
 	offered := map[int]clankerRoleWorkItem{}
 	for _, it := range items {
 		offered[it.Number] = it
@@ -234,7 +234,7 @@ func TestAuthorOwnedReworkNotListedTwice(t *testing.T) {
 		Repo: "hivecommons/hive", Number: 25813, HeadSHA: "bbb",
 		Cause: fixqueue.Cause{Signature: "check-failing:b"},
 	})
-	items, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	items, _, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
 	seen := map[int]int{}
 	sources := map[int]string{}
 	for _, it := range items {
