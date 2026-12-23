@@ -824,6 +824,7 @@ forgestate.freshness_bound_s # yaml-only until readers migrate (#13373)
 forgestate.reconcile_interval_s # yaml-only until readers migrate (#13373)
 forgestate.search_budget # yaml-only until readers migrate (#13373)
 scanner.skip_issues_with_open_pr # open-PR dispatch guard (#14799); yaml-only
+scanner.act_on_dedupe_findings # dedupe-action sweep opt-in (#26376); yaml-only
 search.enabled # portfolio search indexer (#14635); yaml-only
 search.health.security_doc_max_age # repo health score (#14638); yaml-only
 search.health.stale_after # repo health score (#14638); yaml-only
