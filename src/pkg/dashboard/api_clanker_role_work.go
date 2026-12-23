@@ -218,6 +218,14 @@ type clankerRoleWorkItem struct {
 	// an item up the list and never makes a withheld item offerable.
 	Priority        bool     `json:"priority,omitempty"`
 	PriorityReasons []string `json:"priority_reasons,omitempty"`
+	// MergeTrainNoRebase is true on a pull request that is a member of a
+	// merge train, not its front, and has a defect of its own: it may be
+	// fixed, but its branch must not be rebased or updated before its turn.
+	// A member offered with only its base to fix (a priority item, or one
+	// past the longest wait) is not marked. MergeTrainNote says where
+	// it stands (merge_train_handout.go, hivecommons/hive#26263).
+	MergeTrainNoRebase bool   `json:"merge_train_no_rebase,omitempty"`
+	MergeTrainNote     string `json:"merge_train_note,omitempty"`
 	// priorityLabels are the item's forge labels as the lane build knew
 	// them, kept only to classify the item; they are not served.
 	priorityLabels []string
@@ -1654,6 +1662,9 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// the ordering, so a starred head past the first page of the review
 		// queue is still on the first page of the lane.
 		offerable = s.arrangeLanePriority(offerable)
+		// Heads outside merge trains are reviewed before train members
+		// (hivecommons/hive#26263); order only, nothing is withheld here.
+		offerable, withheldRows = s.arrangeLaneTrains(offerable, withheldRows, false, time.Now())
 		if len(offerable) > limit {
 			offerable = offerable[:limit]
 		}
@@ -1759,8 +1770,14 @@ func (s *Server) clankerUnclaimedLane(ctx context.Context, role string) (items [
 	// (hivecommons/hive#26224). Only offerable items are here: a withheld
 	// item is never moved into the offer by its star.
 	items = s.arrangeLanePriority(items)
-	// The pin re-sort runs after the priority arrangement too, so the
-	// operator's pin stays the top key over a starred or end-user item.
+	// Pull requests outside merge trains before train members, and a waiting
+	// member is not offered for rework that is only its base
+	// (hivecommons/hive#26263).
+	items, withheld = s.arrangeLaneTrains(items, withheld, true, time.Now())
+	// The pin re-sort runs after the priority and merge-train arrangements
+	// too, so the operator's pin stays the top key over a starred or end-user
+	// item and over a pull request outside trains. It is order only: a train
+	// member withheld above stays withheld.
 	s.sortUnclaimedByOperatorPin(items)
 	if items == nil {
 		items = []clankerRoleWorkItem{}

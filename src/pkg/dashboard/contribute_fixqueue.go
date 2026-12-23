@@ -756,6 +756,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// pending fix on is not this relay's to take either, so the preview
 		// skips to the next candidate while the pending fix stands.
 		takeable = h.withoutResidentHeldFixes(takeable, queued)
+		// Fixes outside merge trains first; a waiting train member is not
+		// taken for rework that is only its base (hivecommons/hive#26263).
+		takeable = h.withoutTrainWaitingFixes(takeable, queued, time.Now())
 		// At a `ready`, rework nobody holds is shared in turn across the
 		// contributors waiting for it, after the pull request's own
 		// contributor had its window (hivecommons/hive#26265). A push to a
