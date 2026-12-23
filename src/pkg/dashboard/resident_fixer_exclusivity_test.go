@@ -176,7 +176,7 @@ func TestResidentFixerListingNamesHolder(t *testing.T) {
 
 	// The whole listing agrees: the row is on the page named, not offered
 	// bare, and the claim on it is refused as held.
-	items, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	items, _, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
 	found := false
 	for _, it := range items {
 		if it.Number != oneFixerPR {

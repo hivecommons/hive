@@ -93,6 +93,9 @@ func (s *Server) handleRepoItemReleaseQueue(ctx context.Context, w http.Response
 		jsonError(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	// A person released it: a worker's earlier "nothing to push" on this head
+	// must not keep the queue from offering it (hivecommons/hive#26488).
+	s.liftNoWorkForRelease(repoFull, number)
 	// The holder-less enqueue: whatever claim any lane held on the PR goes,
 	// and the fresh item addresses nobody.
 	s.contributeHub.ReleaseToQueue(RerouteRequest{

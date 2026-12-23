@@ -152,6 +152,32 @@ type ContributeConfig struct {
 	// after it the rework is shared in turn like any new work. Go duration.
 	// Unset = ReworkAuthorFirstWindow's value, so one number governs both.
 	RoundRobinContinuityWindow string `yaml:"round_robin_continuity_window,omitempty" json:"round_robin_continuity_window,omitempty"`
+	// MaxRelayConnections caps how many contributor relay WebSockets the hub
+	// holds at once, counting sockets still authenticating as well as
+	// authenticated ones (hivecommons/hive#26297). A dial past the cap is
+	// refused with 503 "too many WebSocket connections (cap N, ...)". 0/unset =
+	// DefaultMaxRelayConnections; values above MaxMaxRelayConnections are
+	// clamped so the pre-auth bound (audit F9, CWE-770) stays finite.
+	MaxRelayConnections int `yaml:"max_relay_connections,omitempty" json:"max_relay_connections,omitempty"`
+}
+
+// DefaultMaxRelayConnections is contribute.max_relay_connections's default.
+const DefaultMaxRelayConnections = 50
+
+// MaxMaxRelayConnections bounds contribute.max_relay_connections. Each slot
+// can be held by an unauthenticated socket for a full auth timeout, so the
+// ceiling keeps the cap a real resource bound rather than a formality.
+const MaxMaxRelayConnections = 1000
+
+// EffectiveMaxRelayConnections returns the hub's relay WebSocket cap.
+func (c ContributeConfig) EffectiveMaxRelayConnections() int {
+	switch {
+	case c.MaxRelayConnections <= 0:
+		return DefaultMaxRelayConnections
+	case c.MaxRelayConnections > MaxMaxRelayConnections:
+		return MaxMaxRelayConnections
+	}
+	return c.MaxRelayConnections
 }
 
 // HiveAuthoredReworkEnabled resolves contribute.hive_authored_rework (default on).
@@ -464,6 +490,9 @@ type HubConfig struct {
 	// be lent a push key: contributor (default), trusted or merger. Resolved
 	// by FixLentPushMinTier.
 	ContributeFixLentPushMinTier string `yaml:"contribute_fix_lent_push_min_tier,omitempty"`
+	// WorkflowMode is the issue-to-merge workflow: detailed (default) or
+	// simple. Resolved by EffectiveWorkflowMode (workflow_mode.go).
+	WorkflowMode string `yaml:"workflow_mode,omitempty"`
 	// ContributeRepoFilters are optional, full owner/name keyed admission
 	// filters layered on top of the hive-wide title/author/label filters.
 	ContributeRepoFilters map[string]ContributeRepoFilter `yaml:"contribute_repo_filters,omitempty" json:"contribute_repo_filters,omitempty"`
@@ -643,6 +672,22 @@ type HubConfig struct {
 	// defaults in hub_priority_items.go; resolve through the PriorityItems*
 	// accessors, and it is validated by ValidatePriorityItems.
 	PriorityItems *PriorityItemsConfig `yaml:"priority_items,omitempty" json:"priority_items,omitempty"`
+	// ClankerAdjudicatorLiftsNeedsHuman decides what a ClankeR adjudicator's
+	// REPAIR or DE-ESCALATE verdict does to the hive's own `needs-human`
+	// (hivecommons/hive#26216). It is a SEPARATE switch from permitting and
+	// granting the adjudicator role on purpose: clanker_agent_roles and
+	// clanker_agent_grants let a contributor's ClankeR work the adjudication
+	// lane and record verdicts, and they never, by themselves, let that
+	// ClankeR release a hold a person is waiting behind.
+	//   - false (DEFAULT, and the zero value): the verdict is recorded and the
+	//     pull request is handed to a maintainer for confirmation. needs-human
+	//     stays; a trusted merger's `/hive approve` lifts it.
+	//   - true: the hive lifts a needs-human IT applied when the verdict is
+	//     delivered. A needs-human a person applied is never lifted by a
+	//     ClankeR verdict, whatever this says.
+	// Read from the live config on every verdict, so a change applies to the
+	// next one without a restart.
+	ClankerAdjudicatorLiftsNeedsHuman bool `yaml:"clanker_adjudicator_lifts_needs_human,omitempty" json:"clanker_adjudicator_lifts_needs_human,omitempty"`
 	// ClankerLaneHolderBootGraceS is how long after the hive process starts
 	// a lane claim holder's missing presence is NOT read as the holder being
 	// gone. Relay heartbeats and worker-presence rows live in the process's

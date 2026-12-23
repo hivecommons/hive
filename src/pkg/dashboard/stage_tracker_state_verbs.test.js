@@ -98,10 +98,6 @@ const labelOf = (h, id) => {
   const m = new RegExp('data-ham-act="' + id + '"[^>]*>([^<]*)<').exec(h);
   return m ? m[1] : '';
 };
-const titleOf = (h, id) => {
-  const m = new RegExp('data-ham-act="' + id + '"[^>]*title="([^"]*)"').exec(h);
-  return m ? m[1] : '';
-};
 
 // A PR parked at 085 on a decision (the state that drew "Approve as-is"),
 // with the CI the matrix varies.
@@ -115,8 +111,8 @@ function parkedPR(ciState, extra) {
   return Object.assign(it, extra || {});
 }
 
-const DECISION_VERBS = ['gate:decide', 'decide:approve', 'decide:delegate'];
-const BLOCKED_VERBS = ['gate:decide', 'decide:delegate'];
+const DECISION_VERBS = ['decide:approve', 'decide:delegate', 'gate:decide'];
+const BLOCKED_VERBS = ['decide:delegate', 'gate:decide'];
 
 // ── 1. CI red ──────────────────────────────────────────────────────────
 test('CI red: no Approve as-is, no Merge, and the one verb is the author nudge', () => {
@@ -205,34 +201,32 @@ test('CI inconclusive (no verdict): no approve or merge, but no author nudge eit
 });
 
 // ── 2b. Sentinel holds ──────────────────────────────────────────────────
-// A sentinel alert is a maintainer confirmation, not a repair: its verbs are
-// Confirm safe and Let hive decide, red or green (hivecommons/hive#24344).
-// On a red head the verb keeps its decision reading but not the warning:
-// the hover, the menu consequence and the confirm still say CI is red.
-test('a sentinel hold offers Confirm safe and Let hive decide, never the CI nudge', () => {
+// A sentinel alert is a maintainer confirmation, not a repair
+// (hivecommons/hive#24344): the pill offers Confirm safe, red or green, and
+// not Let hive decide, which cannot clear the alert (hivecommons/hive#26485).
+// The row menu keeps the delegate verb and says it only records a view; on a
+// red head its consequence and the confirm still say CI is red.
+test('a sentinel hold offers Confirm safe, never the CI nudge or a delegate that cannot act', () => {
   for (const state of ['passing', 'unknown', 'failing']) {
     const it = { repo: 'hivecommons/hive', number: 24344, kind: 'pr', stage: 90, head: 'abc1234', author_kind: 'clanker',
       reason: 'sentinel-alert', human_merge_reason: 'sentinel-alert',
       sentinel_alert: true, sentinel_reason: 'touch .github/workflows', ci_activity: { head: 'abc1234', state, checks_passed: 19, checks_total: 19, checks_failing: state === 'failing' ? ['lint'] : [] } };
     const row = api.gateHtml(it, it, Date.now());
-    assert.deepStrictEqual(verbsOf(row), ['gate:confirm-sentinel', 'decide:delegate'], state + ' gate verbs: ' + row);
+    assert.deepStrictEqual(verbsOf(row), ['gate:confirm-sentinel'], state + ' gate verbs: ' + row);
     assert.strictEqual(labelOf(row, 'gate:confirm-sentinel'), 'Confirm safe', state);
-    assert.strictEqual(labelOf(row, 'decide:delegate'), 'Let hive decide', state);
     assert.ok(!/Ask author to fix CI/.test(row), state + ' sentinel row never nudges: ' + row);
-    const hover = titleOf(row, 'decide:delegate');
+    const opts = api.decideOptions(it, { canHold: true, user: 'maintainer' });
+    const delegate = opts.find(o => o.id === 'decide:delegate');
+    assert.ok(delegate, state + ' keeps the delegate option in the row menu');
+    assert.match(delegate.hint, /you press Confirm safe/, state + ' the menu says who signs off');
     if (state === 'failing') {
-      assert.ok(/CI is red on this head/.test(hover), state + ' delegate hover keeps the CI-red warning: ' + hover);
-      assert.ok(/lint/.test(hover), state + ' delegate hover names the failing check: ' + hover);
-      const opts = api.decideOptions(it, { canHold: true, user: 'maintainer' });
-      const delegate = opts.find(o => o.id === 'decide:delegate');
-      assert.ok(delegate, state + ' keeps the delegate option');
       assert.ok(/CI is red on this head/.test(String(delegate.consequence || '')), state + ' delegate consequence keeps the CI-red warning: ' + JSON.stringify(delegate));
       assert.ok(!/Ask author to fix CI/.test(delegate.label), state + ' delegate label stays a decision');
       const confirm = api.confirm([it]);
       assert.ok(/CI is red on this head/.test(confirm.message), state + ' delegate confirm keeps the CI-red warning: ' + confirm.message);
       assert.strictEqual(confirm.title, 'Let hive decide', state + ' confirm title stays a decision');
     } else {
-      assert.ok(!/CI is red on this head/.test(hover), state + ' delegate hover must not claim red CI: ' + hover);
+      assert.ok(!/CI is red on this head/.test(String(delegate.consequence || '')), state + ' delegate must not claim red CI: ' + JSON.stringify(delegate));
     }
   }
 });

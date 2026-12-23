@@ -121,9 +121,11 @@ type PRVerification struct {
 // same way — it cannot verify, so it must not grant trust.
 //
 // One failure is retried through another door. When the REST read is refused
-// because the hive's PRIMARY (hourly) REST budget is spent, the same pull
-// request is read once through GraphQL, which GitHub meters in a separate
-// bucket, and the same checks run on what it returns (see
+// because the hive's PRIMARY (hourly) REST budget is spent, or refused below
+// the hive's own critical reserve before it is even sent (apibudget_reserve.go,
+// hivecommons/hive#22866), the same pull request is read once through GraphQL,
+// which GitHub meters in a separate bucket and which the reserve does not
+// refuse, and the same checks run on what it returns (see
 // verifyReportedPRViaGraphQL). If that read fails too, or cannot be mapped to
 // the REST form with certainty, the result is the REST failure unchanged.
 func (c *Client) VerifyReportedPR(ctx context.Context, expectedRepo, prURL, expectedAuthor string) PRVerification {
@@ -140,7 +142,12 @@ func (c *Client) VerifyReportedPR(ctx context.Context, expectedRepo, prURL, expe
 
 	pr, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:pullrequest_verify"), ref.Owner, ref.Repo, ref.Number)
 	if err != nil {
-		if prVerifyPrimaryRateLimited(err) {
+		// A reserve refusal (ErrAPIBudgetReserve) is the transport refusing
+		// locally below github.api_critical, not GitHub answering: like a spent
+		// primary budget it means the PR itself was never looked at, and the
+		// reserve refuses only the core bucket — GraphQL spends another and is
+		// not refused — so the fallback answers it too (hivecommons/hive#26185).
+		if prVerifyPrimaryRateLimited(err) || errors.Is(err, ErrAPIBudgetReserve) {
 			// The REST budget for the hour is spent, so the PR itself was
 			// never looked at. GraphQL is a separate bucket: ask there once.
 			// Anything short of a settled lookup falls through to the REST
@@ -231,6 +238,9 @@ const prVerifyGraphQLQuery = `query($owner: String!, $name: String!, $number: In
       merged
       mergedAt
       title
+      createdAt
+      body
+      headRefName
       author { __typename login }
       baseRepository { nameWithOwner }
     }
@@ -243,11 +253,14 @@ const prVerifyGraphQLQuery = `query($owner: String!, $name: String!, $number: In
 type prVerifyGraphQLResponse struct {
 	Repository *struct {
 		PullRequest *struct {
-			State    string     `json:"state"`
-			Merged   bool       `json:"merged"`
-			MergedAt *time.Time `json:"mergedAt"`
-			Title    string     `json:"title"`
-			Author   *struct {
+			State       string     `json:"state"`
+			Merged      bool       `json:"merged"`
+			MergedAt    *time.Time `json:"mergedAt"`
+			Title       string     `json:"title"`
+			CreatedAt   time.Time  `json:"createdAt"`
+			Body        string     `json:"body"`
+			HeadRefName string     `json:"headRefName"`
+			Author      *struct {
 				TypeName string `json:"__typename"`
 				Login    string `json:"login"`
 			} `json:"author"`
@@ -271,6 +284,11 @@ type prVerifyGraphQLResponse struct {
 //     types (Mannequin, Organization, EnterpriseUserAccount) and a deleted
 //     author (null) are not mapped either. Those pull requests stay unverified
 //     through the fallback, exactly as they were before it existed.
+//   - CreatedAt, Body and HeadRef: carried straight from the GraphQL pull
+//     request; they are REST's createdAt, body and head.ref, which the
+//     completion path's stale-PR check reads (hivecommons/hive#19985). Below
+//     the critical reserve the fallback is the common verification path, so
+//     leaving them zero would silently disable that check.
 func prVerificationFromGraphQL(out prVerifyGraphQLResponse) (PRVerification, error) {
 	if out.Repository == nil || out.Repository.PullRequest == nil {
 		return PRVerification{}, errors.New("graphql returned no pull request")
@@ -283,6 +301,9 @@ func prVerificationFromGraphQL(out prVerifyGraphQLResponse) (PRVerification, err
 		return PRVerification{}, fmt.Errorf("pull request author is a %q account; its REST login cannot be derived with certainty", pr.Author.TypeName)
 	}
 	v := PRVerification{Author: pr.Author.Login, Merged: pr.Merged, Title: pr.Title}
+	v.CreatedAt = pr.CreatedAt
+	v.Body = pr.Body
+	v.HeadRef = pr.HeadRefName
 	switch pr.State {
 	case "OPEN":
 		v.State = "open"
@@ -301,8 +322,9 @@ func prVerificationFromGraphQL(out prVerifyGraphQLResponse) (PRVerification, err
 }
 
 // verifyReportedPRViaGraphQL is VerifyReportedPR's fallback for a REST read
-// refused by the primary rate limit (restErr). It reads the same pull request
-// once through GraphQL and runs the same base-repo and author checks. ok is
+// refused by the primary rate limit or below the hive's own critical reserve
+// (restErr). It reads the same pull request once through GraphQL and runs the
+// same base-repo and author checks. ok is
 // false when the read failed, returned no pull request, or could not be mapped
 // to the REST form; the caller then returns the REST failure it already has,
 // so nothing downstream sees a new kind of result. The fallback's own error is

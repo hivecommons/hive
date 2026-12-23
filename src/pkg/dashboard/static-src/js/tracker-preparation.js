@@ -134,20 +134,21 @@
       return entry.position > 0 ? 'merge train · ' + stageTrackerOrdinal(entry.position + 1) + (entry.total >= 2 ? ' of ' + entry.total : '') : 'merge train · position not yet confirmed';
     }
     // Why a recorded ticket is not (yet) confirmed, in plain language. The
-    // server's Detail strings are the signal; this is their wording.
+    // server's Detail strings are the signal; this is their wording. '' when
+    // the server only says that it does not know something: the board states
+    // facts and leaves an unknown out (hivecommons/hive#26485).
     function stageTrackerPreparationPlainDetail(entry) {
       const d = String(entry.ticket && entry.ticket.detail || '').trim();
       const head7 = entry.head ? String(entry.head).slice(0, 7) : '';
       if (/^Head changed/i.test(d)) return 'ticket issued for an earlier head' + (head7 ? ' · re-checked on ' + head7 : '');
       if (/absent from current open snapshot/i.test(d)) return 'PR missing from the latest snapshot';
-      if (/^Current head unknown/i.test(d)) return 'current head not known yet';
-      if (/^Ticket age unknown/i.test(d)) return 'ticket time unknown';
+      if (/^(Current head|Ticket age) unknown/i.test(d)) return '';
       if (!d) return 'not yet confirmed for the current head';
       return d.replace(/\bunverified\b/gi, 'not yet confirmed').replace(/\bpreparation\b/gi, 'base refresh');
     }
     function stageTrackerPreparationIssued(ticket) {
       const age = stageTrackerPreparationAge(ticket, _stageTrackerPreparationNow);
-      return age === 'age unknown' ? 'ticket time unknown' : 'ticket issued ' + age + ' ago';
+      return age === 'age unknown' ? '' : 'ticket issued ' + age + ' ago';
     }
     // The pushed row's caption in operator words: who pushed what, and what
     // runs next on it. Anything that is not the server's push caption passes through.
@@ -198,18 +199,18 @@
     }
     function stageTrackerPreparationHelp(group) {
       const q = group.queue;
-      const details = [`${q.repo || 'Repository unknown'} → ${q.base_ref || 'base unknown'}`,
+      const details = [[q.repo, q.base_ref].filter(Boolean).join(' → ') || 'Merge train',
         q.message || 'FIFO follows first qualifying admission, not PR age or guaranteed merge order.',
         'The recorded front is first, then waiting tickets in merge-train FIFO. Complete issue/PR row units stay together; ticket positions remain explicit when related PRs share one issue.',
         'The base refresh is the front\'s step on the merge train, not CI, review approval, readiness, or native queue membership.'];
       if (q.observed_at) details.push('Snapshot ' + q.observed_at);
       for (const e of group.members) {
-        details.push('#' + e.ticket.number + ' · ' + stageTrackerPreparationPlace(e)
-          + (e.location === 'page' ? '' : e.location === 'offpage' ? ' · another page or collapsed repo' : ' · hidden by filters or absent from snapshot')
-          + (e.state === 'unverified' ? ' · ' + stageTrackerPreparationPlainDetail(e) : '')
-          + ' · ' + stageTrackerPreparationIssued(e.ticket)
-          + ' · ticket head ' + (e.ticketHead || 'unknown')
-          + ' · current head ' + (e.head || 'unknown'));
+        details.push(['#' + e.ticket.number, stageTrackerPreparationPlace(e),
+          e.location === 'page' ? '' : e.location === 'offpage' ? 'another page or collapsed repo' : 'hidden by filters or absent from snapshot',
+          e.state === 'unverified' ? stageTrackerPreparationPlainDetail(e) : '',
+          stageTrackerPreparationIssued(e.ticket),
+          e.ticketHead ? 'ticket head ' + e.ticketHead : '',
+          e.head ? 'current head ' + e.head : ''].filter(Boolean).join(' · '));
       }
       return details.join(' — ');
     }
@@ -294,14 +295,13 @@
       const captionVisible = rawCaption && event && event.text && event.text.includes(rawCaption)
         && eventHtml && !eventHtml.includes('cue-event-tucked');
       const parts = caption && !captionVisible ? [caption] : [];
-      if (!caption) parts.push('Current pipeline blocker unknown');
       const preparation = e.state === 'unverified'
-        ? stageTrackerPreparationPlace(e) + ' · ' + stageTrackerPreparationPlainDetail(e)
-        : e.role === 'owner' ? 'refreshing on the new base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : ' · owner unknown');
+        ? [stageTrackerPreparationPlace(e), stageTrackerPreparationPlainDetail(e)].filter(Boolean).join(' · ')
+        : e.role === 'owner' ? 'refreshing on the new base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : '');
       if (!caption.split(/\s+[·—]\s+/).includes(preparation)) parts.push(preparation);
       parts.push(stageTrackerPreparationIssued(e.ticket));
       if (e.row.nested) parts.push('shown under issue #' + e.row.host.number);
-      return eventHtml + `<div class="cue-event ham-preparation-comment"><span class="cue-event-body">${esc(parts.join(' · '))}</span></div>`;
+      return eventHtml + `<div class="cue-event ham-preparation-comment"><span class="cue-event-body">${esc(parts.filter(Boolean).join(' · '))}</span></div>`;
     }
     function stageTrackerPreparationSubRows(linked, issue, stages, nowMs, ctx) {
       linked = stageTrackerPreparationOrderLinked(linked, issue);

@@ -116,3 +116,56 @@ func TestPROverlapOutsideTrainsFirstConfig(t *testing.T) {
 		t.Fatalf("yaml keys were not read: %+v", cfg.PROverlap)
 	}
 }
+
+// auto_merge.pr_overlap.trial_merge (hivecommons/hive#26264): unset is on
+// with the default mirror, size bound and budget; every leaf is settable.
+func TestPROverlapTrialMergeConfigDefaults(t *testing.T) {
+	var unset PROverlapTrialMergeConfig
+	if !unset.IsEnabled() || unset.EffectiveMirrorDir() != DefaultPROverlapMirrorDir ||
+		unset.EffectiveMaxMirrorSizeBytes() != int64(DefaultPROverlapMaxMirrorSizeMB)*1024*1024 ||
+		unset.EffectiveMaxPerPass() != DefaultPROverlapTrialMergesPerPass {
+		t.Fatalf("unset config does not read as the defaults: %+v", unset)
+	}
+	if err := unset.Validate(); err != nil {
+		t.Fatalf("unset config must validate: %v", err)
+	}
+	off := false
+	set := PROverlapTrialMergeConfig{Enabled: &off, MirrorDir: "/var/mirror", MaxMirrorSizeMB: 8, MaxPerPass: 12}
+	if set.IsEnabled() || set.EffectiveMirrorDir() != "/var/mirror" || set.EffectiveMaxMirrorSizeBytes() != 8*1024*1024 || set.EffectiveMaxPerPass() != 12 {
+		t.Fatalf("explicit values were not kept: %+v", set)
+	}
+	if err := set.Validate(); err != nil {
+		t.Fatalf("explicit values must validate: %v", err)
+	}
+}
+
+func TestPROverlapTrialMergeConfigValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  PROverlapTrialMergeConfig
+		want string
+	}{
+		{"relative mirror dir", PROverlapTrialMergeConfig{MirrorDir: "mirror"}, "mirror_dir"},
+		{"negative size bound", PROverlapTrialMergeConfig{MaxMirrorSizeMB: -1}, "max_mirror_size_mb"},
+		{"negative budget", PROverlapTrialMergeConfig{MaxPerPass: -1}, "max_per_pass"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.cfg.Validate()
+			if err == nil || !strings.Contains(err.Error(), "auto_merge.pr_overlap.trial_merge."+tc.want) {
+				t.Fatalf("Validate = %v, want an error naming auto_merge.pr_overlap.trial_merge.%s", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPROverlapTrialMergeConfigYAMLKeys(t *testing.T) {
+	var cfg AutoMergeConfig
+	src := "pr_overlap:\n  trial_merge:\n    enabled: false\n    mirror_dir: /var/mirror\n    max_mirror_size_mb: 8\n    max_per_pass: 12\n"
+	if err := yaml.Unmarshal([]byte(src), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	tm := cfg.PROverlap.TrialMerge
+	if tm.IsEnabled() || tm.EffectiveMirrorDir() != "/var/mirror" || tm.EffectiveMaxMirrorSizeBytes() != 8*1024*1024 || tm.EffectiveMaxPerPass() != 12 {
+		t.Fatalf("yaml keys were not read: %+v", tm)
+	}
+}

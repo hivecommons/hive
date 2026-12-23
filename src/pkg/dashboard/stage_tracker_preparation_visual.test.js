@@ -279,6 +279,20 @@ test('a push during review reads in operator words: no "preparation", no "unveri
   assert.doesNotMatch(ctx.stageTrackerPreparationHelp(model(ctx, f)[0]), /\bunverified\b|ticket age|current preparation/);
 });
 
+// hivecommons/hive#26485: the footer read "queued for base refresh · owner
+// unknown"; a fragment that only states an unknown is left out.
+test('the row comment and the help leave unknowns out', () => {
+  const { ctx } = load(), f = fixture();
+  delete f.q.waiting[0].behind; delete f.q.waiting[0].since;
+  f.first.caption = 'A human decision is owed';
+  const html = content(render(ctx, f));
+  assert.match(html, /cue-event-body">A human decision is owed · queued for base refresh</);
+  assert.doesNotMatch(html, /owner unknown|ticket time unknown|blocker unknown|head unknown/);
+  for (const detail of ['Current head unknown', 'Ticket age unknown']) {
+    assert.equal(ctx.stageTrackerPreparationPlainDetail({ ticket: { detail } }), '', detail);
+  }
+});
+
 test('unknown predecessor and exact repo/base/head mismatches never fabricate confirmed positions', () => {
   for (const change of [
     f => { f.first.head = 'new-head'; }, f => { f.first.base_ref = 'other'; },

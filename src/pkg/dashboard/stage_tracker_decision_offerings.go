@@ -18,6 +18,19 @@ import "strings"
 // reads unless the head's CI asks for the author nudge.
 const decisionDelegateLabel = "Let hive decide"
 
+// decisionSentinelDelegateConsequence is what a delegated decision does on a
+// PR with an open sentinel alert: executeDelegatedDecision defers its approval,
+// since only a person clears the sentinel label (hivecommons/hive#26485).
+const decisionSentinelDelegateConsequence = "Records the hive's view only; a person must press Confirm safe"
+
+// decisionSentinelDelegate words the delegate option of a sentinel-held row.
+func decisionSentinelDelegate(o StageTrackerDecisionOption, sentinel bool) StageTrackerDecisionOption {
+	if sentinel {
+		o.Consequence = decisionSentinelDelegateConsequence
+	}
+	return o
+}
+
 // decisionWhyConflictingQueue is why the merge queue offer cannot stand on a
 // branch that conflicts with its base: the queue takes a green, mergeable
 // head, and the rebase-then-merge follow-through is the action that moves

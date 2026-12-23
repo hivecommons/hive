@@ -897,6 +897,9 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 	item := v.item
 	r := item.Reason
 	code := "verdict:" + r
+	if band, ok := cardLaneReasonBand(r, code); ok {
+		return band
+	}
 	switch r {
 	case withheldReasonCooldown, withheldReasonFailureCooldown, withheldReasonRepoUnmintable, withheldReasonLiveGate:
 		what := "In a cooldown"
@@ -947,6 +950,10 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandToClose, code, "A fixer found nothing to change at this head; close it or say what is left.")
 	case withheldReasonMergeTrainWaits:
 		return cardBand(cardBandQueued, code, "It is a waiting member of a merge train; the hive rebases it when it reaches the front.")
+	case withheldReasonAdjudicated:
+		return cardBand(cardBandDecide, code, "An adjudicator already ruled on this head; the verdict is on the pull request.")
+	case withheldReasonInPodAdjudicator:
+		return cardBand(cardBandWorking, code, "The hive's own adjudicator was handed it and has not ruled yet.")
 	case contributorAdmissionReasonIssueChurn:
 		prs := cardChurnPRs(item, row.repoFull, in.stash)
 		issueRepo := cardChurnIssueRepo(item, row.repoFull)

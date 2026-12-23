@@ -15,6 +15,10 @@
     </div>
     <div class="section-body">
       <div class="ham-toolbar" id="activity-monitor-toolbar">
+        <span class="ham-chips" role="group" aria-label="Row view">
+          <button type="button" class="ham-chip" data-ux-tier="beginner" data-ham-view="simple" data-action="hamView" data-arg0="simple" aria-pressed="true" title="Where each item is, whether it needs your decision, and its age">Simple</button>
+          <button type="button" class="ham-chip" data-ux-tier="beginner" data-ham-view="detailed" data-action="hamView" data-arg0="detailed" aria-pressed="false" title="Everything the hive knows about each item">Detailed</button>
+        </span>
         <span class="ham-chips" role="group" aria-label="Item kind">
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="all" aria-pressed="true">All</button>
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="pr" aria-pressed="false">Pull requests</button>
@@ -61,6 +65,7 @@
       </div>
       <div class="ham-attn-wrap" id="activity-monitor-attn-line"></div>
       <div id="activity-monitor-native-queue" class="ham-native-rail" role="region" aria-label="GitHub merge queues" hidden></div>
+      <div id="activity-monitor-head-trains" class="ham-native-rail" role="region" aria-label="Early merge trains" hidden></div>
       <div id="activity-monitor-panel"><div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor"><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div></div></div>
       <div class="ham-meta ham-meta-foot" id="activity-monitor-meta-foot"></div>
     </div>

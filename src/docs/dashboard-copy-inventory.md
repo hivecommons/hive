@@ -136,8 +136,8 @@ old name).
 
 ## Base refresh on the board: one term, merge train (hivecommons/hive#26259)
 
-The owner's ruling: one term only — merge train. *Preparation train* and *base
-preparation* are gone from everything a person reads; the base refresh is a step
+The owner's ruling: one term only — merge train. The scheduler's *preparation*
+vocabulary is gone from everything a person reads (`TestOneTermMergeTrain` guards it); the base refresh is a step
 the front of a merge train goes through, not a second queue with its own name.
 Stored lane reasons (`base-refresh:*`), the payload field
 `/api/stage-tracker.base_preparation` and Go identifiers keep their names and are
@@ -145,7 +145,7 @@ mapped at the display layer.
 
 | Builder | Reaches | Before | After | Held by |
 |---|---|---|---|---|
-| `stageTrackerPreparationHeaderHtml` (`tracker-preparation.js`) | train header chip | *Preparation train · 3 PRs · front: #45* | *Merge train · 3 PRs · front: #45* | `stage_tracker_preparation_visual.test.js` |
+| `stageTrackerPreparationHeaderHtml` (`tracker-preparation.js`) | train header chip | the retired name, *· 3 PRs · front: #45* | *Merge train · 3 PRs · front: #45* | `stage_tracker_preparation_visual.test.js` |
 | `stageTrackerPreparationPlace` | header/node help, off-page member lines | *Preparing* / *Waiting 2nd for preparation* / *Waiting for preparation · position not yet confirmed* | *merge train · 1st of 3 · refreshing on the new base* / *merge train · 3rd of 3* / *merge train · position not yet confirmed* | same |
 | `stageTrackerPreparationCommentHtml` | row comment | *… · preparing base* | *… · refreshing on the new base* | same |
 | `stageTrackerPreparationWord` / `stageTrackerPreparationChipHtml` (`tracker-queue.js`) | fallback badge, Merge queue popover | *Preparing base* / *Waiting for preparation behind #7* | *Merge train · refreshing on the new base* / *Merge train · waiting behind #7* | `TestStageTrackerPreparationRendering` |
@@ -219,3 +219,26 @@ Left for a follow-up under the same issue: the ⋯ decision consequences and
 |---|---|---:|---|
 | `stageTrackerRowSay` with `STAGE_TRACKER_ROW_SAY_NEW` (`tracker-motion.js`) | a visually hidden `.ham-row-say` word on a row that just arrived, removed when its flash ends; screen readers only, nothing visible | *new* (1) | `TestStageTrackerRowMovementWiring`, `stage_tracker_row_movement.test.js` |
 | `stageTrackerRowSay` with `STAGE_TRACKER_ROW_SAY_GONE` | the same hidden word on a row held before it leaves the list | *removed* (1) | same |
+
+## The Simple row view (hivecommons/hive#26567)
+
+The Activity Monitor opens in a **Simple** view (a per-browser choice,
+`hive.tracker.view`; hub default in ⚙ → Rows). A row is one lit chevron with
+at most one short fact, one pill at most, and an age; the Detailed row sits
+behind the history icon's expander. The server settles the row
+(`stageTrackerResolveRow` → the `simple` payload) and the renderer derives
+nothing.
+
+| Builder | Reaches | Words | Held by |
+|---|---|---:|---|
+| Go `stageTrackerResolveRow` → `StageTrackerSimple` (`stage_tracker_consistency.go`; the `simple` payload per row) | every Simple-row word below, via the chevron word, fact, marker and `why` | column name (≤ 3) + at most one fact: *conflicts*, *red*, *passed*, *12/14* (1) | `TestStageTrackerResolveRow`, `TestStageTrackerResolveRowCoversEveryState` |
+| Go `simpleSignOffQuestion` / `simpleOfflineQuestion` (same file) | the `why` behind a needs-decision row whose verdict recorded no question of its own | 7 / 10 | — (the resolver's paths run under `TestStageTrackerResolveRowCoversEveryState`; no test asserts the words) |
+| Go `unparkedIssueApproval` (`stage_tracker_consistency.go`) | the reply and row result when Approve lands on an issue that needs a person but wears no parking label | *go with the recommendation* (4) | rides `handleUnparkedIssueDirection`, covered by `TestRepoItemDecisionDirectionOnUnparkedIssueIsRecorded` for a typed direction; the Approve fallback itself has no test |
+| `stageTrackerSimpleWords` + `STAGE_TRACKER_SIMPLE_COLUMNS` / `STAGE_TRACKER_SIMPLE_WORDS` (`tracker-row-simple.js`) | the lit chevron's word: the column, or the merge-queue word that says more (*Soaking · 4m left*, *Merging*, *Merged*), plus at most one fact | ≤ 5 | `stage_tracker_simple_view.test.js` (*a row that needs nothing…*, *the merge queue may carry one fact…*) |
+| `stageTrackerSimpleMarkerHtml` + `STAGE_TRACKER_SIMPLE_MARKERS` / `STAGE_TRACKER_SIMPLE_DECISION_WORD` | the row's only pill and only two buttons, which come and go together: *On hold*, *Blocked* (plain markers, no buttons) / *Needs decision* + *Approve* + *Let hive decide* | 2 + 1 + 3 | same (*Needs decision and its two buttons come together or not at all*) |
+| `stageTrackerSimpleClip` (`STAGE_TRACKER_SIMPLE_WHY_MAX`) | the pill's tooltip: the server's `why`, whitespace-collapsed, leading attribution stripped, clipped at 90 characters | ≤ 90 characters | same (*Needs decision and its two buttons…* asserts the stripped `why` in the tooltip `title`) |
+| `stageTrackerSimpleAge` | the age at the row's end and its tooltip: *3d* + *issue opened 2026-12-20* / *PR first commit …* / *PR opened …* | 1 + ≤ 4 | same (*age: the issue, the first commit, or when the PR was opened*) |
+| `stageTrackerSimpleRows` train header | one line above each run of merge-train members: *Merge train · 12 PRs · front #26031* | ≤ 8 | same (*a merge train is one header line over members with no pill*) |
+| `stageTrackerSimpleToastLine` + `STAGE_TRACKER_SIMPLE_OUTCOMES` | the toast after a button runs: one line *crux#299: approved*, the long text behind a *details* expander, never a status code | ≤ 8 | same (*toasts are one line and never a status code*) |
+| `hamView` / `stageTrackerSimpleSyncToolbar` / `stageTrackerSimpleSettingsHtml` | the toolbar's **Simple** / **Detailed** buttons, the default sort word *Oldest first*, and ⚙ → Rows *Default view* (Simple / Detailed) | 1 each + 2 | the view choice by the same test (*Simple is the default; the browser choice wins over the hub default*); the settings markup itself has no test |
+| `stageTrackerSimpleDetailHtml` | the expander's own words: the `why` and *In this stage for 4m* above the unchanged Detailed row | ≤ why + 5 | same (*everything else is behind the expander*) |

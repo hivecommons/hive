@@ -117,6 +117,10 @@ func (e *Env) cmdServe(ctx context.Context, opts globalOptions, args []string) i
 			return e.laneBrokerFailure(err)
 		}
 		defer broker.Close()
+		// The running broker shares the server's Warn-level stderr logger,
+		// so connection state changes, capacity rejections and exhausted
+		// compare-and-set retries stop being invisible (#26096).
+		broker.SetLogger(srv.Logger)
 		srv.Lanes, srv.LaneAuth = broker, auth
 	}
 	runSvc, err := e.openRuns(opts.workDir, runsConfig)
