@@ -486,16 +486,21 @@ Intent.
 ## Acting on an escalation
 
 Escalation email and push (`escalation.email`, `escalation.push`; design:
-[escalation-surfaces](design/escalation-surfaces.md)) are notify-only.
-Replying to the mail, or acknowledging the page in ntfy, Pushover or PagerDuty,
-changes nothing in the hive. Act on the surface that owns the decision:
+[escalation-surfaces](design/escalation-surfaces.md)) do not accept an
+answer. Replying to the mail, or acknowledging the page in ntfy, Pushover or
+PagerDuty, changes nothing in the hive. Act on the surface that owns the
+decision.
+
+An ntfy notification with a link also carries a button, **Open on GitHub** or
+**Open dashboard**, that opens that link. The button approves and denies
+nothing: you sign in and act there, under the usual permission checks.
 
 | Escalation | Severity | Where it links | How to act |
 |---|---|---|---|
 | `HUMAN DECISION NEEDED: owner/repo#N` (a review verdict needs a person) | `decision` | The pull request on GitHub | On the PR, as a trusted merger: an **Approve** or **Request changes** review, or, on a hive-authored PR, a comment `/hive decision approve <rationale>` or `/hive decision <instruction>`. The dashboard activity monitor offers the same decisions. See [who can answer, and how](adr/0019-escalation-over-stalling.md#current-action-boundary). |
 | A run checkpoint waited past `runs.wait_timeout_seconds` | `runs.wait_severity` (default `decision`) | The run's dashboard page, when `dashboard.public_url` is set | The run page, or an owner in chat: `!runs approve <key>` or `!runs reject <key> <reason>`. |
-| `Agent paused: <agent>` | `page` | No link | An owner in chat: `!resume <agent>`, or resume the agent on the dashboard. Read the pause reason in the message first. |
-| `Governor budget exhausted: kicks stopped` | `page` | No link | An owner changes or resets the budget in the dashboard's Governor settings, or waits for the window to end (the message says when). There is no chat command for it. |
+| `Agent paused: <agent>` | `page` | The dashboard, when its public address is configured (`dashboard.public_url` or the hub's) | An owner in chat: `!resume <agent>`, or resume the agent on the dashboard. Read the pause reason in the message first. |
+| `Governor budget exhausted: kicks stopped` | `page` | The dashboard, when its public address is configured (`dashboard.public_url` or the hub's) | An owner changes or resets the budget in the dashboard's Governor settings, or waits for the window to end (the message says when). There is no chat command for it. |
 
 Two things to know when setting this up:
 
