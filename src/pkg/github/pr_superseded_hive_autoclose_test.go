@@ -81,7 +81,7 @@ func TestSweepDuplicateFixPRs_AdoptionPairIsNotADuplicate(t *testing.T) {
 	defer srv.Close()
 	c, rec := newSupersessionTestClient(t, srv, "o", "r")
 
-	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{})
 	if err != nil {
 		t.Fatalf("SweepDuplicateFixPRs: %v", err)
 	}

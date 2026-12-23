@@ -412,6 +412,25 @@ func ownerSelfAssignmentReason(ctx context.Context, gh *github.Client, cfg *conf
 	return human.Reason
 }
 
+// workerAssignmentBlock is the forge claim check for a lane worker under login
+// (dashboard Dependencies.WorkerAssignmentBlock): a person's claim, or login's
+// own as ownerSelfAssignmentReason reads it. The claim of one of the hive's
+// agents is left to the lane's admission ladder, which knows if it is live.
+func workerAssignmentBlock(ctx context.Context, gh *github.Client, cfg *config.Config, repo string, issue int, login string) string {
+	if gh == nil || cfg == nil || !cfg.RepoOnGitHub(repo) {
+		return ""
+	}
+	human, err := gh.IssueHumanClaim(ctx, repo, issue, login)
+	if err != nil {
+		slog.Warn("[claims] person claim lookup failed; admitting the lane worker", "repo", repo, "issue", issue, "error", err)
+		return ""
+	}
+	if _, ok := claims.ParseHumanClaimReason(human.Reason); ok && !ownerUnclaimedForgeClaim(ctx, gh, cfg, repo, issue, human) {
+		return human.Reason
+	}
+	return ownerSelfAssignmentReason(ctx, gh, cfg, repo, issue, login)
+}
+
 // ownerUnclaimedForgeClaim reports whether a hive owner's standing `/unclaim`
 // comment, posted after the person made the forge claim human (an assignment,
 // a `/claim` comment, a hand-applied hive/claimed-by-human), ended that claim

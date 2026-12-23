@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,10 @@ type dupFixPR struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	Checks    string // "green", "red", "pending", "" (none)
+	Base      string
+	Merge     string // mergeable_state
+	Files     int
+	Events    []string
 	Comments  []string
 	Labels    []string
 }
@@ -33,12 +38,16 @@ type dupFixObs struct {
 	comments map[int][]string
 	labels   map[int][]string
 	closed   []int
+	removed  map[int][]string
 	pulls    int
+	// failLabels refuses that many label writes with a 502.
+	failLabels int
+	failClose  int
 }
 
 func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Server, *dupFixObs) {
 	t.Helper()
-	obs := &dupFixObs{comments: map[int][]string{}, labels: map[int][]string{}}
+	obs := &dupFixObs{comments: map[int][]string{}, labels: map[int][]string{}, removed: map[int][]string{}}
 	byNum := map[int]dupFixPR{}
 	for _, pr := range prs {
 		byNum[pr.Number] = pr
@@ -49,8 +58,16 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 		obs.pulls++
 		obs.mu.Unlock()
 		out := []map[string]any{}
+		obs.mu.Lock()
+		defer obs.mu.Unlock()
 		for _, pr := range prs {
+			if slices.Contains(obs.closed, pr.Number) {
+				continue
+			}
 			labels := []map[string]any{}
+			for _, l := range obs.labels[pr.Number] {
+				labels = append(labels, map[string]any{"name": l})
+			}
 			if pr.Human {
 				labels = append(labels, map[string]any{"name": duplicateFixHumanLabel})
 			}
@@ -68,10 +85,16 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 				"updated_at": pr.UpdatedAt.UTC().Format(time.RFC3339),
 				"user":       map[string]any{"login": pr.Author, "type": userType},
 				"head":       map[string]any{"sha": fmt.Sprintf("sha%d", pr.Number)},
+				"base":       map[string]any{"ref": pr.Base},
 				"labels":     labels,
 			})
 		}
 		_ = json.NewEncoder(w).Encode(out)
+	})
+	mux.HandleFunc("/repos/o/r/pulls/", func(w http.ResponseWriter, r *http.Request) {
+		var n int
+		fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/o/r/pulls/"), "%d", &n)
+		_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "state": "open", "mergeable_state": byNum[n].Merge, "changed_files": byNum[n].Files})
 	})
 	mux.HandleFunc("/repos/o/r/issues/", func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.Path, "/repos/o/r/issues/")
@@ -86,6 +109,12 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			if body["state"] == "closed" {
 				obs.mu.Lock()
+				if obs.failClose > 0 {
+					obs.failClose--
+					obs.mu.Unlock()
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
 				obs.closed = append(obs.closed, n)
 				obs.mu.Unlock()
 			}
@@ -113,7 +142,24 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 			var names []string
 			_ = json.NewDecoder(r.Body).Decode(&names)
 			obs.mu.Lock()
+			if obs.failLabels > 0 {
+				obs.failLabels--
+				obs.mu.Unlock()
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			obs.labels[n] = append(obs.labels[n], names...)
+			obs.mu.Unlock()
+			_, _ = io.WriteString(w, `[]`)
+		case parts[1] == "events" && r.Method == http.MethodGet:
+			out := []map[string]any{}
+			for _, e := range byNum[n].Events {
+				out = append(out, map[string]any{"event": e})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case parts[1] == "labels" && r.Method == http.MethodDelete:
+			obs.mu.Lock()
+			obs.removed[n] = append(obs.removed[n], strings.Join(parts[2:], "/"))
 			obs.mu.Unlock()
 			_, _ = io.WriteString(w, `[]`)
 		default:
@@ -150,31 +196,7 @@ var dupT0 = time.Date(2026, 10, 27, 1, 0, 0, 0, time.UTC)
 
 func dupNow() time.Time { return dupT0.Add(2 * time.Hour) }
 
-func TestDecideDuplicateFix(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		facts DuplicateFixFacts
-		want  DuplicateFixVerdict
-	}{
-		{"earlier green, later green", DuplicateFixFacts{EarlierChecks: DuplicateFixChecksGreen, LaterChecks: DuplicateFixChecksGreen}, DuplicateFixVerdictClose},
-		{"earlier pending, later green", DuplicateFixFacts{EarlierChecks: DuplicateFixChecksPending, LaterChecks: DuplicateFixChecksGreen}, DuplicateFixVerdictClose},
-		{"earlier red, later pending", DuplicateFixFacts{EarlierChecks: DuplicateFixChecksRed, LaterChecks: DuplicateFixChecksPending}, DuplicateFixVerdictClose},
-		{"earlier red, later green", DuplicateFixFacts{EarlierChecks: DuplicateFixChecksRed, LaterChecks: DuplicateFixChecksGreen}, DuplicateFixVerdictEscalate},
-		{"earlier stale, later green", DuplicateFixFacts{EarlierChecks: DuplicateFixChecksGreen, EarlierStale: true, LaterChecks: DuplicateFixChecksGreen}, DuplicateFixVerdictEscalate},
-		{"human later", DuplicateFixFacts{EarlierChecks: DuplicateFixChecksGreen, LaterChecks: DuplicateFixChecksGreen, LaterHuman: true}, DuplicateFixVerdictCommentOnly},
-		{"human later, earlier red", DuplicateFixFacts{EarlierChecks: DuplicateFixChecksRed, LaterChecks: DuplicateFixChecksGreen, LaterHuman: true}, DuplicateFixVerdictEscalate},
-		{"relay later", DuplicateFixFacts{EarlierChecks: DuplicateFixChecksGreen, LaterChecks: DuplicateFixChecksRed, LaterRelay: true}, DuplicateFixVerdictCommentOnly},
-		{"relay later, earlier red", DuplicateFixFacts{EarlierChecks: DuplicateFixChecksRed, LaterChecks: DuplicateFixChecksGreen, LaterRelay: true}, DuplicateFixVerdictEscalate},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := DecideDuplicateFix(tc.facts); got != tc.want {
-				t.Fatalf("verdict = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestSweepDuplicateFixPRs_EarlierGreenWinsLaterClosedOnce(t *testing.T) {
+func TestSweepDuplicateFixPRs_EarlierWinsAppPRClosedWorkerPRHeld(t *testing.T) {
 	srv, obs := dupFixServer(t, []dupFixPR{
 		{Number: 14775, Body: "Fixes #14766", Author: "clubanderson", Human: true, CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green"},
 		// A relay contributor's agent run (author/clanker) under a person's login.
@@ -187,93 +209,42 @@ func TestSweepDuplicateFixPRs_EarlierGreenWinsLaterClosedOnce(t *testing.T) {
 	c, rec := newSupersessionTestClient(t, srv, "o", "r")
 
 	var audited []DuplicateFixEvent
-	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow, Audit: func(e DuplicateFixEvent) { audited = append(audited, e) }})
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Audit: func(e DuplicateFixEvent) { audited = append(audited, e) }})
 	if err != nil {
 		t.Fatalf("SweepDuplicateFixPRs: %v", err)
 	}
-	if res.Pairs != 2 || len(res.Closed) != 2 || len(res.Commented) != 0 || len(res.Escalated) != 0 {
-		t.Fatalf("result = %+v, want two pairs both closed", res)
+	if res.Pairs != 2 || len(res.Closed) != 1 || len(res.Held) != 1 || len(res.Commented) != 0 || res.Actions() != 2 {
+		t.Fatalf("result = %+v, want one closed and one held", res)
 	}
-	if len(obs.closed) != 2 || obs.closed[0] != 14776 || obs.closed[1] != 14780 {
-		t.Fatalf("closed = %v, want [14776 14780]", obs.closed)
+	if len(obs.closed) != 1 || obs.closed[0] != 14776 {
+		t.Fatalf("closed = %v, want [14776]: another person's worker is never closed", obs.closed)
 	}
-	want := "Superseded by #14775 (earlier fix for #14766). Closing as duplicate."
-	if cs := obs.comments[14780]; len(cs) != 1 || !strings.Contains(cs[0], want) {
-		t.Fatalf("comments on 14780 = %v, want exactly one: %q", cs, want)
+	if cs := obs.comments[14776]; len(cs) != 1 || !strings.Contains(cs[0], "Superseded by #14771") || !strings.Contains(cs[0], duplicateFixCloseAnnouncement) {
+		t.Fatalf("comments on 14776 = %v", cs)
 	}
-	if got := obs.labels[14780]; len(got) != 1 || got[0] != SupersededLabel {
-		t.Fatalf("labels on 14780 = %v, want [%s]", got, SupersededLabel)
+	if got := obs.labels[14776]; len(got) != 1 || got[0] != SupersededLabel {
+		t.Fatalf("labels on 14776 = %v, want [%s]", got, SupersededLabel)
+	}
+	if got := obs.labels[14780]; len(got) != 1 || got[0] != DuplicatePRLabel {
+		t.Fatalf("labels on 14780 = %v, want [%s]", got, DuplicatePRLabel)
 	}
 	if len(obs.comments[14775])+len(obs.comments[14771])+len(obs.comments[14790]) != 0 {
-		t.Fatal("keepers and the lone PR must be untouched")
+		t.Fatal("survivors and the lone PR must be untouched")
 	}
 	if len(parkedPRs(rec)) != 0 {
 		t.Fatalf("parked = %v, want none", parkedPRs(rec))
 	}
-	for _, e := range audited {
-		if e.Action != DuplicateFixActionClosed || !strings.HasPrefix(e.Reason, "duplicate-of:") || e.KeeperPR == 0 {
-			t.Fatalf("audit event %+v lacks the duplicate-of:<keeper> reason", e)
-		}
-	}
-	if audited[1].Reason != "duplicate-of:14775" || audited[1].Issue != 14766 {
-		t.Fatalf("audit = %+v", audited[1])
-	}
-	if res.Actions() != 2 {
-		t.Fatalf("Actions = %d", res.Actions())
+	if len(audited) != 2 || audited[0].Reason != "duplicate-of:14771" || audited[1].Reason != "duplicate-of:14775" || audited[1].Issue != 14766 {
+		t.Fatalf("audit = %+v", audited)
 	}
 
-	// Second sweep: the marker comment is already there, nothing is written.
-	res, err = c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	// Second sweep: nothing is left to write.
+	res, err = c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Actions() != 0 || res.Skipped != 2 || len(obs.closed) != 2 || len(obs.comments[14780]) != 1 {
+	if res.Actions() != 0 || res.Skipped != 1 || len(obs.closed) != 1 || len(obs.comments[14780]) != 1 {
 		t.Fatalf("second sweep = %+v closed=%v comments=%v, want idempotent", res, obs.closed, obs.comments[14780])
-	}
-}
-
-func TestSweepDuplicateFixPRs_EarlierRedLaterGreenEscalates(t *testing.T) {
-	srv, obs := dupFixServer(t, []dupFixPR{
-		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "red"},
-		{Number: 20, Body: "Closes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green"},
-	}, "open")
-	defer srv.Close()
-	c, rec := newSupersessionTestClient(t, srv, "o", "r")
-	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Escalated) != 1 || res.Escalated[0].Number != 20 || res.Escalated[0].Reason != "earlier-red-later-green" {
-		t.Fatalf("escalated = %+v", res.Escalated)
-	}
-	if len(obs.closed) != 0 {
-		t.Fatalf("closed = %v, want none when the owner must pick", obs.closed)
-	}
-	if got := parkedPRs(rec); len(got) != 1 || got[0] != 20 {
-		t.Fatalf("parked = %v, want [20]", got)
-	}
-	if cs := obs.comments[20]; len(cs) != 1 || !strings.Contains(cs[0], "#10 opened first but its checks are red") {
-		t.Fatalf("comments on 20 = %v", cs)
-	}
-}
-
-func TestSweepDuplicateFixPRs_EarlierStaleLaterGreenEscalates(t *testing.T) {
-	stale := dupNow().Add(-DuplicateFixStaleAfter - time.Minute)
-	srv, obs := dupFixServer(t, []dupFixPR{
-		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: stale, UpdatedAt: stale, Checks: "green"},
-		{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green"},
-	}, "open")
-	defer srv.Close()
-	c, rec := newSupersessionTestClient(t, srv, "o", "r")
-	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Escalated) != 1 || res.Escalated[0].Reason != "earlier-stale-later-green" || len(obs.closed) != 0 || len(parkedPRs(rec)) != 1 {
-		t.Fatalf("res=%+v closed=%v parked=%v", res, obs.closed, parkedPRs(rec))
-	}
-	if cs := obs.comments[20]; len(cs) != 1 || !strings.Contains(cs[0], "no update for over 24h") {
-		t.Fatalf("comments on 20 = %v", cs)
 	}
 }
 
@@ -286,7 +257,7 @@ func TestSweepDuplicateFixPRs_HumanLaterPRCommentedNotClosed(t *testing.T) {
 	}, "open")
 	defer srv.Close()
 	c, rec := newSupersessionTestClient(t, srv, "o", "r")
-	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +266,7 @@ func TestSweepDuplicateFixPRs_HumanLaterPRCommentedNotClosed(t *testing.T) {
 	}
 	for _, n := range []int{20, 30} {
 		cs := obs.comments[n]
-		if len(cs) != 1 || !strings.Contains(cs[0], "Superseded by #10 (earlier fix for #1)") || !strings.Contains(cs[0], "Leaving open") {
+		if len(cs) != 1 || !strings.Contains(cs[0], "Superseded by #10, which also fixes #1") || !strings.Contains(cs[0], "Leaving this open") {
 			t.Fatalf("comments on %d = %v", n, cs)
 		}
 		if len(obs.labels[n]) != 0 {
@@ -315,7 +286,7 @@ func TestSweepDuplicateFixPRs_SkipsClosedIssueHeldPRAndRespectsMaxActions(t *tes
 		}, "closed")
 		defer srv.Close()
 		c, _ := newSupersessionTestClient(t, srv, "o", "r")
-		res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+		res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{})
 		if err != nil || res.Actions() != 0 || res.Skipped != 1 || len(obs.closed) != 0 {
 			t.Fatalf("res=%+v err=%v closed=%v, want the supersession sweep's case left alone", res, err, obs.closed)
 		}
@@ -327,7 +298,7 @@ func TestSweepDuplicateFixPRs_SkipsClosedIssueHeldPRAndRespectsMaxActions(t *tes
 		}, "open")
 		defer srv.Close()
 		c, _ := newSupersessionTestClient(t, srv, "o", "r")
-		res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+		res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{})
 		if err != nil || res.Actions() != 0 || len(obs.closed) != 0 || len(obs.comments[20]) != 0 {
 			t.Fatalf("res=%+v err=%v, want an operator hold honoured", res, err)
 		}
@@ -341,7 +312,7 @@ func TestSweepDuplicateFixPRs_SkipsClosedIssueHeldPRAndRespectsMaxActions(t *tes
 		}, "open")
 		defer srv.Close()
 		c, _ := newSupersessionTestClient(t, srv, "o", "r")
-		res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow, MaxActions: 1})
+		res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{MaxActions: 1})
 		if err != nil || res.Actions() != 1 || len(obs.closed) != 1 {
 			t.Fatalf("res=%+v err=%v closed=%v, want one action", res, err, obs.closed)
 		}
@@ -377,7 +348,7 @@ func TestSweepDuplicateFixPRs_ListingErrorSurfaces(t *testing.T) {
 // train. With the relay registry installed the later PR is the hive's own
 // for the gate, gets exactly one superseded notice, and is left open
 // (parked by the stage engine, never closed by this sweep).
-func TestSweepDuplicateFixPRs_RelayLaterPRCommentedThroughGateNotClosed(t *testing.T) {
+func TestSweepDuplicateFixPRs_RelayLaterPRHeldThroughGateNotClosed(t *testing.T) {
 	srv, obs := dupFixServer(t, []dupFixPR{
 		{Number: 15470, Body: "Fixes #15469", Author: "clubanderson", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "pending"},
 		{Number: 15473, Body: "Fixes #15469", Author: "odttlnt", CreatedAt: dupT0.Add(8 * time.Minute), UpdatedAt: dupT0.Add(8 * time.Minute), Checks: "red"},
@@ -393,25 +364,25 @@ func TestSweepDuplicateFixPRs_RelayLaterPRCommentedThroughGateNotClosed(t *testi
 
 	run := func() *DuplicateFixSweepResult {
 		t.Helper()
-		res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+		res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return res
 	}
 	res := run()
-	if len(res.Commented) != 1 || len(res.Closed) != 0 || len(res.Escalated) != 0 || len(obs.closed) != 0 || len(parkedPRs(rec)) != 0 {
-		t.Fatalf("res=%+v closed=%v parked=%v, want one comment and nothing else", res, obs.closed, parkedPRs(rec))
+	if len(res.Held) != 1 || len(res.Closed) != 0 || len(res.Commented) != 0 || len(obs.closed) != 0 || len(parkedPRs(rec)) != 0 {
+		t.Fatalf("res=%+v closed=%v parked=%v, want it held and nothing else", res, obs.closed, parkedPRs(rec))
 	}
-	if res.Commented[0].Number != 15473 || res.Commented[0].KeeperPR != 15470 || res.Commented[0].Reason != "duplicate-of:15470" {
-		t.Fatalf("event = %+v", res.Commented[0])
+	if res.Held[0].Number != 15473 || res.Held[0].KeeperPR != 15470 || res.Held[0].Reason != "duplicate-of:15470" {
+		t.Fatalf("event = %+v", res.Held[0])
 	}
 	cs := obs.comments[15473]
-	if len(cs) != 1 || !strings.Contains(cs[0], duplicateFixMarker) || !strings.Contains(cs[0], "Superseded by #15470 (earlier fix for #15469)") || !strings.Contains(cs[0], "held out of it") {
+	if len(cs) != 1 || !strings.Contains(cs[0], duplicateFixMarker) || !strings.Contains(cs[0], "Superseded by #15470, which also fixes #15469") || !strings.Contains(cs[0], "is held") {
 		t.Fatalf("comments on 15473 = %v", cs)
 	}
-	if len(obs.comments[15470]) != 0 || len(obs.labels[15473]) != 0 {
-		t.Fatalf("keeper comments=%v later labels=%v, want none", obs.comments[15470], obs.labels[15473])
+	if len(obs.comments[15470]) != 0 || !slices.Equal(obs.labels[15473], []string{DuplicatePRLabel}) {
+		t.Fatalf("survivor comments=%v duplicate labels=%v", obs.comments[15470], obs.labels[15473])
 	}
 	// A second pass finds the marker and writes nothing more.
 	if res := run(); res.Actions() != 0 || len(obs.comments[15473]) != 1 {
@@ -435,7 +406,7 @@ func TestSweepDuplicateFixPRs_UnknownLoginSuppressedByGate(t *testing.T) {
 		Now:        dupNow,
 	}, filepath.Join(t.TempDir(), "writeback.json")))
 	var events []DuplicateFixEvent
-	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow, Audit: func(e DuplicateFixEvent) { events = append(events, e) }})
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Audit: func(e DuplicateFixEvent) { events = append(events, e) }})
 	if err != nil {
 		t.Fatal(err)
 	}

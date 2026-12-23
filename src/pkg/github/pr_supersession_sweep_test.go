@@ -1222,8 +1222,8 @@ func TestSweepSupersededOpenPRs_ReleasesOwnParkWhenCauseIsGone(t *testing.T) {
 // (which parks nothing) all stay.
 func TestSweepSupersededOpenPRs_ReleasesDissolvedDuplicateFixPark(t *testing.T) {
 	org, repo := "hivecommons", "hive"
-	escalation := duplicateFixMarker + "\n" + renderDuplicateFixEscalationComment(22, 3, DuplicateFixChecksRed, false)
-	closeFlavour := RenderDuplicateFixComment(22, 3, false)
+	escalation := duplicateFixMarker + "\nBoth this PR and #22 fix #3. #22 opened first but its checks are red while this PR is green, so the hive is asking the owner to pick rather than closing either."
+	closeFlavour := RenderDuplicateFixNotice(22, 3, DuplicateFixActionClosed)
 	hiveApplied := []supersessionLabelEventFixture{{Event: "labeled", Label: issueNeedsHumanLabel, Actor: "hive-app[bot]"}}
 	personApplied := []supersessionLabelEventFixture{{Event: "labeled", Label: issueNeedsHumanLabel, Actor: "maintainer"}}
 	notice := func(body string) []supersessionCommentFixture {
