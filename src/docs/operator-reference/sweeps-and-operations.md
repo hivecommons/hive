@@ -734,9 +734,17 @@ between. Two mechanisms close that gap
   The same open delivery also **preempts a fixer already at work**
   ([#15469](https://github.com/hivecommons/hive/issues/15469)): the
   `/contribute` hub releases every in-flight contributor task on the
-  covered issue whose session is not the PR's own author, unless the PR is a contributor relay's own, opened with the hive's app token (reason
-  `preempted: open PR #N by @login already covers this issue`) and hands
-  the session other work, exactly as a claim takeover does. Before this
+  covered issue whose session is not the PR's own author, unless the PR is a contributor relay's own, opened with the hive's app token (which
+  preempts nothing), and hands the session other work, exactly as a
+  claim takeover does (reason `preempted: open PR #N by @login already
+  covers this issue`). A pull request a hive owner opened by hand — its
+  body carries no hive agent marker — releases every session on the
+  covered issue, the owner's own login included
+  ([#25982](https://github.com/hivecommons/hive/issues/25982)): on a
+  hive whose Clanker agents run under the owner's login the PR and the
+  agent session share one login, and the author exemption read the
+  owner's PR as the session's own, so the session stayed on the issue
+  and opened a second PR for it. Before this
   the ledger stopped *offering* the issue but never told the contributor
   it had dispatched nine seconds after the issue was filed, so that
   fixer finished and opened a second PR
