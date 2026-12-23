@@ -323,6 +323,9 @@ func TestSweepDefersRemainingHeadsWhenItsDeadlineExpires(t *testing.T) {
 			}
 			var logs bytes.Buffer
 			g := New(api, func(string) Mode { return ModeShadow }, slog.New(slog.NewTextHandler(&logs, nil)))
+			// One worker, so the head read when the deadline expires is the
+			// only one started (#26184).
+			g.SweepWorkers = 1
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			exp := &expiringSweepAPI{sweepAPI: api, cancel: cancel, expireOn: tc.expireOn}

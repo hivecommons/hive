@@ -107,7 +107,8 @@ type sweepItem struct {
 //
 // ctx bounds the sweep; every head gets its own BackstopHeadTimeout inside
 // it. A head is never started once ctx is done: it is counted Deferred and
-// costs no request. SweepWorkers heads are worked at once.
+// costs no request; a head whose status read fails because ctx expired is
+// counted Deferred too, with no WARN (#26184). SweepWorkers heads are worked at once.
 func (g *Gate) Sweep(ctx context.Context, b BackstopAPI, repos []string) SweepResult {
 	var res SweepResult
 	if g == nil || b == nil {
@@ -244,6 +245,12 @@ func (g *Gate) sweepOne(ctx context.Context, b BackstopAPI, h sweepItem) sweepOu
 	g.noteTried(h.repo, h.pr.HeadSHA)
 	have, err := b.HeadStatuses(headCtx, h.repo, h.pr.HeadSHA)
 	if err != nil {
+		if ctx.Err() != nil {
+			// The sweep's own deadline (or shutdown) expired during the read:
+			// the head is work the next sweep picks up, not a WARN and an
+			// error each (#26184).
+			return sweepOutcome{deferred: true}
+		}
 		g.Log.Warn("pr-gate: backstop could not read the head's statuses", "repo", h.repo, "number", h.pr.Number, "head", h.pr.HeadSHA, "error", err)
 		return sweepOutcome{failed: true}
 	}
