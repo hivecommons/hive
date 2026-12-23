@@ -170,8 +170,12 @@ if [[ "${KEY_ONLY}" -eq 1 ]]; then
 else
   # Passing the password as an sshpass command-line argument would put it in
   # the Proxmox host's shell history and in the process list (ps) for the
-  # length of the call; -f reads it from a 0600 file instead (#26048).
+  # length of the call. The suggested lines below instead read it at a hidden
+  # read -rs prompt into a 0600 file under umask 077 (all inside a subshell,
+  # so the operator's own shell keeps its umask), invoke sshpass -f, and
+  # remove the file afterwards — the value is never typed on a command line
+  # (#26048).
   # shellcheck disable=SC2028 # the \\n is a literal for the operator to paste, not an escape echo should expand
-  echo "  umask 077 && printf '%s\\n' '<password>' > /root/.hive-ct-${CTID}.pass"
-  echo "  sshpass -f /root/.hive-ct-${CTID}.pass ssh root@${LXC_IP} 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/${BOOTSTRAP_REF}/src/deploy/bootstrap-lxc.sh | bash'"
+  echo "  (umask 077 && IFS= read -rsp 'root password: ' PW && printf '%s\\n' \"\$PW\" > /root/.hive-ct-${CTID}.pass); echo"
+  echo "  sshpass -f /root/.hive-ct-${CTID}.pass ssh root@${LXC_IP} 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/${BOOTSTRAP_REF}/src/deploy/bootstrap-lxc.sh | bash'; rm -f /root/.hive-ct-${CTID}.pass"
 fi
