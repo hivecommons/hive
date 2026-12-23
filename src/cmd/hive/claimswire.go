@@ -339,6 +339,13 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		if req.Kind != claims.KindContributor {
 			return "", nil
 		}
+		if fresh {
+			// Not recorded in the ledger: a claim there under the login the
+			// relay itself uses would read as the relay's own.
+			if reason := ownerSelfAssignmentReason(ctx, gh, cfg, req.Repo, req.Issue, req.Holder); reason != "" {
+				return reason, nil
+			}
+		}
 		// A person's claim outside the ledger (assignee, `/claim` comment,
 		// hand-applied hive/claimed-by-human) outranks a contributor: it
 		// refuses a fresh claim and a renewal, and the release tick then
@@ -383,6 +390,26 @@ func hiveOwnerCheck(cfg *config.Config) func(string) bool {
 		}
 		return false
 	}
+}
+
+// ownerSelfAssignmentReason refuses a worker under a hive owner's login an
+// issue that owner assigned to themself: another session of the same login has
+// it (governor.claims.owner_assignment_claim_s, hivecommons/hive#26367). "" for
+// any other login. A failed lookup and the owner's own later `/unclaim` admit.
+func ownerSelfAssignmentReason(ctx context.Context, gh *github.Client, cfg *config.Config, repo string, issue int, login string) string {
+	isOwner := hiveOwnerCheck(cfg)
+	if gh == nil || isOwner == nil || !isOwner(login) {
+		return ""
+	}
+	human, err := gh.IssueSelfAssignment(ctx, repo, issue, login, cfg.Governor.Claims.EffectiveOwnerAssignmentClaim(), time.Now())
+	if err != nil {
+		slog.Warn("[claims] owner assignment lookup failed; admitting the worker", "repo", repo, "issue", issue, "error", err)
+		return ""
+	}
+	if human.Reason == "" || ownerUnclaimedForgeClaim(ctx, gh, cfg, repo, issue, human) {
+		return ""
+	}
+	return human.Reason
 }
 
 // ownerUnclaimedForgeClaim reports whether a hive owner's standing `/unclaim`

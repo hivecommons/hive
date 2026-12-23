@@ -106,6 +106,12 @@ type ClaimsConfig struct {
 	// filing waives it. 0 → DefaultContributorGrace (15m); negative turns the
 	// grace off.
 	ContributorGraceS int `yaml:"contributor_grace_s,omitempty" json:"contributor_grace_s,omitempty"`
+	// OwnerAssignmentClaimS is how long, in seconds, an issue a hive owner
+	// assigned to themself is a claim against every worker, workers under the
+	// owner's own login included (hivecommons/hive#26367). A maintainer
+	// assigning someone else is a hand-over to that login, as before. 0 →
+	// DefaultOwnerAssignmentClaim (24h); negative turns it off.
+	OwnerAssignmentClaimS int `yaml:"owner_assignment_claim_s,omitempty" json:"owner_assignment_claim_s,omitempty"`
 }
 
 // DefaultReclaimCooldown is the reclaim_cooldown_s default.
@@ -122,6 +128,22 @@ const (
 
 // DefaultContributorGrace is the contributor_grace_s default.
 const DefaultContributorGrace = 15 * time.Minute
+
+// DefaultOwnerAssignmentClaim is the owner_assignment_claim_s default. It is
+// bounded so that a forgotten assignment does not hide an issue for good.
+const DefaultOwnerAssignmentClaim = 24 * time.Hour
+
+// EffectiveOwnerAssignmentClaim returns owner_assignment_claim_s with the
+// default applied; 0 means an owner's own assignment claims nothing.
+func (c ClaimsConfig) EffectiveOwnerAssignmentClaim() time.Duration {
+	switch {
+	case c.OwnerAssignmentClaimS < 0:
+		return 0
+	case c.OwnerAssignmentClaimS == 0:
+		return DefaultOwnerAssignmentClaim
+	}
+	return time.Duration(c.OwnerAssignmentClaimS) * time.Second
+}
 
 // DefaultClaimLivenessGrace is the liveness_grace_s default: five minutes.
 // The window is a hold, not a timeout to tune against work. It only has to

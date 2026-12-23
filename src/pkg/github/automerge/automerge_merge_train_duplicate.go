@@ -403,6 +403,11 @@ func (c *Engine) planClaimConflicts(ctx context.Context, plan *mergeTrainPlan, l
 				if o == n || candidate[o] || mergeTrainAdoptionPair(pr, other) || !mergeTrainSameLine(pr, other) {
 					continue
 				}
+				// The duplicate-fix sweep already decided this pair and holds
+				// the other PR, so nobody has to (hivecommons/hive#26367).
+				if hgithub.HasDuplicatePRLabel(labelNames(other.Labels)) {
+					continue
+				}
 				if _, ok := c.recordedDecisionFor(ctx, owner, repo, n, pr.GetBase().GetRef(), pr.GetHead().GetSHA()); ok {
 					c.info("merge train: same-issue claim conflict decided; admitting", "repo", displayRepo, "pr", n, "other", o, "issue", issue, "lane", plan.lane)
 					continue

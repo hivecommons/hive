@@ -1726,12 +1726,12 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 }
 
 // runDuplicateFixSweepIfDue resolves same-issue duplicate open PRs
-// (hivecommons/hive#14799) at most once per duplicateFixSweepInterval: the
-// earlier green-or-pending PR stays, the later hive PR is closed as
-// duplicate-of:<keeper>, a person's later PR gets the comment only, and the
-// earlier-red-later-green case is parked for the owner. It follows the
-// pre-dispatch guard's switch: scanner.skip_issues_with_open_pr off turns
-// this off too, since both exist to keep one issue on one PR.
+// (hivecommons/hive#14799) at most once per duplicateFixSweepInterval: the one
+// closest to merging survives, a duplicate by the hive's App is closed, one by
+// a worker is held (scanner.duplicate_worker_prs closes an owner's worker's),
+// and a person's gets the comment only. It follows the pre-dispatch guard's
+// switch: scanner.skip_issues_with_open_pr off turns this off too, since both
+// exist to keep one issue on one PR.
 func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
 	if ghClient == nil {
 		return
@@ -1747,7 +1747,9 @@ func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 		*lastRun = now
 	}
 	result, err := ghClient.SweepDuplicateFixPRs(ctx, github.DuplicateFixSweepOptions{
-		MaxActions: github.DefaultDuplicateFixSweepMaxActions,
+		MaxActions:        github.DefaultDuplicateFixSweepMaxActions,
+		IsOwner:           hiveOwnerCheck(cfg),
+		CloseOwnerWorkers: cfg != nil && cfg.Scanner.ClosesDuplicateWorkerPRs(),
 		Audit: func(event github.DuplicateFixEvent) {
 			if dashSrv == nil {
 				return
@@ -1758,11 +1760,10 @@ func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 		},
 	})
 	if err != nil {
-		logger.Warn("duplicate-fix sweep failed", "error", err)
-		return
+		logger.Warn("duplicate-fix sweep failed for some pairs; they are tried again next sweep", "error", err)
 	}
-	if result.Pairs > 0 {
-		logger.Info("duplicate-fix sweep complete", "pairs", result.Pairs, "closed", len(result.Closed), "commented", len(result.Commented), "escalated", len(result.Escalated), "skipped", result.Skipped)
+	if result != nil && result.Pairs > 0 {
+		logger.Info("duplicate-fix sweep complete", "pairs", result.Pairs, "closed", len(result.Closed), "held", len(result.Held), "commented", len(result.Commented), "released", len(result.Released), "skipped", result.Skipped)
 	}
 }
 
@@ -3544,6 +3545,11 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 				continue
 			}
 			seenPRs[key] = true
+			// A duplicate held behind another PR for its issue gets neither
+			// review nor a fix (hivecommons/hive#26367).
+			if github.HasDuplicatePRLabel(pr.Labels) {
+				continue
+			}
 			if answeredOnly && !answered(fullRepo, pr) {
 				continue
 			}

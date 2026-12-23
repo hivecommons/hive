@@ -123,6 +123,7 @@ var hiveSignalLabels = []string{
 	"hive/handoff",
 	WorkflowsLaneLabel,
 	"hive/superseded",
+	DuplicatePRLabel,
 	"hive/keep-open",
 	"hive/in-progress",
 	"hive/already-done",

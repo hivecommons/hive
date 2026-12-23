@@ -434,6 +434,11 @@ func heldOutsideCIPressure(cfg *config.Config, held []github.PullRequest, logger
 	}
 	var out []github.PullRequest
 	for _, pr := range held {
+		// A held duplicate is not kept up to date: every update is a CI run
+		// for a PR that yields to another one (hivecommons/hive#26367).
+		if github.HasDuplicatePRLabel(pr.Labels) {
+			continue
+		}
 		if !gate.parked(fullRepoName(pr.Repo, org)) {
 			out = append(out, pr)
 		}

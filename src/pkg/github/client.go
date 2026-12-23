@@ -5228,6 +5228,11 @@ func HasHoldLabelWith(labels, extraHoldLabels []string) bool {
 		if IsHiveGateLabel(label) {
 			return true
 		}
+		// A duplicate pull request yields to another open one for the same
+		// issue (pr_duplicate_fix_sweep.go) and is held until that one is gone.
+		if strings.EqualFold(strings.TrimSpace(label), DuplicatePRLabel) {
+			return true
+		}
 		// The human-merge-path label says "a person merges this PR"; a
 		// substring hold pattern (an operator's "owner", say) never makes
 		// it a hold, which would freeze the PR's fixer as well as its merge.

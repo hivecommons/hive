@@ -249,6 +249,16 @@ func (c *Client) CreateDraftPR(ctx context.Context, repo, head, base, title, bod
 	return c.createPR(ctx, repo, head, base, title, body, true)
 }
 
+// prCreateLocks serializes PR creation per repository across every client in
+// the process, keyed by lower-case owner/repo.
+var prCreateLocks sync.Map
+
+func lockPRCreate(owner, repo string) (unlock func()) {
+	mu, _ := prCreateLocks.LoadOrStore(strings.ToLower(owner+"/"+repo), &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	return mu.(*sync.Mutex).Unlock
+}
+
 func (c *Client) createPR(ctx context.Context, repo, head, base, title, body string, draft bool) (CreatePRResult, error) {
 	if c == nil || c.client == nil {
 		return CreatePRResult{}, ErrNoGitHubClient
@@ -281,6 +291,11 @@ func (c *Client) createPR(ctx context.Context, repo, head, base, title, body str
 	}
 	title = prosefilter.SanitizeTitle(logscrub.ScrubString(title))
 	body = prosefilter.StripAgentAttribution(prosefilter.Sanitize(logscrub.ScrubString(body)))
+
+	// The checks below and the create are one step per repository: two agents
+	// asking for the same issue at the same instant would otherwise both find
+	// no open PR and both open one (hivecommons/hive#26367).
+	defer lockPRCreate(owner, repo)()
 
 	// Idempotency: don't open a second PR for a branch that already has an open
 	// one. GitHub itself 422s on a duplicate, but checking first lets us return

@@ -197,7 +197,9 @@ func (s *Server) clankerCIQueueCandidatesFrom(actionable *ghpkg.ActionableResult
 	// (hivecommons/hive#7438), and every other CI-repair consumer reads both.
 	consider := func(prs []ghpkg.PullRequest, held bool) {
 		for _, pr := range prs {
-			if pr.Number <= 0 {
+			// A held duplicate gets no repair while another PR carries its
+			// issue (hivecommons/hive#26367).
+			if pr.Number <= 0 || ghpkg.HasDuplicatePRLabel(pr.Labels) {
 				continue
 			}
 			state := clankerCIQueuePRState(pr)

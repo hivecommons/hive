@@ -428,7 +428,9 @@ func BuildReviewQueue(prs []PullRequest, opts ReviewQueueOptions) []ReviewQueueE
 	entries := make([]ReviewQueueEntry, 0, len(prs))
 	for _, pr := range prs {
 		full := ReviewQueueFullRepo(pr.Repo, opts.Org)
-		if full == "" || pr.Number <= 0 {
+		// A duplicate held behind another PR for its issue is not review work,
+		// unlike other held PRs (hivecommons/hive#26367).
+		if full == "" || pr.Number <= 0 || HasDuplicatePRLabel(pr.Labels) {
 			continue
 		}
 		key := ReviewQueueKey(full, pr.Number)
