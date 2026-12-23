@@ -323,7 +323,14 @@ func (c *Engine) mergeTrainStackGate(ctx context.Context, owner, repo, base stri
 	member := mergestack.Member{Number: number, Head: head, Method: method}
 	if readOnly {
 		status := st.Statuses([]mergestack.Member{member}, policy.planner(), now)[0]
-		if status.State != mergestack.StateProven || status.Position != 1 {
+		switch {
+		case status.State == mergestack.StatePaused, status.State == mergestack.StateUnsupported, status.State == mergestack.StateNoChecks,
+			len(st.Slots) == 0 && st.AfterMerge == 0 && status.State == mergestack.StateWaiting:
+			// Not the stack's to answer, or nothing is being tested: the
+			// ordinary rule says whether the head is current. It pushes
+			// nothing for a read-only evaluation.
+			return "", false, nil
+		case status.State != mergestack.StateProven || status.Position != 1:
 			return c.mergeTrainStackReason(status), true, nil
 		}
 		why, err := engine.MayMerge(ctx, key, base, member, policy.RequiredChecks)
@@ -390,17 +397,14 @@ func (c *Engine) mergeTrainStackReason(s mergestack.Status) string {
 }
 
 // mergeTrainStackRefusal is the wait reason of a merge the last check
-// refused, "" for no refusal.
+// refused, because the proof did not match the base, the head or GitHub's own
+// merge result; "" for no refusal.
 func (c *Engine) mergeTrainStackRefusal(why string) string {
 	if why == "" {
 		return ""
 	}
-	return prstage.MergeTrainStack{State: mergeTrainStackStateRefused, Check: why}.Reason()
+	return prstage.MergeTrainStack{State: prstage.MergeTrainStackRefused, Check: why}.Reason()
 }
-
-// mergeTrainStackStateRefused: the proof did not match the base, the head or
-// GitHub's own merge result at the moment of the merge.
-const mergeTrainStackStateRefused = "refused"
 
 // mergeTrainStackHeadCurrent reports whether head contains base's tip.
 func (c *Engine) mergeTrainStackHeadCurrent(ctx context.Context, owner, repo, base, head string) (bool, error) {

@@ -1055,7 +1055,7 @@ type MergeTrainAutoMergeConfig struct {
 	FrontMaxPasses *int `yaml:"front_max_passes,omitempty" json:"front_max_passes,omitempty"`
 	// Stack tests a merge train's ready members as a stack on throwaway
 	// refs (hivecommons/hive#26315). Off until a repository is listed.
-	Stack MergeTrainStackConfig `yaml:"stack,omitempty" json:"stack,omitempty"`
+	Stack MergeTrainStackConfig `yaml:"stack,omitempty" json:"stack,omitzero"`
 }
 
 const (

@@ -21,6 +21,7 @@ import (
 
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/mergestack"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -736,7 +737,7 @@ func TestMergeTrainStackReadOnlyEvaluation(t *testing.T) {
 		return reason, stop
 	}
 	for range 3 {
-		if reason, stop := ask(); !stop || reason != "base-refresh:stack:waiting:0/0::" {
+		if reason, stop := ask(); !stop || reason != "behind" {
 			t.Fatalf("%q %v", reason, stop)
 		}
 		l.tick()
@@ -744,6 +745,13 @@ func TestMergeTrainStackReadOnlyEvaluation(t *testing.T) {
 	if len(l.hub.trainRefs()) != 0 || l.hub.calls["POST git"] != 0 || l.ledger().Seq != 0 {
 		t.Fatalf("a read-only evaluation wrote: %v %+v", l.hub.calls, l.ledger())
 	}
+	// With nothing being tested, a head that contains the tip may merge.
+	behind := l.hub.prs[1].head
+	l.hub.prs[1].head = l.hub.branches["main"]
+	if reason, stop := ask(); stop {
+		t.Fatalf("a current head was refused: %q", reason)
+	}
+	l.hub.prs[1].head = behind
 	l.build()
 	l.hub.setRefChecks(l.c, 0, "success")
 	l.tick()
@@ -787,6 +795,18 @@ func TestMergeTrainStackRestartAndSwitchOff(t *testing.T) {
 	l.c.planMergeTrains(context.Background(), stageLaneSelf, "acme/widget", "acme", "widget", nil, func(*gh.PullRequest) string { return "" })
 	if refs := l.hub.trainRefs(); len(refs) != 0 || len(l.ledger().Slots) != 0 {
 		t.Fatalf("refs %v after the setting was turned off", refs)
+	}
+}
+
+// The row's words are chosen by the states the planner reports.
+func TestMergeTrainStackStatesMatchTheirWords(t *testing.T) {
+	for planner, row := range map[string]string{
+		mergestack.StateTesting: prstage.MergeTrainStackTesting, mergestack.StateProven: prstage.MergeTrainStackProven, mergestack.StateNoProof: prstage.MergeTrainStackNoProof,
+		mergestack.StateWaiting: prstage.MergeTrainStackWaiting, mergestack.StateConflict: prstage.MergeTrainStackConflict, mergestack.StateStalled: prstage.MergeTrainStackStalled,
+	} {
+		if planner != row {
+			t.Errorf("planner state %q, row state %q", planner, row)
+		}
 	}
 }
 

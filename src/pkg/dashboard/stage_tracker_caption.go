@@ -379,7 +379,7 @@ func humanizeStageReason(reason string) string {
 		return "merge train front: refreshing on the new base again, passed " + times + " of at most " + limit + " time(s) by pull requests outside its train"
 	}
 	if stack, ok := stageengineprstage.ParseMergeTrainStack(r); ok {
-		return mergeTrainStackCaption(stack)
+		return stack.Words()
 	}
 	switch r {
 	case "base-refresh:refresh-slots-in-use":

@@ -1,17 +1,26 @@
-package dashboard
+package prstage
 
 import (
 	"strconv"
 	"strings"
-
-	"github.com/hivecommons/hive/pkg/mergestack"
-	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
-// mergeTrainStackCaption says where a pull request stands in a merge train
+// The states a MergeTrainStack names: the ones of pkg/mergestack a row can wait
+// in, and the lanes' own refusal at the merge call.
+const (
+	MergeTrainStackTesting  = "testing"
+	MergeTrainStackProven   = "proven"
+	MergeTrainStackNoProof  = "no-proof"
+	MergeTrainStackWaiting  = "waiting"
+	MergeTrainStackConflict = "conflict"
+	MergeTrainStackStalled  = "stalled"
+	MergeTrainStackRefused  = "refused"
+)
+
+// Words says where a pull request stands in a merge train
 // tested as a stack on throwaway refs (hivecommons/hive#26315): its place,
 // the members its ref was built on, and what its ref's checks say.
-func mergeTrainStackCaption(s stageengineprstage.MergeTrainStack) string {
+func (s MergeTrainStack) Words() string {
 	clauses := []string{"merge train"}
 	if s.Position > 0 {
 		clauses = append(clauses, "position "+strconv.Itoa(s.Position)+" of "+strconv.Itoa(s.Of))
@@ -26,17 +35,17 @@ func mergeTrainStackCaption(s stageengineprstage.MergeTrainStack) string {
 		clauses = append(clauses, "tested on the current base")
 	}
 	switch s.State {
-	case mergestack.StateTesting:
+	case MergeTrainStackTesting:
 		clauses = append(clauses, "required checks running")
-	case mergestack.StateProven:
+	case MergeTrainStackProven:
 		clauses = append(clauses, "required checks passed, merges when the ones ahead have merged")
-	case mergestack.StateNoProof:
+	case MergeTrainStackNoProof:
 		clauses = append(clauses, "no proof yet: required check "+s.Check+" has not reported on its merge result")
-	case mergestack.StateWaiting:
+	case MergeTrainStackWaiting:
 		clauses = append(clauses, "ready, waiting for a place among the ones being tested")
-	case mergestack.StateConflict:
+	case MergeTrainStackConflict:
 		clauses = append(clauses, "conflicts there; tried again when the base moves")
-	case mergestack.StateStalled:
+	case MergeTrainStackStalled:
 		clauses = append(clauses, "tested but did not merge in time; the ones behind it go first for now")
 	default:
 		clauses = append(clauses, "tested again before it merges: "+strings.ReplaceAll(s.Check, "-", " "))
