@@ -284,7 +284,7 @@ Before the request books a start on any issue, the watcher checks every issue
 your title or body closes ([#17298](https://github.com/hivecommons/hive/issues/17298)).
 The request is rejected (gate `claim`) when the issue has a live claim held by
 anyone other than you — a contributor, a person, or another agent — or is
-covered by an open PR from an author outside the hive. Your own claim and the
+covered by an open PR from an author outside the hive (a draft or `do-not-merge` PR is not a cover and blocks nothing, [#25907](https://github.com/hivecommons/hive/issues/25907)). Your own claim and the
 hive's own PR pass. This applies whether the work was dispatched from the issue
 or arrived through an epic. The hive posts one notice on the issue (marker
 `<!-- hive:pr-request-claim-target -->`, edited in place on repeat refusals)

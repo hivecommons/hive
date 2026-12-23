@@ -2908,6 +2908,12 @@ func (r Record) AdoptionForced() (string, bool) {
 // head.
 const StallActionNeedsHuman = "needs-human"
 
+// StallActionNeedsHumanLifted records that the hive lifted its own
+// StallActionNeedsHuman after the adjudicator cleared the head. It keeps the
+// head's fallback budget spent (StallFallbackFor still matches, so no second
+// fallback) and stops the lift from re-running on a stale label view.
+const StallActionNeedsHumanLifted = "needs-human-lifted"
+
 // StallFallbackFor reports the fallback already performed for reason's class
 // on head, if any. An empty or different recorded head does not match: a new
 // revision restarts the stall budget. A record with no head (an issue) is

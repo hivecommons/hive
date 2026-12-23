@@ -1116,6 +1116,14 @@ func TestIsGitHubRateLimited(t *testing.T) {
 		`Get "https://api.github.com/repos/o/r": github pacing: request shed while rate-limit caution window is engaged (class low, queue 8.209s ahead, limit 5s)`,
 		"github pacing: low-priority work shed while rate-limit caution window is engaged",
 		`Get "https://api.github.com/repos/o/r/contents/a.sh?ref=abc": github pacing: slot would miss request deadline: context deadline exceeded`,
+		// hivecommons/hive#26218: the transport's critical-reserve refusal,
+		// as the stage-label DCO check logged it (one WARN per pass until the
+		// reset) when it crossed the repeat threshold unclassified.
+		`listing commits for hivecommons/quorum#297: Get "https://api.github.com/repos/hivecommons/quorum/pulls/297/commits?per_page=100": github pacing: request refused below the GitHub API critical reserve (caller hive:stage_labels, 248 core calls left, critical 250, reset in 8m59s)`,
+		// The critical-reserve refusal (hivecommons/hive#22866) is the same
+		// stand-down; per-caller WARNs carrying it self-reported as
+		// unclassified_error_repeated (hivecommons/hive#26189).
+		`Get "https://api.github.com/repos/o/r/issues/269": github pacing: request refused below the GitHub API critical reserve (caller hive, 246 core calls left, critical 250, reset in 3m14s)`,
 	} {
 		if !IsGitHubRateLimited(m) {
 			t.Errorf("%q not recognised as rate limited", m)
@@ -1415,6 +1423,23 @@ func TestIsBenignMessageReviewDispatchPromoted(t *testing.T) {
 	for _, m := range []string{
 		"review dispatch exhausted; holding PR for a human",
 		"review fix forced",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("%q wrongly benign", m)
+		}
+	}
+}
+
+// hivecommons/hive#26369: the advisory-hold release notice is the
+// max_advisory_hold_minutes bound working as designed; the gate's read
+// failures must stay reportable.
+func TestIsBenignMessageAdvisoryHoldReleased(t *testing.T) {
+	if !IsBenignMessage("ci awareness: released an advisory hold at the bound; the lane proceeds on the required checks") {
+		t.Error("advisory-hold release notice not benign")
+	}
+	for _, m := range []string{
+		"ci awareness: could not read the repository's CI run times; the configured soak stands",
+		"ci awareness: could not read a workflow's run times",
 	} {
 		if IsBenignMessage(m) {
 			t.Errorf("%q wrongly benign", m)

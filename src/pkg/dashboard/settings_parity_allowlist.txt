@@ -228,7 +228,24 @@ auto_merge.decision_gate.paths[] # credential-path PRs wait for a person's decis
 auto_merge.decision_gate.sentinel # sentinel-flagged PRs wait for a person's decision; yaml-only
 auto_merge.fork_prs.ok_to_test.app_own # the App's own fork PRs get ok-to-test too (#24266); yaml-only
 auto_merge.branch_updates.max_per_repo_per_sweep # branch updates per lane, repository and sweep (#26219); yaml-only
+auto_merge.merge_train.front_green_within # how long a merge-train front may hold the refresh slot without merging (#26258); yaml-only
+auto_merge.merge_train.front_max_passes # unrelated pull requests that may merge past a green merge-train front in a row (#26258); yaml-only
+auto_merge.merge_train.max_concurrent_refreshes # disjoint merge-train fronts refreshing side by side per base (#26258); yaml-only
+auto_merge.merge_train.refreshed_seat_window # how long a train seat follows a head the hive refreshed (#26252, #26258); yaml-only
+auto_merge.merge_train.skip_disjoint_refresh # merge as tested when the base moved only in files the PR does not touch (#26258); yaml-only
+auto_merge.merge_train.requeue_turns_per_pass # hive-authored PRs behind a gone front re-evaluated per lane pass (#26371); yaml-only
+auto_merge.merge_train.stack.check_every # how often a stack's refs and base are read (#26315); yaml-only
+auto_merge.merge_train.stack.depth # merge-train members tested at once on throwaway refs (#26315); yaml-only
+auto_merge.merge_train.stack.max_per_repo # bases of one repository with a stack at the same time (#26315); yaml-only
+auto_merge.merge_train.stack.proof_timeout # how long a ref may wait for its required checks (#26315); yaml-only
+auto_merge.merge_train.stack.repos[].depth # per-repository stack depth (#26315); yaml-only
+auto_merge.merge_train.stack.repos[].repo # repository that opted in to stack testing (#26315); yaml-only
+auto_merge.merge_train.stack.repos[].required_checks[] # checks that prove a ref (#26315); yaml-only
+auto_merge.merge_train.stack.rerun_failed # test a failed ref once more before ejecting its member (#26315); yaml-only
 auto_merge.branch_updates.merge_ready_only_on_strict_base # strict bases update only merge-ready PRs, one at a time (#26219); yaml-only
+auto_merge.ci_rerun.enabled # opt-in bounded CI re-runs on heads nobody will push to (#26368, #26370); yaml-only
+auto_merge.ci_rerun.max_per_head # how often one workflow run is re-run per head (#26368, #26370); yaml-only
+auto_merge.ci_rerun.required_check_report_grace # when a required check that never reports parks the PR (#26370); yaml-only
 auto_merge.ci_awareness.enabled # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.lookback_runs # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.percentile # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
@@ -251,6 +268,9 @@ auto_merge.pr_overlap.max_file_reads_per_pass # file-list reads per lane pass an
 auto_merge.pr_overlap.adjacent_lines # gap below which two hunks count as the same lines (#26250); yaml-only
 auto_merge.pr_overlap.group_by # early trains group on lines or on files (#26250); yaml-only
 auto_merge.pr_overlap.consolidation_min_file_share_pct # shared-file share that marks a consolidation candidate (#26250); yaml-only
+auto_merge.pr_overlap.outside_trains_first # PRs outside merge trains are handed out before train members (#26263); yaml-only
+auto_merge.pr_overlap.outside_trains_threshold # PRs outside trains that may wait before train members are put after them (#26263); yaml-only
+auto_merge.pr_overlap.train_member_max_wait_minutes # longest a train member is put after the others or withheld for its turn (#26263); yaml-only
 auto_merge.hive_superseding.auto_merge # hive-authored superseding PRs auto-merge without an operator decision; yaml-only
 auto_merge.queue_on_approve_and_unhold[] # per-repo L5 opt-in; yaml-only (#13629)
 auto_merge.repos.<key>.required_checks[] # TODO #11854
@@ -815,6 +835,7 @@ forgestate.freshness_bound_s # yaml-only until readers migrate (#13373)
 forgestate.reconcile_interval_s # yaml-only until readers migrate (#13373)
 forgestate.search_budget # yaml-only until readers migrate (#13373)
 scanner.skip_issues_with_open_pr # open-PR dispatch guard (#14799); yaml-only
+scanner.act_on_dedupe_findings # dedupe-action sweep opt-in (#26376); yaml-only
 search.enabled # portfolio search indexer (#14635); yaml-only
 search.health.security_doc_max_age # repo health score (#14638); yaml-only
 search.health.stale_after # repo health score (#14638); yaml-only
@@ -1102,6 +1123,8 @@ intake.discord.labels[] # TODO #25186 (inbound issue intake; edited in hive.yaml
 intake.discord.operators[] # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
 intake.discord.store_file # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
 intake.discord.title_prefix # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+governor.drain_exempt_roles[] # TODO #26131 (roles Drain mode never holds, brainstorm by default; edited in hive.yaml and shown by GET /api/producers/hold as exempt, Settings control pending)
+governor.clanker_cadence_classes[] # TODO #26195 (queue-effect classes whose Clanker-run roles follow the governor cadence, produces by default; edited in hive.yaml and reported per role as cadence.enforced by GET /api/contribute/producer-allowed, Settings control pending)
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
