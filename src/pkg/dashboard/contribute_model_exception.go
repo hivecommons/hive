@@ -78,13 +78,13 @@ func (h *ContributeWSHub) checkEffortAllowedFor(p *ContributorProfile, backend, 
 
 // admittedByModelException reports whether the hive-wide checks alone would
 // have refused this relay, so the connect audit row can mark it.
-func (h *ContributeWSHub) admittedByModelException(p *ContributorProfile, model, backend, effort string) bool {
+func (h *ContributeWSHub) admittedByModelException(p *ContributorProfile, model, backend, effort, fusionTier string) bool {
 	if activeModelException(p, time.Now()) == nil {
 		return false
 	}
 	// An empty model that reached this point was admitted pending (#24113),
 	// not by the exception, which only ever admits a named model.
-	if ok, _ := h.checkModelAllowed(model); !ok && model != "" {
+	if ok, _ := h.checkRelayModelAllowed(nil, backend, model, fusionTier); !ok && model != "" {
 		return true
 	}
 	ok, _ := h.checkEffortAllowed(backend, effort)

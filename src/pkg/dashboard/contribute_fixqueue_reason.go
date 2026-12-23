@@ -2,8 +2,10 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 
@@ -11,6 +13,35 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 )
+
+// fixPRReadDeferred reports whether a fix-queue PR read failed only for
+// want of time or GitHub API budget: the read's context ran out, the pacing
+// transport shed the request or the critical reserve refused it
+// (github.ErrPacingShed, which ErrAPIBudgetReserve matches), or GitHub
+// answered with a rate limit. Below the critical floor the transport
+// refuses every one of these reads until the reset, and the dispatch and
+// requeue loops keep asking, so a WARN per pass fed the repeated-error
+// self-reporter 1968 times in ten minutes on the reporting hive
+// (hivecommons/hive#26465) — the same stand-down the verify-close sweep
+// (hivecommons/hive#26290) and the open-PR guard (hivecommons/hive#26393)
+// already log at Debug. The condition is self-limiting: nothing is spent on
+// a refused read and every caller retries on its next pass.
+func fixPRReadDeferred(err error) bool {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		return true
+	case errors.Is(err, github.ErrPacingShed):
+		return true
+	}
+	_, limited := github.RateLimitRetryDelay(err, time.Now())
+	return limited
+}
+
+// fixStaleHeadMoved is the word fixReasonStale returns when the PR's head
+// moved under the queued reason. A released item dropped for it records the
+// same word as its QueueRelease.Why (releaseDroppedHeadMoved), so the row's
+// wording cannot drift between two spellings of it.
+const fixStaleHeadMoved = "head-moved"
 
 // fixReasonStale re-checks, right before a fix-pr dispatch, that the
 // conflict reason it was queued on ("conflicting", "label:needs-rebase", ...)
@@ -29,7 +60,11 @@ func (h *ContributeWSHub) fixReasonStale(ctx context.Context, it fixqueue.Item) 
 	}
 	pr, err := h.fixPRRead(ctx, it.Repo, it.Number)
 	if err != nil {
-		h.logger.Warn("[contribute-ws] fix queue: could not re-check the queued reason; dispatching", "pr", it.Key(), "reason", it.Cause.Signature, "error", err)
+		if fixPRReadDeferred(err) {
+			h.logger.Debug("[contribute-ws] fix queue: queued-reason recheck deferred by api pacing; dispatching", "pr", it.Key(), "reason", it.Cause.Signature, "error", err)
+		} else {
+			h.logger.Warn("[contribute-ws] fix queue: could not re-check the queued reason; dispatching", "pr", it.Key(), "reason", it.Cause.Signature, "error", err)
+		}
 		return ""
 	}
 	if pr == nil {
@@ -39,7 +74,7 @@ func (h *ContributeWSHub) fixReasonStale(ctx context.Context, it fixqueue.Item) 
 		return ""
 	}
 	if head := strings.TrimSpace(pr.GetHead().GetSHA()); head != "" && strings.TrimSpace(it.HeadSHA) != "" && !strings.EqualFold(head, strings.TrimSpace(it.HeadSHA)) {
-		return "head-moved"
+		return fixStaleHeadMoved
 	}
 	return "conflict-cleared"
 }
@@ -84,7 +119,11 @@ func (h *ContributeWSHub) fixPRBaseRef(ctx context.Context, repo string, number 
 	}
 	pr, err := h.fixPRRead(ctx, repo, number)
 	if err != nil {
-		h.logger.Warn("[contribute-ws] fix queue: could not read the PR's base; the prompt treats it as not queue-gated", "pr", fmt.Sprintf("%s#%d", repo, number), "error", err)
+		if fixPRReadDeferred(err) {
+			h.logger.Debug("[contribute-ws] fix queue: PR base read deferred by api pacing; the prompt treats it as not queue-gated", "pr", fmt.Sprintf("%s#%d", repo, number), "error", err)
+		} else {
+			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's base; the prompt treats it as not queue-gated", "pr", fmt.Sprintf("%s#%d", repo, number), "error", err)
+		}
 		return ""
 	}
 	if pr == nil {
@@ -110,7 +149,11 @@ func (h *ContributeWSHub) fixPRMeta(ctx context.Context, repo string, number int
 	}
 	pr, err := h.fixPRRead(ctx, repo, number)
 	if err != nil {
-		h.logger.Warn("[contribute-ws] fix queue: could not read the PR's title, URL and head for the fix-pr task", "pr", fmt.Sprintf("%s#%d", repo, number), "error", err)
+		if fixPRReadDeferred(err) {
+			h.logger.Debug("[contribute-ws] fix queue: PR title, URL and head read deferred by api pacing; the task goes out without them", "pr", fmt.Sprintf("%s#%d", repo, number), "error", err)
+		} else {
+			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's title, URL and head for the fix-pr task", "pr", fmt.Sprintf("%s#%d", repo, number), "error", err)
+		}
 		return "", "", ""
 	}
 	if pr == nil {

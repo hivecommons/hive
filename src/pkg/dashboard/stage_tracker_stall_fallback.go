@@ -85,11 +85,18 @@ func stallFallbackAdoptionQueued(it StageTrackerItem, rec stagelabels.Record) bo
 }
 
 // applyStallFallbacks runs one sweep synchronously and returns how many
-// fallbacks it performed.
+// fallbacks it performed. Label lifts (liftStallFallbackNeedsHuman) consume
+// the sweep's write budget (stallFallbackMaxPerSweep) but are not counted as
+// fallbacks.
 func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload, now time.Time) int {
 	store := s.stageStoreOrShared()
-	acted := 0
-	for _, it := range s.buildStageTracker(status, store, now).Items {
+	return s.applyStallFallbackItems(ctx, s.buildStageTracker(status, store, now).Items, store, now)
+}
+
+// applyStallFallbackItems is applyStallFallbacks over a built item list.
+func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrackerItem, store *stagelabels.Store, now time.Time) int {
+	acted, lifted := 0, 0 // acted bounds all writes; lifted is the subset that were label lifts
+	for _, it := range items {
 		if ctx.Err() != nil || acted >= stallFallbackMaxPerSweep {
 			break
 		}
@@ -104,6 +111,12 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		if !ok {
 			continue
 		}
+		if s.liftStallFallbackNeedsHuman(ctx, it, rec) {
+			// The label is off; its own write counts toward the sweep bound.
+			acted++
+			lifted++
+			continue
+		}
 		if stallFallbackAdoptionQueued(it, rec) {
 			continue
 		}
@@ -114,6 +127,12 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		if action == stallfallback.NeedsHuman && stallFallbackAlreadyAsksPerson(it) {
 			// Already asking a person (stallFallbackAlreadyAsksPerson): the
 			// escalation would add only a label a person must remove.
+			continue
+		}
+		if action == stallfallback.NeedsHuman && s.stallFallbackAnsweredByApproval(it, rec, stall.Class) {
+			// A person approved this head with this reason on record. The
+			// ledger entry keeps it answered after the history drops the hop.
+			store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, stagelabels.StallActionNeedsHumanLifted, stall.Cycles, now)
 			continue
 		}
 		if action == stallfallback.NeedsHuman && stallFallbackWaitsOnActiveCI(it, reason, now) {
@@ -137,7 +156,7 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, string(action), stall.Cycles, now)
 		acted++
 	}
-	return acted
+	return acted - lifted // fallbacks performed; lifts are not fallbacks
 }
 
 // applyStallFallback performs one fallback and writes its audit line.

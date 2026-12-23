@@ -27,6 +27,7 @@ import (
 
 // Gate reason keys, in the order they stand on the pill.
 const (
+	gateReasonMerge    = "merge"
 	gateReasonReview   = "review"
 	gateReasonDecision = "decision"
 	gateReasonSentinel = "sentinel"
@@ -82,10 +83,61 @@ func stageTrackerMergeQueueMissingLabels(labels []string) []string {
 	return missing
 }
 
-// stageTrackerMergeQueueWaitText builds the merge-gate wait sentence. Tide's
-// pending status says what the merge still needs; when the row's labels show
-// one of Tide's labels is missing, that label is named first, then Tide's own
-// words. A row nothing can name keeps the historical "the merge queue"
+// stageTrackerChangeRequestBlockerWords renders the logins whose standing
+// change request GitHub counts against the PR as "@a, @b".
+func stageTrackerChangeRequestBlockerWords(logins []string) string {
+	out := make([]string, 0, len(logins))
+	for _, login := range logins {
+		login = strings.TrimPrefix(strings.TrimSpace(login), "@")
+		if login != "" {
+			out = append(out, "@"+login)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// stageTrackerChangeRequestBlockerText names a standing writer change
+// request as the thing the merge queue cannot merge past
+// (hivecommons/hive#26394): a labelled PR GitHub reports as changes
+// requested used to read as plain "merging" while every merge attempt was
+// refused. "" when no change request stands. The "on an older commit"
+// clause is only claimed when the newest human change request was submitted
+// against a commit the PR has since pushed past (prChangeRequestOnOlderCommit).
+func stageTrackerChangeRequestBlockerText(it StageTrackerItem) string {
+	short := stageTrackerChangeRequestBlockerShort(it)
+	if short == "" {
+		return ""
+	}
+	return short + " blocks the merge: GitHub will not merge this head until they re-review or a maintainer dismisses it"
+}
+
+// stageTrackerChangeRequestBlockerShort is the clause form of
+// stageTrackerChangeRequestBlockerText, "a change request from @a, @b" plus
+// the older-commit clause, for the rows queued behind a blocked pool member.
+func stageTrackerChangeRequestBlockerShort(it StageTrackerItem) string {
+	who := stageTrackerChangeRequestBlockerWords(it.ChangesRequestedBy)
+	if who == "" {
+		return ""
+	}
+	if it.changesRequestedOnOlderCommit {
+		who += " on an older commit"
+	}
+	return "a change request from " + who
+}
+
+// stageTrackerAtMergeQueue reports whether a row sits at or beyond the
+// merge queue, the rows whose wait the merge-queue sentence words.
+func stageTrackerAtMergeQueue(it StageTrackerItem) bool {
+	return it.Stage >= trackerNumberAwaitingMerge || it.MergeGate != nil || it.MergeTrain != nil
+}
+
+// stageTrackerMergeQueueWaitText builds the merge-gate wait sentence. A
+// standing change request is named first — GitHub refuses the merge however
+// green and labelled the head is, so Tide's words cannot be the verdict
+// (hivecommons/hive#26394) — then what the pool blocks, then what Tide's
+// pending status says the merge still needs; when the row's labels show one
+// of Tide's labels is missing, that label is named, then Tide's own words. A
+// row nothing can name keeps the historical "the merge queue"
 // (hivecommons/hive#25635).
 func stageTrackerMergeQueueWaitText(it StageTrackerItem) string {
 	text := "the merge queue"
@@ -93,22 +145,26 @@ func stageTrackerMergeQueueWaitText(it StageTrackerItem) string {
 	if it.CIActivity != nil {
 		tide = it.CIActivity.Tide
 	}
-	if !tide.Pending() {
-		if mg := it.MergeGate; mg != nil && strings.TrimSpace(mg.Reason) != "" {
-			text += " (" + strings.TrimSpace(mg.Reason) + ")"
-		}
-		return text
-	}
 	var why []string
-	if missing := stageTrackerMergeQueueMissingLabels(it.Labels); len(missing) > 0 {
-		why = append(why, "missing "+strings.Join(missing, " and ")+" "+pluralVerb(len(missing), "label", "labels"))
+	if cr := stageTrackerChangeRequestBlockerText(it); cr != "" {
+		why = append(why, cr)
 	}
-	if d := strings.TrimSpace(tide.Description); d != "" {
-		why = append(why, "tide, Prow's merge bot, is pending: "+d)
-	} else {
-		why = append(why, "tide, Prow's merge bot, is pending on this head")
+	if note := strings.TrimSpace(it.mergePoolBlockedNote); note != "" {
+		why = append(why, note)
 	}
-	text += " (" + strings.Join(why, "; ") + ")"
+	if tide.Pending() {
+		if missing := stageTrackerMergeQueueMissingLabels(it.Labels); len(missing) > 0 {
+			why = append(why, "missing "+strings.Join(missing, " and ")+" "+pluralVerb(len(missing), "label", "labels"))
+		}
+		if d := strings.TrimSpace(tide.Description); d != "" {
+			why = append(why, "tide, Prow's merge bot, is pending: "+d)
+		} else {
+			why = append(why, "tide, Prow's merge bot, is pending on this head")
+		}
+	}
+	if len(why) > 0 {
+		text += " (" + strings.Join(why, "; ") + ")"
+	}
 	if mg := it.MergeGate; mg != nil && strings.TrimSpace(mg.Reason) != "" {
 		text += " (" + strings.TrimSpace(mg.Reason) + ")"
 	}
@@ -151,15 +207,25 @@ const stageTrackerHumanGateTerminal = 110
 const stageTrackerHumanGateShortSHA = 7
 
 // stageTrackerHumanGateOrder is the canonical reason order.
-var stageTrackerHumanGateOrder = []string{gateReasonReview, gateReasonDecision, gateReasonSentinel, gateReasonHold}
+var stageTrackerHumanGateOrder = []string{gateReasonMerge, gateReasonReview, gateReasonDecision, gateReasonSentinel, gateReasonHold}
 
 // stageTrackerHumanGateVerbs maps a reason to its verbs (the SPA's
 // STAGE_TRACKER_GATE_VERBS).
 var stageTrackerHumanGateVerbs = map[string][]string{
+	gateReasonMerge:    {decisionActionQueueMerge, gateActionRequestChanges, decisionActionDelegate, gateActionDecide},
 	gateReasonReview:   {decisionActionApprove, gateActionRequestChanges, decisionActionDelegate},
 	gateReasonDecision: {gateActionDecide, decisionActionApprove, decisionActionDelegate},
 	gateReasonSentinel: {gateActionConfirmSentinel, decisionActionDelegate},
 	gateReasonHold:     {decisionActionRelease, decisionActionDelegate},
+}
+
+// stageTrackerHumanGateVerbOrder is the one order the verbs stand in on every
+// row, whatever reasons put them there (hivecommons/hive#26485): what lets the
+// item go on, what sends it back, then who else answers. The SPA's
+// STAGE_TRACKER_GATE_LABELS lists them in the same order.
+var stageTrackerHumanGateVerbOrder = []string{
+	decisionActionQueueMerge, decisionActionMergeNow, decisionActionApprove, gateActionConfirmSentinel, decisionActionRelease,
+	gateActionRequestChanges, decisionActionDelegate, gateActionDecide,
 }
 
 // stageTrackerHumanGatePROnly are the verbs that need a head to act on.
@@ -191,7 +257,7 @@ type StageTrackerHumanGate struct {
 	// payload). Red and inconclusive heads offer no approval or merge. Only
 	// a red head (a check actually failing) turns the row's delegate verb
 	// into the author nudge ("Ask author to fix CI"); an inconclusive head
-	// and a sentinel hold keep "Let hive decide" (hivecommons/hive#24344).
+	// keeps "Let hive decide" (hivecommons/hive#24344).
 	CI string `json:"ci,omitempty"`
 	// WaitingOn names what the item actually waits on when no decision is
 	// pending.
@@ -255,6 +321,20 @@ func stageTrackerHumanGateDecisionTarget(it StageTrackerItem) bool {
 	return slices.Contains(it.Modifiers, modNeedsDecision) || it.Stage == trackerNumberIssueDecision
 }
 
+// stageTrackerHumanGateSentinelTarget reports whether the PR a decision on the
+// row acts on has an open sentinel alert. A delegated decision there is only
+// recorded: its approval is deferred until a person clears the label, so the
+// pill does not offer it (hivecommons/hive#26485).
+func stageTrackerHumanGateSentinelTarget(it StageTrackerItem) bool {
+	if it.Kind == "pr" {
+		return stageTrackerSentinelHeld(it)
+	}
+	return slices.ContainsFunc(it.LinkedPRs, func(lp StageTrackerLinkedPR) bool {
+		return lp.SentinelAlert && !lp.SentinelNotice && stageTrackerHumanGateOpenLinkedPR(lp) &&
+			stageTrackerHumanGatePRParked(lp.Stage, lp.Modifiers, false, lp.ManualMerge, lp.HumanMergeReason)
+	})
+}
+
 // stageTrackerHumanGateAccepts is the action precondition: whether verb would
 // act on the row. It is the rule the SPA's runRowAction applies before it
 // posts anything, so a verb this refuses is never offered.
@@ -262,7 +342,7 @@ func stageTrackerHumanGateAccepts(it StageTrackerItem, verb string) bool {
 	switch {
 	case verb == decisionActionDelegate:
 		if stageTrackerHumanGateDecisionTarget(it) {
-			return true
+			return !stageTrackerHumanGateSentinelTarget(it)
 		}
 		open := 0
 		for _, lp := range it.LinkedPRs {
@@ -394,20 +474,53 @@ func stageTrackerHumanGateReasons(it StageTrackerItem) []string {
 	// human merge) is a decision only where a decision can be recorded.
 	bare := stageTrackerNeedsHuman(it) && !slices.Contains(stageTrackerHumanGateAuthorDCO, strings.TrimSpace(it.Reason)) && target && !answeredReview
 	blocked := it.Blocker != nil && strings.TrimSpace(it.Blocker.Short) != ""
+	sentinel := stageTrackerSentinelHeld(it)
+	hold := it.Hold != nil || slices.Contains(it.Modifiers, modHold)
 	if (labelled || bare) && strings.TrimSpace(it.UnauthorizedStep) == "" && !blocked && !review {
-		out = append(out, gateReasonDecision)
+		// Ready for human merge asks for the merge itself, not for an answer
+		// to a question. An alert or a hold comes first: neither lets it merge.
+		if !labelled && !sentinel && !hold && pr && (it.ManualMerge || strings.TrimSpace(it.HumanMergeReason) != "") {
+			out = append(out, gateReasonMerge)
+		} else {
+			out = append(out, gateReasonDecision)
+		}
 	}
-	if stageTrackerSentinelHeld(it) {
+	if sentinel {
 		out = append(out, gateReasonSentinel)
 	}
-	if it.Hold != nil || slices.Contains(it.Modifiers, modHold) {
+	if hold {
 		out = append(out, gateReasonHold)
 	}
 	return out
 }
 
-// stageTrackerHumanGateActions is the union of the reasons' verbs, in reason
-// order, de-duplicated, keeping only what the action precondition accepts.
+// stageTrackerHumanGateMergeVerb is the merge answer of a ready-for-human-merge
+// row: approve and let the hive merge, or the person's own merge when the
+// server refuses the first and offers the second (a breaking change, a branch
+// to rebase).
+func stageTrackerHumanGateMergeVerb(it StageTrackerItem) string {
+	if it.DecisionNeeded == nil {
+		return decisionActionQueueMerge
+	}
+	enabled := func(action string) (offered, on bool) {
+		for _, o := range it.DecisionNeeded.Options {
+			if o.Action == action {
+				return true, o.Enabled
+			}
+		}
+		return false, false
+	}
+	if offered, on := enabled(decisionActionQueueMerge); offered && !on {
+		if _, now := enabled(decisionActionMergeNow); now {
+			return decisionActionMergeNow
+		}
+	}
+	return decisionActionQueueMerge
+}
+
+// stageTrackerHumanGateActions is the union of the reasons' verbs, in
+// stageTrackerHumanGateVerbOrder, de-duplicated, keeping only what the action
+// precondition accepts.
 func stageTrackerHumanGateActions(it StageTrackerItem, reasons []string) []string {
 	out := []string{}
 	for _, key := range stageTrackerHumanGateOrder {
@@ -415,6 +528,9 @@ func stageTrackerHumanGateActions(it StageTrackerItem, reasons []string) []strin
 			continue
 		}
 		for _, verb := range stageTrackerHumanGateVerbs[key] {
+			if verb == decisionActionQueueMerge {
+				verb = stageTrackerHumanGateMergeVerb(it)
+			}
 			if slices.Contains(out, verb) || (it.Kind != "pr" && slices.Contains(stageTrackerHumanGatePROnly, verb)) || !stageTrackerHumanGateAccepts(it, verb) {
 				continue
 			}
@@ -427,6 +543,9 @@ func stageTrackerHumanGateActions(it StageTrackerItem, reasons []string) []strin
 			out = append(out, verb)
 		}
 	}
+	slices.SortFunc(out, func(a, b string) int {
+		return slices.Index(stageTrackerHumanGateVerbOrder, a) - slices.Index(stageTrackerHumanGateVerbOrder, b)
+	})
 	return out
 }
 
@@ -485,7 +604,14 @@ func stageTrackerHumanGateAnswerer(it StageTrackerItem) (by, via string) {
 // checks (red, stuck, unreported, running), the review of this head, the
 // merge queue.
 func stageTrackerHumanGateWaitingOn(it StageTrackerItem, now time.Time) *StageTrackerHumanGateWait {
-	if slices.Contains(it.Modifiers, modNeedsRebase) || (it.MergeTrain != nil && it.MergeTrain.State == MergeGateStateRebaseExhausted) {
+	if it.noChangeWait != "" {
+		kind := gateWaitCIRunning
+		if it.noChangeWait == noChangeWaitPerson {
+			kind = gateWaitChecksStuck
+		}
+		return &StageTrackerHumanGateWait{Kind: kind, Text: "nothing to change at this head; " + it.noChangeWait}
+	}
+	if (it.baseConflict && it.MergeTrain == nil) || slices.Contains(it.Modifiers, modNeedsRebase) || (it.MergeTrain != nil && it.MergeTrain.State == MergeGateStateRebaseExhausted) {
 		base := strings.TrimSpace(it.BaseRef)
 		if base == "" {
 			base = "its base branch"
@@ -541,7 +667,7 @@ func stageTrackerHumanGateWaitingOn(it StageTrackerItem, now time.Time) *StageTr
 			return &StageTrackerHumanGateWait{Kind: gateWaitReview, Text: "the review re-run on head " + head}
 		}
 	}
-	if it.Stage >= trackerNumberAwaitingMerge || it.MergeGate != nil || it.MergeTrain != nil {
+	if stageTrackerAtMergeQueue(it) {
 		return &StageTrackerHumanGateWait{Kind: gateWaitMergeQueue, Text: stageTrackerMergeQueueWaitText(it)}
 	}
 	return nil
@@ -583,6 +709,7 @@ func stageTrackerHumanGateSpan(d time.Duration) string {
 // human-attention projections so it reads the finished row.
 func stageTrackerResolveHumanGates(items []StageTrackerItem, now time.Time) {
 	stageTrackerResolveMidFlight(items)
+	stageTrackerResolveMergePoolBlockers(items)
 	prs := map[string]*StageTrackerItem{}
 	for i := range items {
 		it := &items[i]
@@ -599,6 +726,50 @@ func stageTrackerResolveHumanGates(items []StageTrackerItem, now time.Time) {
 			if pr := prs[it.Repo+"#"+strconv.Itoa(lp.Number)]; pr != nil && pr.Head == lp.Head && stageTrackerHumanGateOpenLinkedPR(*lp) {
 				lp.HumanGate = pr.HumanGate
 			}
+		}
+	}
+}
+
+// stageTrackerResolveMergePoolBlockers fills each merge-queue row's
+// mergePoolBlockedNote with the labelled PRs in its repository's merge pool
+// a standing change request blocks (hivecommons/hive#26394). A pool GitHub
+// refuses to drain parks every clean member behind the blocked one — Tide
+// retried the whole pool for an hour while the tracker showed the clean PRs
+// as plain "merging" — so the rows behind name the PR at fault. A row with
+// its own standing change request names that instead (its own wait text);
+// the note never names the row itself.
+func stageTrackerResolveMergePoolBlockers(items []StageTrackerItem) {
+	type poolBlocker struct {
+		number int
+		short  string
+	}
+	byRepo := map[string][]poolBlocker{}
+	for i := range items {
+		it := &items[i]
+		if it.Kind != "pr" || !stageTrackerAtMergeQueue(*it) {
+			continue
+		}
+		if short := stageTrackerChangeRequestBlockerShort(*it); short != "" {
+			byRepo[it.Repo] = append(byRepo[it.Repo], poolBlocker{number: it.Number, short: short})
+		}
+	}
+	if len(byRepo) == 0 {
+		return
+	}
+	for i := range items {
+		it := &items[i]
+		if it.Kind != "pr" || !stageTrackerAtMergeQueue(*it) || len(it.ChangesRequestedBy) > 0 {
+			continue
+		}
+		var waits []string
+		for _, b := range byRepo[it.Repo] {
+			if b.number == it.Number {
+				continue
+			}
+			waits = append(waits, "#"+strconv.Itoa(b.number)+", which "+b.short+" blocks")
+		}
+		if len(waits) > 0 {
+			it.mergePoolBlockedNote = "waits behind " + strings.Join(waits, "; ")
 		}
 	}
 }

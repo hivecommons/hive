@@ -77,6 +77,17 @@ type GovernorConfig struct {
 	// the previous cadences are saved here so release restores them exactly.
 	// See producer_hold.go.
 	ProducerHold ProducerHoldConfig `yaml:"producer_hold,omitempty" json:"producer_hold,omitzero"`
+	// DrainExemptRoles names the roles Drain mode never holds, on any path
+	// (hivecommons/hive#26131). nil means DefaultDrainExemptRoles
+	// (brainstorm); a configured list replaces the default, and an empty
+	// list exempts nothing. See Config.DrainExempt.
+	DrainExemptRoles *[]string `yaml:"drain_exempt_roles,omitempty" json:"drain_exempt_roles,omitempty"`
+	// ClankerCadenceClasses names the queue-effect classes whose Clanker-run
+	// roles follow the governor's cadence per mode (hivecommons/hive#26195).
+	// nil means DefaultClankerCadenceClasses (produces); a configured list
+	// replaces the default, and an empty list turns the gate off. See
+	// Config.ClankerCadenceApplies.
+	ClankerCadenceClasses *[]string `yaml:"clanker_cadence_classes,omitempty" json:"clanker_cadence_classes,omitempty"`
 	// MergeGateSelfSatisfySoak is how long a PR (and its current head) must
 	// have existed before the pass may apply `lgtm`+`approved`. nil means
 	// DefaultMergeGateSelfSatisfySoak; 0 explicitly disables the pass.
@@ -538,7 +549,9 @@ type StageLabelsConfig struct {
 	Debounce string `yaml:"debounce"`
 	// ContributorGraceOnline is how long after the nudge an ONLINE
 	// contributor (relay heartbeat within presence_window) has to push a new
-	// head before the hive adopts the PR (default 2h).
+	// head before the hive adopts the PR (default 2h). It also bounds how long
+	// one worker's "nothing to change" report withholds a pull request that
+	// still needs work, and how long an agent's deferral stands.
 	ContributorGraceOnline string `yaml:"contributor_grace_online,omitempty"`
 	// ContributorGraceOffline is the same grace for an offline or external
 	// author who only got the GitHub comment (default 15m): an online

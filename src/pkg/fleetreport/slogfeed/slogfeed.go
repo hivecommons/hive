@@ -124,7 +124,7 @@ func (h *Handler) feed(r slog.Record) {
 	if classifierBudgetExhausted(r) {
 		return
 	}
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || prGateRereadTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -178,6 +178,10 @@ func (h *Handler) feed(r slog.Record) {
 	}
 	if openPRGuardTransportDrop(r) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"open pr guard transport drop", r.Message, diagnostics(r, h.attrs))
+		return
+	}
+	if issueActivityTransportDrop(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"issue activity transport drop", r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	class := fleetreport.ClassUnclassifiedRepeated
@@ -666,6 +670,11 @@ const prGateStatusPostFailedMessage = "pr-gate: status post failed"
 // in sync.
 const prGateCanaryWriteFailedMessage = "pr-gate: canary: a gate status write failed"
 
+// prGateRereadFailedMessage is the WARN pkg/prgate logs when the fresh PR read
+// that must confirm the event's head fails, so nothing is posted
+// (src/pkg/prgate/gate.go). Keep the two strings in sync.
+const prGateRereadFailedMessage = "pr-gate: could not re-read the PR head, nothing posted"
+
 // prGateStatusPostTimeout reports whether r is one of those WARNs caused by
 // the GitHub status write timing out. A failed post is not recorded as sent,
 // so the next gate pass writes the same verdict again; a slow GitHub API is
@@ -692,6 +701,28 @@ func prGateStatusPostTimeout(r slog.Record) bool {
 
 func isTimeoutText(text string) bool {
 	return strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+}
+
+// prGateRereadTimeout reports whether r is the gate's re-read WARN caused by
+// the GitHub PR read timing out. Nothing is posted for the head, so the next
+// pull_request event retries the read and the backstop sweep posts the gate on
+// open heads the event path missed (src/pkg/prgate/backstop.go); a slow GitHub
+// API is transient, not a hive defect (hivecommons/hive#26039, the read-side
+// twin of the status-post timeout #22098). The WARN stays in local logs; other
+// read failures (4xx, 5xx bodies, auth) stay reportable.
+func prGateRereadTimeout(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != prGateRereadFailedMessage {
+		return false
+	}
+	timedOut := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "err" && a.Key != "error" {
+			return true
+		}
+		timedOut = isTimeoutText(a.Value.String())
+		return false
+	})
+	return timedOut
 }
 
 // canceledError applies the existing cancellation exclusion to structured
@@ -775,6 +806,31 @@ func sentinelPacingSkip(r slog.Record) bool {
 		return true
 	})
 	return limited
+}
+
+// workerRouteTransientFailure handles the worker-route guard's 5xx log
+// (src/pkg/dashboard/worker_route_guard.go), whose underlying error is logged
+// as detail rather than error, so the shared rate-limit and GitHub 502/503/504
+// filters (which read error) miss it. A GitHub pacing refusal or gateway-class
+// answer behind a route's 502 is self-limiting — the verdict client holds its
+// finished verdict across 5xx and redelivers with backoff, and the caution
+// window ends — so one window overlapping a reviewer farm's deliveries (every
+// attempt answered 502) must not file unclassified_error_repeated
+// (hivecommons/hive#26236). A panic, a missing reader or any other 5xx cause
+// stays reportable.
+func workerRouteTransientFailure(r slog.Record) bool {
+	if r.Message != "worker route answered 5xx" {
+		return false
+	}
+	transient := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "detail" && (fleetreport.IsGitHubRateLimited(a.Value.String()) || fleetreport.IsGitHubUpstreamUnavailable(a.Value.String())) {
+			transient = true
+			return false
+		}
+		return true
+	})
+	return transient
 }
 
 // upstreamUnavailableError reports whether the record's error attribute is a
@@ -1122,6 +1178,30 @@ func sentinelListingTransportDrop(r slog.Record) bool {
 			match = strings.Contains(d, "listing open PRs for supersession sweep in ") &&
 				strings.Contains(d, `"https://api.github.com/repos/`) &&
 				(strings.HasSuffix(d, ": unexpected EOF") || strings.HasSuffix(d, ": EOF") || strings.HasSuffix(d, ": connection reset by peer"))
+			return false
+		}
+		return true
+	})
+	return match
+}
+
+// issueActivityTransportDrop reports whether r is the dashboard's hourly
+// issue-activity rollup skipping a repository because the connection to
+// GitHub dropped (unexpected EOF, connection reset) or the listing timed out.
+// The rollup keeps the previous snapshot and lists the repository again on its
+// next refresh, so the blip is a transient GitHub fetch, not an unclassified
+// runtime error (hivecommons/hive#26231). HTTP status failures stay
+// unclassified.
+func issueActivityTransportDrop(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "issue activity fetch skipped" {
+		return false
+	}
+	match := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			e := a.Value.String()
+			match = strings.Contains(e, `"https://api.github.com/repos/`) &&
+				(isTimeoutText(e) || strings.HasSuffix(e, ": unexpected EOF") || strings.HasSuffix(e, ": EOF") || strings.HasSuffix(e, ": connection reset by peer"))
 			return false
 		}
 		return true

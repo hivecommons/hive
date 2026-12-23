@@ -62,6 +62,10 @@ const (
 	// trackerEvidenceMarker identifies the evidence a close comment was
 	// written for, so a close that failed after its comment is not repeated.
 	trackerEvidenceMarker = "<!-- hive:tracker-autoclose evidence="
+	// trackerStateClosedUnmerged is the State of a pull request that was
+	// closed without merging: it delivered nothing, so it is never Done
+	// (hivecommons/hive#26430).
+	trackerStateClosedUnmerged = "closed without merging"
 )
 
 var (
@@ -283,11 +287,12 @@ func trackerCoveredVerdict(key string) bool {
 }
 
 // trackerAllDelivered reports whether every item a tracker references is
-// delivered: closed (settled, merged or otherwise finished) or an open pull
-// request still bringing it. An open issue item is work that remains, and so
-// is an unticked text-only checklist entry, so neither counts. The empty set
-// does not either: a tracker that names nothing has nothing to rest on
-// (hivecommons/hive#22571).
+// delivered: closed (an issue that is closed, or a pull request that merged;
+// a pull request closed without merging is not delivered,
+// hivecommons/hive#26430) or an open pull request still bringing it. An open
+// issue item is work that remains, and so is an unticked text-only checklist
+// entry, so neither counts. The empty set does not either: a tracker that
+// names nothing has nothing to rest on (hivecommons/hive#22571).
 func trackerAllDelivered(items []trackerItem) bool {
 	if len(items) == 0 {
 		return false
@@ -315,7 +320,13 @@ func (c *Client) readTrackerItem(ctx context.Context, owner, name string, ref Ch
 		return trackerItem{}, nil, fmt.Errorf("reading %s/%s#%d: %w", itemOwner, itemName, ref.Number, err)
 	}
 	state := strings.ToLower(issue.GetState())
-	return trackerItem{Ref: ref, PR: issue.IsPullRequest(), State: state, Done: state == "closed"}, issue, nil
+	done := state == "closed"
+	if done && issue.IsPullRequest() && issue.GetPullRequestLinks().GetMergedAt().Time.IsZero() {
+		// Closed without merging: the pull request delivered nothing
+		// (hivecommons/hive#26430).
+		state, done = trackerStateClosedUnmerged, false
+	}
+	return trackerItem{Ref: ref, PR: issue.IsPullRequest(), State: state, Done: done}, issue, nil
 }
 
 // trackerEvidence resolves what the tracker references and the state of each
@@ -399,6 +410,12 @@ func (c *Client) trackerEvidence(ctx context.Context, owner, name string, number
 			return nil, false, rerr
 		}
 		if !trackerRefersTo(pr.GetBody(), repoFull, number) {
+			continue
+		}
+		if it.State == trackerStateClosedUnmerged {
+			// An abandoned attempt, not an item of the tracker: it
+			// neither delivers work nor is work that remains
+			// (hivecommons/hive#26430).
 			continue
 		}
 		seen[ref] = true

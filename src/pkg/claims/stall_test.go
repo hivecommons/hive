@@ -164,3 +164,28 @@ func TestEscalationComment(t *testing.T) {
 		t.Fatalf("escalation comment carries a claim marker:\n%s", got)
 	}
 }
+
+// TestStallCountsReplicasOfOneLaneTogether pins
+// Danathar/atomic-image-builder#1063 (2026-12-21): scanner-2, scanner-3 and
+// scanner each claimed the issue once, nothing moved, and the escalation
+// never fired because attempts were grouped by the exact holder name.
+func TestStallCountsReplicasOfOneLaneTogether(t *testing.T) {
+	l, now := newTestLedger(t, Hooks{})
+	first := *now
+	claimAndLapse(t, l, now, "scanner-2")
+	if _, ok := l.Stall("o/r", 5, 2); ok {
+		t.Fatal("one claim reported as a stall at threshold 2")
+	}
+	second := *now
+	claimAndLapse(t, l, now, "scanner-3")
+	s, ok := l.Stall("o/r", 5, 2)
+	if !ok {
+		t.Fatal("Stall = false after scanner-2 and scanner-3 each claimed once, want a stall: replicas of one lane count together")
+	}
+	if s.Holder != "scanner" || len(s.Attempts) != 2 || !s.Since().Equal(first) {
+		t.Fatalf("Stall=%+v, want holder scanner with 2 attempts since %v", s, first)
+	}
+	if s.Attempts[0].Holder != "scanner-2" || s.Attempts[1].Holder != "scanner-3" || !s.Attempts[1].ClaimedAt.Equal(second) {
+		t.Fatalf("attempts = %+v, want scanner-2 then scanner-3, each keeping its own name", s.Attempts)
+	}
+}

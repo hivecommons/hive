@@ -460,12 +460,18 @@
        clanker_agent block of /api/contributors, and every write goes through
        the settings panel's own PUT /api/config/governor/hub, which is
        owner-only on the server. A role that hub.clanker_agent_roles does not
-       permit is shown disabled with the reason; ticking it there is refused
-       and nothing else is offered, so the card points at Settings -> Hub
-       instead of failing silently. The trust floor is stated up front: a tick
+       permit is locked on purpose: permitting a role is a hive-wide decision
+       made in Settings, never a side effect of a tick here. The row looks
+       locked, and its tooltip and hint say where to turn the role on. The
+       trust floor is stated up front: a tick
        for a below-floor identity saves (the grant is real) but admission
        still refuses the claim until the tier reaches the floor. */
     const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
+
+    // Where a role is permitted, in the words Settings uses for it, and the
+    // link that opens Settings on that control (handleSettingHash).
+    const CLANKER_ROLES_SETTING_PATH = 'Settings > Hub > ClankeR-run hive agent roles';
+    const CLANKER_ROLES_SETTING_HREF = '#settings/hub.clanker_agent_roles';
 
     function contributorCanGrantClankerRole() {
       return _clankerAgent !== null &&
@@ -531,7 +537,8 @@
         const belowFloor = tierRank < (CONTRIB_CLANKER_TIER_RANK[floor] === undefined ? 2 : CONTRIB_CLANKER_TIER_RANK[floor]);
         let note;
         if (!isPermitted) {
-          note = 'not permitted yet: enable it in Settings > Hub > ClankeR-run hive agent roles';
+          note = 'Not permitted on this hive yet. Turn it on in <a href="' + CLANKER_ROLES_SETTING_HREF + '">' +
+            esc(CLANKER_ROLES_SETTING_PATH) + '</a>.';
         } else if (belowFloor) {
           note = 'needs trust tier ' + esc(floor) + '; this identity is ' + esc(tier || 'newcomer') +
             ', so the grant is saved but admission refuses the claim until the tier reaches ' + esc(floor);
@@ -551,15 +558,25 @@
             ' data-change-action="setContributorClankerMaxRunners" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,N">' +
             ' runners, running ' + running + '</span>'
           : '';
-        return '<div class="clanker-role-option contrib-clanker-row">' +
+        // A locked row is one tooltip trigger, so the box, its label and the
+        // hint all explain the lock. It takes focus itself because a disabled
+        // checkbox cannot; title is the fallback for the shared tooltip.
+        const lockTip = isPermitted ? '' : 'Not permitted on this hive yet. Turn it on in ' + CLANKER_ROLES_SETTING_PATH +
+          (isGranted ? ' and save. The grant is already here.' : ', save, then tick it here.');
+        return '<div class="clanker-role-option contrib-clanker-row' +
+          (lockTip
+            ? ' contrib-clanker-locked config-tip-host" role="group" tabindex="0" aria-label="' + roleEsc + ', not permitted"' +
+              ' aria-describedby="' + inputId + '-note" title="' + esc(lockTip) + '">'
+            : '">') +
           '<input type="checkbox" data-ux-tier="advanced" id="' + inputId + '"' +
           (isGranted ? ' checked' : '') +
-          (isPermitted ? '' : ' disabled') +
+          (isPermitted ? '' : ' disabled aria-disabled="true"') +
           ' data-change-action="setContributorClankerGrant" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,c"' +
           ' aria-describedby="' + inputId + '-note">' +
           '<label for="' + inputId + '">' + roleEsc + '</label>' +
           '<span class="clanker-role-note" id="' + inputId + '-note">' + note + '</span>' +
           capControl +
+          (lockTip ? '<span class="config-tooltip" role="tooltip">' + esc(lockTip) + '</span>' : '') +
           '</div>';
       }).join('');
       const chips = Array.from(granted).sort()

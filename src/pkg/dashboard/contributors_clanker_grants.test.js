@@ -51,6 +51,8 @@ function load(role) {
     var _clankerRunners = new Map();
     const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
     const _clankerRolesOpen = new Set();
+    ${src.match(/const CLANKER_ROLES_SETTING_PATH = .*;/)[0]}
+    ${src.match(/const CLANKER_ROLES_SETTING_HREF = .*;/)[0]}
     ${fn('contributorCanGrantClankerRole')}
     ${fn('contributorClankerGranted')}
     ${fn('contributorClankerNumberMap')}
@@ -103,14 +105,56 @@ test('owner card shows the current grant with one-action removal', () => {
   assert.match(html, /may run this role/);
 });
 
-test('a role the settings panel does not permit is disabled and explains where to enable it', () => {
+// row returns one role's whole row, opening tag included.
+function row(html, role) {
+  const found = html.split('<div class="clanker-role-option').slice(1).find(r => r.includes('data-arg1="' + role + '"'));
+  assert.ok(found, 'the card has a row for ' + role);
+  return found;
+}
+
+const LOCK_TIP = 'Not permitted on this hive yet. Turn it on in Settings &gt; Hub &gt; ClankeR-run hive agent roles, save, then tick it here.';
+
+test('a role the hive does not permit is locked, and says how to turn it on', () => {
   const { h } = load('owner');
   h.setState(AGENT, {});
-  const html = h.section({ trust_tier: 'trusted' }, 'alice');
-  const architectRow = html.slice(html.indexOf('contrib-clanker-alice-architect'));
-  assert.match(architectRow, /disabled/);
-  assert.match(architectRow, /not permitted yet/);
-  assert.match(architectRow, /Settings > Hub/);
+  const architect = row(h.section({ trust_tier: 'trusted' }, 'alice'), 'architect');
+  assert.match(architect, /^ contrib-clanker-row contrib-clanker-locked config-tip-host"/, 'the row looks locked and hosts the tooltip');
+  assert.match(architect, /<input type="checkbox"[^>]* disabled aria-disabled="true"/);
+  assert.match(architect, /tabindex="0" aria-label="architect, not permitted"/, 'the keyboard can reach the explanation');
+  assert.ok(architect.includes(' title="' + LOCK_TIP + '"'), 'title fallback: ' + architect);
+  assert.ok(architect.includes('<span class="config-tooltip" role="tooltip">' + LOCK_TIP + '</span>'), 'shared tooltip: ' + architect);
+  assert.ok(architect.includes('Not permitted on this hive yet. Turn it on in <a href="#settings/hub.clanker_agent_roles">' +
+    'Settings &gt; Hub &gt; ClankeR-run hive agent roles</a>.'), 'visible hint with the link: ' + architect);
+});
+
+test('once the role is permitted the row is an ordinary checkbox', () => {
+  const { h } = load('owner');
+  h.setState({ ...AGENT, roles_permitted: ['scanner', 'reviewer', 'architect'] }, {});
+  const architect = row(h.section({ trust_tier: 'trusted' }, 'alice'), 'architect');
+  assert.doesNotMatch(architect, /disabled|locked|config-tooltip|Not permitted|title=/);
+  assert.match(architect, /data-change-action="setContributorClankerGrant" data-arg0="alice" data-arg1="architect"/);
+});
+
+test('a leftover grant for an unpermitted role is not told to tick again', () => {
+  const { h } = load('owner');
+  h.setState(AGENT, { alice: ['architect'] });
+  const architect = row(h.section({ trust_tier: 'trusted' }, 'alice'), 'architect');
+  assert.match(architect, /checked disabled aria-disabled="true"/);
+  assert.match(architect, /and save\. The grant is already here\./);
+  assert.doesNotMatch(architect, /then tick it here/);
+});
+
+test('the link, the wording and the tooltip hook match Settings and the shared tooltip', () => {
+  const read = f => fs.readFileSync(path.join(__dirname, 'static-src', f), 'utf8');
+  assert.match(read('js/config-hub.js'), /data-setting-key="hub\.clanker_agent_roles">\s*<label>ClankeR-run hive agent roles /);
+  const tips = read('js/tooltips-dialogs.js');
+  for (const name of ['configTooltipPointerOver', 'configTooltipPointerOut', 'configTooltipFocusIn']) {
+    const body = tips.slice(tips.indexOf('function ' + name + '('));
+    assert.ok(body.slice(0, body.indexOf('\n    }')).includes('.config-tip-host'), name + ' opens for a tip host');
+  }
+  const css = read('css/config-dialog.css');
+  assert.match(css, /\.contrib-clanker-locked \{ cursor: not-allowed; \}/);
+  assert.match(css, /\.config-tip-host \.config-tooltip \{ display: none; \}/);
 });
 
 test('below-floor identity is told the grant still fails at admission', () => {

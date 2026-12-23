@@ -255,12 +255,6 @@ const (
 	cadenceValueOff    = "off"
 )
 
-// idleModeKey is the mode whose cadence entries serve as the per-agent
-// fallback when the current mode defines none. This mirrors the dashboard's
-// display chain (current mode → idle), so the interval the governor actually
-// kicks on is always the interval the agent card shows.
-const idleModeKey = "idle"
-
 type Governor struct {
 	cfg    config.GovernorConfig
 	agents map[string]config.AgentConfig
@@ -914,30 +908,9 @@ func (g *Governor) resolveCadence(modeName, agentName string) (config.Cadence, b
 	if ac, ok := g.agents[agentName]; ok && ac.ReplicaOf != "" {
 		baseName = ac.ReplicaOf
 	}
-	if mode, ok := g.cfg.Modes[modeName]; ok {
-		if c, ok := mode.Cadences[agentName]; ok {
-			return c, true
-		}
-		if baseName != agentName {
-			if c, ok := mode.Cadences[baseName]; ok {
-				return c, true
-			}
-		}
-	}
-	if modeName == idleModeKey {
-		return "", false
-	}
-	if mode, ok := g.cfg.Modes[idleModeKey]; ok {
-		if c, ok := mode.Cadences[agentName]; ok {
-			return c, true
-		}
-		if baseName != agentName {
-			if c, ok := mode.Cadences[baseName]; ok {
-				return c, true
-			}
-		}
-	}
-	return "", false
+	// The chain lives in config so a role run outside the pod is paced by
+	// the same resolution as this timer (hivecommons/hive#26195).
+	return config.ResolveModeCadence(g.cfg.Modes, modeName, agentName, baseName)
 }
 
 // budgetExhausted reports whether the weekly budget gate is closed.
@@ -1322,11 +1295,8 @@ func (g *Governor) AgentEligibleForCELKick(agentName string) bool {
 	defer g.mu.RUnlock()
 
 	// Cadence-pause: an agent paused by the current mode is never kicked.
-	for key, cadence := range g.state.Cadences {
-		cadenceAgent, _ := config.SplitCadenceTargetKey(key)
-		if (cadence.Agent == agentName || cadenceAgent == agentName) && cadence.Paused {
-			return false
-		}
+	if g.agentPausedByModeLocked(agentName) {
+		return false
 	}
 
 	// On-demand and non-kick-channel agents are never governor/event-kicked.

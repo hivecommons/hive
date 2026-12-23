@@ -2540,6 +2540,7 @@
         { key: 'weeklyRel', label: 'Weekly Rel' },
         { key: 'vllm', label: 'vLLM-d Deploy' },
         { key: 'pokprod', label: 'PokProd Deploy' },
+        { key: 'snapshot', label: 'Snapshot Fresh' },
       ];
       setIfChanged(el, items.map(it => {
         const v = health[it.key];
@@ -3821,7 +3822,7 @@ function burnAreaChart() {
       nightlyCompliance: 'Compliance', nightlyDashboard: 'Dashboard', nightlyGhaw: 'GHAW',
       nightlyPlaywright: 'Playwright', nightlyRel: 'Release', weekly: 'Weekly',
       weeklyRel: 'Weekly Rel', hourly: 'Hourly', deploy_vllm_d: 'vLLM-d', deploy_pok_prod: 'POK',
-      agent_auth: 'Agent Auth'
+      snapshot: 'Snapshot', agent_auth: 'Agent Auth'
     };
     function _buildHealthLabels(agents) {
       const labels = { ...HEALTH_LABEL_DEFAULTS };

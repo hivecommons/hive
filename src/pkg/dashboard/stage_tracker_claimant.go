@@ -55,6 +55,9 @@ const (
 	claimantSourceAssignee     = "assignee"
 	claimantSourceKickHistory  = "kick-history"
 	claimantSourceAuthor       = "author"
+	// claimantSourceFixQueue: the relay that holds the row's rework as a
+	// fix-pr task, when that is not the author's (hivecommons/hive#26249).
+	claimantSourceFixQueue = "fix-queue"
 
 	agentLaneLabelPrefix = "agent/"
 )

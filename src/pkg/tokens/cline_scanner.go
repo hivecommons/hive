@@ -1,8 +1,6 @@
 package tokens
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"path/filepath"
 
 	"github.com/hivecommons/hive/crux/cline"
@@ -23,18 +21,11 @@ func (c *Collector) mergeClineUsage(agg *AggregateSummary) {
 	}
 	paths = append(paths, filepath.Join(c.clineHomesRoot, cline.UsageRelativeDir))
 	for _, path := range paths {
-		recorded, err := CollectFromDir(path, c.detector)
+		recorded, err := clineUsageSource{dir: path, detector: c.detector}.Scan()
 		if err != nil {
 			c.logger.Warn("Cline usage scan failed", "error", err)
 			continue
 		}
-		for i := range recorded.Sessions {
-			// Turn directory names are local to a home; namespace their IDs
-			// before the shared collector deduplicates sessions.
-			recorded.Sessions[i].SessionID = fmt.Sprintf("cline-%x-%s", sha256.Sum256([]byte(path)), recorded.Sessions[i].SessionID)
-		}
-		if recorded.SessionCount > 0 {
-			MergeAggregates(agg, recorded)
-		}
+		mergeSourceUsage(agg, recorded)
 	}
 }
