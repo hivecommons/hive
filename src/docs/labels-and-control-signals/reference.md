@@ -891,7 +891,7 @@ Default contributor skip labels/patterns.
 
 **Release or override.** Remove label or config
 
-**Configuration and implementation.** `hub.contribute_skip_labels`, `HIVE_CONTRIBUTE_SKIP_LABELS` (`src/pkg/config/hub_config.go:838`, where `DefaultContributeSkipLabels` appears)
+**Configuration and implementation.** `hub.contribute_skip_labels`, `HIVE_CONTRIBUTE_SKIP_LABELS` (`src/pkg/config/hub_config.go:864`, where `DefaultContributeSkipLabels` appears)
 
 #### Contributor allow/deny label filters
 
@@ -905,7 +905,7 @@ Hive-wide label filters can run in deny mode (skip if any label matches) or allo
 
 **Release or override.** Edit filter mode/list or per-repo filter
 
-**Configuration and implementation.** `hub.contribute_labels_mode`, `contribute_deny_labels`, `contribute_allow_labels`, `contribute_repo_filters` (`src/pkg/config/hub_config.go:385-397`, where `ContributeLabelsMode` appears; `src/pkg/config/contribute_repo_filter.go:9-17`, where `ContributeRepoFilter` appears; `src/pkg/config/contribute_repo_filter.go:74-94`, where `EvaluateContributeFilters` appears)
+**Configuration and implementation.** `hub.contribute_labels_mode`, `contribute_deny_labels`, `contribute_allow_labels`, `contribute_repo_filters` (`src/pkg/config/hub_config.go:411-423`, where `ContributeLabelsMode` appears; `src/pkg/config/contribute_repo_filter.go:9-17`, where `ContributeRepoFilter` appears; `src/pkg/config/contribute_repo_filter.go:74-94`, where `EvaluateContributeFilters` appears)
 
 #### `1-triage`, `2-discussing`, stage labels
 

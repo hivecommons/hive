@@ -268,7 +268,6 @@ code_scanning.repos.<key>.max_new_issues_per_run # per-repository override: set 
 code_scanning.repos.<key>.min_severity # per-repository override: set through PUT /api/config/code-scanning, the admin MCP or hive.yaml; the Features tab shows it and keeps it on save
 compliance.frameworks[] # TODO #11854
 data.nous_dir # TODO #11854
-contribute.max_relay_connections # hub relay WebSocket cap; yaml-only capacity knob, sized with the relay fleet (#26297)
 contribute.external_agent_join # opt-in external agent enrollment; yaml-only, see contributor-mcp-join.md (#25285)
 contribute.token_idle_max # TODO #11854
 contribute.token_max_age # TODO #11854
