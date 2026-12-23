@@ -39104,10 +39104,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // has its own pill (an unauthorized step, a structured blocker) keeps
       // that pill instead.
       if (!out.length && !String(item.unauthorized_step || '').trim() && !(item.blocker && String(item.blocker.short || '').trim())) {
+        // A row the server's gate already names a wait for — a nothing to
+        // change withhold names the hive's CI re-run (its wait is the ask's
+        // own pill; the server carves those rows out of its fallback too,
+        // stage_tracker_gate_ownership.go) — keeps that wait instead of a
+        // Decide control that would contradict the row's wording.
+        const server = typeof stageTrackerServerGate === 'function' ? stageTrackerServerGate(item) : null;
+        const waitedOn = !!(server && server.waiting_on && String(server.waiting_on.text || '').trim());
         const own = item && item.ownership;
         const dec = item && item.decision_needed;
         const enabled = !!(dec && Array.isArray(dec.options) && dec.options.some(o => o && o.enabled));
-        if ((own && own.your_turn) || enabled) {
+        if (!waitedOn && ((own && own.your_turn) || enabled)) {
           const tip = String((own && own.your_turn && own.reason) || (dec && dec.question) || '').trim() || 'Hive says this is your turn.';
           out.push({ key: 'decision', tip: tip });
         }

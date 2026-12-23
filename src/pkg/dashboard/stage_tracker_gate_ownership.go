@@ -25,9 +25,18 @@ import "strings"
 // ownership decision or its enabled decision options: gateReasonDecision
 // when either ladder says a person is owed something and no stage rule
 // already drew a reason, "" when neither does. A row whose ask has its own
-// pill (an unauthorized step, a structured blocker) keeps that pill instead.
+// pill (an unauthorized step, a structured blocker, a "nothing to change"
+// withhold) keeps that pill instead.
 func stageTrackerOwnershipGateReason(it StageTrackerItem) string {
 	if strings.TrimSpace(it.UnauthorizedStep) != "" || (it.Blocker != nil && strings.TrimSpace(it.Blocker.Short) != "") {
+		return ""
+	}
+	// A row withheld as nothing to change (stage_tracker_real_blocker.go)
+	// already has its pill: its wait names what moves it — the hive's CI
+	// re-run, or a person's re-run on GitHub — never a decision the board
+	// can record. Trading that wait for a Decide control would say a person
+	// is owed something exactly where the row's wording says otherwise.
+	if it.noChangeWait != "" {
 		return ""
 	}
 	if o := it.Ownership; o != nil && o.YourTurn {
