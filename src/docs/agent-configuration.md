@@ -2118,8 +2118,11 @@ That is deliberate, and it is the point of the whole feature. A lane that ran on
 A contributor relay can act as one of your agent roles ("Acting as" on the
 contributor card, or `HIVE_AGENT_ROLE` on the relay; see
 [Delegated ClankeR agent roles](contributor-trust-and-roles.md#delegated-clanker-agent-roles)).
-It then does that role's work on the contributor's own machine, with the
-contributor's own model. By default it does so **in parallel** with your
+A relay that asks for the role itself needs a ClanKeR grant for it
+([Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md); since
+[#26319](https://github.com/hivecommons/hive/issues/26319) that grant gate is
+the same for every role). It then does that role's work on the contributor's
+own machine, with the contributor's own model. By default it does so **in parallel** with your
 resident agent: the governor keeps kicking the resident agent on its cadence,
 so your own inference budget is still spent on a lane a contributor is already
 covering. Standby (above) is the opposite order on purpose — it offers paused

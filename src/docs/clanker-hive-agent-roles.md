@@ -14,6 +14,23 @@ For the short path to a working reviewer and scanner, and how to scale and
 operate a fleet of them, see
 [Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md).
 
+Since [#26319](https://github.com/hivecommons/hive/issues/26319) this is the
+only path a relay's own role request can take. A relay that connects with
+`HIVE_AGENT_ROLE=<role>` is authorised exactly like a lane worker running the
+same role: `hub.clanker_agent_roles` plus a `hub.clanker_agent_grants` entry
+for the login, with `max_runners` capping the fleet.
+
+**Migration note.** Before #26319, a relay asking for one of the delegated
+roles (`scanner`, `quality`, `outreach`, or anything an operator had added to
+`hub.contribute_delegatable_roles`) was admitted without a ClanKeR grant, and
+only `reviewer` was routed to the grant gate. Such a relay is now refused at
+connect with a reason naming the missing setting. Operators running role
+relays on the delegated path must add each role to
+`hub.clanker_agent_roles` and grant it to each login before upgrading; the
+role's work and lanes do not change, and `max_runners` (not the tier limits)
+becomes the fleet's bound. Relays that ask for no role are unaffected, and so
+are the owner's "Acting as" assignments.
+
 This page covers the three things a role-running ClankeR does:
 
 - check that the hive permits the role for this identity;
@@ -169,7 +186,11 @@ Two things used to get in the way and no longer do
 [#26279](https://github.com/hivecommons/hive/issues/26279)): a relay that
 asked for `reviewer` was refused even when its login held the grant, and a
 role the owner set on the contributor applied to every relay of that login,
-so both relays ended up with the same role.
+so both relays ended up with the same role. Since
+[#26319](https://github.com/hivecommons/hive/issues/26319) the same rule
+covers every role, not just `reviewer`: a relay that asks for a role with
+`HIVE_AGENT_ROLE` always runs it on the ClanKeR path of this page, never on
+contributor delegation.
 
 Words used below: the **owner** is the person who administers the hive. The
 **contributor** is the person who runs the relays. A **relay** is the program
@@ -177,20 +198,20 @@ on the contributor's machine that connects to the hive and runs the AI tool.
 
 ### What the owner does, once
 
-**1. Allow each role for the contributor.** Which setting does that depends
-on the role, because the hive checks the two kinds of role differently:
+**1. Allow each role for the contributor.** The rule is the same for every
+role the relay asks for, because
+[#26319](https://github.com/hivecommons/hive/issues/26319) unified the two
+formerly different checks into one:
 
 | Role the relay asks for | What must be true on the hive |
 | --- | --- |
-| `reviewer` | `reviewer` is listed in `hub.clanker_agent_roles`, and the contributor's login has a `reviewer` entry in `hub.clanker_agent_grants` ([Enable the role](#enable-the-role-default-deny)). The contributor's trust tier must be `trusted` or higher. To post its reviews the login also needs a `review.external_verdicts` grant ([Deliver an outside review verdict](#deliver-an-outside-review-verdict)). |
-| `scanner`, `quality`, `outreach` | Nothing to add on a default hive: these three are always in `hub.contribute_delegatable_roles`. The contributor's trust tier must be `contributor` or higher. |
-| `ci-maintainer`, `sec-check`, `architect`, `hive-doctor` | The role is listed in `hub.contribute_delegatable_roles`, the contributor holds the matching role grant on their contributor card, and their trust tier is `trusted` or higher. |
-| any other agent on the hive | The role is listed in `hub.contribute_delegatable_roles` and the contributor's trust tier is `trusted` or higher. |
+| any role | The role is listed in `hub.clanker_agent_roles`, and the contributor's login has an entry for that same role in `hub.clanker_agent_grants` ([Enable the role](#enable-the-role-default-deny)). The contributor's trust tier must meet the role's floor (see the table there). |
 
-In every case the agent of that name must exist on the hive and be enabled.
-`supervisor` can never be asked for. The second, third and fourth rows are the
-delegated roles described in
-[Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#delegated-clanker-agent-roles).
+In every case the agent of that name must exist on the hive and be enabled,
+and `supervisor` can never be asked for. `hub.contribute_delegatable_roles`
+no longer admits a relay's own role request; that list still governs the
+owner's "Acting as" assignments of delegated roles (see
+[Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#delegated-clanker-agent-roles)).
 
 The `reviewer` grant can be written in three ways, all with the same result:
 
@@ -222,11 +243,14 @@ The change applies to each relay the next time it connects.
 
 **3. Leave room for the number of relays.**
 
-- A `reviewer` grant may carry `max_runners`. It is the most reviewer relays
-  that login may have connected at once; `0` or no value means no limit.
-- Relays in the other roles share the login's trust-tier limits in
-  `hub.tier_limits` (`max_concurrent`, `max_per_hour`, `max_per_day`). A relay
-  over `max_concurrent` is not refused: it stays connected and waits.
+- Any role's grant may carry `max_runners`. It is the most relays of that
+  role that login may have connected at once; `0` or no value means no limit.
+- A relay running a role it asked for is a ClanKeR runner for every role
+  since [#26319](https://github.com/hivecommons/hive/issues/26319), so no
+  role relay is metered by the login's trust-tier limits in
+  `hub.tier_limits` (`max_concurrent`, `max_per_hour`, `max_per_day`): size
+  the fleet with `max_runners` on the grant. Only the login's ordinary
+  relays, without a role, share the tier limits.
 
 ### What the contributor does
 
@@ -359,10 +383,10 @@ The `<reason>` after `Authentication with <hub> failed:` is one of these.
 
 | Reason | What it means | Fix |
 | --- | --- | --- |
-| `agent role "reviewer" is not enabled for contributor delegation` | The login did not pass the reviewer check, so the hive tried `reviewer` as an ordinary delegated role, which it is not. The cause is one of: `reviewer` is not in `hub.clanker_agent_roles`, the login has no `reviewer` grant, the trust tier is below `trusted`, or the grant's `max_runners` is already used up. | The contributor asks the hive for the exact cause with the [`role-trust`](#check-the-gate-before-starting-role-trust) check. The owner then adds what is missing (step 1), or raises `max_runners`, or the contributor stops another reviewer relay. |
-| `agent role "<role>" is not enabled for contributor delegation` (any other role) | The role is not in `hub.contribute_delegatable_roles`. | The owner adds it there, or the contributor asks for a role that is listed. |
+| `agent role "<role>" is not permitted to be run by a Clanker; add it to hub.clanker_agent_roles` | The role is not in `hub.clanker_agent_roles`. Since [#26319](https://github.com/hivecommons/hive/issues/26319) this, not `hub.contribute_delegatable_roles`, is what a relay's own role request is checked against, for every role. | The owner ticks the role in **Settings** ([Enable the role](#enable-the-role-default-deny)) and grants it to the login. |
+| `contributor "<login>" has no grant to run agent role "<role>" in a Clanker; add one to hub.clanker_agent_grants` | The role is permitted but this login holds no grant for it. | The owner adds the grant for the login ([Enable the role](#enable-the-role-default-deny)). |
 | `trust tier "<tier>" cannot claim agent role "<role>"` | The contributor's trust tier is below the role's minimum. | The owner raises the contributor's tier. |
-| `agent role "<role>" requires an operator grant` | The role is one of `ci-maintainer`, `sec-check`, `architect` or `hive-doctor`, and the contributor has no grant for it. | The owner adds the role grant on the contributor's card. |
+| `agent role "<role>" requires an operator grant` | The role was assigned by the owner ("Acting as") as a delegated privileged role (`ci-maintainer`, `sec-check`, `architect` or `hive-doctor`) and the contributor has no grant for it. | The owner adds the role grant on the contributor's card. |
 | `unknown agent role "<role>"` | No agent of that name or role exists on the hive. Often a typing mistake. | Check the spelling against the roles the owner can tick. |
 | `agent role "<role>" is disabled` | The hive's agent of that role is switched off. | The owner enables the agent, or the contributor picks another role. |
 | `supervisor is not delegatable` | `supervisor` manages the hive's own agents and is never given to a relay. | Pick another role. |
@@ -373,8 +397,10 @@ Three things that look like a refusal and are not:
 - **Both relays show the same role.** The owner's **Acting as** is set to a
   role or to **none**. Set it to **relay decides** (step 2) and restart the
   relays.
-- **A relay is connected and never gets a task.** The login is at its
-  `max_concurrent` tier limit, or there is no work in that role's lane.
+- **A relay is connected and never gets a task.** There is no work in that
+  role's lane (a role relay is not held back by the login's `max_concurrent`
+  tier limit since [#26319](https://github.com/hivecommons/hive/issues/26319);
+  only the login's ordinary, role-less relays are).
 - **A relay still has its old role.** It was already running when the role was
   changed. Stop it and start it again.
 

@@ -83,6 +83,16 @@ func (h *ContributeWSHub) roleClaimAllowed(c *ContributorConnection, role string
 	return h.roleClaimAllowedForRunner(c, role, false)
 }
 
+// hasLiveRoleConfig reports whether this hub carries the live hive config a
+// role claim can be proven against. A relay that asks for a role is routed
+// onto the ClankeR grant gate only when this is true (hivecommons/hive#26319):
+// on a hub with no config there is no grant list to consult, so the claim
+// keeps roleClaimAllowedForRunner's historical display-label admission
+// instead of failing the stricter gate's "requires a configured hive".
+func (h *ContributeWSHub) hasLiveRoleConfig() bool {
+	return h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil
+}
+
 // roleClaimAllowedForRunner decides one role claim. clankerAgent says the
 // relay asked to RUN this hive agent role in a Clanker (auth_response
 // clanker_agent), which is the stricter, default-deny path in

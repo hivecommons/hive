@@ -228,7 +228,9 @@ type ContributorConnection struct {
 	// held an explicit per-identity grant for it. It is the server's record of
 	// how the agent runs, never the relay's claim; the status payload's runner
 	// field is derived from it, and a relay that did not clear the grant gate
-	// never sets it (see ClankerAgentRoles).
+	// never sets it (see ClankerAgentRoles). Since hivecommons/hive#26319 a
+	// relay that asks for any role with HIVE_AGENT_ROLE is put on this path by
+	// the hub itself, with or without the clanker_agent request field.
 	clankerAgent bool
 	// clankerAgentAdmitted records the same admission permanently. clankerAgent
 	// is cleared by RevalidateClankerAgents when a grant is revoked, so a
@@ -1013,8 +1015,10 @@ type WSMessage struct {
 	// admits it only when the role is on hub.clanker_agent_roles AND the
 	// authenticated profile holds an explicit hub.clanker_agent_grants entry
 	// for that role, and the resulting runner identity is recorded on the
-	// server side. A relay that sets it without a grant is refused; one that
-	// does not set it keeps the historical contributor-relay behavior.
+	// server side. A relay that sets it without a grant is refused. Since
+	// hivecommons/hive#26319 the hub routes a role-requesting relay onto this
+	// same gate itself, so a relay that does not set it but names a Role is
+	// admitted through (or refused by) the identical grant check.
 	ClankerAgent bool       `json:"clanker_agent,omitempty"`
 	Standby      *WSStandby `json:"standby,omitempty"`
 	// WorkbenchVersion and Incarnation are optional on auth_response for an
@@ -4369,14 +4373,27 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			requestedRole = ""
 		}
 	}
-	// hivecommons/hive#26278: with no owner assignment, a relay that asks for an
-	// owner-assignable ClankeR role (reviewer) with HIVE_AGENT_ROLE joins the
-	// ClankeR path when its login passes the same grant gate. A login without
-	// the grant falls through to the ordinary check below, unchanged.
-	if !clankerAgent && !hasOwnerAgentRoleAssignment(profile) && ownerAssignableClankerRoles[requestedRole] {
+	// hivecommons/hive#26319 (generalising hivecommons/hive#26278, which did
+	// this for reviewer only): with no owner assignment, a relay that asks for
+	// ANY role with HIVE_AGENT_ROLE joins the ClankeR path when its login
+	// passes the same grant gate a lane worker passes (hub.clanker_agent_roles
+	// plus hub.clanker_agent_grants, max_runners and the tier floor). A login
+	// without the grant is refused with the gate's reason instead of falling
+	// back to contributor delegation, so the same role under the same login is
+	// authorised the same way on every transport. Owner "Acting as"
+	// assignments keep their own paths (#25133), and a hub with no config
+	// keeps the historical display-label admission below, which no grant
+	// exists to prove either way.
+	if !clankerAgent && !hasOwnerAgentRoleAssignment(profile) && requestedRole != "" && h.hasLiveRoleConfig() {
 		probe := &ContributorConnection{profile: profile}
-		if ok, _ := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
+		if ok, reason := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
 			clankerAgent = true
+		} else {
+			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
+			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
+			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
+			closeWithReason(s.conn, websocket.ClosePolicyViolation, "agent role claim rejected")
+			return true
 		}
 	}
 	probeContributor := &ContributorConnection{profile: profile}
