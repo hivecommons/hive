@@ -146,6 +146,13 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 	}
 	// Get all owed PRs from all authors in stage 072.
 	owed := store.ByStage(stagelabels.ReturnedToContributor)
+	// A release is offered at 071 too: a released 071 PR is owed its place
+	// back in the queue, and nothing else here applies to it.
+	for _, ai := range store.ByStage(stagelabels.NeedsAuthor) {
+		if _, released := ai.Record.QueueReleased(""); released {
+			owed = append(owed, ai)
+		}
+	}
 	if len(owed) == 0 {
 		return 0
 	}
@@ -184,6 +191,27 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			// An archived repository is read-only: no relay can push the
 			// rework (hivecommons/hive#24291).
 			h.logArchivedSkipOnce(repo, "pr", ai.Key)
+			continue
+		}
+		if h.restoreReleasedFix(sched, repo, number, ai.Record) {
+			// An operator's release that left the queue before any relay
+			// took it (a restart): back as the same released item, with no
+			// budget spent and no push check, as a release is offered to
+			// any relay (hivecommons/hive#26254).
+			n++
+			continue
+		}
+		if rel, standing := ai.Record.QueueReleased(ai.Record.NudgeHead); standing && !rel.TakenAt.IsZero() {
+			// A release a relay already took is never handed out twice, to
+			// any relay: this branch once re-offered it as ordinary rework,
+			// which left the row naming the earlier relay from the stale
+			// record while another relay worked the item, and that run's
+			// end never reached the record. The row says how the taken run
+			// ended and what to press (Adopt now, or a second release)
+			// (hivecommons/hive#26254).
+			continue
+		}
+		if ai.Record.Stage != stagelabels.ReturnedToContributor {
 			continue
 		}
 		if login != "" && h.fixTakeFor(ctx, c, login, h.canonicalRepoKey(repo), number, ai.Record.Author) == fixTakeNo {

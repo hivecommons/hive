@@ -1642,6 +1642,8 @@ just contribute-hive
 
 `HIVE_AGENT_ROLE` works in container, krun and local mode, either exported in the shell or set in `contributor.env`.
 
+`HIVE_AGENT_ROLE=reviewer` puts the relay on the review queue when the hive lists `reviewer` in `hub.clanker_agent_roles` and your login holds a `reviewer` grant in `hub.clanker_agent_grants`; without that grant the hive refuses the role. Posting reviews also needs a `review.external_verdicts` grant for the repository. To run one relay as a scanner and another as a reviewer under one login, give each relay its own `HIVE_AGENT_ROLE` and leave the login without an owner-assigned role.
+
 The hive may override the request with an owner-assigned role. See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md) for tier, grant, and allow-list requirements.
 
 ## Admin: configuring the queue (Governor Config → Hub)
