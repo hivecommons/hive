@@ -104,7 +104,8 @@ type Health struct {
 	// serves lanes (`crux serve --lanes-config`); absent otherwise. A
 	// disconnected broker degrades lane requests (they answer 503) but does
 	// not fail health: the agent RPC surface keeps working, so the route
-	// stays 2xx and the field carries the degradation.
+	// keeps its usual status (the Tmux field below still decides a 503) and
+	// the field carries the degradation.
 	Lanes *LanesHealth `json:"lanes,omitempty"`
 	// StartedAt is when the server started and UptimeSeconds how long ago
 	// that was at the time of the answer (#14138 stage 4): a supervisor

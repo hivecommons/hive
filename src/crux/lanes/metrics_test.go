@@ -36,7 +36,7 @@ func useTestLaneMetrics(t *testing.T) *sdkmetric.ManualReader {
 	return reader
 }
 
-// laneOpCounts collects the operations counter keyed by "lane=…,operation=…".
+// laneOpCounts collects the operations counter keyed by "lane.operation" (dot-joined attribute values).
 func laneOpCounts(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
@@ -190,4 +190,18 @@ func (l *logBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.buf.String()
+}
+
+func TestLaneRenewCounted(t *testing.T) {
+	reader := useTestLaneMetrics(t)
+	b := testBroker(t, nil)
+	publish(t, b, "work", api.LaneWork)
+	claimed := claim(t, b, "atlas", "workers")
+	if _, err := b.Renew(context.Background(), "atlas", "shared", "workers", receipt(claimed)); err != nil {
+		t.Fatal(err)
+	}
+	counts := laneOpCounts(t, reader)
+	if counts["shared.renew"] != 1 || counts["shared.claim"] != 1 {
+		t.Fatalf("operations = %v, want one claim and one renew", counts)
+	}
 }

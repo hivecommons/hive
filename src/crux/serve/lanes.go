@@ -12,6 +12,7 @@ import (
 
 	"github.com/hivecommons/hive/crux/api"
 	"github.com/hivecommons/hive/crux/lanes"
+	"github.com/hivecommons/hive/crux/logscrub"
 )
 
 const (
@@ -205,7 +206,7 @@ func (s *Server) writeLaneError(w http.ResponseWriter, err error) {
 	// the underlying cause, so an operator can tell a CAS conflict storm
 	// from a KV capacity problem or a broker outage (#26096). Server logs
 	// are inside the trust boundary; the response is not.
-	s.Logger.Warn("crux serve: lane request failed", "code", code, "status", status, "err", err)
+	s.Logger.Warn("crux serve: lane request failed", "code", code, "status", status, "err", logscrub.ScrubString(err.Error()))
 	// Never expose broker connection details or credentials to API clients.
 	s.writeError(w, status, code, message)
 }
