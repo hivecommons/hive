@@ -1,0 +1,1 @@
+- `hive-open-pr` now removes issue tags such as `(#123)` from a PR title that uses the emoji convention, so a hive agent's own PR no longer fails the hive's `PR Issue` status and stalls at stage 070 on a title nobody can repair with a commit ([#26247](https://github.com/hivecommons/hive/issues/26247)).
