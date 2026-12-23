@@ -82,8 +82,8 @@ k8s_iso_valid_host() {
 }
 
 # k8s_iso_cilium_policy IND NS NAME NAME_VAL COMPONENT_VAL DNS_NS "HOSTS" "PORTS"
-# - a CiliumNetworkPolicy whose egress allows cluster DNS (for the listed
-# names only) and the listed HOSTS (comma-separated) on the listed PORTS
+# - a CiliumNetworkPolicy whose egress allows cluster DNS (through Cilium's
+# DNS proxy) and the listed HOSTS (comma-separated) on the listed PORTS
 # (comma-separated). Generated NEXT TO the standard NetworkPolicy, which must
 # then carry no address-level external rule of its own: Cilium allows traffic
 # either policy allows, so a public-addresses fallback would make the
@@ -97,8 +97,9 @@ k8s_iso_cilium_policy() {
   printf '%s# Host-name egress policy (HIVE_K8S_EGRESS_FQDN_POLICY=%s): a\n' "$ind" "$K8S_ISO_FQDN_POLICY"
   printf '%s# CiliumNetworkPolicy, enforceable only where Cilium is the network plugin.\n' "$ind"
   printf '%s# The standard NetworkPolicy above keeps DNS and drops its address rule, so\n' "$ind"
-  printf '%s# these names are the only external destinations. The DNS rule allows the\n' "$ind"
-  printf '%s# listed names only.\n' "$ind"
+  printf '%s# these names are the only external destinations. The name list in the DNS\n' "$ind"
+  printf '%s# rule below is not a limit on DNS lookups: the standard policy also allows\n' "$ind"
+  printf '%s# DNS, with no name rule, and Cilium allows what either policy allows.\n' "$ind"
   printf '%sapiVersion: cilium.io/v2\n' "$ind"
   printf '%skind: CiliumNetworkPolicy\n' "$ind"
   printf '%smetadata:\n' "$ind"
@@ -113,8 +114,9 @@ k8s_iso_cilium_policy() {
   printf '%s      app.kubernetes.io/name: %s\n' "$ind" "$name_val"
   printf '%s      app.kubernetes.io/component: %s\n' "$ind" "$component_val"
   printf '%s  egress:\n' "$ind"
-  printf '%s    # Cluster DNS, for the names below only. The selector assumes the\n' "$ind"
-  printf '%s    # conventional k8s-app=kube-dns label on the DNS pods.\n' "$ind"
+  printf '%s    # Cluster DNS through the Cilium DNS proxy, so toFQDNs can learn the\n' "$ind"
+  printf '%s    # addresses of the names below. The selector assumes the conventional\n' "$ind"
+  printf '%s    # k8s-app=kube-dns label on the DNS pods.\n' "$ind"
   printf '%s    - toEndpoints:\n' "$ind"
   printf '%s        - matchLabels:\n' "$ind"
   printf '%s            "k8s:io.kubernetes.pod.namespace": %s\n' "$ind" "$dns_ns"
