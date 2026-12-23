@@ -1031,6 +1031,11 @@ type MergeTrainAutoMergeConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// MaxRebaseAttempts bounds rebase-resolve tasks before human escalation.
 	MaxRebaseAttempts int `yaml:"max_rebase_attempts,omitempty" json:"max_rebase_attempts,omitempty"`
+	// RequeueTurnsPerPass is how many of the hive's own pull requests whose
+	// recorded front is gone one lane pass over a repository evaluates again,
+	// longest waiting first (hivecommons/hive#26371). Unset is
+	// DefaultMergeTrainRequeueTurnsPerPass; 0 is off.
+	RequeueTurnsPerPass *int `yaml:"requeue_turns_per_pass,omitempty" json:"requeue_turns_per_pass,omitempty"`
 	// FrontGreenWithin bounds how long the front of a merge train may hold
 	// a base's refresh slot without merging, counted from taking the slot or
 	// from its latest refresh (hivecommons/hive#26258). Past it the front
@@ -1062,11 +1067,6 @@ type MergeTrainAutoMergeConfig struct {
 	// the limit the front merges first (hivecommons/hive#26258). Unset is
 	// DefaultMergeTrainFrontMaxPasses; 0 is no limit.
 	FrontMaxPasses *int `yaml:"front_max_passes,omitempty" json:"front_max_passes,omitempty"`
-	// RequeueTurnsPerPass is how many of the hive's own pull requests whose
-	// recorded front is gone one lane pass over a repository evaluates again,
-	// longest waiting first (hivecommons/hive#26371). Unset is
-	// DefaultMergeTrainRequeueTurnsPerPass; 0 is off.
-	RequeueTurnsPerPass *int `yaml:"requeue_turns_per_pass,omitempty" json:"requeue_turns_per_pass,omitempty"`
 }
 
 const (
@@ -1134,6 +1134,9 @@ func (m MergeTrainAutoMergeConfig) SkipDisjointRefreshEnabled() bool {
 // Validate rejects a merge-train duration that does not parse or is not
 // positive, and a negative refresh cap.
 func (m MergeTrainAutoMergeConfig) Validate() error {
+	if m.RequeueTurnsPerPass != nil && *m.RequeueTurnsPerPass < 0 {
+		return fmt.Errorf("auto_merge.merge_train.requeue_turns_per_pass must not be negative, got %d", *m.RequeueTurnsPerPass)
+	}
 	for _, setting := range []struct{ name, raw string }{
 		{"auto_merge.merge_train.front_green_within", m.FrontGreenWithin},
 		{"auto_merge.merge_train.refreshed_seat_window", m.RefreshedSeatWindow},
@@ -1148,9 +1151,6 @@ func (m MergeTrainAutoMergeConfig) Validate() error {
 	}
 	if m.FrontMaxPasses != nil && *m.FrontMaxPasses < 0 {
 		return fmt.Errorf("auto_merge.merge_train.front_max_passes must not be negative, got %d", *m.FrontMaxPasses)
-	}
-	if m.RequeueTurnsPerPass != nil && *m.RequeueTurnsPerPass < 0 {
-		return fmt.Errorf("auto_merge.merge_train.requeue_turns_per_pass must not be negative, got %d", *m.RequeueTurnsPerPass)
 	}
 	if m.MaxConcurrentRefreshes < 0 {
 		return fmt.Errorf("auto_merge.merge_train.max_concurrent_refreshes must not be negative, got %d", m.MaxConcurrentRefreshes)

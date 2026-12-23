@@ -114,8 +114,6 @@ func strandedTurnFixture(t *testing.T) (*preparationAPI, *Engine, []*gh.PullRequ
 	c.requiredChecksForRepo = func(string) (map[string]bool, bool) { return map[string]bool{"build": true}, true }
 	c.preparationOwnerTurns = &preparationOwnerTurns{}
 	c.stageStore = stagelabels.NewStore("", c.now)
-	policy := DefaultMergeTrainPolicy
-	c.mergeTrainPolicy = func() MergeTrainPolicy { return policy }
 	c.branchUpdatePolicy = func() BranchUpdatePolicy { return BranchUpdatePolicy{MergeReadyOnlyOnStrictBase: true} }
 	for n := 1; n <= 3; n++ {
 		c.stageStore.ObserveHead(stageKey("acme", "widget", n), api.prs[n].GetHead().GetSHA(), stagelabels.ReviewPending, preparationQueued(9))
@@ -146,17 +144,17 @@ func TestStrandedPullRequestsGetTheirTurn(t *testing.T) {
 
 func TestStrandedTurnsAreBoundedOldestFirst(t *testing.T) {
 	_, c, prs := strandedTurnFixture(t)
-	policy := DefaultMergeTrainPolicy
-	c.mergeTrainPolicy = func() MergeTrainPolicy { return policy }
+	limit := 0
+	c.requeueTurnsPerPass = func() int { return limit }
 	turn := func() []int {
 		targets := SweepTargets{}
 		c.addStrandedQueueTurns(targets, "acme", "widget", prs)
 		return targets.Numbers("acme/widget")
 	}
-	if policy.RequeueTurnsPerPass = 0; len(turn()) != 0 {
+	if len(turn()) != 0 {
 		t.Fatal("0 is off")
 	}
-	policy.RequeueTurnsPerPass = 2
+	limit = 2
 	if got := turn(); !slices.Equal(got, []int{1, 2}) {
 		t.Fatalf("first pass = %v, want the two oldest", got)
 	}

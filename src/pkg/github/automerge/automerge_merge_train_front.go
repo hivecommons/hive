@@ -65,9 +65,6 @@ const (
 	// config.DefaultMergeTrainRefreshedSeatWindow: how long a train seat
 	// follows a head the hive refreshed (hivecommons/hive#26252).
 	DefaultMergeTrainRefreshedSeatWindow = 30 * time.Minute
-	// DefaultMergeTrainRequeueTurnsPerPass mirrors
-	// config.DefaultMergeTrainRequeueTurnsPerPass.
-	DefaultMergeTrainRequeueTurnsPerPass = 5
 	// mergeTrainFrontSettle is how long after a pull request takes the
 	// refresh slot, or joins the line, its stage record and stage label are
 	// not read as a reason to pass it over. The lane that admitted it writes
@@ -99,10 +96,6 @@ type MergeTrainPolicy struct {
 	// pull requests outside a front's train may merge past it in a row
 	// while it is green on its refresh. 0 or less means no limit.
 	FrontMaxPasses int
-	// RequeueTurnsPerPass is auto_merge.merge_train.requeue_turns_per_pass:
-	// how many of the hive's own pull requests behind a front that is gone one
-	// lane pass evaluates again. 0 is off.
-	RequeueTurnsPerPass int
 }
 
 // DefaultMergeTrainPolicy is the policy without an Options.MergeTrain hook:
@@ -115,7 +108,6 @@ var DefaultMergeTrainPolicy = MergeTrainPolicy{
 	MaxConcurrentRefreshes: DefaultMergeTrainMaxConcurrentRefreshes,
 	RefreshedSeatWindow:    DefaultMergeTrainRefreshedSeatWindow,
 	FrontMaxPasses:         DefaultMergeTrainFrontMaxPasses,
-	RequeueTurnsPerPass:    DefaultMergeTrainRequeueTurnsPerPass,
 }
 
 // Why a front gave up the refresh slot, or a waiting member was passed over.

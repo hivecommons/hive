@@ -15,10 +15,6 @@ import (
 // (hivecommons/hive#16756: #16691 behind front #16718).
 const basePreparationQueuedPrefix = "base-refresh:queued-behind#"
 
-// basePreparationFrontLeft is the reason once that front merged or closed and
-// no other PR holds the slot (automerge_stranded_queue.go).
-const basePreparationFrontLeft = "base-refresh:front-left"
-
 // stageTrackerApplyTrainQueuedCaption rewrites the caption and next-move
 // line of a train-queued 050 PR once the review track on its current head
 // says approved: the only thing the row waits on is its turn behind the
@@ -28,7 +24,7 @@ func stageTrackerApplyTrainQueuedCaption(it *StageTrackerItem) {
 	if it == nil || it.Kind != "pr" || stageByNumber(it.Stage) != stagelabels.ReviewPending {
 		return
 	}
-	if r := strings.TrimSpace(it.Reason); !strings.HasPrefix(r, basePreparationQueuedPrefix) && r != basePreparationFrontLeft {
+	if !strings.HasPrefix(strings.TrimSpace(it.Reason), basePreparationQueuedPrefix) {
 		return
 	}
 	if !stageTrackerActivityOnHead(it, it.ReviewActivity) || it.ReviewActivity.State != "approved" {

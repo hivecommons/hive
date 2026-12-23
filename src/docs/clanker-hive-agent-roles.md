@@ -772,7 +772,7 @@ status is one of:
   own when its head or stage changes. On an issue lane, a pull request a fixer
   already released as `superseded` or `no_work_needed` answers the same way,
   with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
-  head moves (or, for `pr_no_work_needed`, something new is known about it).
+  head moves.
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone

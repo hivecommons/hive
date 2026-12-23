@@ -41,6 +41,9 @@ const (
 	// front merged, closed or gave its slot up while no other pull request
 	// holds one: it waits for its next evaluation, not for a pull request.
 	basePreparationFrontLeft = basePreparationPrefix + "front-left"
+	// DefaultMergeTrainRequeueTurnsPerPass mirrors
+	// config.DefaultMergeTrainRequeueTurnsPerPass.
+	DefaultMergeTrainRequeueTurnsPerPass = 5
 )
 
 // queuedBehindFront reads the front out of a queued-behind reason. ok is also
@@ -137,7 +140,10 @@ func (c *Engine) releaseGoneFront(ctx context.Context, owner, repo, base, prep s
 // auto_merge.merge_train.requeue_turns_per_pass of them. prs is the
 // repository's whole open list. Admission itself still orders the line.
 func (c *Engine) addStrandedQueueTurns(targets SweepTargets, owner, repo string, prs []*gh.PullRequest) {
-	limit := c.mergeTrainPolicyNow().RequeueTurnsPerPass
+	limit := DefaultMergeTrainRequeueTurnsPerPass
+	if c.requeueTurnsPerPass != nil {
+		limit = c.requeueTurnsPerPass()
+	}
 	store := c.stageStoreOrShared()
 	if targets == nil || limit <= 0 || store == nil {
 		return

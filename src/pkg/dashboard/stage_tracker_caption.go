@@ -378,14 +378,7 @@ func humanizeStageReason(reason string) string {
 		}
 		return "merge train front: refreshing on the new base again, passed " + times + " of at most " + limit + " time(s) by pull requests outside its train"
 	}
-	if rest, ok := strings.CutPrefix(r, stageengineprstage.StageReasonCIRerunExhaustedPrefix); ok {
-		return "the hive re-ran " + rest + " as often as it may and it is still not green; a maintainer must look at the run"
-	}
 	switch r {
-	case stageengineprstage.StageReasonCIRerunRunning:
-		return "the hive re-ran CI on this head and waits for the result"
-	case basePreparationFrontLeft:
-		return "the PR ahead of it merged or closed; next in line for a base refresh"
 	case "base-refresh:refresh-slots-in-use":
 		// In no train with the pull request that is refreshing: it waits for
 		// the limit, not for that pull request (hivecommons/hive#26258).
@@ -468,6 +461,9 @@ func humanizeStageReason(reason string) string {
 	}
 	if rest, ok := strings.CutPrefix(r, "optional-check-failing:"); ok {
 		return "optional check " + rest + " failing"
+	}
+	if words := humanizeRealBlockerReason(r); words != "" {
+		return words
 	}
 	if rest, ok := strings.CutPrefix(r, "base-branch-red:"); ok {
 		return "waiting for the base branch's CI to recover (" + strings.ReplaceAll(rest, ",", ", ") + ") — not this PR's fault"

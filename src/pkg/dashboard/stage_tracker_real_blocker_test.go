@@ -95,6 +95,12 @@ func TestRowsNameTheRealBlocker(t *testing.T) {
 	})
 }
 
+func TestFrontLeftReasonNamesNoPullRequest(t *testing.T) {
+	if got := humanizeStageReason(basePreparationFrontLeft); got != "the PR ahead of it merged or closed; next in line for a base refresh" {
+		t.Fatalf("caption clause = %q", got)
+	}
+}
+
 // hivecommons/hive#26368: what lifts a nothing-to-change record while the head
 // stands still, and what does not.
 func TestNoChangeRecordLiftsOnNewInformation(t *testing.T) {

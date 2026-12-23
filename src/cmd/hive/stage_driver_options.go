@@ -132,6 +132,7 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	// workflow run on the head, read on every call so a reload applies.
 	opts.CIAwareness = ciAwarenessPolicyFunc(cfg)
 	opts.CIRerun = ciRerunPolicyFunc(cfg)
+	opts.RequeueTurnsPerPass = func() int { return cfg.AutoMerge.MergeTrain.EffectiveRequeueTurnsPerPass() }
 	opts.SentinelLabel = func() string { return cfg.Sentinel.LabelOrDefault() }
 	opts.HiveSupersedingAutoMerge = func() bool { return cfg.AutoMerge.HiveSuperseding.AutoMergeEnabled() }
 	// commitGreen's required-checks gate: the operator-declared
