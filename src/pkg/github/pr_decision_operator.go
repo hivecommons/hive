@@ -422,6 +422,11 @@ func (c *Client) hiveOwnsAdoptedBranch(ctx context.Context, owner, name string, 
 	if e, ok := itemblocker.Shared().Get(repo, number); ok && e.Blocks() && e.Blocker.Kind.IsCapability() {
 		push.Capability = e.Blocker.Kind.Short()
 	}
+	// The person's-PR push guard refuses every hive lane push to the head
+	// branch of a PR a non-hive account opened unless the PR carries
+	// merge-method/merge, and an in-place adoption is no exemption
+	// (hivecommons/hive#23636, projectbluefin/website#1125).
+	push.PersonPRGuard = !c.isHiveAccount(pr.GetUser()) && !stagelabels.HasMergeCommitLabel(issueLabelNames(pr.Labels))
 	return adoptedBranchOwned(rec, head, push)
 }
 

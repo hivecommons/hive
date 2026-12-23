@@ -71,6 +71,8 @@ func (f AdoptedPushFacts) Refusal() string {
 		return "the adoption stalled because the PR changes .github/workflows/ (" + f.Escalation + ")"
 	case f.Capability != "":
 		return "the hive's fixer reported it cannot push: " + f.Capability
+	case f.PersonPRGuard:
+		return "the hive's push guard refuses hive pushes to a person's PR branch unless the PR carries the merge-method/merge label"
 	}
 	return ""
 }
