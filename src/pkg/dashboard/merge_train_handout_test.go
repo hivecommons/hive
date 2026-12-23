@@ -158,6 +158,11 @@ func TestStageTrackerBaseOnlyAndOutsideWaiting(t *testing.T) {
 		{"nothing wrong", StageTrackerItem{Reason: "soaking"}, false},
 		{"conflicting with red CI", StageTrackerItem{Reason: "conflicting", ciRed: true}, false},
 		{"needs-rebase with changes requested", StageTrackerItem{Reason: "contributor-lane:changes-requested", Labels: []string{"needs-rebase"}}, false},
+		{"needs-rebase with the reviewer's changes_requested verdict", StageTrackerItem{Reason: stagelabels.LaneReasonChangesRequested, Modifiers: []string{modNeedsRebase}}, false},
+		{"needs-rebase with the reviewer's request_changes verdict", StageTrackerItem{Reason: humanNeedReasonVerdictChangesAlt, Labels: []string{"needs-rebase"}}, false},
+		{"needs-rebase with a person's change request", StageTrackerItem{Reason: stagelabels.LaneReasonHumanChangesRequested, Labels: []string{"needs-rebase"}}, false},
+		{"needs-rebase with a stalled adoption's verdict", StageTrackerItem{Reason: "adoption-stalled:" + stagelabels.LaneReasonChangesRequested, Labels: []string{"needs-rebase"}}, false},
+		{"needs-rebase with an optional check failing", StageTrackerItem{Reason: "optional-check-failing:lint", Labels: []string{"needs-rebase"}}, false},
 		{"needs-rebase with a failing check", StageTrackerItem{Reason: "check-failing:lint", Labels: []string{"needs-rebase"}}, false},
 	} {
 		if got := stageTrackerBaseOnly(&tc.it); got != tc.want {
@@ -183,6 +188,65 @@ func TestStageTrackerBaseOnlyAndOutsideWaiting(t *testing.T) {
 		if got := stageTrackerOrdinal(n); got != want {
 			t.Errorf("ordinal(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+// A waiting member whose reviewer asked for changes stays on the rework lane.
+func TestArrangeLaneTrainsKeepsReviewerBlockedMember(t *testing.T) {
+	for _, reason := range []string{stagelabels.LaneReasonChangesRequested, humanNeedReasonVerdictChangesAlt} {
+		s := handoutServer(nil)
+		resp := handoutTracker(true)
+		resp.Items[1].Reason, resp.Items[1].Modifiers = reason, []string{modNeedsRebase}
+		s.stageTrackerApplyTrainHandout(resp, handoutIdentity, handoutTestNow)
+		items, withheld := s.arrangeLaneTrains(handoutLaneItems(), nil, true, handoutTestNow)
+		if len(withheld) != 0 || len(items) != len(handoutLaneItems()) {
+			t.Errorf("%s: offered %v withheld %v, want nothing withheld", reason, handoutLaneNumbers(items), withheld)
+		}
+	}
+}
+
+// A member with no stage record waits from when the hive first saw it, so
+// its withhold ends as well.
+func TestStageTrackerTrainHandoutBoundsUnknownWait(t *testing.T) {
+	s := handoutServer(nil)
+	build := func(now time.Time, inTrain bool) *StageTrackerHeadOverlapHandout {
+		resp := handoutTracker(true)
+		resp.Items[1].StageSince = nil
+		if !inTrain {
+			resp.Items[1].HeadOverlap = &StageTrackerHeadOverlap{}
+		}
+		s.stageTrackerApplyTrainHandout(resp, handoutIdentity, now)
+		return resp.Items[1].HeadOverlap.Handout
+	}
+	maxWait := config.DefaultPROverlapTrainMemberMaxWaitMinutes * time.Minute
+	if h := build(handoutTestNow, true); h.Waiting != ghpkg.MergeTrainHandoutWaitsForFront {
+		t.Fatalf("first sight = %+v, want withheld for the front", h)
+	}
+	if h := build(handoutTestNow.Add(time.Hour), false); h != nil {
+		t.Fatalf("outside trains = %+v, want no hand-out block", h)
+	}
+	if h := build(handoutTestNow.Add(maxWait-time.Second), true); h.Waiting != ghpkg.MergeTrainHandoutWaitsForFront {
+		t.Fatalf("just short of the bound = %+v, want still withheld", h)
+	}
+	if h := build(handoutTestNow.Add(maxWait), true); h.Waiting != "" || !h.Starved {
+		t.Fatalf("at the bound = %+v, want handed out", h)
+	}
+}
+
+// A tracker rebuilt less often than every ten minutes keeps the rule on.
+func TestMergeTrainHandoutFactsAgeFollowsTrackerCache(t *testing.T) {
+	const cacheTTL = 30 * time.Minute
+	s := handoutServer(nil)
+	if got := s.mergeTrainHandoutFactsAge(); got != mergeTrainHandoutMaxAge {
+		t.Fatalf("default facts age = %v, want %v", got, mergeTrainHandoutMaxAge)
+	}
+	s.deps.Config.Dashboard.StageTracker.CacheTTLS = int(cacheTTL / time.Second)
+	s.stageTrackerApplyTrainHandout(handoutTracker(true), handoutIdentity, handoutTestNow)
+	if s.mergeTrainHandoutFacts(handoutTestNow.Add(cacheTTL)) == nil {
+		t.Fatal("facts of the current build must be used for the whole cache lifetime")
+	}
+	if s.mergeTrainHandoutFacts(handoutTestNow.Add(mergeTrainHandoutMaxBuilds*cacheTTL+time.Second)) != nil {
+		t.Fatal("facts older than two cache lifetimes must not be used")
 	}
 }
 

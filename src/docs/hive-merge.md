@@ -2318,7 +2318,8 @@ without the mark, because the rebase is the work.
 **No member waits for ever.** A member that has been in its current stage
 for `train_member_max_wait_minutes` (default 240) is handed out like a pull
 request outside trains, and its row says "waited past the limit, handed out
-now".
+now". A member with no stage record is counted from when the hive first saw
+it in a train; that time is kept in memory, so a restart starts it again.
 
 **Where it applies.** The role-work lanes of
 `GET /api/contribute/role-work` (rework for the issue lanes, review order
@@ -2329,8 +2330,9 @@ hive-authored rework offered to scanner workers
 ([#26253](https://github.com/hivecommons/hive/issues/26253)) are read from
 that same lane, so they follow it too. The rule is one function, `github.DecideMergeTrainHandout` with
 `github.ArrangeMergeTrainHandout`, fed by the facts the stage-tracker build leaves
-in memory; a hand-out point that has no facts younger than ten minutes hands
-out as before. It does not yet order the hive's own fixer, the fix queue's
+in memory; a hand-out point that has no facts younger than ten minutes (or than
+two tracker cache lifetimes, `dashboard.stage_tracker.cache_ttl_s`, when that
+is longer) hands out as before. It does not yet order the hive's own fixer, the fix queue's
 stored order, or the branch-update and merge slot
 ([#26258](https://github.com/hivecommons/hive/issues/26258)).
 

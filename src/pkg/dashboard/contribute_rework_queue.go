@@ -464,6 +464,25 @@ func reworkAgentOn(it StageTrackerItem, fleet FleetSnapshot, workers map[string]
 	return nil
 }
 
+// reviewerVerdictReasonPrefix starts every lane reason the review lane writes
+// for a verdict that sent the head back.
+const reviewerVerdictReasonPrefix = "reviewer-verdict:"
+
+// reasonNamesChangesRequested reports whether a recorded reason names a
+// request for changes, in any spelling the hive writes: changes-requested
+// (the contributor lane, a person's review), changes_requested and
+// request_changes (the review lane's verdicts).
+func reasonNamesChangesRequested(reason string) bool {
+	lower := strings.ToLower(reason)
+	return strings.Contains(lower, "changes-requested") || strings.Contains(lower, "changes_requested") || strings.Contains(lower, "request_changes")
+}
+
+// stageReasonChangesRequested reports whether a lane reason says a review sent
+// the pull request back: any reviewer verdict, or a request for changes.
+func stageReasonChangesRequested(reason string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(reason)), reviewerVerdictReasonPrefix) || reasonNamesChangesRequested(reason)
+}
+
 // reworkWhy classifies the lane's reason for sending the PR back. Checks
 // carries the failing checks on the current head whenever CI is red there.
 func reworkWhy(it StageTrackerItem) (code, text string, checks []string) {
@@ -478,7 +497,7 @@ func reworkWhy(it StageTrackerItem) (code, text string, checks []string) {
 		return reworkWhyRebase, "Needs rebase", checks
 	case stageTrackerAuthorDCOReason(it.Reason):
 		return reworkWhySignoff, "Commit sign-off missing", checks
-	case strings.HasPrefix(lower, "reviewer-verdict:") || strings.Contains(lower, "changes-requested") || strings.Contains(lower, "changes_requested"):
+	case stageReasonChangesRequested(lower):
 		return reworkWhyChanges, "Changes requested", checks
 	case strings.HasPrefix(lower, "check-failing:") || strings.HasPrefix(lower, "required-check-failing:") ||
 		strings.HasPrefix(lower, "optional-check-failing:") || lower == "ci-red" || len(checks) > 0:

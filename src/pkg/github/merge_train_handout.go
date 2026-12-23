@@ -1,6 +1,10 @@
 package github
 
-import "time"
+import (
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+)
 
 // Hand-out order around merge trains (hivecommons/hive#26263).
 //
@@ -21,24 +25,22 @@ import "time"
 // MergeTrainHandoutPolicy.OutsideThreshold pull requests outside trains are waiting in
 // the same repository, and never for longer than MergeTrainHandoutPolicy.MaxWait.
 //
-// DecideMergeTrainHandout and ArrangeMergeTrainHandout are the one implementation. Every hand-out
-// point calls them with its own items, so the role-work lanes, the relay's
-// fix selection and any later caller cannot disagree. They decide order and
-// the base-only withhold. They never make an item offerable that a lane's
-// own admission refused.
+// DecideMergeTrainHandout is the one rule, and every hand-out point calls it
+// with its own items. A lane orders its list by the answers with
+// ArrangeMergeTrainHandout; the relay's fix selection, which picks from a set
+// and has no list, leaves a deferred fix out while another can be taken. They
+// decide order and the base-only withhold. They never make an item offerable
+// that a lane's own admission refused.
 
-// Defaults of the hand-out mode. They mirror
-// config.DefaultPROverlapOutsideTrainsThreshold and
-// config.DefaultPROverlapTrainMemberMaxWaitMinutes (240 minutes): change them
-// together.
+// Defaults of the hand-out mode: the settings' own.
 const (
 	// DefaultMergeTrainHandoutOutsideThreshold is how many pull requests outside
 	// trains may wait in a repository before train members are put after
 	// them: none, so trains are worked as soon as nothing else is waiting.
-	DefaultMergeTrainHandoutOutsideThreshold = 0
+	DefaultMergeTrainHandoutOutsideThreshold = config.DefaultPROverlapOutsideTrainsThreshold
 	// DefaultMergeTrainHandoutMaxWait bounds how long a train member is put after the
 	// others or withheld for its turn.
-	DefaultMergeTrainHandoutMaxWait = 4 * time.Hour
+	DefaultMergeTrainHandoutMaxWait = config.DefaultPROverlapTrainMemberMaxWaitMinutes * time.Minute
 )
 
 // Why a train member is not handed out now.

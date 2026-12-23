@@ -39,8 +39,18 @@ const withheldReasonMergeTrainWaits = ghpkg.MergeTrainHandoutWaitsForFront
 
 // mergeTrainHandoutMaxAge bounds how old the tracker's train facts may be
 // before a hand-out point stops using them. Past it the points hand out as
-// if no pull request were in a train.
-const mergeTrainHandoutMaxAge = 10 * time.Minute
+// if no pull request were in a train. A hive whose tracker is rebuilt less
+// often keeps them for mergeTrainHandoutMaxBuilds cache lifetimes instead, so
+// a long cache_ttl_s or eval interval does not switch the rule off.
+const (
+	mergeTrainHandoutMaxAge    = 10 * time.Minute
+	mergeTrainHandoutMaxBuilds = 2
+)
+
+// mergeTrainHandoutFactsAge is how long this hive uses the facts of one build.
+func (s *Server) mergeTrainHandoutFactsAge() time.Duration {
+	return max(mergeTrainHandoutMaxAge, mergeTrainHandoutMaxBuilds*s.stageTrackerCacheTTL())
+}
 
 // StageTrackerHeadOverlapHandout says, on a train member's row, how the
 // hand-out treats it.
@@ -101,9 +111,11 @@ type MergeTrainStatus struct {
 // mergeTrainHandoutState is what the tracker build leaves for the hand-out
 // points (Server.mergeTrains embeds it through headOverlapState).
 type mergeTrainHandoutState struct {
-	handoutAt     time.Time
-	handoutFacts  map[string]ghpkg.MergeTrainHandoutFacts
-	handoutCounts []MergeTrainRepoCounts
+	handoutAt    time.Time
+	handoutFacts map[string]ghpkg.MergeTrainHandoutFacts
+	// handoutFirstSeen is mergeTrainFirstSeen's answer for the last build.
+	handoutFirstSeen map[string]time.Time
+	handoutCounts    []MergeTrainRepoCounts
 }
 
 // handoutPolicy is the live auto_merge.pr_overlap hand-out mode.
@@ -130,7 +142,7 @@ const mergeTrainReasonOnlyStage = 0
 // changes requested.
 func stageTrackerBaseOnly(it *StageTrackerItem) bool {
 	reason := strings.ToLower(strings.TrimSpace(it.Reason))
-	if it.ciRed || strings.Contains(reason, "changes-requested") || stageTrackerTrainUnderRepair(mergeTrainReasonOnlyStage, reason) != "" {
+	if it.ciRed || stageReasonChangesRequested(reason) || strings.HasPrefix(reason, reworkReasonOptionalCheckPrefix) || stageTrackerTrainUnderRepair(mergeTrainReasonOnlyStage, reason) != "" {
 		return false
 	}
 	if slices.Contains(mergeTrainConflictReasons, reason) || slices.Contains(it.Modifiers, modNeedsRebase) {
@@ -231,6 +243,7 @@ func (s *Server) stageTrackerApplyTrainHandout(resp *StageTrackerResponse, quali
 			c.OutsideWaiting++
 		}
 	}
+	firstSeen := s.mergeTrainFirstSeen(resp.Items, qualify, now)
 	facts := map[string]ghpkg.MergeTrainHandoutFacts{}
 	for i := range resp.Items {
 		it := &resp.Items[i]
@@ -244,6 +257,8 @@ func (s *Server) stageTrackerApplyTrainHandout(resp *StageTrackerResponse, quali
 			BaseOnly: stageTrackerBaseOnly(it), OutsideWaiting: c.OutsideWaiting}
 		if it.StageSince != nil {
 			f.WaitingSince = *it.StageSince
+		} else {
+			f.WaitingSince = firstSeen[mergeTrainHandoutKey(repo, it.Number)]
 		}
 		facts[mergeTrainHandoutKey(repo, it.Number)] = f
 		d := ghpkg.DecideMergeTrainHandout(f, policy, now)
@@ -261,19 +276,44 @@ func (s *Server) stageTrackerApplyTrainHandout(resp *StageTrackerResponse, quali
 		list = append(list, *counts[repo])
 	}
 	s.mergeTrains.headOverlapMu.Lock()
-	s.mergeTrains.handoutAt, s.mergeTrains.handoutFacts, s.mergeTrains.handoutCounts = now, facts, list
+	s.mergeTrains.handoutAt, s.mergeTrains.handoutFacts, s.mergeTrains.handoutCounts, s.mergeTrains.handoutFirstSeen = now, facts, list, firstSeen
 	s.mergeTrains.headOverlapMu.Unlock()
 }
 
+// mergeTrainFirstSeen is when the hive first saw each train member that has no
+// stage record, and so no time it entered its stage: its wait is counted from
+// then, so that it is bounded too. An entry is kept while the pull request is
+// on the board without a record, also through a build in which it is in no
+// train. It lives in memory, so a restart starts the count again.
+func (s *Server) mergeTrainFirstSeen(items []StageTrackerItem, qualify func(string) string, now time.Time) map[string]time.Time {
+	s.mergeTrains.headOverlapMu.RLock()
+	previous := s.mergeTrains.handoutFirstSeen
+	s.mergeTrains.headOverlapMu.RUnlock()
+	seen := map[string]time.Time{}
+	for i := range items {
+		it := &items[i]
+		if it.Kind != "pr" || it.StageSince != nil {
+			continue
+		}
+		key := mergeTrainHandoutKey(qualify(it.Repo), it.Number)
+		if at, ok := previous[key]; ok {
+			seen[key] = at
+		} else if it.HeadOverlap != nil && it.HeadOverlap.Train != nil {
+			seen[key] = now
+		}
+	}
+	return seen
+}
+
 // mergeTrainHandoutFacts returns the facts the last tracker build left, nil
-// when the mode is off or they are older than mergeTrainHandoutMaxAge.
+// when the mode is off or they are older than mergeTrainHandoutFactsAge.
 func (s *Server) mergeTrainHandoutFacts(now time.Time) map[string]ghpkg.MergeTrainHandoutFacts {
 	if s == nil || !s.handoutPolicy().Enabled {
 		return nil
 	}
 	s.mergeTrains.headOverlapMu.RLock()
 	defer s.mergeTrains.headOverlapMu.RUnlock()
-	if s.mergeTrains.handoutAt.IsZero() || now.Sub(s.mergeTrains.handoutAt) > mergeTrainHandoutMaxAge {
+	if s.mergeTrains.handoutAt.IsZero() || now.Sub(s.mergeTrains.handoutAt) > s.mergeTrainHandoutFactsAge() {
 		return nil
 	}
 	return s.mergeTrains.handoutFacts
