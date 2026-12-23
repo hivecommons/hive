@@ -599,7 +599,7 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 }
 
 // selectTaskInTurn is the selection itself: fix queue, issues, lane rework.
-func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) *WSMessage {
+func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) (handed *WSMessage) {
 	// hivecommons/hive#12805: an invalid or not-yet-acknowledged contributor
 	// repository scope fails closed — nothing is leased or minted at all.
 	if reason := repoScopeGateReason(c); reason != "" {
@@ -615,6 +615,13 @@ func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) *WSMessage 
 	if msg := h.producerDrainGate(c); msg != nil {
 		return msg
 	}
+	// hivecommons/hive#26195: the governor's cadence paces a Clanker-run
+	// role as it paces the hive agent of that role. A role that is not due
+	// is handed nothing; a task that does go out is the role's turn.
+	if msg := h.roleCadenceGate(c); msg != nil {
+		return msg
+	}
+	defer func() { h.noteRoleTurnHandedOut(c, handed) }()
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
 	// before any new issue at every task boundary. The one exception is the

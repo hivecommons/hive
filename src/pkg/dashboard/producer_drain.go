@@ -64,7 +64,9 @@ type producerAllowedResponse struct {
 	Role    string `json:"role"`
 	Allowed bool   `json:"allowed"`
 	// Refusal is the machine-readable code for allowed=false:
-	// "producer_drain", "agent_role_not_permitted" or "identity_unknown".
+	// "producer_drain", "governor_cadence", "governor_paused",
+	// "governor_cadence_invalid", "agent_role_not_permitted" or
+	// "identity_unknown".
 	Refusal string `json:"refusal,omitempty"`
 	// Exemption is "drain_exempt" when Drain mode is on and the turn is
 	// allowed because the role is on governor.drain_exempt_roles.
@@ -77,6 +79,32 @@ type producerAllowedResponse struct {
 	QueueEffect string `json:"queue_effect,omitempty"`
 	// Drain is present whenever Drain mode is engaged, allowed or not.
 	Drain *producerDrainInfo `json:"drain,omitempty"`
+	// Mode is the governor mode the answer was decided in
+	// (hivecommons/hive#26195).
+	Mode string `json:"mode,omitempty"`
+	// Cadence is the governor's cadence decision for the role: its effective
+	// cadence in Mode, its last turn and when the next is due. Present on
+	// every answer that passed the identity and grant gate.
+	Cadence *roleCadenceInfo `json:"cadence,omitempty"`
+	// NextAllowedAt repeats Cadence.NextAllowedAt for a governor_cadence
+	// refusal, so a caller reads one flat field.
+	NextAllowedAt string `json:"next_allowed_at,omitempty"`
+	// TurnID names the turn an allowed answer started. The worker quotes it
+	// on POST /api/contribute/role-turn. Empty for a refusal and for a peek.
+	TurnID string `json:"turn_id,omitempty"`
+	// Peek echoes peek=true: the answer was computed and nothing was
+	// recorded, so an allowed peek does not start a turn.
+	Peek bool `json:"peek,omitempty"`
+}
+
+// producerAllowedPeek reports whether the caller asked only to look
+// (peek=true or peek=1): the answer is the same, and no turn is started.
+func producerAllowedPeek(r *http.Request) bool {
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("peek"))) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
 }
 
 // activeProducerDrain returns the hold while Drain mode is holding producers
@@ -308,17 +336,49 @@ func (s *Server) handleContributeProducerAllowed(w http.ResponseWriter, r *http.
 	if hold, active := activeProducerDrain(cfg, now); active {
 		resp.Drain = producerDrainInfoOf(hold)
 	}
+	// hivecommons/hive#26195: the governor's cadence for the role in the
+	// current mode, decided from the role's last recorded turn. It is
+	// reported on every answer; Drain mode is decided first and wins.
+	resp.Peek = producerAllowedPeek(r)
+	cadence := s.roleCadenceFor(role, now)
+	resp.Mode, resp.Cadence = cadence.Mode, &cadence
 	if hold, held := producerDrainHoldsRole(cfg, role, now); held {
 		resp.Refusal = taskUnavailableProducerDrain
 		resp.Reason = producerDrainMessage("the "+role+" producer turn", hold)
+		s.noteProducerAsk(resp, username, now)
+		jsonResponse(w, resp)
+		return
+	}
+	if cadence.Enforced && !cadence.Due {
+		resp.Refusal, resp.Reason, resp.NextAllowedAt = cadence.Refusal, cadence.Reason, cadence.NextAllowedAt
+		s.noteProducerAsk(resp, username, now)
 		jsonResponse(w, resp)
 		return
 	}
 	resp.Allowed = true
+	// An allowed answer IS the start of the turn: the role's cadence clock
+	// restarts here, as the governor's does when it kicks an agent. That is
+	// what paces an entry point that never reports its turns, and what stops
+	// two schedulers asking in the same minute from both running.
+	if !resp.Peek {
+		s.noteProducerAsk(resp, username, now)
+		turn := s.roleTurns().start(role, roleTurnTransportOneShot, username, now)
+		resp.TurnID = turn.TurnID
+		cadence.LastTurn = roleTurnViewOf(turn)
+	}
 	if hold, active := activeProducerDrain(cfg, now); active && cfg.DrainExempt(role) {
 		resp.Exemption = producerDrainExempt
 		resp.Reason = "Drain mode is on " + producerDrainUntilText(hold) + ", but role " + role +
 			" is exempt from it (governor.drain_exempt_roles), so its turn may run."
 	}
 	jsonResponse(w, resp)
+}
+
+// noteProducerAsk records that the role asked and what it was told, unless
+// the caller only peeked.
+func (s *Server) noteProducerAsk(resp producerAllowedResponse, username string, now time.Time) {
+	if resp.Peek {
+		return
+	}
+	s.roleTurns().noteAsk(resp.Role, username, resp.Refusal, now)
 }

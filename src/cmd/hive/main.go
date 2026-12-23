@@ -2665,20 +2665,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// pass. The adoption lane opens the same episode on the hive's own copy
 	// of a contributor PR whose head would not replay onto the base
 	// (hivecommons/hive#15307), with RequestedBy naming it.
-	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy {
-		if b.cfg == nil {
-			return automerge.DefaultMergeTrainPolicy
-		}
-		return automerge.MergeTrainPolicy{
-			Enabled:                b.cfg.AutoMerge.MergeTrain.IsEnabled(),
-			MaxRebaseAttempts:      b.cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts(),
-			FrontGreenWithin:       b.cfg.AutoMerge.MergeTrain.EffectiveFrontGreenWithin(),
-			MaxConcurrentRefreshes: b.cfg.AutoMerge.MergeTrain.EffectiveMaxConcurrentRefreshes(),
-			RefreshedSeatWindow:    b.cfg.AutoMerge.MergeTrain.EffectiveRefreshedSeatWindow(),
-			SkipDisjointRefresh:    b.cfg.AutoMerge.MergeTrain.SkipDisjointRefreshEnabled(),
-			FrontMaxPasses:         b.cfg.AutoMerge.MergeTrain.EffectiveFrontMaxPasses(),
-		}
-	}
+	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(b.cfg) }
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.
 	autoMergeOpts.HotspotRecorder = hotspotRecorder{store: hotspotStore()}
@@ -2704,6 +2691,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// the lanes through GitHub's merge queue, so a relayed direct
 			// merge refused there with 405 raises no banner.
 			nativeQueueOptedIn: relayNativeQueueOptedIn(autoMergeOpts),
+			// The merge train's last tested-tree check on the merges this
+			// client lands outside the lanes (the merge relay, the
+			// dashboard's merge-now), so no hive merge puts on a base a tree
+			// the repository's listed checks never passed there (#26341).
+			mergeTrainLandGate: relayMergeTrainLandGate(autoMergeOpts),
 			// Per-repo forge (#14113): a repo on GitLab/Gitea merges through
 			// its forge.Merger after the same merge-eligible binding; GitHub
 			// repos keep the path above unchanged.

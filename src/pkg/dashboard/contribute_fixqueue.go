@@ -696,6 +696,16 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		if pending {
 			continue
 		}
+		// hivecommons/hive#26131: a pushed fix (a nudge, a completion
+		// refill) is new work too, and Drain mode holds this relay's role.
+		if _, _, drained := h.producerDrainHoldsConnection(c, time.Now().UTC()); drained {
+			continue
+		}
+		// hivecommons/hive#26195: nor to a relay whose role the governor's
+		// cadence is holding.
+		if _, waiting := h.roleCadenceHoldsConnection(c, time.Now().UTC()); waiting {
+			continue
+		}
 		// A contributor whose provider account is out of quota takes no fix
 		// either (contribute_quota_hold.go): every fix handed to an exhausted
 		// plan fails in seconds and used to burn the PR's relay-delivery
@@ -703,11 +713,6 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// covers every repository; the issue path refuses the same
 		// contributor in selectTaskPass with the hold's notice.
 		if _, quotaHeld := h.contributorQuotaHoldActive(identityOf(c), time.Now()); quotaHeld {
-			continue
-		}
-		// hivecommons/hive#26131: a pushed fix (a nudge, a completion
-		// refill) is new work too, and Drain mode holds this relay's role.
-		if _, _, drained := h.producerDrainHoldsConnection(c, time.Now().UTC()); drained {
 			continue
 		}
 		if target == nil || pong.After(targetPong) {
@@ -1428,11 +1433,17 @@ func (h *ContributeWSHub) selectFixOnlyTaskInTurn(c *ContributorConnection) *WSM
 	if msg := h.producerDrainGate(c); msg != nil {
 		return msg
 	}
+	// hivecommons/hive#26195: a fix-only ask is paced by the role's cadence
+	// like any other, and a fix that goes out is the role's turn.
+	if msg := h.roleCadenceGate(c); msg != nil {
+		return msg
+	}
 	// The gates this path has let the connection through, and it asks for
 	// rework only: that is what makes its contributor wait on rework in the
 	// round-robin.
 	h.rotationRelayAskFixOnly(c, time.Now())
 	if msg := h.selectFixTask(c); msg != nil {
+		h.noteRoleTurnHandedOut(c, msg)
 		return msg
 	}
 	return h.taskUnavailable(taskUnavailableFixOnlyNoFix)

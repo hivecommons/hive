@@ -331,3 +331,99 @@ test('drain: redteam is a Producer and never a Drainer', () => {
   ctx.ocSetAgentQueueEffectFilter('resolves');
   assert.deepEqual(visible(ctx, agents), ['scanner']);
 });
+
+// ── Governor cadence of a Clanker-run role (hivecommons/hive#26195) ─────────
+// The server decides the cadence per role (status.clankerRoleCadences); the
+// roster only words it. These are the server's own entries.
+const ROLE_CADENCES = [
+  { role: 'quality', mode: 'busy', queue_effect: 'produces', enforced: true, cadence: '30m', source: 'mode_cadence', paused: false, due: false,
+    refusal: 'governor_cadence', reason: 'the governor cadence for role quality in busy mode is 30m', next_allowed_at: '2026-12-22T15:30:00Z',
+    last_turn: { turn_id: 'quality-1', by: 'octocat', started_at: '2026-12-22T15:00:00Z', finished_at: '2026-12-22T15:12:00Z', status: 'ok', issues_filed: 2, issues_verified: 2, reported: true } },
+  { role: 'strategist', mode: 'surge', queue_effect: 'produces', enforced: true, cadence: 'pause', source: 'mode_policy', paused: true, due: false,
+    refusal: 'governor_paused', reason: 'the governor pauses role strategist in surge mode' },
+  { role: 'telemetry', mode: 'busy', queue_effect: 'produces', enforced: true, cadence: '1h', source: 'mode_policy', paused: false, due: true,
+    last_turn: { turn_id: 'telemetry-1', started_at: '2026-12-22T13:00:00Z', status: 'running', issues_filed: 0, reported: false } },
+  { role: 'scanner', mode: 'busy', queue_effect: 'resolves', enforced: false, cadence: '15m', source: 'idle_cadence', paused: false, due: true },
+  { role: 'outreach', mode: 'busy', queue_effect: 'produces', enforced: true, cadence: '', source: 'unset', paused: false, due: true },
+  { role: 'redteam', mode: 'busy', enforced: true, cadence: 'sometimes', source: 'mode_cadence', due: false, refusal: 'governor_cadence_invalid' },
+];
+
+function loadCadence() {
+  const loaded = load();
+  vm.runInContext(`function formatDashboardDateTime(d, opts, iso) { return opts.hour === '2-digit' && opts.minute === '2-digit' && !opts.month ? 'HH:MM<' + iso + '>' : 'WRONG'; }`, loaded.ctx);
+  return loaded.ctx;
+}
+
+test('cadence: a role is found by name, case-insensitively, and absent otherwise', () => {
+  const ctx = loadCadence();
+  assert.equal(ctx.roleCadenceFor(ROLE_CADENCES, 'Quality').role, 'quality');
+  assert.equal(ctx.roleCadenceFor(ROLE_CADENCES, 'nonesuch'), null);
+  assert.equal(ctx.roleCadenceFor(ROLE_CADENCES, ''), null);
+  assert.equal(ctx.roleCadenceFor(undefined, 'quality'), null, 'an older hive sends no list');
+  assert.equal(ctx.roleCadenceFor([null, { role: 'quality' }], 'quality').role, 'quality');
+});
+
+test('cadence: each decision reads as its own state and sentence', () => {
+  const ctx = loadCadence();
+  const by = role => ctx.roleCadenceFor(ROLE_CADENCES, role);
+  const cases = [
+    ['quality', 'waiting', '30m in busy · next HH:MM<2026-12-22T15:30:00Z>'],
+    ['strategist', 'paused', 'paused by governor in surge'],
+    ['telemetry', 'due', '1h in busy · due now'],
+    ['scanner', 'info', '15m in busy · not enforced'],
+    ['outreach', '', ''],
+    ['redteam', 'invalid', 'governor cadence invalid in busy'],
+  ];
+  for (const [role, state, label] of cases) {
+    assert.equal(ctx.roleCadenceState(by(role)), state, role + ' state');
+    assert.equal(ctx.roleCadenceLabel(by(role)), label, role + ' label');
+  }
+  assert.equal(ctx.roleCadenceState(null), '');
+  assert.equal(ctx.roleCadenceState({ role: 'x' }), '', 'an entry with no mode is not drawn');
+  assert.equal(ctx.roleCadenceState({ mode: 'busy', enforced: false, cadence: '' }), '', 'an unenforced role with no cadence has nothing to show');
+  assert.equal(ctx.roleCadenceLabel({ mode: 'busy', enforced: true, cadence: '30m', refusal: 'governor_cadence' }), '30m in busy · next turn pending',
+    'a wait with no time still says it is waiting');
+});
+
+test('cadence: the marker carries the state, the wait reason and a hover with the last turn', () => {
+  const ctx = loadCadence();
+  const waiting = ctx.roleCadenceMarkerHTML(ctx.roleCadenceFor(ROLE_CADENCES, 'quality'));
+  assert.match(waiting, /class="oc-nav-role-cadence rc-waiting"/);
+  assert.match(waiting, /data-role-cadence="waiting"/);
+  assert.match(waiting, /data-cadence-wait="governor_cadence"/);
+  assert.ok(waiting.includes('⏳'), 'waiting glyph');
+  assert.ok(waiting.includes('30m in busy · next HH:MM&lt;2026-12-22T15:30:00Z&gt;'), waiting);
+
+  const paused = ctx.roleCadenceMarkerHTML(ctx.roleCadenceFor(ROLE_CADENCES, 'strategist'));
+  assert.match(paused, /rc-paused/);
+  assert.match(paused, /data-cadence-wait="governor_paused"/);
+  assert.ok(paused.includes('⏸'), 'pause glyph');
+
+  const due = ctx.roleCadenceMarkerHTML(ctx.roleCadenceFor(ROLE_CADENCES, 'telemetry'));
+  assert.match(due, /rc-due/);
+  assert.doesNotMatch(due, /data-cadence-wait/, 'a due role is not waiting on anything');
+  assert.match(ctx.roleCadenceMarkerHTML(ctx.roleCadenceFor(ROLE_CADENCES, 'redteam')), /rc-invalid/);
+  assert.match(ctx.roleCadenceMarkerHTML(ctx.roleCadenceFor(ROLE_CADENCES, 'scanner')), /rc-info/);
+
+  assert.equal(ctx.roleCadenceMarkerHTML(ctx.roleCadenceFor(ROLE_CADENCES, 'outreach')), '', 'no cadence, no marker');
+  assert.equal(ctx.roleCadenceMarkerHTML(null), '');
+
+  const tip = ctx.roleCadenceTip(ctx.roleCadenceFor(ROLE_CADENCES, 'quality'));
+  assert.deepEqual(tip.split('\n'), [
+    'Governor mode: busy',
+    'Cadence: 30m (mode_cadence)',
+    'Last turn: started HH:MM<2026-12-22T15:00:00Z>, finished HH:MM<2026-12-22T15:12:00Z>, ok, 2 issues filed, by octocat',
+    'Next allowed: HH:MM<2026-12-22T15:30:00Z>',
+    'Waiting: the governor cadence for role quality in busy mode is 30m',
+  ]);
+  const running = ctx.roleCadenceTip(ctx.roleCadenceFor(ROLE_CADENCES, 'telemetry'));
+  assert.ok(running.includes('Last turn: started HH:MM<2026-12-22T13:00:00Z>, running (allowed by the hive; the worker did not report it)'), running);
+  assert.doesNotMatch(running, /issues filed|Next allowed|Waiting/, 'a running turn has no outcome and a due role no wait');
+  const unenforced = ctx.roleCadenceTip(ctx.roleCadenceFor(ROLE_CADENCES, 'scanner'));
+  assert.ok(unenforced.includes('Cadence: 15m (idle_cadence) - not enforced for this class'), unenforced);
+  assert.ok(unenforced.includes('Last turn: none recorded'), unenforced);
+  assert.ok(ctx.roleCadenceTip(ctx.roleCadenceFor(ROLE_CADENCES, 'outreach')).includes('Cadence: none set (unset)'));
+  assert.equal(ctx.roleCadenceTip(null), '');
+  assert.equal(ctx.roleCadenceTimeText(''), '');
+  assert.equal(ctx.roleCadenceTimeText('not-a-date'), 'not-a-date');
+});

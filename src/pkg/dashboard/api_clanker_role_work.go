@@ -2080,7 +2080,7 @@ const claimStatusDrained = "drained"
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld && status != clankerLaneStatusItemGone && status != clankerLaneStatusBackingOff && status != claimStatusDrained,
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld && status != claimStatusDrained && status != clankerLaneStatusItemGone && status != clankerLaneStatusBackingOff,
 		"status": status,
 	}
 	if claim.ClaimKey != "" {

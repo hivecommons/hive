@@ -6,7 +6,9 @@
 # WebSocket, no lane polling. One bounded agent turn with the role's producer
 # mandate, then exit with a status code:
 #   0  turn completed (issues filed, or a clean nothing-to-file), OR the hive
-#      is in Drain mode and no turn was run (status=drained)
+#      is in Drain mode and no turn was run (status=drained), OR the
+#      governor's cadence says it is not time (status=cadence_wait) or pauses
+#      the role in the current mode (status=governor_paused)
 #   2  the hive refused the role for this identity (role-trust gate), or its
 #      producer check could not be read
 #   3  the agent turn failed or hit the turn deadline
@@ -31,6 +33,29 @@
 # sweep, for example) or one on the hive's Drain exempt list is allowed and
 # its turn runs as usual. Nothing has to be set on the job to tell them apart.
 #
+# GOVERNOR CADENCE (hivecommons/hive#26195). The same answer carries the
+# governor's cadence for the role in the hive's current mode (surge, busy,
+# quiet, idle), resolved exactly as it is for the hive's own agent of that
+# role, and when the role last ran a turn. The hive allows a turn only when
+# that cadence has elapsed, so THE SCHEDULER'S SCHEDULE IS ONLY A POLLING
+# TICK: run this job every 5 or 10 minutes and the governor decides how often
+# a turn really runs. When it is not time the answer is allowed=false with
+#   refusal=governor_cadence  -> exit 0, status=cadence_wait next=<time>
+#   refusal=governor_paused   -> exit 0, status=governor_paused
+# and nothing is staged or started. An allowed answer is itself the start of
+# the turn on the hive's side (it returns turn_id), so the role is paced even
+# if nothing below reports back. When the hive gave a turn_id this script also
+# reports the turn's start and its end, with the issues filed, to
+#   POST /api/contribute/role-turn
+# so the dashboard shows the last turn. Reports are best effort: a failed
+# report never changes the exit code. A hive older than these fields returns
+# no turn_id and no governor refusal, and this script then behaves exactly as
+# it did before: every scheduled run that is not drained runs a turn.
+#
+# HIVE_PRODUCER_MAX_ISSUES stays the cap on issues per turn. The governor has
+# no per-mode issue cap; it paces how often a turn runs, not how much one
+# turn files.
+#
 # GitHub writes go through the image's gh wrapper with
 # HIVE_AGENT_TOKEN_CACHE (the wrapper's own token-injection mechanism),
 # under the contributor identity. The agent turn is launched exactly the
@@ -46,8 +71,41 @@ WORK="${HIVE_PRODUCER_WORK_DIR:-/work}"
 TURN_TIMEOUT_S="${HIVE_PRODUCER_TURN_TIMEOUT_S:-2400}"
 MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-2}"
 TURN_LOG="$CFG/producer-turn.log"
+# Bound on one turn report to the hive, so a slow hive cannot hold the job.
+TURN_REPORT_TIMEOUT_S="${HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S:-15}"
+
+# TURN_ID is the turn the hive started when it allowed this run. Empty until
+# then, and for a hive that does not record turns: nothing is reported.
+TURN_ID=""
+FILED_COUNT=0
+VERIFIED_COUNT=0
+
+# report_turn <started|finished> [status]: tell the hive about this turn.
+# Best effort, bounded, and silent on the token: the bearer header is written
+# for the one call and removed again.
+report_turn() {
+  [ -n "$TURN_ID" ] || return 0
+  local hdr="$CFG/role-turn-header.txt" body code
+  body="$(python3 -c 'import json,sys
+print(json.dumps({"role":sys.argv[1],"turn_id":sys.argv[2],"phase":sys.argv[3],"status":sys.argv[4],
+  "issues_filed":int(sys.argv[5]),"issues_verified":int(sys.argv[6])}))' \
+    "$ROLE" "$TURN_ID" "$1" "${2:-}" "$FILED_COUNT" "$VERIFIED_COUNT" 2>/dev/null)" || return 0
+  printf 'Authorization: Bearer %s\n' "$(cat "$GATE_TOKEN_FILE")" > "$hdr" 2>/dev/null || return 0
+  chmod 600 "$hdr"
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$TURN_REPORT_TIMEOUT_S" \
+    -X POST -H @"$hdr" -H 'Content-Type: application/json' -d "$body" \
+    "$HIVE_URL/api/contribute/role-turn" 2>/dev/null || echo 000)"
+  rm -f "$hdr"
+  if [ "$code" = "200" ]; then
+    echo "[producer] reported turn $TURN_ID $1 to the hive"
+  else
+    echo "[producer] could not report turn $TURN_ID $1 to the hive (http $code); the hive still paces the role from when it allowed the turn"
+  fi
+  return 0
+}
 
 result() { # result <status> <exit-code> [extra]
+  report_turn finished "$1"
   echo "PRODUCER_RESULT role=$ROLE status=$1 ${3:-}"
   exit "$2"
 }
@@ -124,6 +182,9 @@ echo "[producer] role gate passed: $ROLE (identity $(python3 -c 'import json,sys
 # Asked before any GitHub credential is staged, so a drained run holds none.
 #   allowed=true                      -> run the turn
 #   allowed=false, producer_drain     -> exit 0, status=drained, no turn
+#   allowed=false, governor_cadence   -> exit 0, status=cadence_wait, no turn
+#   allowed=false, governor_paused    -> exit 0, status=governor_paused, no
+#                                        turn (governor_cadence_invalid too)
 #   allowed=false, anything else      -> exit 2, the hive's own reason
 #   404                               -> a hive older than the check: it has
 #                                        no Drain answer to give, so the turn
@@ -156,6 +217,19 @@ else
       echo "[producer] Drain mode is on: not starting a $ROLE turn. ${DRAIN_REASON:-the hive gave no reason}"
       result drained 0 "until=${DRAIN_UNTIL:-none}"
     fi
+    # hivecommons/hive#26195: the governor's cadence. Not a failure and not
+    # a retry: the next scheduled tick asks again.
+    case "$DRAIN_REFUSAL" in
+      governor_cadence|governor_paused|governor_cadence_invalid)
+        GOV_MODE="$(drain_field mode)"
+        GOV_CADENCE="$(drain_field cadence.cadence)"
+        GOV_NEXT="$(drain_field next_allowed_at)"
+        GOV_STATUS="governor_paused"
+        [ "$DRAIN_REFUSAL" = "governor_cadence" ] && GOV_STATUS="cadence_wait"
+        echo "[producer] governor cadence: not starting a $ROLE turn. ${DRAIN_REASON:-the hive gave no reason}"
+        result "$GOV_STATUS" 0 "next=${GOV_NEXT:-none} mode=${GOV_MODE:-unknown} cadence=${GOV_CADENCE:-unknown} refusal=$DRAIN_REFUSAL"
+        ;;
+    esac
     echo "[producer] hive refused a $ROLE producer turn: ${DRAIN_REASON:-unparseable producer-allowed answer}"
     result refused 2 "reason=${DRAIN_REASON:-unparseable-producer-allowed-answer}"
   fi
@@ -166,6 +240,12 @@ else
     echo "[producer] Drain mode is on, and the hive allows this $ROLE turn (class=${DRAIN_CLASS:-unknown}${DRAIN_EXEMPT:+ exemption=$DRAIN_EXEMPT})"
   fi
   echo "[producer] producer check passed: $ROLE"
+  # The allowed answer started this turn on the hive; from here every exit
+  # reports how it ended. No turn_id: a hive that does not record turns.
+  TURN_ID="$(drain_field turn_id)"
+  if [ -n "$TURN_ID" ]; then
+    echo "[producer] governor: mode=$(drain_field mode) cadence=$(drain_field cadence.cadence) enforced=$(drain_field cadence.enforced) turn=$TURN_ID"
+  fi
 fi
 
 # ── GitHub credential: the gh wrapper's own token-cache mechanism ──
@@ -264,6 +344,7 @@ sed -e "s|@@ROLE@@|$ROLE|g" \
 . "$CFG/litellm.env"
 cd "$WORK"
 echo "[producer] starting one $ROLE turn (focus=$REPO_OF_RUN cap=$MAX_ISSUES timeout=${TURN_TIMEOUT_S}s model=${AGENT_MODEL:-auto})"
+report_turn started running
 set +e
 if command -v timeout >/dev/null 2>&1; then
   timeout --kill-after=30 "$TURN_TIMEOUT_S" \
@@ -280,8 +361,6 @@ set -e
 # The gh wrapper does not inject the cache token in contributor mode, so
 # the verification call uses the same inline GH_TOKEN form the relay uses
 # when it spawns a task CLI (contributor-relay.js task env).
-FILED_COUNT=0
-VERIFIED_COUNT=0
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   ref="${line#FILED: }"

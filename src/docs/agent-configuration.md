@@ -1404,6 +1404,49 @@ In `/api/status`, `governor.producer_hold` is `{engaged, until, saved_count}` fo
 
 Owner-only API: `GET /api/producers/hold` reports `{engaged, until, reason, saved_count, set_by, set_at, producers, exempt}`; `POST /api/producers/hold` takes `{"action":"hold"|"release","for_s":7200,"until":"<RFC3339>","reason":"...","extend":false}` and returns the current state either way. The admin MCP reads the full Drain mode state through the owner-only `settings_read` section `producer_hold` (while `hive_status` and `fleet_status` carry only the reduced `{engaged, until, saved_count}` summary under `governor.producer_hold` when engaged), and engages, extends, or releases it through the `governor.producer_hold` write operation (`via=admin-mcp`).
 
+### Governor cadence for Clanker-run roles
+
+The governor paces the hive's own agents by cadence per mode. A role run outside the pod by a Clanker follows the same cadence ([#26195](https://github.com/hivecommons/hive/issues/26195)): a scheduled one-shot turn (`bin/producer-entrypoint.sh`) and a relay holding the role both start a turn only when the cadence the governor gives that role in its **current mode** has elapsed since the role's last turn. Drain mode is the on/off hold; this is the graded control.
+
+**One source of truth.** The cadence of a role is resolved with the same chain the governor's own timer uses for the hive agent of that role (`config.ResolveModeCadence`), from the same config:
+
+1. the current mode's cadence for the role (`governor.modes.<mode>.<role>`), which includes a cadence the mode's `policies` line compiled for a configured agent;
+2. for a role with no `agents` entry (one that only Clankers run), the current mode's `policies` line for the role's class, for example `policies: {produces: pause}`;
+3. the idle mode's cadence for the role, then the idle mode's `policies` line, as the fallback when the current mode names nothing.
+
+On top of that, a hive agent of that role an operator paused by hand pauses its Clanker turns too, and Drain mode is decided first and wins. A mode change takes effect on the next ask: nothing is cached.
+
+| Cadence in the current mode | What a Clanker-run producer role does |
+| --- | --- |
+| An interval such as `30m` | One turn per interval, counted from the start of the role's last turn. Until then: `governor_cadence`, with `next_allowed_at`. |
+| `pause` or `off` | No turn in this mode: `governor_paused`. It resumes when the mode or the cadence changes. |
+| `continuous` | A turn whenever one is asked for. |
+| A `times` or `cron` cadence | A turn when a scheduled slot has passed since the last turn, with the same catch-up window the governor uses. |
+| A value the governor cannot run | No turn (`governor_cadence_invalid`): the governor gives the hive agent no timer kicks for it either. |
+| No cadence in any mode | The governor does not pace the role: every ask is allowed, as before this feature. |
+
+A role whose hive agent is `on_demand` is not paced either: the governor sets it no cadence to follow.
+
+**Which classes are enforced.** The cadence is resolved, recorded and shown for every role; it is enforced only on the classes in `governor.clanker_cadence_classes`. The default is producers only:
+
+```yaml
+governor:
+  clanker_cadence_classes:
+    - produces
+```
+
+A configured list replaces the default, and `clanker_cadence_classes: []` turns the gate off. Drainers and checkers (`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`, `reviewer`) are not held to a cadence by default, because their work is bounded by the queue and not by a timer. Adding `resolves` to the list holds them to it with no other change; before doing that, read what it means for relay selection and lane claims in [Producer turns and the governor's cadence](clanker-hive-agent-roles.md#producer-turns-and-the-governors-cadence). The list is edited in `hive.yaml`.
+
+**The cadence is per role, for the whole hive.** The hive keeps one turn record per role, so two contributors scheduling the same role share one cadence, and a relay and a scheduled job of the same role do too. That is what the governor's cadence means for the hive agent: one turn of that role per interval.
+
+**Turns are recorded durably.** The hive keeps each role's last turn (started, finished, status, issues filed, who ran it) in `role-turns.json` in the contributors data directory, next to the other Clanker ledgers, so the answer is the same after a restart. An unreadable ledger starts empty: the cost is one early turn per role, never a refused one.
+
+**Issues per turn.** The governor has no per-mode cap on issues per turn. It paces how often a turn runs; `HIVE_PRODUCER_MAX_ISSUES` on the job stays the cap on how much one turn files.
+
+**In "All agents"**, a Clanker row shows its role's cadence the way a hive agent row does: the cadence and mode with the next allowed time (`30m in busy · next 15:30`), `paused by governor in surge`, or `due now`, and the hover names the last turn, the next allowed time and the hive's reason for waiting. A role run as scheduled turns holds no connection between turns; once the hive has heard from it, its row reads `scheduled turns` with the same cadence line instead of `no runner registered`. In `/api/status`, `clankerRoleCadences[]` carries one decision per role (`role`, `mode`, `queue_effect`, `enforced`, `cadence`, `source`, `interval_seconds`, `paused`, `due`, `refusal`, `reason`, `next_allowed_at`, `last_turn`, `last_asked_at`), and each `clankerAgents[]` row repeats the essentials as `cadenceMode`, `cadence`, `cadenceSource`, `cadenceEnforced`, `cadenceWait`, `nextAllowedAt` and `lastTurnAt`.
+
+Not applied to a Clanker-run role, unlike the hive agent: a governor boost, the weekly budget gate, and per-repository modes (`cadence_scope: per_repo`). A Clanker-run role is paced by the hive-wide mode.
+
 ### The deterministic auto-balancer
 
 `governor.flow_balance` watches the same queue depth the governor uses and suggests cadence changes by class ([#22459](https://github.com/hivecommons/hive/issues/22459)). It is deliberately **not** a model: the same inputs always yield the same suggestion, every rule is a named constant, and it never applies anything by itself. When it has a suggestion the dashboard shows a `flow-balance` alert with the reasons and each change ("pause strategist in surge") and one **Apply** button.

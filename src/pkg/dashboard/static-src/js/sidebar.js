@@ -705,6 +705,15 @@
       return Array.isArray(status.clankerAgents) ? status.clankerAgents : [];
     }
 
+    // The governor's cadence decision per Clanker-run role
+    // (hivecommons/hive#26195). Like the Clanker rows, the fast agent frame
+    // carries it and the full status payload is the fallback.
+    function _sidebarRoleCadences() {
+      if (Array.isArray(window._lastClankerRoleCadences)) return window._lastClankerRoleCadences;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.clankerRoleCadences) ? status.clankerRoleCadences : [];
+    }
+
     function _sidebarDoctors() {
       if (Array.isArray(window._lastDoctors)) return window._lastDoctors;
       const status = window._lastStatus || {};
@@ -907,6 +916,7 @@
         const groupKey = _clankerPersistKey(m[1], m[2]);
         if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, groupKey)) clankerCollapsed[groupKey] = false;
       });
+      const roleCadences = _sidebarRoleCadences();
       if (clankerAgents.length) {
         html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents a ClankeR runs">' +
           _clankerRowGroups(clankerAgents).map(function(group) {
@@ -947,6 +957,9 @@
             // Drain mode holds a producer role, so it holds every instance
             // of the group; the first marked one carries the deadline.
             const drainHeld = group.filter(agentDrainPaused)[0] || null;
+            // The governor's cadence for the role (hivecommons/hive#26195).
+            // Drain mode's answer wins, so a drained row shows only that.
+            const roleCadence = drainHeld ? null : roleCadenceFor(roleCadences, role);
             const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
@@ -980,6 +993,7 @@
             }
             if (itemsText) tip += '\n' + itemsText;
             if (drainHeld) tip += '\n' + drainPauseLabel(drainHeld) + ' - the hive hands this role no new work until Drain mode ends';
+            if (roleCadence) tip += '\n' + roleCadenceTip(roleCadence);
             if (unauthorizedCount > 0) {
               tip += '\n' + (unauthorizedCount === n ? 'not authorized' : unauthorizedCount + ' of ' + n + ' instances are not authorized') +
                 ' - the hub would refuse this role claim today:' +
@@ -1033,7 +1047,7 @@
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
               .map(_clankerInstanceHTML).join('');
             return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
-              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + (drainHeld ? ' drain-paused' : '') + '"' +
+              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + (drainHeld ? ' drain-paused' : '') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '"' +
               ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
@@ -1050,6 +1064,7 @@
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
               drainPauseMarkerHTML(drainHeld) +
+              roleCadenceMarkerHTML(roleCadence) +
               badge + unauthPill + '</button>' +
               authRow +
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
@@ -1069,11 +1084,22 @@
             const role = String((u && u.role) || '');
             const logins = Array.isArray(u && u.grantedLogins) ? u.grantedLogins : [];
             const reason = String((u && u.reason) || 'no live relay and no presence heartbeat');
-            const tip = role + ': ' + reason + (logins.length ? '\nGranted to: ' + logins.join(', ') : '');
-            return '<div class="oc-nav-item oc-clanker-agent oc-clanker-missing" data-clanker-unregistered="' + esc(role) + '"' +
+            // A role run as scheduled one-shot turns holds no connection and
+            // sends no heartbeat, so it lands here. When the hive has heard
+            // from it (a turn, or a recent ask) the row says so and carries
+            // the governor's cadence instead of reading as nobody running it
+            // (hivecommons/hive#26195).
+            const roleCadence = roleCadenceFor(roleCadences, role);
+            const scheduled = !!(roleCadence && (roleCadence.last_turn || roleCadence.last_asked_at));
+            const tip = role + ': ' + (scheduled ? 'runs as scheduled one-shot turns; no relay or heartbeat is connected between turns' : reason) +
+              (logins.length ? '\nGranted to: ' + logins.join(', ') : '') +
+              (roleCadence ? '\n' + roleCadenceTip(roleCadence) : '');
+            return '<div class="oc-nav-item oc-clanker-agent ' + (scheduled ? 'oc-clanker-scheduled' : 'oc-clanker-missing') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '" data-clanker-unregistered="' + esc(role) + '"' +
+              (scheduled ? ' data-clanker-scheduled="1"' : '') +
               ' title="' + esc(tip) + '">' +
-              '<span class="oc-nav-emoji" aria-hidden="true">⚠️</span>' +
-              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">no runner registered</span></span></div>';
+              '<span class="oc-nav-emoji" aria-hidden="true">' + (scheduled ? '🗓️' : '⚠️') + '</span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + (scheduled ? 'scheduled turns' : 'no runner registered') + '</span></span>' +
+              roleCadenceMarkerHTML(roleCadence) + '</div>';
           }).join('') + '</div>';
       }
       tree.innerHTML = html;

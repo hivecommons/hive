@@ -1116,6 +1116,42 @@ role reads. A lane row carries neither, so a farm pointed at a hive that
 predates the lane's `in_flight` rule or its `author` field cannot skip those
 heads itself: upgrade the hive with the farm.
 
+A farm can also be pointed at one kind of work by the lane's `source` field
+(hivecommons/hive#26190). The scanner lane lists new work on issues
+(`issue_lane`) beside pull requests that need finishing (`fix_ci`,
+`fix_review`, `rework_author_owned`); a reviewer lane row is `review_queue`.
+Three optional settings, all empty by default, which is the behaviour above
+with the listing untouched:
+
+- `HIVE_REVIEWER_FARM_SOURCES` is an allowlist: only rows whose source is
+  listed are taken.
+- `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` is a denylist: rows whose source is
+  listed are never taken. It wins over the allowlist.
+- `HIVE_REVIEWER_FARM_PREFER_SOURCES` changes the order only: rows of the
+  first source named are tried first, then the second, then every other row.
+  Nothing is dropped, so a worker still takes an issue when no preferred row
+  is claimable. Inside each group the rows keep the order they had: the
+  hive's priority tiers, and the worker's own walk inside a tier. A row the
+  worker's own instance still holds stays first whatever its source.
+
+For example, a farm that only finishes pull requests sets
+`HIVE_REVIEWER_FARM_SOURCES=rework_author_owned,fix_ci,fix_review`, and a
+farm that takes pull requests before issues but still takes issues sets
+`HIVE_REVIEWER_FARM_PREFER_SOURCES=rework_author_owned,fix_ci,fix_review`.
+
+The lists are read the way `bin/scanner-worker.sh` reads
+`HIVE_SCANNER_REST_SOURCES` (below): split on commas, each entry trimmed,
+matched exactly, `*` for every source. Two things differ. An empty farm
+allowlist means every source, where the scanner worker's default is
+`rework_author_owned` because it shares a pod with the websocket relay. And
+the scanner worker never takes a row with no `source`, where the farm counts
+such a row as its role's default source: `review_queue` for the reviewer role
+(a row in the review-queue shape carries none) and `issue_lane` for any other
+role, so a farm limited to pull request sources never takes an untagged row.
+A value the farm does not know is accepted, so a source a newer hive adds can
+be named in advance; each worker names it once in its log when it starts,
+together with the settings in force, which is where a typo shows.
+
 Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 `~/.config/hive/reviewer-farm.env`) and then the environment, later wins:
 
@@ -1127,6 +1163,9 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
 | `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
+| `HIVE_REVIEWER_FARM_SOURCES` | empty | optional comma-separated allowlist of lane `source` values; only rows whose source is listed are taken. Empty or `*` means every source |
+| `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` | empty | optional comma-separated denylist of lane `source` values; it wins over the allowlist |
+| `HIVE_REVIEWER_FARM_PREFER_SOURCES` | empty | optional comma-separated lane `source` values in priority order; their rows are tried first and nothing is dropped |
 | `HIVE_REVIEWER_FARM_QUEUE_LIMIT` | `200` | lane rows read per cycle; a value above the hive's 200-row page cap, below 1, or not a number is clamped to 200 |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
 | `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval: the wait after a pass that took nothing, or whose turn failed or was not delivered. A worker that just delivered a review reads the lane again at once and takes the next unclaimed head |
@@ -1435,7 +1474,9 @@ A relay that is still handed nothing is told why: the `filtered` counts of its
 filters, and a queue with no issue but with filtered rework answers
 `no_matching_work`, not `queue_empty`. A pod with
 no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
-everything. The lane's own `withheld` rows are never in `items`, and an item
+everything. `bin/reviewer-farm.sh` reads its own source lists the same way
+(`HIVE_REVIEWER_FARM_SOURCES`, `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` and
+`HIVE_REVIEWER_FARM_PREFER_SOURCES`, described with the reviewer farm above). The lane's own `withheld` rows are never in `items`, and an item
 another live worker holds (`claimed_by`) is skipped and logged once; a claim
 record whose `claim_expires_at` has passed, or one the worker's own instance
 left behind, is claimed (the hub prunes the first and renews the second). The
@@ -2090,8 +2131,9 @@ The entry point reads its settings from the environment:
 | --- | --- |
 | `HIVE_PRODUCER_ROLE` | The role to run. Required. |
 | `HIVE_PRODUCER_REPOS` | Comma-separated repositories; one is the focus of each run. Required. |
-| `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt. Default `2`. |
+| `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt: the most one turn files. Default `2`. How often a turn runs is the governor's cadence, not this. |
 | `HIVE_PRODUCER_TURN_TIMEOUT_S` | Turn deadline in seconds. Default `2400`. |
+| `HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S` | Bound in seconds on one turn report to the hive (`POST /api/contribute/role-turn`), so a slow hive cannot hold the job. Default `15`. |
 | `HIVE_PRODUCER_PROMPTS_DIR` | Directory holding `<role>.md`. Default `/opt/clanker-prompts`. |
 | `HIVE_PRODUCER_SECRETS_DIR` | Directory holding `contributor.env`, `litellm.env` and `reviewer-token`. Default `/opt/clanker-secrets`. |
 | `HIVE_PRODUCER_WORK_DIR` | Working directory. Default `/work`. |
@@ -2111,6 +2153,151 @@ role's `queue_effect`. This includes fix-PR rework: an `architect` relay, or
 any other producer relay, takes none while Drain mode is on, and the rework
 goes to the contributor's relays that resolve work instead. A `brainstorm`
 relay is exempt and keeps being served.
+
+## Producer turns and the governor's cadence
+
+The same answer paces producer turns by the governor's mode
+([#26195](https://github.com/hivecommons/hive/issues/26195)). The hive's own
+agents follow a cadence per governor mode (`surge`, `busy`, `quiet`, `idle`);
+a Clanker-run producer role follows the cadence of the same role, resolved the
+same way. How it is resolved, and the `governor.clanker_cadence_classes`
+switch, are in [Governor cadence for Clanker-run
+roles](agent-configuration.md#governor-cadence-for-clanker-run-roles).
+
+**The scheduler's schedule is only a polling tick.** Schedule the job every 5
+or 10 minutes. Each run asks the hive, and the hive allows a turn only when
+the role's cadence in the current mode has elapsed since its last turn. A
+role whose cadence is `2h` in `quiet` runs once every two hours however often
+the job fires; when the governor moves to a mode that pauses producers, the
+next tick is told so and runs nothing. A tick that is told to wait exits in
+about a second and stages no GitHub credential.
+
+When it is not time:
+
+```json
+{
+  "role": "quality",
+  "allowed": false,
+  "refusal": "governor_cadence",
+  "reason": "the governor cadence for role quality in busy mode is 30m (governor.modes.busy cadence); its last turn started 2026-12-22T15:00:00Z; the next turn is due 2026-12-22T15:30:00Z",
+  "github_username": "octocat",
+  "queue_effect": "produces",
+  "mode": "busy",
+  "next_allowed_at": "2026-12-22T15:30:00Z",
+  "cadence": {
+    "role": "quality",
+    "mode": "busy",
+    "queue_effect": "produces",
+    "enforced": true,
+    "cadence": "30m",
+    "source": "mode_cadence",
+    "interval_seconds": 1800,
+    "paused": false,
+    "due": false,
+    "refusal": "governor_cadence",
+    "reason": "the governor cadence for role quality in busy mode is 30m (governor.modes.busy cadence); its last turn started 2026-12-22T15:00:00Z; the next turn is due 2026-12-22T15:30:00Z",
+    "next_allowed_at": "2026-12-22T15:30:00Z",
+    "last_turn": {
+      "turn_id": "quality-20261222T150000-9f2c41d07a1b",
+      "transport": "one_shot",
+      "by": "octocat",
+      "started_at": "2026-12-22T15:00:00Z",
+      "finished_at": "2026-12-22T15:12:40Z",
+      "status": "ok",
+      "issues_filed": 2,
+      "issues_verified": 2,
+      "reported": true
+    },
+    "last_asked_at": "2026-12-22T15:20:03Z"
+  }
+}
+```
+
+When it is time, the answer is `allowed: true` with the same `mode` and
+`cadence` block (`due: true`) and a `turn_id`. **An allowed answer is the
+start of the turn**: the hive records it then, so the next ask inside the
+interval is refused even if the worker never reports anything, and two jobs
+asking in the same minute cannot both run. To read the answer without
+starting a turn (a dashboard, an autoscaler), add `peek=true`.
+
+| Answer | What the entry point does |
+| --- | --- |
+| `allowed: true` with a `turn_id` | Runs the turn. Reports `started` before the agent launches and `finished` when the run ends, with the result status and the issues filed, to `POST /api/contribute/role-turn`. |
+| `allowed: false`, `refusal: "governor_cadence"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=cadence_wait next=<time> mode=<mode> cadence=<cadence> refusal=governor_cadence` and exits `0`. |
+| `allowed: false`, `refusal: "governor_paused"` (or `governor_cadence_invalid`) | The same, with `status=governor_paused next=none`. |
+| `allowed: true` with no `turn_id` | A hive older than the cadence fields: the turn runs as it always did and nothing is reported. |
+
+Drain mode is decided first: a drained producer is answered `producer_drain`,
+whatever its cadence, and the answer still carries the `cadence` block.
+
+A turn report is accounting, not permission:
+
+```bash
+curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"role":"quality","turn_id":"quality-20261222T153000-5d0e8a13c7f2","phase":"finished","status":"ok","issues_filed":2,"issues_verified":2}' \
+  "$HIVE_URL/api/contribute/role-turn"
+```
+
+It applies the same identity and grant gate as the producer check. A failed
+report never fails the run, and the role is paced the same without it: the
+dashboard then shows the turn as allowed by the hive and not reported by the
+worker.
+
+`HIVE_PRODUCER_MAX_ISSUES` stays the cap on issues per turn. The governor has
+no per-mode issue cap; it decides how often a turn runs, not how much one
+turn files. An external autoscaler that changes this cap from its own backlog
+thresholds is a second opinion about the same question and is not needed once
+producers follow the governor: slow producers down by setting the cadence of
+the mode (`policies: {produces: 2h}`, or `pause`), not by shrinking the cap.
+
+### Relays
+
+A relay holding a producer role is paced by the same decision. When the role
+is not due, a request for work is answered `task_unavailable` with reason
+`governor_cadence` or `governor_paused` and the same sentence the producer
+check gives; a fix is not pushed to it either. One task handed to the relay
+is one turn: the role's cadence clock restarts when a task actually goes out,
+so asking against an empty queue never spends a turn. A task the relay already
+holds is not revoked. The turn is closed when the relay reports the task
+complete or failed.
+
+### Upgrading
+
+| Running | Behaviour |
+| --- | --- |
+| This hive, this entry point | Paced by the governor; turns reported. |
+| This hive, the entry point from before turn reports | Paced by the governor from the moment each turn is allowed. The dashboard shows the turn as not reported, with no finish time or issue count. Its log says `status=refused` and it exits `2` on a cadence refusal, because it does not know the new refusal codes; replace it to get a clean `cadence_wait`. |
+| This hive, an entry point that never asks `producer-allowed` | Not paced: the hive is never asked. Replace the copy with `bin/producer-entrypoint.sh`. |
+| An older hive, this entry point | The answer has no `turn_id` and no governor refusal, so every run that is not drained runs a turn, as before. |
+
+The hive does not infer a turn from the issues a role files on GitHub: that
+would cost a search per role per ask, and the allowed answer already marks
+the start of every turn of a worker that asks.
+
+### Drainers
+
+The gate is written by role, not for producers. Every role's cadence is
+resolved, its turns are recorded and its row shows them; only the classes in
+`governor.clanker_cadence_classes` are refused. To hold drainers
+(`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`) to their cadence, add
+`resolves` to that list. Know what that does before enabling it:
+
+- **Relay selection.** A drainer relay would be handed one task per cadence
+  interval for the whole role, not per relay: with a `15m` scanner cadence, a
+  fleet of ten scanner relays would take one issue every fifteen minutes
+  between them. The hive agent's cadence is the interval between kicks of an
+  agent that then works its whole queue; a relay turn is one task. A drainer
+  cadence meant for the hive agent is therefore far too slow for a fleet, and
+  the role needs a cadence chosen for relays (or `continuous`).
+- **Lane claims.** `GET /api/contribute/role-work` and
+  `POST /api/contribute/role-work/claim` are not gated by cadence today, for
+  any class: a lane worker claims items, and a claim is not a turn. Holding
+  drainers to a cadence would need a decision about what a turn is for a lane
+  worker (one claim, or one polling pass) before the lane can refuse on it.
+- **Scheduled turns.** A scheduled drainer turn (`dedupe`, through the same
+  entry point) is paced exactly like a producer turn as soon as its class is
+  listed; nothing else changes.
 
 ## Run a hive doctor
 

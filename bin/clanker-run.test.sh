@@ -226,6 +226,8 @@ cat >"$pwork/hive/bin/agent-launch.sh" <<STUB
 #!/bin/bash
 echo ran >> "$tmp/producer-turn-ran"
 echo "FILED: none"
+# A turn that fails, for the turn-report test (hivecommons/hive#26195).
+if [ -e "$tmp/producer-turn-fail" ]; then exit 7; fi
 STUB
 chmod +x "$pwork/hive/bin/agent-launch.sh"
 
@@ -254,6 +256,24 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+    # POST /api/contribute/role-turn (hivecommons/hive#26195): each report is
+    # appended to <answer>.turns as one line "auth=<yes|no> <json body>", and
+    # answered with the status code in <answer>.turncode (200 by default).
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        code = 404
+        if self.path == "/api/contribute/role-turn":
+            code = 200
+            if os.path.exists(answer + ".turncode"):
+                code = int(open(answer + ".turncode").read().strip())
+            with open(answer + ".turns", "a") as f:
+                f.write("auth=%s %s\n" % ("yes" if self.headers.get("Authorization") == "Bearer not-a-real-token" else "no", " ".join(raw.split())))
+        body = b'{"ok":true,"recorded":true}'
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 srv = http.server.HTTPServer(("127.0.0.1", 0), H)
 open(port_file, "w").write(str(srv.server_address[1]))
 srv.serve_forever()
@@ -265,7 +285,7 @@ pport="$(cat "$pport_file")"
 # run_producer <role>: one entry-point run against the fake hive. Sets prc
 # (exit code) and pout (combined output).
 run_producer() {
-  rm -f "$tmp/producer-turn-ran" "$pseen"
+  rm -f "$tmp/producer-turn-ran" "$pseen" "$panswer.turns"
   rm -rf "$phome/.config"
   prc=0
   pout="$(env -i PATH="$PATH" HOME="$phome" \
@@ -326,6 +346,83 @@ printf '404' >"$panswer.code"
 run_producer quality
 if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'has no producer-allowed check' <<<"$pout"; then ok "older hive: a 404 on the check runs the turn and says Drain mode cannot be honoured"; else bad "older hive: exit $prc: $pout"; fi
 rm -f "$panswer.code"
+
+# -- Governor cadence (hivecommons/hive#26195) ---------------------------------
+# The scheduler's schedule is only a polling tick: the hive's answer carries
+# the governor's cadence for the role, and the entry point starts NOTHING when
+# it is not time. An allowed answer names the turn the hive started, and the
+# entry point reports that turn's start and end. The answers below are the
+# hive's own shape (producerAllowedResponse with its cadence block).
+pturns="$panswer.turns"
+turn_field() { # turn_field <line-number> <key>: a field of the Nth report
+  sed -n "${1}p" "$pturns" 2>/dev/null | sed 's/^auth=[a-z]* //' | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get(sys.argv[1], ""))
+except Exception: print("")' "$2"
+}
+
+# Not time yet: exit 0, status=cadence_wait with the next allowed time.
+cat >"$panswer" <<'JSON'
+{"role":"quality","allowed":false,"refusal":"governor_cadence","mode":"busy",
+ "reason":"the governor cadence for role quality in busy mode is 30m (governor.modes.busy cadence); its last turn started 2026-12-22T15:00:00Z; the next turn is due 2026-12-22T15:30:00Z",
+ "next_allowed_at":"2026-12-22T15:30:00Z","queue_effect":"produces",
+ "cadence":{"role":"quality","mode":"busy","enforced":true,"cadence":"30m","source":"mode_cadence","paused":false,"due":false,
+  "refusal":"governor_cadence","next_allowed_at":"2026-12-22T15:30:00Z",
+  "last_turn":{"turn_id":"quality-20261222T150000-aa","started_at":"2026-12-22T15:00:00Z","status":"ok","issues_filed":2,"issues_verified":2,"reported":true}}}
+JSON
+run_producer quality
+if [[ "$prc" == "0" ]]; then ok "cadence: a run that is not due exits 0 so the scheduler does not retry it"; else bad "cadence: exit $prc, want 0: $pout"; fi
+if grep -q '^PRODUCER_RESULT role=quality status=cadence_wait next=2026-12-22T15:30:00Z mode=busy cadence=30m refusal=governor_cadence$' <<<"$pout"; then ok "cadence: logs status=cadence_wait with next, mode and cadence"; else bad "cadence: result line not as expected: $pout"; fi
+if grep -q 'governor cadence: not starting a quality turn. the governor cadence for role quality in busy mode is 30m' <<<"$pout"; then ok "cadence: the log carries the hive's reason"; else bad "cadence: reason not logged: $pout"; fi
+if [[ ! -e "$tmp/producer-turn-ran" ]]; then ok "cadence: the agent turn is not started"; else bad "cadence: the agent turn ran before its cadence elapsed"; fi
+if [[ ! -e "$phome/.config/hive/producer-gh-token.cache" ]]; then ok "cadence: no GitHub credential is staged for a waiting run"; else bad "cadence: a GitHub token cache was staged for a waiting run"; fi
+if [[ ! -e "$pturns" ]]; then ok "cadence: a waiting run reports no turn"; else bad "cadence: a waiting run reported a turn: $(cat "$pturns")"; fi
+
+# Paused by the governor in this mode: exit 0, status=governor_paused, no time.
+cat >"$panswer" <<'JSON'
+{"role":"quality","allowed":false,"refusal":"governor_paused","mode":"surge",
+ "reason":"the governor pauses role quality in surge mode (governor.modes.surge.policies). It resumes when the mode or the cadence changes.",
+ "cadence":{"role":"quality","mode":"surge","enforced":true,"cadence":"pause","source":"mode_policy","paused":true,"due":false,"refusal":"governor_paused"}}
+JSON
+run_producer quality
+if [[ "$prc" == "0" && ! -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=governor_paused next=none mode=surge cadence=pause refusal=governor_paused$' <<<"$pout"; then ok "paused: a role the governor pauses exits 0 with status=governor_paused and runs no turn"; else bad "paused: exit $prc: $pout"; fi
+cat >"$panswer" <<'JSON'
+{"role":"quality","allowed":false,"refusal":"governor_cadence_invalid","mode":"busy","reason":"the governor cadence is invalid",
+ "cadence":{"mode":"busy","cadence":"sometimes","enforced":true,"due":false}}
+JSON
+run_producer quality
+if [[ "$prc" == "0" && ! -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=governor_paused .*refusal=governor_cadence_invalid$' <<<"$pout"; then ok "paused: an invalid governor cadence is a quiet skip that names its refusal"; else bad "invalid cadence: exit $prc: $pout"; fi
+
+# Due: the hive allows the turn and names it; the run reports its start and
+# its end with the outcome, quoting that turn id, with the bearer token.
+cat >"$panswer" <<'JSON'
+{"role":"quality","allowed":true,"mode":"busy","turn_id":"quality-20261222T153000-bb","queue_effect":"produces",
+ "cadence":{"role":"quality","mode":"busy","enforced":true,"cadence":"30m","source":"mode_cadence","paused":false,"due":true}}
+JSON
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=ok ' <<<"$pout"; then ok "due: the turn runs and reports status=ok"; else bad "due: exit $prc: $pout"; fi
+if grep -q 'governor: mode=busy cadence=30m enforced=True turn=quality-20261222T153000-bb' <<<"$pout"; then ok "due: the log names the mode, the cadence and the turn"; else bad "due: no governor line: $pout"; fi
+if [[ "$(wc -l <"$pturns" 2>/dev/null | tr -d ' ')" == "2" ]] && ! grep -qv '^auth=yes ' "$pturns"; then ok "due: exactly two turn reports, both with the bearer token"; else bad "due: turn reports not as expected: $(cat "$pturns" 2>/dev/null)"; fi
+if [[ "$(turn_field 1 phase)" == "started" && "$(turn_field 1 turn_id)" == "quality-20261222T153000-bb" && "$(turn_field 1 role)" == "quality" ]]; then ok "due: the first report is the start of the hive's turn"; else bad "due: start report: $(sed -n 1p "$pturns" 2>/dev/null)"; fi
+if [[ "$(turn_field 2 phase)" == "finished" && "$(turn_field 2 status)" == "ok" && "$(turn_field 2 turn_id)" == "quality-20261222T153000-bb" && "$(turn_field 2 issues_filed)" == "0" && "$(turn_field 2 issues_verified)" == "0" ]]; then ok "due: the second report is the finish, with status and issues filed"; else bad "due: finish report: $(sed -n 2p "$pturns" 2>/dev/null)"; fi
+if [[ ! -e "$phome/.config/hive/role-turn-header.txt" ]]; then ok "due: the report's bearer header file is removed"; else bad "due: the report's bearer header file was left behind"; fi
+
+# A failed turn is reported as it ended, and still exits 3.
+: >"$tmp/producer-turn-fail"
+run_producer quality
+rm -f "$tmp/producer-turn-fail"
+if [[ "$prc" == "3" && "$(turn_field 2 phase)" == "finished" && "$(turn_field 2 status)" == "turn_failed" ]]; then ok "failed turn: exits 3 and reports the turn finished as turn_failed"; else bad "failed turn: exit $prc reports: $(cat "$pturns" 2>/dev/null)"; fi
+
+# A hive that cannot take the report does not fail the run.
+printf '500' >"$panswer.turncode"
+run_producer quality
+rm -f "$panswer.turncode"
+if [[ "$prc" == "0" ]] && grep -q '^PRODUCER_RESULT role=quality status=ok ' <<<"$pout" && grep -q 'could not report turn quality-20261222T153000-bb finished to the hive (http 500)' <<<"$pout"; then ok "report failure: the run still ends status=ok and says the report failed"; else bad "report failure: exit $prc: $pout"; fi
+
+# A hive without the cadence fields (no turn_id): the run behaves as before
+# and reports nothing.
+printf '{"role":"quality","allowed":true}\n' >"$panswer"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" && ! -e "$pturns" ]] && ! grep -q 'governor:' <<<"$pout"; then ok "older hive: no turn_id, so the turn runs as before and nothing is reported"; else bad "older hive (no turn_id): exit $prc reports: $(cat "$pturns" 2>/dev/null): $pout"; fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
