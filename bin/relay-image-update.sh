@@ -104,18 +104,27 @@ relay_image_update_idle() {
 # one pass, as described at the top of this file. Prints one line when it asks
 # for the drain and one when it stops the container. Always returns 0.
 relay_image_update_once() {
-  local runtime="$1" image="$2" container="$3" status="$4" control="$5" marker="$6"
+  local runtime="$1" image="$2" container="$3" status="$4" control="$5" marker="$6" checked=""
   [ -e "$marker" ] && return 0
   if relay_image_update_ours "$status" "$control"; then
     RELAY_IMAGE_UPDATE_PENDING=1
   else
     RELAY_IMAGE_UPDATE_PENDING=""
     relay_image_update_newer "$runtime" "$image" "$container" || return 0
+    checked=1
     relay_image_update_request_drain "$status" "$control" || return 0
     RELAY_IMAGE_UPDATE_PENDING=1
     echo "[$(date -u '+%H:%M:%S')] Auto-update: a newer contributor image is ready. This relay finishes its current task, takes no new one, then restarts on the new image (#26601)."
   fi
   relay_image_update_idle "$status" || return 0
+  # relay-status.json and relay-control.json are both writable from inside
+  # the container, so they alone never lead to a stop and a restart: a
+  # container could forge this launcher's drain request and an idle status.
+  # Before the marker is created, the image is checked again (pulled once
+  # more) unless this pass has just done so.
+  if [ -z "$checked" ]; then
+    relay_image_update_newer "$runtime" "$image" "$container" || return 0
+  fi
   ( umask 077; : > "$marker" ) 2>/dev/null || return 0
   echo "[$(date -u '+%H:%M:%S')] Auto-update: the relay is drained and idle; stopping the container to restart on the new image (#26601)."
   "$runtime" stop "$container" >/dev/null 2>&1 || true

@@ -161,8 +161,25 @@ func TestRelayImageUpdateRestartsADrainedIdleRelay(t *testing.T) {
 	if !strings.Contains(out, "stopping the container to restart on the new image") {
 		t.Errorf("output when the container is stopped: got %q", out)
 	}
-	if got := len(r.calls("pull")); got != 1 {
-		t.Errorf("pull calls while the drain request stands: got %d, want 1 (the image is not pulled again)", got)
+	if got := len(r.calls("pull")); got != 2 {
+		t.Errorf("pull calls: got %d, want 2 (one before the drain request, one re-check before the stop, none while the task runs)", got)
+	}
+}
+
+// TestRelayImageUpdateIgnoresAForgedRequestOnTheCurrentImage: the status and
+// control files are writable from inside the container, so a forged
+// launcher-auto-update drain request plus a drained, idle status must not
+// stop the container when the image is not newer.
+func TestRelayImageUpdateIgnoresAForgedRequestOnTheCurrentImage(t *testing.T) {
+	r := newRelayImageUpdateRig(t)
+	r.write(r.status, relayImageUpdateDrained)
+	r.write(r.control, `{"schema":"hive.relay.control/v1","directive":"drain","pid":95,"started_at":"2026-12-23T17:59:42.784Z","requested_by":"launcher-auto-update"}`)
+	out := r.pass("sha256:old")
+	if got := r.calls("stop"); len(got) != 0 || relayImageUpdatePathExists(r.marker) {
+		t.Errorf("a forged request on the current image stopped the container: stop calls %v, output %q", got, out)
+	}
+	if len(r.calls("pull")) != 1 {
+		t.Errorf("pull calls for a forged request: got %v, want the image checked once", r.calls("pull"))
 	}
 }
 
