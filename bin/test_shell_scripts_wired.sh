@@ -27,6 +27,8 @@
 # script matches only by exact token equality. src/deploy/ is outside the
 # corpus for the same reason: its unit-contract tests name the ExecStart
 # scripts they deliberately do not execute.
+# A workflow's trigger filter (on.<event>.paths) is dropped as well: it names
+# files that start a lane, not files the lane runs.
 #
 # This guard is itself a bin/ test suite and is wired like any other. Its own
 # filename — and the ratchet's — are excluded from the corpus: both enumerate
@@ -42,6 +44,9 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GUARD_NAME="test_shell_scripts_wired.sh"
 RATCHET_NAME="test_shellcheck_ratchet.sh"
+# One bare YAML list item holding a single path or glob, optionally quoted:
+# the shape of a workflow trigger filter entry (on.<event>.paths).
+TRIGGER_PATH_ITEM="^[[:space:]]*-[[:space:]]+[\"']?[!A-Za-z0-9_.*/-]+[\"']?[[:space:]]*\$"
 
 # Production scripts deliberately not referenced by anything that runs. The
 # healthy state is an empty list; every entry names why, specifically enough
@@ -61,10 +66,12 @@ UNWIRED_ON_PURPOSE=(
   "bin/gh-app-token.sh|needs the hive's GitHub App credentials on the host"
   "bin/gh-zombie-reaper.sh|cron reaper on a live host; kills stuck gh processes (#26040)"
   "bin/hive-checkout-guard.sh|host-side systemd ExecStartPre guard; exercised by every deployed unit start (#5435)"
+  "bin/hive-clone.sh|run in CI only by the Go test TestForgejoHiveLane (src/cmd/hive/forgejo_hive_e2e_test.go, runTool), which builds the file name; no workflow step, Justfile target, hook or shell suite names it"
   "bin/hive-dashboard-upgrade-helper.sh|closed host-side executor; invoked by a live dashboard upgrade request"
   "bin/hive-merge.sh|runtime relay; needs a live hive watcher to drain the merge-request queue"
   "bin/hive-pr-read.sh|runtime relay; needs the live hive's /api/contribute/pr-read endpoint"
   "bin/hive-prereq-check.sh|operator tool; probes the host LXC container's prerequisites"
+  "bin/hive-push-branch.sh|run in CI only by the Go test TestForgejoHiveLane (src/cmd/hive/forgejo_hive_e2e_test.go, runTool), which builds the file name; no workflow step, Justfile target, hook or shell suite names it"
   "bin/hive-status.sh|runtime relay; needs the live hive's status-requests queue (#20372)"
   "bin/hive.sh|host CLI entry point, installed to /usr/local/bin by install.sh and exec'd by the deployed units"
   "bin/install-copilot-exec-shim.sh|host-specific operator fix; wraps the Copilot platform binary through the glibc loader (#17729)"
@@ -149,7 +156,16 @@ for src in "${corpus_sources[@]}"; do
   # cannot read is not a place a script runs from.
   grep -Iq . "$src" 2>/dev/null || continue
   # grep returns 1 when every line is a comment; that is a valid outcome.
-  grep -v '^[[:space:]]*#' "$src" >>"$corpus" 2>/dev/null || true
+  case "$src" in
+    "${ROOT}/.github/workflows/"*)
+      # A trigger filter entry names a file that STARTS the lane, not one
+      # the lane runs. A step that runs a script is never a bare list item.
+      grep -v '^[[:space:]]*#' "$src" 2>/dev/null | grep -vE "$TRIGGER_PATH_ITEM" >>"$corpus" || true
+      ;;
+    *)
+      grep -v '^[[:space:]]*#' "$src" >>"$corpus" 2>/dev/null || true
+      ;;
+  esac
   stripped=$((stripped + 1))
 done
 
