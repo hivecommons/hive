@@ -93800,7 +93800,7 @@ function burnAreaChart() {
       const list = (key, label, path, values, placeholder, help, tip) => `
           <div class="config-field">
             <label for="hub-set-${key}">${esc(label)} ${yamlHint(path)} ${mark(label, tip)}</label>
-            <input id="hub-set-${key}" type="text" value="${esc((values || []).join(', '))}" placeholder="${esc(placeholder)}" data-change-action="markCSVDirty" data-arg0="hub" data-arg1="${key}" data-arg-types="s,s,w" ${dis}>
+            <input id="hub-set-${key}" type="text" data-ux-tier="advanced" value="${esc((values || []).join(', '))}" placeholder="${esc(placeholder)}" data-change-action="markCSVDirty" data-arg0="hub" data-arg1="${key}" data-arg-types="s,s,w" ${dis}>
             <div class="config-help">${help}</div>
           </div>`;
       return `
@@ -93841,7 +93841,7 @@ function burnAreaChart() {
             ${list('priority_items_labels', 'Further high-priority labels', 'hub.priority_items.labels[]', st.priority_items_labels, 'priority/high', 'Comma-separated labels. Empty restores the default (priority/high). The hold label is refused.' + live, 'Labels that make an item a priority item in addition to the mapped ones. An explicit empty list can only be written in hive.yaml.')}
             <div class="config-field">
               <label for="hub-set-priority_items_ordinary_after">Priority items before one ordinary item ${yamlHint('hub.priority_items.ordinary_after')} ${mark('Priority items before one ordinary item', 'The starvation guard: after this many priority items in a row, one ordinary item is offered. 0 offers every priority item first.')}</label>
-              <input id="hub-set-priority_items_ordinary_after" type="number" min="0" max="1000" step="1" value="${esc(String(typeof st.priority_items_ordinary_after === 'number' ? st.priority_items_ordinary_after : 3))}" data-change-action="markDirty" data-arg0="hub" data-arg1="priority_items_ordinary_after" data-arg-types="s,s,V" ${dis}>
+              <input id="hub-set-priority_items_ordinary_after" type="number" data-ux-tier="advanced" min="0" max="1000" step="1" value="${esc(String(typeof st.priority_items_ordinary_after === 'number' ? st.priority_items_ordinary_after : 3))}" data-change-action="markDirty" data-arg0="hub" data-arg1="priority_items_ordinary_after" data-arg-types="s,s,V" ${dis}>
               <div class="config-help">0 to 1000, 3 by default. An emptied box changes nothing.${live}</div>
             </div>
           </div>
