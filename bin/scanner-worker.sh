@@ -819,6 +819,13 @@ release_claim() { # <repo> <number> <outcome> [outcome-arg] [next-step]
       ;;
     *) lane_claims_release "$repo" "$number" "$outcome" ;;
   esac
+  if [[ "$verdict" == "1" && ( "$LANE_CLAIM_STATUS" == "already_ruled" || "$LANE_CLAIM_STATUS" == "item_gone" ) ]]; then
+    # The head already has a verdict, or the pull request closed during the
+    # turn. The hive wrote nothing and freed the claim; the item is settled.
+    log "verdict not needed for $repo#$number (outcome=$outcome): the hive answered '$LANE_CLAIM_STATUS'"
+    ledger release "$repo" "$number" "$WORKER_ID" || true
+    return 0
+  fi
   if [[ "$verdict" == "1" && "$LANE_CLAIM_STATUS" != "released" ]]; then
     # The hive did not record the verdict (it keeps the claim when the forge
     # write fails, and refuses a verdict from a worker that lost the claim).

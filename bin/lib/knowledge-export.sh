@@ -108,6 +108,13 @@ knowledge_fetch_failure_reason() {
           *) reason="redirected instead of serving the export (${redirect_url})" ;;
         esac
         ;;
+      500|502|503|504)
+        # A hosted hive's Ingress asks the hub to check every request. While
+        # the hub restarts, that check fails and nginx answers with a bare
+        # 500 that never reaches the hive (#25057). 502, 503 and 504 are the
+        # hive itself restarting. Both clear on their own.
+        reason="the hive, or the hub in front of it, is restarting or briefly unreachable; this is usually temporary, the download is retried every 10 minutes, and no setting needs changing"
+        ;;
       *)
         reason="status is not 200"
         ;;

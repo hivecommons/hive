@@ -726,6 +726,22 @@ HIVE_REVIEWER_FARM_REPOS="acme/widget" \
   HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 9 --once >"$tmp/w9.log" 2>&1
 if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside the allowlist is reviewed"; else bad "a repo inside the allowlist was not reviewed"; fi
 
+# The brokered generator hands this list the same owner/* wildcards the
+# broker's own allowlist uses, so an entry must scope a whole owner, not
+# just the exact spelling (an exact-only match would leave a wildcard grant
+# filtering out every repo and the worker would idle forever).
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+HIVE_REVIEWER_FARM_REPOS="otherOrg/*" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 10 --once >"$tmp/w10.log" 2>&1
+if [[ ! -s "$INVOCATIONS" ]]; then ok "a repo outside an owner wildcard is skipped"; else bad "a repo outside an owner wildcard was reviewed"; fi
+
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+HIVE_REVIEWER_FARM_REPOS="acme/*" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 11 --once >"$tmp/w11.log" 2>&1
+if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside an owner wildcard is reviewed"; else bad "a repo inside an owner wildcard was not reviewed"; fi
+
 # ── 5c. the lane source knobs: allowlist, denylist, preference ─────────────
 # The scanner lane lists issue work beside pull requests that need finishing.
 # The scanner cases run against a stub hive that grants every role-work claim,

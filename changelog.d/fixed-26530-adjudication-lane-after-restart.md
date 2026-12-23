@@ -1,1 +1,0 @@
-- The ClankeR adjudication lane no longer answers HTTP 500 between a hive's restart and its first eval cycle: a work list that is not written yet now reads as an empty lane with a reason, and claims that outlived the restart are kept. A work list that really cannot be read or written now logs the file and the error ([#26530](https://github.com/hivecommons/hive/issues/26530)).
