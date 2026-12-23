@@ -135,6 +135,40 @@ tests:
                 the usual causes) and confirm the next scheduled run succeeds.
               runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivebackupjobfailed
 
+  # kube-state-metrics moves a failed Job to a new reason-labelled series
+  # that starts at 1; increase() on it is 0 (#26069).
+  - interval: 1m
+    input_series:
+      - series: 'kube_job_status_failed{namespace="hive-hub", job_name="hive-hub-backup-27123500"}'
+        values: '0x10'
+      - series: 'kube_job_status_failed{namespace="hive-hub", job_name="hive-hub-backup-27123500", reason="BackoffLimitExceeded"}'
+        values: '_x10 1x120'
+      - series: 'kube_job_status_failed{namespace="hive-hub", job_name="hive-hub-backup-27123500", reason="DeadlineExceeded"}'
+        values: '_x10 0x120'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HiveBackupJobFailed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveBackupJobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: hive-hub
+              job_name: hive-hub-backup-27123500
+            exp_annotations:
+              summary: A hive hub disaster-recovery backup Job failed
+              description: >-
+                Backup Job hive-hub-backup-27123500 exited non-zero within the
+                last hour — the backup binary fails the Job on purpose so this
+                alert can fire. The newest stored archive is unchanged. Check
+                the Job's pod logs (image pull, spoke exec and OCI upload are
+                the usual causes) and confirm the next scheduled run succeeds.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivebackupjobfailed
+      - eval_time: 90m
+        alertname: HiveBackupJobFailed
+        exp_alerts: []
+
   # The backup freshness rule. time() in promtool counts from the Unix
   # epoch, so a constant-0 series models "last success at t=0" and the age
   # grows with eval_time: 25h stays under the 26h threshold, 27h fires.
@@ -194,6 +228,41 @@ tests:
                 left to restore the replica count automatically; scale the
                 Deployment back by hand and check the Job's pod logs.
               runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivesurgerywatchdogjobfailed
+
+  # kube-state-metrics moves a failed Job to a new reason-labelled series
+  # that starts at 1; increase() on it is 0 (#26069).
+  - interval: 1m
+    input_series:
+      - series: 'kube_job_status_failed{namespace="hive", job_name="hive-surgery-watchdog-27123500"}'
+        values: '0x10'
+      - series: 'kube_job_status_failed{namespace="hive", job_name="hive-surgery-watchdog-27123500", reason="BackoffLimitExceeded"}'
+        values: '_x10 1x120'
+      - series: 'kube_job_status_failed{namespace="hive", job_name="hive-surgery-watchdog-27123500", reason="DeadlineExceeded"}'
+        values: '_x10 0x120'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HiveSurgeryWatchdogJobFailed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveSurgeryWatchdogJobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: hive
+              job_name: hive-surgery-watchdog-27123500
+            exp_annotations:
+              summary: The hive surgery watchdog Job failed
+              description: >-
+                Watchdog Job hive-surgery-watchdog-27123500 exited non-zero
+                within the last hour. By design that means a Deployment sits
+                at 0 replicas with no recorded surgery target — a hive serving
+                503 — or the watchdog itself is broken. Either way nothing is
+                left to restore the replica count automatically; scale the
+                Deployment back by hand and check the Job's pod logs.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivesurgerywatchdogjobfailed
+      - eval_time: 90m
+        alertname: HiveSurgeryWatchdogJobFailed
+        exp_alerts: []
 
   # Watchdog freshness: 25m stays under the 30m threshold, 35m fires.
   - interval: 1m
