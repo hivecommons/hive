@@ -55,3 +55,12 @@ func (st *clankerLaneClaimStore) expireNoWork(repo string, number int, rec clank
 		st.noWork[key] = cur
 	})
 }
+
+// liftNoWorkForRelease drops whatever nothing-to-push outcome withholds the
+// pull request, because an operator released it to every worker.
+func (s *Server) liftNoWorkForRelease(repo string, number int) {
+	claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(repo)
+	if rec, ok := claims.noWorkAtHead(repo, number, ""); ok {
+		claims.liftNoWork(repo, number, rec)
+	}
+}

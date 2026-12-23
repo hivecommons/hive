@@ -95,6 +95,21 @@ func TestNoWorkWindowIsCappedAndNeedsOwedWork(t *testing.T) {
 	}
 }
 
+// An operator's Release to the fix queue outranks either outcome.
+func TestOperatorReleaseLiftsTheReport(t *testing.T) {
+	for _, outcome := range []string{clankerLaneOutcomeNoWorkNeeded, clankerLaneOutcomeSuperseded} {
+		s := noWorkLaneTestServer(t)
+		claims := s.clankerLaneClaims()
+		if !claims.recordNoWork("hivecommons/hive", 25724, clankerLaneNoWork{HeadSHA: "aaa", Outcome: outcome}) {
+			t.Fatal("record refused")
+		}
+		s.liftNoWorkForRelease("hivecommons/hive", 25724)
+		if _, held := s.laneNoWorkWithheld(claims, "hivecommons/hive", 25724, "aaa", "", ""); held {
+			t.Fatalf("%s still withholds a pull request the operator released", outcome)
+		}
+	}
+}
+
 // hive#26133: the worker looked while CI ran, and CI then finished red.
 func TestReportWrittenWhileCIRanLiftsWhenItFinishesRed(t *testing.T) {
 	s := noWorkLaneTestServer(t)
