@@ -853,6 +853,22 @@ func (s *Server) gatherDelegatedInput(ctx context.Context, repoFull string, numb
 	return in, err
 }
 
+// delegatedRequestReasons is the row's park reason and lit-chevron caption,
+// trimmed and deduplicated, in that order: the reasons the policy reads. The
+// live gather and the board preview both fill Input.Reasons with it, so the
+// two paths cannot drift apart.
+func delegatedRequestReasons(req delegatedDecisionRequest) []string {
+	var reasons []string
+	reason := strings.TrimSpace(req.Reason)
+	if reason != "" {
+		reasons = append(reasons, reason)
+	}
+	if c := strings.TrimSpace(req.Caption); c != "" && c != reason {
+		reasons = append(reasons, c)
+	}
+	return reasons
+}
+
 // gatherDelegatedInputWith is gatherDelegatedInput with the preview's read
 // bounds; the report names any optional signal it gave up on.
 func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, number int, itemType string, req delegatedDecisionRequest, opts delegatedGatherOpts) (delegatedecision.Input, delegatedGatherReport, error) {
@@ -862,13 +878,7 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 	in := delegatedecision.Input{Repo: repoFull, Number: number, Kind: delegatedecision.KindIssue, ContributorOnline: true}
 	var report delegatedGatherReport
 	var push adoptedPushFacts
-	reason := strings.TrimSpace(req.Reason)
-	if reason != "" {
-		in.Reasons = append(in.Reasons, reason)
-	}
-	if c := strings.TrimSpace(req.Caption); c != "" && c != reason {
-		in.Reasons = append(in.Reasons, c)
-	}
+	in.Reasons = delegatedRequestReasons(req)
 	// A row the board lists as a PR is read as issue and PR at once: the
 	// two reads do not depend on each other.
 	pull := delegatedPullAhead(ctx, api, owner, repoName, number, itemType == "pr")
@@ -909,6 +919,15 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 		pull.discard()
 		in.Options, in.RecommendedOption = client.IssueDecisionOptions(in.Body, issue.GetUser(), delegatedIssueComments(ctx, api, owner, repoName, number))
 	}
+	s.finishDelegatedInput(ctx, req, &in, &push)
+	return in, report, nil
+}
+
+// finishDelegatedInput fills in what the hive derives from its own records
+// (the stage store, the blocker ledger, the config) once the item's own facts
+// are in, whether they were read from GitHub or from the board.
+func (s *Server) finishDelegatedInput(ctx context.Context, req delegatedDecisionRequest, in *delegatedecision.Input, push *adoptedPushFacts) {
+	repoFull, number, reason := in.Repo, in.Number, strings.TrimSpace(req.Reason)
 	sentinel := s.sentinelLabel()
 	for _, l := range in.Labels {
 		if strings.EqualFold(strings.TrimSpace(l), sentinel) {
@@ -941,15 +960,14 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 		in.Advisory = delegatedAdvisoryChecklist(in.Labels, in.Body)
 	}
 	// Only an item the capability-gap rule would hold costs the probe.
-	if delegatedecision.CapabilityGap(in) {
+	if delegatedecision.CapabilityGap(*in) {
 		in.WorkflowsPushable = s.delegatedWorkflowsPushable(ctx, repoFull)
 	}
 	if in.Kind == delegatedecision.KindPR && in.AdoptedByHive {
 		push.WorkflowPath = in.WorkflowPath
-		recordedAdoptedPush(s.stageStoreOrShared(), repoFull, number, in.HeadSHA, &push)
+		recordedAdoptedPush(s.stageStoreOrShared(), repoFull, number, in.HeadSHA, push)
 		in.AdoptedPushRefused = push.Refusal()
 	}
-	return in, report, nil
 }
 
 // delegatedWorkflowsPushable reports whether the hive can land a

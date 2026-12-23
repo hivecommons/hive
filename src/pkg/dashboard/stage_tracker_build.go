@@ -1199,6 +1199,10 @@ type stageTrackerCache struct {
 	body        []byte
 	etag        string
 	generatedAt time.Time
+	// items are the rows body encodes, for in-process readers that need the
+	// issue/PR pairing without paying for a build (delegatedTrackerItems).
+	// They are shared: a reader copies what it changes.
+	items []StageTrackerItem
 	// stale is set by invalidateStageTrackerCache: the body is still served
 	// while the next request rebuilds, so an invalidation never blocks and a
 	// reader never waits behind a build it did not start.
@@ -1362,7 +1366,7 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 		logOverviewEncodeFailure(err)
 		return stageTrackerCache{}, false
 	}
-	return stageTrackerCache{body: buf.Bytes(), etag: webstatic.ETagFor(hashBuf.Bytes()), generatedAt: now}, true
+	return stageTrackerCache{body: buf.Bytes(), etag: webstatic.ETagFor(hashBuf.Bytes()), generatedAt: now, items: resp.Items}, true
 }
 
 // invalidateStageTrackerCache marks the memoised payload stale.
