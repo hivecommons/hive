@@ -909,6 +909,15 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 		pull.discard()
 		in.Options, in.RecommendedOption = client.IssueDecisionOptions(in.Body, issue.GetUser(), delegatedIssueComments(ctx, api, owner, repoName, number))
 	}
+	s.finishDelegatedInput(ctx, req, &in, &push)
+	return in, report, nil
+}
+
+// finishDelegatedInput fills in what the hive derives from its own records
+// (the stage store, the blocker ledger, the config) once the item's own facts
+// are in, whether they were read from GitHub or from the board.
+func (s *Server) finishDelegatedInput(ctx context.Context, req delegatedDecisionRequest, in *delegatedecision.Input, push *adoptedPushFacts) {
+	repoFull, number, reason := in.Repo, in.Number, strings.TrimSpace(req.Reason)
 	sentinel := s.sentinelLabel()
 	for _, l := range in.Labels {
 		if strings.EqualFold(strings.TrimSpace(l), sentinel) {
@@ -941,15 +950,14 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 		in.Advisory = delegatedAdvisoryChecklist(in.Labels, in.Body)
 	}
 	// Only an item the capability-gap rule would hold costs the probe.
-	if delegatedecision.CapabilityGap(in) {
+	if delegatedecision.CapabilityGap(*in) {
 		in.WorkflowsPushable = s.delegatedWorkflowsPushable(ctx, repoFull)
 	}
 	if in.Kind == delegatedecision.KindPR && in.AdoptedByHive {
 		push.WorkflowPath = in.WorkflowPath
-		recordedAdoptedPush(s.stageStoreOrShared(), repoFull, number, in.HeadSHA, &push)
+		recordedAdoptedPush(s.stageStoreOrShared(), repoFull, number, in.HeadSHA, push)
 		in.AdoptedPushRefused = push.Refusal()
 	}
-	return in, report, nil
 }
 
 // delegatedWorkflowsPushable reports whether the hive can land a
