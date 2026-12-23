@@ -659,6 +659,17 @@ type HubConfig struct {
 	// Read from the live config on every verdict, so a change applies to the
 	// next one without a restart.
 	ClankerAdjudicatorLiftsNeedsHuman bool `yaml:"clanker_adjudicator_lifts_needs_human,omitempty" json:"clanker_adjudicator_lifts_needs_human,omitempty"`
+	// ClankerLaneHolderBootGraceS is how long after the hive process starts
+	// a lane claim holder's missing presence is NOT read as the holder being
+	// gone. Relay heartbeats and worker-presence rows live in the process's
+	// memory and are empty after a restart, while lane claims are read back
+	// from the durable ledger; without this grace the first lane poll after
+	// every upgrade would release each restored claim whose worker had not
+	// yet heartbeated again and hand its item to a second worker. Zero means
+	// the default (DefaultClankerLaneHolderBootGraceS). It only matters when
+	// clanker_lane_claim_ttl_s is longer than the presence window: with a
+	// shorter TTL the TTL alone ends a dead holder's claim.
+	ClankerLaneHolderBootGraceS int `yaml:"clanker_lane_holder_boot_grace_s,omitempty" json:"clanker_lane_holder_boot_grace_s,omitempty"`
 	// StandbyContributors is the hive-wide approved list for standby
 	// (RFC #7629): the GitHub logins whose relays may be offered work from a
 	// lane paused for budget. Approval is durable and lives here; a relay

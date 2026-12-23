@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.374.2)
+
+### Fixed
+
+- The clanker autoscaler, which sizes a fleet's ClankeR worker Deployments, now lives in the repository (`src/deploy/clanker-autoscaler/`, with tests and an operator guide) instead of only as an unreviewed ConfigMap on a cluster, and no longer makes the five mistakes measured on a live fleet: it refuses to manage a Deployment a KEDA `ScaledObject` or HPA also targets, holds roles on unreadable or stale reads instead of scaling on raw board counts, bounds lane depths relative to the board, adds at most one bounded step per decision, and waits for a pool to be at least 85 percent busy before adding workers. Operators already running it must re-apply its Role (it now reads `scaledobjects.keda.sh` and `horizontalpodautoscalers.autoscaling`) and delete or pause any `ScaledObject` on a managed role (#26122).
+- The role-work issue lane (`GET /api/contribute/role-work`) no longer discards the operator's queue pin: the lane re-sorted its listing with a total order after applying the pin, so an issue dragged to the front of the ready-work queue on the Operations tab was listed wherever its rank put it. The pin is now the top key of the listing, as it already was for the websocket task selector, so a pinned issue leads the lane in the operator's order while everything behind it keeps the shared end-user/priority/age order; a pinned item the lane withholds still stays withheld ([hivecommons/hive#26235](https://github.com/hivecommons/hive/issues/26235)).
+- The verify-close sweep no longer reports a GitHub API critical-reserve refusal as "issue unreadable, not closing" ([#26290](https://github.com/hivecommons/hive/issues/26290)). Below the critical floor the transport refuses every candidate's read the same way, and the resulting warning fired once per issue — 18 self-reports in ten minutes on one hive — whenever the hour's budget ran low; the sweep now logs the deferral at Debug and retries on the next cycle, the same stand-down the legacy decision-label retirement already uses.
+- **A failed advisory-digest scan no longer creates a fresh digest comment** ([#26304](https://github.com/hivecommons/hive/issues/26304)). When the search for the hive's existing digest comment failed — on the reporting hive, the GitHub API critical reserve refused the comment-list read with a reset seconds away — the digest post fell through to *creating a new comment* and warned "could not search for existing digest comment, creating new" on every cycle (7 times in 10 minutes there), risking the duplicate-comment runaway this path already guards against. The cycle now fails with the scan error and retries on the next cycle, and a transport pacing refusal (critical reserve, caution-window shed, or discretionary-read budget) is classified as a rate limit rather than an App auth failure, so it no longer fires permission-classification round-trips while the API budget is already spent.
+- Claim escalation now counts the replicas of one agent lane (`scanner`, `scanner-2`, `scanner-3`) as one holder, so an issue that several replicas each claimed with nothing moving is labelled `needs-human` after `escalate_after_claims` claims in total, not after that many claims by every single replica (#26334).
+
+### Security
+
+- `create-lxc.sh` no longer echoes the new LXC container's root SSH password to the operator's terminal, and no longer prints a ready-to-paste `sshpass -p <password>` line for the bootstrap follow-up ([#26048](https://github.com/hivecommons/hive/issues/26048)). The password previously landed in terminal scrollback, session capture and shell history long after bootstrap, and the suggested command carried it in the Proxmox host's process list (`ps`) for the length of the call, where any other local user on the hypervisor could read it. The summary line now names the auth mode without the value, the suggested command reads the password at a hidden `read -rs` prompt into a `0600` file under `umask 077` — so it is never typed on a command line — invokes `sshpass -f` on that file and removes it after use, and the printed warning points at the key-only `--no-password --ssh-key` mode the script already implements.
+
+## 2026-12-23 (v6.374.1)
+
+### Changed
+
+- docs: correct stale v5 release-line status in ROADMAP and CONTRIBUTING (#26088)
+
 ## 2026-12-23 (v6.374.0)
 
 ### Added

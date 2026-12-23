@@ -204,24 +204,26 @@ func (s *Server) adjudicationLaneDemand(now time.Time) int {
 	return len(offerable)
 }
 
-// claimInAdjudicationLane resolves a claim's item against the lane.
-func (s *Server) claimInAdjudicationLane(repo string, number int, now time.Time) (canonicalRepo, withheld string, inLane bool, err error) {
+// claimInAdjudicationLane resolves a claim's item against the lane. known is
+// false (with err set) when the work list could not be read, so the gone
+// decision never releases a claim on a failed read.
+func (s *Server) claimInAdjudicationLane(repo string, number int, now time.Time) (canonicalRepo, withheld string, inLane, known bool, err error) {
 	offerable, withheldRows, ok := s.adjudicationLane(now)
 	if !ok {
-		return "", "", false, fmt.Errorf("the adjudication work list could not be read")
+		return "", "", false, false, fmt.Errorf("the adjudication work list could not be read")
 	}
 	want := normalizeClankerLaneRepo(repo)
 	for _, row := range offerable {
 		if row.Number == number && laneRepoMatches(row.Repo, want) {
-			return s.canonicalLaneRepo(row.Repo), "", true, nil
+			return s.canonicalLaneRepo(row.Repo), "", true, true, nil
 		}
 	}
 	for _, row := range withheldRows {
 		if row.Number == number && laneRepoMatches(row.Repo, want) {
-			return s.canonicalLaneRepo(row.Repo), row.Reason, false, nil
+			return s.canonicalLaneRepo(row.Repo), row.Reason, false, true, nil
 		}
 	}
-	return "", "", false, nil
+	return "", "", false, true, nil
 }
 
 // liveAdjudicationClaimOn returns the live adjudication-lane claim on
