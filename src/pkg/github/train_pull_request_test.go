@@ -30,7 +30,7 @@ func TestTrainPRBranchNameEscapesBaseSlashes(t *testing.T) {
 
 func TestTrainPRForgeRoundTrip(t *testing.T) {
 	var (
-		branches = map[string]string{"hive-train-pr/main/10": trainPRForgeSHA(1)}
+		branches = map[string]string{}
 		openPRs  = map[int]bool{}
 		merged   bool
 		mergeSHA string
