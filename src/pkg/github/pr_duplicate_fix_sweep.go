@@ -21,8 +21,11 @@ import (
 // stage/085 for the owner to pick. The pick is mechanical, so the sweep
 // makes it: the earlier-created PR wins while its checks are green or
 // pending, the later one gets one comment and is closed with the reason
-// duplicate-of:<keeper>. Only the genuinely ambiguous case — the earlier PR
-// is red or stale and the later one is green — still goes to the owner. A
+// duplicate-of:<keeper> — unless the later PR also closes an issue the
+// keeper does not (hivecommons/hive#26308): that PR is left untouched so
+// the other issue keeps its only fix. Only the genuinely ambiguous case —
+// the earlier PR is red or stale and the later one is green — still goes
+// to the owner. A
 // person's PR is never closed by this sweep: it gets the comment and stays
 // open where it is. A registered relay contributor's later PR
 // (hivecommons/hive#15469) is the hive's own agent for the write-back gate
