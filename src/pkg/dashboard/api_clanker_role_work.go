@@ -1727,14 +1727,25 @@ func (s *Server) clankerUnclaimedLane(ctx context.Context, role string) (items [
 	items = append(items, fixItems...)
 	withheld = append(withheld, fixWithheld...)
 	// The operator's explicit queue pin is the top key on both surfaces
-	// (#queue-reorder), then the shared end-user/priority/age order.
-	s.sortUnclaimedByOperatorPin(items)
+	// (#queue-reorder), then the shared end-user/priority/age order. The
+	// shared order runs FIRST and the pin re-sort runs LAST: the pin sort is
+	// stable and ranks every unpinned item alike, so it lifts the pinned
+	// items to the front in the operator's order while the order the first
+	// sort established survives untouched behind them. Sorting the other way
+	// round would discard the pin entirely — the shared order's tie-breakers
+	// (source, repo, number) leave no ties for a stable sort to preserve
+	// (hivecommons/hive#26235). The websocket selector applies the same top
+	// key (contribute_select.go, orderRank), so a relay and a lane worker
+	// see one order.
 	sortUnclaimedItems(items)
 	// Priority items (a counted star, an end-user issue, a high-priority
 	// label) lead the unclaimed set, each class in the order above
 	// (hivecommons/hive#26224). Only offerable items are here: a withheld
 	// item is never moved into the offer by its star.
 	items = s.arrangeLanePriority(items)
+	// The pin re-sort runs after the priority arrangement too, so the
+	// operator's pin stays the top key over a starred or end-user item.
+	s.sortUnclaimedByOperatorPin(items)
 	if items == nil {
 		items = []clankerRoleWorkItem{}
 	}
@@ -1746,8 +1757,10 @@ func (s *Server) clankerUnclaimedLane(ctx context.Context, role string) (items [
 
 // sortUnclaimedByOperatorPin applies the operator's persisted queue override
 // (#queue-reorder) as the top sort key, the same key selectTask applies, so a
-// pinned issue is head-of-queue on both surfaces. A no-op when no override is
-// set.
+// pinned issue is head-of-queue on both surfaces. It must run AFTER the lane's
+// shared order: the sort is stable and ranks every unpinned item alike, so the
+// incoming order is what the unpinned items keep behind the pinned ones. A
+// no-op when no override is set.
 func (s *Server) sortUnclaimedByOperatorPin(items []clankerRoleWorkItem) {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return

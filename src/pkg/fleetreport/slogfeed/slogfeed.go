@@ -180,6 +180,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"open pr guard transport drop", r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if issueActivityTransportDrop(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"issue activity transport drop", r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
@@ -1147,6 +1151,30 @@ func sentinelListingTransportDrop(r slog.Record) bool {
 			match = strings.Contains(d, "listing open PRs for supersession sweep in ") &&
 				strings.Contains(d, `"https://api.github.com/repos/`) &&
 				(strings.HasSuffix(d, ": unexpected EOF") || strings.HasSuffix(d, ": EOF") || strings.HasSuffix(d, ": connection reset by peer"))
+			return false
+		}
+		return true
+	})
+	return match
+}
+
+// issueActivityTransportDrop reports whether r is the dashboard's hourly
+// issue-activity rollup skipping a repository because the connection to
+// GitHub dropped (unexpected EOF, connection reset) or the listing timed out.
+// The rollup keeps the previous snapshot and lists the repository again on its
+// next refresh, so the blip is a transient GitHub fetch, not an unclassified
+// runtime error (hivecommons/hive#26231). HTTP status failures stay
+// unclassified.
+func issueActivityTransportDrop(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "issue activity fetch skipped" {
+		return false
+	}
+	match := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			e := a.Value.String()
+			match = strings.Contains(e, `"https://api.github.com/repos/`) &&
+				(isTimeoutText(e) || strings.HasSuffix(e, ": unexpected EOF") || strings.HasSuffix(e, ": EOF") || strings.HasSuffix(e, ": connection reset by peer"))
 			return false
 		}
 		return true
