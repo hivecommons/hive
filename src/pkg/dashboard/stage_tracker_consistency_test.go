@@ -131,9 +131,15 @@ func TestStageTrackerResolveRow(t *testing.T) {
 		{name: "returned to a contributor who went offline",
 			item: func() StageTrackerItem {
 				it := consistencyPR(72, "passing", "changes_requested")
-				it.WaitingOnYou, it.WaitKind = true, waitKindReturnedOffline
+				it.WaitingOnYou, it.WaitKind, it.DecisionNeeded = true, waitKindReturnedOffline, &StageTrackerDecision{Question: "Adopt it?"}
 				return it
 			}(), stage: simpleStageReview, decision: true},
+		{name: "offline contributor, but the wait is settled another way",
+			item: func() StageTrackerItem {
+				it := consistencyPR(72, "passing", "changes_requested")
+				it.WaitingOnYou, it.WaitKind = true, waitKindReturnedOffline
+				return it
+			}(), stage: simpleStagePR, fact: simpleFactFixOwed},
 		{name: "a bot's dependency dashboard waits on nobody",
 			item: StageTrackerItem{Repo: "acme/api", Number: 50, Kind: "issue", Bucket: repoWorkBucketDependencyDashboard, NeedsHuman: true}, stage: simpleStageOpen, rule: conflictRuleNoDecisionControl},
 		{name: "CI running outranks a review", item: consistencyPR(50, "running", "reviewing"), stage: simpleStageCI},
@@ -244,5 +250,18 @@ func TestStageTrackerOwedDecisionHasBothAnswers(t *testing.T) {
 	}
 	if !strings.Contains(d.Question, "why") {
 		t.Fatalf("question = %q", d.Question)
+	}
+}
+
+// A decision with nothing left to press keeps its question and the option
+// that says why it is off.
+func TestStageTrackerOwedDecisionKeepsTheQuestionAsked(t *testing.T) {
+	asked := &StageTrackerDecision{Question: "Adopt it?", Options: []StageTrackerDecisionOption{decisionOption(decisionActionAdopt, "Adopt now", false, "edits a workflow")}}
+	d := decisionForOwed(StageTrackerItem{Kind: "issue", DecisionNeeded: asked}, "why")
+	if d.Question != asked.Question || !stageTrackerOffersDecision(d) || !hasAction(d.Options, decisionActionAdopt) {
+		t.Fatalf("decision = %+v", d)
+	}
+	if len(asked.Options) != 1 {
+		t.Fatalf("the original decision was changed: %+v", asked)
 	}
 }

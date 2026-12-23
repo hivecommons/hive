@@ -283,8 +283,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	question := stageTrackerRowQuestion(it, review, conflict || ci.State == "failing" || worked)
 	fixStage := slices.Contains([]int{trackerNumberFixing, trackerNumberNeedsAuthor, trackerNumberReturned, trackerNumberAdopted}, stage)
 	// A fix nobody is coming to make is not a worker's: the hive gave up on
-	// it, or its contributor went offline past the grace.
-	stranded := pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline))
+	// it, or its contributor went offline past the grace and the row already
+	// asks a person what to do (no decision there means the wait was settled
+	// another way: a human claim, an admission, maintainer_policy=never).
+	stranded := pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
 	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
 
 	terminal := stage >= stageTrackerHumanGateTerminal || slices.Contains(it.Modifiers, "merged")
@@ -459,7 +461,7 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 	if blocked != "" {
 		return false
 	}
-	return it.NeedsHuman || (it.WaitingOnYou && it.WaitKind != waitKindReturned)
+	return it.NeedsHuman || (it.WaitingOnYou && it.WaitKind != waitKindReturned && (it.WaitKind != waitKindReturnedOffline || it.DecisionNeeded != nil))
 }
 
 // stageTrackerRowBlocked is what a row waits for outside the hive, "" when
@@ -566,6 +568,18 @@ func decisionForOwed(it StageTrackerItem, why string) *StageTrackerDecision {
 		Options: []StageTrackerDecisionOption{decisionDelegateOption(false, "The hive decides under its policy, or says why it leaves it to you"), approve, decisionHoldOption(false)}}
 	if it.Kind == "pr" {
 		d.Options = decisionApplyCIGate(d.Options, it, stageTrackerHumanGateCIState(it))
+	}
+	// A question already asked keeps its words and its other options, which
+	// say why they are off.
+	if asked := it.DecisionNeeded; asked != nil {
+		merged := *asked
+		merged.Options = slices.Clone(d.Options)
+		for _, o := range asked.Options {
+			if !slices.ContainsFunc(d.Options, func(have StageTrackerDecisionOption) bool { return have.Action == o.Action }) {
+				merged.Options = append(merged.Options, o)
+			}
+		}
+		return &merged
 	}
 	return d
 }
