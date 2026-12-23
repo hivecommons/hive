@@ -58,5 +58,5 @@ func mergeGateFailedRunOwnership(pr github.PullRequest, env ownershipEnv) (Owner
 // mergeGateFailedRunText is the decision's reason, naming the failed runs as
 // the gate recorded them.
 func mergeGateFailedRunText(runs string) string {
-	return "The merge gate holds this PR: the latest run of a workflow on its head failed (`" + runs + "`), and the hive merges only once every run on the head is green. No required check is red, so the hive will not re-run or fix it. Open the failed run on GitHub: if the failure is not this change's (an outage or a flaky job), re-run its failed jobs; otherwise push a fix, or close or hold the PR."
+	return "The merge gate holds this PR: the latest run of a workflow on its head failed (`" + runs + "`), and the hive merges only once every run on the head is green. No required check is red, so no fixer acts on it. The hive re-runs a cancelled or timed-out run itself, up to `auto_merge.ci_rerun.max_per_head` times; any other failure waits for you. Open the failed run on GitHub: if the failure is not this change's (an outage or a flaky job), re-run its failed jobs; otherwise push a fix, or close or hold the PR."
 }

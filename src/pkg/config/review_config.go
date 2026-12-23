@@ -780,6 +780,10 @@ type AutoMergeConfig struct {
 	// the repository's typical CI duration. Default ON; see
 	// CIAwarenessConfig.
 	CIAwareness CIAwarenessConfig `yaml:"ci_awareness,omitempty" json:"ci_awareness,omitempty"`
+	// CIRerun re-runs CI a bounded number of times on heads nobody will push
+	// to, and names a required check that never reports. Default ON; see
+	// CIRerunConfig.
+	CIRerun CIRerunConfig `yaml:"ci_rerun,omitempty" json:"ci_rerun,omitempty"`
 	// ForkPRs governs the two automatic actions Hive takes on a pull request
 	// whose head lives in a fork: releasing Prow's presubmits with the
 	// `ok-to-test` label, and re-homing a PR whose only failure is the
@@ -1058,6 +1062,11 @@ type MergeTrainAutoMergeConfig struct {
 	// the limit the front merges first (hivecommons/hive#26258). Unset is
 	// DefaultMergeTrainFrontMaxPasses; 0 is no limit.
 	FrontMaxPasses *int `yaml:"front_max_passes,omitempty" json:"front_max_passes,omitempty"`
+	// RequeueTurnsPerPass is how many of the hive's own pull requests whose
+	// recorded front is gone one lane pass over a repository evaluates again,
+	// longest waiting first (hivecommons/hive#26371). Unset is
+	// DefaultMergeTrainRequeueTurnsPerPass; 0 is off.
+	RequeueTurnsPerPass *int `yaml:"requeue_turns_per_pass,omitempty" json:"requeue_turns_per_pass,omitempty"`
 }
 
 const (
@@ -1139,6 +1148,9 @@ func (m MergeTrainAutoMergeConfig) Validate() error {
 	}
 	if m.FrontMaxPasses != nil && *m.FrontMaxPasses < 0 {
 		return fmt.Errorf("auto_merge.merge_train.front_max_passes must not be negative, got %d", *m.FrontMaxPasses)
+	}
+	if m.RequeueTurnsPerPass != nil && *m.RequeueTurnsPerPass < 0 {
+		return fmt.Errorf("auto_merge.merge_train.requeue_turns_per_pass must not be negative, got %d", *m.RequeueTurnsPerPass)
 	}
 	if m.MaxConcurrentRefreshes < 0 {
 		return fmt.Errorf("auto_merge.merge_train.max_concurrent_refreshes must not be negative, got %d", m.MaxConcurrentRefreshes)

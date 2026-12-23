@@ -558,6 +558,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ciRed = strings.EqualFold(pr.CIStatus, "failure") || len(pr.FailingChecks) > 0
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
 		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
+		it.baseConflict = cardConflictMergeState(pr)
 		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
 		it.linkedIssueNotPlanned = stageTrackerPRLinkedIssueNotPlanned(pr)
 		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed)
@@ -802,6 +803,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerApplyReworkOwedBy(it)
 		stageTrackerApplyTrainQueuedCaption(it)
 		stageTrackerApplyReviewGateCaption(it)
+		s.stageTrackerApplyRealBlocker(it, activityItem.Repo)
 		stageTrackerApplyPersonActsOnPRPill(it)
 	}
 	stageTrackerApplyReauthor(resp.Items, store, status.GitHubBaseURL, now)

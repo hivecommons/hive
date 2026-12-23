@@ -128,6 +128,7 @@ func (st *clankerLaneClaimStore) readLedgerLocked(fi os.FileInfo) {
 	st.settled = settled
 	st.releaseLog = append([]clankerLaneReleaseRecord(nil), file.Releases...)
 	st.noWork = file.NoWork
+	st.publishNoWorkLocked()
 }
 
 // rememberStatLocked records the ledger file's stat after a read. fi nil

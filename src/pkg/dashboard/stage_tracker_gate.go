@@ -485,7 +485,14 @@ func stageTrackerHumanGateAnswerer(it StageTrackerItem) (by, via string) {
 // checks (red, stuck, unreported, running), the review of this head, the
 // merge queue.
 func stageTrackerHumanGateWaitingOn(it StageTrackerItem, now time.Time) *StageTrackerHumanGateWait {
-	if slices.Contains(it.Modifiers, modNeedsRebase) || (it.MergeTrain != nil && it.MergeTrain.State == MergeGateStateRebaseExhausted) {
+	if it.noChangeWait != "" {
+		kind := gateWaitCIRunning
+		if it.noChangeWait == noChangeWaitPerson {
+			kind = gateWaitChecksStuck
+		}
+		return &StageTrackerHumanGateWait{Kind: kind, Text: "nothing to change at this head; " + it.noChangeWait}
+	}
+	if it.baseConflict || slices.Contains(it.Modifiers, modNeedsRebase) || (it.MergeTrain != nil && it.MergeTrain.State == MergeGateStateRebaseExhausted) {
 		base := strings.TrimSpace(it.BaseRef)
 		if base == "" {
 			base = "its base branch"

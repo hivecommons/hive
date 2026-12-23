@@ -1864,6 +1864,15 @@ heavy Docker multi-arch, FOSSA and Mutation jobs skip a head whose only
 change is that verified base merge, while every required context still
 reports. See [Refresh-only heads](ci-refresh-only-heads.md).
 
+When a front merges, closes or gives its slot up, a pull request recorded as
+queued behind it is pointed at the front that holds the slot now, or reads
+`base-refresh:front-left` when none does, in the next stage pass, also when its
+own lane had no opinion on it in that pass. The hive's own pull requests in that
+state are also evaluated from the other lanes' full passes, longest-open first,
+at most `auto_merge.merge_train.requeue_turns_per_pass` per pass, because their
+own lane's full pass comes round far less often
+([#26371](https://github.com/hivecommons/hive/issues/26371)).
+
 Ownership and first-admission FIFO tickets live in `/data/base-preparation/`,
 with per-destination file locking and atomic durable snapshots. An update
 identity (PR/head/base SHA) is recorded before the request, across lanes,
@@ -2959,6 +2968,28 @@ effective window.
 so the several merge-step checks of one sweep share it. Run-time statistics are
 cached for six hours per repository (a failed read for 15 minutes). The gate
 only runs for PRs that passed every other gate of their lane.
+
+**An unfinished optional run blocks the merge, and the hive re-runs it.** A run
+that ended `cancelled` or `timed_out` never said the head is good, so with
+`block_on_failed_runs` on it holds the merge even when every required check is
+green. The stage pass re-runs it through the Actions API, at most
+`auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
+attempt, so a restart does not reset it). The same re-run answers a red head a
+worker released as `no_work_needed`. While it runs the row reads as CI pending
+(`ci-rerun:running`). If it is still not green after that, the pull request is
+parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
+write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
+once an hour per repository. A run that ended `failure` on a head nobody called
+"nothing to change" is never re-run this way, and the hive never pushes a commit
+or updates a branch to restart CI: a new head voids the approvals on the old
+one. To let an optional workflow's result not matter, list it in
+`ignore_workflows`.
+
+**A required check no job produces is named.** An approved head that has waited
+`auto_merge.ci_rerun.required_check_report_grace` for a required check, with
+every run on it finished, is parked at 085 as
+`required-check-never-reported:<check>`: usually a job or matrix entry was
+renamed, and a maintainer fixes the required name or the workflow.
 
 Set `auto_merge.ci_awareness.enabled: false` to restore required-checks-only
 gating. See the

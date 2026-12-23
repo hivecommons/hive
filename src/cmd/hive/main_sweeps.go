@@ -1550,6 +1550,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 				RefreshedSeatWindow:    cfg.AutoMerge.MergeTrain.EffectiveRefreshedSeatWindow(),
 				SkipDisjointRefresh:    cfg.AutoMerge.MergeTrain.SkipDisjointRefreshEnabled(),
 				FrontMaxPasses:         cfg.AutoMerge.MergeTrain.EffectiveFrontMaxPasses(),
+				RequeueTurnsPerPass:    cfg.AutoMerge.MergeTrain.EffectiveRequeueTurnsPerPass(),
 			}
 		}
 		opts.TrustedBotSkipReview = func() bool { return cfg.AutoMerge.TrustedBotSkipsReview() }

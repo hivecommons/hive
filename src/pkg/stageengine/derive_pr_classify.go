@@ -116,7 +116,7 @@ func ClassifyCIReason(reason string) CIReasonKind {
 		return CIReasonNone
 	case cistatus.ReasonIsPending(reason), reason == "ci-unverified", reason == "check-pending",
 		strings.HasPrefix(reason, "required-check-pending:"), CiReasonInconclusive(reason),
-		prstage.CIAwarenessReasonPending(reason), reason == StageReasonCheckCancelledRerun:
+		prstage.CIAwarenessReasonPending(reason), reason == StageReasonCheckCancelledRerun, reason == prstage.StageReasonCIRerunRunning:
 		return CIReasonPending
 	case strings.HasPrefix(reason, "required-check-failing:"), strings.HasPrefix(reason, "check-failing:"),
 		strings.HasPrefix(reason, "status-"), strings.HasPrefix(reason, "check-"), reason == "check-runs",

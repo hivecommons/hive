@@ -1,0 +1,195 @@
+package automerge
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// ciRerunFixture is one hive-authored pull request whose head carries one
+// workflow run, judged by the real client through the stage pass.
+type ciRerunFixture struct {
+	api        *stageAPI
+	engine     *Engine
+	store      *stagelabels.Store
+	clock      *contributorLaneClock
+	number     int
+	head       string
+	status     string
+	conclusion string
+	attempt    int
+	refuse     bool
+	reruns     int
+	noChange   bool
+	labels     []string
+}
+
+func newCIRerunFixture(t *testing.T, number int, conclusion string, attempt int) *ciRerunFixture {
+	t.Helper()
+	api, closeAPI := seededStageAPI(t)
+	t.Cleanup(closeAPI)
+	f := &ciRerunFixture{api: api, number: number, head: "sha", status: "completed", conclusion: conclusion, attempt: attempt,
+		clock: &contributorLaneClock{at: time.Date(2026, 12, 23, 2, 15, 0, 0, time.UTC)}, labels: []string{"role/trusted", "author/hive"}}
+	api.extra = func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/actions/runs"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "workflow_runs": []map[string]any{{
+				"id": 77, "name": "Link check", "workflow_id": 5, "run_number": 1, "run_attempt": f.attempt,
+				"head_sha": f.head, "status": f.status, "conclusion": f.conclusion,
+			}}})
+			return true
+		case strings.Contains(r.URL.Path, "/actions/runs/77/rerun"):
+			f.reruns++
+			if f.refuse {
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": "Resource not accessible by integration"})
+				return true
+			}
+			w.WriteHeader(http.StatusCreated)
+			return true
+		}
+		return false
+	}
+	f.engine, _, f.store = newStageEngine(t, apiURLOf(t, api), f.clock)
+	f.engine.headSightings = NewHeadSightings("")
+	f.engine.ciAwarenessCache = NewCIAwarenessCache()
+	f.engine.ciRerunPolicy = func() CIRerunPolicy {
+		return CIRerunPolicy{Enabled: true, MaxPerHead: 2, RequiredCheckReportGrace: time.Hour,
+			NoChangeReported: func(repo string, n int, head string) bool {
+				return f.noChange && repo == "acme/widget" && n == number && head == f.head
+			}}
+	}
+	return f
+}
+
+func (f *ciRerunFixture) pass(t *testing.T, reason string, verdict *ContributorLaneVerdict) stagelabels.Record {
+	t.Helper()
+	f.api.reset()
+	pr := stagePR(f.number, f.labels...)
+	pr.User = &gh.User{Login: gh.Ptr(testHiveAppBotLogin)}
+	f.engine.recordStage(stageLaneSelf, "acme/widget", "acme", "widget", pr, reason, false, nil)
+	if verdict != nil {
+		f.engine.noteStageVerdict("acme", "widget", f.number, *verdict)
+	}
+	if _, err := f.engine.ApplyStageLabels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.labels = stageLabelsAfter(f.labels, f.api)
+	rec, ok := f.store.Get(stageKey("acme", "widget", f.number))
+	if !ok {
+		t.Fatal("not staged")
+	}
+	return rec
+}
+
+var ciRerunApproved = ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"}
+
+// hivecommons/hive#26116: a worker said there is nothing to change and the
+// red check is noise. The hive re-runs it and the row reads CI pending.
+func TestNoChangeReportRerunsRedCI(t *testing.T) {
+	f := newCIRerunFixture(t, 9101, "failure", 1)
+	if rec := f.pass(t, "check-failure", nil); rec.Stage != stagelabels.Fixing || f.reruns != 0 {
+		t.Fatalf("without a report: %v %q, %d re-runs", rec.Stage, rec.Reason, f.reruns)
+	}
+	f.noChange = true
+	for i := 0; i < 2; i++ {
+		rec := f.pass(t, "check-failure", nil)
+		if rec.Reason != prstage.StageReasonCIRerunRunning || rec.Stage == stagelabels.Fixing {
+			t.Fatalf("pass %d: %v %q, want %s off the fixing stage", i, rec.Stage, rec.Reason, prstage.StageReasonCIRerunRunning)
+		}
+	}
+	if f.reruns != 1 {
+		t.Fatalf("re-runs = %d, want 1", f.reruns)
+	}
+}
+
+// Past the budget the pull request goes to a person, names the run, and stays.
+func TestSpentCIRerunParksForAPerson(t *testing.T) {
+	f := newCIRerunFixture(t, 9102, "failure", 3)
+	f.noChange = true
+	for i := 0; i < 3; i++ {
+		rec := f.pass(t, "check-failure", nil)
+		if rec.Stage != stagelabels.NeedsDecision || rec.Reason != prstage.StageReasonCIRerunExhaustedPrefix+"Link check" {
+			t.Fatalf("pass %d: %v %q, want 085 naming the run", i, rec.Stage, rec.Reason)
+		}
+		f.clock.at = f.clock.at.Add(5 * time.Minute)
+	}
+	if f.reruns != 0 {
+		t.Fatalf("re-runs = %d, want none past the budget", f.reruns)
+	}
+}
+
+// GitHub refuses the re-run: asked once, and the row says which permission.
+func TestRefusedCIRerunParksWithThePermission(t *testing.T) {
+	f := newCIRerunFixture(t, 9103, "failure", 1)
+	f.noChange, f.refuse = true, true
+	for i := 0; i < 3; i++ {
+		rec := f.pass(t, "check-failure", nil)
+		if rec.Stage != stagelabels.NeedsDecision || rec.Reason != unauthorizedReason(prstage.UnauthorizedStepRerunCI) {
+			t.Fatalf("pass %d: %v %q, want 085 %s", i, rec.Stage, rec.Reason, prstage.UnauthorizedStepRerunCI)
+		}
+	}
+	if f.reruns != 1 {
+		t.Fatalf("GitHub asked %d times, want once", f.reruns)
+	}
+}
+
+// hivecommons.github.io#558: every required check green, review approved, one
+// optional run cancelled by its time limit.
+func TestUnfinishedOptionalRunIsRerun(t *testing.T) {
+	f := newCIRerunFixture(t, 9104, "cancelled", 1)
+	if rec := f.pass(t, "ci-failed-run:Link check=cancelled", &ciRerunApproved); rec.Reason != prstage.StageReasonCIRerunRunning || f.reruns != 1 {
+		t.Fatalf("%v %q, %d re-runs, want one re-run", rec.Stage, rec.Reason, f.reruns)
+	}
+	spent := newCIRerunFixture(t, 9105, "cancelled", 3)
+	if rec := spent.pass(t, "ci-failed-run:Link check=cancelled", &ciRerunApproved); rec.Stage != stagelabels.NeedsDecision || !strings.HasSuffix(rec.Reason, "Link check") {
+		t.Fatalf("%v %q, want 085 naming the job", rec.Stage, rec.Reason)
+	}
+	failed := newCIRerunFixture(t, 9106, "failure", 1)
+	if rec := failed.pass(t, "ci-failed-run:Link check=failure", &ciRerunApproved); failed.reruns != 0 || rec.Reason != "ci-failed-run:Link check=failure" {
+		t.Fatalf("a real failure was re-run: %q, %d", rec.Reason, failed.reruns)
+	}
+}
+
+func TestCIRerunLeavesHeldAndDisabledAlone(t *testing.T) {
+	held := newCIRerunFixture(t, 9107, "failure", 1)
+	held.noChange, held.labels = true, append(held.labels, "needs-human")
+	held.pass(t, "check-failure", nil)
+	off := newCIRerunFixture(t, 9108, "failure", 1)
+	off.noChange, off.engine.ciRerunPolicy = true, func() CIRerunPolicy { return CIRerunPolicy{} }
+	off.pass(t, "check-failure", nil)
+	if held.reruns != 0 || off.reruns != 0 {
+		t.Fatalf("re-runs: held %d, off %d, want none", held.reruns, off.reruns)
+	}
+}
+
+// rationguard#565: a matrix change renamed the jobs, so the required names
+// never report although every run finished.
+func TestRequiredCheckThatNeverReportsIsNamed(t *testing.T) {
+	const missing = "required-check-missing:build-and-test (20)"
+	f := newCIRerunFixture(t, 9109, "success", 1)
+	f.engine.headSightings.Sight("acme/widget", map[int]string{f.number: "sha"}, f.clock.at)
+	if rec := f.pass(t, missing, &ciRerunApproved); rec.Reason != missing {
+		t.Fatalf("inside the grace: %q", rec.Reason)
+	}
+	f.clock.at = f.clock.at.Add(2 * time.Hour)
+	f.status, f.conclusion = "in_progress", ""
+	if rec := f.pass(t, missing, &ciRerunApproved); rec.Reason != missing {
+		t.Fatalf("with a run going: %q", rec.Reason)
+	}
+	f.clock.at = f.clock.at.Add(2 * ciHeadRunsTTL)
+	f.status, f.conclusion = "completed", "success"
+	for i := 0; i < 2; i++ {
+		rec := f.pass(t, missing, &ciRerunApproved)
+		if rec.Stage != stagelabels.NeedsDecision || rec.Reason != requiredCheckNeverReportedPrefix+"build-and-test (20)" {
+			t.Fatalf("pass %d: %v %q, want 085 naming the check", i, rec.Stage, rec.Reason)
+		}
+	}
+}

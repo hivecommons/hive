@@ -1,0 +1,37 @@
+package config
+
+import (
+	"testing"
+	"time"
+)
+
+func TestCIRerunConfigDefaultsAndValidation(t *testing.T) {
+	var c CIRerunConfig
+	if !c.IsEnabled() || c.EffectiveMaxPerHead() != DefaultCIRerunMaxPerHead || c.EffectiveRequiredCheckReportGrace() != DefaultRequiredCheckReportGrace {
+		t.Fatalf("defaults = %v %d %v", c.IsEnabled(), c.EffectiveMaxPerHead(), c.EffectiveRequiredCheckReportGrace())
+	}
+	off := false
+	c = CIRerunConfig{Enabled: &off, MaxPerHead: 1, RequiredCheckReportGrace: "0"}
+	if c.IsEnabled() || c.EffectiveMaxPerHead() != 1 || c.EffectiveRequiredCheckReportGrace() != 0 || c.Validate() != nil {
+		t.Fatalf("explicit values not kept: %+v", c)
+	}
+	if got := (CIRerunConfig{RequiredCheckReportGrace: "90m"}).EffectiveRequiredCheckReportGrace(); got != 90*time.Minute {
+		t.Fatalf("grace = %v, want 90m", got)
+	}
+	for _, bad := range []CIRerunConfig{{MaxPerHead: -1}, {RequiredCheckReportGrace: "soon"}, {RequiredCheckReportGrace: "-1m"}} {
+		if bad.Validate() == nil {
+			t.Fatalf("%+v validated", bad)
+		}
+	}
+	var m MergeTrainAutoMergeConfig
+	if m.EffectiveRequeueTurnsPerPass() != DefaultMergeTrainRequeueTurnsPerPass {
+		t.Fatalf("requeue turns = %d", m.EffectiveRequeueTurnsPerPass())
+	}
+	zero, negative := 0, -1
+	if m.RequeueTurnsPerPass = &zero; m.EffectiveRequeueTurnsPerPass() != 0 || m.Validate() != nil {
+		t.Fatal("an explicit 0 is off")
+	}
+	if m.RequeueTurnsPerPass = &negative; m.Validate() == nil {
+		t.Fatal("a negative requeue_turns_per_pass validated")
+	}
+}

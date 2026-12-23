@@ -458,6 +458,10 @@ type PRPassFacts struct {
 	// RecoveryUnauthorized is an observed exact-head CI recovery permission
 	// refusal. It parks the item without treating infrastructure as source work.
 	RecoveryUnauthorized string
+	// CIRerunParked is the 085 reason for a head whose bounded CI re-run was
+	// refused (unauthorized:rerun-ci) or is spent (ci-rerun-exhausted:<runs>);
+	// "" when neither.
+	CIRerunParked string
 	// FixerExcluded is true when no fix job is active and the dispatcher
 	// bars one for any reason (exhausted, no enabled fixer, …): a stale
 	// answered decision on the same head must not pull the PR back from
