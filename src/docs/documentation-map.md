@@ -43,7 +43,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 
 ### Releases and release-maintainer policy
 
-- [Release channels](release-channels.md) — `stable`/`candidate`/`edge` moving image tags, per-line channel ownership (`v6` → `candidate`, `v7` → `edge`, the promotion workflow → `stable` and `latest`, `v5` → transitional `latest` only, `v4` → none), switching a hive to a channel, the version pill, and the timeline for when a hive follows `stable` after the tag moves.
+- [Release channels](release-channels.md) — `stable`/`candidate`/`edge` moving image tags, per-line channel ownership (`v6` → `candidate`, `v7` → `edge`, the promotion workflow → `stable` and `latest`, `v5` → `v5-latest` only, `v4` → none), switching a hive to a channel, the version pill, and the timeline for when a hive follows `stable` after the tag moves.
 - [Digest-verifiable rollback](release-rollback.md) — **Operator:** pin all three images to prior builds, stop conflicting automation, and verify running digests.
 - [Outcome benchmarks](benchmarks/README.md) — compare change quality, review, timing, and cost from stored evidence; includes monthly reports and generated README cards.
 - [Quality report and README badges](quality-report.md) — how the generated report behind the README badges is built, where each badge value comes from, how often it refreshes, and when it reads `unknown` or `stale`.
@@ -195,6 +195,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md) — newcomer/contributor/trusted/merger/advisor semantics, **Acting as**, grants, and delegatable roles.
 - [Contributor MCP trust tiers](contributor-mcp-trust.md) — the trust tiers, claim and filing caps, kill switch, public-endpoint rate limits and audit log the contributor MCP will enforce on external agents once its claim/submit tools (#25286) wire the policy in; nothing calls it yet.
 - [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md) — **v6:** role eligibility checks, role work lanes and claiming, the CI lane, the reviewer verdict path and hive doctor reporting, and how the hive records a contributor-run role.
+- [Clanker autoscaler](clanker-autoscaler.md) — **v6:** sizing a fleet of ClankeR worker Deployments on Kubernetes: the single-owner rule (no KEDA `ScaledObject` or HPA on a managed Deployment), hold on a bad read, the utilisation gate, bounded scale-up steps, and every knob.
 - [Credly badges](credly-badges.md) — planned integration design; currently a placeholder mapping only.
 - [Battle Log and Hive of the Week](hive-of-the-week.md) — the public showpiece feed for leaderboard pages: scrubbed activity feed, the featured project with embed snippets, and the Gource log.
 - [Contributor social cards](social-cards.md) — public cacheable 1200×630 SVG cards and share landing pages for players, achievements, and leaderboards.

@@ -15,7 +15,7 @@ near-term work plan (Now / Next / Later, item by item), see the
 | Line | Branch | Status | Publishes channels |
 | --- | --- | --- | --- |
 | v4 | `v4` | Historical: retired from CI on 2026-12-11 by [#23260](https://github.com/hivecommons/hive/pull/23260); EOL reached 2026-12-21 and the line is closed (see [v4 section](#v4--maintenance-line)) | none (it published `v4-latest` and short-SHA tags only, [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
-| v5 | `v5` | Release line (cuts `v5.x.y` tags) | `v5-latest`; its `docker.yml` still writes `latest` (and may retag `candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges) until a v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)) |
+| v5 | `v5` | Release line (cuts `v5.x.y` tags) | `v5-latest` only: it stopped retagging `candidate` with [#23194](https://github.com/hivecommons/hive/pull/23194) and stopped writing `latest` with [#25615](https://github.com/hivecommons/hive/pull/25615) ([#25245](https://github.com/hivecommons/hive/issues/25245)); its freeze/EOL lifecycle is undecided ([#26018](https://github.com/hivecommons/hive/issues/26018)) |
 | v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `latest` (moved with `stable`), plus `v6-latest` |
 | v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml`; edge-only by design (see [v7 section](#v7--crux-integration-line-edge-only)) | `edge` (plus `v7-latest`); its `docker.yml` case gives `v7` the `edge` channel |
 
@@ -79,7 +79,7 @@ tags only.
   remains available to a maintainer as optional hardening; it is not required
   for the line to be considered closed.
 
-## v5 — Current Stable Line
+## v5 — Former Stable Line
 
 v5 was the supported stable line (GitHub's default branch is now `v6`): from the
 2026-09-21 cut-over ([#7721](https://github.com/hivecommons/hive/issues/7721)
@@ -87,7 +87,9 @@ Phases 1–3, releases v5.0.0–v5.2.0) until the #23260 re-cut, every green mer
 to `v5` retagged `candidate` and `latest`, and `stable` advanced by digest
 through the soak-gated promotion workflow. Since the re-cut `v6` owns
 `candidate`, the promotion workflow moves `stable` and `latest` together, and
-`v5` only still writes `latest` until a v5-side change lands (#25245). Structural changes were gated by public
+`v5` publishes only `v5-latest` (it stopped writing `latest` with #25615, closing
+#25245). v5 still cuts `v5.x.y` tags; its post-re-cut freeze, support window
+and EOL are not yet decided (#26018). Structural changes were gated by public
 `[v5 RFC]` issues during development. Accepted workstreams:
 
 - **Reviewer lane.** A dedicated agent role with authority to adjudicate
@@ -129,8 +131,8 @@ through the soak-gated promotion workflow. Since the re-cut `v6` owns
   re-cut, `v6` builds publish `candidate` and `v7` builds publish `edge`, the stable-promotion
   workflow advances `stable` and `latest` by digest from the v6 candidate after
   the soak/evidence/blocker/smoke gate (and reconciles `latest` when `stable`
-  is already current), and `v5` still writes `latest` (it may still retag
-  `candidate` until #23194 merges) until a v5-side change lands; `v4` is
+  is already current), and `v5` publishes only `v5-latest` and no channel (it stopped retagging
+  `candidate` with #23194 and writing `latest` with #25615); `v4` is
   retired. Remaining work is digest-verifiable deployment, so
   what a spoke runs is provable rather than inferred from a tag
   ([#26127](https://github.com/hivecommons/hive/issues/26127)). See

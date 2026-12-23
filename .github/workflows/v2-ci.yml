@@ -489,6 +489,17 @@ jobs:
       - name: Entrypoint token-access audit log not agent-writable (#6287)
         run: bash deploy/test_entrypoint_token_access_audit.sh
 
+      # #26048: create-lxc.sh echoed the container's root SSH password to the
+      # operator's terminal and suggested a ready-to-paste `sshpass -p <pw>`
+      # line, so the credential landed in scrollback, session capture, shell
+      # history and the Proxmox host's process list. The script needs a real
+      # Proxmox host to execute, so this pins the invariants statically: no
+      # printed line interpolates ${PASSWORD}, sshpass is only ever suggested
+      # in its -f (0600 file) form, and the warning steers to the key-only
+      # mode the script already implements.
+      - name: create-lxc.sh does not echo the root password (#26048)
+        run: bash deploy/test_create_lxc_secret_hygiene.sh
+
       # #5370: the arm64 lane probed the PUBLISHED image, so on a PR it
       # validated code already on v4 rather than the change proposed — a PR
       # fixing a startup bug stayed red, one introducing a startup bug went
@@ -517,6 +528,17 @@ jobs:
       # quietly shipping a build that trusts whatever npm/Docker Hub serves.
       - name: Supply-chain pin guard
         run: bash deploy/test_supply_chain_pins.sh
+
+      # #26122: the clanker autoscaler ran only as a ConfigMap on a cluster, so
+      # none of its rules were tested and five of them were wrong in one night:
+      # a second scaler (KEDA) owned the same Deployments, a fixed lane bound of
+      # 200 rejected a real backlog, an unavailable lane scaled the fleet UP on
+      # raw board counts, one decision could jump 20 -> 100, and idle workers
+      # were ignored. This runs the script against fakes of the hive and the
+      # Kubernetes API, with the logged lines as fixtures, and asserts the
+      # shipped manifests carry no second scaler. Needs the PyYAML step above.
+      - name: Clanker autoscaler rules (#26122)
+        run: bash deploy/test_clanker_autoscaler.sh
 
       # #4804: HEAD-only tagging made every completed build in a merge burst
       # exit green without publishing anything. Exercise the real publisher
