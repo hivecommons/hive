@@ -23,7 +23,8 @@ import (
 // its time, method, path with query values removed, status, duration and
 // authentication outcome. Terminal traffic the Node auth proxy handles itself
 // and requests the gateway refuses never reach this server, so they are not in
-// it.
+// it; the proxy keeps its own record of that traffic in the "proxy" source
+// (src/proxy/request_log.js, hivecommons/hive#26032).
 const (
 	// authOutcomePublic: the path needs no authentication.
 	authOutcomePublic = "public"
