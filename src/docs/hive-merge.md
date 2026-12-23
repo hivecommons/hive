@@ -1651,7 +1651,8 @@ one of its pull requests is reported `behind`; setting
 restores the opt-out. Only one pull request can merge per tip of such a
 base: each merge leaves every other open pull request behind again, so an
 update for anything but the next pull request to merge buys a CI run that is
-thrown away. Before, the lanes updated every behind pull request they listed,
+thrown away. Why this limit stands until a base runs the native queue is
+decided in [ADR-0103](adr/0103-merge-throughput-native-queue.md). Before, the lanes updated every behind pull request they listed,
 newest first and reviewed or not, and approved pull requests at the back of
 the list waited behind a spent budget. Now a behind pull request there is
 updated only once it is approved and green, one per base at a time, and the
@@ -2149,8 +2150,8 @@ members the order is the readiness tiers above, then age. The one
 exception is a member the train itself made dirty by merging the front
 ahead of it: it keeps its seat (trailing every clean member) while the
 resolver rebases it, so the rebase keeps its place in line. Its row still
-shows in the CI / Review column while the rebase runs ("Rebasing · attempt
-1/2"): the rebased head has no CI or verdicts yet. The tracker's train
+shows in the CI / Review column while the rebase runs ("Rebase queued ·
+attempt 1/2" until a worker is handed it, then "Rebasing · attempt 1/2"): the rebased head has no CI or verdicts yet. The tracker's train
 header counts seated members only — a candidate or an ejected row never
 adds to "merge train · N PRs" — and a seated row always reads its seat
 ("Merge train · 2nd of 2 · behind #15771"); "checking now" is said only
@@ -3230,10 +3231,25 @@ run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
 once an hour per repository. A run that ended `failure` on a head nobody called
-"nothing to change" is never re-run this way, and the hive never pushes a commit
+"nothing to change" is re-run this way only in the case below, and the hive never pushes a commit
 or updates a branch to restart CI: a new head voids the approvals on the old
 one. To let an optional workflow's result not matter, list it in
 `ignore_workflows`.
+
+**An optional run that never got a runner is re-run too.** When GitHub cannot
+find a runner for a job, it cancels the job, writes the annotation "The job was
+not acquired by Runner of type hosted even after multiple attempts" on it, and
+ends the run `failure`. Nobody cancelled that run and none of its code ran. With
+`auto_merge.ci_rerun.enabled: true` the stage pass re-runs the failed jobs of
+such a run, within the same `max_per_head` bound, when every job of the run that
+neither passed, was skipped nor ended `neutral` is `cancelled`, has no runner
+and no steps, and carries that annotation. A run on the same head that timed
+out or ended `stale` is re-run with it, within the same bound. Any other
+`failure` run on the head stops it, because that one needs a fix. Where GitHub
+refuses this re-run, or the write-back gate is closed, the row stays a failed
+optional run (`ci-failed-run:`) for a person and is not parked as
+`unauthorized:rerun-ci`: a refusal can be answered before the hive has read the jobs, so
+it cannot tell a never-got-a-runner run from a real failure.
 
 **A required check no job produces is named.** An approved head that has waited
 `auto_merge.ci_rerun.required_check_report_grace` for a required check, with
@@ -3291,6 +3307,13 @@ GitHub acts on a closing keyword anywhere in a commit message, even inside
 backticks. When the hive builds the squash message it rewrites a reference
 quoted in code, so `Fixes #12` given as an example lands as `Fixes issue 12`
 and closes nothing. A closing trailer outside code is kept.
+
+A closing trailer in a commit message is not kept when the PR body says that
+issue stays open (`#N stays open`, or a `Refs #N` / `Part of #N` line that says
+the work is partial): the merge would close an issue the PR left open. The
+hive refuses the merge with `closing-contradiction-commit:#N` until the commit
+message is reworded or the body no longer says the issue stays open
+([#26452](https://github.com/hivecommons/hive/issues/26452)).
 
 ### Issues close only after the merge
 

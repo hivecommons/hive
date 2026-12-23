@@ -195,9 +195,10 @@ func (c *delegatedPlanCache) keep(repo string, number int, epoch uint64, key, bo
 }
 
 // delegatedPlanFlight is one gather in flight: done closes when plan,
-// attempts and err are set.
+// attempts and err are set; started is when it began.
 type delegatedPlanFlight struct {
 	done     chan struct{}
+	started  time.Time
 	plan     *delegatedDecisionPlan
 	attempts int
 	err      error
@@ -216,7 +217,7 @@ func (c *delegatedPlanCache) flight(key string, run func() (*delegatedDecisionPl
 	if c.flights == nil {
 		c.flights = make(map[string]*delegatedPlanFlight)
 	}
-	f = &delegatedPlanFlight{done: make(chan struct{})}
+	f = &delegatedPlanFlight{done: make(chan struct{}), started: time.Now()}
 	c.flights[key] = f
 	go func() {
 		defer func() {

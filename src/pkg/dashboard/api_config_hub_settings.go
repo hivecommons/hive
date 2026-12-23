@@ -30,6 +30,16 @@ type hubSettingsBody struct {
 	// Lent push key (hivecommons/hive#25022): off by default.
 	ContributeFixLentPush        *string `json:"contribute_fix_lent_push"`
 	ContributeFixLentPushMinTier *string `json:"contribute_fix_lent_push_min_tier"`
+	// Priority items (hivecommons/hive#26224). The two lists are slices, not
+	// pointers: a key the request does not carry decodes to nil and leaves
+	// the config untouched, and an emptied list restores the default.
+	PriorityItemsEnabled          *bool    `json:"priority_items_enabled"`
+	PriorityItemsStars            *bool    `json:"priority_items_stars"`
+	PriorityItemsStarRoles        []string `json:"priority_items_star_roles"`
+	PriorityItemsEndUserIssues    *bool    `json:"priority_items_end_user_issues"`
+	PriorityItemsMinLabelPriority *string  `json:"priority_items_min_label_priority"`
+	PriorityItemsLabels           []string `json:"priority_items_labels"`
+	PriorityItemsOrdinaryAfter    *int     `json:"priority_items_ordinary_after"`
 }
 
 // prepare validates the carried keys with config.ValidateHubSettings (and
@@ -113,6 +123,13 @@ func (b hubSettingsBody) prepare(ann *config.ContributeAnnouncement) (func(*conf
 		probe.ContributeFixLentPushMinTier = v
 		steps = append(steps, func(h *config.HubConfig) { h.ContributeFixLentPushMinTier = v })
 	}
+	priorityItems, priorityErr := b.preparePriorityItems()
+	if priorityErr != nil {
+		return nil, priorityErr
+	}
+	if priorityItems != nil {
+		steps = append(steps, priorityItems)
+	}
 	// An announcement with no text clears it, whatever else it carries.
 	if ann != nil && sanitizeContributeAnnouncementText(ann.Text) != "" {
 		probe.ContributeAnnouncement.ExpiresAt = ann.ExpiresAt
@@ -166,6 +183,15 @@ func (s *Server) hubSettingsResponse(cfg *config.Config) map[string]interface{} 
 		"contribute_fix_lent_push":          h.FixLentPushMode(),
 		"contribute_fix_lent_push_min_tier": h.FixLentPushMinTier(),
 
+		// Priority items (hivecommons/hive#26224), resolved.
+		"priority_items_enabled":            h.PriorityItemsEnabled(),
+		"priority_items_stars":              h.PriorityItemsStars(),
+		"priority_items_star_roles":         h.PriorityItemsStarRoles(),
+		"priority_items_end_user_issues":    h.PriorityItemsEndUserIssues(),
+		"priority_items_min_label_priority": h.PriorityItemsMinLabelPriority(),
+		"priority_items_labels":             h.PriorityItemsLabels(),
+		"priority_items_ordinary_after":     h.PriorityItemsOrdinaryAfter(),
+
 		"defaults": map[string]interface{}{
 			"contribute_already_done_label":     config.DefaultContributeAlreadyDoneLabel,
 			"contribute_already_done_hold_days": config.DefaultContributeAlreadyDoneHoldDays,
@@ -176,4 +202,74 @@ func (s *Server) hubSettingsResponse(cfg *config.Config) map[string]interface{} 
 			"contribute_fix_lent_push_min_tier": config.DefaultFixLentPushMinTier,
 		},
 	}
+}
+
+// preparePriorityItems validates the priority-item keys the request carries
+// with config.HubConfig.ValidatePriorityItems and returns the change to
+// apply, or nil when the request carries none of them. Only the carried keys
+// are validated, so a value already in hive.yaml does not block saving
+// another key. An emptied list is stored as nil, which means the default; an
+// explicit empty list can only be written in hive.yaml.
+func (b hubSettingsBody) preparePriorityItems() (func(*config.HubConfig), error) {
+	var probe config.PriorityItemsConfig
+	var steps []func(*config.PriorityItemsConfig)
+	if b.PriorityItemsEnabled != nil {
+		v := *b.PriorityItemsEnabled
+		steps = append(steps, func(p *config.PriorityItemsConfig) { p.Enabled = &v })
+	}
+	if b.PriorityItemsStars != nil {
+		v := *b.PriorityItemsStars
+		steps = append(steps, func(p *config.PriorityItemsConfig) { p.Stars = &v })
+	}
+	if b.PriorityItemsStarRoles != nil {
+		v := cleanPriorityItemsSetting(b.PriorityItemsStarRoles)
+		probe.StarRoles = v
+		steps = append(steps, func(p *config.PriorityItemsConfig) { p.StarRoles = v })
+	}
+	if b.PriorityItemsEndUserIssues != nil {
+		v := *b.PriorityItemsEndUserIssues
+		steps = append(steps, func(p *config.PriorityItemsConfig) { p.EndUserIssues = &v })
+	}
+	if b.PriorityItemsMinLabelPriority != nil {
+		v := strings.ToLower(strings.TrimSpace(*b.PriorityItemsMinLabelPriority))
+		probe.MinLabelPriority = v
+		steps = append(steps, func(p *config.PriorityItemsConfig) { p.MinLabelPriority = v })
+	}
+	if b.PriorityItemsLabels != nil {
+		v := cleanPriorityItemsSetting(b.PriorityItemsLabels)
+		probe.Labels = v
+		steps = append(steps, func(p *config.PriorityItemsConfig) { p.Labels = v })
+	}
+	if b.PriorityItemsOrdinaryAfter != nil {
+		v := *b.PriorityItemsOrdinaryAfter
+		probe.OrdinaryAfter = &v
+		steps = append(steps, func(p *config.PriorityItemsConfig) { p.OrdinaryAfter = &v })
+	}
+	if len(steps) == 0 {
+		return nil, nil
+	}
+	candidate := config.HubConfig{PriorityItems: &probe}
+	if err := candidate.ValidatePriorityItems(); err != nil {
+		return nil, err
+	}
+	return func(h *config.HubConfig) {
+		if h.PriorityItems == nil {
+			h.PriorityItems = &config.PriorityItemsConfig{}
+		}
+		for _, step := range steps {
+			step(h.PriorityItems)
+		}
+	}, nil
+}
+
+// cleanPriorityItemsSetting lower-cases and trims a list the Settings page
+// sent and drops blank entries. An empty result is nil: the default.
+func cleanPriorityItemsSetting(in []string) []string {
+	var out []string
+	for _, v := range in {
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }

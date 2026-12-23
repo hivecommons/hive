@@ -37,6 +37,24 @@ existing audit files. List the rows with, for example,
 `/api/audit?action=consolidator_bundle_grouped`. The `consolidator` block is
 omitted when the dashboard has no audit log.
 
+## Contributor round-robin
+
+`GET /api/status` includes `contributorRotation` beside `clankerAgents` when
+the hive has a config ([#26265](https://github.com/hivecommons/hive/issues/26265)):
+`enabled` (`contribute.contributor_round_robin`), `turnPassAfterS`,
+`continuityWindowS` and `lanes[]`. Each lane has `role` (empty for relays that
+hold no role), `turn` (the contributor whose turn it is; absent when no
+contributor has an idle worker that no reservation speaks for) and
+`contributors[]`: `login`, `given` (new items handed to it in turn),
+`continued` (rework handed to it as the pull request's own contributor, which
+spends no turn), `passed` (turns it did not take: a reserved item its worker
+declined, or one that lapsed at the bound), `inFlight` (its runners on the
+role that report an item now, the same rows `clankerAgents` lists),
+`idleWorkers` (its workers that asked within the bound and were given
+nothing), `reserved` (items kept for it right now), `turn` (boolean) and
+`lastGivenAt` (RFC3339). Stamped at serve time; with the setting off, `lanes`
+is empty.
+
 ## Contributor pool counters
 
 `GET /api/status` includes `contributorPool.abandoned`, the sum of persisted

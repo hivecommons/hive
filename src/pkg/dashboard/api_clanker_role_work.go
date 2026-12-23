@@ -382,6 +382,9 @@ type clankerRoleClaimRequest struct {
 	// finished without one, or any short free-form note. It is recorded, and
 	// it is what makes a no-push release visible on the board.
 	Reason string `json:"reason,omitempty"`
+	// NextStep is the one action a maintainer must take, required with the
+	// adjudication outcome hand-off (clanker_adjudication_lane.go).
+	NextStep string `json:"next_step,omitempty"`
 	// HeadSHA is the head the agent pushed, on a release. It is the identity
 	// the settlement compares against: a different head on the item (a real
 	// new CI failure) clears the settlement and re-offers it.
@@ -412,6 +415,10 @@ type clankerLaneClaimStore struct {
 	// (fixer_exclusivity.go carries the whole lock order,
 	// hivecommons/hive#25978).
 	fixerExclusionMu sync.Mutex
+	// adjudicationDeliveries holds the claim key of every adjudication
+	// verdict being written to the forge right now
+	// (beginAdjudicationDelivery, clanker_adjudication_lane.go).
+	adjudicationDeliveries sync.Map
 
 	mu        sync.Mutex
 	claims    map[string]clankerLaneClaim
@@ -1689,6 +1696,23 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.OfferableTotal = offerableTotal
 		resp.LaneTotal = offerableTotal + withheldTotal
 		resp.Total = resp.LaneTotal
+	case clankerLaneAdjudication:
+		// A dormant lane answers 200 with nothing and says why: the role is
+		// real and granted, the hive's level is what keeps it idle.
+		resp.Reason = s.adjudicationLaneDormantReason()
+		items, withheld, offerable, pending, err := s.adjudicationLaneItems(role, limit, time.Now())
+		if err != nil {
+			writeWorkerRouteFailure(w, r, http.StatusInternalServerError, workerRouteReasonReviewStateUnreadable,
+				"the adjudication work list could not be read, so the lane is neither empty nor listed; the cause is in the hive's log", "adjudication work list unreadable: "+err.Error(), 0)
+			return
+		}
+		if pending {
+			resp.Reason = adjudicationLaneNotWrittenReason
+		}
+		resp.Items, resp.Withheld = items, withheld
+		resp.OfferableTotal = offerable
+		resp.LaneTotal = offerable + len(withheld)
+		resp.Total = resp.LaneTotal
 	case clankerLaneCIQueue:
 		resp.Items, resp.Total, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
 		resp.LaneTotal = resp.Total
@@ -2192,8 +2216,8 @@ func (s *Server) gateClaimRole(w http.ResponseWriter, r *http.Request, role stri
 // the item: a claim is released only on a positive answer, never on a failed
 // read.
 //
-// err is set only when the reviewer lane's verdict or dispatch state could not
-// be read (known is false then too). That is not "the item is not in the
+// err is set only when the reviewer lane's verdict or dispatch state, or the
+// adjudication lane's work file, could not be read (known is false then too). That is not "the item is not in the
 // lane": the claim endpoint reports it as a fault instead of telling a worker
 // to drop an item it could have claimed (#25994).
 func (s *Server) claimInLane(ctx context.Context, login, role, repo string, number int) (canonicalRepo, withheld string, inLane, known bool, err error) {
@@ -2209,6 +2233,8 @@ func (s *Server) claimInLane(ctx context.Context, login, role, repo string, numb
 		// empty answer here is a positive one.
 		canonicalRepo, inLane = s.claimInCIQueueLane(repo, number)
 		return canonicalRepo, "", inLane, true, nil
+	case clankerLaneAdjudication:
+		return s.claimInAdjudicationLane(repo, number, time.Now())
 	}
 	canonicalRepo, inLane, known = s.claimInIssueLane(ctx, role, repo, number)
 	return canonicalRepo, "", inLane, known, nil
@@ -2512,7 +2538,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// (#25994). Any other unreadable lane (known=false, no err) is refused
 	// like an empty one: the worker picks another item, and a retry re-asks.
 	// The gone decision fails closed on both.
-	canonicalRepo, withheldReason, inLane, _, laneErr := s.claimInLane(r.Context(), username, role, req.Repo, req.Number)
+	canonicalRepo, withheldReason, inLane, known, laneErr := s.claimInLane(r.Context(), username, role, req.Repo, req.Number)
 	if laneErr != nil {
 		writeWorkerRouteFailure(w, r, http.StatusInternalServerError, workerRouteReasonReviewStateUnreadable,
 			"the "+role+" lane could not be read, so the claim was neither taken nor refused; the cause is in the hive's log", laneErr.Error(), 0)
@@ -2525,6 +2551,9 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// red-to-green race knows to pick another item instead of
 			// retrying this one.
 			reason = "item is not currently in the CI queue: its checks may have gone green, or a hive fixer may have taken it, since it was listed"
+		}
+		if lane.Kind == clankerLaneAdjudication && !known {
+			reason = adjudicationLaneNotWrittenReason
 		}
 		extra := map[string]any{
 			"role": role, "repo": req.Repo, "number": req.Number,
@@ -2616,6 +2645,19 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			heldExtra["reason"] = relayIssueHeldReason(*fixer)
 		}
 		writeClaimResult(w, "held", clankerLaneClaim{}, fixer, heldExtra)
+		return
+	}
+	// A pull request is never under review and under adjudication at once.
+	// lockLaneFixClaim takes no lock for the review queue, so that side takes
+	// the same mutex here; both checks then run under it through the claim.
+	if lane.Kind == clankerLaneReviewQueue {
+		claims.fixerExclusionMu.Lock()
+		defer claims.fixerExclusionMu.Unlock()
+	}
+	if blocker, why := s.reviewAdjudicationConflict(lane.Kind, canonicalRepo, req.Number); blocker != nil {
+		writeClaimResult(w, "held", clankerLaneClaim{}, blocker, map[string]any{
+			"role": role, "repo": canonicalRepo, "number": req.Number, "reason": why,
+		})
 		return
 	}
 	// Capacity is the relay's fan-out when it advertised one, still bounded
@@ -2747,6 +2789,23 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 	}
 	repo := s.canonicalLaneRepo(req.Repo)
 	holder := laneClaimHolder(username, req.Instance)
+	releaseLane := resolveClankerLane(s.laneConfig(), role)
+	// An adjudication verdict is delivered before the claim is let go, so a
+	// verdict that could not be recorded leaves the worker holding the item.
+	var adjudicated map[string]any
+	if releaseLane.Kind == clankerLaneAdjudication && isAdjudicationOutcome(req.Outcome) {
+		done, alone := claims.beginAdjudicationDelivery(role, repo, req.Number)
+		if !alone {
+			jsonError(w, "a verdict on this pull request is already being recorded by another release of this claim; this one wrote nothing", http.StatusConflict)
+			return
+		}
+		defer done()
+		delivered, handled := s.deliverAdjudicationOnRelease(w, r, role, repo, holder, req)
+		if handled {
+			return
+		}
+		adjudicated = delivered
+	}
 	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
 	extra := map[string]any{
 		"role": role, "repo": repo, "number": req.Number,
@@ -2763,7 +2822,12 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 			extra["no_work"] = noWork
 		}
 	}
-	switch lane := resolveClankerLane(s.laneConfig(), role); lane.Kind {
+	for k, v := range adjudicated {
+		extra[k] = v
+	}
+	switch lane := releaseLane; lane.Kind {
+	case clankerLaneAdjudication:
+		extra["result_path"] = "this release: outcome repair, de-escalate, recommend-close or hand-off, with the evidence in reason (and next_step for hand-off)"
 	case clankerLaneReviewQueue:
 		extra["result_path"] = "/api/contribute/review-verdict"
 	case clankerLaneCIQueue:
@@ -2868,6 +2932,8 @@ func (s *Server) clankerRoleLaneDemand(role string) int {
 			return 0
 		}
 		return len(snapshot.Queue)
+	case clankerLaneAdjudication:
+		return s.adjudicationLaneDemand(time.Now())
 	case clankerLaneCIQueue:
 		_, total, _ := s.clankerCIQueueItems(role, 1)
 		return total

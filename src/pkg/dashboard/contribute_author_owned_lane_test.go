@@ -292,20 +292,20 @@ func TestAuthorOwnedReworkCaptionDoesNotSayHuman(t *testing.T) {
 		{
 			name:    "offerable without a live lane",
 			adopt:   StageTrackerAdoption{BlockedBy: stagelabels.AdoptBlockedAuthorPerson, PoolOffered: true},
-			want:    "has no live lane here; offered to any free clanker",
+			want:    "released — any worker may take it, @clubanderson's own included",
 			notWant: "human availability is unknown",
 		},
 		{
 			name:    "offerable live clanker",
 			adopt:   StageTrackerAdoption{BlockedBy: stagelabels.AdoptBlockedAuthorPerson, PoolOffered: true, AuthorClanker: true, AuthorOnline: true},
-			want:    "any free clanker may also take it",
+			want:    "released — any worker may take it",
 			notWant: "human availability is unknown",
 		},
 		{
-			name:    "owner is live and holding it",
+			name:    "a person who is online",
 			adopt:   StageTrackerAdoption{BlockedBy: stagelabels.AdoptBlockedAuthorPerson, AuthorOnline: true},
-			want:    "is live on its lane; nobody else may take it",
-			notWant: "human availability is unknown",
+			want:    "waiting on @clubanderson to push",
+			notWant: "is live on its lane",
 		},
 		{
 			name:    "adoption queued for an item the lane carries",
@@ -316,13 +316,13 @@ func TestAuthorOwnedReworkCaptionDoesNotSayHuman(t *testing.T) {
 		{
 			name:    "nudge-clock row the lane offers",
 			adopt:   StageTrackerAdoption{PoolOffered: true, Nudges: 2},
-			want:    "offered to any free clanker (2 nudges)",
+			want:    "any worker may take it, @clubanderson's own included (2 nudges)",
 			notWant: "waiting on",
 		},
 		{
 			name:    "nudge-clock row with a live clanker owner",
 			adopt:   StageTrackerAdoption{PoolOffered: true, AuthorClanker: true, AuthorOnline: true, Nudges: 1},
-			want:    "any free clanker may also take it (1 nudge)",
+			want:    "any worker may take it, @clubanderson's own included (1 nudge)",
 			notWant: "waiting on",
 		},
 	}
