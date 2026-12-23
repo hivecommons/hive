@@ -63,8 +63,11 @@ prompt*.
 With the ForgeState cache on (`forgestate.enabled: true`, default off) the
 cadence tick stops listing GitHub: each repo's open items come from the cache,
 whose reconcile loop (default every 15 minutes per repo) is the only full list,
-kept current by webhook re-reads and the hive's own writes. See [Reading from
-the ForgeState
+kept current by webhook re-reads and the hive's own writes, and the attributed
+closed-PR scan (see [Enumeration cost vs rate
+limits](#enumeration-cost-vs-rate-limits-at-the-large-board-shape) below) is
+reused while younger than that reconcile interval instead of re-listing. See
+[Reading from the ForgeState
 cache](operator-reference/runtime-and-quota.md#reading-from-the-forgestate-cache-forgestateenabled-true)
 in the operator reference; the classification into actionable and held is
 unchanged, only the per-pass list calls are gone.
@@ -198,7 +201,7 @@ Stated honestly, with the evidence we have:
 | --- | --- |
 | Up to ~100 open PRs / ~100 open issues | Inside every default cap. No list truncates, no degraded mode. |
 | ~100–300 open PRs | **Exercised in production** (projectbluefin, ~304 open PRs across 16 repos, 2026-09-17). Kick lists truncate at the caps and say so; the governor still sees full depth. This is where the [#7368](https://github.com/hivecommons/hive/issues/7368) / [#7363](https://github.com/hivecommons/hive/issues/7363) / [#7385](https://github.com/hivecommons/hive/issues/7385) / [#7386](https://github.com/hivecommons/hive/issues/7386) cluster was found and fixed. |
-| >300 open PRs, or >100 held PRs **in a single repo** | **Exercised in production** (hosted hive, 2026-12-22: crossed into this region at ~237 open issues / 130 open PRs across 15 repositories; 696 open items across 16 at the day's measurement). Both failures found were shape problems the design rule above anticipates: the role-work lane listing built a whole lane per caller and stopped answering inside a worker's 15 s limit ([#26060](https://github.com/hivecommons/hive/issues/26060), fixed by [#26061](https://github.com/hivecommons/hive/pull/26061) — one shared lane snapshot per role); and farm workers piled onto the first lane item while the rest sat unclaimed ([#26024](https://github.com/hivecommons/hive/issues/26024), fixed by [#26028](https://github.com/hivecommons/hive/pull/26028)). The per-repo held-PR stand-down did not bite at this shape. |
+| >300 open PRs, or >100 held PRs **in a single repo** | **Exercised in production** (hosted hive, 2026-12-22: 696 open items across 16 repositories at the day's measurement, 328 of them open PRs — past this region's 300-PR mark; earlier that day the board stood at ~237 open issues / 130 open PRs across 15 repositories, not yet in this region by PR count). Both failures found were shape problems the design rule above anticipates: the role-work lane listing built a whole lane per caller and stopped answering inside a worker's 15 s limit ([#26060](https://github.com/hivecommons/hive/issues/26060), fixed by [#26061](https://github.com/hivecommons/hive/pull/26061) — one shared lane snapshot per role); and farm workers piled onto the first lane item while the rest sat unclaimed ([#26024](https://github.com/hivecommons/hive/issues/26024), fixed by [#26028](https://github.com/hivecommons/hive/pull/26028)). The per-repo held-PR stand-down did not bite at this shape. |
 | Any size, per-repo enumeration cost | **Measured** at the large-board shape on 2026-12-22 — see [Enumeration cost vs rate limits](#enumeration-cost-vs-rate-limits-at-the-large-board-shape). |
 
 No number here is a support commitment; it is a record of what has been run and
@@ -218,13 +221,28 @@ Measured on 2026-12-22 for decision 2 of
   small.
 - **Governor enumeration**: one full pass pages every repo's open issues and
   PRs to completion at `PerPage: 100` — 18 issue-list pages (the issue listing
-  includes PRs, so the 203-item repo takes three) plus 16 PR-list pages: **34
-  requests per full pass**. At the default cadence — `governor.eval_interval_s`
+  includes PRs, so the 203-item repo takes three) plus 16 PR-list pages: 34
+  open-list requests per full pass. Each repo's PR side also runs the
+  attributed closed-PR scan (`fetchAttributedClosedPRsForEnumeration`,
+  `src/pkg/github/client.go:3421` → `fetchAttributedClosedPRs`,
+  `src/pkg/github/client.go:3492`): a `state=closed` pull listing sorted by
+  updated time descending, paged to at most `attributedClosedPRMaxPages = 5`
+  pages (`src/pkg/github/client.go:2302`, next to the 14-day
+  `attributedClosedPRDefaultLookback` it stops early at,
+  `src/pkg/github/client.go:2301`) — so 1 to 5 list calls per repo, 16 to 80
+  per pass across the 16 repos. A full live pass is therefore **50–114
+  requests**. At the default cadence — `governor.eval_interval_s`
   300 without webhooks, `governor.eval_interval_webhook_s` 900 while webhooks
   are healthy (`src/pkg/config/defaults.go:58` and
   `src/pkg/config/defaults.go:40`) — that is 4–12 passes/hour, **roughly
-  140–410 requests/hour**. Webhook wakes plan from the stored snapshot (one
-  targeted re-read per delivery) and do not list.
+  200–1,370 requests/hour**. Webhook wakes plan from the stored snapshot (one
+  targeted re-read per delivery) and do not list. Under
+  `forgestate.enabled: true` the closed scan is cached too: a cache-served
+  pass reuses the previous scan while it is younger than the store's
+  reconcile interval (`closedScanReuse`,
+  `src/pkg/github/forgestate_reader.go:294`; the default interval is 15
+  minutes, `src/pkg/config/forgestate.go:8`), so it refreshes on the
+  reconcile cadence rather than on every pass.
 - **Lane snapshots**: since [#26061](https://github.com/hivecommons/hive/pull/26061)
   a role's lane is built at most once per 5 s however many workers poll it —
   at most 720 builds per hour per role. What a build reads from the forge is
@@ -248,18 +266,21 @@ Measured on 2026-12-22 for decision 2 of
   (`src/pkg/config/defaults.go:19-20`).
 
 Headroom at the measured shape: governor enumeration — the term that grows
-with the board — is about **1–3% of the hourly budget** (140–410 of 15,000
+with the board — is about **1.5–9% of the hourly budget** (200–1,370 of 15,000
 requests). The lane snapshot builds are bounded per role (at most 720/hour)
 but their grace reads scale with young-issue inflow rather than board size: at
 the outage-day inflow (about 15 issues inside the grace window, per the
 [#26060](https://github.com/hivecommons/hive/issues/26060) fixture) a
-continuously-polled lane's cold builds would alone reach the same order as the
-whole hourly budget, which is why [#26061](https://github.com/hivecommons/hive/pull/26061)'s
-one-shared-build-per-role was the fix that mattered. At this shape nothing
-measured approaches the budget; the cost that grows with the board is
+continuously-polled lane's cold builds would alone have reached the same order
+as the whole hourly budget — a counterfactual of the pre-[#26061](https://github.com/hivecommons/hive/pull/26061)
+behaviour, not a measurement, and the reason
+[#26061](https://github.com/hivecommons/hive/pull/26061)'s
+one-shared-build-per-role was the fix that mattered. Every figure measured at
+this shape stays well under the budget; the cost that grows with the board is
 wall-clock and prompt-side, not rate-limit side. The structural mitigation for
 the enumeration term is `forgestate.enabled` (see above), which removes the
-per-pass listing entirely.
+per-pass listing entirely and refreshes the closed-PR scan on the reconcile
+cadence.
 
 ## For contributors adding a cap
 
