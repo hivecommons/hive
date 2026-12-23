@@ -494,7 +494,7 @@ token GitHub cannot confirm right now is not a `401`: see
 
 An issue lane is the whole **unclaimed set**, not only issues: actionable
 issues (`source: issue_lane`), PRs that failed CI (`source: fix_ci`), PRs
-whose reviewer asked for changes (`source: fix_review`) and author-owned PRs
+whose reviewer asked for changes on the current head (`source: fix_review`) and author-owned PRs
 returned to a contributor at `stage/072-returned-to-contributor`
 (`source: rework_author_owned`) are offered in ONE order. A rework item is
 only this hive's **owner's** work: it is offered when that owner has no live

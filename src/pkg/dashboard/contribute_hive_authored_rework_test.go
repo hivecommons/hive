@@ -758,3 +758,48 @@ func TestHiveAuthoredReworkStaleHumanChangeRequestWaitsOnReviewer(t *testing.T) 
 		})
 	}
 }
+
+// hivecommons/hive#26470, the relay lane: an idle relay is not handed a hive
+// PR whose human-changes-requested reason the stage pass read on a commit its
+// author has since pushed past (the path that queued one stale head three
+// times in the incident), while the same reason read on the current head is
+// still handed out.
+func TestHiveAuthoredReworkStaleHumanChangeRequestNotHandedToRelay(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		activityHead string
+		wantHanded   bool
+	}{
+		{"request read on an older head", "h-older", false},
+		{"request read on the head", hiveReworkHead(hiveReworkChanges), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, hub := hiveReworkTestServer(t, nil)
+			key := stagelabels.Key(oneFixerRepo, hiveReworkChanges)
+			s.stageStore.Observe(key, stagelabels.Fixing, stagelabels.LaneReasonHumanChangesRequested)
+			s.stageStore.NoteActivity(key, stagelabels.Activity{Head: tc.activityHead, Comments: -1, Reviews: -1})
+			hiveReworkRefreshBoard(s)
+			// Every other offered row is claimed away, so the change-request
+			// row is the only one the relay could be handed.
+			for i, n := range []int{hiveReworkConflict, hiveReworkRedCheck, oneFixerPR, oneFixerOther} {
+				if code, body := oneFixerLaneClaim(t, s, fmt.Sprintf("farm-w%d", i+2), n); code != http.StatusOK {
+					t.Fatalf("claim #%d = %d %v", n, code, body)
+				}
+			}
+			s.laneSnapshots().invalidate()
+			msg, filtered := hub.selectLaneReworkTask(laneReworkScanner(hub, laneReworkOther), laneReworkLate)
+			handed := msg != nil && msg.Number == hiveReworkChanges
+			if handed != tc.wantHanded {
+				t.Fatalf("relay got %+v (filtered %v); handed #%d = %v, want %v", msg, filtered, hiveReworkChanges, handed, tc.wantHanded)
+			}
+			if !tc.wantHanded {
+				if msg != nil {
+					t.Fatalf("relay was handed #%d, want nothing", msg.Number)
+				}
+				if d := oneFixerDispatchesFor(hub, hiveReworkChanges); d != 0 || oneFixerQueued(hub, hiveReworkChanges) {
+					t.Fatalf("the stale-request #%d reached the fix queue (dispatches %d)", hiveReworkChanges, d)
+				}
+			}
+		})
+	}
+}
