@@ -54,6 +54,11 @@
 #   HIVE_K8S_RUNTIME_CLASS    RuntimeClass for the TASK pod (e.g. gvisor, kata-qemu)
 #   HIVE_K8S_EGRESS_CIDRS     CIDR blocks the BROKER may reach (default: public
 #                             addresses only)
+#   HIVE_K8S_EGRESS_FQDN_POLICY  unset (default), or `cilium`: also emit a
+#                             CiliumNetworkPolicy that names the hive, model
+#                             and GitHub hosts exactly, for clusters whose
+#                             network plugin is Cilium. Mutually exclusive
+#                             with HIVE_K8S_EGRESS_CIDRS
 #   HIVE_K8S_DNS_NAMESPACE    namespace of cluster DNS (default kube-system)
 #   HIVE_K8S_READONLY_ROOT    1 (default) or 0 for the task pod's root filesystem
 set -euo pipefail
@@ -153,6 +158,28 @@ if [[ -n "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
   k8s_iso_valid_name "$HIVE_K8S_RUNTIME_CLASS" || die "HIVE_K8S_RUNTIME_CLASS '$HIVE_K8S_RUNTIME_CLASS' is not a valid RuntimeClass name"
 fi
 k8s_iso_valid_cidrs "${HIVE_K8S_EGRESS_CIDRS:-}" || die "HIVE_K8S_EGRESS_CIDRS must be a comma-separated list of CIDR blocks"
+FQDN_POLICY="${HIVE_K8S_EGRESS_FQDN_POLICY:-}"
+case "$FQDN_POLICY" in
+  "") ;;
+  "$K8S_ISO_FQDN_POLICY") ;;
+  *) die "HIVE_K8S_EGRESS_FQDN_POLICY must be unset or '$K8S_ISO_FQDN_POLICY'" ;;
+esac
+if [[ -n "$FQDN_POLICY" && -n "${HIVE_K8S_EGRESS_CIDRS:-}" ]]; then
+  die "HIVE_K8S_EGRESS_FQDN_POLICY and HIVE_K8S_EGRESS_CIDRS are mutually exclusive: name the hosts, or list their address blocks"
+fi
+FQDN_HOSTS=""
+if [[ -n "$FQDN_POLICY" ]]; then
+  # The broker's upstreams by NAME: the hive, the model endpoint, and the two
+  # GitHub hosts the broker's defaults dial. An address literal or an
+  # in-cluster name cannot be named by an FQDN rule.
+  FQDN_HOSTS="$({ k8s_iso_url_host "$HIVE_BASE"; k8s_iso_url_host "$MODEL_BASE"; printf '%s\n' github.com api.github.com; } | sort -u | tr '\n' ',')"
+  FQDN_HOSTS="${FQDN_HOSTS%,}"
+  [[ -n "$FQDN_HOSTS" ]] || die "HIVE_K8S_EGRESS_FQDN_POLICY=$K8S_ISO_FQDN_POLICY needs a hive and model host to name"
+  FQDN_ENTRY=""
+  for FQDN_ENTRY in ${FQDN_HOSTS//,/ }; do
+    k8s_iso_valid_host "$FQDN_ENTRY" || die "HIVE_K8S_EGRESS_FQDN_POLICY=$K8S_ISO_FQDN_POLICY cannot name '$FQDN_ENTRY': an FQDN rule needs a dotted DNS name of a destination outside the cluster; use HIVE_K8S_EGRESS_CIDRS for an address or in-cluster destination"
+  done
+fi
 MODEL_NAME="${HIVE_BROKERED_MODEL:-}"
 [[ -z "$MODEL_NAME" || "$MODEL_NAME" =~ ^[A-Za-z0-9._:/@-]+$ ]] || die "HIVE_BROKERED_MODEL has characters a model name does not use"
 AGENT_CMD="${HIVE_BROKERED_AGENT_CMD:-}"
@@ -441,8 +468,16 @@ $(labels "              " task)
           port: ${BROKER_PORT}
   egress:
 $(k8s_iso_dns_rule "    " "$DNS_NS")
-$(k8s_iso_external_rule "    " "${HIVE_K8S_EGRESS_CIDRS:-}" "${BROKER_PORTS[@]}")
 YAML
+if [[ -n "$FQDN_POLICY" ]]; then
+  # The host-name policy carries the broker's destinations; the standard
+  # policy above keeps DNS and carries no address rule, so nothing broader
+  # than the named hosts is allowed anywhere.
+  FQDN_PORTS="$(printf '%s,' "${BROKER_PORTS[@]}")"
+  k8s_iso_cilium_policy "" "$NS" "${BROKER_NAME}-fqdn" "hive-clanker" "broker" "$DNS_NS" "$FQDN_HOSTS" "${FQDN_PORTS%,}"
+else
+  k8s_iso_external_rule "    " "${HIVE_K8S_EGRESS_CIDRS:-}" "${BROKER_PORTS[@]}"
+fi
 
 {
   echo "# Create the credential Secret once, from files, so no value is typed on a command line:"
@@ -456,7 +491,12 @@ YAML
   if [[ -z "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
     echo "# NOTE: HIVE_K8S_RUNTIME_CLASS is unset: the task pod is locked down but shares the node's kernel."
   fi
-  if [[ -z "${HIVE_K8S_EGRESS_CIDRS:-}" ]]; then
+  if [[ -n "$FQDN_POLICY" ]]; then
+    echo "# NOTE: HIVE_K8S_EGRESS_FQDN_POLICY=$K8S_ISO_FQDN_POLICY: the broker's external destinations are named"
+    echo "#       exactly (${FQDN_HOSTS//,/ }) in a CiliumNetworkPolicy, and the standard NetworkPolicy carries no"
+    echo "#       address rule. This is enforced only where Cilium is the network plugin; anywhere else the"
+    echo "#       broker's egress fails closed. Its DNS selector assumes the k8s-app=kube-dns label."
+  elif [[ -z "${HIVE_K8S_EGRESS_CIDRS:-}" ]]; then
     echo "# NOTE: HIVE_K8S_EGRESS_CIDRS is unset: the BROKER may reach public addresses on its ports and no"
     echo "#       private address. Set it when the hive or the model endpoint has a private address."
   fi
