@@ -92,10 +92,9 @@ run p5_gone_not_extended pass "-DMON_GONE"          "$SAFETY" ""
 # serves its claim process-locally, so two processes can answer "claimed"
 # for the same item (#25906's availability-over-consistency tradeoff).
 run w_lock_timeout       fail "-DLOCK_TIMEOUT"      "$SAFETY" ""
-# A close (issue closed / PR merged) releases nothing: the claim record
-# lives on to its TTL, and a renewing holder can extend it past that
-# (hivecommons/hive#25952).
-run w_close_keeps_claim  fail "-DMON_CLOSE"         "$SAFETY" ""
+# #25952 (pre-fix): renew had no lane check, so a holder that kept renewing
+# extended a claim on a closed item past any bound.
+run w_25952_close_keeps_claim fail "-DMON_GONE -DBUG_CLOSE_KEEPS" "$SAFETY" ""
 
 echo
 if [ "$failures" -ne 0 ]; then

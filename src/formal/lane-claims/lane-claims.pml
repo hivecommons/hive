@@ -32,7 +32,8 @@
  *   -DMON_HELD    pin "a held refusal always names a LIVE holder"
  *   -DMON_CAP     pin the per-instance and per-login cap invariants
  *   -DMON_SETTLE  pin the settlement gate on claims
- *   -DMON_CLOSE   pin "#25952: a close does not release the claim" (witness)
+ *   -DMON_GONE    pin "a claim on a gone item is never extended" (#25952)
+ *   -DBUG_CLOSE_KEEPS  the store before #25961: renew has no lane check (witness)
  *   -DLOCK_TIMEOUT process B serves claims without the ledger lock (witness)
  */
 
@@ -271,14 +272,26 @@ inline store_claim(w) {
     fi
 }
 
-/* POST role-work/renew: no lane, settle or cap check — only the caller's
- * own claim moves; a claim held by someone else is not renewed. */
+/* POST role-work/renew: no settle or cap check. Only the caller's own
+ * claim moves; a claim held by someone else is not renewed. A claim is a
+ * lease on OPEN work: when the item is gone the renewal is refused
+ * (item_gone) and the claim is released, not extended
+ * (releaseGoneClaimOnRenew, hivecommons/hive#25952). -DBUG_CLOSE_KEEPS is
+ * the store before #25961: no lane check at all. */
 inline store_renew(w) {
     prune_claims();
     if
     :: holder[item] == NONE -> skip          /* not_held */
     :: holder[item] != NONE && holder[item] != w -> skip  /* held: unmoved */
-    :: else -> expAt[item] = now + TTL
+    :: else ->
+#ifdef BUG_CLOSE_KEEPS
+        expAt[item] = now + TTL
+#else
+        if
+        :: closed[item] -> holder[item] = NONE   /* item_gone: released */
+        :: else -> expAt[item] = now + TTL
+        fi
+#endif
     fi
 }
 
@@ -336,6 +349,14 @@ inline b_claim(w) {
  * head (the fix lane passes it.HeadSHA; the issue lane passes no head and
  * so keeps the settlement — both are modeled by the two call shapes). */
 inline lane_listing() {
+#ifndef BUG_CLOSE_KEEPS
+    /* sweepLaneClaims: a claim whose item is gone is released with
+     * reason item_gone, which never settles the item. */
+    if
+    :: closed[item] && holder[item] != NONE -> holder[item] = NONE
+    :: else -> skip
+    fi;
+#endif
     settled_for(item, head[item], ret)
 }
 
@@ -347,16 +368,10 @@ inline head_moves() {
     fi
 }
 
-/* The item's issue closes or its PR merges: it leaves the lane, but the
- * claim store has no close hook — the record lives on to its TTL (and a
- * renewing holder can extend it past that), hivecommons/hive#25952. */
+/* The item's issue closes or its PR merges: it leaves the lane. The claim
+ * is released at the holder's next renew (item_gone) or at the next lane
+ * listing (sweepLaneClaims), hivecommons/hive#25952. */
 inline item_closes() {
-#ifdef MON_CLOSE
-    if
-    :: holder[item] != NONE -> assert(false)
-    :: else -> skip
-    fi;
-#endif
 #ifdef MON_GONE
     if
     :: !closed[item] -> closedAt[item] = now

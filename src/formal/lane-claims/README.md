@@ -9,11 +9,12 @@ and the durable ledger's cross-process degradation. It is the third model in
 the claim/lease machinery that decides which agent may work which item —
 the subsystem #26019 names as the project's current bug epicenter.
 
-The store this models is the post-#25914 shape: the claims, settlements and
+The store this models is the post-#25961 shape: the claims, settlements and
 release audit live in one small JSON ledger in the contributors data
 directory (`clanker-lane-claims.json`), re-read under a cross-process flock
 on every claim, renew and release, and rewritten atomically after each one
-(hivecommons/hive#25906).
+(hivecommons/hive#25906). The hive itself gives a claim up when its item is
+gone (hivecommons/hive#25952, landed as #25961).
 
 Run everything:
 
@@ -42,12 +43,12 @@ protocol update this model in the same PR.**
 |---|---|
 | `store_claim(w)` | `POST /api/contribute/role-work/claim` → `handleClankerRoleWorkClaim` (`pkg/dashboard/api_clanker_role_work.go`): the lane gate, the settle gate, then the store — the endpoint's order is kept (a closed item is `not_in_lane`, `settledFor` runs before `ClaimFleetCapped`) |
 | `claim_core(w)` | `clankerLaneClaimStore.ClaimFleetCapped` (`api_clanker_role_work.go`): `held` / `renewed` / `at_cap` / `claimed`, prune-first, count-then-take under the one lock |
-| `store_renew(w)` | `POST …/renew` → `Renew`: no lane, settle or cap check; only the caller's own claim moves |
+| `store_renew(w)` | `POST …/renew` → `handleClankerRoleWorkRenew`: when the caller's own claim is on a gone item, `releaseGoneClaimOnRenew` (`pkg/dashboard/clanker_lane_claims_gone.go`) releases it and the answer is `item_gone`; otherwise `Renew`: no settle or cap check, only the caller's own claim moves |
 | `store_release(w, reason)` | `POST …/release` → `ReleaseWithOutcome`: only the caller's own claim frees the item; a release reporting a pushed head settles it (`reason == head_pushed`, or a head with a reason that is neither `no_head` nor `head_unknown`); `settleHead 0` is the settled-without-a-head-SHA case, which only the window lifts |
 | `b_claim(w)` | a claim served while `lockLedgerLocked()` returned nil (`pkg/dashboard/clanker_lane_claims_ledger.go`): no refresh from the file, no persist — the claim stays process-local |
-| `lane_listing()` | the settle read that knows the item's live head: the fix lane's `settledFor(role, repo, number, it.HeadSHA)` (`clankerFixLaneItems`); the claim endpoint's own `settledFor(..., "")` is the `currentHead 0` call shape |
+| `lane_listing()` | `handleClankerRoleWork` first runs `sweepLaneClaims`, which releases a claim whose item is gone (reason `item_gone`, never settles); then the settle read that knows the item's live head: the fix lane's `settledFor(role, repo, number, it.HeadSHA)` (`clankerFixLaneItems`); the claim endpoint's own `settledFor(..., "")` is the `currentHead 0` call shape |
 | `head_moves()` | a push or a fresh CI failure mints a new head for the item |
-| `item_closes()` | the item's issue closes or its PR merges: it leaves the lane (`claimInLane` → `not_in_lane`) |
+| `item_closes()` | the item's issue closes or its PR merges and the hive reads it as gone (`laneClaimItemGone`): it leaves the lane (`claimInLane` → `not_in_lane`), and its claim is released at the holder's next renew or the next lane listing |
 | `tick()` | the wall clock behind `st.now()`: TTL and settle-window deadlines |
 | `holder` / `expAt` | `clankerLaneClaim.Holder` / `ExpiresAt` in the claims map — which, under the taken ledger lock, is also the durable file's content (refresh before the decision, atomic persist after it) |
 | `settled` / `settleHead` / `settleUntil` | `clankerLaneSettlement` in the settled map |
@@ -60,8 +61,9 @@ protocol update this model in the same PR.**
 | `MAXHEAD=2`, `HORIZON=8` | finite bounds: a head is either the settlement's head or a different one; eight ticks cover claim → renew → expire → retake → release → settle → lapse → retake |
 
 Faithfully carried quirks: a renewal is never cap-refused (it is not a new
-runner); `Renew` and `ReleaseWithOutcome` have no lane check, so a claim on
-a closed item can still be renewed and extended past its TTL; the claim
+runner); a renewal of a claim whose item is gone is refused `item_gone` and
+releases the claim, while `ReleaseWithOutcome` has no lane check (a holder
+may always release its own claim); the claim
 endpoint's settle check passes no head, so a head that moved does not lift a
 settlement there — only the window, or a listing read that saw the new head,
 does; and the per-instance cap counts the exact holder while the fleet cap
@@ -77,7 +79,8 @@ cannot reset its grant's `max_runners` by minting instance strings.
 | P3 | `p3_fleet_cap` | pass | A worker instance holds at most its fan-out, and a login's whole fleet of instances holds at most the grant's `max_runners` (`-DCAPS`: two items, the second `alice#` worker, the settle/close events compiled out — they only ever suppress takes, so the caps are verified on a superset of the claim behavior). |
 | P4 | `p4_settle_gate` | pass | An item released after a push is refused (`settling`) for as long as its settlement's window is live; a grant never happens while settled; and every refusal is justified (the window is live at the moment of refusal). |
 | WL | `w_lock_timeout` | **fail** | The durable ledger's lock timeout: with the flock unavailable, process B serves claims process-locally, so two processes answer `claimed` for the same item (see below). |
-| WC | `w_close_keeps_claim` | **fail** | A close releases nothing: the claim record lives on to its TTL, and a renewing holder extends it past that (hivecommons/hive#25952). |
+| P5 | `p5_gone_not_extended` | pass | A claim on a gone item is never extended: it ends at most one claim lifetime after the item left the lane, because renew releases it (`item_gone`) and the lane listing sweeps it (hivecommons/hive#25952, fixed by #25961). |
+| WC | `w_25952_close_keeps_claim` | **fail** | Pre-fix #25952 (`-DBUG_CLOSE_KEEPS`): renew had no lane check, so a renewing holder extended a claim on a closed item past any bound. |
 
 ## Design gaps found
 
@@ -106,17 +109,16 @@ change — refusing the claim instead of going process-local, taking the lock
 authoritatively, or a longer wait — flips the row to `pass`, exits
 `run.sh` nonzero, and forces a human to re-check the tradeoff consciously.
 
-### WC — a close does not release the claim (open: hivecommons/hive#25952)
+### WC: a close did not release the claim (fixed: hivecommons/hive#25952)
 
-The store has no hook on item closure. When an item's issue closes or its
-PR merges, the item leaves the lane, but the claim record survives to its
-TTL — and because `Renew` performs no lane check, a holder that keeps
-renewing extends the claim past any bound (`w_close_keeps_claim`, two
-steps: claim, close). The item is not re-offered (a closed item is not in
-the lane), so the cost is bookkeeping: a dead `claimed_by` row on the
-board, and the holder's instance/login cap slots stay consumed. #25952
-tracks the fix (a release-on-close hook); until it lands, the row must
-keep failing.
+Before #25961 the store had no hook on item closure and `Renew` made no
+lane check, so a holder that kept renewing extended a claim on a closed
+item past any bound. #25961 fixed it: renew answers `item_gone` and
+releases the claim, and the lane listing and the hub's cleanup tick sweep
+claims whose item is gone. The default build models the fixed store, and
+`p5_gone_not_extended` must pass. `-DBUG_CLOSE_KEEPS` restores the old
+store, and `w_25952_close_keeps_claim` must keep failing on it (four
+steps: claim, close, tick, renew).
 
 ## What is abstracted away
 
@@ -143,13 +145,23 @@ keep failing.
   Behaviorally identical: every reader prunes before deciding, and a lapsed
   record's only remaining reader is the lane's display read (`claimRecord`,
   `claimed_by` with a past expiry), which carries no protocol behavior.
+- **The gone decision.** `closed[item]` is the hive's own positive reading
+  that the item is gone (`laneClaimItemGone`: an authoritative enumeration
+  taken after the claim lacks the item, and `claimInLane` no longer finds
+  it). Until the hive has that reading, Go still renews; the model has no
+  state for a close the hive has not seen yet.
+- **Dead-holder release and backoff.** The hive releases a claim whose
+  holder has no live presence (`holder_not_live`) and refuses an item whose
+  holders keep vanishing (`backing_off`). The release is the same state
+  change as the holder's own release without a head, and the backoff only
+  suppresses takes, so the pinned properties cover a superset of it.
 - **Display and audit surfaces.** The release audit log
   (`clankerLaneReleaseRecord`, bounded at 256), `Releases()`,
   `settledAtHeadAnyRole`, `liveClaimForItem`, `liveReviewClaims` and the
   `refreshIfChangedLocked` stat-cache are reads with no protocol effect.
-- **Not modeled, deliberately.** The fix queue's independent claims
-  (#25978 — the claim store and the fix queue never check each other; a
-  cross-subsystem gap, not a claim-store invariant), the `no_head`
+- **Not modeled, deliberately.** The fix queue's one-PR-one-fixer exclusion
+  with the lane (#25978, fixed: `fixerExclusionMu` / `lockLaneFixClaim`; it
+  only ever refuses a take), the `no_head`
   re-offer on an unchanged head (#25999 — the code states the item is
   offered again by design; whether that policy is right is not an
   invariant question), owner-login assignment (#25983), and the stage
@@ -167,4 +179,4 @@ $ ./pan -m500000
 $ spin -t -p -g -DLOCK_TIMEOUT lane-claims.pml   # replay with state annotations
 ```
 
-For the close witness, build with `-DMON_CLOSE` instead of `-DLOCK_TIMEOUT`.
+For the close witness, build with `-DMON_GONE -DBUG_CLOSE_KEEPS` instead of `-DLOCK_TIMEOUT`.

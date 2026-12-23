@@ -18,6 +18,7 @@ on:
       - 'src/pkg/dashboard/contribute_select.go'
       - 'src/pkg/dashboard/api_clanker_role_work.go'
       - 'src/pkg/dashboard/clanker_lane_claims_ledger.go'
+      - 'src/pkg/dashboard/clanker_lane_claims_gone.go'
       - 'bin/contributor-relay.js'
       - 'src/formal/**'
       - '.github/workflows/formal-verify.yml'
