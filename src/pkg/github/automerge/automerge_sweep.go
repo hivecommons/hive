@@ -353,6 +353,11 @@ type Options struct {
 	// BranchUpdates returns the live auto_merge.branch_updates.* policy
 	// (hivecommons/hive#26219); nil means DefaultBranchUpdatePolicy.
 	BranchUpdates func() BranchUpdatePolicy
+	// PriorityItems returns the hive's one priority-items classifier
+	// (hub.priority_items, hivecommons/hive#26224), built for the call. The
+	// merge train's order reads it (mergeTrainPriorityClass). nil, or a nil
+	// or inactive classifier, means no pull request is a priority item.
+	PriorityItems func() *hgithub.PriorityItemClassifier
 	// MergeTrainEnabled is the on/off-only form of MergeTrain kept for
 	// callers wired before the policy existed (#15149); ignored when
 	// MergeTrain is set.
@@ -668,6 +673,7 @@ type Engine struct {
 
 	mergeTrainPolicy         func() MergeTrainPolicy
 	branchUpdatePolicy       func() BranchUpdatePolicy
+	priorityItems            func() *hgithub.PriorityItemClassifier
 	rebaseResolver           RebaseResolver
 	rebaseEpisode            func(repo string, number int) (RebaseEpisode, bool)
 	fixDispatch              func(repo string, number int, head string) (review.FixDispatchStatus, bool)
@@ -773,6 +779,7 @@ func New(transport Transport, opts Options) *Engine {
 		openPRs:                           opts.OpenPRs,
 		sweepTrigger:                      opts.SweepTrigger,
 		mergeTrainPolicy:                  mergeTrainPolicyOption(opts),
+		priorityItems:                     opts.PriorityItems,
 		nativeMergeQueuePolicy:            opts.NativeMergeQueue,
 		integrationAdmission:              opts.IntegrationAdmission,
 		integrationExecution:              opts.IntegrationExecution,
