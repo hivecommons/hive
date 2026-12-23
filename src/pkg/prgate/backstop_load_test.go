@@ -264,6 +264,13 @@ func TestSweepDefaultsApplyWhenUnset(t *testing.T) {
 		inFlight int
 		peak     int
 	)
+	// Each read holds its slot until a second one is in flight — the
+	// observable proof that the default worker count is greater than one —
+	// and the second read releases everyone. The time.After bound is only a
+	// hang guard: a sweep that serializes its reads fails the peak check
+	// below instead of parking the test forever.
+	release := make(chan struct{})
+	var releaseOnce sync.Once
 	api.onStatusRead = func(ctx context.Context, _ string) error {
 		deadline, ok := ctx.Deadline()
 		if !ok || time.Until(deadline) > BackstopHeadTimeout || time.Until(deadline) < BackstopHeadTimeout-10*time.Second {
@@ -274,8 +281,15 @@ func TestSweepDefaultsApplyWhenUnset(t *testing.T) {
 		if inFlight > peak {
 			peak = inFlight
 		}
+		second := inFlight >= 2
 		mu.Unlock()
-		time.Sleep(5 * time.Millisecond)
+		if second {
+			releaseOnce.Do(func() { close(release) })
+		}
+		select {
+		case <-release:
+		case <-time.After(2 * time.Second):
+		}
 		mu.Lock()
 		inFlight--
 		mu.Unlock()

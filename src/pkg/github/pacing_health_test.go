@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/prgate"
 )
 
@@ -79,11 +80,12 @@ func TestPacingHealthReportsTheWindowAndItsRecovery(t *testing.T) {
 	}
 
 	// Recovery: once the window has ended the mode is normal again and a
-	// burst is not spaced.
-	time.Sleep(time.Until(h.CautionUntil) + 20*time.Millisecond)
-	if got := st.health(time.Now()); got != (PacingHealth{Mode: PacingModeNormal}) {
-		t.Fatalf("health after the window = %+v, want normal", got)
-	}
+	// burst is not spaced. health reports exactly the zero normal struct
+	// once the window is over (queue ETA and gap are zeroed with it), so
+	// waiting for it also covers the burst below.
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return st.health(time.Now()) == (PacingHealth{Mode: PacingModeNormal})
+	}, "health never returned to normal after the caution window ended")
 	started := time.Now()
 	const burst = 20
 	for i := 0; i < burst; i++ {

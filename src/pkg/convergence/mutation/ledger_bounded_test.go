@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // These tests pin hivecommons/hive#26208: a ledger call must cost the same on
@@ -318,14 +320,9 @@ func TestLedgerBounded_StatsCountsWaitersWithoutBlocking(t *testing.T) {
 		defer close(done)
 		l.Get(boundedClaim(1).Key())
 	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for l.Stats().Waiters != 1 {
-		if time.Now().After(deadline) {
-			l.mu.Unlock()
-			t.Fatal("the queued call never showed as a waiter")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return l.Stats().Waiters == 1
+	}, "the queued call never showed as a waiter")
 	if got := l.Stats().Entries; got != -1 {
 		l.mu.Unlock()
 		t.Fatalf("entries while the ledger is held = %d, want -1 (unknown, not blocked)", got)
