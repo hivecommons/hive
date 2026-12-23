@@ -99,8 +99,8 @@ phase map stays small.
   per-connection worker (`ws_inbox.go`), not the read goroutine, since
   [#26207](https://github.com/hivecommons/hive/issues/26207) — passes unknown
   types through its `default` case
-  (`src/pkg/dashboard/contribute_ws.go:3937-4018`) and the relay logs and
-  continues (`bin/contributor-relay.js:18709`).
+  (`src/pkg/dashboard/contribute_ws.go:4030-4036`) and the relay logs and
+  continues (`bin/contributor-relay.js:18737-18738`).
 - **A consecutive-streak ledger with a reset.** `advanceNoPRStreakLocked`
   (`src/pkg/dashboard/contribute_ledgers.go:173`) over `noPRStreakRecord`
   (`src/pkg/dashboard/contribute_ledgers.go:91`) is the exact shape the suspend
