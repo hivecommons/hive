@@ -505,6 +505,9 @@ type clankerLaneClaimStore struct {
 	// (issueLaneCoverRefusal, hivecommons/hive#26157), in tests; nil means the
 	// server's GitHub client. Set before the server serves, never after.
 	issueDispatchGate func(ctx context.Context, repo string, number int) (string, error)
+	// backoffOff reports that the dead-holder backoff does not apply (simple
+	// workflow: only a live claim withholds an item); nil means it applies.
+	backoffOff func() bool
 }
 
 // claimTTL returns the lifetime a claim taken or renewed now gets: the live
@@ -762,7 +765,7 @@ func (st *clankerLaneClaimStore) noteDeadHolderLocked(now time.Time, key string)
 // is still running. The caller holds st.mu.
 func (st *clankerLaneClaimStore) deadHolderBackoffLocked(now time.Time, key string) (clankerLaneDeadHolder, bool) {
 	rec, ok := st.deadHolders[key]
-	if !ok || !now.Before(rec.NotBefore) {
+	if !ok || !now.Before(rec.NotBefore) || (st.backoffOff != nil && st.backoffOff()) {
 		return clankerLaneDeadHolder{}, false
 	}
 	return rec, true
@@ -1377,6 +1380,7 @@ func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 		// hot-reloaded in place, and a TTL frozen at first use would make the
 		// lane answer advertise a value claim/renew no longer apply.
 		st.ttlSource = func() time.Duration { return clankerLaneClaimTTLFromConfig(s.laneConfig()) }
+		st.backoffOff = s.simpleWorkflow
 		st.setLedgerPath(clankerLaneClaimsLedgerPath())
 		// A claim is in flight only while its holder is live. The predicate
 		// reads the SAME sources api_clanker_role_work already uses to show a
@@ -1550,12 +1554,13 @@ func (s *Server) gateRoleWorkCaller(w http.ResponseWriter, r *http.Request, role
 	return username, safeRole, true
 }
 
-// laneConfig is the live config, or nil.
+// laneConfig is the live config as the offer rules read it
+// (config.Config.OfferView), or nil. Read-only: in simple mode it is a copy.
 func (s *Server) laneConfig() *config.Config {
 	if s == nil || s.deps == nil {
 		return nil
 	}
-	return s.deps.Config
+	return s.deps.Config.OfferView()
 }
 
 // handleClankerRoleWork serves GET /api/contribute/role-work.
@@ -2764,7 +2769,13 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// (hivecommons/hive#26253). Read before the exclusion lock is taken.
 		// An issue is never a rework row, so it pays no tracker read.
 		if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
-			if reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number); reason != "" {
+			reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number)
+			if reason == "" && s.simpleWorkflow() {
+				// Any worker is offered any pull request that needs a fix, so
+				// the push check covers every author.
+				reason = s.hiveAuthoredReworkPushRefusal(r.Context(), username, canonicalRepo, req.Number)
+			}
+			if reason != "" {
 				writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
 					"role": role, "repo": canonicalRepo, "number": req.Number,
 					"withheld_reason": filterReworkCannotPush, "reason": reason,
@@ -2782,7 +2793,10 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// against. The count and the take are one locked step inside the store,
 	// so racing claims cannot each see room; a runner that already holds this
 	// item is renewing, not adding a runner, and is never refused.
-	if claims.settledFor(role, canonicalRepo, req.Number, "") {
+	// In simple mode the lane verdict above already read the settlement against
+	// the pull request's current head.
+	laneDecidedSettling := s.simpleWorkflow() && lane.Kind == clankerLaneIssues && !s.laneItemIsActionableIssue(canonicalRepo, req.Number)
+	if !laneDecidedSettling && claims.settledFor(role, canonicalRepo, req.Number, "") {
 		writeClaimResult(w, "settling", clankerLaneClaim{}, nil, map[string]any{
 			"role": role, "repo": canonicalRepo, "number": req.Number,
 		})
@@ -2871,6 +2885,11 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	claim, status, blocked, running, fleetCapped := claims.ClaimFleetCapped(role, canonicalRepo, req.Number, string(lane.Kind), holder, limit, username, fleetLimit)
 	if rotated && status == "claimed" {
 		s.laneRotationGranted(role, username, holder, turnItem, turn.Continuity, time.Now())
+		if s.simpleWorkflow() {
+			// Booked outside the exclusion lock: it reads the tracker.
+			unlockFixers()
+			s.simpleLaneClaimed(r.Context(), canonicalRepo, req.Number, time.Now())
+		}
 	}
 	extra := map[string]any{
 		"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit,

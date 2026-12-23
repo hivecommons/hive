@@ -16746,6 +16746,11 @@
                     "enum": ["", "contributor", "trusted", "merger"],
                     "description": "Lowest trust tier lent a push key: contributor, trusted (default) or merger. Empty restores the default."
                   },
+                  "workflow_mode": {
+                    "type": "string",
+                    "enum": ["", "simple", "detailed"],
+                    "description": "hub.workflow_mode: detailed (default) keeps every hold its own setting describes; simple offers every item that needs work to all workers unless a live claim holds it. Empty restores the default."
+                  },
                   "priority_items_enabled": {
                     "type": "boolean",
                     "description": "hub.priority_items.enabled: hand out priority items first (default true)."

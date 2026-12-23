@@ -699,6 +699,7 @@
     "ContributeRejectUnknownEffort": false,
     "ContributeFixLentPush": "",
     "ContributeFixLentPushMinTier": "",
+    "WorkflowMode": "",
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
     "ContributeCooldownEnabled": null,
