@@ -201,6 +201,15 @@ type DispatchOptions struct {
 	// FixerAvailable optionally filters repair candidates by runtime liveness.
 	// Nil preserves the existing capability-only selection.
 	FixerAvailable func(string) bool
+	// FixerHeld reports, for a PR the planner is about to fix-kick, that a
+	// lane worker or a relay is fixing it right now, and who holds it. The
+	// resident fixer then yields: the fix is not kicked this cycle (the
+	// exclusion is retryable backpressure, never a human hold), so one PR
+	// has one worker across hive agents, relays and lane workers
+	// (hivecommons/hive#26253). Fed from the one-fixer rule's own live
+	// reads (a live lane fix claim, a live fix dispatch). Nil keeps the
+	// old behaviour: the planner never asks.
+	FixerHeld func(repo string, number int) (holder string, held bool)
 	// FixerPushBlocked reports a candidate whose mode cannot push to a PR
 	// branch (config.AgentPushBlocked). Such an agent never receives fix
 	// rework: its token cannot push, so the rework could never land
@@ -315,8 +324,14 @@ type DispatchOptions struct {
 	// no new head before the next bounded attempt replaces it
 	// (review.pending_fix_ttl). Zero means
 	// DefaultPendingFixTTL; negative disables expiry. Attempts are capped by
-	// escalation.MaxReEngagements.
+	// escalation.MaxReEngagements plus the reroute budget below.
 	PendingFixTTL time.Duration
+	// ExhaustedRerouteAttempts is the effective number of fix attempts past
+	// escalation.MaxReEngagements the reroute policy may spend on fixer
+	// agents the PR's recorded attempts never ran on
+	// (review.fix_exhausted_reroute_attempts; cmd/hive passes the resolved
+	// value). Zero disables the reroute: the cap parks the head as before.
+	ExhaustedRerouteAttempts int
 	// HeadMaxRetries caps how many times one review head's expired review of a
 	// perspective is re-sent (review.head_max_retries). Zero means
 	// MaxRedispatch.
@@ -669,6 +684,11 @@ type PendingFix struct {
 	// pending (carriedRequestFixPending).
 	RequestSource string `json:"request_source,omitempty"`
 	RequestID     int64  `json:"request_id,omitempty"`
+	// Reroute marks a fix the reroute policy (fix_reroute_grant.go) sent
+	// past the re-engagement cap to an agent none of the PR's earlier
+	// attempts ran on, so readers can tell a spent reroute from an attempt
+	// a direction or regression grant allowed.
+	Reroute bool `json:"reroute,omitempty"`
 }
 
 type FixAttempt struct {
@@ -678,6 +698,8 @@ type FixAttempt struct {
 	Agent      string    `json:"agent"`
 	Attempts   int       `json:"attempts"`
 	Dispatched time.Time `json:"dispatched_at"`
+	// Reroute carries PendingFix.Reroute onto the delivered attempt.
+	Reroute bool `json:"reroute,omitempty"`
 }
 
 type HumanReviewHold struct {
@@ -885,6 +907,10 @@ type FixDispatchExclusion struct {
 	Author   string
 	Reason   string
 	Attempts int
+	// HeldBy names the lane worker or relay a held-by-worker exclusion
+	// yielded to (FixDispatchExcludedHeldByWorker): who is fixing the PR in
+	// the other channel. Empty for every other reason.
+	HeldBy string
 }
 
 const (
@@ -923,6 +949,13 @@ const (
 	// as it is"), so the PR goes back to that person instead of being
 	// re-kicked on the same head (hivecommons/hive#23273).
 	FixDispatchExcludedDecisionNoChange = "decision-no-change"
+	// FixDispatchExcludedHeldByWorker is a PR a lane worker or a relay is
+	// fixing right now (DispatchOptions.FixerHeld, the one-fixer rule's live
+	// reads): the resident fixer yields rather than pushing to one branch
+	// twice (hivecommons/hive#26253). Like a liveness refusal it is
+	// retryable backpressure — never a human hold — so the fix is kicked
+	// once the other channel's claim or dispatch ends.
+	FixDispatchExcludedHeldByWorker = "held-by-lane-worker-or-relay"
 	// DecisionNoChangeHumanDecisionReason prefixes the hold recorded for
 	// that case; the decision's comment id follows the colon, so a newer
 	// decision on the same head is planned again (DecisionNoChangeHoldReason).
@@ -2366,6 +2399,19 @@ func (p *DispatchPlan) withholdFix(pr PullRequest, agg Aggregate, opts DispatchO
 }
 
 func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artifact, opts DispatchOptions, now time.Time) {
+	// The resident fixer yields to the one-fixer rule
+	// (hivecommons/hive#26253): a PR a lane worker or a relay is fixing
+	// right now is not also this kick's to push, or the two channels push
+	// to one branch twice. Checked first, before the pending rows: whoever
+	// holds the PR now keeps it, and this exclusion spends no attempt and
+	// records no hold, so the next cycle re-plans the fix once the other
+	// channel's claim or dispatch ends.
+	if opts.FixerHeld != nil {
+		if holder, held := opts.FixerHeld(pr.Repo, pr.Number); held {
+			p.recordFixExclusionHeld(pr, FixDispatchExcludedHeldByWorker, holder, maxFixAttemptsForPR(p.State.Fixes, pr.Repo, pr.Number))
+			return
+		}
+	}
 	// Read before an expired pending fix comes off the books below: a fix
 	// kicked for a direction spends that direction's grant.
 	lastDispatched := FixDispatchStatusFor(p.State, pr.Repo, pr.Number, pr.HeadSHA).LastDispatched
@@ -2398,23 +2444,41 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artif
 	}
 	granted := pr.HumanChangeRequest != nil && DirectionGrantOpen(*pr.HumanChangeRequest, pr.HeadSHA, lastDispatched)
 	maxAttempts := escalation.MaxReEngagements
+	// One read of the PR's files at most, shared by every selection below.
+	touchesWorkflows := workflowFilesCheck(pr, opts)
+	rerouteAgent, rerouteTried := "", []string(nil)
 	if attempts >= escalation.MaxReEngagements && !granted {
 		// The attempt that spent the cap introduced what the review of its
 		// head now blocks on: one more attempt, limited to those findings
 		// (hivecommons/hive#23643). A fix already kicked on this head had
-		// its chance at it.
+		// its chance at it. The reroute policy (fix_reroute_grant.go) is the
+		// other way past the cap: a bounded extra attempt on a fixer agent
+		// none of the PR's recorded attempts ran on.
 		regressions, regressionGrant := RegressionGrantFor(p.State, artifact, pr.Repo, pr.Number, pr.HeadSHA)
-		if pendingAttempts > 0 || !regressionGrant {
+		if !regressionGrant && RerouteBudgetOpen(attempts, opts.ExhaustedRerouteAttempts) {
+			rerouteTried = triedFixAgents(p.State, pr.Repo, pr.Number)
+			rerouteAgent = rerouteFixerFor(p.State, pr, opts, touchesWorkflows)
+		}
+		if (pendingAttempts > 0 || !regressionGrant) && rerouteAgent == "" {
 			p.recordFixExclusion(pr, FixDispatchExcludedAttemptsExhausted, attempts)
 			p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
 			return
 		}
-		agg = regressionFixAggregate(agg, regressions)
-		maxAttempts += RegressionGrantAttempts
+		if regressionGrant {
+			agg = regressionFixAggregate(agg, regressions)
+			maxAttempts += RegressionGrantAttempts
+		} else {
+			maxAttempts += opts.ExhaustedRerouteAttempts
+		}
 	}
-	// One read of the PR's files at most, shared by both selections below.
-	touchesWorkflows := workflowFilesCheck(pr, opts)
 	agent, from, routed := planFixer(pr, opts, touchesWorkflows)
+	if rerouteAgent != "" {
+		// An explicit reroute to another clanker: the untried agent takes
+		// the fix planFixer would have sent to one that already failed it,
+		// and the prompt names who already tried.
+		agent, routed = rerouteAgent, false
+		agg = rerouteFixAggregate(agg, rerouteTried)
+	}
 	if agent == "" {
 		// Temporary runtime backpressure must remain retryable rather than
 		// becoming a maintainer decision. Preserve the configuration hold only
@@ -2446,7 +2510,7 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artif
 	attempts++
 	msg := BuildFixPrompt(pr, agg, attempts, maxAttempts)
 	p.FixKicks = append(p.FixKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "fix", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, WorkflowsRouted: routed, WorkflowsRoutedFrom: from})
-	fix := PendingFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Agent: agent, Attempts: attempts, Dispatched: now}
+	fix := PendingFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Agent: agent, Attempts: attempts, Dispatched: now, Reroute: rerouteAgent != ""}
 	if req := pr.HumanChangeRequest; req != nil && SameHeadSHA(req.HeadSHA, pr.HeadSHA) {
 		fix.RequestSource, fix.RequestID = req.Source, req.SourceID
 	}
@@ -2563,6 +2627,15 @@ func (p *DispatchPlan) recordFixExclusion(pr PullRequest, reason string, attempt
 		Reason:   reason,
 		Attempts: attempts,
 	})
+}
+
+// recordFixExclusionHeld records an exclusion that names who holds the PR in
+// the other channel (FixDispatchExclusion.HeldBy).
+func (p *DispatchPlan) recordFixExclusionHeld(pr PullRequest, reason, holder string, attempts int) {
+	p.recordFixExclusion(pr, reason, attempts)
+	if n := len(p.FixExclusions); n > 0 {
+		p.FixExclusions[n-1].HeldBy = holder
+	}
 }
 
 func hasLabelFold(labels []string, want string) bool {
@@ -2700,7 +2773,7 @@ func ConfirmDelivered(state DispatchState, planned, delivered []DispatchKick) Di
 	for _, f := range state.Fixes {
 		k := DispatchKick{Kind: "fix", Agent: f.Agent, Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA}
 		if deliveredSet[dispatchKickKey(k)] && !hasFixAttempt(state.FixAttempts, f) {
-			state.FixAttempts = append(state.FixAttempts, FixAttempt{Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA, Agent: f.Agent, Attempts: f.Attempts, Dispatched: f.Dispatched})
+			state.FixAttempts = append(state.FixAttempts, FixAttempt{Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA, Agent: f.Agent, Attempts: f.Attempts, Dispatched: f.Dispatched, Reroute: f.Reroute})
 		}
 		if !undelivered[dispatchKickKey(k)] {
 			fixes = append(fixes, f)
@@ -2879,10 +2952,16 @@ func (a Artifact) AggregateForBody(repo string, number int, headSHA, bodyDigest 
 	var fallback Aggregate
 	var haveFallback bool
 	for _, item := range a.Items {
-		item = item.Normalize()
+		// Match on identity first. Normalize rewrites only the routing
+		// verdict, never the repo, number or head, and it is the expensive
+		// step (a risk-term scan over every reason and finding): running it
+		// on every aggregate in the artifact for every lookup made one review
+		// queue rebuild cost (open PRs x recorded aggregates) scans
+		// (hivecommons/hive#26188).
 		if item.Number != number || strings.TrimSpace(item.Repo) != wantRepo || !SameHeadSHA(item.HeadSHA, wantSHA) {
 			continue
 		}
+		item = item.Normalize()
 		if wantBody != "" && strings.TrimSpace(item.BodyDigest) == wantBody {
 			return item, true
 		}

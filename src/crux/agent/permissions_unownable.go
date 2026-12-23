@@ -130,9 +130,12 @@ type chownGaveUp struct {
 
 // spend reports whether a failing path may still log individually. A path
 // already inside the budget keeps its slot (the deduper demotes repeats); a
-// new one past maxPerPathChownEPERM is recorded as given up and folds into
+// new one past maxPerPathChownEPERM is recorded as gave up and folds into
 // the summary. The budget is counted here, not off the deduper, so unrelated
-// deduper clears cannot hand the slots back.
+// deduper clears cannot hand the slots back. Once the gave-up set itself is
+// saturated, a new path folds into the summary too: individually warning it
+// would hand it to the deduper, which still grants one first WARN per path
+// for another maxDedupedWarnKeys paths (#25877).
 func (g *chownGaveUp) spend(path string, uid, gid uint32) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -150,7 +153,15 @@ func (g *chownGaveUp) spend(path string, uid, gid uint32) bool {
 		g.paths = make(map[string][2]uint32)
 	}
 	if _, ok := g.paths[path]; !ok && len(g.paths) >= maxDedupedWarnKeys {
-		return true
+		// The gave-up set is full and this path cannot be recorded for
+		// skipping — but letting it log individually re-opens the per-path
+		// flood the budget exists to cap: with more than
+		// maxDedupedWarnKeys distinct EPERM-failing paths in one tree, every
+		// path past the set warned once through the deduper's own capacity
+		// (4087 WARN lines in ten minutes on hive-tall-frog, #25877). Fold
+		// it into the per-tick summary like any other path past the budget.
+		// It is retried next tick, which costs one syscall and no log line.
+		return false
 	}
 	g.paths[path] = [2]uint32{uid, gid}
 	return false

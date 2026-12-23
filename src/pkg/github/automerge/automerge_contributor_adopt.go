@@ -12,6 +12,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/effects"
@@ -3298,7 +3299,7 @@ func suppressedStageMove(body, label string, d writeback.Decision) string {
 // running: the 074 dwell runs for it, so a check that never reports hands
 // the PR to a person instead of hiding it at 074.
 func adoptionCIPending(obs stageObservation) bool {
-	if strings.HasPrefix(obs.LaneReason, "required-check-missing:") {
+	if cistatus.IsRequiredCheckMissing(obs.LaneReason) {
 		return false
 	}
 	return classifyCIReason(obs.LaneReason) == ciReasonPending

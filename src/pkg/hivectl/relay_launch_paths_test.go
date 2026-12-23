@@ -595,7 +595,7 @@ func TestContainerEnvArgsOptionalArguments(t *testing.T) {
 		}
 		return "http://host.containers.internal:11434/v1\n", nil
 	})
-	args, err := p.containerEnvArgs(context.Background(), &relayBackendStage{envArgs: []string{"-e=EXTRA=1"}})
+	args, err := p.containerEnvArgs(context.Background(), &relayBackendStage{envArgs: []string{"-e=EXTRA=1"}}, &relayLaunchStaging{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,11 +634,11 @@ func TestContainerEnvArgsOptionalArguments(t *testing.T) {
 		}
 		return "public host refused", errors.New("exit status 1")
 	})
-	if _, err := p.containerEnvArgs(context.Background(), &relayBackendStage{}); err == nil || !strings.Contains(err.Error(), "public host refused") {
+	if _, err := p.containerEnvArgs(context.Background(), &relayBackendStage{}, &relayLaunchStaging{}); err == nil || !strings.Contains(err.Error(), "public host refused") {
 		t.Errorf("err = %v, want the helper's refusal", err)
 	}
 	p.backend = "gemini"
-	if _, err := p.containerEnvArgs(context.Background(), &relayBackendStage{}); err == nil || !strings.Contains(err.Error(), "no base-URL route") {
+	if _, err := p.containerEnvArgs(context.Background(), &relayBackendStage{}, &relayLaunchStaging{}); err == nil || !strings.Contains(err.Error(), "no base-URL route") {
 		t.Errorf("err = %v, want the backend refusal", err)
 	}
 }
@@ -654,7 +654,7 @@ func TestContainerEnvArgsPiForwardsOnlyItsProvider(t *testing.T) {
 		}
 		return "", nil
 	})
-	args, err := p.containerEnvArgs(context.Background(), &relayBackendStage{})
+	args, err := p.containerEnvArgs(context.Background(), &relayBackendStage{}, &relayLaunchStaging{})
 	if err != nil {
 		t.Fatal(err)
 	}

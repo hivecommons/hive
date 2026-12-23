@@ -26,6 +26,7 @@ import (
 	"github.com/hivecommons/hive/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/acmmadvisor"
 	"github.com/hivecommons/hive/pkg/advisor"
+	"github.com/hivecommons/hive/pkg/checkdrift"
 	"github.com/hivecommons/hive/pkg/compliance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
@@ -301,7 +302,12 @@ type Server struct {
 	webhookPatches map[string]webhookPatchEntry
 	// closedSweep is the tracker's closed-item backstop
 	// (stage_tracker_closed_sweep.go).
-	closedSweep            closedSweepState
+	closedSweep closedSweepState
+	// residentHolds are the resident fixer's kicks being sent or running
+	// (resident_fix_hold.go, hivecommons/hive#26253). residentProcessHook
+	// replaces the runtime's view of an agent in tests.
+	residentHolds          residentFixHolds
+	residentProcessHook    func(agent string) *crux.Process
 	sidebar                interface{}
 	sidebarMu              sync.RWMutex
 	actionsJWKSMu          sync.Mutex
@@ -321,11 +327,20 @@ type Server struct {
 	// ClankerModeEntries.
 	clankerModeState *clankerModeEntries
 	clankerModeOnce  sync.Once
-	// clankerLaneStore is the in-memory claim registry behind the generic
-	// role-work surface (api_clanker_role_work.go, hivecommons/hive#25060);
-	// built lazily by clankerLaneClaims.
+	// clankerLaneStore is the claim registry behind the generic role-work
+	// surface (api_clanker_role_work.go, hivecommons/hive#25060), backed by
+	// the durable lane claim ledger; built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
+	// rotation is the contributor round-robin's turn-keeper, built on first
+	// use (contributor_rotation.go, hivecommons/hive#26265).
+	rotation     *contributorRotation
+	rotationOnce sync.Once
+	// roleTurnStore is the durable record of Clanker-run role turns the
+	// governor's cadence is decided from (role_cadence.go,
+	// hivecommons/hive#26195). Loaded on first use.
+	roleTurnStore *roleTurnStore
+	roleTurnOnce  sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.
@@ -387,6 +402,11 @@ type Server struct {
 	// reviewQuestionAuto is the reviewer-question auto-decide sweep's
 	// pacing and once-per-head ledger (review_question_autodecide.go).
 	reviewQuestionAuto reviewQuestionAutodecide
+	// stallFallbackMu guards stallFallbackRunning/LastAt, the pacing of the
+	// stall-budget sweep (stage_tracker_stall_fallback.go).
+	stallFallbackMu      sync.Mutex
+	stallFallbackRunning bool
+	stallFallbackLastAt  time.Time
 	// operatorActionStore is the owner row-action ledger behind the
 	// activity monitor's ✓ badge (operator_actions.go), opened on first use.
 	operatorActionStore *operatorActionStore
@@ -996,10 +1016,21 @@ type StatusPayload struct {
 	// quiet (it can be starved by full-broadcast suppression; see
 	// BroadcastAgentStatus).
 	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// ContributorRotation is the contributor round-robin as the "All agents"
+	// section reads it: per role lane, each contributor's hand-out counts,
+	// runners in flight, idle workers waiting and whose turn it is
+	// (hivecommons/hive#26265). Stamped at serve time like ClankerAgents.
+	ContributorRotation *FrontendContributorRotation `json:"contributorRotation,omitempty"`
 	// UnregisteredClankerRoles names granted Clanker roles with no live relay
 	// and no fresh presence heartbeat (see Server.unregisteredClankerRoles).
 	// Stamped at serve time like ClankerAgents; display only.
 	UnregisteredClankerRoles []FrontendUnregisteredClankerRole `json:"unregisteredClankerRoles,omitempty"`
+	// ClankerRoleCadences is the governor's cadence decision per Clanker-run
+	// role (hivecommons/hive#26195): every role with a recorded turn or a
+	// recent ask, and every role a clankerAgents row names. A scheduled
+	// one-shot role has no row in clankerAgents, so this is where its
+	// cadence, last turn, next allowed time and waiting reason are read.
+	ClankerRoleCadences []roleCadenceInfo `json:"clankerRoleCadences,omitempty"`
 	// Doctors lists the Clanker-run hive doctors currently connected (see
 	// ContributeWSHub.ClankerDoctors), stamped at serve time for the same
 	// reason as ClankerAgents.
@@ -1366,6 +1397,29 @@ type FrontendClankerAgent struct {
 	// ExpiresAt is when an external worker's heartbeat lapses and its row
 	// disappears. Empty for a relay row, whose liveness is its socket.
 	ExpiresAt string `json:"expiresAt,omitempty"`
+	// PauseSource is "drain" while Drain mode is holding this runner's role:
+	// the role's queue effect is `produces`, so the hub hands the relay no
+	// task and refuses its producer turns until the hold ends
+	// (hivecommons/hive#26131). PauseUntil is the hold's deadline (RFC3339),
+	// empty when it has none.
+	PauseSource string `json:"pauseSource,omitempty"`
+	PauseUntil  string `json:"pauseUntil,omitempty"`
+	// The governor's cadence for this runner's role in the current mode
+	// (hivecommons/hive#26195), the Clanker counterpart of a hive agent
+	// row's cadence. CadenceMode is the governor mode, Cadence the effective
+	// value ("30m", "pause", "" when no mode sets one) and CadenceSource the
+	// config key it came from. CadenceEnforced reports whether the hive
+	// holds the role to it (governor.clanker_cadence_classes). CadenceWait is
+	// why the role is not due ("governor_cadence", "governor_paused"), empty
+	// when a turn may start; NextAllowedAt is when the next one is due and
+	// LastTurnAt when the role's last turn started (both RFC3339).
+	CadenceMode     string `json:"cadenceMode,omitempty"`
+	Cadence         string `json:"cadence,omitempty"`
+	CadenceSource   string `json:"cadenceSource,omitempty"`
+	CadenceEnforced bool   `json:"cadenceEnforced,omitempty"`
+	CadenceWait     string `json:"cadenceWait,omitempty"`
+	NextAllowedAt   string `json:"nextAllowedAt,omitempty"`
+	LastTurnAt      string `json:"lastTurnAt,omitempty"`
 }
 
 // FrontendUnregisteredClankerRole names a role the hive has granted to a
@@ -1418,6 +1472,13 @@ type FrontendAgent struct {
 	PausedReason  string         `json:"pausedReason,omitempty"`
 	PausedTrigger string         `json:"pausedTrigger,omitempty"`
 	PausedBy      string         `json:"pausedBy,omitempty"`
+	// PauseSource is "drain" while Drain mode is what holds this agent: it is
+	// a producer whose running cadence the hold replaced with a pause
+	// (hivecommons/hive#26131). Empty for a manual pause, which PausedBy
+	// names, and for every other reason an agent is not scheduled.
+	// PauseUntil is the hold's deadline (RFC3339), empty when it has none.
+	PauseSource string `json:"pauseSource,omitempty"`
+	PauseUntil  string `json:"pauseUntil,omitempty"`
 	// OperatorStopped is true when the agent was stopped explicitly (not by a
 	// crash), so the governor will not revive it.
 	OperatorStopped bool   `json:"operatorStopped,omitempty"`
@@ -3203,16 +3264,8 @@ func (s *Server) isOwnerLogin(login string) bool {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return false
 	}
-	want := fleetreport.NormalizeLogin(login)
-	if want == "" {
-		return false
-	}
-	for _, owner := range fleetreport.NormalizeLogins(s.deps.Config.Dashboard.OwnerLogins()) {
-		if owner == want {
-			return true
-		}
-	}
-	return false
+	check := ownerLoginCheck(s.deps.Config)
+	return check != nil && check(login)
 }
 
 // AuthorizedUserEntry splits a dashboard.authorized_users entry
@@ -4020,6 +4073,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// A reviewer's scope question on the hive's own green PR is the hive's
 	// to decide, not an 085 park (review_question_autodecide.go).
 	s.maybeAutoDecideReviewQuestions(status, time.Now().UTC())
+	// A reason that keeps returning an item between the same stages ends in
+	// its fallback once the cycle budget is spent (pkg/stallfallback).
+	s.maybeApplyStallFallbacks(status, time.Now().UTC())
 
 	s.AppendTokenSparkline(status)
 	s.AppendTrendHistory(status)
@@ -4526,7 +4582,7 @@ func agentRunnersSignature(p *AgentStatusPayload) string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf("%v|%v|%v", p.Doctors, p.ClankerAgents, p.UnregisteredClankerRoles)
+	return fmt.Sprintf("%v|%v|%v|%v", p.Doctors, p.ClankerAgents, p.UnregisteredClankerRoles, roleCadenceSignature(p.ClankerRoleCadences))
 }
 
 // agentStatusSkippedAfterFull reports whether the fast agent-status frame is
@@ -4558,6 +4614,7 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 		now := time.Now()
 		payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
 		payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
+		payload.ClankerRoleCadences = s.clankerRoleCadences(payload.ClankerAgents, now)
 		payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	}
 	// Refresh the cached snapshot FIRST, ahead of the skip below: even when the
@@ -4597,6 +4654,7 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	now := time.Now()
 	payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
 	payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
+	payload.ClankerRoleCadences = s.clankerRoleCadences(payload.ClankerAgents, now)
 	payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	// Refresh the cached snapshot immediately so /api/status stays fresh.
 	s.RefreshAgentSnapshot(payload)
@@ -4638,6 +4696,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		if !rt.Reachable {
 			body["status"] = "degraded"
 		}
+	}
+	// A lock file held elsewhere past its wait, or replaced as stale, is named
+	// here (#26101) instead of showing only as a growing goroutine count.
+	if st, detail, entries, ok := fileLockHealth(time.Now()); ok {
+		body[healthCheckFileLocks] = map[string]any{"status": st, "detail": detail, "locks": entries}
+		body["status"] = "degraded"
 	}
 	jsonResponse(w, body)
 }
@@ -4803,6 +4867,26 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		checks["github_auth"] = map[string]any{"status": "fail", "detail": "no GitHub auth configured"}
 		overall = "degraded"
 		failCount++
+	}
+
+	// Required-check drift (hivecommons/pluk): branch protection names a
+	// context no workflow publishes. This endpoint is PUBLIC (isPublicPath
+	// exempts every /api/health path from DASHBOARD_AUTH_TOKEN), so it
+	// carries only the aggregate counts: the per-repo findings name managed
+	// repositories, their required contexts and workflow job names — and on
+	// unknown rows the raw read error — which is not for an unauthenticated
+	// caller. The authenticated status payload's health summary carries one
+	// row per affected repo with the exact pair and recommendation.
+	if drifted, unknown := checkdrift.Counts(); drifted > 0 || unknown > 0 {
+		detail := fmt.Sprintf("managed repos requiring a check context no workflow publishes: %d", drifted)
+		if unknown > 0 {
+			detail += fmt.Sprintf("; repos with unreadable branch protection: %d", unknown)
+		}
+		status := "warn"
+		if drifted == 0 {
+			status = "unknown"
+		}
+		checks["required_check_drift"] = map[string]any{"status": status, "detail": detail}
 	}
 
 	etagInfo := github.ETagCacheInfoSnapshot()
@@ -5033,6 +5117,17 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		checks[healthCheckDataDisk] = diskCheck
 	}
 
+	// State lock files held elsewhere or replaced as stale (#26101).
+	if st, detail, entries, ok := fileLockHealth(time.Now()); ok {
+		checks[healthCheckFileLocks] = map[string]any{"status": st, "detail": detail, "locks": entries}
+		if st == "fail" {
+			failCount++
+		}
+		if overall == "ok" {
+			overall = "degraded"
+		}
+	}
+
 	// Per-agent UID isolation (#11713). Omitted unless the deployment was
 	// expected to isolate agents (see uidIsolationExpected).
 	if st, detail, ok := s.uidIsolationCheck(); ok {
@@ -5072,6 +5167,23 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 			wh["mode_reason_code"] = snap.ReasonCode
 		}
 		checks[healthCheckWebhooks] = wh
+	}
+
+	// Chat and notification delivery (#26056): a dead bot token or a run of
+	// dropped sends degrades the verdict instead of hiding in deduped logs.
+	if st, detail, ok := notificationDeliveryCheck(); ok {
+		checks[healthCheckNotificationDelivery] = map[string]any{"status": st, "detail": detail}
+		switch st {
+		case "fail":
+			failCount++
+			if overall == "ok" {
+				overall = "degraded"
+			}
+		case "warn":
+			if overall == "ok" {
+				overall = "degraded"
+			}
+		}
 	}
 
 	// 12. Queue trend (is work being processed?)
@@ -5162,7 +5274,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	s.statusMu.RUnlock()
 	payload := statusWithWebhooks{
 		statusWithWriteback:          snapshot,
-		Governor:                     frontendGovernorWithHold{FrontendGovernor: snapshot.Governor, ProducerHold: s.liveProducerHoldState()},
+		Governor:                     frontendGovernorWithHold{FrontendGovernor: snapshot.Governor, ProducerHold: s.producerHoldStatusFor(r)},
 		Webhooks:                     s.webhookHealthSnapshot(),
 		CIFailureSignals:             github.CIFailureSignals().Snapshot(),
 		MatrixEnabled:                s.currentMatrixConfig().Active(),
@@ -5174,6 +5286,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	payload.UpgradeProgress = s.upgradeProgress(status, now)
 	payload.Hotspots = s.HotspotStatusBlock()
+	payload.MergeTrains = s.MergeTrainStatusBlock()
 	// Child beads land straight in the architect's store (the daemon ingests
 	// the plan file the architect writes), which does not rebuild this snapshot. /api/plan/{id} reads the store
 	// live, so serving the snapshot's planning block made the two surfaces
@@ -6246,6 +6359,26 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 		fails++
 	}
 
+	// Required-check drift (hivecommons/pluk): branch protection names a
+	// context no workflow publishes, so the required check can never appear.
+	// One row per affected repo, naming the exact pair and the fix. This
+	// surface rides the authenticated status payload, so it may carry the
+	// per-repo detail the public /api/health/deep aggregate omits. An
+	// unreadable protection answer is a row too, marked "unknown" exactly as
+	// the deep endpoint marks it — never drift, and never a warn.
+	for _, f := range checkdrift.Findings() {
+		if f.Unknown {
+			checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "unknown", Detail: f.Summary()})
+			continue
+		}
+		detail := f.Summary()
+		for _, m := range f.Mismatches {
+			detail += ". " + m.Recommendation
+		}
+		checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "warn", Detail: detail})
+		warns++
+	}
+
 	if status != nil && status.RepoTargetMisconfigured {
 		checks = append(checks, check{Name: "repo_target", Status: "warn", Detail: status.RepoTargetIssue, Onboarding: true, GuideStep: GuideStepRepos})
 		warns++
@@ -6471,6 +6604,17 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 		}
 	}
 
+	// State lock files held elsewhere or replaced as stale (#26101). Counted,
+	// so the header pill shows it.
+	if st, detail, _, ok := fileLockHealth(time.Now()); ok {
+		checks = append(checks, check{Name: healthCheckFileLocks, Status: st, Detail: detail})
+		if st == "fail" {
+			fails++
+		} else {
+			warns++
+		}
+	}
+
 	// Per-agent UID isolation (#11713): a hive that should isolate agents but
 	// booted on the shared dev UID fails here so the hub raises its
 	// health-check-failing alert with the remedy in the detail.
@@ -6498,6 +6642,17 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 	// the header pill and DeepHealth — the hive works on polling.
 	if st, detail, _ := s.webhookHealthCheck(); st != "" {
 		checks = append(checks, check{Name: healthCheckWebhooks, Status: st, Detail: detail})
+	}
+
+	// Chat and notification delivery (#26056); see health_notification_delivery.go.
+	if st, detail, ok := notificationDeliveryCheck(); ok {
+		checks = append(checks, check{Name: healthCheckNotificationDelivery, Status: st, Detail: detail})
+		switch st {
+		case "fail":
+			fails++
+		case "warn":
+			warns++
+		}
 	}
 
 	// 8. Queue

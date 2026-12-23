@@ -125,8 +125,8 @@ func TestEnumerateActionable_IssueFilterRefusalNeverQueued(t *testing.T) {
 		stages[in.Number], _, _ = IssueStageFor(in, nil)
 		reasons[in.Number] = in.Reason
 	}
-	if stages[1] != stagelabels.Actionable || stages[2] != stagelabels.None || stages[3] != stagelabels.None {
-		t.Fatalf("stages = %v, want #1 010, #2 and #3 none", stages)
+	if stages[1] != stagelabels.Actionable || stages[2] != stagelabels.Excluded || stages[3] != stagelabels.Excluded {
+		t.Fatalf("stages = %v, want #1 010, #2 and #3 excluded", stages)
 	}
 	if reasons[2] != issueFilterReason {
 		t.Fatalf("#2 reason = %q, want %q", reasons[2], issueFilterReason)

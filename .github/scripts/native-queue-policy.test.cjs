@@ -17,6 +17,11 @@ const {
   PR_EVENTS, LEGACY_VERIFIER_EVENTS, HIVE_STATUS_CHECKS, HIVE_CREATOR_ENV, POLICY_CHECK_SOURCE,
   HIVE_GATE_CONFIG_ENV, HIVE_GATE_CONFIG_DEFAULT,
   hiveGateConfigPath, hiveCreatorLoginFromConfig, hiveCreatorLogin, assertHiveStatus, assertEvidence,
+  HIVE_UNRECORDED_PREFIX, hiveRecordingFailure, EvidenceTimeout, EVIDENCE_TIMEOUT_PREFIX,
+  EVIDENCE_WAIT_MINUTES, EVIDENCE_POLL_SECONDS, waitForEvidence,
+  EVIDENCE_POLL_BACKOFF, pollDelayMs, RateLimited, RateLimitExhausted, RATE_LIMIT_PREFIX, RATE_LIMIT_PRIMARY,
+  RATE_LIMIT_SECONDARY, RATE_LIMIT_DEFAULT_WAIT_SECONDS, RATE_LIMIT_RESET_PAD_SECONDS, rateLimitOf, isRateLimitError,
+  assertActionsProvenance,
 } = require('./native-queue-policy.cjs');
 
 // Hermetic: the workflow sets the variable from a repository variable and, on
@@ -1285,4 +1290,438 @@ test('a red sign-off provider names the multi-author rule; other providers do no
   assert.ok(!new ProviderVerdict('changelog-fragment-guard', 'failure', sha(11)).message.includes(SIGNOFF_RULE_HINT));
   // The verdict stays a hard failure: a legitimate multi-author PR is only blocked by a genuinely red provider.
   assert.equal(new ProviderVerdict('DCO', 'action_required', sha(11)).conclusion, 'action_required');
+});
+
+// --- a late or unrecorded hive status must not strand the check (#26079) ----
+
+// What the gate posts when it could not record PR Type or PR Issue.
+const UNRECORDED = 'The hive could not record PR Issue on this head; add or remove a label to retry. Not a verdict on the PR.';
+
+test('the recording-failure wording is the one the hive gate posts', () => {
+  const gate = fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'pkg', 'prgate', 'gate.go'), 'utf8');
+  assert.ok(gate.includes(`StatusDescription("${HIVE_UNRECORDED_PREFIX}"`),
+    'unrecordedWrapper in src/pkg/prgate/gate.go no longer starts with HIVE_UNRECORDED_PREFIX');
+  assert.ok(UNRECORDED.startsWith(HIVE_UNRECORDED_PREFIX));
+});
+
+test('hive status: the gate recording failure is pending evidence, every other red status stays a verdict', async () => {
+  const run = statuses => assertHiveStatus(statusGithub(statuses), repo, sha(11), VERIFY, HIVE_LOGIN);
+  await assert.rejects(run([status(1, 'failure', { description: UNRECORDED })]), error => {
+    assert.ok(error instanceof PendingEvidence);
+    assert.ok(!(error instanceof ProviderVerdict));
+    assert.equal(error.hiveRecordingFailure, true);
+    assert.match(error.message, /recording failure, not a verdict/);
+    assert.match(error.message, new RegExp(sha(11)));
+    return true;
+  });
+  // It never supplies evidence: a later success is still what passes.
+  await run([status(1, 'failure', { description: UNRECORDED }), status(2, 'success')]);
+  // Only that wording, only as a failure, only from the configured creator.
+  for (const red of [
+    status(1, 'failure'),
+    status(1, 'failure', { description: null }),
+    status(1, 'failure', { description: 'PR title has no type prefix' }),
+    status(1, 'failure', { description: `x ${UNRECORDED}` }),
+    status(1, 'error', { description: UNRECORDED }),
+  ]) {
+    await assert.rejects(run([red]), error => error instanceof ProviderVerdict && !(error instanceof PendingEvidence));
+  }
+  await assert.rejects(
+    run([status(9, 'failure', { description: UNRECORDED, creator: { login: 'github-actions[bot]', id: 41898282 } })]),
+    error => error instanceof PendingEvidence && !error.hiveRecordingFailure && /Missing hive verify PR contents/.test(error.message));
+  assert.equal(hiveRecordingFailure(undefined), false);
+  assert.equal(hiveRecordingFailure({ state: 'success', description: UNRECORDED }), false);
+});
+
+test('gate: a recording failure waits and is named; it does not hide a legacy verdict', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    for (const prEvent of PR_EVENTS) {
+      const unrecorded = fixture(prEvent);
+      removeRun(unrecorded, VERIFY);
+      unrecorded.state.statuses = [status(1, 'failure', { description: UNRECORDED })];
+      await assert.rejects(evaluate(unrecorded),
+        error => error instanceof PendingEvidence && /recording failure, not a verdict/.test(error.message));
+
+      // The same head passes once the gate posts the real status.
+      unrecorded.state.statuses.push(status(2, 'success'));
+      assert.match(await evaluate(unrecorded), /hive status accepted for verify PR contents/);
+
+      const legacyRed = fixture(prEvent);
+      legacyRed.state.runs.get(sha(11)).find(r => r.name === VERIFY).conclusion = 'failure';
+      legacyRed.state.statuses = [status(1, 'failure', { description: UNRECORDED })];
+      await assert.rejects(evaluate(legacyRed), error => error instanceof ProviderVerdict && error.provider === VERIFY);
+    }
+  });
+});
+
+// A clock the injected sleep advances, so the wait runs without real time.
+function fakeClock(perEvaluateMs = 0) {
+  const clock = { at: 1_000_000, slept: [], pending: [] };
+  clock.now = () => clock.at;
+  clock.sleep = async ms => { clock.slept.push(ms); clock.at += ms; };
+  clock.onPending = message => { clock.pending.push(message); clock.at += perEvaluateMs; };
+  return clock;
+}
+
+test('the evidence wait returns the verdict as soon as the hive status lands', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    const f = fixture('pull_request');
+    removeRun(f, VERIFY);
+    const clock = fakeClock();
+    const polls = 3;
+    clock.sleep = async ms => {
+      clock.slept.push(ms);
+      clock.at += ms;
+      if (clock.slept.length === polls) f.state.statuses = [status(1, 'success')];
+    };
+    const verdict = await waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep });
+    assert.match(verdict, /hive status accepted for verify PR contents/);
+    assert.deepEqual(clock.slept, Array(polls).fill(EVIDENCE_POLL_SECONDS * 1000));
+    assert.equal(clock.pending.length, polls);
+    assert.ok(clock.pending.every(m => /Missing verify PR contents/.test(m)));
+  });
+});
+
+test('the evidence wait ends as a named timeout inside its wall-clock budget, however slow each poll is', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    const budgetMs = EVIDENCE_WAIT_MINUTES * 60 * 1000;
+    // 3s of API reads per poll is what made 90 polls outlast the job timeout.
+    for (const perEvaluateMs of [0, 3000, 45000]) {
+      const f = fixture('pull_request');
+      removeRun(f, VERIFY);
+      const clock = fakeClock(perEvaluateMs);
+      const started = clock.at;
+      await assert.rejects(
+        waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+        error => {
+          assert.ok(error instanceof EvidenceTimeout);
+          assert.ok(!(error instanceof PendingEvidence) && !(error instanceof ProviderVerdict));
+          assert.ok(error.message.startsWith(`${EVIDENCE_TIMEOUT_PREFIX} after ${EVIDENCE_WAIT_MINUTES} min: `));
+          assert.match(error.message, new RegExp(`Missing verify PR contents on ${sha(11)}`));
+          assert.match(error.message, /not a verdict on the PR and no source change is requested/);
+          assert.equal(error.pending, `Missing verify PR contents on ${sha(11)}`);
+          assert.ok(error.cause instanceof PendingEvidence);
+          return true;
+        });
+      assert.ok(clock.at - started <= budgetMs, `waited ${clock.at - started}ms of a ${budgetMs}ms budget`);
+      assert.ok(clock.slept.length > 0);
+    }
+    // With instant polls the whole budget is used: one poll per interval.
+    const f = fixture('pull_request');
+    removeRun(f, VERIFY);
+    const clock = fakeClock();
+    await assert.rejects(waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }), EvidenceTimeout);
+    // The polls back off on the schedule in EVIDENCE_POLL_BACKOFF, so a
+    // provider that never reports is read far fewer times than once per 15s.
+    const expected = [];
+    for (let elapsed = 0; elapsed + pollDelayMs(elapsed) <= budgetMs; elapsed += pollDelayMs(elapsed)) {
+      expected.push(pollDelayMs(elapsed));
+    }
+    assert.deepEqual(clock.slept, expected);
+    assert.equal(expected[0], EVIDENCE_POLL_SECONDS * 1000);
+    assert.equal(expected.at(-1), EVIDENCE_POLL_BACKOFF.at(-1)[0] * 1000);
+    assert.ok(expected.length < budgetMs / (EVIDENCE_POLL_SECONDS * 1000) / 2,
+      `${expected.length} polls is not under half of one per ${EVIDENCE_POLL_SECONDS}s`);
+  });
+});
+
+test('the poll interval only grows, on the documented steps, and never drops below the first interval', () => {
+  const minute = 60 * 1000;
+  assert.deepEqual(EVIDENCE_POLL_BACKOFF[0], [EVIDENCE_POLL_SECONDS, 0]);
+  for (let i = 1; i < EVIDENCE_POLL_BACKOFF.length; i++) {
+    assert.ok(EVIDENCE_POLL_BACKOFF[i][0] > EVIDENCE_POLL_BACKOFF[i - 1][0]);
+    assert.ok(EVIDENCE_POLL_BACKOFF[i][1] > EVIDENCE_POLL_BACKOFF[i - 1][1]);
+    assert.ok(EVIDENCE_POLL_BACKOFF[i][1] < EVIDENCE_WAIT_MINUTES);
+  }
+  for (const [seconds, fromMinute] of EVIDENCE_POLL_BACKOFF) {
+    assert.equal(pollDelayMs(fromMinute * minute), seconds * 1000);
+    if (fromMinute > 0) assert.ok(pollDelayMs(fromMinute * minute - 1) < seconds * 1000);
+  }
+  assert.equal(pollDelayMs(EVIDENCE_WAIT_MINUTES * minute), EVIDENCE_POLL_BACKOFF.at(-1)[0] * 1000);
+  // A caller that asks for a slower first interval is never polled faster.
+  assert.equal(pollDelayMs(0, 45 * 1000), 45 * 1000);
+  assert.equal(pollDelayMs(3 * minute, 45 * 1000), 45 * 1000);
+  assert.equal(pollDelayMs(10 * minute, 45 * 1000), 60 * 1000);
+});
+
+// What Octokit throws for a refused request: the status, GitHub's wording and
+// the response headers, lower-cased.
+const refused = (status, message, headers = {}) =>
+  Object.assign(new Error(message), { status, response: { headers } });
+const PRIMARY_WORDING = 'API rate limit exceeded for installation. If you reach out to GitHub Support for help, ' +
+  'please include the request ID 0000:000000:000000:000000:00000000 and timestamp 2026-12-22 14:02:31 UTC.';
+const SECONDARY_WORDING = 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.';
+
+test('rateLimitOf recognises primary and secondary limits and nothing else', () => {
+  const nowMs = 1_700_000_000_000;
+  const resetIn = seconds => String(nowMs / 1000 + seconds);
+  // Primary: the reset header names when the budget returns.
+  assert.deepEqual(
+    rateLimitOf(refused(403, PRIMARY_WORDING, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': resetIn(600) }), nowMs),
+    { kind: RATE_LIMIT_PRIMARY, retryAtMs: nowMs + 600 * 1000 });
+  // The headers alone are enough, whatever the wording, and so is a 429.
+  assert.deepEqual(
+    rateLimitOf(refused(429, 'Forbidden', { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': resetIn(30) }), nowMs),
+    { kind: RATE_LIMIT_PRIMARY, retryAtMs: nowMs + 30 * 1000 });
+  // The wording alone is enough; with no reset named the default wait applies.
+  const fallback = nowMs + RATE_LIMIT_DEFAULT_WAIT_SECONDS * 1000;
+  assert.deepEqual(rateLimitOf(refused(403, PRIMARY_WORDING), nowMs), { kind: RATE_LIMIT_PRIMARY, retryAtMs: fallback });
+  // A reset already in the past is not a time to retry at.
+  assert.deepEqual(
+    rateLimitOf(refused(403, PRIMARY_WORDING, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': resetIn(-5) }), nowMs),
+    { kind: RATE_LIMIT_PRIMARY, retryAtMs: fallback });
+  // Secondary: retry-after, or the default wait when it is absent.
+  assert.deepEqual(rateLimitOf(refused(403, SECONDARY_WORDING, { 'retry-after': '90' }), nowMs),
+    { kind: RATE_LIMIT_SECONDARY, retryAtMs: nowMs + 90 * 1000 });
+  assert.deepEqual(rateLimitOf(refused(429, 'Too Many Requests', { 'retry-after': '7' }), nowMs),
+    { kind: RATE_LIMIT_SECONDARY, retryAtMs: nowMs + 7 * 1000 });
+  assert.deepEqual(rateLimitOf(refused(403, SECONDARY_WORDING), nowMs), { kind: RATE_LIMIT_SECONDARY, retryAtMs: fallback });
+  // Both named: the later one, since both must have passed.
+  assert.deepEqual(
+    rateLimitOf(refused(403, PRIMARY_WORDING,
+      { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': resetIn(600), 'retry-after': '20' }), nowMs),
+    { kind: RATE_LIMIT_PRIMARY, retryAtMs: nowMs + 600 * 1000 });
+  // A budget that is not spent does not make a reset header a rate limit.
+  assert.equal(rateLimitOf(refused(403, 'Resource not accessible by integration',
+    { 'x-ratelimit-remaining': '4000', 'x-ratelimit-reset': resetIn(600) }), nowMs), null);
+  // Not a rate limit: a permission 403, a missing ref, a 5xx, a non-HTTP failure.
+  for (const error of [
+    refused(403, 'Resource not accessible by integration'),
+    refused(403, 'Forbidden', { 'x-ratelimit-remaining': '', 'retry-after': '' }),
+    refused(404, PRIMARY_WORDING, { 'x-ratelimit-remaining': '0' }),
+    refused(500, SECONDARY_WORDING, { 'retry-after': '5' }),
+    new Error(PRIMARY_WORDING), undefined, null,
+  ]) {
+    assert.equal(rateLimitOf(error, nowMs), null);
+    assert.equal(isRateLimitError(error), false);
+  }
+  assert.equal(isRateLimitError(refused(403, PRIMARY_WORDING)), true);
+  assert.equal(isRateLimitError(new RateLimited({ kind: RATE_LIMIT_PRIMARY, retryAtMs: nowMs }, new Error('x'))), true);
+});
+
+// Fail the nth and later check-run listings with error until clear() is called.
+function limitChecks(f, error, from = 1) {
+  const paginate = f.github.paginate;
+  const state = { limited: true, refusedReads: 0, checkReads: 0 };
+  f.github.paginate = async (method, args) => {
+    if (method === 'checks') {
+      state.checkReads++;
+      if (state.limited && state.checkReads >= from) {
+        state.refusedReads++;
+        throw error;
+      }
+    }
+    return paginate(method, args);
+  };
+  state.clear = () => { state.limited = false; };
+  return state;
+}
+
+test('a rate-limited read is pending evidence, never a verdict, on both events', async () => {
+  for (const eventName of [...PR_EVENTS, 'merge_group']) {
+    const f = fixture(eventName);
+    const nowMs = 2_000_000_000_000;
+    const limited = limitChecks(f, refused(403, PRIMARY_WORDING,
+      { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(nowMs / 1000 + 120) }));
+    await assert.rejects(evaluate({ ...f, now: () => nowMs }), error => {
+      assert.ok(error instanceof RateLimited && error instanceof PendingEvidence);
+      assert.ok(!(error instanceof ProviderVerdict) && !(error instanceof EvidenceTimeout));
+      assert.equal(error.kind, RATE_LIMIT_PRIMARY);
+      assert.equal(error.retryAtMs, nowMs + 120 * 1000);
+      assert.equal(error.cause.status, 403);
+      assert.match(error.message, /GitHub API primary rate limit \(API rate limit exceeded for installation/);
+      return true;
+    });
+    limited.clear();
+    assert.match(await evaluate(f), /policy providers succeeded|validated all/);
+  }
+});
+
+test('the evidence wait sleeps to the reset GitHub named and then returns the verdict', async () => {
+  for (const [headers, message, waitSeconds] of [
+    [{ 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': 'RESET' }, PRIMARY_WORDING, 400],
+    [{ 'retry-after': '75' }, SECONDARY_WORDING, 75],
+  ]) {
+    const f = fixture('pull_request');
+    const clock = fakeClock();
+    if (headers['x-ratelimit-reset']) headers['x-ratelimit-reset'] = String(clock.at / 1000 + waitSeconds);
+    const limited = limitChecks(f, refused(403, message, headers));
+    const sleep = clock.sleep;
+    clock.sleep = async ms => { await sleep(ms); limited.clear(); };
+    const verdict = await waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep });
+    assert.match(verdict, /policy providers succeeded/);
+    // One sleep, to just past the reset: the budget is not probed on the way.
+    assert.deepEqual(clock.slept, [(waitSeconds + RATE_LIMIT_RESET_PAD_SECONDS) * 1000]);
+    assert.equal(limited.refusedReads, 1);
+    assert.match(clock.pending[0], /rate limit .*budget returns at /);
+  }
+});
+
+test('a short retry-after never polls faster than the evidence poll', async () => {
+  const f = fixture('pull_request');
+  const clock = fakeClock();
+  const limited = limitChecks(f, refused(429, SECONDARY_WORDING, { 'retry-after': '1' }));
+  const sleep = clock.sleep;
+  clock.sleep = async ms => { await sleep(ms); limited.clear(); };
+  await waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep });
+  assert.deepEqual(clock.slept, [EVIDENCE_POLL_SECONDS * 1000]);
+});
+
+test('a reset past the wait ends as the named rate-limit failure at once, not as a verdict or a timeout', async () => {
+  const budgetSeconds = EVIDENCE_WAIT_MINUTES * 60;
+  for (const eventName of ['pull_request', 'merge_group']) {
+    const f = fixture(eventName);
+    const clock = fakeClock();
+    const reset = clock.at / 1000 + budgetSeconds;
+    limitChecks(f, refused(403, PRIMARY_WORDING, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) }));
+    await assert.rejects(
+      waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+      error => {
+        assert.ok(error instanceof RateLimitExhausted);
+        assert.ok(!(error instanceof PendingEvidence) && !(error instanceof EvidenceTimeout) && !(error instanceof ProviderVerdict));
+        assert.ok(error.message.startsWith(`${RATE_LIMIT_PREFIX}: `));
+        // The hive matches this wording, lower-cased, to read the failed job as
+        // infrastructure (apiRateLimitSignatures in src/pkg/github/ci_git_transport.go).
+        assert.ok(error.message.toLowerCase().startsWith('rate limited: the github api '));
+        assert.match(error.message, new RegExp(`returns at ${new Date(reset * 1000).toISOString().replace('.', '\\.')}`));
+        assert.match(error.message, /not a verdict on the PR and no source change is requested/);
+        assert.equal(error.kind, RATE_LIMIT_PRIMARY);
+        assert.equal(error.retryAtMs, reset * 1000);
+        assert.ok(error.cause instanceof RateLimited);
+        return true;
+      });
+    // Nothing is gained by holding the runner: it ends without sleeping.
+    assert.deepEqual(clock.slept, []);
+  }
+  // The last reset that still fits is waited for; one second later is not.
+  for (const [slack, fits] of [[0, true], [1, false]]) {
+    const f = fixture('pull_request');
+    const clock = fakeClock();
+    const reset = clock.at / 1000 + budgetSeconds - RATE_LIMIT_RESET_PAD_SECONDS + slack;
+    const limited = limitChecks(f, refused(403, PRIMARY_WORDING, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) }));
+    const sleep = clock.sleep;
+    clock.sleep = async ms => { await sleep(ms); limited.clear(); };
+    const wait = waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep });
+    if (fits) assert.match(await wait, /policy providers succeeded/);
+    else await assert.rejects(wait, RateLimitExhausted);
+  }
+});
+
+test('a rate limit that outlasts every retry ends as the named rate-limit failure inside the budget', async () => {
+  const f = fixture('pull_request');
+  const clock = fakeClock();
+  const started = clock.at;
+  // No reset named: each refusal waits the default, until the budget is spent.
+  const limited = limitChecks(f, refused(403, SECONDARY_WORDING));
+  await assert.rejects(waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+    error => error instanceof RateLimitExhausted && error.kind === RATE_LIMIT_SECONDARY);
+  assert.ok(clock.at - started <= EVIDENCE_WAIT_MINUTES * 60 * 1000);
+  assert.ok(clock.slept.length > 1 && clock.slept.every(ms => ms >= RATE_LIMIT_DEFAULT_WAIT_SECONDS * 1000));
+  assert.equal(limited.refusedReads, clock.slept.length + 1);
+});
+
+test('a rate limit never turns a verdict green: the red provider is still the answer after the reset', async () => {
+  const f = fixture('pull_request');
+  f.state.runs.get(sha(11)).find(r => r.name === 'changelog-fragment-guard').conclusion = 'failure';
+  const clock = fakeClock();
+  const limited = limitChecks(f, refused(403, SECONDARY_WORDING, { 'retry-after': '30' }));
+  const sleep = clock.sleep;
+  clock.sleep = async ms => { await sleep(ms); limited.clear(); };
+  await assert.rejects(waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+    error => error instanceof ProviderVerdict && error.provider === 'changelog-fragment-guard');
+  assert.equal(clock.slept.length, 1);
+});
+
+test('the evidence wait binds each finished provider once, not once per poll', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    const f = fixture('pull_request');
+    removeRun(f, VERIFY);
+    const reads = { workflowRuns: 0, jobs: 0 };
+    const getWorkflowRun = f.github.rest.actions.getWorkflowRun;
+    f.github.rest.actions.getWorkflowRun = async args => { reads.workflowRuns++; return getWorkflowRun(args); };
+    const paginate = f.github.paginate;
+    f.github.paginate = async (method, args) => {
+      if (method === 'jobs') reads.jobs++;
+      return paginate(method, args);
+    };
+    const clock = fakeClock();
+    const polls = 5;
+    clock.sleep = async ms => {
+      clock.slept.push(ms);
+      clock.at += ms;
+      if (clock.slept.length === polls) f.state.statuses = [status(1, 'success')];
+    };
+    await waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep });
+    // gate, changelog-fragment-guard and the squash sign-off are Actions
+    // providers: one workflow-run read and one job listing each, in all.
+    const actionsProviders = Object.entries(POLICY_CHECKS).filter(([name, source]) => source && name !== VERIFY).length;
+    assert.equal(reads.workflowRuns, actionsProviders);
+    assert.equal(reads.jobs, actionsProviders);
+    // The hive status is still read on every poll: only bindings are kept.
+    assert.equal(f.state.statusReads, polls + 1);
+  });
+});
+
+test('a kept binding is never reused for another check run, conclusion or head', async () => {
+  const f = fixture('pull_request');
+  const repo = f.context.repo;
+  const head = sha(11);
+  const runs = f.state.runs.get(head);
+  f.state.workflowHead = head;
+  const gate = runs.find(r => r.name === 'gate');
+  const proven = new Set();
+  await assertActionsProvenance(f.github, repo, 1, head, gate, POLICY_CHECKS.gate, new Map(), proven);
+  assert.equal(proven.size, 1);
+  // The same question again makes no read at all.
+  const none = { rest: { actions: { getWorkflowRun: async () => { throw new Error('read'); } } }, paginate: async () => { throw new Error('read'); } };
+  await assertActionsProvenance(none, repo, 1, head, gate, POLICY_CHECKS.gate, new Map(), proven);
+  // Anything else about the check run is a new question and is read again.
+  for (const other of [
+    { ...gate, id: gate.id + 1 },
+    { ...gate, conclusion: 'failure' },
+    { ...gate, check_suite: { id: 1 } },
+    { ...gate, details_url: 'https://github.com/acme/widget/actions/runs/1001/job/1' },
+  ]) {
+    await assert.rejects(assertActionsProvenance(none, repo, 1, head, other, POLICY_CHECKS.gate, new Map(), proven), /read/);
+  }
+  await assert.rejects(assertActionsProvenance(none, repo, 1, sha(12), gate, POLICY_CHECKS.gate, new Map(), proven), /read/);
+  await assert.rejects(assertActionsProvenance(none, repo, 2, head, gate, POLICY_CHECKS.gate, new Map(), proven), /read/);
+  await assert.rejects(
+    assertActionsProvenance(none, repo, 1, head, gate, ['feedback.yml', ['pull_request']], new Map(), proven), /read/);
+  // A binding that fails is not kept, and without a set nothing is kept.
+  const bad = new Set();
+  await assert.rejects(
+    assertActionsProvenance(f.github, repo, 1, head, { ...gate, check_suite: { id: 1 } }, POLICY_CHECKS.gate, new Map(), bad),
+    /Check suite\/job identity mismatch/);
+  assert.equal(bad.size, 0);
+  await assertActionsProvenance(f.github, repo, 1, head, gate, POLICY_CHECKS.gate, new Map());
+});
+
+test('the evidence wait never waits on a verdict or a plain error', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    const red = fixture('pull_request');
+    removeRun(red, VERIFY);
+    red.state.statuses = [status(1, 'failure', { description: 'PR title has no type prefix' })];
+    const clock = fakeClock();
+    await assert.rejects(waitForEvidence({ ...red, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+      error => error instanceof ProviderVerdict && !(error instanceof EvidenceTimeout));
+    assert.deepEqual(clock.slept, []);
+
+    const draft = fixture('pull_request');
+    draft.state.prs[0].draft = true;
+    await assert.rejects(waitForEvidence({ ...draft, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+      error => !(error instanceof EvidenceTimeout) && /is a draft/.test(error.message));
+    assert.deepEqual(clock.slept, []);
+  });
+});
+
+test('a recording failure that never clears ends as the named timeout, not as a PR verdict', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    const f = fixture('pull_request');
+    removeRun(f, VERIFY);
+    f.state.statuses = [status(1, 'failure', { description: UNRECORDED })];
+    const clock = fakeClock();
+    await assert.rejects(waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+      error => error instanceof EvidenceTimeout && /recording failure, not a verdict/.test(error.message));
+  });
 });

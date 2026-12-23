@@ -181,6 +181,8 @@ func stageTrackerStagePhrase(stage stagelabels.Stage) string {
 		return "open for discussion"
 	case stagelabels.Claimed:
 		return "claimed"
+	case stagelabels.Excluded:
+		return "open"
 	case stagelabels.PRInProgress:
 		return "a PR in progress"
 	case stagelabels.CoveredByPR:

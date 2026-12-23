@@ -1,0 +1,407 @@
+package dashboard
+
+// Owner-assigned ClankeR reviews (hivecommons/hive#25133).
+//
+// An owner who picks "Acting as -> reviewer" on a contributor card puts that
+// contributor's connected relay on the ClankeR path for the reviewer role
+// (SetAssignedAgentRole / the connect path in contribute_ws.go). On its next
+// ready such a relay is offered one PR from the hive's review queue as a
+// clanker_review_assign frame, modelled on the eval task: no claim on an
+// issue, no lease and no GitHub credential travel with it. The relay reviews a
+// credential-free checkout and answers with clanker_review_result; the hub
+// posts the review itself through SubmitExternalVerdict, as the connection's
+// server-verified login, so every review.external_verdicts rule applies.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+)
+
+// Frame and capability names for owner-assigned ClankeR reviews.
+const (
+	clankerReviewAssignType   = "clanker_review_assign"
+	clankerReviewResultType   = "clanker_review_result"
+	capClankerReviewV1        = "clanker_review_v1" // relay capability (relay_capabilities)
+	clankerReviewTaskIDPrefix = "crv-"
+	clankerReviewRole         = "reviewer"
+	clankerReviewSkipFor      = time.Hour
+	clankerReviewOfferTTL     = 2 * time.Hour
+	clankerReviewSubmitWait   = 60 * time.Second
+)
+
+const (
+	clankerReviewTooOldMessage = "this relay is too old to review pull requests; it will take review work after its next automatic update"
+	clankerReviewNoWorkMessage = "no review-queue pull request in a repository your external-verdict grant covers"
+)
+
+type clankerReviewOffer struct {
+	TaskID    string
+	ConnID    string
+	Repo      string
+	Number    int
+	HeadSHA   string
+	Login     string
+	OfferedAt time.Time
+}
+
+// clankerReviewSkipKey names one PR head for one login.
+func clankerReviewSkipKey(login, repo string, number int, head string) string {
+	return fmt.Sprintf("%s|%s#%d@%s", strings.ToLower(strings.TrimSpace(login)), strings.ToLower(strings.TrimSpace(repo)), number, strings.TrimSpace(head))
+}
+
+// isClankerReviewer reports whether c is admitted on the ClankeR path for the
+// reviewer role, the only connections offerClankerReviewTask serves.
+func (h *ContributeWSHub) isClankerReviewer(c *ContributorConnection) bool {
+	if h == nil || c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.clankerAgent && normalizeAgentRole(c.role) == clankerReviewRole
+}
+
+// clankerReviewQueueEntries is the review queue the offer walks, in rank order.
+func (h *ContributeWSHub) clankerReviewQueueEntries(now time.Time) ([]ghpkg.ReviewQueueEntry, error) {
+	if h.clankerReviewQueue != nil {
+		return h.clankerReviewQueue(now)
+	}
+	if h.server == nil {
+		return nil, fmt.Errorf("no hive server")
+	}
+	snapshot, err := h.server.reviewQueueSnapshot(now)
+	if err != nil {
+		return nil, err
+	}
+	return snapshot.Queue, nil
+}
+
+// pruneClankerReviewLocked drops expired offers (releasing their claims) and
+// expired skips. The caller holds clankerReviewMu.
+func (h *ContributeWSHub) pruneClankerReviewLocked(now time.Time) []clankerReviewOffer {
+	var expired []clankerReviewOffer
+	for id, offer := range h.clankerReviewOffers {
+		if now.Sub(offer.OfferedAt) > clankerReviewOfferTTL {
+			expired = append(expired, offer)
+			delete(h.clankerReviewOffers, id)
+		}
+	}
+	for key, until := range h.clankerReviewSkips {
+		if !now.Before(until) {
+			delete(h.clankerReviewSkips, key)
+		}
+	}
+	return expired
+}
+
+// releaseClankerReviewClaim frees the lane claim an offer took.
+func (h *ContributeWSHub) releaseClankerReviewClaim(offer clankerReviewOffer) {
+	if h.server == nil {
+		return
+	}
+	h.server.clankerLaneClaims().Release(clankerReviewRole, offer.Repo, offer.Number, offer.Login)
+}
+
+// renewClankerReviewClaims extends the lane claims of the offers this
+// connection is working on. The heartbeat calls it, so a claim lives as long
+// as its relay is connected and lapses on its own after a disconnect.
+func (h *ContributeWSHub) renewClankerReviewClaims(c *ContributorConnection) {
+	if h == nil || h.server == nil || c == nil {
+		return
+	}
+	c.mu.Lock()
+	connID := c.connID
+	c.mu.Unlock()
+	if connID == "" {
+		return
+	}
+	var offers []clankerReviewOffer
+	h.clankerReviewMu.Lock()
+	for _, offer := range h.clankerReviewOffers {
+		if offer.ConnID == connID {
+			offers = append(offers, offer)
+		}
+	}
+	h.clankerReviewMu.Unlock()
+	for _, offer := range offers {
+		h.server.clankerLaneClaims().Renew(clankerReviewRole, offer.Repo, offer.Number, offer.Login)
+	}
+}
+
+// releaseClankerReviewOffer forgets an offer and releases its claim. Used
+// when the assign frame cannot be sent and when the relay declines it.
+func (h *ContributeWSHub) releaseClankerReviewOffer(taskID string) {
+	if h == nil || taskID == "" {
+		return
+	}
+	h.clankerReviewMu.Lock()
+	offer, ok := h.clankerReviewOffers[taskID]
+	if ok {
+		delete(h.clankerReviewOffers, taskID)
+	}
+	h.clankerReviewMu.Unlock()
+	if ok {
+		h.releaseClankerReviewClaim(offer)
+	}
+}
+
+// skipClankerReview keeps one PR head away from one login for
+// clankerReviewSkipFor, after that login failed to review it.
+func (h *ContributeWSHub) skipClankerReview(offer clankerReviewOffer, now time.Time) {
+	h.clankerReviewMu.Lock()
+	if h.clankerReviewSkips == nil {
+		h.clankerReviewSkips = map[string]time.Time{}
+	}
+	h.clankerReviewSkips[clankerReviewSkipKey(offer.Login, offer.Repo, offer.Number, offer.HeadSHA)] = now.Add(clankerReviewSkipFor)
+	h.clankerReviewMu.Unlock()
+}
+
+func newClankerReviewTaskID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return clankerReviewTaskIDPrefix + fmt.Sprintf("%016x", time.Now().UnixNano())
+	}
+	return clankerReviewTaskIDPrefix + hex.EncodeToString(b[:])
+}
+
+// offerClankerReviewTask picks the first review-queue PR this reviewer
+// ClankeR may review and returns its clanker_review_assign frame, or a
+// task_unavailable saying why there is none. It never falls through to issue
+// selection or eval.
+func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now time.Time) *WSMessage {
+	c.mu.Lock()
+	capable := c.capabilities != nil && c.capabilities.DeclaresCapability(capClankerReviewV1)
+	busy := c.currentTask != nil || c.quotaHeld || c.loginHeld
+	login := ""
+	if c.profile != nil {
+		login = c.profile.GitHubUsername
+	}
+	connID := c.connID
+	c.mu.Unlock()
+	if !capable {
+		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
+		msg.Message = clankerReviewTooOldMessage
+		return msg
+	}
+	if busy || login == "" {
+		return h.taskUnavailable(taskUnavailableNoMatchingWork)
+	}
+	// The connection-level gates of selectTask apply to reviews too.
+	if reason := repoScopeGateReason(c); reason != "" {
+		return h.taskUnavailable(reason)
+	}
+	if msg := h.modelPendingGate(c); msg != nil {
+		return msg
+	}
+
+	// A relay asks for work only when it holds none, so an offer still booked
+	// for this connection was lost on the relay side: free its claim.
+	h.clankerReviewMu.Lock()
+	if h.clankerReviewOffers == nil {
+		h.clankerReviewOffers = map[string]clankerReviewOffer{}
+	}
+	stale := h.pruneClankerReviewLocked(now)
+	for id, offer := range h.clankerReviewOffers {
+		if connID != "" && offer.ConnID == connID {
+			stale = append(stale, offer)
+			delete(h.clankerReviewOffers, id)
+		}
+	}
+	skips := make(map[string]bool, len(h.clankerReviewSkips))
+	for key := range h.clankerReviewSkips {
+		skips[key] = true
+	}
+	h.clankerReviewMu.Unlock()
+	for _, offer := range stale {
+		h.releaseClankerReviewClaim(offer)
+	}
+
+	queue, err := h.clankerReviewQueueEntries(now)
+	if err != nil {
+		h.logger.Warn("[contribute-ws] clanker review queue unavailable", "username", login, "error", err)
+		return h.taskUnavailable(taskUnavailableHubNotReady)
+	}
+	var cfg *config.Config
+	if h.server != nil && h.server.deps != nil {
+		cfg = h.server.deps.Config
+	}
+	if cfg == nil || h.server == nil {
+		return h.taskUnavailable(taskUnavailableHubNotReady)
+	}
+	if cfg.Hub.ContributeSuspended {
+		return h.taskUnavailable(taskUnavailableContributionSuspended)
+	}
+	repoScope := acknowledgedRepoScope(c)
+	claims := h.server.clankerLaneClaims()
+	var chosen *ghpkg.ReviewQueueEntry
+	for i := range queue {
+		entry := queue[i]
+		if entry.Reviewed || !entry.PendingSince.IsZero() || entry.Held || entry.HeadSHA == "" {
+			continue
+		}
+		if strings.EqualFold(entry.Author, login) {
+			continue
+		}
+		if !repoScope.allows(repoScopeID(repoScopeDefaultForge, repoScopeDefaultHost, entry.Repo)) {
+			continue
+		}
+		// The same grant scopes the verdict route enforces decide which PRs
+		// this login's owner-assigned ClankeR may pick up, so an @managed or
+		// owner/* grant covers the review lane too.
+		if ok, _ := cfg.Review.ExternalVerdicts.Allowed(login, entry.Repo, cfg.ManagedRepos()); !ok {
+			continue
+		}
+		if skips[clankerReviewSkipKey(login, entry.Repo, entry.Number, entry.HeadSHA)] {
+			continue
+		}
+		// A live claim means someone is reviewing this PR, also when the
+		// holder is another relay of this login.
+		if _, held := claims.liveClaim(clankerReviewRole, entry.Repo, entry.Number); held {
+			continue
+		}
+		if !h.server.claimRelayReview(entry.Repo, entry.Number, login) {
+			continue
+		}
+		chosen = &entry
+		break
+	}
+	if chosen == nil {
+		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
+		msg.Message = clankerReviewNoWorkMessage
+		return msg
+	}
+	taskID := newClankerReviewTaskID()
+	h.clankerReviewMu.Lock()
+	h.clankerReviewOffers[taskID] = clankerReviewOffer{
+		TaskID:    taskID,
+		ConnID:    connID,
+		Repo:      chosen.Repo,
+		Number:    chosen.Number,
+		HeadSHA:   chosen.HeadSHA,
+		Login:     login,
+		OfferedAt: now,
+	}
+	h.clankerReviewMu.Unlock()
+	h.logger.Info("[contribute-ws] clanker review offered",
+		"username", login, "task", taskID, "repo", chosen.Repo, "number", chosen.Number, "head", chosen.HeadSHA)
+	url := chosen.URL
+	if url == "" {
+		url = fmt.Sprintf("https://github.com/%s/pull/%d", chosen.Repo, chosen.Number)
+	}
+	return &WSMessage{
+		Type:    clankerReviewAssignType,
+		Seq:     h.nextSeq(),
+		Kind:    "clanker-review",
+		TaskID:  taskID,
+		Repo:    chosen.Repo,
+		Number:  chosen.Number,
+		HeadSHA: chosen.HeadSHA,
+		Title:   chosen.Title,
+		URL:     url,
+		// The relay's repository-scope check identifies the repository by
+		// forge and host; the review route is GitHub only.
+		Forge:  config.ForgeGitHub,
+		Host:   "github.com",
+		Prompt: clankerReviewPrompt(*chosen),
+	}
+}
+
+// clankerReviewPrompt is the one-PR, correctness-only review brief.
+func clankerReviewPrompt(entry ghpkg.ReviewQueueEntry) string {
+	ref := fmt.Sprintf("%s#%d", entry.Repo, entry.Number)
+	return fmt.Sprintf(`You are reviewing exactly one pull request for a hive: %s %q at head %s.
+The checkout at the path given below is already at that head. Read the change with git (git log origin/HEAD..HEAD, git diff origin/HEAD...HEAD). Do not pick other work.
+
+Hard rules:
+- Do not push, comment, approve, request changes, merge, close, or edit labels. You have no GitHub credential; the hive posts your review.
+- Judge correctness: does the change do what its title and commits say, without breaking anything? If you cannot verify a finding, drop it. Do not invent evidence.
+- Write exactly one JSON object to the verdict file named below, shaped like:
+  {"lane":"review-swarm","kind":"review","perspective":"correctness","verdict":"approve","repo":"%s","number":%d,"head_sha":"%s","summary":"one paragraph: the judgement and why","findings":[{"title":"short title","severity":"high","summary":"mechanism and consequence","file":"path/to/file","line":1}],"prs_opened":[],"beads_filed":[]}
+  verdict is one of approve, changes_requested, requires_human, reject. repo, number and head_sha must be exactly the values above.
+- Write the review comment for the PR, in Markdown, to the comment file named below.
+When both files are written, exit.
+`, ref, entry.Title, entry.HeadSHA, entry.Repo, entry.Number, entry.HeadSHA)
+}
+
+// submitClankerReviewVerdict posts one review through the external-verdict
+// route. Tests replace it with clankerReviewSubmit.
+func (h *ContributeWSHub) submitClankerReviewVerdict(ctx context.Context, req ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error) {
+	if h.clankerReviewSubmit != nil {
+		return h.clankerReviewSubmit(ctx, req)
+	}
+	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+		return ghpkg.ExternalVerdictResult{Reason: "review verdict recording is not available on this hive"}, nil
+	}
+	h.server.installExternalReviewerGrant()
+	return h.server.deps.GHClient.SubmitExternalVerdict(ctx, req)
+}
+
+// handleClankerReviewResult takes a relay's clanker_review_result. Only the
+// connection's own login can answer its own offer, for the PR it was
+// offered; the hub then submits the verdict as that login, off the read loop.
+func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
+	h := s.h
+	if s.contributor == nil {
+		return
+	}
+	login := decisionUsername(s.contributor)
+	h.clankerReviewMu.Lock()
+	offer, ok := h.clankerReviewOffers[msg.TaskID]
+	matches := ok && strings.EqualFold(offer.Login, login) &&
+		strings.EqualFold(strings.TrimSpace(msg.Repo), offer.Repo) && msg.Number == offer.Number
+	if matches {
+		delete(h.clankerReviewOffers, msg.TaskID)
+	}
+	h.clankerReviewMu.Unlock()
+	if !matches {
+		h.logger.Warn("[contribute-ws] clanker_review_result matches no offer",
+			"username", login, "task", msg.TaskID, "repo", msg.Repo, "number", msg.Number)
+		h.recordDecision(login, decisionRefused, msg.TaskID, "", 0,
+			"clanker_review_result matches no offer for this contributor")
+		return
+	}
+	now := time.Now()
+	if msg.Result == "failed" || strings.TrimSpace(msg.ReviewReport) == "" {
+		h.skipClankerReview(offer, now)
+		h.releaseClankerReviewClaim(offer)
+		h.logger.Info("[contribute-ws] clanker review failed",
+			"username", login, "task", offer.TaskID, "repo", offer.Repo, "number", offer.Number,
+			"reason", truncateFailureReason(msg.Reason))
+		return
+	}
+	req := ghpkg.ExternalVerdictRequest{
+		Repo:    offer.Repo,
+		Number:  offer.Number,
+		HeadSHA: offer.HeadSHA,
+		Login:   offer.Login,
+		Body:    msg.ReviewBody,
+		Report:  msg.ReviewReport,
+	}
+	submit := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), clankerReviewSubmitWait)
+		defer cancel()
+		defer h.releaseClankerReviewClaim(offer)
+		out, err := h.submitClankerReviewVerdict(ctx, req)
+		reason := out.Reason
+		if err != nil && reason == "" {
+			reason = err.Error()
+		}
+		h.logger.Info("[contribute-ws] clanker review submitted",
+			"username", offer.Login, "task", offer.TaskID, "repo", offer.Repo, "number", offer.Number,
+			"ok", out.OK, "status", out.Status, "reason", reason)
+		if !out.OK {
+			h.skipClankerReview(offer, time.Now())
+		}
+	}
+	if h.clankerReviewRun != nil {
+		h.clankerReviewRun(submit)
+		return
+	}
+	go submit()
+}

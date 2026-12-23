@@ -44,6 +44,8 @@ var stageDriverOnlyAtOneSite = map[string]string{
 	"OnTerminalHold":               "engine loop: dependency-bot terminal hold hand-off",
 	"IntentGate":                   "engine loop: self-merge intent gate",
 	"HotspotRecorder":              "engine loop: merge-hotspot advisor intake",
+	"PROverlap":                    "engine loop: early head-comparison policy (auto_merge.pr_overlap); the intake is nil-safe, so the governor's pass simply does not feed it",
+	"PROverlapRecorder":            "engine loop: early head-comparison intake (pr_overlap.go), reporting only — no stage pass reads it",
 	"QueueOnApproveAndUnhold":      "governor sweep: queued lane's approve-and-unhold",
 }
 
@@ -189,7 +191,10 @@ func TestStageDriversSeeTheSameExhaustedFixer(t *testing.T) {
 	redirectReviewPaths(t)
 	const head = "873d3e6f00000000000000000000000000000000"
 	if err := review.WriteDispatchState("", review.DispatchState{FixAttempts: []review.FixAttempt{{
-		Repo: "acme/widgets", Number: 1278, HeadSHA: head, Agent: "fixer", Attempts: escalation.MaxReEngagements,
+		// "scanner" is the one enabled agent in bootAgentsConfig, so the
+		// reroute policy has no untried candidate here and the exhausted
+		// reading is the dispatcher's own.
+		Repo: "acme/widgets", Number: 1278, HeadSHA: head, Agent: "scanner", Attempts: escalation.MaxReEngagements,
 	}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +236,21 @@ func TestStageDriversSeeTheSameExhaustedFixer(t *testing.T) {
 		st, known := opts.FixDispatchStatus("acme/widgets", 1278, head)
 		if !known || !st.Exhausted() || st.Attempts != escalation.MaxReEngagements {
 			t.Errorf("%s: fixer status = %+v known=%v, want exhausted after %d attempts (085 fixer-exhausted:%d)", name, st, known, escalation.MaxReEngagements, escalation.MaxReEngagements)
+		}
+	}
+	// The reroute policy's read side: the same head, but every recorded
+	// attempt ran on an agent this hive does not enable, so "scanner" is an
+	// untried candidate and both drivers must read the head fixable until
+	// the dispatcher kicks the reroute or parks it.
+	if err := review.WriteDispatchState("", review.DispatchState{FixAttempts: []review.FixAttempt{{
+		Repo: "acme/widgets", Number: 1278, HeadSHA: head, Agent: "fixer", Attempts: escalation.MaxReEngagements,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, opts := range map[string]automerge.Options{"engine loop": engineOpts, "governor sweep": governorOpts} {
+		st, known := opts.FixDispatchStatus("acme/widgets", 1278, head)
+		if !known || st.Exhausted() {
+			t.Errorf("%s: fixer status = %+v known=%v, want the reroute grant to read fixable", name, st, known)
 		}
 	}
 }
@@ -428,5 +448,27 @@ func TestRepoAutoMergeSwitchReadsBothConfigsWhenTheyDiffer(t *testing.T) {
 	applyStageDriverOptions(&opts, below, below, sweepTestLogger(nil))
 	if opts.RepoLanesEvaluate == nil || opts.RepoLanesEvaluate(repo) {
 		t.Error("below L6: RepoLanesEvaluate is nil or true, want false")
+	}
+}
+
+// auto_merge.branch_updates reaches both stage drivers through the shared
+// helper, with the config's defaults, and is read live
+// (hivecommons/hive#26219).
+func TestStageDriverOptionsWireBranchUpdates(t *testing.T) {
+	cfg := &config.Config{}
+	var opts automerge.Options
+	applyStageDriverOptions(&opts, cfg, cfg, sweepTestLogger(nil))
+	if opts.BranchUpdates == nil {
+		t.Fatal("BranchUpdates not wired")
+	}
+	want := automerge.BranchUpdatePolicy{MaxPerRepoPerSweep: config.DefaultBranchUpdatesMaxPerRepoPerSweep, MergeReadyOnlyOnStrictBase: true}
+	if got := opts.BranchUpdates(); got != want {
+		t.Fatalf("default policy = %+v, want %+v", got, want)
+	}
+	off := false
+	cfg.AutoMerge.BranchUpdates = config.BranchUpdatesAutoMergeConfig{MaxPerRepoPerSweep: 2, MergeReadyOnlyOnStrictBase: &off}
+	want = automerge.BranchUpdatePolicy{MaxPerRepoPerSweep: 2}
+	if got := opts.BranchUpdates(); got != want {
+		t.Fatalf("policy after a config change = %+v, want %+v", got, want)
 	}
 }

@@ -62,6 +62,11 @@ type StageTrackerActivity struct {
 	// verdict for the current head.
 	PerspectivesDone  int `json:"perspectives_done,omitempty"`
 	PerspectivesTotal int `json:"perspectives_total,omitempty"`
+	// Elapsed is the compact age the board chip prints beside the state
+	// word: how long a reviewer has held the PR ("6m") or how long a review
+	// has sat queued with nobody on it ("42m"). Empty when there is no
+	// measured interval, so the chip says nothing it cannot back up.
+	Elapsed string `json:"elapsed,omitempty"`
 	// Perspectives lists each perspective's latest verdict on the head
 	// (dissent preserved) so the tooltip can explain a settled review
 	// (hivecommons/hive#16617).
@@ -495,8 +500,10 @@ func pluralVerb(n int, one, many string) string {
 // check name, red if any run of that name is red, green only if its latest
 // run succeeded. The state follows the count (hivecommons/hive#16630): red
 // when any name is red, running while names still lack a final result,
-// and unknown — "no check results observed" — only when the head has no
-// check run at all.
+// passing when every observed name passed (green for merge admission; the
+// merge endpoint enforces the required set the tracker cannot read), and
+// unknown — "no check results observed" — only when the head has no check
+// run at all.
 func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivity, now time.Time) {
 	type tally struct {
 		passing, failing bool
@@ -581,12 +588,54 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 		out.Caption = "CI unknown · " + stageTrackerCheckName(out.ChecksFailing[0]) + " red · required set unknown"
 		out.Detail = fmt.Sprintf("%s of the %s finished without success on the PR's current commit, but %s, so it cannot tell whether the red check gates the merge.", plural(out.ChecksFailed, "check"), observed, unknownSet)
 	default:
-		out.Caption = fmt.Sprintf("CI unknown · all %s passed · required set unknown", observed)
-		out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s, so it cannot call CI green.", unknownSet)
+		if stageTrackerUnknownSetAdmissible(a) {
+			// Green for merge admission, not a verdict about the required
+			// set: the head has check runs, every one of them passed (a
+			// skipped or neutral run counts as passed, as the merge gate
+			// treats it), and nothing is pending or red. The tracker's
+			// decision verbs used to read this head as inconclusive, so an
+			// approval or a merge was never offered while the automerge
+			// lane — which lets the merge endpoint enforce the required
+			// checks it cannot read — would have taken it. Gated on hive
+			// holding no required names at all: names whose producer
+			// binding is missing (RequiredKnown false with names) keep the
+			// unknown refusal, since a passing run of a required name
+			// cannot be attributed to the producer that requires it. The
+			// caption still names the unknown set, and a head with a
+			// failure, a pending check or no check run at all stays
+			// refused, as does one whose observed set is known to be
+			// partial (stageTrackerUnknownSetAdmissible).
+			out.State = "passing"
+			out.Caption = fmt.Sprintf("CI green · all %s passed · required set unknown", observed)
+			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s. The merge gate counts the head green — the merge endpoint enforces the real required checks — so approval and merge decisions are offered on it.", unknownSet)
+		} else {
+			out.Caption = fmt.Sprintf("CI unknown · all %s passed · required set unknown", observed)
+			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s, so it cannot call CI green.", unknownSet)
+		}
 	}
 	if len(out.ChecksSkipped) > 0 {
 		out.Detail += " " + stageTrackerSkippedChecksSentence(out.ChecksSkipped)
 	}
+}
+
+// stageTrackerUnknownSetAdmissible reports whether a head whose every
+// observed check passed may read green for merge admission although the
+// required set is unknown. Only when hive holds no required names at all
+// (RequiredKnown false and Required empty: no protection, ruleset or config
+// read named one — a branch GitHub reports unprotected reads as a known
+// empty set and never reaches here), and only when nothing says the observed
+// set is partial: a workflow run GitHub holds for approval or refused to
+// start produces no check runs, so the checks that did report cannot stand
+// for it. The merge endpoint still enforces the real required checks; this
+// gate only decides whether approval and merge are offered.
+func stageTrackerUnknownSetAdmissible(a *github.PRCIActivity) bool {
+	if a.RequiredKnown || len(a.Required) > 0 {
+		return false
+	}
+	if wa := a.WorkflowApproval; wa != nil && wa.Pending > 0 {
+		return false
+	}
+	return len(a.WorkflowStartupFailures) == 0
 }
 
 // stageTrackerLatestCheckTime is the newest timestamp of any check run or
@@ -792,13 +841,15 @@ func stageTrackerReviewPendingState(out *StageTrackerActivity, stage int, stageS
 // stageTrackerCarriedReview fills the Review track for a head whose verdict
 // a delta re-stamp carried from an earlier head without a review session
 // (review.DeltaReviewInfo.Trivial: identical tree, no diff against the base,
-// a hive base-sync, or a small delta under an approve). No reviewer ran on
-// this head and nothing was published for it, so its evidence bundle holds
-// no verdicts. Without this the track fell through to "not started · hive
-// reviewer next" while the perspective count read 5/5 from the carried
-// aggregate. The state is the carried verdict's; the caption and detail say
-// it was carried and from which head. Dashboard and stage_tracker_read share
-// this payload.
+// a hive base-sync, a small delta under an approve, or a rebase/re-push that
+// left the PR's three-dot diff against its base identical — SamePatch). No
+// reviewer ran on this head, so its evidence bundle holds no verdicts; a
+// same-patch carry is the one re-stamp that publishes anything for the new
+// head (a note on the PR, recorded in DeltaReviewInfo.NotePosted). Without
+// this the track fell through to "not started · hive reviewer next" while
+// the perspective count read 5/5 from the carried aggregate. The state is
+// the carried verdict's; the caption and detail say it was carried and from
+// which head. Dashboard and stage_tracker_read share this payload.
 func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) {
 	if out == nil || agg.Delta == nil {
 		return
@@ -822,15 +873,45 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 	default:
 		return
 	}
-	out.Detail = fmt.Sprintf("No reviewer ran on this commit: the verdict from %s was carried onto it without a review session", from)
-	if note := strings.TrimSpace(agg.Delta.Note); note != "" {
-		out.Detail += " (" + note + ")"
-	}
-	out.Detail += fmt.Sprintf(". Nothing was published for this commit; the review it carries is the one on %s.", from)
-	if out.Source == "" || out.Source == "unavailable" {
-		out.Source = "delta-restamp"
+	source := "delta-restamp"
+	if agg.Delta.CleanBaseMerge && agg.Verdict == review.VerdictApprove {
+		// A clean merge of the base is not a change to the PR, so the
+		// approval still stands on this head. Say where it was earned and
+		// that the base merge carried it, not that no reviewer ran.
+		to := stageTrackerShortSHA(agg.HeadSHA)
+		if to == "" {
+			to = "this head"
+		}
+		out.Caption = "Review approved · carried across a clean base merge"
+		out.Detail = fmt.Sprintf("Approved on %s; carried across a clean base merge to %s.", from, to)
+		source = "clean-base-merge-carry"
+	} else if agg.Delta.SamePatch {
+		// The head moved (a rebase or re-push) but the PR's three-dot diff
+		// against its base did not change, so the earlier verdict answers this
+		// exact change. Say it was carried and that no reviewer read this
+		// head, so the row never reads as a fresh review. The note sentence
+		// follows the recorded fact (DeltaReviewInfo.NotePosted), never the
+		// intent: posting the carry note can fail, and a row claiming a note
+		// the PR does not carry would be a false statement.
+		out.Detail = fmt.Sprintf("The PR's diff against its base is identical at both heads, so the verdict from %s still answers this commit and no reviewer read it.", from)
+		if agg.Delta.NotePosted {
+			out.Detail += " A note recording the carry was posted on the PR."
+		}
+		if note := strings.TrimSpace(agg.Delta.Note); note != "" {
+			out.Detail += " (" + note + ")"
+		}
+		source = "same-patch-carry"
 	} else {
-		out.Source += "+delta-restamp"
+		out.Detail = fmt.Sprintf("No reviewer ran on this commit: the verdict from %s was carried onto it without a review session", from)
+		if note := strings.TrimSpace(agg.Delta.Note); note != "" {
+			out.Detail += " (" + note + ")"
+		}
+		out.Detail += fmt.Sprintf(". Nothing was published for this commit; the review it carries is the one on %s.", from)
+	}
+	if out.Source == "" || out.Source == "unavailable" {
+		out.Source = source
+	} else {
+		out.Source += "+" + source
 	}
 	if out.Since == nil && !agg.RecordedAt.IsZero() {
 		out.Since = timePtr(agg.RecordedAt)
@@ -1107,6 +1188,10 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 			break
 		}
 	}
+	// A review the ledger leaves queued with nobody on it names how long it
+	// has waited once that is no longer ordinary scheduling churn
+	// (stage_tracker_review_presence.go).
+	stageTrackerReviewQueueAge(out, now)
 	return out
 }
 
@@ -1145,7 +1230,7 @@ func stageTrackerApplyCodeActivity(it *StageTrackerItem, dispatch review.Dispatc
 		// Bind an observed successful, worktree-verified edit to the exact
 		// actor/repo/head assignment; unsupported instrumentation is unknown.
 		if codeWork := trackerAssignedCodeWorker(status, it.Repo, it.Number, it.Head, fix.Agent, fix.Dispatched, now); codeWork != nil {
-			out.State, out.Caption, out.Active = "fixing", "Remediating · "+fix.Agent, true
+			out.State, out.Caption, out.Active = "fixing", stageTrackerRemediatingWord+" · "+fix.Agent, true
 			out.Source, out.ObservedAt = "fix-dispatch+"+codeWork.Source, timePtr(codeWork.At)
 			it.DisplayColumn = trackerNumberPRInProgress
 		}
@@ -1205,7 +1290,7 @@ func stageTrackerApplyCodeActivity(it *StageTrackerItem, dispatch review.Dispatc
 	// Replace generic or previously projected activity, not independent
 	// native facts such as a foreign bot conflict, hold or rebase episode.
 	if it.Stage == trackerNumberFixing && it.Superseded == nil &&
-		(it.Caption == "" || strings.HasPrefix(it.Caption, "Remediating") || strings.HasPrefix(it.Caption, "Remediation paused") || strings.HasPrefix(it.Caption, "Fixing") || activityCaption || out.Active) {
+		(it.Caption == "" || strings.HasPrefix(it.Caption, stageTrackerRemediatingWord) || strings.HasPrefix(it.Caption, "Remediation paused") || strings.HasPrefix(it.Caption, "Fixing") || activityCaption || out.Active) {
 		it.Caption = out.Caption
 		if out.Actor != "" && !out.Active {
 			it.Caption += " · " + out.Actor

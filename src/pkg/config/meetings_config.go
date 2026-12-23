@@ -113,6 +113,11 @@ const (
 	meetingsMaxConsentChars = 2000
 	// meetingsMaxBotNameChars bounds the display name.
 	meetingsMaxBotNameChars = 64
+
+	// MeetingsCompanionConsentRecordingFixture is the meetings.companion_consent
+	// value that selects the companion consent notice variant naming recording
+	// retention and fixture use (hivecommons/hive#25783).
+	MeetingsCompanionConsentRecordingFixture = "recording-fixture"
 )
 
 // Environment overrides for the meetings block. Each one wins over hive.yaml.
@@ -144,6 +149,7 @@ const (
 	MeetingsLobbyTimeoutEnv          = "HIVE_MEETINGS_LOBBY_TIMEOUT_S"
 	MeetingsRetentionDaysEnv         = "HIVE_MEETINGS_RETENTION_DAYS"
 	MeetingsConsentTextEnv           = "HIVE_MEETINGS_CONSENT_TEXT"
+	MeetingsCompanionConsentEnv      = "HIVE_MEETINGS_COMPANION_CONSENT"
 	MeetingsDataDirEnv               = "HIVE_MEETINGS_DATA_DIR"
 	MeetingsTokensPerMeetingEnv      = "HIVE_MEETINGS_MAX_TOKENS_PER_MEETING"
 	MeetingsTokensPerHourEnv         = "HIVE_MEETINGS_MAX_TOKENS_PER_HOUR"
@@ -226,6 +232,13 @@ type MeetingsConfig struct {
 	RetentionDays int `yaml:"retention_days,omitempty" json:"retention_days,omitempty"`
 	// ConsentText is the notice posted in the meeting chat on join.
 	ConsentText string `yaml:"consent_text,omitempty" json:"consent_text,omitempty"`
+	// CompanionConsent selects the companion consent notice variant the hive
+	// serves before every companion capture: empty (the default) is the
+	// listening-only notice, "recording-fixture" the variant that also names
+	// recording retention and fixture use (hivecommons/hive#25783). The
+	// companion needs no change: it shows and attests whatever notice it is
+	// sent.
+	CompanionConsent string `yaml:"companion_consent,omitempty" json:"companion_consent,omitempty"`
 	// DataDir is where meeting records and transcripts are stored.
 	DataDir string `yaml:"data_dir,omitempty" json:"data_dir,omitempty"`
 	// Persona is the attendee persona (Betty by default).
@@ -784,6 +797,12 @@ func (m MeetingsConfig) ConsentTextOrDefault() string {
 	return meetingsEnvString(MeetingsConsentTextEnv, m.ConsentText, m.Persona.Resolve().ConsentText())
 }
 
+// CompanionConsentOrDefault returns the companion consent notice variant:
+// meetings.companion_consent (env first), else the default notice.
+func (m MeetingsConfig) CompanionConsentOrDefault() string {
+	return strings.ToLower(meetingsEnvString(MeetingsCompanionConsentEnv, m.CompanionConsent, ""))
+}
+
 // DataDirOrDefault returns the meetings data directory.
 func (m MeetingsConfig) DataDirOrDefault() string {
 	return meetingsEnvString(MeetingsDataDirEnv, m.DataDir, DefaultMeetingsDataDir)
@@ -929,6 +948,9 @@ func (m MeetingsConfig) Validate() error {
 	}
 	if p := m.InvitePolicyOrDefault(); p != MeetingsInvitePolicyOwner {
 		return fmt.Errorf("meetings.invite_policy %q is not supported (only %q)", p, MeetingsInvitePolicyOwner)
+	}
+	if v := m.CompanionConsentOrDefault(); v != "" && v != MeetingsCompanionConsentRecordingFixture {
+		return fmt.Errorf("meetings.companion_consent %q is not supported (only %q)", v, MeetingsCompanionConsentRecordingFixture)
 	}
 	if n := len([]rune(m.BotNameOrDefault())); n > meetingsMaxBotNameChars {
 		return fmt.Errorf("meetings.bot_name is %d characters, the limit is %d", n, meetingsMaxBotNameChars)

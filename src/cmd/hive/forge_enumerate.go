@@ -9,9 +9,12 @@ import (
 	"time"
 
 	cruxconfig "github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
+	"github.com/hivecommons/hive/pkg/forgesweep"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/issueclaim"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -156,6 +159,21 @@ type forgeRepoEnumeration struct {
 	held    []github.HoldItem
 	heldPRs []github.PullRequest
 	counts  github.RepoCounts
+	// claimedByPR maps an issue number to the open change request whose
+	// body or title names it with a closing keyword, gathered from the
+	// same list the PR rows are built from.
+	claimedByPR map[int]forgePRClaim
+}
+
+// forgePRClaim is the closing-keyword linkage for one issue.
+type forgePRClaim struct {
+	number int
+	author string
+	url    string
+	// neverMerges says the change request is a draft or carries a do-not-merge label and can never deliver
+	// the work (hivecommons/hive#25907): it is linked as context, not as a
+	// cover.
+	neverMerges bool
 }
 
 func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, gate forgeIssueGate, now time.Time, logger *slog.Logger) (forgeRepoEnumeration, error) {
@@ -177,7 +195,7 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 	for _, is := range issues {
 		switch gate.classifyIssue(is.Author, is.Labels) {
 		case "":
-			enum.issues = append(enum.issues, github.Issue{
+			issue := github.Issue{
 				Repo:   repo,
 				Number: is.Number,
 				Title:  is.Title,
@@ -194,7 +212,35 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 				UpdatedAt:     is.UpdatedAt,
 				AgeMinutes:    int(now.Sub(is.CreatedAt).Minutes()),
 				URL:           is.URL,
-			})
+			}
+			// Claim facts, the forge spelling of what the GitHub claim scan
+			// reads from marker comments: the forge request relay is the one
+			// writer of `hive/claimed-by-*` labels on a forge-only hive
+			// (cmd/hive/forge_request_relay.go), so the label IS the claim
+			// record there. Both sources are TTL-bounded off the issue's
+			// last activity the way issueclaim.FromAssignees bounds its
+			// inference: a claim whose expiry cannot be computed from a zero
+			// UpdatedAt is not asserted, and an expired one is released
+			// rather than pinning the issue at claimed forever. An issue
+			// with neither a claim label nor an assignee keeps the empty
+			// claim fields it always had.
+			claimExpires := claimExpiryFrom(is.UpdatedAt, now)
+			claimLive := claimExpires != nil && claimExpires.After(now)
+			if holder, kind := forgeClaimFromLabels(is.Labels); holder != "" {
+				if claimLive {
+					issue.ClaimedBy = holder
+					issue.ClaimKind = kind
+					issue.ClaimSource = issueclaim.SourceLabel
+					issue.ClaimExpiresAt = claimExpires
+					issue.ClaimStartedAt = &is.UpdatedAt
+				}
+			} else if len(is.Assignees) > 0 && claimLive {
+				issue.ClaimedBy = is.Assignees[0]
+				issue.ClaimSource = issueclaim.SourceAssignee
+				issue.ClaimExpiresAt = claimExpires
+				issue.ClaimStartedAt = &is.UpdatedAt
+			}
+			enum.issues = append(enum.issues, issue)
 		case forgeGateHold:
 			enum.held = append(enum.held, github.HoldItem{
 				Number:    is.Number,
@@ -210,6 +256,25 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 	}
 
 	for _, cr := range crs {
+		// Closing-keyword linkage, the forge spelling of what the GitHub
+		// duplicate-PR guard computes: an open change request whose body or
+		// title names an issue with a closing keyword ("Fixes #12") gives
+		// that issue covered-by-open-PR context, so the stage engine can
+		// walk it past actionable while the change is open. Collected from
+		// every open change request including drafts, the same input the
+		// GitHub claim scan reads (drafts are marked NeverMerges there, not
+		// dropped); the PR row's own offer path keeps skipping drafts below.
+		for _, num := range forgesweep.ClosingRefs(cr.Title + "\n" + cr.Body) {
+			if enum.claimedByPR == nil {
+				enum.claimedByPR = map[int]forgePRClaim{}
+			}
+			// A ready change request wins the slot over a never-merge one,
+			// matching the GitHub ledger (#25907).
+			nm := cr.Draft || forgeNeverMergeLabel(cr.Labels)
+			if prev, seen := enum.claimedByPR[num]; !seen || (prev.neverMerges && !nm) {
+				enum.claimedByPR[num] = forgePRClaim{number: cr.Number, author: cr.Author, url: cr.URL, neverMerges: nm}
+			}
+		}
 		// A draft is someone's work in progress and is not offered, as on
 		// GitHub.
 		if cr.Draft {
@@ -257,6 +322,41 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 			continue
 		}
 		enum.prs = append(enum.prs, pr)
+	}
+	// Closing-keyword linkage lands on the actionable issues the same way
+	// the GitHub duplicate-PR guard leaves its verdict on them: as
+	// IssueClaimContext the stage engine and the kick prompts read. It is
+	// context, not a suppression — the issue stays in its bucket and the
+	// engine decides the stage (#13747).
+	for i := range enum.issues {
+		c, ok := enum.claimedByPR[enum.issues[i].Number]
+		if !ok {
+			continue
+		}
+		// The same shape annotateIssueWithClaim leaves for an open claim:
+		// the covered-by-PR label is synthesised (this is the in-memory
+		// copy; the stage sweep owns the forge label) and the decision is
+		// the covered-by-open-PR key the stage engine's bucket reads
+		// (pkg/github/issue_stage_facts.go), so the issue walks past
+		// actionable exactly as its GitHub twin does. A draft change request
+		// never merges (hivecommons/hive#25907), so it earns no covered
+		// label: the engine reads NeverMerges and keeps the issue at its
+		// unclaimed stage, the claim linked as context only.
+		link := github.IssueLinkedPR{Number: c.number, Repo: repo, URL: c.url, State: "open", Closing: true}
+		enum.issues[i].LinkedPRs = append(enum.issues[i].LinkedPRs, link)
+		if !c.neverMerges {
+			enum.issues[i].Labels = addForgeCoveredByPRLabel(enum.issues[i].Labels)
+		}
+		enum.issues[i].ClaimContext = &github.IssueClaimContext{
+			PRNumber:                c.number,
+			PRRepo:                  repo,
+			PRURL:                   c.url,
+			PRAuthor:                c.author,
+			Closing:                 true,
+			NeverMerges:             c.neverMerges,
+			Decision:                github.ClaimDecisionCoveredByOpenPR,
+			CoveredLabelSynthesized: !c.neverMerges,
+		}
 	}
 	return enum, nil
 }
@@ -828,4 +928,73 @@ func enrichGitHubPRs(cfg *config.Config, prs []github.PullRequest, enrich func([
 	for j, i := range idx {
 		prs[i] = sub[j]
 	}
+}
+
+// forgeClaimFromLabels reads the live claim a forge issue's labels carry,
+// the forge relay's own record (cmd/hive/forge_request_relay.go applies
+// hive/claimed-by-<lane> as its claim; there is no marker comment to scan
+// on a forge-only hive). The holder and kind follow the claims package's
+// suffix rule: an agent-named suffix is an agent claim collapsed to its
+// lane, the generic "human" suffix is a person, a backend name or the
+// fallback suffix holds as the anonymous agent, and every other non-empty
+// suffix is read as an agent claim by that name. Divergence, named: the
+// claims package also documents a retired per-login spelling that it reads
+// as a HUMAN claim; the relay never writes that shape on a forge-only hive
+// and a login cannot be told from an agent name off the label alone, so it
+// is read as an agent claim here.
+func forgeClaimFromLabels(labels []string) (holder, kind string) {
+	for _, label := range labels {
+		if !strings.HasPrefix(label, claims.ClaimedByPrefix) {
+			continue
+		}
+		who := strings.TrimPrefix(label, claims.ClaimedByPrefix)
+		if who == "" {
+			continue
+		}
+		if who == claims.ClaimedByHuman {
+			return claims.ClaimedByHuman, string(claims.KindHuman)
+		}
+		if claims.IsBackendName(who) || who == claims.ClaimedByFallback {
+			return claims.ClaimedByFallback, string(claims.KindAgent)
+		}
+		return claims.ReplicaBase(who), string(claims.KindAgent)
+	}
+	return "", ""
+}
+
+// claimExpiryFrom bounds a forge claim the way issueclaim.FromAssignees
+// bounds its inference: last activity plus the default TTL. A zero
+// activity time yields no expiry, and no claim is asserted without one.
+func claimExpiryFrom(updatedAt, now time.Time) *time.Time {
+	if updatedAt.IsZero() {
+		return nil
+	}
+	at := updatedAt.Add(issueclaim.DefaultTTL)
+	return &at
+}
+
+// addForgeCoveredByPRLabel is the enumeration's in-memory copy of the
+// covered-by-PR label synthesis annotateIssueWithClaim performs: the row
+// the dashboard and the kicks read says covered while an open change
+// request names the issue with a closing keyword. The stage sweep owns
+// writing the forge label itself.
+func addForgeCoveredByPRLabel(labels []string) []string {
+	for _, l := range labels {
+		if strings.EqualFold(l, github.CoveredByPRLabel) {
+			return labels
+		}
+	}
+	return append(labels, github.CoveredByPRLabel)
+}
+
+// forgeNeverMergeLabel reports whether a change request carries a never-merge
+// marker label (hivecommons/hive#25907), the same vocabulary the GitHub claim
+// scan reads.
+func forgeNeverMergeLabel(labels []string) bool {
+	for _, l := range labels {
+		if github.IsNeverMergeLabel(l) {
+			return true
+		}
+	}
+	return false
 }

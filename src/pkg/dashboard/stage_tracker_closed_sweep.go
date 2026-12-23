@@ -54,6 +54,26 @@ type closedSweepState struct {
 	done chan struct{}
 	// list is the GitHub read; tests inject one.
 	list func(ctx context.Context, repo string, since time.Time) ([]github.WebhookItemSnapshot, error)
+	// forgeList is the non-GitHub read, installed by cmd/hive over the
+	// forge adapters' RecentlyMergedPulls (hivecommons/hive#25602 part 2);
+	// tests inject one. It answers only merged pull requests.
+	forgeList func(ctx context.Context, repo string, since time.Time) ([]github.WebhookItemSnapshot, error)
+}
+
+// SetForgeClosedListFn installs the merged-pull reader the closed sweep
+// uses for repositories that do not live on GitHub (the
+// SetForgeAppInventoryFn pattern: the dashboard cannot build forge
+// adapters itself, so cmd/hive hands it the closure). The fn returns only
+// merged pull requests, so on a forge repo the sweep feeds the merged
+// ledger and evicts merged-PR rows but does not reconcile closed issues.
+func (s *Server) SetForgeClosedListFn(fn func(ctx context.Context, repo string, since time.Time) ([]github.WebhookItemSnapshot, error)) {
+	if s == nil {
+		return
+	}
+	st := &s.closedSweep
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.forgeList = fn
 }
 
 // stageTrackerClosedSweepInterval is dashboard.stage_tracker.closed_sweep_interval_s.
@@ -68,7 +88,15 @@ func (s *Server) stageTrackerClosedSweepInterval() time.Duration {
 // and none is running; it reports whether it started one. UpdateStatusIfFresh
 // calls it on every published snapshot.
 func (s *Server) maybeSweepClosedRows(now time.Time) bool {
-	if s == nil || s.deps == nil || (s.deps.GHClient == nil && s.closedSweep.list == nil) {
+	if s == nil || s.deps == nil {
+		return false
+	}
+	// A forge-only hive has no GitHub client; its closed sweep runs on the
+	// installed forge list alone.
+	s.closedSweep.mu.Lock()
+	hasList := s.deps.GHClient != nil || s.closedSweep.list != nil || s.closedSweep.forgeList != nil
+	s.closedSweep.mu.Unlock()
+	if !hasList {
 		return false
 	}
 	interval := s.stageTrackerClosedSweepInterval()
@@ -113,6 +141,7 @@ func (s *Server) sweepClosedRows(ctx context.Context, now time.Time) (int, error
 	st.mu.Lock()
 	since := st.since
 	list := st.list
+	forgeList := st.forgeList
 	st.mu.Unlock()
 	backfill := since.IsZero() && s.mergedLedger() != nil && s.mergedLedger().NeedsBackfill()
 	if backfill {
@@ -122,7 +151,7 @@ func (s *Server) sweepClosedRows(ctx context.Context, now time.Time) (int, error
 	} else {
 		since = since.Add(-closedSweepOverlap)
 	}
-	if list == nil {
+	if list == nil && s.deps.GHClient != nil {
 		client := s.deps.GHClient
 		list = func(ctx context.Context, repo string, since time.Time) ([]github.WebhookItemSnapshot, error) {
 			return client.ListClosedSince(ctx, repo, since, closedSweepMaxPages)
@@ -142,7 +171,20 @@ func (s *Server) sweepClosedRows(ctx context.Context, now time.Time) (int, error
 			return 0, ctx.Err()
 		}
 		name := overviewRepoName(repo)
-		closed, err := list(ctx, name, since)
+		// A repo that does not live on GitHub is read through the installed
+		// forge list when there is one (#25602 part 2): it answers merged
+		// pull requests only, which is what the ledger needs. Without one
+		// (no adapter wired, or a plain Gitea adapter without the read),
+		// the repo contributes nothing this pass; a forge-only hive has no
+		// GitHub client to fall back to.
+		read := list
+		if forgeList != nil && repo.Forge != "" && !strings.EqualFold(repo.Forge, "github") {
+			read = forgeList
+		}
+		if read == nil {
+			continue
+		}
+		closed, err := read(ctx, name, since)
 		if err != nil {
 			allRead = false
 			if firstErr == nil {

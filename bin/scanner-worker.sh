@@ -7,25 +7,44 @@
 # what the scanner role's lane currently offers, claims the first item the lane
 # returns (never a lower one), runs one agent turn for it, releases the claim,
 # and polls again. It mirrors bin/reviewer-farm.sh for the gate, the claim
-# renewal and the durable stop, but the lane and the claims are the hive's
-# (GET /api/contribute/role-work and POST /api/contribute/role-work/{claim,
-# renew,release}), not a local review queue.
+# renewal, presence and the durable stop, but the lane and the claims are the
+# hive's (GET /api/contribute/role-work and POST /api/contribute/role-work/
+# {claim,renew,release}), not a local review queue.
+#
+# TWO CHANNELS, KEPT DISJOINT. A scanner pod normally runs the contribution
+# relay too, and that websocket serves issues (selectTask) and the fix queue
+# (selectFixTask). The REST lane carries those SAME sources as well as
+# author-owned rework at stage/072 (source `rework_author_owned`), which
+# ContributeWSHub.selectFixTask never serves: rework is reachable ONLY here.
+# To avoid two consumers racing on one item, this worker claims only the lane
+# sources the websocket does NOT serve. HIVE_SCANNER_REST_SOURCES is that
+# allowlist and defaults to `rework_author_owned`: issue_lane, fix_ci and
+# fix_review stay on the websocket. An operator running this worker with no
+# relay can widen it to `*` (all lane sources) and the two channels collapse
+# into this one.
 #
 # Priority is the hive's. The lane arrives already ranked, and this worker
-# walks it in ARRAY ORDER. It never sorts, never scores, and never skips a
-# higher item to take a cheaper one further down: an item is passed over only
-# when it is already held (the lane reports claimed_by, or the claim endpoint
-# answers held), when the claim endpoint says it left the lane, or when the
-# retryable read of a higher item failed (then the whole cycle stops and
-# retries rather than lowering the bar).
+# keeps the hive's priority tiers (end_user, priority_tier) in ARRAY ORDER. It
+# never scores an item and never takes a lower tier while a higher one has a
+# claimable item. Inside one tier each worker walks in its own order
+# (lane_claims_order, a hash of the worker's instance and the item), so a
+# fleet reading one listing does not all ask for the same first item;
+# HIVE_LANE_CLAIM_SPREAD=0 walks the listing exactly as the hive returned it.
+# An item is passed over only when it is already held (the lane reports a live
+# claimed_by of another worker, or the claim endpoint answers held), when the
+# claim endpoint says it left the lane, or when the hub could not confirm the
+# claim (then the next candidate is tried, and after
+# HIVE_LANE_CLAIM_PASS_TRIES unconfirmed claims the cycle stops and retries).
 #
-# Two workers on one laptop usually share one GitHub identity, and the hive
-# keys a claim by that identity: a second POST claim from the same identity
-# answers "renewed", not "held". The hive alone therefore cannot stop two local
-# instances from taking the same issue. The worker takes a local atomic claim
-# (bin/reviewer-claim.sh, the reviewer farm's mkdir ledger, reused rather than
-# copied) BEFORE the hive claim, from a ledger shared by every instance on the
-# machine. The hive claim is still authoritative for the rest of the fleet.
+# The claim is TWO locks, and the hive's is the authority: a local atomic
+# claim (bin/reviewer-claim.sh, the reviewer farm's mkdir ledger, reused
+# rather than copied) from a ledger shared by every instance on this
+# machine, then the hive's role-work claim through bin/lib/lane-claims.sh,
+# keyed on this worker's instance (the hub composes the holder as
+# login#instance, so the many workers sharing one GitHub identity serialize
+# across machines too). A 409 from the hub means another machine's worker
+# owns the item: the local claim is released and the next lane item is
+# taken, never a cheaper one.
 #
 # Usage:
 #   scanner-worker.sh run [--once]   run the loop in the foreground
@@ -51,14 +70,48 @@
 #   HIVE_SCANNER_LEDGER          local claim ledger shared by every instance on
 #                                this machine (default ~/.local/state/hive/scanner-lane)
 #   HIVE_SCANNER_POLL_SEC        idle poll interval seconds (default 60)
-#   HIVE_SCANNER_CLAIM_TTL       claim expiry seconds (default 1800, the hive's own
-#                                clankerLaneClaimTTL)
-#   HIVE_SCANNER_RENEW_SEC       renewal interval; default is a third of the TTL,
-#                                and an explicit value is honoured as given
+#   HIVE_SCANNER_CLAIM_TTL       LOCAL ledger claim expiry seconds (default 1800).
+#                                The hub lease is separate: its lifetime is the
+#                                claim_ttl_s the hive grants (default 60s) and the
+#                                worker renews it at a third of that value
+#   HIVE_SCANNER_RENEW_SEC       renewal interval; default is a third of the local
+#                                TTL (a third of the hub's claim_ttl_s once a hub
+#                                claim is held); an explicit value is honoured, but
+#                                never slower than a third of the hub lease
 #   HIVE_SCANNER_LANE_LIMIT      lane page size (default 50)
+#   HIVE_SCANNER_REST_SOURCES    comma-separated lane `source` values this REST
+#                                poll may claim. Default `rework_author_owned`
+#                                (the only source the websocket cannot serve);
+#                                `*` means every source (only for a pod with no
+#                                relay). Issue and fix work stay on the
+#                                websocket, so the channels never double-pull.
+#   HIVE_SCANNER_REPOS           optional comma-separated allowlist of repos
+#                                (owner/name) this worker may claim from. Empty
+#                                (default) means every repo in the lane. A
+#                                reviewer farm that hands over to this worker
+#                                passes its HIVE_REVIEWER_FARM_REPOS here.
+#   HIVE_SCANNER_PRESENCE        `1` (default) registers this worker through
+#                                POST /api/contribute/worker-presence for its
+#                                whole life; `0` disables it.
+#   HIVE_SCANNER_PRESENCE_SEC    presence heartbeat interval seconds (default 30,
+#                                floor 5)
+#   HIVE_SCANNER_PRESENCE_TTL    presence lease seconds sent in each beat
+#                                (default 120)
 #   HIVE_SCANNER_AGENT_CMD       executable that receives the issue prompt as $1.
 #                                Default: agent-launch.sh --exec claude -p
+#   HIVE_SCANNER_PR_COVER_CHECK  `1` (default) re-checks, immediately before the
+#                                agent's `gh pr create` on a claimed ISSUE,
+#                                whether an open pull request already closes
+#                                it, and stops the turn with outcome `covered`
+#                                instead of opening a duplicate
+#                                (bin/hive-pr-cover-gh.sh); `0` disables it.
 #   HIVE_SCANNER_POLICY          scanner policy handed to the agent
+#   HIVE_SCANNER_ROLE            the role whose lane is taken (default scanner).
+#                                `adjudicator` takes the adjudication lane: one
+#                                escalated pull request per turn, one verdict
+#                                (repair, de-escalate, recommend-close or
+#                                hand-off) delivered with the release. A role
+#                                other than scanner claims every lane source.
 #
 # The token is sent to curl through --config on stdin, never on the command
 # line, and is unset for the agent process. Nothing here writes it to a log.
@@ -72,6 +125,15 @@ SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 
+# The lane-claim client every Clanker entrypoint shares: the claim/renew/
+# release mechanics against the hive's role-work registry, keyed on this
+# worker's instance so one login's many workers serialize across machines.
+# Mechanics only — this worker owns the policy (try the next candidate when
+# the hub claim cannot be confirmed, retry the cycle when none was, never
+# take a lower priority tier first).
+# shellcheck source=bin/lib/lane-claims.sh
+source "$ROOT_DIR/bin/lib/lane-claims.sh"
+
 CONFIG_FILE="${HIVE_SCANNER_CONFIG:-$HOME/.config/hive/scanner-worker.env}"
 if [[ -r "$CONFIG_FILE" ]]; then
   # shellcheck source=/dev/null
@@ -82,11 +144,20 @@ HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
 HIVE_URL="${HIVE_URL%/}"
 # The agent may talk to the same hive, so export the URL it must use.
 export HIVE_URL
-ROLE="scanner"
+# The role whose lane this worker takes. `scanner` is the default and the only
+# role with a websocket relay beside it. Any other role with a pull-request
+# lane on role-work runs here too: an adjudicator (lane adjudication_queue)
+# gets the adjudication contract as its prompt and delivers its verdict with
+# the release (see build_adjudication_prompt and read_turn_outcome).
+ROLE="${HIVE_SCANNER_ROLE:-scanner}"
+ROLE="$(printf '%s' "$ROLE" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '_')"
 STATE="${HIVE_SCANNER_WORKER_STATE:-$HOME/.local/state/hive/scanner-worker}"
 LEDGER="${HIVE_SCANNER_LEDGER:-$HOME/.local/state/hive/scanner-lane}"
 WORKER_ID="${HIVE_SCANNER_WORKER_ID:-$(basename "$STATE")}"
 WORKER_ID="$(printf '%s' "$WORKER_ID" | tr -c 'A-Za-z0-9._-' '_')"
+# The hub-side claim holder's instance for this worker: machine-unique, so
+# two pods reusing one worker id still hold separate claims.
+LANE_CLAIMS_INSTANCE="$(lane_claims_instance "$WORKER_ID")"
 STOP_MARKER="$STATE/stopped"
 PID_FILE="$STATE/worker.pid"
 # The renewer and the agent child are recorded too, so `stop` can finish them
@@ -96,19 +167,62 @@ AGENT_PID_FILE="$STATE/agent.pid"
 LOG_DIR="$STATE/logs"
 LOG_FILE="$LOG_DIR/worker.log"
 HELD_SEEN_FILE="$STATE/held-seen"
+# The agent's structured outcome for the turn (see read_turn_outcome). The
+# worker clears it before each turn and reads it after a turn that exited 0.
+OUTCOME_FILE="$STATE/turn-outcome"
+# The pre-create cover check (bin/hive-pr-cover-gh.sh, hivecommons/hive#26157):
+# the `gh` the agent runs while it works a claimed issue lives in GH_SHIM_DIR,
+# and a refused `gh pr create` leaves the covering pull request in COVER_FILE.
+# The worker clears the file before each turn and reads it after the turn,
+# whatever the agent's exit code.
+COVER_FILE="$STATE/turn-cover"
+GH_SHIM_DIR="$STATE/gh-shim"
+PR_COVER_CHECK="${HIVE_SCANNER_PR_COVER_CHECK:-1}"
+# The lane `source` of an issue (a pull request row is rework or fix work,
+# which pushes to an existing head and opens nothing).
+LANE_SOURCE_ISSUE="issues"
+AGENT_ENV=()
 HELD_SUMMARY_FILE="$STATE/held-summary"
 POLL_SEC="${HIVE_SCANNER_POLL_SEC:-60}"
 CLAIM_TTL="${HIVE_SCANNER_CLAIM_TTL:-1800}"
 # Renew at a third of the TTL so a turn longer than the TTL cannot be pruned
 # and re-claimed. An explicit RENEW_SEC is a test/ops override and is kept.
+# RENEW_SEC_EXPLICIT marks an operator- or test-set interval: it is honoured
+# as given for the local ledger, but a hub claim never beats slower than a
+# third of the hub's own claim_ttl_s (lane_claims_heartbeat_sec).
+RENEW_SEC_EXPLICIT=0
 if [[ -n "${HIVE_SCANNER_RENEW_SEC:-}" ]]; then
   RENEW_SEC="$HIVE_SCANNER_RENEW_SEC"
+  RENEW_SEC_EXPLICIT=1
 else
-  RENEW_SEC=$(( CLAIM_TTL / 3 ))
-  (( RENEW_SEC < 30 )) && RENEW_SEC=30
+  RENEW_SEC="$(lane_claims_local_renew_sec "$CLAIM_TTL")"
 fi
 LANE_LIMIT="${HIVE_SCANNER_LANE_LIMIT:-50}"
 POLICY="${HIVE_SCANNER_POLICY:-$ROOT_DIR/src/policies/scanner.md}"
+# Lane-only by default: the contribution websocket serves issues (selectTask)
+# and the fix queue (selectFixTask). Author-owned rework at stage/072 is the
+# one source the websocket never carries, so it is the one this poll takes.
+# Anything else would be a second consumer racing the relay on the same item.
+REST_SOURCES_DEFAULT="rework_author_owned"
+# Only the scanner shares its lane with a websocket relay. Every other role's
+# lane is served by this poll alone, so nothing is left out of it.
+if [[ "$ROLE" != "scanner" ]]; then
+  REST_SOURCES_DEFAULT="*"
+fi
+REST_SOURCES="${HIVE_SCANNER_REST_SOURCES:-$REST_SOURCES_DEFAULT}"
+# Optional comma-separated allowlist of owner/name repos (lane_rows).
+REPOS="${HIVE_SCANNER_REPOS:-}"
+# Presence heartbeat: announce each worker to the hive for its whole life, not
+# only while it holds a claim, so "All agents" lists a scanner runner with no
+# relay socket. A beat only on each poll cycle would lapse whenever POLL_SEC
+# outlives the presence TTL, so the beat runs in its own loop. Presence is
+# display-only and best-effort; a failed POST never stops the worker.
+PRESENCE_ENABLED="${HIVE_SCANNER_PRESENCE:-1}"
+PRESENCE_SEC="${HIVE_SCANNER_PRESENCE_SEC:-30}"
+PRESENCE_TTL="${HIVE_SCANNER_PRESENCE_TTL:-120}"
+if (( PRESENCE_SEC < 5 )); then PRESENCE_SEC=5; fi
+PRESENCE_PID=""
+PRESENCE_WARNED=""
 
 CURRENT_REPO=""
 CURRENT_NUMBER=""
@@ -135,6 +249,123 @@ log() {
   if [[ -n "${LOG_FILE:-}" ]]; then
     printf '%s\n' "$line" >>"$LOG_FILE" 2>/dev/null || true
   fi
+}
+
+# ── presence: the same registration the reviewer farm makes ─────────────────
+# The hive's "All agents" panel reads POST /api/contribute/worker-presence.
+# A scanner that only holds a lane claim (no relay socket) is invisible
+# without it, which is why the panel showed scanners as unregistered while
+# reviewers (who heartbeat) showed up. This is display-only: it never counts
+# as a relay, a lane claim, a runner for max_runners or liveness.
+
+# presence_body <instance> <repo> <number> <kind> — the heartbeat JSON. An
+# empty repo means "no active items", which clears this row's work when the
+# turn ends or the claim is released.
+presence_body() {
+  local instance="$1" repo="${2:-}" number="${3:-0}" kind="${4:-}"
+  jq -cn \
+    --arg role "$ROLE" \
+    --arg instance "$instance" \
+    --argjson ttl "$PRESENCE_TTL" \
+    --arg repo "$repo" \
+    --argjson number "$number" \
+    --arg kind "$kind" \
+    '{role: $role, instance: $instance, ttl_s: $ttl,
+      items: (if $repo == "" then []
+              else [{repo: $repo, number: $number, kind: $kind, state: "working"}]
+              end)}'
+}
+
+# presence_post <instance> <body> — best-effort heartbeat. The HTTP status is
+# checked because curl without --fail exits 0 on a 401 or 403; a refused beat
+# is logged once per worker and swallowed, never a failed turn.
+presence_post() {
+  local instance="$1" body="$2" code
+  code="$(printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "${TOKEN:-}" |
+    curl -sS --connect-timeout 2 --max-time 5 --config - -X POST \
+      -w '%{http_code}' -o /dev/null \
+      "$HIVE_URL/api/contribute/worker-presence" --data-binary "$body" 2>/dev/null)" || code="000"
+  if [[ "$code" == "200" || "$code" == "201" ]]; then
+    return 0
+  fi
+  if [[ "${PRESENCE_WARNED:-}" != "$instance" ]]; then
+    log "$instance presence heartbeat failed (HTTP $code from $HIVE_URL); continuing (presence is display-only)"
+    PRESENCE_WARNED="$instance"
+  fi
+  return 0
+}
+
+# presence_item_file <instance> — holds "repo number [kind]" for the item this
+# worker holds right now. Empty (or absent) means idle. The loop re-reads it
+# every beat, so the worker only writes it when its work changes. The kind is
+# the word the roster prints after the item ("working on: o/r#7 (adjudication)");
+# it defaults to issue, and is never "review", which the hive reads as a review
+# in flight.
+presence_item_file() { printf '%s/presence-%s.item' "$STATE" "$1"; }
+
+# The kind an adjudicator's item is announced with.
+PRESENCE_KIND_DEFAULT="issue"
+PRESENCE_KIND_ADJUDICATION="adjudication"
+
+presence_set_item() { # <instance> <repo> <number> [kind]
+  local f
+  f="$(presence_item_file "$1")"
+  printf '%s %s %s\n' "$2" "$3" "${4:-$PRESENCE_KIND_DEFAULT}" >"$f.tmp" && mv "$f.tmp" "$f"
+}
+
+presence_clear_item() {
+  : >"$(presence_item_file "$1")" 2>/dev/null || true
+}
+
+presence_beat() { # <instance>
+  local instance="$1" line repo="" number=0 kind="$PRESENCE_KIND_DEFAULT" rest
+  line="$(cat "$(presence_item_file "$instance")" 2>/dev/null || true)"
+  if [[ -n "$line" ]]; then
+    # "repo number [kind]": a file written before the kind was recorded has
+    # two fields and keeps the default.
+    repo="${line%% *}"
+    rest="${line#* }"
+    number="${rest%% *}"
+    if [[ "$rest" == *" "* ]]; then
+      kind="${rest#* }"
+    fi
+  fi
+  presence_post "$instance" "$(presence_body "$instance" "$repo" "$number" "$kind")"
+}
+
+# start_presence_loop <instance> — announce the worker for its whole life. The
+# loop stops itself within one tick when its worker is gone, so a SIGKILLed
+# worker cannot keep a dead runner listed.
+start_presence_loop() {
+  local instance="$1"
+  [[ "$PRESENCE_ENABLED" == "1" ]] || return 0
+  presence_beat "$instance"
+  (
+    parent=$$
+    while sleep "$PRESENCE_SEC"; do
+      kill -0 "$parent" 2>/dev/null || exit 0
+      # Re-read the token each beat so a rotation heals the heartbeat without
+      # a restart; a missing token just fails the beat (logged once).
+      load_token >/dev/null 2>&1 || true
+      presence_beat "$instance"
+    done
+  ) &
+  PRESENCE_PID=$!
+}
+
+# stop_presence_loop <instance> — stop the refresher and clear the reported
+# item with a final heartbeat, so a stopped worker shows idle at once and
+# disappears when its TTL lapses.
+stop_presence_loop() {
+  local instance="$1"
+  if [[ -n "${PRESENCE_PID:-}" ]]; then
+    kill "$PRESENCE_PID" 2>/dev/null || true
+    wait "$PRESENCE_PID" 2>/dev/null || true
+    PRESENCE_PID=""
+  fi
+  [[ "$PRESENCE_ENABLED" == "1" ]] || return 0
+  presence_clear_item "$instance"
+  presence_beat "$instance"
 }
 
 load_token() {
@@ -207,26 +438,75 @@ gate_check() {
   [[ "$allowed" == "true" ]]
 }
 
+# lane_json [ask] reads the lane. With `ask` (the worker's own idle poll, never
+# the `lane` command) the request also names this worker's instance and the
+# lane sources it takes: that is what tells the hive an idle worker of this
+# login is waiting, so the login gets its turn when new work is shared
+# round-robin across contributors (hivecommons/hive#26265). A hive that does
+# not know the two parameters ignores them.
 lane_json() {
   if [[ -n "${HIVE_SCANNER_LANE_FILE:-}" ]]; then
     set_http_code 200
     cat "$HIVE_SCANNER_LANE_FILE"
     return
   fi
-  http GET "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$LANE_LIMIT"
+  local ask=""
+  if [[ "${1:-}" == "ask" && -n "${LANE_CLAIMS_INSTANCE:-}" ]]; then
+    ask="&instance=$LANE_CLAIMS_INSTANCE&sources=$(printf '%s' "$REST_SOURCES" | tr -cd 'A-Za-z0-9_,*')"
+  fi
+  http GET "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$LANE_LIMIT$ask"
 }
 
-# lane_rows prints the lane in the exact order the hive returned it:
-# repo<TAB>number<TAB>claim_key<TAB>claimed_by<TAB>title. There is no sort
-# anywhere in this script, by design.
+# rest_source_allowed filters .items to the lane-only sources this poll owns.
+# The jq program splits the allowlist on commas, trims each entry and keeps
+# items whose `.source` is listed. `*` keeps every source. An item with no
+# source is NOT assumed lane-only: the lane always tags its rows, and treating
+# an untagged row as ours would re-open the double-pull this filter closes.
+# shellcheck disable=SC2016 # the jq program must not expand in the shell
+REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $allowed
+  | .items[]?
+  | (.source // "") as $source
+  | select(($allowed | index("*")) != null
+           or (($allowed | index($source)) != null))'
+
+# lane_rows prints the lane in the order it is given (one_cycle passes it
+# through lane_claims_order first: the hive's priority tiers in the hive's
+# order, and this worker's own order inside a tier, so a fleet does not all
+# ask for the same first item):
+# repo<US>number<US>claim_key<US>claimed_by<US>title<US>source<US>stage, joined
+# on the ASCII unit separator (0x1f), not a tab. The claimed_by column names a
+# holder only while the claim record is a LIVE one of another worker: a record
+# whose claim_expires_at has passed is a lapsed holder the hive prunes on the
+# next claim, and a record this worker's own instance left behind is answered
+# as a renewal, so both print an empty holder and the row is claimed, not
+# skipped. A record with no readable expiry stays held: nothing here can call
+# it lapsed. The expiry is read by lane_claim_expiry (bin/lib/lane-claims.sh),
+# which knows the "Z" form and the local-offset form ("...-05:00") the hive has
+# also sent: jq's fromdateiso8601 alone read every offset stamp as unreadable,
+# so a lapsed record in that shape stayed held. The separator matters: bash's `read` treats a tab as
+# IFS whitespace, so a run of tabs collapses and an item with an EMPTY
+# claimed_by shifted its title into claimed_by — every titled unclaimed item
+# then read as held and the worker skipped the whole lane. 0x1f is not IFS
+# whitespace, so empty fields keep their place. A newline inside a field would
+# split the row the same way, so the title's line breaks are flattened to
+# spaces: unlike @tsv, join() does not escape them, and one item must stay one
+# line. Withheld rows live in `.withheld`, never in `.items`, so they cannot
+# reach this printer or the claim loop.
 lane_rows() {
-  jq -r '.items[]?
-    | [.repo, (.number|tostring), (.claim_key // ""), (.claimed_by // ""), (.title // "")]
-    | @tsv'
+  jq -r --arg allow "$REST_SOURCES" --arg repos "$REPOS" --arg me "$LANE_CLAIMS_INSTANCE" \
+    "$LANE_CLAIMS_EXPIRY_JQ $REST_SOURCES_JQ"' | (.repo // "" | ascii_downcase) as $item_repo
+    | ($repos | ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $repo_allow
+    | select(($repo_allow | length) == 0 or ($repo_allow | index($item_repo)) != null)
+    | (.claimed_by // "") as $holder
+    | (.claim_expires_at | lane_claim_expiry) as $expiry
+    | (if ($holder | endswith("#" + $me)) or ($expiry != null and $expiry <= now) then "" else $holder end) as $held_by
+    | [.repo, (.number|tostring), (.claim_key // ""), $held_by,
+       ((.title // "") | gsub("[\\n\\r]"; " ")), (.source // ""), (.stage // "")]
+    | join("\u001f")' <<<"$1"
 }
 
 lane_total() {
-  jq -r 'if (.total|type) == "number" then (.total|tostring) else (.items|length|tostring) end'
+  jq -r 'if (.total|type) == "number" then (.total|tostring) else (.items|length|tostring) end' <<<"$1"
 }
 
 lane_reason() {
@@ -238,15 +518,6 @@ lane_reason() {
 # exclusion, its prune window handling and its renewal semantics.
 ledger() {
   HIVE_LANE_CLAIM_STATE="$LEDGER" "$BIN_DIR/reviewer-claim.sh" "$@"
-}
-
-claim_body() {
-  jq -nc --arg role "$ROLE" --arg repo "$1" --argjson number "$2" \
-    '{role:$role,repo:$repo,number:$number}'
-}
-
-posted_status() {
-  jq -r '.status // ""' 2>/dev/null || printf ''
 }
 
 # log_held_once records a held item and logs it only the first time this
@@ -268,38 +539,128 @@ store_held() {
   mv -f "$tmp" "$HELD_SEEN_FILE"
 }
 
+# The lane source of an adjudicator's items, and the four verdicts the hive
+# accepts for them on release.
+ADJUDICATION_SOURCE="adjudication_queue"
+
+# build_adjudication_prompt is the adjudication contract
+# (src/pkg/policies/defaults/reviewer-lane.md) for a farm worker. The
+# judgement and any repair are the agent's; the record is not: the agent
+# writes ONE verdict line to the outcome file and the hive posts the comment
+# and changes the labels itself when the worker releases the claim, so a
+# verdict is never half-recorded and the worker needs no label rights.
+build_adjudication_prompt() {
+  local repo="$1" number="$2" title="$3"
+  cat <<PROMPT
+You are the hive adjudicator running as a local Clanker worker.
+
+The hive escalated this hive-authored pull request to needs-human and has
+handed it to you for exactly one verdict. The hive already selected and
+claimed it for this worker; work this pull request and nothing else.
+
+Item: ${repo}#${number}
+Title: ${title:-unknown}
+Outcome file: ${OUTCOME_FILE}
+
+Deliver EXACTLY ONE verdict by writing ONE line to the Outcome file:
+
+  repair <evidence>
+      The change is still wanted (the problem still exists on the base branch
+      and no merged pull request supersedes it) and is lossless against the
+      base (it drops no code or tests the base has). You fixed it on the SAME
+      branch from the CI evidence: gh pr checkout ${number}, fix, git commit -s,
+      git push. Never open a replacement pull request. Evidence: why, what
+      changed, which tests you ran and their results, remaining risk.
+  de-escalate <evidence>
+      The failure was environmental (a base-branch regression since fixed, an
+      infrastructure flake). If the branch is behind its base, rebase it and
+      push; if it is current, push NOTHING (no empty or retrigger commit) and
+      re-run the failed jobs instead. Evidence: what failed and why it was not
+      the change.
+  recommend-close <evidence>
+      Duplicate, superseded, or irreparably lossy. Do not close it yourself.
+  hand-off <one concrete action for a maintainer> || <evidence>
+      The change is fine but only a maintainer can unblock it (a workflow
+      dispatch with maintainer-only inputs, a secret, a repository setting).
+      The text before || is the single next step, on one line.
+
+There is no other verdict: no hold, no wait.
+
+Hard rules:
+- Do NOT comment on the pull request, add or remove labels, close it, approve
+  it or merge it, and never write a /hive command. The hive records your
+  verdict. Whether a repair or de-escalate lifts needs-human at once or waits
+  for a maintainer to confirm it is the hive's own setting, not yours: either
+  way your part ends with the verdict line.
+- Do not write a verdict you did not verify. If you could not reach a verdict,
+  write nothing and exit non-zero: the pull request stays with a person.
+- After a push, do not wait for or poll CI.
+- Respect hold labels: a pull request labelled hold, on-hold, hold/review,
+  hive-pause/<hive-id> or do-not-merge is left untouched; write nothing.
+
+Exit 0 once the verdict line is written.
+PROMPT
+}
+
 build_prompt() {
-  local repo="$1" number="$2" title="$3" url="$4" lane="$5"
+  local repo="$1" number="$2" title="$3" url="$4" lane="$5" source="${6:-}" stage="${7:-}"
+  if [[ "$source" == "$ADJUDICATION_SOURCE" ]]; then
+    build_adjudication_prompt "$repo" "$number" "$title"
+    return
+  fi
   cat <<PROMPT
 You are the hive scanner agent running as a local Clanker worker.
 
 Read the scanner policy at ${POLICY} and follow it, with these substitutions:
-the hive already selected and claimed this item, so you work exactly one issue
+the hive already selected and claimed this item, so you work exactly one item
 and take no other work; and the claim is held by this worker, which releases it
 when your turn ends.
 
-Issue: ${repo}#${number}
+Item: ${repo}#${number}
 Title: ${title:-unknown}
 URL: ${url:-unknown}
 Lane: ${lane:-scanner}
+Source: ${source:-issue_lane}
+Stage: ${stage:-none}
+Outcome file: ${OUTCOME_FILE}
 
 Hard rules:
-- Work ONLY this issue. Do not list, filter or redirect the lane; the hive owns
+- Work ONLY this item. Do not list, filter or redirect the lane; the hive owns
   prioritisation and another worker has the next item.
 - Deliver the change as a pull request from the contributor identity, signed off
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
+- When Source is rework_author_owned, the item is a pull request in rework
+  (the Stage line says which: stage/072-returned-to-contributor, or
+  stage/070-fixing for a pull request the hive opened itself): push the fix
+  to that pull request's own head branch, address the conflict, review or CI
+  reason it waits on, and do not open a second pull request for the same
+  work. Add commits on top of the branch; never force-push it.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
-- If the issue is not agent work (already fixed, needs a person, duplicate,
+- If the item is not agent work (already fixed, needs a person, duplicate,
   out of scope), say so in your exit message instead of forcing a change.
+- If gh pr create is refused because an open pull request already closes this
+  issue (reason=issue_covered_by_open_pr), another worker got there first: do
+  not retry, do not open the pull request another way and do not push to that
+  pull request. Stop; the worker records the outcome.
+- If the item is a pull request with nothing left to push, do not exit as a
+  silent no-op and do not close it: write ONE line to the Outcome file named
+  above and stop.
+    superseded <owner/repo>#<n>    its change already landed through that
+                                   MERGED pull request (same base branch)
+    no_work_needed <one-line why>  it needs no change at its current head
+  The hive verifies a superseded report itself, then closes the pull request
+  or asks the owner once; either line stops the hive offering this head to
+  another worker until the head moves.
 - Do not invent evidence: if you cannot verify something, say so.
 
-When the pull request is open, or you have decided the issue is not agent work,
-stop. Exit with 0 for work delivered and non-zero for a failed turn; the worker
-releases the claim either way, with the outcome recorded.
+When the pull request is open (or its head is pushed for rework), or you have
+decided the item is not agent work, stop. Exit with 0 for work delivered and
+non-zero for a failed turn; the worker releases the claim either way, with the
+outcome recorded.
 PROMPT
 }
 
@@ -314,10 +675,14 @@ run_agent() {
   # turn finished (or `stop` escalated to KILL, skipping the release). `wait`
   # returns as soon as TERM arrives, and the trap kills the agent, kills the
   # renewer and releases the claim.
+  #
+  # AGENT_ENV is the pre-create cover check's environment for a claimed issue
+  # (prepare_cover_check); empty for every other item.
   if [[ -n "${HIVE_SCANNER_AGENT_CMD:-}" ]]; then
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
+    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
+      "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
   else
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
       "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" -p "$prompt" &
   fi
   AGENT_PID=$!
@@ -345,44 +710,162 @@ stop_agent() {
   rm -f "$AGENT_PID_FILE" 2>/dev/null || true
 }
 
-release_claim() {
-  local repo="$1" number="$2" outcome="$3" body resp
+# read_turn_outcome reads the one line the agent may leave in OUTCOME_FILE
+# and sets TURN_OUTCOME (completed, superseded or no_work_needed) and
+# TURN_OUTCOME_ARG (the superseding pull request, or the reason). Anything
+# else in the file, including `superseded` with nothing named, is an ordinary
+# completed turn: the hub acts only on an outcome it can check.
+read_turn_outcome() {
+  local line="" word rest
+  TURN_OUTCOME="completed"
+  TURN_OUTCOME_ARG=""
+  TURN_OUTCOME_STEP=""
+  [[ -r "$OUTCOME_FILE" ]] || return 0
+  IFS= read -r line <"$OUTCOME_FILE" || true
+  rm -f "$OUTCOME_FILE" 2>/dev/null || true
+  read -r word rest <<<"$line" || true
+  # An agent that writes REPAIR or De-Escalate means the same verdict, as the
+  # hive reads it.
+  word="$(printf '%s' "$word" | tr 'A-Z' 'a-z')"
+  case "$word" in
+    superseded)
+      [[ -n "$rest" ]] || return 0
+      TURN_OUTCOME="superseded"
+      TURN_OUTCOME_ARG="${rest%% *}"
+      ;;
+    no_work_needed)
+      TURN_OUTCOME="no_work_needed"
+      TURN_OUTCOME_ARG="$rest"
+      ;;
+    # An adjudicator's verdict. A verdict with no evidence, or a hand-off
+    # with no next step or no evidence, is not a verdict: the turn stays a
+    # plain completed one and the hive records nothing on the pull request.
+    repair|de-escalate|recommend-close)
+      [[ -n "$rest" ]] || return 0
+      TURN_OUTCOME="$word"
+      TURN_OUTCOME_ARG="$rest"
+      ;;
+    hand-off)
+      [[ "$rest" == *"||"* ]] || return 0
+      local step="${rest%%||*}" evidence="${rest#*||}"
+      step="$(printf '%s' "$step" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+      evidence="$(printf '%s' "$evidence" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+      [[ -n "$step" && -n "$evidence" ]] || return 0
+      TURN_OUTCOME="hand-off"
+      TURN_OUTCOME_ARG="$evidence"
+      TURN_OUTCOME_STEP="$step"
+      ;;
+  esac
+}
+
+# prepare_cover_check sets AGENT_ENV for one turn. For a claimed ISSUE it puts
+# a `gh` first on the agent's PATH that re-checks, immediately before
+# `gh pr create`, whether an open pull request already closes the issue
+# (bin/hive-pr-cover-gh.sh, hivecommons/hive#26157): the hive refuses a second
+# claim, but a pull request another worker opened while this turn was running
+# is only visible at the moment of the create. For every other item, with the
+# check switched off, or on a machine with no gh, the agent's environment is
+# left as it is.
+prepare_cover_check() { # <repo> <number> <source>
+  local repo="$1" number="$2" source="$3" real_gh
+  AGENT_ENV=()
+  rm -f "$COVER_FILE" 2>/dev/null || true
+  [[ "$PR_COVER_CHECK" != "0" && "$source" == "$LANE_SOURCE_ISSUE" ]] || return 0
+  real_gh="$(command -v gh 2>/dev/null || true)"
+  if [[ -z "$real_gh" || "$real_gh" == "$GH_SHIM_DIR/gh" ]]; then
+    log "no gh on PATH: $repo#$number runs without the pre-create cover check"
+    return 0
+  fi
+  mkdir -p "$GH_SHIM_DIR"
+  printf '#!/bin/bash\nexec %q "$@"\n' "$BIN_DIR/hive-pr-cover-gh.sh" >"$GH_SHIM_DIR/gh"
+  chmod +x "$GH_SHIM_DIR/gh"
+  AGENT_ENV=(
+    "PATH=$GH_SHIM_DIR:$PATH"
+    "HIVE_PR_COVER_REAL_GH=$real_gh"
+    "HIVE_PR_COVER_REPO=$repo"
+    "HIVE_PR_COVER_NUMBER=$number"
+    "HIVE_PR_COVER_FILE=$COVER_FILE"
+  )
+}
+
+# read_cover_outcome reads what a refused `gh pr create` left in COVER_FILE
+# and sets COVERED_BY to the covering pull request (`owner/repo#n url`), or to
+# nothing when the create was not refused. The file is consumed.
+read_cover_outcome() {
+  local line="" word rest
+  COVERED_BY=""
+  [[ -r "$COVER_FILE" ]] || return 0
+  IFS= read -r line <"$COVER_FILE" || true
+  rm -f "$COVER_FILE" 2>/dev/null || true
+  read -r word rest <<<"$line" || true
+  if [[ "$word" == "covered" && -n "$rest" ]]; then
+    COVERED_BY="$rest"
+  fi
+}
+
+release_claim() { # <repo> <number> <outcome> [outcome-arg] [next-step]
+  local repo="$1" number="$2" outcome="$3" arg="${4:-}" step="${5:-}" verdict=0
   CURRENT_REPO=""
   CURRENT_NUMBER=""
-  body="$(claim_body "$repo" "$number")"
-  body="$(printf '%s' "$body" | jq -c --arg outcome "$outcome" '. + {outcome:$outcome}')"
-  resp="$(http POST "$HIVE_URL/api/contribute/role-work/release" "$body" 2>/dev/null || true)"
-  local status
-  status="$(printf '%s' "$resp" | posted_status)"
-  case "$status" in
+  case "$outcome" in
+    superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" ;;
+    no_work_needed) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
+    covered) lane_claims_release "$repo" "$number" "$outcome" "" "an open pull request already closes this issue: $arg" ;;
+    # An adjudication verdict: the hive records it on the pull request before
+    # it frees the claim.
+    repair|de-escalate|recommend-close|hand-off)
+      verdict=1
+      lane_claims_release "$repo" "$number" "$outcome" "" "$arg" "$step"
+      ;;
+    *) lane_claims_release "$repo" "$number" "$outcome" ;;
+  esac
+  if [[ "$verdict" == "1" && "$LANE_CLAIM_STATUS" != "released" ]]; then
+    # The hive did not record the verdict (it keeps the claim when the forge
+    # write fails, and refuses a verdict from a worker that lost the claim).
+    # Say so plainly. When only the labels failed, the verdict's comment is
+    # already on the pull request; the hive's log has the cause. The lane
+    # offers the item again once the hub lease lapses.
+    log "verdict NOT recorded for $repo#$number (outcome=$outcome): the hive answered '${LANE_CLAIM_STATUS:-no status}'; the item returns to the lane when the claim lapses"
+    ledger release "$repo" "$number" "$WORKER_ID" || true
+    return 0
+  fi
+  if [[ "$verdict" == "1" ]]; then
+    # Say what the hive did about needs-human: lifted it, or kept it for a
+    # maintainer's confirmation (hub.clanker_adjudicator_lifts_needs_human).
+    local lifted kept
+    lifted="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.adjudication.needs_human_lifted | if . == null then "unknown" else tostring end' 2>/dev/null || printf 'unknown')"
+    kept="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.adjudication.needs_human_kept // ""' 2>/dev/null || printf '')"
+    log "verdict recorded for $repo#$number (outcome=$outcome needs_human_lifted=${lifted}${kept:+ needs_human_kept=$kept})"
+  fi
+  case "$LANE_CLAIM_STATUS" in
     released) log "released $repo#$number (outcome=$outcome)" ;;
     not_held) log "released $repo#$number locally; the hive already had no claim (outcome=$outcome)" ;;
     held) log "could not release $repo#$number: the hive says another holder has it" ;;
-    *) log "released $repo#$number locally; the hive release answer was '${status:-none}' (outcome=$outcome)" ;;
+    *) log "released $repo#$number locally; the hive release answer was '${LANE_CLAIM_STATUS:-none}' (outcome=$outcome)" ;;
   esac
   ledger release "$repo" "$number" "$WORKER_ID" || true
 }
 
-start_renewer() {
-  local repo="$1" number="$2" body parent=$$
-  body="$(claim_body "$repo" "$number")"
+start_renewer() { # <repo> <number> <hub-claimed 0|1> <interval-seconds>
+  local repo="$1" number="$2" hub_claimed="$3" renew_sec="$4" parent=$$
   (
-    while sleep "$RENEW_SEC"; do
+    while sleep "$renew_sec"; do
       # The renewer is its own process and is not taken down with the worker.
       # If the worker is gone (killed before its cleanup ran), stop here
       # rather than holding the issue for the fleet until someone clears it.
       kill -0 "$parent" 2>/dev/null || exit 0
-      # Refresh the local claim and the hive claim together. If the hive no
-      # longer recognizes the claim (pruned, or taken over), stop renewing
-      # rather than fighting the lane.
-      ledger renew "$repo" "$number" "$WORKER_ID" >/dev/null 2>&1 || exit 0
-      local resp status
-      resp="$(http POST "$HIVE_URL/api/contribute/role-work/renew" "$body" 2>/dev/null || true)"
-      status="$(printf '%s' "$resp" | posted_status)"
-      case "$status" in
-        renewed|claimed) ;;
-        *) exit 0 ;;
-      esac
+      # The hub lease renews FIRST, and a failed LOCAL renew stops the loop
+      # only when there is no hub claim: with a zero local TTL another
+      # worker's prune deletes the local claim mid-turn, and gating the hub
+      # renewal on the local renew would stop this loop before the hub was
+      # ever asked — the lease would lapse and another machine take the item
+      # over mid-turn. With the hub lease held, the hub claim is what
+      # serializes the fleet; the local ledger only adds same-machine
+      # locking, so its loss does not stop the heartbeat.
+      if [[ "$hub_claimed" == "1" ]]; then
+        lane_claims_renew "$repo" "$number" || exit 0
+      fi
+      ledger renew "$repo" "$number" "$WORKER_ID" >/dev/null 2>&1 || [[ "$hub_claimed" == "1" ]] || exit 0
     done
   ) &
   RENEW_PID=$!
@@ -399,6 +882,10 @@ stop_renewer() {
 }
 
 cleanup_worker() {
+  # Presence first: stop the refresher and clear the row before the claim
+  # release, so a worker that exits without pushing does not stay listed as
+  # working after its claim is gone.
+  stop_presence_loop "${ROLE}-${WORKER_ID}"
   stop_renewer
   stop_agent
   if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
@@ -418,6 +905,24 @@ on_worker_signal() {
   exit 143
 }
 
+# rotation_poll_sec <lane json> prints how long to sleep before the next idle
+# poll. It is POLL_SEC, except when the hive shares new work round-robin
+# across contributors (hivecommons/hive#26265) and POLL_SEC would outlive the
+# hive's turn bound: an idle worker counts as waiting for its login's turn
+# only for that bound after a poll, so the worker then polls at the hive's own
+# retry hint (`rotation.retry_after_s`) instead of never being waited for.
+rotation_poll_sec() {
+  local hint bound retry
+  hint="$(printf '%s' "$1" | jq -r 'if (.rotation.waiting // false) then "\(.rotation.turn_pass_after_s // 0) \(.rotation.retry_after_s // 0)" else "0 0" end' 2>/dev/null || printf '0 0')"
+  bound="${hint%% *}"
+  retry="${hint##* }"
+  if [[ "$POLL_SEC" =~ ^[0-9]+$ && "$bound" =~ ^[1-9][0-9]*$ && "$retry" =~ ^[1-9][0-9]*$ ]] && (( POLL_SEC >= bound )); then
+    printf '%s\n' "$retry"
+  else
+    printf '%s\n' "$POLL_SEC"
+  fi
+}
+
 # one_cycle is the loop body: gate, lane, claim, turn, release. It returns 0
 # when there was nothing to do or the turn succeeded, non-zero when a retryable
 # read failed.
@@ -428,8 +933,8 @@ one_cycle() {
     return 0
   fi
 
-  local lane total
-  if ! lane="$(lane_json 2>/dev/null)"; then
+  local lane total candidates rows
+  if ! lane="$(lane_json ask 2>/dev/null)"; then
     log "could not read the scanner lane (HTTP $(http_code))"
     return 1
   fi
@@ -437,11 +942,26 @@ one_cycle() {
     log "the hive refused the scanner lane (HTTP $(http_code)): $(printf '%s' "$lane" | lane_reason 2>/dev/null || true)"
     return 1
   fi
-  total="$(printf '%s' "$lane" | lane_total 2>/dev/null || printf '0')"
+  NEXT_POLL_SEC="$(rotation_poll_sec "$lane")"
+  total="$(lane_total "$lane" 2>/dev/null || printf '0')"
   if [[ "$total" == "0" ]]; then
     # Nothing offered at all. Forget the held set so a future hold logs again.
     rm -f "$HELD_SEEN_FILE" "$HELD_SUMMARY_FILE" 2>/dev/null || true
     log "lane empty: 0 items offered; polling again in ${POLL_SEC}s"
+    return 0
+  fi
+  # The lane also carries the sources the websocket relay already serves
+  # (issue_lane, fix_ci, fix_review). Only this poll's lane-only sources
+  # (HIVE_SCANNER_REST_SOURCES, default rework_author_owned) are ours; the
+  # rest stay untouched here so the two channels never double-pull.
+  rows="$(lane_rows "$(lane_claims_order <<<"$lane")")"
+  candidates="$(printf '%s' "$rows" | grep -c . 2>/dev/null || true)"
+  [[ -n "$candidates" ]] || candidates=0
+  if [[ "$candidates" == "0" ]]; then
+    # Nothing in this page belongs to this channel. Do not call it an empty
+    # lane: the lane does have work, it is just the websocket's.
+    rm -f "$HELD_SEEN_FILE" "$HELD_SUMMARY_FILE" 2>/dev/null || true
+    log "lane offered $total item(s), none in the REST-only sources ($REST_SOURCES)${REPOS:+ and allowed repos ($REPOS)}; issue and fix work stay on the websocket; polling again in ${POLL_SEC}s"
     return 0
   fi
 
@@ -449,63 +969,97 @@ one_cycle() {
   # with the same TTL the hive uses, never a shorter one.
   ledger prune "$CLAIM_TTL" || true
 
-  local repo number claim_key claimed_by title body resp status
+  local repo number claim_key claimed_by title source stage
   local chosen_repo="" chosen_number="" chosen_title="" chosen_lane=""
-  while IFS=$'\t' read -r repo number claim_key claimed_by title; do
+  local chosen_source="" chosen_stage=""
+  local hub_claimed=0
+  # Unconfirmed hub claims this cycle, and how many the cycle may spend before
+  # it stops asking a hub that is not answering.
+  local pass_unconfirmed=0 pass_tries
+  pass_tries="$(lane_claims_pass_tries)"
+  while IFS=$'\x1f' read -r repo number claim_key claimed_by title source stage; do
     [[ -n "$repo" && -n "$number" ]] || continue
     if [[ -n "$claimed_by" ]]; then
       held_note "${claim_key:-$repo#$number}" "$repo#$number by $claimed_by"
       continue
     fi
-    # Local ledger first: the hive cannot tell two workers sharing one GitHub
-    # identity apart, but mkdir(2) can.
+    # Local ledger first: mkdir(2) is this machine's own exclusion.
     if ! ledger claim "$repo" "$number" "$WORKER_ID" >/dev/null 2>&1; then
       held_note "${claim_key:-$repo#$number}" "$repo#$number by another local worker"
       continue
     fi
-    body="$(claim_body "$repo" "$number")"
-    if ! resp="$(http POST "$HIVE_URL/api/contribute/role-work/claim" "$body" 2>/dev/null)"; then
-      ledger release "$repo" "$number" "$WORKER_ID" || true
-      store_held
-      log "could not claim $repo#$number: the claim endpoint was unreachable; retrying the lane next cycle"
-      return 1
-    fi
-    status="$(printf '%s' "$resp" | posted_status)"
-    case "$status" in
-      claimed|renewed)
+    # Then the hub claim: the fleet-wide lease every machine shares, keyed
+    # on this worker's instance (login#instance) so the workers sharing one
+    # GitHub identity serialize too.
+    lane_claims_claim "$repo" "$number"
+    case "$LANE_CLAIM_RESULT" in
+      ok)
+        hub_claimed=1
         chosen_repo="$repo"
         chosen_number="$number"
         chosen_title="$title"
-        chosen_lane="$(printf '%s' "$resp" | jq -r '.claim.source // ""' 2>/dev/null || true)"
+        chosen_source="$source"
+        chosen_stage="$stage"
+        chosen_lane="$(printf '%s' "$LANE_CLAIM_JSON" | jq -r '.claim.source // ""' 2>/dev/null || true)"
         break
         ;;
-      held)
+      conflict)
         ledger release "$repo" "$number" "$WORKER_ID" || true
-        held_note "${claim_key:-$repo#$number}" "$repo#$number by $(printf '%s' "$resp" | jq -r '.held_by // "another holder"' 2>/dev/null || printf 'another holder')"
+        if [[ "${LANE_CLAIM_STATUS:-}" == "not_in_lane" ]]; then
+          # The lane offered it and the claim endpoint says it left the lane
+          # in between. Not a cheaper item; just no longer work.
+          log "skipped $repo#$number: the hive says it is no longer in the scanner lane"
+        else
+          held_note "${claim_key:-$repo#$number}" "$repo#$number by ${LANE_CLAIM_HELD_BY:-another holder}"
+        fi
         continue
         ;;
-      not_in_lane)
-        # The lane offered it and the claim endpoint says it left the lane in
-        # between. Not a cheaper item; just no longer work.
-        ledger release "$repo" "$number" "$WORKER_ID" || true
-        log "skipped $repo#$number: the hive says it is no longer in the scanner lane"
-        continue
-        ;;
-      *)
+      at_cap)
         ledger release "$repo" "$number" "$WORKER_ID" || true
         store_held
-        log "claim refused for $repo#$number with status '${status:-none}' (HTTP $(http_code)); retrying the lane next cycle"
+        log "claim refused for $repo#$number: this worker already holds its claim capacity; retrying the lane next cycle"
         return 1
         ;;
+      unavailable)
+        if [[ "${LANE_CLAIM_WARN_KIND:-}" == "instance-unaware" ]]; then
+          # An older hive keys claims on the bare login and cannot serialize
+          # this login's workers across machines; the local ledger still
+          # covers this machine, so continue on it, loudly.
+          log "hub claim for $repo#$number: $LANE_CLAIM_WARN_DETAIL; continuing on the local claim only"
+          chosen_repo="$repo"
+          chosen_number="$number"
+          chosen_title="$title"
+          chosen_source="$source"
+          chosen_stage="$stage"
+          chosen_lane=""
+          break
+        fi
+        # Fail closed on THIS item, and take the next one: an item the hub
+        # did not confirm is no reason to leave the rest of the lane waiting
+        # (hivecommons/hive#26024). The cycle still ends, and is retried,
+        # once pass_tries claims went unconfirmed.
+        ledger release "$repo" "$number" "$WORKER_ID" || true
+        pass_unconfirmed=$((pass_unconfirmed + 1))
+        if (( pass_unconfirmed >= pass_tries )); then
+          log "could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; not asking for another item this cycle"
+          break
+        fi
+        log "could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; trying the next candidate"
+        continue
+        ;;
     esac
-  done < <(printf '%s' "$lane" | lane_rows)
+  done <<<"$rows"
 
   store_held
 
+  if [[ -z "$chosen_repo" ]] && (( pass_unconfirmed > 0 )); then
+    log "confirmed no hub claim this cycle ($pass_unconfirmed unconfirmed); retrying the lane next cycle"
+    return 1
+  fi
   if [[ -z "$chosen_repo" ]]; then
     local held_count summary
     held_count="$(printf '%s' "$HELD_NOW" | grep -c . || true)"
-    summary="none of the $total offered item(s) are claimable: $held_count held"
+    summary="none of the $candidates offered item(s) are claimable: $held_count held"
     if [[ "$(cat "$HELD_SUMMARY_FILE" 2>/dev/null || true)" != "$summary" ]]; then
       printf '%s\n' "$summary" >"$HELD_SUMMARY_FILE"
       log "$summary; polling again in ${POLL_SEC}s"
@@ -523,18 +1077,49 @@ one_cycle() {
 
   CURRENT_REPO="$chosen_repo"
   CURRENT_NUMBER="$chosen_number"
-  log "claimed $chosen_repo#$chosen_number${chosen_title:+ ($chosen_title)} from lane '${chosen_lane:-scanner}'; renewing every ${RENEW_SEC}s"
+  # The lease heartbeat: a third of the lifetime the hub granted when it is
+  # the authority, else the local TTL's third. An explicit RENEW_SEC is
+  # clamped to the hub's third, never left slower than the lease.
+  local renew_sec
+  renew_sec="$(lane_claims_heartbeat_sec "$RENEW_SEC" "$RENEW_SEC_EXPLICIT" "$hub_claimed" "$LANE_CLAIM_JSON")"
+  log "claimed $chosen_repo#$chosen_number${chosen_title:+ ($chosen_title)} from lane '${chosen_lane:-scanner}' source '${chosen_source:-unknown}'; renewing every ${renew_sec}s"
 
-  start_renewer "$chosen_repo" "$chosen_number"
+  # Announce the claimed item at once; the presence loop keeps it fresh and
+  # clears it when the turn ends. This is the registration the reviewer farm
+  # sends, so a scanner runner is listed in "All agents" even with no relay.
+  local presence_kind="$PRESENCE_KIND_DEFAULT"
+  if [[ "$chosen_source" == "$ADJUDICATION_SOURCE" ]]; then
+    presence_kind="$PRESENCE_KIND_ADJUDICATION"
+  fi
+  presence_set_item "${ROLE}-${WORKER_ID}" "$chosen_repo" "$chosen_number" "$presence_kind"
+  presence_beat "${ROLE}-${WORKER_ID}"
+
+  start_renewer "$chosen_repo" "$chosen_number" "$hub_claimed" "$renew_sec"
 
   local turn_rc=0
-  run_agent "$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane")" || turn_rc=$?
+  rm -f "$OUTCOME_FILE" 2>/dev/null || true
+  prepare_cover_check "$chosen_repo" "$chosen_number" "$chosen_source"
+  run_agent "$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage")" || turn_rc=$?
 
   stop_renewer
+  # The turn is over: report idle from the next beat on.
+  presence_clear_item "${ROLE}-${WORKER_ID}"
+  presence_beat "${ROLE}-${WORKER_ID}"
 
+  # A refused `gh pr create` is the turn's outcome whatever the agent exited
+  # with: the issue is covered by another worker's open pull request, so the
+  # claim is released as `covered`, not as a completed or a failed turn.
+  read_cover_outcome
+  if [[ -n "$COVERED_BY" ]]; then
+    rm -f "$OUTCOME_FILE" 2>/dev/null || true
+    log "stopped $chosen_repo#$chosen_number before opening a duplicate pull request (outcome=covered: $COVERED_BY)"
+    release_claim "$chosen_repo" "$chosen_number" covered "$COVERED_BY"
+    return 0
+  fi
   if [[ "$turn_rc" == "0" ]]; then
-    log "finished $chosen_repo#$chosen_number"
-    release_claim "$chosen_repo" "$chosen_number" completed
+    read_turn_outcome
+    log "finished $chosen_repo#$chosen_number (outcome=$TURN_OUTCOME${TURN_OUTCOME_ARG:+: $TURN_OUTCOME_ARG})"
+    release_claim "$chosen_repo" "$chosen_number" "$TURN_OUTCOME" "$TURN_OUTCOME_ARG" "$TURN_OUTCOME_STEP"
     return 0
   fi
   log "agent turn failed for $chosen_repo#$chosen_number (rc=$turn_rc); releasing the claim"
@@ -568,12 +1153,18 @@ run_loop() {
       sleep "$POLL_SEC"
       continue
     fi
+    # Register for the whole life of the worker, not only while it holds a
+    # claim: an idle scanner must still show up as a runner in "All agents".
+    if [[ -z "${PRESENCE_PID:-}" ]]; then
+      start_presence_loop "${ROLE}-${WORKER_ID}"
+    fi
+    NEXT_POLL_SEC="$POLL_SEC"
     one_cycle || true
     if [[ -n "$once" ]]; then
       log "exiting after one cycle"
       return 0
     fi
-    sleep "$POLL_SEC"
+    sleep "${NEXT_POLL_SEC:-$POLL_SEC}"
   done
 }
 

@@ -630,6 +630,16 @@
       const fact = typeof _stageTrackerTerminalFacts !== 'undefined' && _stageTrackerTerminalFacts ? _stageTrackerTerminalFacts[key] : null;
       return fact && fact.merged_by ? String(fact.merged_by).trim() : '';
     }
+    // Pure: the repo label on a Recent-merges row. It is the board's
+    // .ham-repo-chip — same palette slot from the repo's string hash — but a
+    // non-interactive label, not a filter button, so the row's only tab stop
+    // stays the PR number link. The short name is the text; owner/repo rides
+    // the tooltip and the accessible name.
+    function stageTrackerMergedRepoPillHtml(repo) {
+      const full = String(repo || '');
+      if (!full) return '';
+      return `<span class="ham-merged-repo ham-repo-chip ham-repo-chip-label ham-repo-tint-${stageTrackerRepoTint(full)}" title="${esc(full)}" aria-label="${esc(full)}">${esc(stageTrackerRepoShort(full))}</span>`;
+    }
     // Pure: the popover's inner HTML. filter (default: the tab's
     // _stageTrackerMergedFilter, when the page has one) narrows the list to
     // GET /api/merged-prs's answer for its since / merged-by / repo.
@@ -648,7 +658,7 @@
         // History opens the item's audit trail, ledger entry and row
         // (GET /api/audit/item, the admin MCP's item_history_read).
         const hist = e.repo && Number(e.number) > 0 ? `<button type="button" class="ham-merged-hist" data-action="openAuditItemHistory" data-arg0="${esc(String(e.repo))}" data-arg1="${n}" data-arg-types="s,j" data-stop="1" title="Everything the hive recorded about this PR">history</button>` : '';
-        return `<li><span class="ham-merged-num" title="${esc(String(e.repo || ''))}#${n}">${num}</span><span class="ham-merged-title" title="${esc(e.title || '')}">${esc(e.title || e.repo)}</span><span class="ham-merged-repo">${esc(String(e.repo || ''))}</span><span class="ham-merged-meta">${meta}${hist}</span></li>`;
+        return `<li>${stageTrackerMergedRepoPillHtml(e.repo)}<span class="ham-merged-num" title="${esc(String(e.repo || ''))}#${n}">${num}</span><span class="ham-merged-title" title="${esc(e.title || '')}">${esc(e.title || e.repo)}</span><span class="ham-merged-meta">${meta}${hist}</span></li>`;
       }).join('');
       let head = `<div class="ham-merged-pop-head"><span>Recent merges</span><span class="ham-merged-pop-sum">${esc(String(txt.today))} today · ${esc(String(txt.week))} this week · ${esc(String(txt.total30d))} in 30 days</span></div>`;
       let body = rows ? `<ol class="ham-merged-list">${rows}</ol>` : `<div class="ham-empty">No merges recorded yet.</div>`;
@@ -1525,8 +1535,10 @@
       if (!info.merged_by && !b.preview) info.merged_by = stageTrackerMergedByOf(b.key, typeof _stageTracker !== 'undefined' ? _stageTracker : null);
       const num = stageTrackerMergeBannerNumber(info);
       const repoChip = stageTrackerRepoChipHtml(repo, { repoChips: { primary: stageTrackerPrimaryRepo(), active: _stageTrackerFilter.repo } });
-      // A live merge the ledger has not listed yet still links: the key carries owner/name.
-      if (!info.url && info.repo && info.repo.indexOf('/') > 0 && num && !info.preview) info.url = `https://github.com/${info.repo}/pull/${num}`;
+      // A live merge the ledger has not listed yet still links: the key carries owner/name. The
+      // fallback host is the configured GitHub base (a forge repo's ledger entry carries its own
+      // forge URL, so this only serves a GitHub hive's not-yet-listed live merge).
+      if (!info.url && info.repo && info.repo.indexOf('/') > 0 && num && !info.preview) info.url = `${((typeof window !== 'undefined' && window._githubBaseUrl) || 'https://github.com').replace(/\/+$/, '')}/${info.repo}/pull/${num}`;
       const t = stageTrackerMergeBannerText(info, Date.now());
       const el = document.createElement('div');
       el.className = 'merge-banner';
@@ -1539,7 +1551,7 @@
       // The banner itself is the dismiss target (a tap on a phone, a click
       // anywhere on a desktop); its links carry data-stop so they still act.
       el.setAttribute('data-action', 'hamBannerDismiss'); el.setAttribute('data-arg-types', 't');
-      el.innerHTML = `<span class="merge-banner-ico" aria-hidden="true">✓</span><div class="merge-banner-body"><div class="merge-banner-head">${repoChip ? repoChip + ' ' : ''}${num ? `<span class="merge-banner-num">#${esc(num)}</span> ` : ''}merged${t.merger ? ` by <span class="merge-banner-by">${esc(t.merger)}</span>` : ''}${info.preview ? ' <span class="text-muted">(test)</span>' : ''}${t.when ? ` <time class="merge-banner-when" datetime="${esc(new Date(info.at || Date.now()).toISOString())}">· ${esc(t.when)}</time>` : ''}</div><div class="merge-banner-text" title="${esc(t.text)}"><span class="merge-banner-title">${esc(t.title)}</span>${t.meta ? ` <span class="merge-banner-meta">${esc(t.meta)}</span>` : ''}</div><div class="merge-banner-links">${b.rowKey ? `<button type="button" data-action="hamBannerShowRow" data-arg0="${esc(b.rowKey)}" data-stop="1">Show row</button>` : ''}${info.url ? `<a href="${esc(info.url)}" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on GitHub ↗</a>` : ''}<button type="button" data-action="hamMergedOpen" data-stop="1">All merges</button></div></div><button type="button" class="merge-banner-close" data-action="hamBannerDismiss" data-arg-types="t" data-stop="1" aria-label="Dismiss">×</button>`;
+      el.innerHTML = `<span class="merge-banner-ico" aria-hidden="true">✓</span><div class="merge-banner-body"><div class="merge-banner-head">${repoChip ? repoChip + ' ' : ''}${num ? `<span class="merge-banner-num">#${esc(num)}</span> ` : ''}merged${t.merger ? ` by <span class="merge-banner-by">${esc(t.merger)}</span>` : ''}${info.preview ? ' <span class="text-muted">(test)</span>' : ''}${t.when ? ` <time class="merge-banner-when" datetime="${esc(new Date(info.at || Date.now()).toISOString())}">· ${esc(t.when)}</time>` : ''}</div><div class="merge-banner-text" title="${esc(t.text)}"><span class="merge-banner-title">${esc(t.title)}</span>${t.meta ? ` <span class="merge-banner-meta">${esc(t.meta)}</span>` : ''}</div><div class="merge-banner-links">${b.rowKey ? `<button type="button" data-action="hamBannerShowRow" data-arg0="${esc(b.rowKey)}" data-stop="1">Show row</button>` : ''}${info.url ? `<a href="${esc(info.url)}" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on ${esc(String(info.url).replace(/^https?:\/\//, '').split('/')[0])} ↗</a>` : ''}<button type="button" data-action="hamMergedOpen" data-stop="1">All merges</button></div></div><button type="button" class="merge-banner-close" data-action="hamBannerDismiss" data-arg-types="t" data-stop="1" aria-label="Dismiss">×</button>`;
       box.appendChild(el);
       while (stageTrackerMergeBannerList(box).length > STAGE_TRACKER_MERGE_BANNER_MAX) { const oldest = stageTrackerMergeBannerList(box)[0]; toastCountdownCancel(oldest); oldest.remove(); }
       stageTrackerMergeBannerLayout(box);

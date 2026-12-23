@@ -21,6 +21,8 @@ func (s *Server) handleGovernorTrajectory(w http.ResponseWriter, r *http.Request
 		Model           *string `json:"model"`
 		Endpoint        *string `json:"endpoint"`
 		TranscriptLines *int    `json:"transcriptLines"`
+		ReasoningEffort *string `json:"reasoningEffort"`
+		MaxTokens       *int    `json:"maxTokens"`
 		OnDivergence    *string `json:"onDivergence"`
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -28,6 +30,19 @@ func (s *Server) handleGovernorTrajectory(w http.ResponseWriter, r *http.Request
 		return
 	}
 	t := &s.deps.Config.Governor.Trajectory
+	// Checked before anything is applied, so a rejected body changes nothing.
+	next := *t
+	if body.ReasoningEffort != nil {
+		next.ReasoningEffort = strings.ToLower(strings.TrimSpace(*body.ReasoningEffort))
+	}
+	if body.MaxTokens != nil {
+		next.MaxTokens = *body.MaxTokens
+	}
+	if err := config.ValidateTrajectoryReviewer(next); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	t.ReasoningEffort, t.MaxTokens = next.ReasoningEffort, next.MaxTokens
 	if body.Enabled != nil {
 		v := *body.Enabled
 		t.Enabled = &v
@@ -116,6 +131,8 @@ func trajectorySectionResponse(g *config.GovernorConfig) map[string]interface{} 
 		"model":             g.Trajectory.Model,
 		"effectiveModel":    model,
 		"transcriptLines":   g.Trajectory.TranscriptLines,
+		"reasoningEffort":   g.Trajectory.NormalizedReasoningEffort(),
+		"maxTokens":         g.Trajectory.MaxTokens,
 		"onDivergence":      g.Trajectory.OnDivergence,
 		"exemptAgents":      g.Trajectory.ExemptAgents,
 		"endpoint":          g.Trajectory.Endpoint,

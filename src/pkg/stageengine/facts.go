@@ -145,6 +145,15 @@ type IssueFacts struct {
 	Stalled         bool
 	CoveringPR      *Ref
 	CoveringPRStage stagelabels.Stage // from the Store; None when unknown
+	// CoveringPRNeverMerges says the covering pull request can never
+	// deliver the work: it is a draft, or it carries a never-merge marker
+	// (a do-not-merge label). Such a PR references the issue without being
+	// able to land, so it is not a cover (hivecommons/hive#25907): the
+	// issue derives its unclaimed stage — 010, not 040 — and stays
+	// workable. The enumeration reads it off the claiming PR (draft flag
+	// or label), and it clears itself the moment the PR is marked ready
+	// and the label comes off.
+	CoveringPRNeverMerges bool
 	// ClosedPR is the pull request whose unmerged close an Uncovered fact
 	// reports. The sink's enrichment never re-reads it as a still-open
 	// cover (stagelabels.Record.CoveringPR) for the issue.
@@ -247,6 +256,20 @@ type IssueFacts struct {
 	// live claim still stages 020/030, so the fact only changes where an
 	// unclaimed issue rests.
 	RemainderCovered bool
+	// StandingDirection says the owner gave a direction on the issue (the
+	// hive's accepted `/hive decision` / `/hive approve` reply, the
+	// `approved-direction` state) and no pull request opened after it has
+	// covered the issue yet (hivecommons/hive#25980). A direction is an
+	// instruction to do work, so it outranks the two "nothing left to do
+	// here" rests an unclaimed issue can derive: the covered remainder of a
+	// tracker (RemainderCovered) and a merged pull request awaiting
+	// confirmation (LikelyDone), both of which describe evidence older than
+	// the direction. The issue derives 010 / 015 naming the direction, so
+	// the board and the scanner lane agree it is work. The enumeration
+	// resolves it (pkg/github's withStandingDirection, from the stage
+	// store's Record.StandingDirectionAt); holds, blocks, parks and a
+	// covering open pull request still outrank it.
+	StandingDirection bool
 }
 
 // ClaimFact is the live claim on an issue.
@@ -444,6 +467,11 @@ type PRPassFacts struct {
 	// RecoveryUnauthorized is an observed exact-head CI recovery permission
 	// refusal. It parks the item without treating infrastructure as source work.
 	RecoveryUnauthorized string
+	// CIRerunParked is the 085 reason for a head whose bounded CI re-run was
+	// refused (unauthorized:rerun-ci), is spent (ci-rerun-exhausted:<runs>) or
+	// has only cancelled runs left (ci-rerun-cancelled:<runs>);
+	// "" when neither.
+	CIRerunParked string
 	// FixerExcluded is true when no fix job is active and the dispatcher
 	// bars one for any reason (exhausted, no enabled fixer, …): a stale
 	// answered decision on the same head must not pull the PR back from
@@ -500,6 +528,16 @@ type ReviewFacts struct {
 	// (hivecommons/hive#14679).
 	DecisionAnswered  bool
 	DecisionDirective string
+	// BundleHead / BundleComplete / BundleVerdict are the verified review
+	// evidence bundle's own reading for the head (not review-verdicts.json):
+	// the head it covers, whether every configured perspective posted for
+	// it, and its aggregate approve / changes_requested / requires_human.
+	// A complete changes_requested bundle is a decision, so the deriver
+	// sends the head to its fixing stage instead of leaving it at 050
+	// (hivecommons/hive#25460). BundleHead must equal HeadSHA.
+	BundleHead     string
+	BundleComplete bool
+	BundleVerdict  string
 }
 
 // LaneFact is one automerge lane's view of the PR this cycle. It is the

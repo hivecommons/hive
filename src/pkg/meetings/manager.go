@@ -217,6 +217,12 @@ type Options struct {
 	// ConsentAttempts bounds consent tries after transient failures; zero
 	// means DefaultConsentAttempts.
 	ConsentAttempts int
+	// CompanionConsent selects the companion consent notice variant
+	// (meetings.companion_consent): empty is the default listening-only
+	// notice, CompanionConsentRecordingFixture the variant that also names
+	// recording retention and fixture use. A start must acknowledge the
+	// selected variant's version; an unknown name is refused.
+	CompanionConsent string
 	// ResumeAttempts and ResumeBackoff bound the rejoin after Quorum loses
 	// the meeting (resume.go); zero means the defaults.
 	ResumeAttempts int

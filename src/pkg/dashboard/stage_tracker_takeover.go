@@ -79,6 +79,12 @@ const (
 	decisionActionReroute  = "decide:reroute"
 )
 
+// decisionLabelAdoptNow is the one word every adopt offer shows — the row's
+// badge, the inline lead, the ⋯ menu, the Needs-human popover and the confirm
+// dialog. The static-src label constant of the same value mirrors it; the
+// consequence and "hive takes the PR over" live in the option's note/hover.
+const decisionLabelAdoptNow = "Adopt now"
+
 // takeoverAdoptNowDisabledHold is the Adopt now disabled reason under a hold label.
 const takeoverAdoptNowDisabledHold = "release the hold first"
 
@@ -332,7 +338,7 @@ func takeoverDecisionOptions(t *StageTrackerTakeover, held bool) []StageTrackerD
 	out := []StageTrackerDecisionOption{}
 	if t.ForcedBy == "" {
 		// Spent once pressed: the row says "Adopting… (queued)" instead.
-		out = append(out, decisionOption(decisionActionAdoptNow, "Adopt now — hive takes it over", t.AdoptNow && !held, adoptWhy))
+		out = append(out, decisionOption(decisionActionAdoptNow, decisionLabelAdoptNow, t.AdoptNow && !held, adoptWhy))
 	}
 	// The release stays on offer with a queued Adopt now or a pending
 	// reroute: taking it clears both and hands the PR to the queue instead.

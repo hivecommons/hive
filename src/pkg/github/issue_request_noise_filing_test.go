@@ -41,8 +41,8 @@ func TestIssueCreateLabels_DedupeTrackerFiledAsTracker(t *testing.T) {
 	}
 
 	derived := derivableIssueStage(t, title, labels)
-	if derived != stagelabels.None {
-		t.Errorf("dedupe tracker derives stage %v, want none (a tracker is not work)", derived)
+	if derived != stagelabels.Excluded {
+		t.Errorf("dedupe tracker derives stage %v, want the excluded stage (a tracker is not work)", derived)
 	}
 }
 
@@ -117,7 +117,7 @@ func TestOperationalAlertSuppressesLaterNeedsDecisionPark(t *testing.T) {
 }
 
 // A dedupe tracker that later wears needs-human stays a standing tracker:
-// bucket hive_advisory, no stage, not 045.
+// bucket hive_advisory, the excluded stage, never 045.
 func TestDedupeTrackerSuppressesLaterNeedsHumanPark(t *testing.T) {
 	title := dedupeTrackerTitlePrefix + " duplicate and overlapping open issues/PRs to consolidate"
 	labels := []string{"agent/dedupe", dedupeAdvisoryLabelName, operationNeedsHumanForTest}
@@ -125,8 +125,8 @@ func TestDedupeTrackerSuppressesLaterNeedsHumanPark(t *testing.T) {
 	if got == stagelabels.IssueNeedsDecision {
 		t.Fatalf("dedupe tracker derived 045: %v", got)
 	}
-	if got != stagelabels.None {
-		t.Errorf("dedupe tracker derives %v, want none", got)
+	if got != stagelabels.Excluded {
+		t.Errorf("dedupe tracker derives %v, want the excluded stage", got)
 	}
 }
 

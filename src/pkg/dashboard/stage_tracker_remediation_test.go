@@ -37,7 +37,7 @@ func TestStageTrackerRemediationUnassignedWithoutEvidence(t *testing.T) {
 		t.Fatalf("no evidence must yield no remediation record: %+v", it.Remediation)
 	}
 	ca := it.CodeActivity
-	if ca.State != codeStateUnassigned || ca.Caption != "Unassigned · next: scanner" || it.DisplayColumn != trackerNumberPRInProgress {
+	if ca.State != codeStateUnassigned || ca.Caption != "Needs remediation · unclaimed · next: scanner" || it.DisplayColumn != trackerNumberPRInProgress {
 		t.Fatalf("unassigned word: state=%s caption=%q col=%d", ca.State, ca.Caption, it.DisplayColumn)
 	}
 	if !strings.Contains(ca.Detail, "switches to Remediating when") || ca.Since == nil || !ca.Since.Equal(now.Add(-40*time.Minute)) {
@@ -56,7 +56,7 @@ func TestStageTrackerRemediationCIFailingWordAndPersonNext(t *testing.T) {
 	it.CIActivity = &StageTrackerActivity{Head: it.Head, State: "failing", Since: &red}
 	it.AuthorKind, it.Author, it.Claimant = authorKindHuman, "alice", nil
 	stageTrackerApplyRemediation(it, review.DispatchState{}, nil, "scanner", now)
-	if got := it.CodeActivity.Caption; got != "Unassigned · next: @alice" {
+	if got := it.CodeActivity.Caption; got != "Needs remediation · unclaimed · next: @alice" {
 		t.Fatalf("CI-only red names CI and the author: %q", got)
 	}
 }
@@ -121,11 +121,28 @@ func TestStageTrackerRemediationEvidenceClaim(t *testing.T) {
 	it := remediationRedPR(now)
 	it.Rework = &StageTrackerRework{State: reworkStateInProgress, Actor: "bob", Evidence: reworkEvidenceClaim, Since: &since}
 	stageTrackerApplyRemediation(it, review.DispatchState{}, nil, "scanner", now)
-	if ev := it.Remediation; ev == nil || ev.Kind != remediationKindClaim || ev.Actor != "@bob's clanker" || ev.Source != "contributor-fix-relay" {
+	if ev := it.Remediation; ev == nil || ev.Kind != remediationKindClaim || ev.Actor != "@bob's clanker" || ev.Source == "" {
 		t.Fatalf("relay claim is claim evidence: %+v", ev)
 	}
-	if got := it.CodeActivity.Caption; got != "Remediating · @bob's clanker · 9m" {
-		t.Fatalf("claim word: %q", got)
+	// The fix-queue claim alone is not a live holder: with no roster row
+	// reporting the PR, the board must not imply a worker is on it.
+	if got := it.CodeActivity.Caption; got != "Needs remediation · unclaimed · next: scanner" {
+		t.Fatalf("claim without a live holder is unclaimed: %q", got)
+	}
+	// The same claim WITH a live roster row (the left menu's own input) names
+	// that holder, in the same words the panel groups by.
+	it = remediationRedPR(now)
+	it.Rework = &StageTrackerRework{State: reworkStateInProgress, Actor: "bob", Evidence: reworkEvidenceClaim, Since: &since}
+	status := &StatusPayload{ClankerAgents: []FrontendClankerAgent{{
+		Login: "bob", Role: "scanner", Transport: ClankerTransportRelay, InstanceID: "c-bob-1",
+		Items: []FrontendClankerAgentItem{{Repo: it.Repo, Number: it.Number, Kind: taskKindFixPR, State: "working"}},
+	}}}
+	stageTrackerApplyRemediation(it, review.DispatchState{}, status, "scanner", now)
+	if got := it.CodeActivity.Caption; got != "Remediating · @bob's scanner clanker · 9m" {
+		t.Fatalf("claim word names the live holder: %q", got)
+	}
+	if !strings.Contains(it.CodeActivity.Detail, "held now by @bob's scanner clanker") {
+		t.Fatalf("tooltip names the live holder: %q", it.CodeActivity.Detail)
 	}
 	// A clanker claim on the PR after the signal counts; the authorship
 	// claimant never does.
@@ -146,7 +163,7 @@ func TestStageTrackerRemediationEvidenceClaim(t *testing.T) {
 	it = remediationRedPR(now)
 	it.Rework = &StageTrackerRework{State: reworkStateRequested, Actor: "bob", Evidence: reworkEvidenceQueued, Ahead: 3}
 	stageTrackerApplyRemediation(it, review.DispatchState{}, nil, "scanner", now)
-	if it.Remediation != nil || it.CodeActivity.Caption != "Unassigned · fixer queued, 3 ahead · next: @bob's clanker" {
+	if it.Remediation != nil || it.CodeActivity.Caption != "Needs remediation · unclaimed · fixer queued, 3 ahead · next: @bob's clanker" {
 		t.Fatalf("queued fix is waiting, not remediating: %+v %q", it.Remediation, it.CodeActivity.Caption)
 	}
 }
@@ -191,7 +208,10 @@ func TestStageTrackerRemediationKeepsOwnerWaitAndObservedWork(t *testing.T) {
 	stageTrackerApplyCodeActivity(it, review.DispatchState{}, nil, now)
 	stageTrackerApplyRemediation(it, review.DispatchState{}, nil, "scanner", now)
 	ca := it.CodeActivity
-	if ca.State != "waiting_owner" || ca.Caption != "Waiting for @erin · fix owed" || it.DisplayColumn != trackerNumberPRInProgress || it.Remediation != nil {
+	// The wait names whether a live runner holds the fix: with no roster row
+	// reporting it, the word says "unclaimed" (the same suffix the holder
+	// check added to the other waiting_owner words).
+	if ca.State != "waiting_owner" || ca.Caption != "Waiting for @erin · fix owed · unclaimed" || it.DisplayColumn != trackerNumberPRInProgress || it.Remediation != nil {
 		t.Fatalf("person-owned wait keeps its word with the red reason: state=%s caption=%q col=%d ev=%+v", ca.State, ca.Caption, it.DisplayColumn, it.Remediation)
 	}
 	// Observed code work already reads Remediating · agent; untouched.
@@ -291,7 +311,7 @@ func TestStageTrackerRemediationCaptionNeverNamesTrackVerdict(t *testing.T) {
 					t.Fatalf("%s owner=%v: PR in progress caption carries the track verdict %q: %q", tc.name, owner, word, ca.Caption)
 				}
 			}
-			want := prProgressUnassignedWord
+			want := prProgressNeedsRemediationWord
 			if owner {
 				want = "Waiting for @erin · " + prProgressFixOwedWord
 			}
@@ -302,5 +322,109 @@ func TestStageTrackerRemediationCaptionNeverNamesTrackVerdict(t *testing.T) {
 				t.Fatalf("%s owner=%v: the red word must ride in the detail: %q", tc.name, owner, ca.Detail)
 			}
 		}
+	}
+}
+
+// The operator-reported shape: a chip that says "Remediating" for a PR no
+// live runner holds. Remediation evidence that only a claim ledger, a claim
+// comment or a stale fix-queue row produced reads unclaimed; the holder is
+// named only when the left menu's own roster (status.ClankerAgents) reports
+// the item, so the board cannot describe a worker the panel does not list.
+func TestStageTrackerRemediationClaimNamesOnlyLiveHolder(t *testing.T) {
+	now := time.Date(2026, 12, 21, 17, 0, 0, 0, time.UTC)
+	since := now.Add(-30 * time.Minute)
+	claim := func() *StageTrackerItem {
+		it := remediationRedPR(now)
+		it.Rework = &StageTrackerRework{State: reworkStateInProgress, Actor: "bob", Evidence: reworkEvidenceClaim, Since: &since}
+		return it
+	}
+
+	// No roster row at all: the fix-queue claim is not a live holder.
+	it := claim()
+	stageTrackerApplyRemediation(it, review.DispatchState{}, nil, "scanner", now)
+	if got := it.CodeActivity.Caption; !strings.HasPrefix(got, "Needs remediation · unclaimed") || strings.Contains(got, "Remediating") {
+		t.Fatalf("claim without a live runner must read unclaimed: %q", got)
+	}
+
+	// A reviewer holding the same PR for review is on the item, not on its
+	// fix: the remediation chip stays unclaimed rather than borrowing the
+	// reviewer as if it were a fixer.
+	reviewer := &StatusPayload{ClankerAgents: []FrontendClankerAgent{{
+		Login: "clubanderson", Role: "reviewer", Transport: ClankerTransportExternal, Instance: "worker-1",
+		Items: []FrontendClankerAgentItem{{Repo: "org/repo", Number: 7, Kind: "review", State: "working"}},
+	}}}
+	it = claim()
+	stageTrackerApplyRemediation(it, review.DispatchState{}, reviewer, "scanner", now)
+	if got := it.CodeActivity.Caption; !strings.HasPrefix(got, "Needs remediation · unclaimed") {
+		t.Fatalf("a review row is not a fix holder: %q", got)
+	}
+
+	// A runner holding the fix-pr is the holder, named by role so the board
+	// and the panel agree on the worker.
+	fixer := &StatusPayload{ClankerAgents: []FrontendClankerAgent{{
+		Login: "clubanderson", Role: "guide", Transport: ClankerTransportRelay, InstanceID: "c-1-1",
+		Items: []FrontendClankerAgentItem{{Repo: "org/repo", Number: 7, Kind: taskKindFixPR, State: "working"}},
+	}}}
+	it = claim()
+	stageTrackerApplyRemediation(it, review.DispatchState{}, fixer, "scanner", now)
+	if got := it.CodeActivity.Caption; !strings.HasPrefix(got, "Remediating · @clubanderson's guide clanker") {
+		t.Fatalf("a live fix holder is named by role: %q", got)
+	}
+	if !strings.Contains(it.CodeActivity.Detail, "held now by @clubanderson's guide clanker") {
+		t.Fatalf("the tooltip names the holder: %q", it.CodeActivity.Detail)
+	}
+
+	// Both rows on the same PR at once, in the order the roster actually
+	// renders them (ClankerAgents sorts role-ascending, so the reviewer row
+	// sorts ahead of the fixer's): the reviewer must not mask the fixer —
+	// the first match is not the answer, the first REMEDIATING match is.
+	// This is the live shape of the operator-reported incident: #25818 and
+	// #25823 carried reviewer rows while a fixer also held the PR.
+	both := &StatusPayload{ClankerAgents: []FrontendClankerAgent{
+		{
+			Login: "clubanderson", Role: "reviewer", Transport: ClankerTransportExternal, Instance: "worker-1",
+			Items: []FrontendClankerAgentItem{{Repo: "org/repo", Number: 7, Kind: "review", State: "working"}},
+		},
+		{
+			Login: "alice", Role: "scanner", Transport: ClankerTransportRelay, InstanceID: "c-3-1",
+			Items: []FrontendClankerAgentItem{{Repo: "org/repo", Number: 7, Kind: taskKindFixPR, State: "working"}},
+		},
+	}}
+	it = claim()
+	stageTrackerApplyRemediation(it, review.DispatchState{}, both, "scanner", now)
+	if got := it.CodeActivity.Caption; !strings.HasPrefix(got, "Remediating · @alice's scanner clanker") {
+		t.Fatalf("a reviewer row sorting ahead must not mask the live fixer: %q", got)
+	}
+	if !strings.Contains(it.CodeActivity.Detail, "held now by @alice's scanner clanker") {
+		t.Fatalf("the tooltip names the fixer, not the reviewer: %q", it.CodeActivity.Detail)
+	}
+}
+
+// The "Waiting for…" chip must not imply a waiter either: it names the author
+// it waits on and says whether a live worker holds the fix.
+func TestStageTrackerWaitingOwnerStatesWhetherAHolderExists(t *testing.T) {
+	now := time.Date(2026, 12, 21, 17, 0, 0, 0, time.UTC)
+	makeWaiting := func() *StageTrackerItem {
+		it := remediationRedPR(now)
+		it.Stage, it.Push, it.Claimant, it.Rework = trackerNumberReturned, nil, nil, nil
+		it.Author, it.AuthorKind = "erin", authorKindClanker
+		stageTrackerApplyCodeActivity(it, review.DispatchState{}, nil, now)
+		return it
+	}
+
+	it := makeWaiting()
+	stageTrackerApplyRemediation(it, review.DispatchState{}, nil, "scanner", now)
+	if got := it.CodeActivity.Caption; got != "Waiting for @erin · fix owed · unclaimed" {
+		t.Fatalf("an unheld wait says so: %q", got)
+	}
+
+	holder := &StatusPayload{ClankerAgents: []FrontendClankerAgent{{
+		Login: "erin", Role: "quality", Transport: ClankerTransportRelay, InstanceID: "c-2-1",
+		Items: []FrontendClankerAgentItem{{Repo: "org/repo", Number: 7, Kind: taskKindFixPR, State: "working"}},
+	}}}
+	it = makeWaiting()
+	stageTrackerApplyRemediation(it, review.DispatchState{}, holder, "scanner", now)
+	if got := it.CodeActivity.Caption; got != "Waiting for @erin · fix owed · @erin's quality clanker" {
+		t.Fatalf("a held wait names the holder: %q", got)
 	}
 }

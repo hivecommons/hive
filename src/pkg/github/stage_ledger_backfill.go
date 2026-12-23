@@ -25,12 +25,13 @@ type LedgerCoverBackfill struct {
 }
 
 // BackfillCoveredByLedger reconciles the stage store with the duplicate-PR
-// claim ledger: every issue the ledger says an OPEN pull request covers
-// (IssueClaim.CoversOpenIssue — the same claims FilterClaimedIssues buckets
-// claimed_by_pr) whose store record still sits below 040 gets a CoveredBy
-// fact, after a fresh read confirms the PR is open and unmerged. The sweep
-// derives the same answer (for an issue the reporter-trust gate holds, from
-// the same ledger claim: withLedgerCover), but it only runs on the reconcile
+// claim ledger: every issue the ledger says an OPEN pull request claims
+// (IssueClaim.OpenPRClaim — the same claims the scanner lane refuses under
+// open_pr_claim, closing or reference) whose store record still sits below
+// 040 gets a CoveredBy fact, after a fresh read confirms the PR is open and
+// unmerged. A hive-authored reference claim takes the AddressedBy (partial)
+// path. The sweep derives the same answer for every row that arrives without
+// a claim of its own (withLedgerCover), but it only runs on the reconcile
 // pass; between passes, a claim release on a covered issue used to write 010
 // over the ledger's 040 and the record then stayed wrong for hours (nine
 // issues on the hosted spoke, hivecommons/hive#14910 et al.). This pass is
@@ -48,7 +49,15 @@ func (c *Client) BackfillCoveredByLedger(ctx context.Context, ledger *ClaimLedge
 	}
 	store := stagelabels.Shared()
 	for _, claim := range ledger.Claims() {
-		if !claim.CoversOpenIssue() || claim.Issue <= 0 || strings.TrimSpace(claim.Repo) == "" {
+		// OpenPRClaim, not CoversOpenIssue: the scanner lane refuses an issue
+		// under ANY open claim including a hive-authored non-closing reference
+		// (`Refs #N`), and the sweep derives 040 for it with the partial
+		// reason. A record left at 010 under such a claim is exactly the
+		// disagreement this pass exists to close (hivecommons/pluk#611);
+		// CoversOpenIssue is the narrower agent-side suppression predicate.
+		// A never-merge (draft / do-not-merge) claim is not a cover: the sweep
+		// derives 010 for it, so covering it here would oscillate (#25907).
+		if !claim.OpenPRClaim() || claim.NeverMerges || claim.Issue <= 0 || strings.TrimSpace(claim.Repo) == "" {
 			continue
 		}
 		if _, live := ledger.Lookup(claim.Repo, claim.Issue); !live {
@@ -83,6 +92,10 @@ func (c *Client) BackfillCoveredByLedger(ctx context.Context, ledger *ClaimLedge
 		}
 		if strings.EqualFold(live.GetState(), "closed") || live.GetMerged() || !live.GetMergedAt().IsZero() {
 			res.SkippedNotOpen++
+			continue
+		}
+		// The ledger may predate the PR turning draft / gaining do-not-merge.
+		if prNeverMerges(live) {
 			continue
 		}
 		if err := c.EnsureCoveredByPRLabel(ctx, issue.FullRepo()); err != nil {

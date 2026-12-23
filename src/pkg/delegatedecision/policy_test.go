@@ -531,3 +531,25 @@ func TestIsSmall(t *testing.T) {
 		t.Fatal("IsSmall")
 	}
 }
+
+func TestOwnerOnlyPRBranchProtectionAdvice(t *testing.T) {
+	t.Parallel()
+	d := Run(Input{
+		Kind: KindPR, Number: 623, CIGreen: true, HiveAuthored: true,
+		Title:    "ci(test): pin the Test matrix check-run names with an explicit job name",
+		Question: "A maintainer should confirm whether main's branch protection now requires the four test (...) check names this PR pins (rather than the rule having been cleared) before this lands as the closing half of #619.",
+	})
+	const want = "owner action required: verify the repository's branch protection and answer the reviewer's question before releasing the hold"
+	if d.Text != want {
+		t.Fatal("branch-protection review asked for the wrong owner action")
+	}
+	if d.Rationale != "a repository administrator must verify branch protection" {
+		t.Fatalf("wrong branch-protection rationale: %q", d.Rationale)
+	}
+	if d.Verdict != VerdictOwnerOnly || d.Rule != "owner-only" || !d.KeepsPark ||
+		!sameKinds(kinds(d), []ActionKind{ActionLabelsAdd, ActionRecommendOnly}) ||
+		len(d.Actions[0].Labels) != 2 || d.Actions[0].Labels[0] != LabelNeedsOwner ||
+		d.Actions[0].Labels[1] != LabelDecisionNeeded || d.Actions[1].Text != want {
+		t.Fatalf("owner-only park or actions changed: %+v", d)
+	}
+}

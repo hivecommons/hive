@@ -124,6 +124,13 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 	if stalled, ok := prCIReportingStalledOwnership(pr, verdict); ok && !out.YourTurn {
 		return stalled
 	}
+	// A PR the merge gate holds at 080 on a failed workflow run that no
+	// required check reports (ownership_merge_gate_failed_run.go): nothing in
+	// the hive re-runs or fixes it, so a person does. Only where nothing
+	// made it your turn, as above.
+	if failed, ok := mergeGateFailedRunOwnership(pr, env); ok && !out.YourTurn {
+		return failed
+	}
 	// Last: a hive PR stalled at 070 that nothing in the hive is moving
 	// (ownership_hive_fix_stalled.go), or one waiting on the shared-CI
 	// incident or external CI its red is deferred to. It never meets the

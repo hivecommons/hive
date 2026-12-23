@@ -2,6 +2,7 @@ package trajectory
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -40,6 +41,38 @@ const (
 	ReasonIdle        = "idle-no-new-output"
 )
 
+// Reasons a review that ran gave no verdict. The lane fails open on all of
+// them, so without a count a reviewer that never answers looks the same as one
+// that finds nothing (hivecommons/hive#25869).
+const (
+	NoVerdictCutOff     = "cut-off"    // reply hit max_tokens before the verdict
+	NoVerdictUnparsable = "unparsable" // complete reply without verdict JSON
+	NoVerdictError      = "error"      // transport, HTTP status or decode failure
+)
+
+const (
+	// noVerdictWindow is how many of the latest reviews the no-verdict share
+	// is measured over, so the warning follows the reviewer's current state
+	// rather than its history since boot.
+	noVerdictWindow = 20
+	// noVerdictMinReviews is the fewest reviews that can raise the warning.
+	noVerdictMinReviews = 5
+	// noVerdictWarnPct is the share of recent reviews without a verdict above
+	// which the lane reports itself as degraded.
+	noVerdictWarnPct = 25
+)
+
+func noVerdictReason(err error) string {
+	switch {
+	case errors.Is(err, ErrCutOff):
+		return NoVerdictCutOff
+	case errors.Is(err, ErrUnparsable):
+		return NoVerdictUnparsable
+	default:
+		return NoVerdictError
+	}
+}
+
 // AgentReviewState is the lane's per-agent bookkeeping, exposed for the
 // dashboard trajectory panel.
 type AgentReviewState struct {
@@ -58,6 +91,16 @@ type Stats struct {
 	RanByReason     map[string]int              `json:"ran_by_reason"`
 	Agents          map[string]AgentReviewState `json:"agents"`
 	LastRun         time.Time                   `json:"last_run"`
+
+	// NoVerdict counts reviews that ran but gave no verdict, split by reason
+	// in NoVerdictByReason.
+	NoVerdict         int            `json:"no_verdict"`
+	NoVerdictByReason map[string]int `json:"no_verdict_by_reason"`
+	// RecentReviews and RecentNoVerdict cover the last noVerdictWindow
+	// reviews; NoVerdictWarning is true when too many of them gave no verdict.
+	RecentReviews    int  `json:"recent_reviews"`
+	RecentNoVerdict  int  `json:"recent_no_verdict"`
+	NoVerdictWarning bool `json:"no_verdict_warning"`
 }
 
 // AgentSource supplies the running agents to review and the actions the lane
@@ -95,6 +138,9 @@ type Lane struct {
 
 	statsMu sync.Mutex
 	stats   Stats
+	// recent holds the latest review outcomes, oldest first; true means the
+	// review gave no verdict.
+	recent []bool
 }
 
 // LaneConfig configures the driver.
@@ -136,9 +182,10 @@ func NewLane(reviewer *Reviewer, src AgentSource, sink Sink, cfg LaneConfig, log
 		exempt:       exempt,
 		maxSkip:      interval * time.Duration(maxSkip),
 		stats: Stats{
-			SkippedByReason: map[string]int{},
-			RanByReason:     map[string]int{},
-			Agents:          map[string]AgentReviewState{},
+			SkippedByReason:   map[string]int{},
+			RanByReason:       map[string]int{},
+			NoVerdictByReason: map[string]int{},
+			Agents:            map[string]AgentReviewState{},
 		},
 	}
 }
@@ -159,6 +206,10 @@ func (l *Lane) Stats() Stats {
 	out.RanByReason = make(map[string]int, len(l.stats.RanByReason))
 	for k, v := range l.stats.RanByReason {
 		out.RanByReason[k] = v
+	}
+	out.NoVerdictByReason = make(map[string]int, len(l.stats.NoVerdictByReason))
+	for k, v := range l.stats.NoVerdictByReason {
+		out.NoVerdictByReason[k] = v
 	}
 	out.Agents = make(map[string]AgentReviewState, len(l.stats.Agents))
 	for k, v := range l.stats.Agents {
@@ -220,6 +271,31 @@ func (l *Lane) recordReview(name, reason string, now time.Time) {
 	l.stats.Agents[name] = st
 }
 
+// recordOutcome counts whether a review that ran produced a verdict; err is
+// the error Review returned.
+func (l *Lane) recordOutcome(err error) {
+	l.statsMu.Lock()
+	defer l.statsMu.Unlock()
+	if err != nil {
+		l.stats.NoVerdict++
+		l.stats.NoVerdictByReason[noVerdictReason(err)]++
+	}
+	l.recent = append(l.recent, err != nil)
+	if len(l.recent) > noVerdictWindow {
+		l.recent = l.recent[1:]
+	}
+	missing := 0
+	for _, m := range l.recent {
+		if m {
+			missing++
+		}
+	}
+	l.stats.RecentReviews = len(l.recent)
+	l.stats.RecentNoVerdict = missing
+	l.stats.NoVerdictWarning = len(l.recent) >= noVerdictMinReviews &&
+		missing*100 > noVerdictWarnPct*len(l.recent)
+}
+
 // Due reports whether enough time has elapsed since the last run for the lane
 // to run again at time now. The caller (governor tick) gates on this so the
 // lane's cadence is independent of, but floored by, the governor interval.
@@ -263,6 +339,7 @@ func (l *Lane) runAt(ctx context.Context, now time.Time) {
 		l.recordReview(a.Name, reason, now)
 		l.logger.Debug("trajectory review running", "agent", a.Name, "reason", reason)
 		verdict, err := l.reviewer.Review(ctx, a.Name, a.Intent, a.Transcript)
+		l.recordOutcome(err)
 		if err != nil {
 			// Fail open: a reviewer outage must not pause working agents.
 			l.logger.Warn("trajectory review error", "agent", a.Name, "err", err.Error())

@@ -153,6 +153,10 @@
   /* A tracker row leaving the list (merged/closed) or arriving in it. */
   --ham-move-exit-ms: 300ms;
   --ham-move-enter-ms: 220ms;
+  /* A row whose set membership changed: one soft arrival flash, and the
+     hold a departing row keeps before it collapses out. */
+  --ham-row-flash-ms: 900ms;
+  --ham-row-hold-ms: 600ms;
   /* Hive activity monitor: per-repo chip palette (slot = repo string hash). */
   --ham-repo-tint-0: var(--blue);
   --ham-repo-tint-1: var(--purple);
@@ -248,6 +252,23 @@
   --component-border: 35%;
   --component-border-emphasis: 55%;
   --component-fill-hover: 88%;
+
+  /* Inbox item card (css/inbox.css): the left-edge grab bar, and the tint
+     and decorative watermark of a locked item. Sizes and offsets live here
+     so the card recipe carries no magic numbers; every colour is a mix over
+     the themed surface (--purple resolves per theme), never a literal. */
+  --inbox-grab-bar-w: 12px;
+  --inbox-grab-bar-focus-ring: 2px;
+  --inbox-grab-grip-w: 4px;
+  --inbox-grab-grip-h: 18px;
+  --inbox-private-tint: color-mix(in srgb, var(--purple) var(--component-tint-strong), var(--surface));
+  --inbox-private-border: color-mix(in srgb, var(--purple) var(--component-border), var(--border));
+  --inbox-private-watermark-ink: color-mix(in srgb, var(--purple) 45%, var(--surface));
+  --inbox-watermark-offset: 12px;
+  --inbox-watermark-rotate: -12deg;
+  --inbox-watermark-tracking: 0.14em;
+  --inbox-watermark-z: 0;
+  --inbox-watermark-content-z: 1;
   --shadow-status-pulse-rest: 0 0 0 0 color-mix(in srgb, var(--component-status) 0%, transparent);
   --shadow-status-pulse-active: 0 0 0 var(--sp-4) color-mix(in srgb, var(--component-status) 22%, transparent);
 

@@ -74,6 +74,7 @@ const (
 // mirroring stageTrackerColumn / tracker-row-anchor.js. Every Table
 // number must be here; Generate panics otherwise.
 var columnAnchors = map[int]string{
+	5:  ColumnOpen,
 	10: ColumnActionable, 15: ColumnActionable, 17: ColumnActionable, 18: ColumnActionable, 45: ColumnActionable,
 	20: ColumnClaimed,
 	30: ColumnPRInProgress, 40: ColumnPRInProgress,
@@ -101,6 +102,11 @@ func owner(d stagelabels.Definition) workflowmodel.Owner {
 		return workflowmodel.OwnerExternalService
 	case stagelabels.CoveredByPR:
 		return workflowmodel.OwnerExternalObservation
+	case stagelabels.Excluded:
+		// 005 is the pipeline's explicit exit: a person's hold, block or
+		// filter decision put the issue there, and only that decision
+		// lifting moves it out.
+		return workflowmodel.OwnerHuman
 	}
 	return workflowmodel.OwnerRegisteredAgent
 }

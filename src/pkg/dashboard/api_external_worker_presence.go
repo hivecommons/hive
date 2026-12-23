@@ -22,18 +22,40 @@ package dashboard
 // (login, role, instance): a heartbeat refreshes an expiry, and the record is
 // gone once the TTL lapses.
 //
+// A worker that is stopping signs off with the same POST and "leaving":true:
+//
+//	{"role":"reviewer","instance":"worker-3","leaving":true}
+//
+// which removes that one (login, role, instance) row at once instead of
+// leaving it listed, with the item it held, until the TTL lapses. The TTL is
+// the backstop for a worker that could not sign off (a hard kill, a lost
+// node), so a client keeps it to a few missed heartbeats.
+//
 // A stored record is never evidence that the grant still exists. The display
 // path re-runs the live localClankerGate for every row on every read, the same
 // gate the heartbeat used and the one clankerAgentStillAllowed applies to a
 // relay connection, so a revoked role, grant or trust downgrade removes the
 // worker (and its items) from the roster at once instead of at TTL expiry.
 //
+// A heartbeat the gate refuses is still answered 403 and still announces
+// nothing, but the worker is running: its row is listed as not authorized with
+// the refusal as the reason, the state a relay with a refused role claim
+// already shows. Refused rows are kept apart from the admitted ones (see
+// externalWorkerPresenceStore.refused) and carry no items.
+//
 // DISPLAY-ONLY GUARANTEE: a presence record is never a relay connection. It
 // holds no ContributorConnection, is not in the hub's connections map, and is
 // read only by the display builders (ClankerAgents, unregisteredClankerRoles).
-// It cannot claim a lane item, satisfy contributor-first coverage, keep a task
-// alive, count toward max_runners, or make liveness true. The test
-// TestExternalPresenceIsNeverALiveRelay pins that separation.
+// It cannot claim a lane item, satisfy contributor-first coverage, keep a fix
+// task alive, count toward max_runners, or make a relay's liveness true. The
+// test TestExternalPresenceIsNeverALiveRelay pins that separation.
+//
+// ONE EXCEPTION (hivecommons/hive#25724): laneHolderLive
+// (api_clanker_role_work.go) reads these rows as the liveness of a role-work
+// lane claim's holder once the claim's last renewal is older than the
+// presence window. A row can only keep the announcer's OWN claim in flight
+// (rows are keyed on the verified login), which renewing the claim already
+// does, so no trust boundary moves.
 //
 // GET /api/contribute/worker-presence returns the live workers and the granted
 // roles with no live or presence row, so an operator can see what is running
@@ -70,6 +92,12 @@ const (
 	// caller cannot grow it without limit.
 	externalWorkerPresenceMaxItems   = 16
 	externalWorkerPresenceMaxWorkers = 2048
+	// externalWorkerPresenceMaxRefused bounds the refused rows across every
+	// login, and externalWorkerPresenceMaxRefusedPerLogin those of one login,
+	// so a caller with no permission can neither grow the store nor fill the
+	// roster. A new refused row over either bound is not recorded.
+	externalWorkerPresenceMaxRefused         = 256
+	externalWorkerPresenceMaxRefusedPerLogin = 32
 	// externalWorkerPresenceMaxRepoLen bounds one item's owner/name, so the
 	// per-item strings stay small even inside the request body limit.
 	externalWorkerPresenceMaxRepoLen = 140
@@ -108,11 +136,15 @@ type externalWorkerPresenceItem struct {
 // the handler can tell an OMITTED items list (leave the worker's reported work
 // alone, so a heartbeat from another tool cannot wipe the item a farm just
 // claimed) from an explicit empty array (clear it).
+//
+// Leaving is the sign-off: the worker is stopping, and its row is removed
+// instead of refreshed. Items and TTLSec are ignored on a sign-off.
 type externalWorkerPresenceRequest struct {
 	Role     string                        `json:"role"`
 	Instance string                        `json:"instance"`
 	Items    *[]externalWorkerPresenceItem `json:"items"`
 	TTLSec   int                           `json:"ttl_s"`
+	Leaving  bool                          `json:"leaving"`
 }
 
 // externalWorkerPresence is one live record.
@@ -131,11 +163,20 @@ type externalWorkerPresence struct {
 type externalWorkerPresenceStore struct {
 	mu      sync.Mutex
 	records map[string]externalWorkerPresence
+	// refused holds the workers whose heartbeat the role gate refused. It is a
+	// separate map, never merged into records, because the readers of records
+	// treat a row as evidence (laneHolderLive keeps a claim in flight on one);
+	// a refused worker is evidence of nothing but that it is running.
+	refused map[string]externalWorkerPresence
 	now     func() time.Time
 }
 
 func newExternalWorkerPresenceStore() *externalWorkerPresenceStore {
-	return &externalWorkerPresenceStore{records: map[string]externalWorkerPresence{}, now: time.Now}
+	return &externalWorkerPresenceStore{
+		records: map[string]externalWorkerPresence{},
+		refused: map[string]externalWorkerPresence{},
+		now:     time.Now,
+	}
 }
 
 // newExternalWorkerPresenceStoreWithNow is the test seam: a store whose clock
@@ -158,6 +199,11 @@ func (st *externalWorkerPresenceStore) pruneLocked(now time.Time) {
 	for key, rec := range st.records {
 		if !now.Before(rec.ExpiresAt) {
 			delete(st.records, key)
+		}
+	}
+	for key, rec := range st.refused {
+		if !now.Before(rec.ExpiresAt) {
+			delete(st.refused, key)
 		}
 	}
 	if len(st.records) <= externalWorkerPresenceMaxWorkers {
@@ -208,7 +254,85 @@ func (st *externalWorkerPresenceStore) Announce(login, role, instance string, it
 		ExpiresAt: now.Add(ttl),
 	}
 	st.records[key] = rec
+	delete(st.refused, key)
 	return rec
+}
+
+// NoteRefused records or refreshes a worker whose heartbeat the role gate
+// refused, so the roster can show it as not authorized. It takes no items: a
+// refused worker holds no work the hive recognises.
+func (st *externalWorkerPresenceStore) NoteRefused(login, role, instance string, ttl time.Duration) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := st.now()
+	st.pruneLocked(now)
+	key := externalWorkerPresenceKey(login, role, instance)
+	since := now
+	if prev, exists := st.refused[key]; exists {
+		since = prev.Since
+	} else {
+		if len(st.refused) >= externalWorkerPresenceMaxRefused {
+			return
+		}
+		held := 0
+		for _, rec := range st.refused {
+			if strings.EqualFold(rec.Login, login) {
+				held++
+			}
+		}
+		if held >= externalWorkerPresenceMaxRefusedPerLogin {
+			return
+		}
+	}
+	st.refused[key] = externalWorkerPresence{
+		Login:     login,
+		Role:      role,
+		Instance:  instance,
+		Since:     since,
+		ExpiresAt: now.Add(ttl),
+	}
+}
+
+// ForgetRefused drops one refused row: the refused worker signed off.
+func (st *externalWorkerPresenceStore) ForgetRefused(login, role, instance string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	delete(st.refused, externalWorkerPresenceKey(login, role, instance))
+}
+
+// ListRefused returns the live refused rows at now, leaving out a worker that
+// still has an admitted record (a grant revoked inside its TTL): that record is
+// the row, so one worker is never listed twice.
+func (st *externalWorkerPresenceStore) ListRefused(now time.Time) []externalWorkerPresence {
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.pruneLocked(now)
+	out := make([]externalWorkerPresence, 0, len(st.refused))
+	for key, rec := range st.refused {
+		if _, admitted := st.records[key]; !admitted {
+			out = append(out, rec)
+		}
+	}
+	sortExternalWorkerPresence(out)
+	return out
+}
+
+// Remove deletes one worker's presence record and reports whether a live one
+// was there. It is the sign-off: only the exact (login, role, instance) row
+// goes, so a worker can never end another instance's or another login's row.
+func (st *externalWorkerPresenceStore) Remove(login, role, instance string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.pruneLocked(st.now())
+	key := externalWorkerPresenceKey(login, role, instance)
+	if _, exists := st.records[key]; !exists {
+		return false
+	}
+	delete(st.records, key)
+	return true
 }
 
 // List returns the live records at now, oldest first, and prunes expired ones.
@@ -223,6 +347,12 @@ func (st *externalWorkerPresenceStore) List(now time.Time) []externalWorkerPrese
 	for _, rec := range st.records {
 		out = append(out, rec)
 	}
+	sortExternalWorkerPresence(out)
+	return out
+}
+
+// sortExternalWorkerPresence orders rows by role, login and instance.
+func sortExternalWorkerPresence(out []externalWorkerPresence) {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Role != out[j].Role {
 			return out[i].Role < out[j].Role
@@ -232,7 +362,89 @@ func (st *externalWorkerPresenceStore) List(now time.Time) []externalWorkerPrese
 		}
 		return out[i].Instance < out[j].Instance
 	})
+}
+
+// externalWorkerPresenceTerminalStates are the item states that mean the work
+// is over. The reviewer farm clears its item list when a turn ends, but any
+// runner may name a finished item explicitly instead, and a finished item is
+// not a live claim. Unknown words stay live: the field is free-form, and an
+// unrecognised word must not silently drop a worker's claim.
+var externalWorkerPresenceTerminalStates = map[string]bool{
+	"done":      true,
+	"finished":  true,
+	"complete":  true,
+	"completed": true,
+	"idle":      true,
+	"released":  true,
+	"failed":    true,
+	"stopped":   true,
+}
+
+// reviewClaims returns the live presence records whose reported work is an
+// active review of one PR (kind "review", state not terminal), across every
+// role and instance. repo may be short or qualified; a farm's items name
+// owner/name, so the match reuses the lane claim's rule (laneRepoMatches).
+// It is the external ClankeR reviewer's claim path as the stage tracker reads
+// it: a heartbeat that says a worker is on the PR is the record that a review
+// is in flight before any verdict lands. Authorization is the caller's: the
+// store has no configuration, so reviewClaimOn re-applies the live gate.
+func (st *externalWorkerPresenceStore) reviewClaims(repo string, number int) []externalWorkerPresence {
+	now := time.Now()
+	if st != nil {
+		now = st.now()
+	}
+	records := st.List(now)
+	var out []externalWorkerPresence
+	for _, rec := range records {
+		for _, item := range rec.Items {
+			if item.Number != number || !strings.EqualFold(strings.TrimSpace(item.Kind), "review") {
+				continue
+			}
+			if externalWorkerPresenceTerminalStates[strings.ToLower(strings.TrimSpace(item.State))] {
+				continue
+			}
+			if laneRepoMatches(item.Repo, repo) {
+				out = append(out, rec)
+				break
+			}
+		}
+	}
 	return out
+}
+
+// holderFor returns the live presence record (and the item entry) that
+// reports repo#number, across every role, kind and instance, or ok=false
+// when no live record names it. It is the presence endpoint's own evidence
+// read for the stage tracker (hivecommons/hive#25460): a scanner's
+// `state: working` heartbeat is a live holder even though it is not a
+// review. Expired records are pruned by List and terminal states
+// ("done", "released", …) are not holders. repo may be short or qualified,
+// the same latitude laneRepoMatches gives the claim endpoint. When several
+// records name the item the most recently refreshed one wins.
+func (st *externalWorkerPresenceStore) holderFor(repo string, number int) (externalWorkerPresence, externalWorkerPresenceItem, bool) {
+	var out externalWorkerPresence
+	var outItem externalWorkerPresenceItem
+	found := false
+	if st == nil || number <= 0 {
+		return out, outItem, false
+	}
+	// laneRepoMatches normalizes only its first argument; normalize want
+	// here too so a mixed-case repo agrees with the claim and roster reads.
+	repo = normalizeClankerLaneRepo(repo)
+	for _, rec := range st.List(st.now()) {
+		for _, item := range rec.Items {
+			if item.Number != number || !laneRepoMatches(item.Repo, repo) {
+				continue
+			}
+			if externalWorkerPresenceTerminalStates[strings.ToLower(strings.TrimSpace(item.State))] {
+				continue
+			}
+			if !found || rec.ExpiresAt.After(out.ExpiresAt) {
+				out, outItem, found = rec, item, true
+			}
+		}
+	}
+	return out, outItem, found
 }
 
 // workerPresence returns the server's presence store, building it on first use.
@@ -258,12 +470,17 @@ func (s *Server) workerPresence() *externalWorkerPresenceStore {
 // NotAuthorized set and the hub's own refusal as the reason — "connected but
 // will be refused" is a state the operator must see, not one the roster
 // hides. Such a row never covers its role in unregisteredClankerRoles.
+//
+// A worker that was refused from its first heartbeat is listed the same way
+// (ListRefused). Without that, a deployed worker for a role the hive does not
+// permit yet had no row at all, and the owner could not tell "refused" from
+// "not running".
 func (s *Server) externalWorkerAgents(now time.Time) []FrontendClankerAgent {
 	st := s.workerPresence()
 	if st == nil {
 		return nil
 	}
-	records := st.List(now)
+	records := append(st.List(now), st.ListRefused(now)...)
 	out := make([]FrontendClankerAgent, 0, len(records))
 	rendered := 0
 	for _, rec := range records {
@@ -350,14 +567,20 @@ func normalizeExternalWorkerItems(items []externalWorkerPresenceItem) ([]externa
 // heartbeat with the same identity and grant gate the role-work surface uses,
 // but names the role in every refusal so an operator can see which unregistered
 // runner was turned away. It returns the authenticated login and the
-// sanitized role.
-func (s *Server) resolvePresenceWorker(w http.ResponseWriter, r *http.Request, rawRole string) (string, string, bool) {
-	username := s.resolveVerifiedContributorIdentity(r)
+// sanitized role. A worker the role gate refuses is still running, so it is
+// noted for the roster before the 403.
+func (s *Server) resolvePresenceWorker(w http.ResponseWriter, r *http.Request, req externalWorkerPresenceRequest, instance string) (string, string, bool) {
+	username, failure := s.resolveVerifiedContributorIdentityDetail(r)
 	if username == "" {
-		jsonError(w, "GitHub identity required to announce a Clanker worker", http.StatusUnauthorized)
+		// A check GitHub could not answer says nothing about the credential:
+		// 429 or 503 with Retry-After, never the 401 that reads as "rejected".
+		if !refuseWorkerRouteIdentity(w, r, failure, "GitHub identity required to announce a Clanker worker") {
+			jsonError(w, "GitHub identity required to announce a Clanker worker", http.StatusUnauthorized)
+		}
 		return "", "", false
 	}
-	role := normalizeAgentRole(rawRole)
+	noteWorkerRouteLogin(r, username)
+	role := normalizeAgentRole(req.Role)
 	safeRole := s.sanitizeClankerRole(role)
 	if role == "" || role == config.ClankerRoleSupervisor || safeRole != role {
 		// Do not echo caller-supplied text: the role name is bounded, and an
@@ -365,11 +588,31 @@ func (s *Server) resolvePresenceWorker(w http.ResponseWriter, r *http.Request, r
 		jsonError(w, "agent role "+safeRole+" is not a configured role: refusing presence", http.StatusForbidden)
 		return "", "", false
 	}
-	if allowed, reason, _ := s.localClankerGate(username, safeRole); !allowed {
+	if allowed, reason, profile := s.localClankerGate(username, safeRole); !allowed {
+		s.noteRefusedPresence(username, safeRole, instance, req, profile)
 		jsonError(w, "agent role "+safeRole+" is not permitted for this caller: "+reason, http.StatusForbidden)
 		return "", "", false
 	}
 	return username, safeRole, true
+}
+
+// noteRefusedPresence lists a refused worker as not authorized, or drops its
+// refused row when it is signing off. Only a login with a contributor profile
+// is listed, as for a relay: any GitHub account can reach this route, and one
+// the hive has never registered must not be able to write into the roster.
+func (s *Server) noteRefusedPresence(login, role, instance string, req externalWorkerPresenceRequest, profile *ContributorProfile) {
+	if profile == nil || !externalWorkerInstanceRE.MatchString(instance) {
+		return
+	}
+	st := s.workerPresence()
+	if st == nil {
+		return
+	}
+	if req.Leaving {
+		st.ForgetRefused(login, role, instance)
+		return
+	}
+	st.NoteRefused(login, role, instance, normalizeExternalWorkerTTL(req.TTLSec))
 }
 
 // handleExternalWorkerPresence serves POST /api/contribute/worker-presence.
@@ -380,14 +623,33 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 		jsonError(w, "invalid worker-presence JSON: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	login, role, ok := s.resolvePresenceWorker(w, r, req.Role)
+	instance := strings.TrimSpace(req.Instance)
+	noteWorkerRouteInstance(r, instance)
+	login, role, ok := s.resolvePresenceWorker(w, r, req, instance)
 	if !ok {
 		return
 	}
-	instance := strings.TrimSpace(req.Instance)
 	if !externalWorkerInstanceRE.MatchString(instance) {
 		jsonError(w, "worker presence needs a plain instance name (letters, digits, . _ : -; at most "+
 			strconv.Itoa(externalWorkerPresenceMaxFieldLen)+" characters)", http.StatusBadRequest)
+		return
+	}
+	// A sign-off removes the caller's own row for this role and instance. It
+	// passed the same identity and gate checks as a heartbeat, and the key is
+	// built from the server-verified login, so it reaches no other row. A
+	// sign-off for a row that is already gone still answers ok: the caller's
+	// goal, no row, holds either way.
+	if req.Leaving {
+		removed := s.workerPresence().Remove(login, role, instance)
+		writeJSONStatus(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"display_only": true,
+			"login":        login,
+			"role":         role,
+			"instance":     instance,
+			"left":         true,
+			"removed":      removed,
+		})
 		return
 	}
 	// An omitted items list only refreshes the lease. An explicit (possibly
@@ -414,7 +676,38 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 		"expires_at":   rec.ExpiresAt.UTC().Format(time.RFC3339),
 		"ttl_s":        int(ttl / time.Second),
 		"items":        rec.Items,
+		// The lane claims this heartbeat kept alive (see
+		// renewClaimsFromHeartbeat). Presence still grants nothing.
+		"claims_renewed": s.renewClaimsFromHeartbeat(role, login, instance, items),
 	})
+}
+
+// renewClaimsFromHeartbeat renews the lane claims the heartbeating worker
+// instance already holds on the items it reports working, and returns how
+// many it renewed. A heartbeat is proof the worker is alive on that item, so
+// a claim must not lapse under it because the renew call itself was lost: on
+// a loaded hive a lost renewal handed the head to a second worker and the
+// first worker's finished review was refused as a stale holder
+// (hivecommons/hive#26188). Only a claim whose holder is this exact
+// login#instance is touched, which is the renewal that instance could ask
+// for itself; a heartbeat takes no claim, and one that names an item held by
+// anyone else, or by nobody, changes nothing.
+func (s *Server) renewClaimsFromHeartbeat(role, login, instance string, items []externalWorkerPresenceItem) int {
+	claims := s.clankerLaneClaims()
+	if claims == nil || len(items) == 0 {
+		return 0
+	}
+	holder := laneClaimHolder(login, instance)
+	renewed := 0
+	for _, item := range items {
+		if item.Number <= 0 || strings.TrimSpace(item.Repo) == "" {
+			continue
+		}
+		if _, status, _ := claims.Renew(role, s.canonicalLaneRepo(item.Repo), item.Number, holder); status == "renewed" {
+			renewed++
+		}
+	}
+	return renewed
 }
 
 // unregisteredClankerRoles lists every role some contributor holds a Clanker
@@ -501,8 +794,10 @@ func (s *Server) unregisteredClankerRoles(now time.Time) []FrontendUnregisteredC
 // they hold, so it uses the same server-verified identity the POST requires
 // rather than being readable anonymously.
 func (s *Server) handleExternalWorkerPresenceList(w http.ResponseWriter, r *http.Request) {
-	if s.resolveVerifiedContributorIdentity(r) == "" {
-		jsonError(w, "GitHub identity required to list Clanker worker presence", http.StatusUnauthorized)
+	if username, failure := s.resolveVerifiedContributorIdentityDetail(r); username == "" {
+		if !refuseWorkerRouteIdentity(w, r, failure, "GitHub identity required to list Clanker worker presence") {
+			jsonError(w, "GitHub identity required to list Clanker worker presence", http.StatusUnauthorized)
+		}
 		return
 	}
 	now := time.Now()

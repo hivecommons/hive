@@ -1,13 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -31,8 +31,8 @@ type bootConfigFake struct {
 	deps bootConfigDeps
 	env  map[string]string
 
-	stdout bytes.Buffer
-	log    bytes.Buffer
+	stdout bootLogSink
+	log    bootLogSink
 
 	lockPath      string
 	lockReleased  bool
@@ -79,6 +79,13 @@ func newBootConfigFake(t *testing.T) *bootConfigFake {
 			// 127.0.0.1:6060 is free decides whether startRuntimeObservability
 			// registers an extra cleanup, which made the cleanup-count
 			// assertions below depend on what else runs on the CI host.
+			cfg.Debug.PprofAddr = config.PprofAddrOff
+			return cfg, nil
+		},
+		loadHubConfig: func(string) (*config.Config, error) {
+			// Same no-bind rule as loadConfig above: the hub wiring runs
+			// startRuntimeObservabilityWith too (#26087).
+			cfg := &config.Config{}
 			cfg.Debug.PprofAddr = config.PprofAddrOff
 			return cfg, nil
 		},
@@ -574,4 +581,36 @@ func TestBootConfigWith_GateRegressionWarnsOrRefuses(t *testing.T) {
 			t.Fatal("gate warning logged with no regressions")
 		}
 	})
+}
+
+// TestBootConfigFakeCaptureIsSafeForBootGoroutines pins the property behind
+// the hivecommons/hive#26309 incident: bootConfigWith installs its loggers as
+// the process default and routes them at the fake's capture buffers, so any
+// goroutine a boot phase spawns (the sentinel event queue, the agent status
+// relay) may log through that default while the test goroutine is still
+// writing through the file logger. Under -race this test fails with a data
+// race when the capture is a bare bytes.Buffer; the bootLogSink capture must
+// keep both writers safe.
+func TestBootConfigFakeCaptureIsSafeForBootGoroutines(t *testing.T) {
+	f := newBootConfigFake(t)
+	// The exact pair that raced in #26133: the bootstrap default logger
+	// (JSON through deps.stdout, which tees into both capture buffers) and
+	// the file logger (text into the log buffer).
+	bootDefault := slog.New(slog.NewJSONHandler(f.deps.stdout, nil))
+	file := slog.New(slog.NewTextHandler(&f.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func() { defer wg.Done(); bootDefault.Info("background loop started", "loop", "sentinel-events") }()
+		go func() { defer wg.Done(); file.Warn("config path disagreement") }()
+	}
+	wg.Wait()
+
+	if !strings.Contains(f.log.String(), "config path disagreement") {
+		t.Fatalf("file-logger lines missing from the capture:\n%s", f.log.String())
+	}
+	if !strings.Contains(f.stdout.String(), "background loop started") {
+		t.Fatalf("default-logger lines missing from the stdout capture:\n%s", f.stdout.String())
+	}
 }

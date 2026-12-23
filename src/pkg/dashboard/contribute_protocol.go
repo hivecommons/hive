@@ -382,6 +382,11 @@ type ContributorCapabilities struct {
 	// It is distinct from the protocol version and lets the hub see which release
 	// a connected client is on. Optional; an older relay omits it.
 	RelayVersion string `json:"relay_version,omitempty"`
+	// RelayStartedAt is when the relay process started (RFC 3339, the relay's
+	// relayStartedAt). It is the same on every reconnect of one process and new
+	// after a restart, so the audit log can tell a relay restart from a dropped
+	// socket. Display-only: admission and dispatch never read it.
+	RelayStartedAt string `json:"relay_started_at,omitempty"`
 	// RelayCapabilities is the relay's OUTBOUND capability set — the mirror of the
 	// hub's server_capabilities (serverCapabilities()), letting a relay name the
 	// negotiated features it actually implements rather than the hub inferring
@@ -396,10 +401,10 @@ type ContributorCapabilities struct {
 	// every other field here it is an honest self-report, bounded on receipt and
 	// NEVER a trust signal — it only lets the hub gate on the ADVERTISED set
 	// instead of a version proxy. Compatibility boundary with #6825: this adds a
-	// relay→hub capability list to the assignment boundary that RFC #6825 is still
-	// designing; #6954 is the sub-issue split out to carry exactly this wire
-	// change independently, so whichever of the two lands second must not redefine
-	// the token vocabulary silently.
+	// relay→hub capability list to the assignment boundary that RFC #6825 proposed
+	// (a parked proposal, parked on #26067); #6954 is the sub-issue split out to
+	// carry exactly this wire change independently, so whichever of the two lands
+	// second must not redefine the token vocabulary silently.
 	RelayCapabilities []string `json:"relay_capabilities,omitempty"`
 	// CredentialType names the kind of credential the relay authenticates GitHub
 	// with (e.g. "app", "pat", "oauth"), NOT the credential itself. Advisory.
@@ -501,6 +506,7 @@ func (c ContributorCapabilities) Sanitized() ContributorCapabilities {
 		AgentCLIVersion:      sanitizeCapabilityField(c.AgentCLIVersion),
 		RelayProtocolVersion: sanitizeCapabilityField(c.RelayProtocolVersion),
 		RelayVersion:         sanitizeCapabilityField(c.RelayVersion),
+		RelayStartedAt:       sanitizeCapabilityField(c.RelayStartedAt),
 		RelayCapabilities:    sanitizeCapabilityTokens(c.RelayCapabilities),
 		CredentialType:       sanitizeCapabilityField(c.CredentialType),
 		IsolationClass:       sanitizeCapabilityField(c.IsolationClass),

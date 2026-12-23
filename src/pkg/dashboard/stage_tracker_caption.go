@@ -349,6 +349,12 @@ func humanizeStageReason(reason string) string {
 	if rest, ok := strings.CutPrefix(r, "ci-reporting-unverified:"); ok {
 		return "CI reporting unverified — " + rest
 	}
+	if rest, ok := strings.CutPrefix(r, stageengineprstage.CIAwarenessReasonInFlight+":"); ok {
+		// The CI-aware merge gate holds on a workflow run the head's checks
+		// do not cover; an advisory run carries its bound in the reason
+		// ("mutation (advisory, held 12m/30m)") so the caption keeps it.
+		return "waiting for " + rest + " on this head"
+	}
 	if base, approver := stagelabels.HumanApprovedReason(r); approver != "" {
 		clause := humanizeStageReason(base)
 		if clause == "" {
@@ -359,12 +365,32 @@ func humanizeStageReason(reason string) string {
 	lower := strings.ToLower(r)
 	if front, ok := strings.CutPrefix(r, "base-refresh:queued-behind#"); ok {
 		if front == "0" {
-			return "waiting for admission to final base preparation"
+			return "waiting for admission to the merge train"
 		}
 		return "queued for base refresh behind PR #" + front
 	}
+	if passed, ok := strings.CutPrefix(r, "base-refresh:preparing:passed#"); ok {
+		// The front of a merge train, refreshed again because pull requests
+		// outside its train merged first (hivecommons/hive#26258).
+		times, limit, _ := strings.Cut(passed, "/")
+		if limit == "" || limit == "0" {
+			return "merge train front: refreshing on the new base again, passed " + times + " time(s) by pull requests outside its train"
+		}
+		return "merge train front: refreshing on the new base again, passed " + times + " of at most " + limit + " time(s) by pull requests outside its train"
+	}
+	if stack, ok := stageengineprstage.ParseMergeTrainStack(r); ok {
+		return stack.Words()
+	}
+	switch r {
+	case "base-refresh:refresh-slots-in-use":
+		// In no train with the pull request that is refreshing: it waits for
+		// the limit, not for that pull request (hivecommons/hive#26258).
+		return "merge train of one: waiting for a refresh slot, every slot on this base is in use by other merge trains"
+	case "base-refresh:github-requires-current-branch":
+		return "merge train of one: GitHub requires an up-to-date branch on this base, so one pull request refreshes per base tip"
+	}
 	if r == "base-refresh:preparing" {
-		return "preparing the current base; current-head CI and review must complete"
+		return "refreshing on the new base; current-head CI and review must complete"
 	}
 	switch lower {
 	case "actionable", "live agent claim", "live issue claim", "open pr covers it":
@@ -439,6 +465,9 @@ func humanizeStageReason(reason string) string {
 	if rest, ok := strings.CutPrefix(r, "optional-check-failing:"); ok {
 		return "optional check " + rest + " failing"
 	}
+	if words := humanizeRealBlockerReason(r); words != "" {
+		return words
+	}
 	if rest, ok := strings.CutPrefix(r, "base-branch-red:"); ok {
 		return "waiting for the base branch's CI to recover (" + strings.ReplaceAll(rest, ",", ", ") + ") — not this PR's fault"
 	}
@@ -446,7 +475,7 @@ func humanizeStageReason(reason string) string {
 		return "the hive's GitHub App is not permitted to " + unauthorizedStepWords(rest) + "; a maintainer must"
 	}
 	if rest, ok := strings.CutPrefix(r, stageengineprstage.RequiredCheckNeverReportedPrefix); ok {
-		return "required check " + rest + " has never reported on this repository — fix auto_merge.required_checks (or the repo's required_checks override) or merge by hand"
+		return "required check " + rest + " has not reported on this head and no run here produces it; a maintainer must fix the required check name (branch protection or auto_merge.required_checks) or merge by hand"
 	}
 	if rest, ok := strings.CutPrefix(r, stageengineprstage.RequiredCheckSkippedPrefix); ok {
 		return "required check " + rest + " cannot report: the job that produces it was skipped on this head, so a push, re-run or label will not start it — a maintainer must act (for a fork PR, push the branch to the repository so the job runs), change the workflow, or merge by hand"
@@ -471,6 +500,18 @@ func humanizeStageReason(reason string) string {
 			return "review swarm rejected the head"
 		}
 		return "review verdict " + strings.ReplaceAll(rest, "_", " ")
+	}
+	if rest, ok := strings.CutPrefix(lower, "held: "); ok {
+		return "held by " + rest
+	}
+	if rest, ok := strings.CutPrefix(lower, "outside the pipeline: "); ok {
+		// The 005 derivation calls a sidelined issue "outside the pipeline:
+		// <bucket>". The row is still open work; name the bucket without the
+		// phrasing the operator rejected (2026-12-21).
+		if rest == "filtered" {
+			return "filtered out by the project's issue filter"
+		}
+		return strings.ReplaceAll(rest, "_", " ")
 	}
 	if rest, ok := strings.CutPrefix(r, "excluded-label:"); ok {
 		return "label " + rest + " excludes it"
@@ -757,10 +798,9 @@ func adoptedWorkCaption(reason string) string {
 		return owned
 	case lower == "conflicting" || lower == "not-mergeable" || strings.Contains(lower, "rebase"):
 		return owned + "; hive is rebasing it onto the base branch"
-	case strings.HasPrefix(lower, "check-failing:") || strings.HasPrefix(lower, "required-check-failing:") ||
-		strings.HasPrefix(lower, "optional-check-failing:") || lower == "ci-red" || lower == "check-runs":
+	case reasonNamesRedCheck(lower) || lower == "check-runs":
 		return owned + "; hive is fixing CI"
-	case strings.HasPrefix(lower, "reviewer-verdict:") || strings.Contains(lower, "changes-requested") || strings.Contains(lower, "changes_requested"):
+	case stageReasonChangesRequested(lower):
 		return owned + "; hive is addressing the review findings"
 	}
 	return owned
@@ -821,6 +861,11 @@ func joinClause(head, clause string) string {
 	return head + " — " + clause
 }
 
+// stageTrackerOwnerDirectionCaption is the caption of an issue a standing
+// owner direction makes actionable past its covered-tracker or merged-PR
+// rest (stageengine.ReasonIsOwnerDirection).
+const stageTrackerOwnerDirectionCaption = "Owner gave a direction; offered to the scanner with it until a PR opened after the direction covers the issue"
+
 const stageTrackerRemediationNeededCaption = "CI failed or review changes requested; remediation needed"
 
 // stageTrackerNativeQueuedCaption and stageTrackerNativeQueuedActor are the
@@ -855,7 +900,19 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 		return "Covered by PR" + prRef + " — " + strings.ToLower(stageTrackerShort(stage)) + " on the PR side", "its PR"
 	}
 	switch stage {
+	case stagelabels.Excluded:
+		// An excluded issue is ordinary open work that is not on the ladder,
+		// not something ejected from it: the caption leads with Open and the
+		// reason still says why nobody is working it ("held: hold", "blocked
+		// on acme/widgets#7", "filtered out by the project's issue filter").
+		return joinClause("Open", clause), "maintainer"
 	case stagelabels.Actionable:
+		// A tracker or an issue with a merged PR is here because the owner
+		// said what to do next: the row says so instead of reading as
+		// ordinary triaged work (hivecommons/hive#25980).
+		if kind == "issue" && stageengine.ReasonIsOwnerDirection(reason) {
+			return stageTrackerOwnerDirectionCaption, "scanner"
+		}
 		return joinClause("Triaged and eligible; waiting for the scanner to pick it up", clause), "scanner"
 	case stagelabels.TriageNeeded:
 		// The lane reason ("triage needed: carries needs-triage") would say

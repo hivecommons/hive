@@ -28,11 +28,22 @@ const (
 	// reasonIssueOpenPRPartial is 040 under a PR that references the issue
 	// without closing it (ClaimFact.Partial); ReasonIsPartialCover reads it.
 	reasonIssueOpenPRPartial = "open PR addresses part of it (references it without a closing keyword)"
+	// reasonIssueNeverMergePR prefixes the unclaimed reason of an issue
+	// whose covering candidate can never merge — a draft PR, or one
+	// carrying a never-merge marker (hivecommons/hive#25907). The PR
+	// number follows; the reason deliberately does not open with
+	// "open PR #" so ReasonCoveringPR does not read it as a cover.
+	reasonIssueNeverMergePR = "never-merge PR #"
 	// reasonIssueRemainderCovered is 040 for an issue whose workable
 	// remainder is empty: every item it tracks is delivered by an open or
 	// merged PR, so the issue waits on its items rather than offering work
 	// (hivecommons/hive#22571).
 	reasonIssueRemainderCovered = "every listed item is covered by an open or merged PR"
+	// reasonIssueOwnerDirection is 010 / 015 for an issue a standing owner
+	// direction makes work although its tracked items are all covered or a
+	// merged pull request claims it (IssueFacts.StandingDirection,
+	// hivecommons/hive#25980). ReasonIsOwnerDirection reads it.
+	reasonIssueOwnerDirection = "owner direction given: offered with the direction until a pull request opened after it covers the issue"
 	// reasonIssueDecidedHumanWork prefixes the reason of an issue whose
 	// direction a person already gave and whose remainder is held for a
 	// person (hivecommons/hive#16579).
@@ -51,6 +62,13 @@ const (
 // "addresses part of" rather than "covers".
 func ReasonIsPartialCover(reason string) bool {
 	return strings.HasPrefix(strings.TrimSpace(reason), "open PR addresses part of it")
+}
+
+// ReasonIsOwnerDirection reports whether an unclaimed issue's reason says a
+// standing owner direction is what makes it work, so presentation layers can
+// say why a tracker or an issue with a merged pull request is being offered.
+func ReasonIsOwnerDirection(reason string) bool {
+	return strings.HasPrefix(strings.TrimSpace(reason), "owner direction given")
 }
 
 // ReasonCoveringPR reads the pull request number the issue's cover reason
@@ -141,8 +159,9 @@ func deriveIssue(f Facts) Decision {
 		Terminal: stage == stagelabels.None && f.Issue.LikelyDone,
 		// The dwell verdict is the sweep's: an out-of-cycle fact carries the
 		// label as found and the next sweep re-judges it from the restarted
-		// clock.
-		Stalled: f.Issue.Stalled && stage != stagelabels.None,
+		// clock. An excluded issue never stalls: the stage has no dwell, so
+		// a stale stalled fact from before the hold is dropped, not carried.
+		Stalled: f.Issue.Stalled && stage != stagelabels.None && stage != stagelabels.Excluded,
 		Clear:   append(append(issueTriageClear(f, stage), issueParkClear(f, stage)...), issueOpenPRLabelClear(f, stage)...),
 	}
 }
@@ -200,6 +219,16 @@ func issueTriageClear(f Facts, stage stagelabels.Stage) []string {
 // issueStage is the bucket → stage mapping. covered reports whether an open
 // PR the lanes have staged at 040 or later covers the issue (health then
 // belongs to the PR, whose stage the reason names).
+//
+// Every OPEN issue lands on an explicit stage: an issue the pipeline holds
+// out on purpose (held, blocked, a standing meta/tracker, work decided for a
+// person, or sidelined by the issue filter) derives 005-excluded naming why
+// in its reason, never a blank stage. Before 005 existed these issues
+// carried no stage label at all: they sat in no lane, were invisible to
+// every stage-reading surface (the scanner band, the board filters) and
+// permanently inflated the "no stage" count. Only the terminal states stay
+// stageless: a closed issue, and one whose merged PR is awaiting
+// confirmation (likely-done) — both are about to leave the board.
 func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) {
 	is := f.Issue
 	// A standing meta issue is a control panel or a report, never work:
@@ -207,23 +236,28 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 	// hplip-printer-app#42 (mergeraptor's Dependency Dashboards) wore
 	// stage/045 because a triage bot added `needs-human`.
 	if is.Bucket == BucketDependencyDashboard || is.Bucket == BucketHiveAdvisory {
-		return stagelabels.None, false, reasonIssueStandingMeta + string(is.Bucket)
+		return stagelabels.Excluded, false, reasonIssueStandingMeta + string(is.Bucket)
 	}
-	if is.LikelyDone {
+	// A merged pull request awaiting confirmation takes the issue out of the
+	// pipeline, unless the owner gave a direction after that evidence on an
+	// issue nobody holds: the direction says there is work, and the
+	// unclaimed bucket below stages it.
+	if is.LikelyDone && !directionMakesWork(is) {
 		return stagelabels.None, false, reasonIssueLikelyDone
 	}
 	// A held issue is paused, not parked on a person: it shows as
-	// "Open · on hold", and hold outranks needs-human / needs-decision /
-	// needs-spec (hivecommons/hive#13012). PR holds keep 085 (RouteHuman).
+	// "Open · hold" beside its 005-excluded stage, and hold outranks
+	// needs-human / needs-decision / needs-spec (hivecommons/hive#13012).
+	// PR holds keep 085 (RouteHuman).
 	if is.HoldLabel != "" {
-		return stagelabels.None, false, "held: " + is.HoldLabel
+		return stagelabels.Excluded, false, "held: " + is.HoldLabel
 	}
 	// A blocked issue waits on an unmerged PR (or another outside blocker):
 	// nothing to decide, nothing to claim, so it is parked out of the
 	// pipeline like a hold until the sweep lifts the label
 	// (hivecommons/hive#13093).
 	if is.BlockedReason != "" {
-		return stagelabels.None, false, is.BlockedReason
+		return stagelabels.Excluded, false, is.BlockedReason
 	}
 	// An operations-family infrastructure alert is operational work at 010,
 	// never a park: a needs-human / needs-decision label added to it later
@@ -259,7 +293,7 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 		// (Park.DecisionSuperseded), the ack is stale again, and the issue
 		// re-parks at 045 with it cleared until the un-park sweep answers.
 		if strings.TrimSpace(is.ApprovedDirectionLabel) != "" && !f.Park.DecisionSuperseded {
-			return stagelabels.None, false, reasonIssueDecidedHumanWork + is.NeedsHumanLabel
+			return stagelabels.Excluded, false, reasonIssueDecidedHumanWork + is.NeedsHumanLabel
 		}
 		return stagelabels.IssueNeedsDecision, false, "held for a person: " + is.NeedsHumanLabel
 	}
@@ -281,6 +315,14 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 		stage, reason := unclaimedIssueStage(is, "umbrella issue ("+is.UmbrellaLabel+"): claim not staged")
 		return stage, false, reason
 	}
+	// An open PR covering the issue outranks the bucket: whatever list the row
+	// arrived on — the actionable set, a live claim, an in-progress start mark
+	// — the fact that a pull request already owns the work is what the scanner
+	// lane refuses an offer under, so the label must say 040-covered-by-pr and
+	// never 010-actionable. The buckets below still own every other case.
+	if stage, covered, reason, ok := coveringPRStage(is); ok {
+		return stage, covered, reason
+	}
 	claim := is.Claim
 	prStarted := claim != nil && claim.PRStarted
 	switch is.Bucket {
@@ -294,6 +336,17 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 		// outranks the 015 the reporter-trust bucket would derive for the
 		// same reason a covering PR does: it is a tracking state, not a
 		// gate.
+		//
+		// A standing owner direction outranks the rest
+		// (hivecommons/hive#25980): the items were covered before the owner
+		// said what to do next, so the issue is work again, at 010 (015
+		// while untriaged) with a reason that names the direction, until a
+		// pull request opened after the direction covers it. Without a
+		// direction a tracker rests exactly as before.
+		if directionMakesWork(is) && (is.RemainderCovered || is.LikelyDone) {
+			stage, reason := actionableIssueStage(is, reasonIssueOwnerDirection)
+			return stage, false, reason
+		}
 		if is.RemainderCovered {
 			return stagelabels.CoveredByPR, false, reasonIssueRemainderCovered
 		}
@@ -313,21 +366,65 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 		}
 		return stagelabels.Claimed, false, "in-progress start mark (no PR yet)"
 	case BucketCoveredByPR:
-		partial := claim != nil && claim.Partial
-		if pr := is.CoveringPR; pr != nil && pr.Number > 0 {
-			if s := is.CoveringPRStage; s != stagelabels.None && !s.Before(stagelabels.CoveredByPR) {
-				if partial {
-					return stagelabels.CoveredByPR, true, "open PR #" + strconv.Itoa(pr.Number) + " addresses part of it (references it without a closing keyword; PR at " + s.String() + ")"
-				}
-				return stagelabels.CoveredByPR, true, "open PR #" + strconv.Itoa(pr.Number) + " covers it (PR at " + s.String() + ")"
-			}
-		}
-		if partial {
+		// Every case with a named covering PR was answered above; this is the
+		// bucket whose row carried no PR number.
+		if claim != nil && claim.Partial {
 			return stagelabels.CoveredByPR, false, reasonIssueOpenPRPartial
 		}
 		return stagelabels.CoveredByPR, false, reasonIssueOpenPR
 	}
-	return stagelabels.None, false, "outside the pipeline: " + string(is.Bucket)
+	return stagelabels.Excluded, false, "outside the pipeline: " + string(is.Bucket)
+}
+
+// directionMakesWork reports whether a standing owner direction is what
+// stages the issue: it carries one (IssueFacts.StandingDirection) and sits
+// in an unclaimed bucket. A claimed, in-progress, covered or filtered issue
+// keeps its own bucket's rule; the direction rides along as text.
+func directionMakesWork(is *IssueFacts) bool {
+	return is.StandingDirection && (is.Bucket == BucketActionable || is.Bucket == BucketReporterTriage)
+}
+
+// coveringPRStage is the 040 derivation for an issue whose Facts name the pull
+// request that covers it. ok is false when no covering PR is named. A MERGED
+// claim never reaches here: the caller names a covering PR only for a live
+// open claim, and the sweep clears the bucket of a merged one before deriving
+// (a merged PR's issue is a verification matter for the merged-PR handling,
+// not a cover). covered reports that the covering PR is itself staged at 040
+// or later, so the issue's health belongs to the PR and the reason can name
+// its stage.
+//
+// A PR that can never merge — a draft, or one carrying a never-merge marker
+// (hivecommons/hive#25907) — is not a cover however strongly it references
+// the issue: it can never deliver the work, so parking the issue at 040 under
+// it strands the row forever (no scanner is ever offered it). The issue is
+// routed back to its unclaimed stage — 010, or 015/018 where those signals
+// stand — with the PR named in the reason, and the cover returns the moment
+// the PR is marked ready and its never-merge marker comes off.
+func coveringPRStage(is *IssueFacts) (stage stagelabels.Stage, covered bool, reason string, ok bool) {
+	pr := is.CoveringPR
+	if pr == nil || pr.Number <= 0 {
+		return stagelabels.None, false, "", false
+	}
+	if is.CoveringPRNeverMerges {
+		// A live claim keeps its own stage (020/030): the never-merge PR
+		// settles the cover question, not whether someone holds the issue.
+		if is.Bucket == BucketClaimed || is.Bucket == BucketInProgress {
+			return stagelabels.None, false, "", false
+		}
+		stage, reason := unclaimedIssueStage(is, reasonIssueNeverMergePR+strconv.Itoa(pr.Number)+" references it (a draft or a never-merge marker); the issue is still workable")
+		return stage, false, reason, true
+	}
+	partial := is.Claim != nil && is.Claim.Partial
+	if s := is.CoveringPRStage; s != stagelabels.None && !s.Before(stagelabels.CoveredByPR) {
+		if partial {
+			return stagelabels.CoveredByPR, true, "open PR #" + strconv.Itoa(pr.Number) + " addresses part of it (references it without a closing keyword; PR at " + s.String() + ")", true
+		}
+		return stagelabels.CoveredByPR, true, "open PR #" + strconv.Itoa(pr.Number) + " covers it (PR at " + s.String() + ")", true
+	}
+	if partial {
+		return stagelabels.CoveredByPR, false, reasonIssueOpenPRPartial, true
+	}
+	return stagelabels.CoveredByPR, false, reasonIssueOpenPR, true
 }
 
 // issueProgress reports whether an issue back at an unclaimed stage got

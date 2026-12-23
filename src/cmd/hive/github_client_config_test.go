@@ -74,6 +74,10 @@ var clientSetterAllowlist = map[string]string{
 		"the merge relay runs on (the relay's watcher both raises and revalidates the " +
 		"merge-queue-required banner), and every rebuilt client re-arms the relays (armRequestRelays), " +
 		"so the check is reinstalled with them",
+	"SetMergeTrainLandGate": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
+		"startRequestRelays installs the merge train's last tested-tree check on whichever client " +
+		"the merge relay runs on, and every rebuilt client re-arms the relays (armRequestRelays), " +
+		"so the gate is reinstalled alongside the merge authorizer it guards (#26341)",
 	"SetSandboxSpoolRelays": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
 		"startRequestRelays installs the sandbox spool's issue authorizer and topic handler on whichever " +
 		"client the review relay (which drains the spool) runs on, and every rebuilt client re-arms the " +
@@ -98,6 +102,9 @@ var clientSetterAllowlist = map[string]string{
 		"live reviewer and per-PR admission limits from config before submitting each verdict, " +
 		"including on a rebuilt client; the limiter is only read from that same submission, so " +
 		"the install always precedes the read",
+	"SetExternalVerdictReviewerLimitFunc": "owned by the same external verdict route, which installs the " +
+		"per-login reviewer limit resolver (sized from the login's granted reviewer runners) from the " +
+		"live config before submitting each verdict, including on a rebuilt client (#25951)",
 }
 
 // clientResyncSetters may be called directly on b.ghClient outside

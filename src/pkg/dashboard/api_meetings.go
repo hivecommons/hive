@@ -574,6 +574,7 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.lobby_timeout_s":                   strconv.Itoa(m.LobbyTimeoutSOrDefault()),
 			"meetings.retention_days":                    strconv.Itoa(m.RetentionDaysOrDefault()),
 			"meetings.consent_text":                      m.ConsentTextOrDefault(),
+			"meetings.companion_consent":                 m.CompanionConsentOrDefault(),
 			"meetings.data_dir":                          m.DataDirOrDefault(),
 			"meetings.budget.max_tokens_per_meeting":     strconv.Itoa(m.Budget.MaxTokensPerMeetingOrDefault()),
 			"meetings.budget.max_tokens_per_hour":        strconv.Itoa(m.Budget.MaxTokensPerHourOrDefault()),

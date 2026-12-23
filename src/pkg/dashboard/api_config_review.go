@@ -83,6 +83,47 @@ type externalVerdictsSection struct {
 	Grants               []config.ExternalVerdictGrant `json:"grants"`
 	ReviewerLimitPerHour int                           `json:"reviewer_limit_per_hour"`
 	PRLimitPerHour       int                           `json:"pr_limit_per_hour"`
+	// The two review rates that scale the limits above: complete reviews an
+	// hour per granted reviewer runner, and per PR.
+	ReviewsPerRunnerPerHour int `json:"reviews_per_runner_per_hour"`
+	PRReviewsPerHour        int `json:"pr_reviews_per_hour"`
+	// GrantCoverage reports, for each grant in Grants order, the scopes it is
+	// matched with and the managed repositories it does not reach
+	// (hivecommons/hive#26099). It is read-only: PUT ignores it.
+	GrantCoverage []externalVerdictGrantCoverage `json:"grant_coverage"`
+}
+
+// externalVerdictGrantCoverage is one grant's reach measured against the
+// repositories this hive manages. A grant that enumerates repositories is
+// never widened automatically, so UncoveredManagedRepos is where a grant that
+// has fallen behind project.repos becomes visible before the reviewer lane
+// withholds a PR as review_not_granted.
+type externalVerdictGrantCoverage struct {
+	Login string `json:"login"`
+	// EffectiveRepos is the scope list the grant is matched with: its repos
+	// as written, or ["@managed"] when the grant carries none.
+	EffectiveRepos []string `json:"effective_repos"`
+	// CoversAllManaged is true when the grant follows the managed set by
+	// itself (@managed, written or defaulted, or *), so it cannot drift.
+	CoversAllManaged bool `json:"covers_all_managed"`
+	// UncoveredManagedRepos lists the managed repositories the grant does not
+	// reach. Empty when it reaches all of them.
+	UncoveredManagedRepos []string `json:"uncovered_managed_repos"`
+}
+
+// externalVerdictGrantCoverageFor measures every grant against managedRepos.
+// It always returns a non-nil slice so the key renders as [] rather than null.
+func externalVerdictGrantCoverageFor(grants []config.ExternalVerdictGrant, managedRepos []string) []externalVerdictGrantCoverage {
+	out := make([]externalVerdictGrantCoverage, 0, len(grants))
+	for _, grant := range grants {
+		out = append(out, externalVerdictGrantCoverage{
+			Login:                 grant.Login,
+			EffectiveRepos:        grant.EffectiveRepos(),
+			CoversAllManaged:      grant.CoversAllManagedRepos(),
+			UncoveredManagedRepos: grant.UncoveredManagedRepos(managedRepos),
+		})
+	}
+	return out
 }
 
 // perspectivesSourceStatusUnresolved marks a set source with no resolved set.
@@ -148,10 +189,16 @@ func reviewSectionResponse(cfg *config.Config) reviewSection {
 		Grants:               rc.ExternalVerdicts.Grants,
 		ReviewerLimitPerHour: reviewerLimit,
 		PRLimitPerHour:       prLimit,
+
+		ReviewsPerRunnerPerHour: rc.ExternalVerdicts.EffectiveReviewsPerRunnerPerHour(),
+		PRReviewsPerHour:        rc.ExternalVerdicts.EffectivePRReviewsPerHour(),
 	}
 	if out.ExternalVerdicts.Grants == nil {
 		out.ExternalVerdicts.Grants = []config.ExternalVerdictGrant{}
 	}
+	// cfg.ManagedRepos is nil-safe: with no config there are no grants and
+	// no managed set, and the coverage list is empty.
+	out.ExternalVerdicts.GrantCoverage = externalVerdictGrantCoverageFor(out.ExternalVerdicts.Grants, cfg.ManagedRepos())
 	out.LinkedPerspectiveNames, out.LinkedPerspectivePrompts = rc.EffectivePerspectives()
 	if src := rc.PerspectivesSource; src.IsSet() {
 		out.PerspectivesLinked = true
@@ -863,6 +910,9 @@ func normalizeExternalVerdictsBody(in config.ExternalVerdictsConfig, perspective
 		Enabled:              in.Enabled,
 		ReviewerLimitPerHour: in.ReviewerLimitPerHour,
 		PRLimitPerHour:       in.PRLimitPerHour,
+
+		ReviewsPerRunnerPerHour: in.ReviewsPerRunnerPerHour,
+		PRReviewsPerHour:        in.PRReviewsPerHour,
 	}
 	// The limits are validated whatever the switch says, so a typo is
 	// reported when it is saved rather than when the route later refuses a
@@ -911,11 +961,23 @@ func normalizeExternalVerdictsBody(in config.ExternalVerdictsConfig, perspective
 		}
 		repos := trimmedExternalVerdictRepos(grant.Repos)
 		if len(repos) == 0 {
-			return out, fmt.Errorf("review.external_verdicts.grants[%d].repos is required; a grant must name the repositories it covers", i)
+			// A list that was sent but holds only blank entries is a
+			// malformed list, not an omitted one: refuse it rather than
+			// widen it to the managed set.
+			if len(grant.Repos) > 0 {
+				return out, fmt.Errorf("review.external_verdicts.grants[%d].repos holds only blank entries; name a scope (owner/name, owner/*, %q or %q) or omit repos to cover every repository this hive manages",
+					i, config.ExternalVerdictScopeManagedRepos, config.ExternalVerdictScopeAllRepos)
+			}
+			// No repos: the grant covers every repository this hive manages
+			// (hivecommons/hive#26099). It is stored as the explicit @managed
+			// scope so the saved config says what it means and a reader of
+			// the file does not have to know the default.
+			repos = []string{config.ExternalVerdictScopeManagedRepos}
 		}
 		for j, repo := range repos {
 			if !externalVerdictRepoShape(repo) {
-				return out, fmt.Errorf("review.external_verdicts.grants[%d].repos[%d] %q must be owner/name", i, j, repo)
+				return out, fmt.Errorf("review.external_verdicts.grants[%d].repos[%d] %q must be owner/name, owner/*, %q or %q; omit repos to cover every repository this hive manages",
+					i, j, repo, config.ExternalVerdictScopeManagedRepos, config.ExternalVerdictScopeAllRepos)
 			}
 		}
 		out.Grants = append(out.Grants, config.ExternalVerdictGrant{Login: login, Role: role, Repos: repos})
@@ -940,16 +1002,12 @@ func trimmedExternalVerdictRepos(in []string) []string {
 	return out
 }
 
-// externalVerdictRepoShape reports whether repo is exactly owner/name: one
-// slash with a non-empty segment on each side. The loader accepts any value
-// containing a slash, which also lets owner/name/extra through; the API names
-// that as not owner/name instead of storing it.
+// externalVerdictRepoShape reports whether repo is an accepted grant scope:
+// owner/name, owner/*, @managed or *. It delegates to the config package's
+// rule so the dashboard and the YAML loader accept exactly the same shapes and
+// a value saved here is never one the loader (or the route) would refuse.
 func externalVerdictRepoShape(repo string) bool {
-	if strings.Count(repo, "/") != 1 {
-		return false
-	}
-	owner, name, _ := strings.Cut(repo, "/")
-	return owner != "" && name != ""
+	return config.ExternalVerdictRepoPatternValid(repo)
 }
 
 // perspectivesSourceError is a refusal from parsePerspectivesSourceBody.

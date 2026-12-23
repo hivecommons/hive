@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/adminmcp"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
@@ -68,6 +69,7 @@ func metricsToken() string {
 //	hive_trajectory_reviews_total{hive_id,decision}        — trajectory lane decisions: reviewed / skipped
 //	hive_trajectory_skipped_total{hive_id,reason}          — trajectory reviews skipped, by reason
 //	hive_trajectory_ran_total{hive_id,reason}              — trajectory reviews that ran, by reason
+//	hive_trajectory_no_verdict_total{hive_id,reason}       — trajectory reviews that ran but gave no verdict
 //	hive_pr_followup_pointers_pruned_total{hive_id,reason} — pointers deleted by the sweep
 //	hive_stage_derivations_total{hive_id,kind,stage}       — central stage engine derivations (ADR-0025)
 //	hive_stage_transition_anomaly_total{hive_id,kind,from,to}    — transitions the admission table rejected
@@ -78,6 +80,13 @@ func metricsToken() string {
 //	hive_github_notification_active_items{hive_id}         — items with a notification-capable write in 24h (shadow)
 //	hive_stacked_dispatch_total{hive_id,repo,mode}         — dependent issues promoted to a stacked dispatch (#22849)
 //	hive_stack_refresh_heads_total{hive_id,repo,mode}      — hive-initiated update-branch refresh heads (#22849)
+//	hive_notification_delivery_total{hive_id,path,backend,outcome} — chat/notify deliveries by outcome (#26056)
+//	hive_notification_last_success_timestamp_seconds{hive_id,path,backend,direction} — last good send/poll
+//	hive_notification_auth_rejected{hive_id,path,backend}  — 1 while the bot token/permissions are rejected
+//	hive_sse_subscribers{hive_id}                          — live contribute SSE subscribers (#26075)
+//	hive_sse_events_dropped_total{hive_id}                 — contribute SSE events discarded for full buffers (#26075)
+//	hive_sse_streams_ended_total{hive_id,reason}           — contribute SSE streams ended, by close reason (#26075)
+//	hive_admin_mcp_tool_calls_total{hive_id,tool,outcome}  — admin MCP tools/call answered by the HTTP endpoint (#26057)
 //
 // The hive_pr_followup_* series (#9583) appear only once the PR follow-up
 // resume feature has written its counter file.
@@ -191,9 +200,12 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		stackCfg = s.deps.Config
 	}
 	writeStackedMetrics(&b, hiveID, writeHeader, ghpkg.DefaultStackCounters(), stackCfg)
+	writeDeliveryHealthMetrics(&b, hiveID, writeHeader, currentDeliveryHealth())
+	writeAdminMCPMetrics(&b, hiveID, writeHeader, adminmcp.DefaultCallCounters())
 	if s.deps != nil && s.deps.GHClient != nil {
 		writeGitHubNotificationMetrics(&b, hiveID, writeHeader, githubNotificationSnapshotFrom(s.deps.GHClient))
 	}
+	writeSSEMetrics(&b, hiveID, writeHeader, s.contributeHub)
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = w.Write([]byte(b.String()))

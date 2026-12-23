@@ -1,13 +1,16 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/outputschema"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -109,7 +112,7 @@ func TestRequiresHumanCandidatesPicksRequiresHumanParks(t *testing.T) {
 	since := rhNow.Add(-3 * time.Hour)
 	reason := stageengine.StageReasonVerdictRequiresHuman
 	items := []StageTrackerItem{
-		{Kind: "pr", Repo: "hivecommons/hive", Number: 1, Head: "a", Stage: trackerNumberNeedsDecision, Reason: reason, StageSince: &since, Labels: []string{"role/trusted"}},
+		{Kind: "pr", Repo: "hivecommons/hive", Number: 1, Head: "a", Author: "someone", Stage: trackerNumberNeedsDecision, Reason: reason, StageSince: &since, Labels: []string{"role/trusted"}},
 		{Kind: "pr", Repo: "hivecommons/hive", Number: 2, Head: "b", Stage: trackerNumberNeedsDecision, Reason: reason, ciRed: true},
 		{Kind: "pr", Repo: "hivecommons/hive", Number: 3, Head: "c", Stage: trackerNumberNeedsDecision, Reason: reason, ciChecking: true},
 		{Kind: "pr", Repo: "hivecommons/hive", Number: 4, Head: "d", Stage: trackerNumberNeedsDecision, Reason: reason, OnHold: true},
@@ -122,7 +125,7 @@ func TestRequiresHumanCandidatesPicksRequiresHumanParks(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("candidates = %+v, want #1 and #8", got)
 	}
-	if got[0].Number != 1 || !got[0].StageSince.Equal(since) || got[0].SentinelAlert {
+	if got[0].Number != 1 || got[0].Author != "someone" || !got[0].StageSince.Equal(since) || got[0].SentinelAlert {
 		t.Errorf("first = %+v", got[0])
 	}
 	if got[1].Number != 8 || !got[1].SentinelAlert {
@@ -166,5 +169,107 @@ func TestRequiresHumanDefaultApproveOnKeepsIneligibleHead(t *testing.T) {
 	}
 	if srv.reviewQuestionAuto.seen("hivecommons/hive", 21972, "abc123") {
 		t.Error("a head kept for a person must not be marked decided")
+	}
+}
+
+// The owner's own answer never clears the question for the delegate on the
+// owner's own PR: GitHub refuses that login's Approve review, so the
+// delegate default-approving would stand in as the second trusted account
+// with no second human involved. The ownership pass waits on a person
+// instead (hivecommons/hive#25460).
+func TestRequiresHumanDefaultApproveKeepsOwnerAuthoredAnswerForAPerson(t *testing.T) {
+	e := rhEligible()
+	e.Verdict.DecisionQuestion = "should this merge ahead of the workflow edit?"
+	e.OwnerAuthored = true
+	pr := github.PullRequest{Repo: e.Verdict.Repo, Number: e.Verdict.Number}
+	useDecisionAnswers(t, decisionAnswer(pr, e.Head, review.HumanChangeRequestKindApprove, e.Now.Add(-time.Hour)))
+	e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, "contributor", e.Verdict)
+	if !e.Answered {
+		t.Fatal("the recorded approval must read as answered")
+	}
+	ok, why := requiresHumanDefaultApproveEligible(e)
+	if ok {
+		t.Fatalf("an owner-authored answered head must stay a person's, got eligible (%q)", why)
+	}
+	if !strings.Contains(why, "owner's own pull request") {
+		t.Errorf("reason = %q, want it to name the owner's own pull request", why)
+	}
+	// The same answered head by anybody else stays eligible: the exclusion
+	// is the owner-authored case only.
+	e.OwnerAuthored = false
+	if ok, why := requiresHumanDefaultApproveEligible(e); !ok {
+		t.Fatalf("a contributor-authored answered head must stay eligible, got %q", why)
+	}
+}
+
+// The owner exclusion is not scoped to questions: an owner-authored
+// requires_human head with no detectable question at all stays a person's
+// too, because GitHub refuses the owner's own Approve review just the same
+// and the delegate must not stand in as the second trusted account
+// (hivecommons/hive#25460).
+func TestRequiresHumanDefaultApproveKeepsOwnerAuthoredHeadWithoutQuestion(t *testing.T) {
+	e := rhEligible()
+	e.OwnerAuthored = true
+	ok, why := requiresHumanDefaultApproveEligible(e)
+	if ok {
+		t.Fatalf("an owner-authored head with no question must stay a person's, got eligible (%q)", why)
+	}
+	if !strings.Contains(why, "owner's own pull request") {
+		t.Errorf("reason = %q, want it to name the owner's own pull request", why)
+	}
+	// The same head by anybody else stays eligible: the exclusion is the
+	// owner-authored case only.
+	e.OwnerAuthored = false
+	if ok, why := requiresHumanDefaultApproveEligible(e); !ok {
+		t.Fatalf("a contributor-authored head with no question must stay eligible, got %q", why)
+	}
+}
+
+// The sweep skips an owner-authored head end to end: no delegated decision
+// starts and the head is not marked decided. The captured DEBUG log is what
+// keeps the test honest: without the isOwnerLogin wiring the sweep would
+// bail one step later at the PR read (no GitHub client in this server) and
+// the counters below would look identical, so the test asserts the skip
+// came from the owner gate and that the PR read was never reached.
+func TestRequiresHumanDefaultApproveSkipsOwnerAuthoredHead(t *testing.T) {
+	on := true
+	cfg := &config.Config{}
+	cfg.Dashboard.AuthorizedUsers = []string{"owner"}
+	cfg.Decisions.Delegate.RequiresHumanDefaultApprove = &config.RequiresHumanDefaultApproveConfig{Enabled: &on}
+	srv := &Server{deps: &Dependencies{Config: cfg}}
+	srv.reviewQuestionAuto.path = filepath.Join(t.TempDir(), "markers.json")
+	var logs bytes.Buffer
+	srv.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	if !srv.isOwnerLogin("owner") {
+		t.Fatal("the sweep's owner wiring must read dashboard.authorized_users")
+	}
+	answered := rhEligible().Verdict
+	answered.DecisionQuestion = "should this merge ahead of the workflow edit?"
+	plain := rhEligible().Verdict
+	plain.HeadSHA = "def456"
+	pr := github.PullRequest{Repo: answered.Repo, Number: answered.Number}
+	useDecisionAnswers(t, decisionAnswer(pr, "abc123", review.HumanChangeRequestKindApprove, rhNow.Add(-time.Hour)))
+	cands := []requiresHumanCandidate{
+		{Repo: "hivecommons/hive", Number: 21972, Head: "abc123", Author: "owner", Labels: []string{"role/trusted", "dco"}},
+		{Repo: "hivecommons/hive", Number: 21973, Head: "def456", Author: "owner", Labels: []string{"role/trusted", "dco"}},
+	}
+	lookup := func(_ string, number int, _ string) (review.Aggregate, bool) {
+		if number == 21973 {
+			return plain, true
+		}
+		return answered, true
+	}
+	if n := srv.autoApproveRequiresHuman(context.Background(), cands, lookup, rhNow, 3); n != 0 {
+		t.Errorf("owner-authored heads started %d decisions", n)
+	}
+	if srv.reviewQuestionAuto.seen("hivecommons/hive", 21972, "abc123") || srv.reviewQuestionAuto.seen("hivecommons/hive", 21973, "def456") {
+		t.Error("an owner-authored head must not be marked decided")
+	}
+	logged := logs.String()
+	if !strings.Contains(logged, "owner's own pull request") {
+		t.Errorf("the owner gate must be what skips the heads, log = %q", logged)
+	}
+	if strings.Contains(logged, "PR read failed") {
+		t.Errorf("the sweep must not reach the PR read on an owner-authored head, log = %q", logged)
 	}
 }

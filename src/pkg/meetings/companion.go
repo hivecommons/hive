@@ -32,6 +32,28 @@ const (
 		"The audio goes only to your hive, which transcribes it, takes notes and answers questions. " +
 		"The other participants are not told by the meeting app: tell them before you start, and only continue if everyone agrees. " +
 		"Recording consent laws differ by place."
+	// CompanionConsentRecordingFixture is the meetings.companion_consent
+	// value that selects the recording-fixture variant of the companion
+	// consent notice (hivecommons/hive#25783): a hive whose companion
+	// sessions may be kept as audio fixtures serves that variant's notice
+	// instead of the default one.
+	CompanionConsentRecordingFixture = "recording-fixture"
+	// CompanionRecordingConsentVersion names the recording-fixture variant of
+	// the consent notice; a start on a hive that selected the variant must
+	// acknowledge exactly this version. Bump it whenever
+	// CompanionRecordingConsentText changes.
+	CompanionRecordingConsentVersion = "companion-recording-2026-12-21"
+	// CompanionRecordingConsentText is the notice the companion shows before
+	// every capture on a hive that selected the recording-fixture variant: the
+	// default listening notice plus recording retention and fixture use, the
+	// promise quorum's fixture consent template makes (each speaker consents
+	// to the recording being used under CC BY 4.0 as a test fixture, with
+	// their name removed).
+	CompanionRecordingConsentText = "Betty, the hive's meeting assistant, will listen to this call through your own meeting app and microphone. " +
+		"The audio goes only to your hive, which transcribes it, takes notes and answers questions. " +
+		"The other participants are not told by the meeting app: tell them before you start, and only continue if everyone agrees. " +
+		"This call's audio may also be kept after the call and reused, with names removed, as a test fixture under CC BY 4.0. " +
+		"Recording consent laws differ by place."
 	// CompanionChannelCall is the meeting client's audio (everyone else).
 	CompanionChannelCall = "call"
 	// CompanionChannelMic is the person's own microphone.
@@ -41,6 +63,11 @@ const (
 	// CompanionMaxChunkBytes is the largest audio chunk hive accepts; it
 	// matches Quorum's QUORUM_COMPANION_MAX_CHUNK_BYTES default (4 s).
 	CompanionMaxChunkBytes = 131072
+	// CompanionSegmentMaxChars is the longest text one companion text
+	// segment may carry; it matches Quorum's COMPANION_SEGMENT_MAX_CHARS
+	// (a 20 s utterance is a few hundred), so hive refuses locally what
+	// Quorum would refuse anyway.
+	CompanionSegmentMaxChars = 2000
 	// companionTitleMax bounds a companion meeting title.
 	companionTitleMax = 200
 	// companionNameMax bounds the app and host names.
@@ -77,8 +104,9 @@ type CompanionStart struct {
 	Title    string
 	App      string
 	HostName string
-	// ConsentVersion must equal CompanionConsentVersion and Attested must
-	// be true: the person confirmed the participants were told.
+	// ConsentVersion must equal the version of the consent notice the hive
+	// serves (CompanionConsentNotice) and Attested must be true: the person
+	// confirmed the participants were told.
 	ConsentVersion string
 	Attested       bool
 	// SpeechAllowed lets Betty speak in this meeting through the person's
@@ -93,6 +121,37 @@ type CompanionStart struct {
 type CompanionChunk struct {
 	Seq       int  `json:"seq"`
 	Duplicate bool `json:"duplicate"`
+}
+
+// CompanionTextSegment is one transcribed utterance the companion sends in
+// place of the audio chunk it was cut from (QUORUM_COMPANION_TEXT_SEGMENTS,
+// hivecommons/quorum#176): the person chose "Transcribe on this computer
+// and send text, not audio", so no PCM is uploaded. Times are in
+// milliseconds on the channel's audio clock, the same clock the audio
+// chunks advance, and the text is the transcription as the companion's
+// local model produced it, relayed unchanged.
+type CompanionTextSegment struct {
+	StartMS int64 `json:"start_ms"`
+	EndMS   int64 `json:"end_ms"`
+	// SpeechEndMS is where the last speech ended, when the companion
+	// reports it (optional, for turn-taking timing).
+	SpeechEndMS *int64 `json:"speech_end_ms,omitempty"`
+	Text        string `json:"text"`
+}
+
+// validate mirrors Quorum's parseTextSegment: a segment Quorum would refuse
+// never leaves hive.
+func (s CompanionTextSegment) validate() error {
+	if s.StartMS < 0 || s.EndMS < s.StartMS {
+		return fmt.Errorf("%w: start_ms must be >= 0 and end_ms >= start_ms", ErrInvalidRequest)
+	}
+	if s.SpeechEndMS != nil && *s.SpeechEndMS < 0 {
+		return fmt.Errorf("%w: speech_end_ms must be >= 0", ErrInvalidRequest)
+	}
+	if s.Text == "" || len(s.Text) > CompanionSegmentMaxChars {
+		return fmt.Errorf("%w: text is required, at most %d characters", ErrInvalidRequest, CompanionSegmentMaxChars)
+	}
+	return nil
 }
 
 // CompanionLine is one line for the companion window.
@@ -164,11 +223,31 @@ var (
 type CompanionQuorum interface {
 	CompanionAudio(ctx context.Context, nativeID, channel string, seq int, pcm []byte) (CompanionChunk, error)
 	CompanionOutbox(ctx context.Context, nativeID string, after int64) (CompanionPage, error)
+	// CompanionSegment relays one transcribed utterance to Quorum's
+	// /companion/segments (QUORUM_COMPANION_TEXT_SEGMENTS). A Quorum with
+	// the feature off answers 404, which reads as ErrNotFound.
+	CompanionSegment(ctx context.Context, nativeID, channel string, seq int, seg CompanionTextSegment) (CompanionChunk, error)
 }
 
 // IsCompanionChannel reports whether ch is a companion audio channel.
 func IsCompanionChannel(ch string) bool {
 	return ch == CompanionChannelCall || ch == CompanionChannelMic
+}
+
+// CompanionConsentNotice resolves the consent notice variant a hive selected
+// (meetings.companion_consent): the empty name is the default listening-only
+// notice, CompanionConsentRecordingFixture the variant that also names
+// recording retention and fixture use. It reports false for a name no hive
+// can serve, so a typo is refused rather than silently downgraded to the
+// default promise.
+func CompanionConsentNotice(variant string) (version, text string, ok bool) {
+	switch variant {
+	case "":
+		return CompanionConsentVersion, CompanionConsentText, true
+	case CompanionConsentRecordingFixture:
+		return CompanionRecordingConsentVersion, CompanionRecordingConsentText, true
+	}
+	return "", "", false
 }
 
 func (m *Manager) companionQuorum() (CompanionQuorum, error) {
@@ -179,15 +258,35 @@ func (m *Manager) companionQuorum() (CompanionQuorum, error) {
 	return cq, nil
 }
 
+// CompanionConsentNotice returns the version and text of the companion
+// consent notice this hive serves (the variant meetings.companion_consent
+// selected; the default listening-only notice when nothing is set). The
+// companion shows the text and a start must acknowledge the version, so the
+// attestation records which promise was made.
+func (m *Manager) CompanionConsentNotice() (string, string) {
+	if version, text, ok := CompanionConsentNotice(m.opts.CompanionConsent); ok {
+		return version, text
+	}
+	// An unknown name cannot be served; StartCompanion refuses it. The info
+	// route still answers the default notice rather than nothing.
+	return CompanionConsentVersion, CompanionConsentText
+}
+
 // StartCompanion starts a companion meeting for req.User. It refuses a
-// start without the current consent notice acknowledged and attested.
+// start without the hive's current consent notice (the variant
+// meetings.companion_consent selected) acknowledged and attested.
 func (m *Manager) StartCompanion(ctx context.Context, req CompanionStart) (Meeting, error) {
 	if _, err := m.companionQuorum(); err != nil {
 		return Meeting{}, err
 	}
-	if !req.Attested || req.ConsentVersion != CompanionConsentVersion {
+	version, _, ok := CompanionConsentNotice(m.opts.CompanionConsent)
+	if !ok {
+		return Meeting{}, fmt.Errorf("%w: meetings.companion_consent %q is not a known companion consent notice",
+			ErrInvalidRequest, m.opts.CompanionConsent)
+	}
+	if !req.Attested || req.ConsentVersion != version {
 		return Meeting{}, fmt.Errorf("%w: acknowledge the current companion consent notice (%s) and confirm the participants were told",
-			ErrInvalidRequest, CompanionConsentVersion)
+			ErrInvalidRequest, version)
 	}
 	user := strings.TrimSpace(req.User)
 	if user == "" {
@@ -297,6 +396,34 @@ func (m *Manager) CompanionAudio(ctx context.Context, id, user string, asOwner b
 		return CompanionChunk{}, err
 	}
 	return cq.CompanionAudio(ctx, mt.NativeID, channel, seq, pcm)
+}
+
+// CompanionSegment relays one transcribed utterance (channel text seq) to
+// Quorum in place of the audio chunk it was cut from. The text seq counters
+// are per channel and independent of the audio route's, with the same
+// semantics: in order from 0, a gap answers *ChunkGapError and a resend is
+// acknowledged again. A Quorum with QUORUM_COMPANION_TEXT_SEGMENTS off
+// answers 404, which reads as ErrNotFound so the companion stops sending
+// text (hivecommons/hive#25916).
+func (m *Manager) CompanionSegment(ctx context.Context, id, user string, asOwner bool, channel string, seq int, seg CompanionTextSegment) (CompanionChunk, error) {
+	if !IsCompanionChannel(channel) || seq < 0 {
+		return CompanionChunk{}, fmt.Errorf("%w: channel must be call or mic and seq non-negative", ErrInvalidRequest)
+	}
+	if err := seg.validate(); err != nil {
+		return CompanionChunk{}, err
+	}
+	mt, err := m.companionMeeting(id, user, asOwner)
+	if err != nil {
+		return CompanionChunk{}, err
+	}
+	if mt.State != StateLive {
+		return CompanionChunk{}, ErrNotLive
+	}
+	cq, err := m.companionQuorum()
+	if err != nil {
+		return CompanionChunk{}, err
+	}
+	return cq.CompanionSegment(ctx, mt.NativeID, channel, seq, seg)
 }
 
 // CompanionReplies returns Betty's lines for the companion window after
@@ -412,6 +539,32 @@ func (c *Client) CompanionAudio(ctx context.Context, nativeID, channel string, s
 	var out CompanionChunk
 	if err := json.Unmarshal(body, &out); err != nil {
 		return CompanionChunk{}, fmt.Errorf("quorum companion/audio: %w", err)
+	}
+	return out, nil
+}
+
+// CompanionSegment posts one transcribed utterance to Quorum's
+// /companion/segments (QUORUM_COMPANION_TEXT_SEGMENTS, hivecommons/quorum#176).
+// A Quorum with the feature off answers 404, which maps to ErrNotFound like
+// an unknown meeting, so the caller can treat both as "no text segments".
+func (c *Client) CompanionSegment(ctx context.Context, nativeID, channel string, seq int, seg CompanionTextSegment) (CompanionChunk, error) {
+	body, err := json.Marshal(seg)
+	if err != nil {
+		return CompanionChunk{}, err
+	}
+	q := url.Values{"meeting_id": {nativeID}, "channel": {channel}, "seq": {strconv.Itoa(seq)}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/companion/segments?"+q.Encode(), bytes.NewReader(body))
+	if err != nil {
+		return CompanionChunk{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	body, err = c.companionDo(req, "companion/segments")
+	if err != nil {
+		return CompanionChunk{}, err
+	}
+	var out CompanionChunk
+	if err := json.Unmarshal(body, &out); err != nil {
+		return CompanionChunk{}, fmt.Errorf("quorum companion/segments: %w", err)
 	}
 	return out, nil
 }

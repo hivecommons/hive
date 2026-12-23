@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/review"
@@ -86,8 +87,10 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	opts.StageLabelPolicy = stageLabelPolicyFunc(cfg)
 	opts.StageEngine = stageEngineOptions(cfg, logger)
 	// The review fixer's standing on a head (hivecommons/hive#15744): an
-	// exhausted fixer parks the hive's own PR at 085 fixer-exhausted:N.
-	opts.FixDispatchStatus = fixDispatchStatusReader()
+	// exhausted fixer parks the hive's own PR at 085 fixer-exhausted:N —
+	// unless the reroute policy (review.fix_exhausted_reroute_attempts) can
+	// still offer the head an untried fixer agent.
+	opts.FixDispatchStatus = fixDispatchStatusReader(cfg)
 	// Merge train (#15117) and adoption (#15307): a member or copy that
 	// would not replay onto its base is handed to the fixer's
 	// rebase-resolve episode under the shared two-attempt guard (#15104);
@@ -128,6 +131,8 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	// auto_merge.ci_awareness: every lane's merge step waits for every
 	// workflow run on the head, read on every call so a reload applies.
 	opts.CIAwareness = ciAwarenessPolicyFunc(cfg)
+	opts.CIRerun = ciRerunPolicyFunc(cfg)
+	opts.RequeueTurnsPerPass = func() int { return cfg.AutoMerge.MergeTrain.EffectiveRequeueTurnsPerPass() }
 	opts.SentinelLabel = func() string { return cfg.Sentinel.LabelOrDefault() }
 	opts.HiveSupersedingAutoMerge = func() bool { return cfg.AutoMerge.HiveSuperseding.AutoMergeEnabled() }
 	// commitGreen's required-checks gate: the operator-declared
@@ -167,6 +172,15 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	opts.HumanMergeOwnerApproval = func(repo string) bool { return cfg.AutoMerge.HumanMergeOwnerApprovalFor(repo) }
 	opts.HumanMergeRule = func() prstage.HumanMergeRule { return humanMergeRuleFor(cfg) }
 	opts.RequireCurrentBase = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseFor(repo) }
+	// Branch updates (#26219): the per-repository budget, and the
+	// current-base discipline on a base GitHub requires up-to-date branches
+	// for. Read on every evaluation so a reload applies.
+	opts.BranchUpdates = func() automerge.BranchUpdatePolicy {
+		return automerge.BranchUpdatePolicy{
+			MaxPerRepoPerSweep:         cfg.AutoMerge.BranchUpdates.EffectiveMaxPerRepoPerSweep(),
+			MergeReadyOnlyOnStrictBase: cfg.AutoMerge.BranchUpdates.MergeReadyOnlyOnStrictBaseEnabled(),
+		}
+	}
 	opts.ReviewRequestChanges = func(repo string) bool { return cfg.RepoRequestsChanges(repo) }
 }
 
@@ -265,6 +279,23 @@ func selfSatisfyAuditFunc(server func() *dashboard.Server) func(automerge.SelfSa
 	}
 }
 
+// ciRerunPolicyFunc reads auto_merge.ci_rerun.* through cfg on every call. The
+// "nothing to change" heads come from the dashboard's lane ledger.
+func ciRerunPolicyFunc(cfg *config.Config) func() automerge.CIRerunPolicy {
+	return func() automerge.CIRerunPolicy {
+		if cfg == nil {
+			return automerge.CIRerunPolicy{}
+		}
+		c := cfg.AutoMerge.CIRerun
+		return automerge.CIRerunPolicy{
+			Enabled:                  c.IsEnabled(),
+			MaxPerHead:               c.EffectiveMaxPerHead(),
+			RequiredCheckReportGrace: c.EffectiveRequiredCheckReportGrace(),
+			NoChangeReported:         github.NoChangeReportedAt,
+		}
+	}
+}
+
 // ciAwarenessPolicyFunc reads auto_merge.ci_awareness.* through cfg on every
 // call so a config reload takes effect without a restart.
 func ciAwarenessPolicyFunc(cfg *config.Config) func() automerge.CIAwarenessPolicy {
@@ -280,6 +311,7 @@ func ciAwarenessPolicyFunc(cfg *config.Config) func() automerge.CIAwarenessPolic
 			Margin:            time.Duration(c.EffectiveMarginMinutes()) * time.Minute,
 			MaxSoak:           time.Duration(c.EffectiveMaxSoakMinutes()) * time.Minute,
 			BlockOnFailedRuns: c.BlocksOnFailedRuns(),
+			MaxAdvisoryHold:   time.Duration(c.EffectiveMaxAdvisoryHoldMinutes()) * time.Minute,
 			IgnoreWorkflows:   c.EffectiveIgnoreWorkflows(),
 			HoldLabels:        c.EffectiveHoldLabels(),
 			HoldTitleMarkers:  c.EffectiveHoldTitleMarkers(),

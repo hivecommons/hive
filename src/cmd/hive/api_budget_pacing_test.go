@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,12 +19,22 @@ import (
 func apiBudgetPacingSeed(t *testing.T, remaining int, toReset time.Duration) {
 	t.Helper()
 	start := time.Date(2026, 11, 12, 15, 0, 0, 0, time.UTC)
+	// The injected clock is read by background goroutines too (a CI refetcher
+	// timer outliving its test reads it through the REST accounting store), so
+	// the time is guarded: a plain local stepped here is a data race.
+	var mu sync.Mutex
 	now := start
-	t.Cleanup(github.ResetAPIBudgetPacingForTest(func() time.Time { return now }))
+	t.Cleanup(github.ResetAPIBudgetPacingForTest(func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}))
 	reset := start.Add(10*time.Minute + toReset)
 	const calls = 2000
 	for i := 0; i < calls; i++ {
+		mu.Lock()
 		now = start.Add(time.Duration(i) * 300 * time.Millisecond)
+		mu.Unlock()
 		h := http.Header{}
 		h.Set("X-RateLimit-Limit", "7000")
 		h.Set("X-RateLimit-Remaining", strconv.Itoa(remaining+calls-1-i))
@@ -31,7 +42,9 @@ func apiBudgetPacingSeed(t *testing.T, remaining int, toReset time.Duration) {
 		h.Set("X-RateLimit-Resource", "core")
 		github.RecordRESTRequest("hive:eval_cycle", http.MethodGet, "/repos/acme/widgets/pulls", http.StatusOK, h)
 	}
+	mu.Lock()
 	now = start.Add(10 * time.Minute)
+	mu.Unlock()
 }
 
 func apiBudgetPacingConfig(base, maxS, webhookS int, pacing bool) *config.Config {

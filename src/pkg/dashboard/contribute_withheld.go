@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -66,6 +65,12 @@ const (
 	withheldReasonFailureCooldown = "failure_cooldown"
 	// withheldReasonInFlight: a contributor is working the issue right now.
 	withheldReasonInFlight = "in_flight"
+	// withheldReasonOwnerWorking: an author-owned rework item whose owner has
+	// its own live clanker on it. The shared lane withholds it rather than
+	// dropping it silently, so the board keeps saying who is working it
+	// (measured live, 2026-12-21). The value stays in the snake_case wire
+	// vocabulary the other reason codes use.
+	withheldReasonOwnerWorking = "owner_working"
 	// withheldReasonContributorFilter: the hub's title / author / label
 	// contributor filters rejected the candidate.
 	withheldReasonContributorFilter = "contributor_filter"
@@ -78,6 +83,48 @@ const (
 	// refusal is still in force, so selection skips it without another read.
 	// The value is the filtered-map key the gate already counted under.
 	withheldReasonLiveGate = filterLiveGate
+	// withheldReasonReviewSettled: the review swarm already recorded an
+	// aggregate verdict for this exact head, so no reviewer can legitimately
+	// claim it again (hivecommons/hive#25740's sibling on the reviewer lane).
+	// The reviewer lane withholds it instead of counting it as demand; the
+	// head re-enters only when ReviewIncomplete is true (a partially collected
+	// aggregate still owes perspectives) or its head moves.
+	withheldReasonReviewSettled = "review_settled"
+	// The reviewer lane's other withholds (reviewerLaneAdmission,
+	// hivecommons/hive#25950). Each names a head a reviewer could review in
+	// full and never be credited for, so the lane neither offers nor counts
+	// it.
+	//
+	// withheldReasonReviewStage: the stage engine has the PR in a stage that
+	// does not wait on a reviewer (070 fixing, 071 needs-author, 072
+	// returned-to-contributor, 085 needs-decision). It re-enters when the
+	// engine moves it back to a review stage.
+	withheldReasonReviewStage = "review_stage"
+	// withheldReasonReviewRedCI: a gating check on the head failed, which the
+	// verdict route refuses as red_ci. It re-enters at the next green head.
+	withheldReasonReviewRedCI = "review_red_ci"
+	// withheldReasonReviewOwnPR: the caller authored the PR and is not a hive
+	// owner, which the verdict route refuses as author_self_review. Withheld
+	// from that caller only.
+	withheldReasonReviewOwnPR = "review_own_pr"
+	// withheldReasonReviewNotGranted: the caller's review.external_verdicts
+	// grant does not cover the PR's repository, which the verdict route
+	// refuses as unauthorized. Withheld from that caller only.
+	withheldReasonReviewNotGranted = "review_not_granted"
+	// The fix lanes' nothing-to-push withholds (clanker_lane_no_work.go,
+	// hivecommons/hive#25979). Each names a pull request head a fixer already
+	// took and found nothing to push on; the lane neither offers nor hides it
+	// until the head moves.
+	//
+	// withheldReasonPRSuperseded: a fixer reported the head as superseded by
+	// a merged pull request. The hive verified the report and either asked
+	// the owner or left the pull request to whoever holds it (a verified
+	// report on the hive's own pull request closes it, and it leaves the
+	// lane).
+	withheldReasonPRSuperseded = "pr_superseded"
+	// withheldReasonPRNoWorkNeeded: a fixer reported that the pull request
+	// needs no change at this head.
+	withheldReasonPRNoWorkNeeded = "pr_no_work_needed"
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
@@ -112,9 +159,19 @@ var withheldReasonLabels = map[string]string{
 	completionVerdictNeedsDecision:              "Waiting on a maintainer decision",
 	withheldReasonFailureCooldown:               "Failure cooldown",
 	withheldReasonInFlight:                      "Already in flight",
+	withheldReasonOwnerWorking:                  "The owner's live clanker is working it",
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
+	withheldReasonReviewSettled:                 "Already reviewed: an aggregate verdict for this head is recorded, so no reviewer can claim it again",
+	withheldReasonReviewStage:                   "Not in a review stage: the pull request is being fixed, was returned to its author or is parked on a decision, so it does not wait on a reviewer",
+	withheldReasonReviewRedCI:                   "A required check failed on this head: a verdict on it would be refused (red_ci), so review waits for a green head",
+	withheldReasonReviewOwnPR:                   "The reviewer authored this pull request: a verdict on its own work would be refused (author_self_review)",
+	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts). Add the repository to the grant's repos, or set repos to [\"@managed\"] so the grant follows every repository this hive manages",
+	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
+	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
+	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
+	withheldReasonInPodAdjudicator:              "The hive's own adjudicator was handed this pull request on its last kick; it is offered to a farm adjudicator if it is not ruled on within the hold window",
 }
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -164,9 +221,19 @@ var withheldReasonTags = map[string]string{
 	completionVerdictNeedsDecision:              "Needs a decision",
 	withheldReasonFailureCooldown:               "Failed recently",
 	withheldReasonInFlight:                      "Agent working",
+	withheldReasonOwnerWorking:                  "Owner's clanker working",
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
 	withheldReasonLiveGate:                      "Live check refused",
+	withheldReasonReviewSettled:                 "Reviewed",
+	withheldReasonReviewStage:                   "Not in review",
+	withheldReasonReviewRedCI:                   "Checks failing",
+	withheldReasonReviewOwnPR:                   "Reviewer's own PR",
+	withheldReasonReviewNotGranted:              "Repo not granted",
+	withheldReasonPRSuperseded:                  "Reported superseded",
+	withheldReasonPRNoWorkNeeded:                "Nothing to push",
+	withheldReasonMergeTrainWaits:               "Merge train, not the front",
+	withheldReasonInPodAdjudicator:              "In-pod adjudicator has it",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",
@@ -365,35 +432,6 @@ func (c *withheldCollector) add(item AdmissionWithheldItem) {
 		return
 	}
 	c.items = append(c.items, item)
-}
-
-// addReason is the common case: a gate with no evidence beyond its own code.
-func (c *withheldCollector) addReason(cand withheldCandidate, reason string) {
-	if c == nil || !c.accepts(reason) {
-		return
-	}
-	c.add(newWithheldItem(cand, reason))
-}
-
-// decodeActionableIssue normalises one raw ActionableIssues entry into the map
-// form the ladder reads plus its canonical identity. Returns ok=false for an
-// entry that cannot be decoded or has no identity at all — the same two cases
-// the ladder itself skips, so an undecodable candidate is never explained as
-// something it is not.
-func decodeActionableIssue(repoFull string, raw any) (map[string]any, worksource.Ref, bool) {
-	b, err := json.Marshal(raw)
-	if err != nil {
-		return nil, worksource.Ref{}, false
-	}
-	var issue map[string]any
-	if err := json.Unmarshal(b, &issue); err != nil {
-		return nil, worksource.Ref{}, false
-	}
-	ref := refFromIssueMap(repoFull, issue)
-	if ref.Key() == "" {
-		return nil, worksource.Ref{}, false
-	}
-	return issue, ref, true
 }
 
 // withheldCandidateFrom lifts the public metadata a withheld row carries out of

@@ -8,6 +8,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 func hiveComment(id int64, body string) unparkWireComment {
@@ -268,8 +269,9 @@ func TestSweepIssueUnparkDoneClearsParkLabel(t *testing.T) {
 	if got := strings.Join(rec.removed[41], ","); got != issueNeedsDecisionLabel {
 		t.Fatalf("expected only %s removed, got %v", issueNeedsDecisionLabel, rec.removed[41])
 	}
-	if len(rec.added[41]) != 1 || rec.added[41][0] != HumanAckLabel {
-		t.Fatalf("expected %s added, got %v", HumanAckLabel, rec.added[41])
+	// The issue keeps its `hold`, so the reconcile writes the excluded stage.
+	if len(rec.added[41]) != 2 || rec.added[41][0] != HumanAckLabel || rec.added[41][1] != stagelabels.Excluded.Label() {
+		t.Fatalf("expected %s then %s added, got %v", HumanAckLabel, stagelabels.Excluded.Label(), rec.added[41])
 	}
 	joined := strings.Join(rec.posted[41], "\n")
 	if !strings.Contains(joined, "`/hive done`") || !strings.Contains(joined, unparkDoneDecision) {

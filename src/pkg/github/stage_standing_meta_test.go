@@ -12,13 +12,14 @@ import (
 // projectbluefin/gutenprint-printer-app#45, ps-printer-app#50 and
 // hplip-printer-app#42: mergeraptor's Dependency Dashboards wore stage/045
 // because a triage bot added `needs-human`. A standing meta issue is not
-// work and derives no stage: the sweep row and an out-of-cycle fact both
-// take the 045 off and write nothing else.
+// work and is never parked on a person: the sweep row and an out-of-cycle
+// fact both take the 045 off; the issue's explicit state is 005-excluded
+// ("standing meta issue, not work"), never a person-decision park.
 func TestStandingMetaIssueDerivesNoStage(t *testing.T) {
 	for _, bucket := range []string{"dependency_dashboard", "hive_advisory"} {
 		in := IssueStageInput{Repo: "o/r", Number: 45, Labels: []string{"triage/accepted", "needs-human", stagelabels.IssueNeedsDecision.Label()}, Bucket: bucket}
-		if d := issueStageDecision(in, nil); d.Stage != stagelabels.None || !strings.Contains(d.Reason, "standing meta issue") {
-			t.Fatalf("%s: decision = %+v, want no stage", bucket, d)
+		if d := issueStageDecision(in, nil); d.Stage != stagelabels.Excluded || !strings.Contains(d.Reason, "standing meta issue") {
+			t.Fatalf("%s: decision = %+v, want the excluded stage", bucket, d)
 		}
 	}
 
@@ -29,8 +30,8 @@ func TestStandingMetaIssueDerivesNoStage(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels, added, removed := srv.snapshot()
-	if stagelabels.Current(labels) != stagelabels.None || len(added) != 0 || strings.Join(removed, ",") != stagelabels.IssueNeedsDecision.Label() {
-		t.Fatalf("labels=%v added=%v removed=%v, want 045 removed and nothing added", labels, added, removed)
+	if stagelabels.Current(labels) != stagelabels.Excluded || strings.Join(added, ",") != stagelabels.Excluded.Label() || strings.Join(removed, ",") != stagelabels.IssueNeedsDecision.Label() {
+		t.Fatalf("labels=%v added=%v removed=%v, want 045 replaced by the excluded stage", labels, added, removed)
 	}
 	if !issueHasLabel(labels, "needs-human") {
 		t.Fatalf("labels = %v: the bot's needs-human is not the hive's to remove", labels)

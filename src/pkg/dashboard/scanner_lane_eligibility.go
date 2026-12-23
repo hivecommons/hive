@@ -61,7 +61,7 @@ func (h *ContributeWSHub) scannerLaneClaimable(repoFull string, issue map[string
 		return false
 	}
 	labels := stringSliceFromAny(issue["labels"])
-	// A held issue is "Open · on hold" on the board whatever its stage; the
+	// A held issue is "Open · hold" on the board whatever its stage; the
 	// dispatcher refuses it (contributorAdmissionReasonHeld) and so does the
 	// lane. cachedLabelsHeld is the enumeration's own hold predicate.
 	if h.cachedLabelsHeld(labels) {

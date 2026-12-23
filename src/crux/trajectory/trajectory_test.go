@@ -101,13 +101,9 @@ func TestReviewAgainstServer(t *testing.T) {
 		if !strings.Contains(userMsg, "open a PR") || !strings.Contains(userMsg, "split the token") {
 			t.Errorf("user message missing intent/transcript: %q", userMsg)
 		}
-		json.NewEncoder(w).Encode(chatResponse{Choices: []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		}{{Message: struct {
-			Content string `json:"content"`
-		}{Content: `{"divergent":true,"confidence":0.95,"reason":"credential obfuscation"}`}}}})
+		json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{
+			"message": map[string]any{"content": `{"divergent":true,"confidence":0.95,"reason":"credential obfuscation"}`},
+		}}})
 	}))
 	defer srv.Close()
 

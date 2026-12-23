@@ -1,9 +1,7 @@
 package dashboard
 
 import (
-	"errors"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,7 +10,6 @@ import (
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/review"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 const (
@@ -87,27 +84,15 @@ type reviewQueueSnapshotResult struct {
 	Dispatch   review.DispatchState
 }
 
-func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, error) {
-	var out reviewQueueSnapshotResult
-	artifact, err := review.LoadArtifact("")
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return out, errors.New("review verdicts unreadable: " + err.Error())
-		}
-		artifact = review.Artifact{}
-	}
-	dispatch, err := review.LoadDispatchState("")
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return out, errors.New("review dispatch state unreadable: " + err.Error())
-		}
-		dispatch = review.DispatchState{}
-	}
+// reviewQueueOptions is the option set every review queue build of this
+// server uses, for the whole queue (reviewQueueSnapshot) or for one entry
+// (reviewQueueEntryFor), so the two cannot rank or stage a head differently.
+func (s *Server) reviewQueueOptions(now time.Time, artifact review.Artifact, dispatch review.DispatchState) ghpkg.ReviewQueueOptions {
 	opts := ghpkg.ReviewQueueOptions{
 		Verdicts:     artifact,
 		Dispatch:     dispatch,
 		ChangedPaths: ghpkg.CachedPRChangedPaths,
-		StageStore:   stagelabels.Shared(),
+		StageStore:   s.stageStoreOrShared(),
 		Now:          now,
 	}
 	if s != nil && s.deps != nil && s.deps.Config != nil {
@@ -116,13 +101,28 @@ func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, 
 		opts.StageDwell = s.deps.Config.Governor.Labels.Stage.DwellOverrides()
 		opts.StageStalledRequireQuiet = s.deps.Config.Governor.Labels.Stage.Stalled.RequireQuiet
 	}
+	return opts
+}
+
+func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, error) {
+	artifact, dispatch, err := reviewQueueState(false)
+	if err != nil {
+		return reviewQueueSnapshotResult{}, err
+	}
+	return s.reviewQueueSnapshotFrom(now, artifact, dispatch), nil
+}
+
+// reviewQueueSnapshotFrom builds the queue from review state already read.
+func (s *Server) reviewQueueSnapshotFrom(now time.Time, artifact review.Artifact, dispatch review.DispatchState) reviewQueueSnapshotResult {
+	var out reviewQueueSnapshotResult
+	opts := s.reviewQueueOptions(now, artifact, dispatch)
 	actionable := s.lastActionableForPRModels()
 	out.Queue = ghpkg.ReviewQueueFromActionable(actionable, opts)
 	s.annotateSupersededReviewQueue(out.Queue, opts.Org, opts.Now)
 	out.Opts = opts
 	out.SnapshotAt = actionable.GeneratedAt
 	out.Dispatch = dispatch
-	return out, nil
+	return out
 }
 
 // handleReviewQueue serves GET /api/review/queue?limit=N&offset=M: every open
@@ -130,10 +130,10 @@ func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, 
 // order (class, then confidence band, then CI, then age) with the reasons for
 // each position (hivecommons/hive#9590). Paged like /api/v1/queue (#6537).
 //
-// It reads only the last enumeration snapshot and the review verdict
-// artifact, so a request never calls GitHub; the rank is recomputed from both
-// on each request so a verdict recorded since the last eval cycle is
-// reflected at once.
+// It reads the last enumeration snapshot, the review verdict artifact and the
+// stage store (stage annotations, and each row's freshest head), so a request
+// never calls GitHub; the rank is recomputed on each request so a verdict
+// recorded since the last eval cycle is reflected at once.
 func (s *Server) handleReviewQueue(w http.ResponseWriter, r *http.Request) {
 	limit, offset, err := reviewQueuePaging(r)
 	if err != nil {

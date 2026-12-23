@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/escalation"
@@ -365,18 +366,18 @@ func contributorLaneVerdictFunc(cfg *config.Config, logger *slog.Logger) automer
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				// Nothing was ever reviewed: no verdict for this head either.
-				return automerge.ContributorLaneVerdict{Configured: true, ReviewOff: reviewOff, ReviewPaused: !available}
+				return withVerifiedReviewBundle(cfg, repo, number, headSHA, automerge.ContributorLaneVerdict{Configured: true, ReviewOff: reviewOff, ReviewPaused: !available})
 			}
 			if logger != nil {
 				logger.Warn("contributor-lane verdict gate: review-verdicts.json unavailable; failing closed", "error", err)
 			}
-			return automerge.ContributorLaneVerdict{Configured: true, ReviewPaused: !available}
+			return withVerifiedReviewBundle(cfg, repo, number, headSHA, automerge.ContributorLaneVerdict{Configured: true, ReviewPaused: !available})
 		}
 		approved := artifact.HasAggregateApproval(repo, number, headSHA)
 		v := contributorLaneVerdictFromArtifact(artifact, repo, number, headSHA, approved)
 		v.ReviewOff = reviewOff && !approved && strings.TrimSpace(v.Verdict) == ""
 		v.ReviewPaused = !available
-		return v
+		return withVerifiedReviewBundle(cfg, repo, number, headSHA, v)
 	}
 }
 
@@ -736,6 +737,24 @@ func relayNativeQueueOptedIn(opts automerge.Options) func(*github.Client) func(r
 			return nil
 		}
 		return automerge.New(c, opts).NativeQueueOptedIn
+	}
+}
+
+// relayMergeTrainLandGate builds the merge train's last tested-tree check for
+// the client the relays run on (hivecommons/hive#26341): the auto-merge
+// engine's MergeTrainLastCheck and MergeTrainLanded over the same options
+// (and so the same live auto_merge.merge_train.stack policy, and the same
+// shared preparation store) the lanes use, so a relayed merge and the
+// dashboard's merge-now on this client are held to the invariant the sweep's
+// executeMergeEffect enforces, and a merge that passes it is recorded as the
+// stack's own.
+func relayMergeTrainLandGate(opts automerge.Options) func(*github.Client) (github.MergeTrainLastCheckFunc, github.MergeTrainLandedFunc) {
+	return func(c *github.Client) (github.MergeTrainLastCheckFunc, github.MergeTrainLandedFunc) {
+		if c == nil {
+			return nil, nil
+		}
+		engine := automerge.New(c, opts)
+		return engine.MergeTrainLastCheck, engine.MergeTrainLanded
 	}
 }
 
@@ -1161,7 +1180,11 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 			return mergeBucketFailing, blockedOrOutstanding("required-check-failing:" + pr.Protection.FailingRequiredChecks[0]), ""
 		}
 		if len(pr.Protection.MissingRequiredChecks) > 0 {
-			return mergeBucketSkip, blockedOrOutstanding("required-check-missing:" + pr.Protection.MissingRequiredChecks[0]), ""
+			missing := pr.Protection.MissingRequiredChecks[0]
+			// cistatus.RequiredCheckMissingReason refines to the
+			// -unpublished form when the drift guard proved the context
+			// unsatisfiable for this repository.
+			return mergeBucketSkip, blockedOrOutstanding(cistatus.RequiredCheckMissingReason(fullRepo, missing)), ""
 		}
 	}
 
@@ -2413,4 +2436,25 @@ func nudgeRepeatAfter(cfg *config.Config) time.Duration {
 		return d
 	}
 	return cfg.AutoMerge.EffectiveNudgeRepeatAfter()
+}
+
+// withVerifiedReviewBundle attaches the head's verified review evidence
+// bundle reading to v: the head it covers, whether every configured
+// perspective posted for it, and its own aggregate verdict. The stage engine
+// uses it to advance a complete changes_requested review to the fixing stage
+// even while review-verdicts.json's aggregate still reads as awaiting
+// (hivecommons/hive#25460). A missing key, bundle or verification leaves the
+// fields empty, so every other route is unchanged.
+func withVerifiedReviewBundle(cfg *config.Config, repo string, number int, headSHA string, v automerge.ContributorLaneVerdict) automerge.ContributorLaneVerdict {
+	if cfg == nil || strings.TrimSpace(headSHA) == "" {
+		return v
+	}
+	verifier, err := github.NewReviewEvidenceVerifier(cfg.Evidence.SigningKeyPath())
+	if err != nil {
+		// No key means no bundle can be verified: keep today's routing.
+		return v
+	}
+	state := github.VerifiedReviewBundleState(repo, number, headSHA, verifier)
+	v.VerifiedBundleHead, v.VerifiedBundleComplete, v.VerifiedBundleVerdict = state.Head, state.Complete, state.Verdict
+	return v
 }

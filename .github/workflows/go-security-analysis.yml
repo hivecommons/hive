@@ -55,11 +55,18 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [v5, v6, v7]
-    # release PRs touch only these; the required contexts must report — #10795
-    paths: ['CHANGELOG.md', 'changelog.d/**', 'src/**', 'NOTICE', '.github/workflows/**', '.github/scripts/**', '.github/release-lines.yml']
+    # hive-train/** are the merge train's throwaway stack refs (#26340): the
+    # train reads this workflow's checks on the ref tip, so a push there must
+    # always start a run. That is also why this trigger carries NO `paths:`
+    # filter any more: a filtered-out push starts no run at all, and a
+    # required check that never reports proves nothing. required-context-scope
+    # below classifies the push payload's own diff instead (the scope case
+    # list there is the filter's former contents, which release PRs still
+    # match — CHANGELOG.md/changelog.d — so their required contexts keep
+    # reporting, #10795).
+    branches: [v5, v6, v7, 'hive-train/**']
   pull_request:
-    branches: [v5, v6, v7]
+    branches: [v5, v6, v7, 'hive-train/**']
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below skip Go scans
     # for out-of-scope diffs.
@@ -159,18 +166,51 @@ jobs:
             echo "::error::Integration candidates require an explicitly dispatched immutable candidate tag"
             exit 1
           fi
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ github.event_name }}" != "push" ]; then
             echo "run-go-security=true" >> "$GITHUB_OUTPUT"
             echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          : > changed-files.txt
-          : > changed-files-status.txt
-          page=1
-          api_root="${GITHUB_API_URL:-https://api.github.com}"
-          while :; do
-            curl -fsSL               -H "Authorization: Bearer ${GITHUB_TOKEN}"               -H "Accept: application/vnd.github+json"               "${api_root}/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}"               -o changed-files-page.json
-            python3 - <<'PYFILES' >> changed-files.txt
+          if [ "${{ github.event_name }}" = "push" ]; then
+            # The push trigger is unfiltered (see `on:` above) so a
+            # hive-train/** stack ref always gets its required contexts.
+            # Scope comes from the push payload's own per-commit file lists.
+            # Anything the payload cannot prove — more commits than it
+            # carries (GitHub caps the list), or an update that reports no
+            # commit list at all — fails toward running the scans; only a
+            # ref created at an already-existing commit (no new commits,
+            # nothing truncated) counts as out of scope.
+            push_classified=0
+            python3 - <<'PYPUSH' > changed-files.txt || push_classified=1
+          import json, os
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              event = json.load(f)
+          commits = event.get("commits") or []
+          size = event.get("size")
+          if not isinstance(size, int) or size > len(commits):
+              raise SystemExit(1)
+          if not commits and (event.get("before") or "").strip("0"):
+              raise SystemExit(1)
+          files = set()
+          for commit in commits:
+              for key in ("added", "modified", "removed"):
+                  files.update(commit.get(key) or [])
+          for path in sorted(files):
+              print(path)
+          PYPUSH
+            if [ "$push_classified" != 0 ]; then
+              echo "run-go-security=true" >> "$GITHUB_OUTPUT"
+              echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            : > changed-files.txt
+            : > changed-files-status.txt
+            page=1
+            api_root="${GITHUB_API_URL:-https://api.github.com}"
+            while :; do
+              curl -fsSL               -H "Authorization: Bearer ${GITHUB_TOKEN}"               -H "Accept: application/vnd.github+json"               "${api_root}/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}"               -o changed-files-page.json
+              python3 - <<'PYFILES' >> changed-files.txt
           import json
           with open('changed-files-page.json', encoding='utf-8') as f:
               for item in json.load(f):
@@ -178,16 +218,17 @@ jobs:
                   with open('changed-files-status.txt', 'a', encoding='utf-8') as g:
                       g.write(item['status'] + '\t' + item['filename'] + '\n')
           PYFILES
-            count=$(python3 - <<'PYCOUNT'
+              count=$(python3 - <<'PYCOUNT'
           import json
           with open('changed-files-page.json', encoding='utf-8') as f:
               print(len(json.load(f)))
           PYCOUNT
           )
-            [ "$count" -lt 100 ] && break
-            page=$((page + 1))
-          done
-          rm -f changed-files-page.json
+              [ "$count" -lt 100 ] && break
+              page=$((page + 1))
+            done
+            rm -f changed-files-page.json
+          fi
           run=false
           while IFS= read -r path; do
             case "$path" in
@@ -200,15 +241,21 @@ jobs:
           # Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is
           # the same kill switch the affected-package selection honors: it
           # forces the full suite, so it also disables this narrowing.
+          # Pull requests only: the classifier is checked out above for PRs,
+          # and a push run reports every context through the run-go-security
+          # verdict above instead (scheduled and merge-queue runs scan in
+          # full).
           non_code=false
-          if [ "${SELECTION_SWITCH:-}" != off ] &&
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${SELECTION_SWITCH:-}" != off ] &&
              [ "$(bash "$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh" < changed-files.txt)" = non-code ]; then
             non_code=true
           fi
           echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
           # Per-job scope: same kill switch, fail closed (any error leaves the
-          # outputs empty, which runs every job).
-          if [ "$non_code" != true ] && [ "${SELECTION_SWITCH:-}" != off ] && [ "${PER_JOB_SCOPE:-}" != off ] &&
+          # outputs empty, which runs every job). Pull requests only, like the
+          # non-code classification above: a push run leaves the outputs
+          # empty, which runs every scan job.
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "$non_code" != true ] && [ "${SELECTION_SWITCH:-}" != off ] && [ "${PER_JOB_SCOPE:-}" != off ] &&
              verdicts=$(python3 "$GITHUB_WORKSPACE/.github/scripts/go-security-scope.py" < changed-files-status.txt); then
             while IFS== read -r job verdict; do
               echo "scope-${job}=${verdict}" >> "$GITHUB_OUTPUT"
@@ -216,7 +263,7 @@ jobs:
             done <<< "$verdicts"
           fi
           if [ "$non_code" = true ]; then
-            echo "Diff touches only non-code paths; the Go scan jobs will be skipped/success. Push and scheduled runs scan it in full."
+            echo "Diff touches only non-code paths; the Go scan jobs will be skipped/success. Scheduled runs scan it in full."
           elif [ "$run" = true ]; then
             echo "Go security checks will run real scans."
           else
@@ -258,7 +305,7 @@ jobs:
       # Installed by version rather than via a marketplace action so the tool
       # itself is pinned and the supply chain is one hop shorter.
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
       - name: Scan
         working-directory: src
@@ -472,7 +519,7 @@ jobs:
       # tar problem as setup-go's; the runners already keep GOCACHE warm.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.13.1
+          version: v2.16.0
           working-directory: src
           # src/go.work: ./... covers the root module only; the nested Crux
           # module (#13536) is addressed as ./crux/... from src/.

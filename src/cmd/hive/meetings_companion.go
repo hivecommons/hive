@@ -45,9 +45,12 @@ func companionDashboardError(err error) error {
 }
 
 func (d *meetingsDashboard) CompanionInfo() any {
+	// The notice variant this hive selected (meetings.companion_consent):
+	// the default listening-only notice, or the recording-fixture one.
+	consentVersion, consentText := d.mgr.CompanionConsentNotice()
 	return companionInfo{
-		ConsentVersion:   meetings.CompanionConsentVersion,
-		ConsentText:      meetings.CompanionConsentText,
+		ConsentVersion:   consentVersion,
+		ConsentText:      consentText,
 		SampleRate:       meetings.CompanionSampleRate,
 		Channels:         []string{meetings.CompanionChannelCall, meetings.CompanionChannelMic},
 		MaxChunkBytes:    meetings.CompanionMaxChunkBytes,
@@ -68,6 +71,16 @@ func (d *meetingsDashboard) StartCompanion(ctx context.Context, req dashboard.Co
 
 func (d *meetingsDashboard) CompanionAudio(ctx context.Context, id, user string, asOwner bool, channel string, seq int, pcm []byte) (any, error) {
 	res, err := d.mgr.CompanionAudio(ctx, id, user, asOwner, channel, seq, pcm)
+	if err != nil {
+		return nil, companionDashboardError(err)
+	}
+	return res, nil
+}
+
+func (d *meetingsDashboard) CompanionSegment(ctx context.Context, id, user string, asOwner bool, channel string, seq int, seg dashboard.CompanionSegmentRequest) (any, error) {
+	res, err := d.mgr.CompanionSegment(ctx, id, user, asOwner, channel, seq, meetings.CompanionTextSegment{
+		StartMS: seg.StartMS, EndMS: seg.EndMS, SpeechEndMS: seg.SpeechEndMS, Text: seg.Text,
+	})
 	if err != nil {
 		return nil, companionDashboardError(err)
 	}

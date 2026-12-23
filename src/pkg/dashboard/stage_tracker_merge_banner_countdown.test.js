@@ -166,7 +166,7 @@ test('merge banners reuse tracker chips and preserve repo-scoped actions for col
     assert.ok(el.innerHTML.includes(chip + ' <span class="merge-banner-num">#528</span> merged'), 'exact existing chip markup');
     assert.strictEqual(el.getAttribute('data-ham-row'), rowKey);
     assert.ok(el.innerHTML.includes(`data-action="hamBannerShowRow" data-arg0="${rowKey}" data-stop="1">Show row`));
-    assert.ok(el.innerHTML.includes(`href="https://github.com/${repo}/pull/528" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on GitHub`));
+    assert.ok(el.innerHTML.includes(`href="https://github.com/${repo}/pull/528" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on github.com `));
     assert.ok(el.innerHTML.includes('data-action="hamMergedOpen" data-stop="1">All merges'));
     const expected = d.merged.server.recent.find(e => e.repo === repo);
     assert.ok(el.innerHTML.includes(expected.title), 'metadata belongs to actual event repo');

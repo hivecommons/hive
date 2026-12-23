@@ -39,7 +39,7 @@ func TestReviewExternalVerdictsPutRoundTrip(t *testing.T) {
 	if grant.Login != "octocat" || grant.Role != config.ExternalVerdictRoleReviewer || len(grant.Repos) != 2 || grant.Repos[0] != "acme/widgets" {
 		t.Fatalf("grant did not round-trip: %+v", grant)
 	}
-	if ok, reason := ev.Allowed("octocat", "acme/widgets"); !ok {
+	if ok, reason := ev.Allowed("octocat", "acme/widgets", nil); !ok {
 		t.Fatalf("the saved grant does not admit its login: %s", reason)
 	}
 
@@ -197,7 +197,7 @@ func TestReviewExternalVerdictsPutNormalizesStoredCaseAndCanDisable(t *testing.T
 	if len(ev.Grants) != 1 || ev.Grants[0].Login != "octocat" || ev.Grants[0].Role != config.ExternalVerdictRoleReviewer {
 		t.Fatalf("grant was not normalized: %+v", ev.Grants)
 	}
-	if ok, reason := ev.Allowed("OctoCat", "acme/widgets"); !ok {
+	if ok, reason := ev.Allowed("OctoCat", "acme/widgets", nil); !ok {
 		t.Fatalf("normalized grant no longer admits the case-insensitive login: %s", reason)
 	}
 
@@ -276,9 +276,9 @@ func TestReviewExternalVerdictsPutRefusesBadGrants(t *testing.T) {
 			want: "no grants are listed",
 		},
 		{
-			name: "empty repo list",
-			body: externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, nil),
-			want: "repos is required",
+			name: "blank-only repo list",
+			body: externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, []string{""}),
+			want: "holds only blank entries",
 		},
 		{
 			name: "wrong role",
@@ -351,9 +351,73 @@ func TestReviewExternalVerdictsPutRefusesNonOwner(t *testing.T) {
 // so the runtime decision is pinned too.
 func TestReviewExternalVerdictsEnabledWithNoGrantsAdmitsNobody(t *testing.T) {
 	ev := config.ExternalVerdictsConfig{Enabled: true}
-	if ok, reason := ev.Allowed("octocat", "acme/widgets"); ok {
+	if ok, reason := ev.Allowed("octocat", "acme/widgets", nil); ok {
 		t.Fatal("enabled with no grants admitted a login")
 	} else if !strings.Contains(reason, "no external review verdict grant") {
 		t.Fatalf("refusal does not explain the missing grant: %q", reason)
+	}
+}
+
+// The two review rates that scale the limits are part of the block: they
+// round-trip through the PUT, the GET reports the effective values (the
+// defaults when unset), and an out-of-range value is refused by field name.
+func TestReviewExternalVerdictsPutStoresReviewRates(t *testing.T) {
+	s := covApiServer(t)
+	rec := doGet(s, "/api/config/review")
+	var got struct {
+		ExternalVerdicts struct {
+			ReviewsPerRunnerPerHour int `json:"reviews_per_runner_per_hour"`
+			PRReviewsPerHour        int `json:"pr_reviews_per_hour"`
+		} `json:"external_verdicts"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatalf("decode GET: %v", err)
+	}
+	if got.ExternalVerdicts.ReviewsPerRunnerPerHour != config.DefaultExternalVerdictReviewsPerRunnerPerHour ||
+		got.ExternalVerdicts.PRReviewsPerHour != config.DefaultExternalVerdictPRReviewsPerHour {
+		t.Fatalf("GET default review rates = %+v, want %d and %d", got.ExternalVerdicts,
+			config.DefaultExternalVerdictReviewsPerRunnerPerHour, config.DefaultExternalVerdictPRReviewsPerHour)
+	}
+
+	body := map[string]any{"external_verdicts": map[string]any{
+		"reviews_per_runner_per_hour": 12,
+		"pr_reviews_per_hour":         5,
+	}}
+	if rec := doPut(s, "/api/config/review", body); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	stored := s.deps.Config.Review.ExternalVerdicts
+	if stored.EffectiveReviewsPerRunnerPerHour() != 12 || stored.EffectivePRReviewsPerHour() != 5 {
+		t.Fatalf("stored review rates = %d,%d, want 12,5", stored.EffectiveReviewsPerRunnerPerHour(), stored.EffectivePRReviewsPerHour())
+	}
+	rec = doGet(s, "/api/config/review")
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatalf("decode GET after PUT: %v", err)
+	}
+	if got.ExternalVerdicts.ReviewsPerRunnerPerHour != 12 || got.ExternalVerdicts.PRReviewsPerHour != 5 {
+		t.Fatalf("GET review rates = %+v, want 12 and 5", got.ExternalVerdicts)
+	}
+
+	for _, tc := range []struct {
+		key   string
+		value int
+	}{
+		{key: "reviews_per_runner_per_hour", value: 0},
+		{key: "reviews_per_runner_per_hour", value: config.MaxExternalVerdictReviewsPerHour + 1},
+		{key: "pr_reviews_per_hour", value: -1},
+		{key: "pr_reviews_per_hour", value: config.MaxExternalVerdictReviewsPerHour + 1},
+	} {
+		rec := doPut(s, "/api/config/review", map[string]any{"external_verdicts": map[string]any{tc.key: tc.value}})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("PUT %s=%d = %d, want 400: %s", tc.key, tc.value, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "review.external_verdicts."+tc.key) {
+			t.Fatalf("PUT %s=%d refusal %q does not name the field", tc.key, tc.value, rec.Body.String())
+		}
+	}
+	// A refused PUT changed nothing.
+	stored = s.deps.Config.Review.ExternalVerdicts
+	if stored.EffectiveReviewsPerRunnerPerHour() != 12 || stored.EffectivePRReviewsPerHour() != 5 {
+		t.Fatalf("review rates after refused PUTs = %d,%d, want 12,5", stored.EffectiveReviewsPerRunnerPerHour(), stored.EffectivePRReviewsPerHour())
 	}
 }

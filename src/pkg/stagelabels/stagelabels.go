@@ -124,6 +124,22 @@ const (
 	// open-ended. Appended for the same persisted-enum reason as
 	// NeedsDecision.
 	OpenForDiscussion
+	// Excluded is stage/005-excluded: an open ISSUE the pipeline holds out
+	// of its lanes on purpose — held, blocked on an unmerged PR, a standing
+	// meta/tracker issue, work already decided for a person, or sidelined
+	// by the issue filter. Before it existed these issues carried NO stage
+	// label, so they appeared in no lane, were invisible to every
+	// stage-reading surface and inflated the "no stage" count forever. 005
+	// is the explicit statement of that state: the reason names why the
+	// issue is out ("held: hold", "blocked: …", "outside the pipeline:
+	// filtered"). It is a bookkeeping stage, never a rung: nothing is
+	// claimable from it that the label gates did not already refuse (the
+	// claim gate reads the hold/blocked/never-claim labels, not this
+	// stage), no move onto it is a regression, and it has no dwell so it
+	// never stalls or nudges. Issue-only, open-ended. Appended to the enum
+	// (not numbered by position) for the same persisted-record reason as
+	// NeedsDecision; its pipeline place is the Table's number 005.
+	Excluded
 )
 
 // Prefix is the stage label family prefix. Every label under it is
@@ -272,6 +288,7 @@ func (s Stage) For(k Item) Stage {
 // Table is THE ordered stage table. Edit it to insert, rename or re-time a
 // stage; nothing else in the hive hard-codes a stage label string.
 var Table = []Definition{
+	{Stage: Excluded, Number: 5, Slug: "excluded", Description: "Open, not on the ladder: held, blocked, a tracker, or work a person holds; the reason names why", Issue: true},
 	{Stage: Actionable, Number: 10, Slug: "actionable", Description: "Triaged; eligible for the hive to pick up", Dwell: 24 * time.Hour, Issue: true},
 	{Stage: TriageNeeded, Number: 15, Slug: "triage-needed", Description: "Actionable but awaiting a maintainer's first look: untrusted author or reporter-trust hold", Dwell: TriageNeededDwell, Issue: true},
 	{Stage: PossiblyExisting, Number: PossiblyExistingNumber, Slug: PossiblyExistingSlug, Description: "Possibly exists · needs author: prior art found; confirm the gap or close before an agent takes it", Issue: true},
@@ -879,6 +896,10 @@ type Desired struct {
 	ModelManaged []string
 	// ModelPreserve names input label patterns (a trailing * matches any
 	// suffix), even when another stage decision would clear the label.
+	// The stage family is the one exception: stage labels are mutually
+	// exclusive by construction, so a pattern matching a stray
+	// `stage/NNN-*` label never preserves it — Plan removes every stage
+	// label but the one it derives in the same write.
 	ModelPreserve []string
 }
 
@@ -893,7 +914,24 @@ type Desired struct {
 // labels — including Prow's `dco-signoff: *` — are never touched. Labels
 // are matched case-insensitively, so a mis-cased existing label is correctly
 // identified and removed.
+//
+// Stage labels are one mutually exclusive family, and Plan enforces that as
+// part of the diff rather than leaving it to a caller's follow-up pass: the
+// wanted stage label is the only `stage/NNN-*` label the plan can add, and
+// every other one in current is removed. An item wearing two stage labels
+// (hivecommons/crux#210 wore 085 and 070 at once, so adoption was refused and
+// the PR wedged) is repaired in the same write that lands the derived stage.
 func Plan(current []string, want Desired) (add, remove []string) {
+	// The one stage label this plan may leave on the item. Empty means the
+	// item is terminal or has no stage, so every stage label comes off.
+	stageWanted := strings.ToLower(strings.TrimSpace(want.Stage.LabelAs(want.StageLabel)))
+	// removeStrayStage reports whether label is a stage label that is not
+	// the wanted one. It is checked before preserve/model/Clear handling so
+	// no configuration can keep a second stage label behind.
+	removeStrayStage := func(label string) bool {
+		lower := strings.ToLower(strings.TrimSpace(label))
+		return IsStageLabel(lower) && lower != stageWanted
+	}
 	// wanted maps each desired label's lowercased form to its configured
 	// spelling, so a mixed-case configured author/<kind> name is matched
 	// case-insensitively but added verbatim.
@@ -914,6 +952,11 @@ func Plan(current []string, want Desired) (add, remove []string) {
 		wantLabel(MergeCommitLabel)
 	}
 	for _, l := range want.ModelLabels {
+		// A model state label must not smuggle in a second stage: the
+		// derived stage owns the stage family on this item.
+		if removeStrayStage(l) {
+			continue
+		}
 		wantLabel(l)
 	}
 	managed := map[string]bool{}
@@ -953,6 +996,12 @@ func Plan(current []string, want Desired) (add, remove []string) {
 		}
 		lower := strings.ToLower(l)
 		have[lower] = true
+		// Stage exclusivity is decided here, before every other rule: any
+		// stage label that is not the derived one comes off in this write.
+		if removeStrayStage(lower) {
+			remove = append(remove, l)
+			continue
+		}
 		if _, ok := wanted[lower]; ok {
 			continue
 		}

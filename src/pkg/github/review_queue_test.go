@@ -650,11 +650,38 @@ func TestBuildReviewQueue_IncompleteAggregateShowsMissingAndDispatch(t *testing.
 	if !e.Reviewed {
 		t.Fatalf("incomplete aggregate should count as reviewed-at-head evidence: %+v", e)
 	}
+	if !e.ReviewIncomplete {
+		t.Fatalf("incomplete aggregate should set review_incomplete: %+v", e)
+	}
 	if !hasReason(e, "review coverage incomplete: missing docs-currency") || !hasReason(e, "review dispatched 10m ago, no verdict yet") {
 		t.Fatalf("incomplete reasons = %v", e.Reasons)
 	}
 	if !e.PendingSince.Equal(dispatched) {
 		t.Fatalf("pending_since = %v, want %v", e.PendingSince, dispatched)
+	}
+}
+
+// A settled aggregate is not incomplete, whatever its confidence: a head every
+// perspective reported on, with one requesting changes, scores at most 3, the
+// same as a partly covered one, and must not be re-offered for review
+// (hivecommons/hive#25740).
+func TestBuildReviewQueue_SettledAggregateIsNotIncomplete(t *testing.T) {
+	prs := []PullRequest{{Repo: "acme/a", Number: 10, Title: "fix: judged", HeadSHA: "h10", CIStatus: "success", CreatedAt: reviewQueueTestNow.Add(-time.Hour)}}
+	q := BuildReviewQueue(prs, ReviewQueueOptions{
+		Org: "acme",
+		Now: reviewQueueTestNow,
+		Verdicts: review.Artifact{Items: []review.Aggregate{{
+			Repo: "acme/a", Number: 10, HeadSHA: "h10", Verdict: review.VerdictChangesRequested,
+			Perspectives: map[review.Perspective]review.Verdict{review.PerspectiveCorrectness: review.VerdictChangesRequested},
+		}}},
+	})
+	e := findEntry(t, q, "acme/a", 10)
+	if !e.Reviewed || e.ReviewIncomplete {
+		t.Fatalf("settled aggregate: reviewed=%v review_incomplete=%v, want true/false", e.Reviewed, e.ReviewIncomplete)
+	}
+	unreviewed := BuildReviewQueue(prs, ReviewQueueOptions{Org: "acme", Now: reviewQueueTestNow})
+	if e := findEntry(t, unreviewed, "acme/a", 10); e.ReviewIncomplete {
+		t.Fatalf("unreviewed head must not read as incomplete: %+v", e)
 	}
 }
 

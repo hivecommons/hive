@@ -45,6 +45,17 @@ type CIAwarenessConfig struct {
 	// on the head concluded failure, cancelled, timed_out or
 	// startup_failure, required or not. nil means on.
 	BlockOnFailedRuns *bool `yaml:"block_on_failed_runs,omitempty" json:"block_on_failed_runs,omitempty"`
+	// MaxAdvisoryHoldMinutes caps how long an in-flight run whose workflow
+	// produced no check in the repository's required set (an advisory run)
+	// holds a merge. Past the bound the gate proceeds on the required
+	// checks and logs the release once; the reason and the stage caption
+	// say `(advisory, held 12m/30m)`. A run in the required set holds
+	// without bound, whatever this value. 0/unset means
+	// DefaultCIAwarenessMaxAdvisoryHoldMinutes. The required set is the
+	// operator-declared auto_merge.required_checks (per-repository
+	// override included); where none is declared every run keeps the
+	// unbounded hold and ignore_workflows is the configured advisory list.
+	MaxAdvisoryHoldMinutes int `yaml:"max_advisory_hold_minutes,omitempty" json:"max_advisory_hold_minutes,omitempty"`
 	// IgnoreWorkflows names workflows (by name, or by file name such as
 	// `labeler.yml`) the gate does not wait for or block on, matched
 	// case-insensitively. Empty (the default) ignores none.
@@ -72,6 +83,10 @@ const (
 	DefaultCIAwarenessMarginMinutes = 10
 	// DefaultCIAwarenessMaxSoakMinutes caps the adaptive soak (6h).
 	DefaultCIAwarenessMaxSoakMinutes = 360
+	// DefaultCIAwarenessMaxAdvisoryHoldMinutes caps how long an advisory
+	// workflow run holds a merge before the gate proceeds on the required
+	// checks (30m).
+	DefaultCIAwarenessMaxAdvisoryHoldMinutes = 30
 	// maxCIAwarenessLookbackRuns is GitHub's page-size ceiling.
 	maxCIAwarenessLookbackRuns = 100
 )
@@ -134,6 +149,14 @@ func (c CIAwarenessConfig) EffectiveMaxSoakMinutes() int {
 	return c.MaxSoakMinutes
 }
 
+// EffectiveMaxAdvisoryHoldMinutes resolves MaxAdvisoryHoldMinutes.
+func (c CIAwarenessConfig) EffectiveMaxAdvisoryHoldMinutes() int {
+	if c.MaxAdvisoryHoldMinutes <= 0 {
+		return DefaultCIAwarenessMaxAdvisoryHoldMinutes
+	}
+	return c.MaxAdvisoryHoldMinutes
+}
+
 // EffectiveHoldLabels resolves nil to DefaultCIAwarenessHoldLabels, lower-cased
 // and trimmed. It returns a copy.
 func (c CIAwarenessConfig) EffectiveHoldLabels() []string {
@@ -182,6 +205,9 @@ func (c CIAwarenessConfig) Validate() error {
 	}
 	if c.MaxSoakMinutes < 0 {
 		return fmt.Errorf("auto_merge.ci_awareness.max_soak_minutes must be 0 (default %d) or greater, got %d", DefaultCIAwarenessMaxSoakMinutes, c.MaxSoakMinutes)
+	}
+	if c.MaxAdvisoryHoldMinutes < 0 {
+		return fmt.Errorf("auto_merge.ci_awareness.max_advisory_hold_minutes must be 0 (default %d) or greater, got %d", DefaultCIAwarenessMaxAdvisoryHoldMinutes, c.MaxAdvisoryHoldMinutes)
 	}
 	return nil
 }

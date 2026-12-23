@@ -548,8 +548,8 @@ The watcher prefixes the body with the marker `<!-- hive:blocked-on
 pr=o/r#13092 -->`, strips any `@login` mention from it (the PR's author is not
 asked to do the hive's work; address them only in a review comment on their
 own PR), adds the `blocked` label and removes `help wanted`. A `blocked` issue
-is filed under the enumeration's filtered bucket, derives no stage label,
-and every automated claim producer — governor kicks, the contributor relay,
+is filed under the enumeration's filtered bucket, derives `stage/005-excluded`
+(the reason names the blocker, `blocked …`), and every automated claim producer — governor kicks, the contributor relay,
 `hive-open-issue claim` — is refused on it (`blocked: o/r#13092`). The
 blocked sweep that follows each stage-label sync lifts the label and posts
 one `<!-- hive:unblocked -->` note once the tracked PR is merged or closed,
@@ -642,7 +642,7 @@ labels), and on an umbrella issue wearing a never-claim label
 (`governor.claims.never_claim_labels`, default `epic`, case-insensitive):
 an epic is the list of work, not the work. The claim is also refused when
 another principal already holds the issue — a live claim by a contributor or
-another hive's agent — or when another author's open PR covers it: the same
+another hive's agent — or when another author's open PR covers it (a draft or `do-not-merge` PR is not a cover and blocks nothing, [#25907](https://github.com/hivecommons/hive/issues/25907)): the same
 claim-target gate that refuses a `hive-open-pr` closing reference
 ([hive-open-pr.md](hive-open-pr.md#closes-n-on-an-issue-someone-else-is-working-is-rejected)),
 also applied to a relay comment that announces a start. The hive posts one

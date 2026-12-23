@@ -98,6 +98,11 @@ type StageTrackerResponse struct {
 	// the same Items slice, never a second computation, so the two cannot
 	// diverge.
 	YourTurn *StageTrackerWaitingOnHuman `json:"your_turn,omitempty"`
+	// HeadOverlap summarises the early head comparison per repository: how
+	// many open PRs are compared, the early trains with their metrics and
+	// consolidation signal, and the merged PRs' outcomes
+	// (stage_tracker_head_overlap.go). Absent when the comparison is off.
+	HeadOverlap *StageTrackerHeadOverlapSummary `json:"head_overlap,omitempty"`
 	// Engine is the ADR-0025 central stage engine's mode and counters for
 	// the tracker's status strip; absent when the hive has no engine.
 	Engine *stageengine.Status `json:"engine,omitempty"`
@@ -388,10 +393,17 @@ type StageTrackerItem struct {
 	Abandoned string `json:"abandoned,omitempty"`
 	// Head is the PR head SHA the lane last evaluated ("" for issues), so
 	// a "waiting for a verdict" caption can name the revision it waits on.
-	Head           string `json:"head,omitempty"`
-	BaseRef        string `json:"base_ref,omitempty"`
-	ClaimReference bool   `json:"claim_reference,omitempty"`
-	IsTracker      bool   `json:"is_tracker,omitempty"`
+	Head    string `json:"head,omitempty"`
+	BaseRef string `json:"base_ref,omitempty"`
+	// reasonOnOtherHead records that the store record the row reads was
+	// observed on a commit the PR has since replaced (Record.ActivityHead
+	// differs from Head). Reason still carries the recorded text for the
+	// caption, but the one human-need rule (human_need.go) reads it as none,
+	// as the ownership pass does (stageReasonFor). Not serialized: it is a
+	// property of this build's read, not of the row.
+	reasonOnOtherHead bool
+	ClaimReference    bool `json:"claim_reference,omitempty"`
+	IsTracker         bool `json:"is_tracker,omitempty"`
 
 	ReviewConversationBlocker string `json:"review_conversation_blocker,omitempty"`
 
@@ -420,6 +432,16 @@ type StageTrackerItem struct {
 	// both empty for an actionable or held item.
 	Bucket       string `json:"bucket,omitempty"`
 	BucketReason string `json:"bucket_reason,omitempty"`
+	// Withheld is set on an issue the ONE admission ladder
+	// (contribute_offerability.go) refuses for every contributor right now —
+	// a live claim, an open covering PR, a tracker, a cooldown — while the
+	// row's stage still reads as workable (labels lag the ledger;
+	// measured live 2026-12-20). The board must not claim an item is workable
+	// when the hive withholds it: the row wears a "held back · …" chip and
+	// its tooltip names the reason. Absent on rows that already say why they
+	// are parked (a hold pill, a needs-human gate, an enumeration bucket, a
+	// dependency refusal whose caption names its blockers).
+	Withheld *StageTrackerWithheld `json:"withheld,omitempty"`
 	// AuthorKind is human / clanker / hive ("" = unknown) and
 	// AuthorKindSource says whether it came from an author/<kind> label
 	// ("label"), was inferred from the PR's hive markers ("inferred") or
@@ -431,6 +453,13 @@ type StageTrackerItem struct {
 	// shows a chip for it and the payload orders it ahead of ordinary work
 	// within the same stage and attention tier. It is never set on a PR.
 	EndUserIssue bool `json:"end_user_issue,omitempty"`
+	// PriorityReasons says why the hive hands this item out before others
+	// (hub.priority_items, hivecommons/hive#26224): "starred" (a user whose
+	// role counts starred it - not necessarily the viewer), "end_user" (an
+	// end-user customer's issue) and/or "high_priority" (a label that counts
+	// as high priority). Absent on an ordinary item. It describes the offer
+	// order only: a held, withheld or gated row keeps its hold.
+	PriorityReasons []string `json:"priority_reasons,omitempty"`
 	// FromFork / MaintainerCanModify are the PR's head facts: a fork head is
 	// adoptable only when its author allowed maintainer edits. Adoptable is
 	// true for a red contributor PR parked at 085 that the stage-074 adoption
@@ -448,6 +477,11 @@ type StageTrackerItem struct {
 	// leaves the "waiting on you" count immediately.
 	AdoptionQueued bool `json:"adoption_queued,omitempty"`
 	Adopted        bool `json:"adopted,omitempty"`
+	// LiveHolder names the worker the role-work lane or the worker-presence
+	// registry reports holding this item right now (hivecommons/hive#25460).
+	// While it is set the row reads Remediating, carries no author-owned
+	// wait, and offers no takeover (stage_tracker_live_holder.go).
+	LiveHolder *StageTrackerLiveHolder `json:"live_holder,omitempty"`
 	// attrAgent / attrBackend / attrModel are a PR's `— hive:` attribution
 	// trailer values (github.PullRequest.HiveAgent / HiveBackend /
 	// HiveModel). Server-side only: the People block carries the newest
@@ -566,6 +600,9 @@ type StageTrackerItem struct {
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
 	filedForHelpStuckReason string
+	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
+	// issue the contributor queue withholds for issue_churn.
+	issueChurnReason string
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>
@@ -615,6 +652,17 @@ type StageTrackerItem struct {
 	RegressedTo     int        `json:"regressed_to,omitempty"`
 	RegressedAt     *time.Time `json:"regressed_at,omitempty"`
 	RegressedReason string     `json:"regressed_reason,omitempty"`
+	// StallCycles is how many times the item has re-entered a stage it had
+	// already visited with the current reason class on the current head
+	// (pkg/stallfallback). StallBudget is the reason's tolerance, and
+	// StallAction/StallActor name the fallback that runs when the budget is
+	// spent and who performs it, so the board and the 2h age audit see the
+	// countdown and its terminating outcome instead of an item that looks
+	// busy while it loops.
+	StallCycles int    `json:"stall_cycles,omitempty"`
+	StallBudget int    `json:"stall_budget,omitempty"`
+	StallAction string `json:"stall_action,omitempty"`
+	StallActor  string `json:"stall_actor,omitempty"`
 	// SoakRemainingSeconds is, at 095 pre-merge-soak, how much of the lane's
 	// soak window is left now (the record's soak deadline; a record written
 	// before the deadline existed falls back to its `soaking(remaining=…)`
@@ -661,6 +709,11 @@ type StageTrackerItem struct {
 	// so a run that has not settled cannot be taken over mid-run
 	// (hivecommons/hive#24922).
 	ciUnsettled bool
+	// baseConflict is GitHub's conflict with the base (or the needs-rebase
+	// label); noChangeWait is what a row withheld as "nothing to change" waits
+	// for (stage_tracker_real_blocker.go).
+	baseConflict bool
+	noChangeWait string
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
@@ -670,6 +723,11 @@ type StageTrackerItem struct {
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
 	linkedIssueNotPlanned bool
+	// reviewAnswered is true when a person's recorded decision stands on this
+	// head after the review verdict that asked it (the same ledger ownership
+	// reads). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
+	// an answered question is not asked again.
+	reviewAnswered bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job
 	// finished (ownership_ci_reporting.go), and ciReportingStalledHead the
@@ -731,6 +789,19 @@ type StageTrackerItem struct {
 	// repository (stageTrackerChangesRequestedBy), on any commit. At 090 the
 	// decision card says that review is what GitHub will not merge past.
 	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
+	// changesRequestedOnOlderCommit records that the newest trusted human
+	// change request standing on the PR was submitted against an older
+	// commit than the head (prChangeRequestOnOlderCommit): GitHub keeps it
+	// blocking after the push, so the merge-queue wait names it as the
+	// blocker it is (hivecommons/hive#26394). Unexported: the sentence, not
+	// the fact, is the payload.
+	changesRequestedOnOlderCommit bool
+	// mergePoolBlockedNote is the clause naming the labelled PRs in this
+	// repository's merge pool a standing change request blocks, for the
+	// rows queued behind them (stageTrackerResolveHumanGates fills it):
+	// "waits behind #N, which a change request from @x blocks". Empty when
+	// no pool member is blocked (hivecommons/hive#26394).
+	mergePoolBlockedNote string
 	// HumanMergeReason is, at 090, the compact code naming why a person
 	// and not the hive merges this PR (prstage.HumanMergeReason*:
 	// "workflow-files", "untrusted-author", "branch-protection", …;
@@ -798,6 +869,10 @@ type StageTrackerItem struct {
 	// not in the queue yet. No train, no ordinal — one hint naming the PR
 	// it will queue behind (stageTrackerOverlapHint).
 	Overlap *StageTrackerOverlap `json:"overlap,omitempty"`
+	// HeadOverlap is the early comparison of this PR's head with every other
+	// open PR's (stage_tracker_head_overlap.go): absent until the head's
+	// file list has been read.
+	HeadOverlap *StageTrackerHeadOverlap `json:"head_overlap,omitempty"`
 	// BlockedOn lists the open GitHub "blocked by" dependencies ("repo#N")
 	// of an issue the scheduler withholds from every kick until they close
 	// (scheduler.partitionBlockedIssues). Without it a sequenced sub-issue
@@ -1370,6 +1445,11 @@ func stageTrackerBranchFrom(number int) int {
 // stageTrackerShort is the segment caption: short enough for a ~26px strip.
 func stageTrackerShort(s stagelabels.Stage) string {
 	switch s {
+	case stagelabels.Excluded:
+		// Presentation only: an excluded issue is still open work, so the
+		// strip's neutral word is the Open column's. The reason rides the
+		// caption and the row's qualifier ("Open · hold", "Open · filtered").
+		return "Open"
 	case stagelabels.Actionable:
 		return "Actionable"
 	case stagelabels.TriageNeeded:
@@ -1391,7 +1471,7 @@ func stageTrackerShort(s stagelabels.Stage) string {
 	case stagelabels.Reviewed:
 		return "Review passed"
 	case stagelabels.Fixing:
-		return "Remediating"
+		return stageTrackerRemediatingWord
 	case stagelabels.NeedsAuthor:
 		return "Needs author"
 	case stagelabels.ReturnedToContributor:

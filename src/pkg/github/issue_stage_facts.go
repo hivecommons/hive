@@ -26,9 +26,25 @@ func issueFactsFrom(in IssueStageInput, prStage func(repo string, number int) st
 }
 
 func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo string, number int) stagelabels.Stage) stageengine.Facts {
-	// Refs claims stay actionable in enumeration, but dispatch withholds them:
-	// the live claim, not the enumeration bucket, determines coverage (#13747).
-	if in.Claim != nil && in.Claim.PRNumber > 0 && !in.Claim.MergedPR && in.Claim.Decision == ClaimDecisionCoveredByOpenPR {
+	// An open pull request claims the issue — closing keyword or non-closing
+	// reference, hive-authored or not — and that fact owns the stage whatever
+	// bucket the row arrived on. It is the same fact the scanner lane refuses
+	// an offer under (open_pr_claim), so a row staged 010 while its PR is open
+	// is work the board advertises and no scanner can take
+	// (hivecommons/pluk#601, #611). A parked row keeps its filtered bucket,
+	// and a row the enumeration bucketed for its own reason (closes on next
+	// run, a pending release step) keeps that bucket too: the stage follows
+	// those before the bucket is read.
+	coveredByOpenPR := claimStagesCovered(in.Claim)
+	// A row the enumeration already bucketed claimed_by_pr keeps it; a row in
+	// a bucket a cover settles is moved onto it.
+	stageAsCovered := coveredByOpenPR && (in.Bucket == workBucketClaimedByPR || coverSettlesBucket(in.Bucket))
+	// A never-merge PR (draft or marker) is not a cover (hivecommons/hive#25907),
+	// so it must not overwrite a live claim's bucket: the row keeps 020/030
+	// and the engine only reroutes rows that would otherwise derive 040.
+	neverMergeOverLiveClaim := in.Claim != nil && in.Claim.NeverMerges &&
+		(in.Bucket == workBucketClaimed || in.Bucket == string(stageengine.BucketInProgress) || (in.Bucket == "" && in.ClaimedBy != ""))
+	if coveredByOpenPR && coverSettlesBucket(in.Bucket) && !neverMergeOverLiveClaim {
 		in.Bucket = workBucketClaimedByPR
 	}
 	// A live human or agent claim (from marker or assignee) moves the issue
@@ -45,10 +61,11 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 		Open:   true,
 		Author: stageengine.AuthorFacts{Kind: in.AuthorKind},
 		Issue: &stageengine.IssueFacts{
-			Bucket:           issueBucketFrom(in.Bucket),
-			FilteredReason:   in.Reason,
-			AuthorTrusted:    in.AuthorTrusted,
-			RemainderCovered: in.RemainderCovered,
+			Bucket:            issueBucketFrom(in.Bucket),
+			FilteredReason:    in.Reason,
+			AuthorTrusted:     in.AuthorTrusted,
+			RemainderCovered:  in.RemainderCovered,
+			StandingDirection: in.StandingDirection,
 		},
 	}
 	resolveIssueLabelFacts(in, &f)
@@ -64,13 +81,17 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 		}
 		f.Issue.Claim = c
 	}
-	if in.Bucket == workBucketClaimedByPR && in.Claim != nil && in.Claim.PRNumber > 0 {
+	if stageAsCovered {
 		prRepo := in.Claim.PRRepo
 		if prRepo == "" {
 			prRepo = in.Repo
 		}
 		prOwner, prName, _ := strings.Cut(strings.TrimSpace(prRepo), "/")
 		f.Issue.CoveringPR = &stageengine.Ref{Source: ref.Source, Owner: prOwner, Repo: prName, Number: in.Claim.PRNumber, Kind: stagelabels.PRItem}
+		// A draft or never-merge PR is named exactly so the engine can
+		// refuse it as a cover (hivecommons/hive#25907): the issue derives
+		// its unclaimed stage under it.
+		f.Issue.CoveringPRNeverMerges = in.Claim.NeverMerges
 		// The Store read is only spent when the deriver can reach 040: a
 		// done, held, blocked or parked issue never consults the PR
 		// (the goldens pin that the lookup does not happen).
@@ -80,6 +101,40 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 		}
 	}
 	return f
+}
+
+// claimStagesCovered reports whether the claim a stage row carries is the
+// open-covering-PR fact that stages an issue 040-covered-by-pr. It is the
+// stage side of IssueClaim.OpenPRClaim — the same claims the contribute
+// admission ladder refuses (issueClaimedByOpenPR) — narrowed by the two
+// decisions that deliberately release the issue back to the actionable set:
+// the red+stale claim release (#16522) and a claim voided by a person
+// reopening the issue after its PR merged.
+func claimStagesCovered(c *IssueClaimContext) bool {
+	if c == nil || c.PRNumber <= 0 || c.MergedPR {
+		return false
+	}
+	switch c.Decision {
+	case ClaimDecisionReleasedRedStalePR, ClaimDecisionReopenedAfterMerge:
+		return false
+	}
+	return true
+}
+
+// coverSettlesBucket reports whether an open covering PR settles the stage a
+// row would otherwise derive from bucket: the unclaimed buckets, a live claim
+// and an in-progress start mark. A parked row (bucket "filtered") and any
+// other bucket the enumeration records for its own reason (closes-on-next-run,
+// a pending release step, a standing tracker) are left to their own rules.
+// The sweep (withLedgerCover) and the fact builder (issueFactsForRef) read the
+// same set, so a row's stage cannot depend on which of them saw the claim
+// first.
+func coverSettlesBucket(bucket string) bool {
+	switch bucket {
+	case "", string(stageengine.BucketActionable), workBucketClaimed, string(stageengine.BucketInProgress), workBucketReporterTriage:
+		return true
+	}
+	return false
 }
 
 // ForgeIssueStageFacts translates the forge enumeration's issue buckets

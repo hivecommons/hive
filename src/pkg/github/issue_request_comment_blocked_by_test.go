@@ -64,7 +64,7 @@ func TestIssueRequestWatcher_CommentLinksBlockedBy(t *testing.T) {
 	mu.Lock()
 	got := strings.Join(writes, ",")
 	mu.Unlock()
-	if got != `label:owner-call,comment,blocked_by:{"issue_id":5110}` {
+	if got != `label:owner-call,label:stage/005-excluded,comment,blocked_by:{"issue_id":5110}` {
 		t.Fatalf("writes = %q, want the park, the comment, then the blocked-by link to #511 (not itself)", got)
 	}
 	resp := readIssueResultFile(t, reqPath)

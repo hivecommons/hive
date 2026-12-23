@@ -100,6 +100,13 @@ type Health struct {
 	// otherwise. The same state is the hive_callback_unavailable condition
 	// on the event stream.
 	HiveCallback *HiveCallback `json:"hive_callback,omitempty"`
+	// Lanes is the durable lane broker's connection state when the server
+	// serves lanes (`crux serve --lanes-config`); absent otherwise. A
+	// disconnected broker degrades lane requests (they answer 503) but does
+	// not fail health: the agent RPC surface keeps working, so the route
+	// keeps its usual status (the Tmux field below still decides a 503) and
+	// the field carries the degradation.
+	Lanes *LanesHealth `json:"lanes,omitempty"`
 	// StartedAt is when the server started and UptimeSeconds how long ago
 	// that was at the time of the answer (#14138 stage 4): a supervisor
 	// that restarted the server sees the uptime reset.
@@ -129,6 +136,16 @@ type HiveCallback struct {
 	FailedCalls int `json:"failed_calls,omitempty"`
 	// LastSuccess is when a call last reached hive; absent if never.
 	LastSuccess *time.Time `json:"last_success,omitempty"`
+}
+
+// LanesHealth is the wire form of the lane broker's NATS connection state.
+type LanesHealth struct {
+	// State is the broker's NATS connection state, lowercase: connected,
+	// reconnecting, disconnected, connecting, draining_subs, draining_pubs
+	// or closed.
+	State string `json:"state"`
+	// Connected is true while the broker holds a live NATS connection.
+	Connected bool `json:"connected"`
 }
 
 // Process is the wire projection of one agent: what `crux ps --json` prints,

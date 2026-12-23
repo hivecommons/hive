@@ -158,6 +158,13 @@ function ccTaskRefLink(t) { return '<TASK>'; }
 		jsFunc(t, body, "ccFormatLoadout") + "\n" +
 		jsFunc(t, body, "ccPRLine") + "\n" +
 		jsFunc(t, body, "ccPersonName") + "\n" +
+		// #25715: ccNarrate's "completed" case now draws through
+		// ccCompletedLook, so it rides along in the extraction set.
+		jsFunc(t, body, "ccCompletedLook") + "\n" +
+		jsFunc(t, body, "ccFmtDuration") + "\n" +
+		jsFunc(t, body, "ccDurationLine") + "\n" +
+		jsFunc(t, body, "ccFmtDuration") + "\n" +
+		jsFunc(t, body, "ccDurationLine") + "\n" +
 		jsFunc(t, body, "ccNarrate") + `
 const base = {action: 'completed', username: 'knuckle', task: 'issue acme/widgets#1: fix', cli: 'agy', model: 'm', timestamp: 'now'};
 const old = ccNarrate(base).body;

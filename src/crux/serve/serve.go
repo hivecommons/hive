@@ -392,11 +392,19 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		hc := s.HiveCallback()
 		h.HiveCallback = &hc
 	}
+	// The lane broker is a dependency of the lane surface only, so a dead
+	// NATS degrades rather than fails health: the field reports the
+	// connection state while the route keeps its usual status. Without it
+	// the endpoint stays green through a silent NATS outage.
+	if s.Lanes != nil {
+		state, connected := s.Lanes.ConnectionState()
+		h.Lanes = &api.LanesHealth{State: state, Connected: connected}
+	}
 	status := http.StatusOK
 	if path, err := tmux.LookPath(); err != nil {
 		// The body doubles as an api.Error so api.Client reports the cause.
 		status = http.StatusServiceUnavailable
-		h.Error = fmt.Sprintf("tmux not found on PATH: %v", err)
+		h.Error = fmt.Sprintf("%s not found on PATH: %v", tmux.Program(), err)
 		h.Code = api.CodeUnavailable
 	} else {
 		h.Tmux = path

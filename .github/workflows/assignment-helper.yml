@@ -1,12 +1,45 @@
 name: Assignment Helper
 
+# Replies once per person per issue when someone without write access asks to
+# be assigned or uses Prow's /assign: an assignment does not reserve an issue
+# here (hivecommons/hive#25734). Replaces the hivecommons/infra reusable
+# helper, which told people to use /assign.
 on:
   issue_comment:
     types: [created]
 
 permissions:
+  contents: read
   issues: write
 
 jobs:
   assignment-helper:
-    uses: hivecommons/infra/.github/workflows/reusable-assignment-helper.yml@f1c0b61675386f54e63c04cf07b3aa933cc963eb # hivecommons/infra main as of 2026-09-02
+    if: github.event.issue.pull_request == null && github.event.comment.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+      - name: Reply to an assignment request
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { replyFor } = require('./.github/scripts/assignment-helper.cjs');
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.issue.number;
+            const comment = context.payload.comment;
+            const prior = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const priorBodies = prior.filter((c) => c.user && c.user.type === 'Bot').map((c) => c.body || '');
+            const body = replyFor({
+              body: comment.body,
+              association: comment.author_association,
+              login: comment.user.login,
+              priorBodies,
+            });
+            if (!body) {
+              core.info('No reply needed');
+              return;
+            }
+            await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            core.info('Assignment helper reply posted');

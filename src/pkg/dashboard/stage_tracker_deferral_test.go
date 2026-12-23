@@ -176,8 +176,11 @@ func TestStageTrackerDeferralPrecedence(t *testing.T) {
 	claimed := now.Add(-3 * time.Minute)
 	it.Claimant = &StageTrackerClaimant{Kind: claimantKindClanker, Login: "carol", Source: claimantSourceClaimComment, Since: &claimed}
 	stageTrackerApplyRemediation(it, review.DispatchState{}, nil, "scanner", now)
-	if it.CodeActivity.State != codeStateRemediating || it.Deferral != nil {
-		t.Fatalf("later claim outranks the deferral: %s", it.CodeActivity.State)
+	// The claim outranks the deferral, but with no live runner reporting the
+	// PR it reads unclaimed rather than Remediating (the operator-reported
+	// gap): the board names no worker the left menu does not list.
+	if it.CodeActivity.State != codeStateUnassigned || it.Deferral != nil {
+		t.Fatalf("later claim outranks the deferral and reads unclaimed: %s", it.CodeActivity.State)
 	}
 	// A new head clears it: the hive has to decide again.
 	it = deferredRedPR(now)

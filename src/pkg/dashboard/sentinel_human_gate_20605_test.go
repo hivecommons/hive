@@ -21,68 +21,76 @@ import (
 // merge queue merge it" with "Merge PR…" on offer, while the
 // row showed no chip, only "sentinel" inside the amber gate pill's word.
 
-// The row and the dialog draw one chip through one helper, decided by one
-// predicate over the payload's sentinel_alert; the trusted-author notice
-// draws neither.
-func TestSentinelChipRowAndDialogShareOneHelper(t *testing.T) {
+// One payload fact (sentinel_alert) drives one pill in one place: the row's
+// badge position. A row with the sentinel label and the sentinel human-gate
+// reason still draws exactly one pill; the gate names the reason for its
+// verbs and hover only, the row detail says the finding in words, and the
+// "Let hive decide" dialog carries the finding as text, never a second pill.
+func TestSentinelPillSingleRendering(t *testing.T) {
 	html := indexHTML(t)
-	runStageTrackerRowActionsScript(t, stageTrackerRowActionsPreamble(t, html)+stageTrackerConfirmOptOutJS(t, html)+"\n"+
-		jsConstLine(t, html, "STAGE_TRACKER_SENTINEL_CHIP")+"\n"+
-		jsFunc(t, html, "stageTrackerDeferredMods")+"\n"+
-		jsFunc(t, html, "stageTrackerSentinelChipHtml")+"\n"+`
+	runStageTrackerRowActionsScript(t, stageTrackerRowsPreludeJS(t, html)+stageTrackerRowsFixtureJS+`
 const flagged = { repo: 'hivecommons/hive', number: 20376, kind: 'pr', stage: 85, head: '4396f46abcdef', sentinel_alert: true, sentinel_reason: 'changes 1 sensitive path(s)',
   sentinel_details: [{ rule: 'sensitive_path', paths: ['.github/workflows/release.yml'] }] };
-assert.ok(stageTrackerSentinelAlertOpen(flagged));
-const rowChip = stageTrackerSentinelChipHtml(flagged);
-assert.strictEqual(rowChip, stageTrackerSentinelAlertChipHtml(stageTrackerSentinelTipWithPaths(flagged)), 'the row chip comes from the shared helper: ' + rowChip);
-assert.ok(rowChip.startsWith('<span class="ham-plan-chip" title="') && rowChip.endsWith('>' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>'), rowChip);
-assert.strictEqual(STAGE_TRACKER_SENTINEL_ALERT_CHIP, '⚠ Sentinel');
+const pills = row => (row.match(/class="ham-badge ham-badge-sentinel/g) || []).length;
+const row = stageTrackerRowHtml(flagged, stages, ctx);
+assert.strictEqual(pills(row), 1, 'a sentinel row draws exactly one Sentinel pill: ' + row);
+assert.ok(row.includes('<span class="ham-badge ham-badge-sentinel" title="') && row.includes('aria-label="Sentinel">Sentinel</span>'), 'one markup shape, one word, one accessible name: ' + row);
+assert.ok(!row.includes('ham-plan-chip') && !row.includes('⚠ Sentinel') && !row.includes('>sentinel<'), 'no second sentinel rendering: ' + row);
+// The human-gate reason is still there for the verbs, but not as a word.
+assert.ok(row.includes('data-ham-gate-reasons="decision sentinel"') && row.includes('>Confirm safe</button>'), 'the sentinel reason still offers its verb: ' + row);
+assert.strictEqual(stageTrackerHumanGateStatusText(stageTrackerHumanGateReasons(flagged)), 'Needs human', 'the gate word is the one word and never repeats the pill');
+// The detail text names the finding once.
+const detail = stageTrackerTooltip(flagged, Date.now());
+assert.strictEqual(detail.split('Sentinel flagged security-relevant changes').length - 1, 1, 'the row detail says the signal once: ' + detail);
+assert.ok(detail.includes('changes 1 sensitive path(s)'), 'the detail carries the finding: ' + detail);
 
-// The dialog for the same row: skeleton and filled preview both carry the
-// same chip, its hover the row's preface.
-const preface = stageTrackerSentinelPreface([flagged]);
-assert.ok(preface.includes('hivecommons/hive#20376') && preface.includes('.github/workflows/release.yml'), preface);
-const dialogChip = stageTrackerSentinelAlertChipHtml(preface);
-const skeleton = stageTrackerDelegatePlanSkeletonContent('hivecommons/hive#20376', preface, '');
-assert.ok(skeleton.includes(dialogChip), skeleton);
+// A row without the signal draws none.
+const cleanRow = stageTrackerRowHtml({ repo: 'hivecommons/hive', number: 8, kind: 'pr', stage: 85, head: 'deadbee' }, stages, ctx);
+assert.strictEqual(pills(cleanRow), 0, 'no sentinel, no pill: ' + cleanRow);
+assert.ok(!cleanRow.includes('aria-label="Sentinel"'), cleanRow);
+
+// The trusted-author notice is the same pill with the info tint and an
+// accessible name of its own: the tint is not the only difference.
+const notice = Object.assign({}, flagged, { sentinel_notice: true });
+const noticeRow = stageTrackerRowHtml(notice, stages, ctx);
+assert.strictEqual(pills(noticeRow), 1, 'the notice draws the same one pill: ' + noticeRow);
+assert.ok(noticeRow.includes('ham-badge-sentinel ham-sentinel-notice') && noticeRow.includes('aria-label="Sentinel notice">Sentinel</span>'), noticeRow);
+assert.ok(!noticeRow.includes('data-ham-gate-reasons="decision sentinel"'), 'the notice is not a gate: ' + noticeRow);
+
+// Deferred before the merge gate: no pill. A gate that still offers
+// Confirm safe on such a row names the reason itself.
+const deferred = Object.assign({}, flagged, { deferred_modifiers: ['sentinel'] });
+const deferredRow = stageTrackerRowHtml(deferred, stages, ctx);
+assert.strictEqual(pills(deferredRow), 0, 'a deferred pill waits');
+assert.ok(deferredRow.includes('>Confirm safe</button>') && deferredRow.includes('data-ham-gate-reasons="decision sentinel"') && deferredRow.includes('<span class="ham-mod-word">Needs human</span>'), 'with no badge drawn the gate still carries the sentinel reason: ' + deferredRow);
+assert.ok(stageTrackerTooltip(deferred, Date.now()).includes(STAGE_TRACKER_DEFERRED_NOTE + 'sentinel'), 'the detail says it waits at the gate');
+`)
+}
+
+// The decision dialog is a secondary surface: it carries the finding as
+// plain text under Details and draws no second Sentinel pill.
+func TestSentinelDialogHasNoSecondPill(t *testing.T) {
+	html := indexHTML(t)
+	runStageTrackerRowActionsScript(t, stageTrackerRowActionsPreamble(t, html)+stageTrackerConfirmOptOutJS(t, html)+`
 const plan = { ref: 'hivecommons/hive#20376', number: 20376, type: 'pr', would: 'approve', summary: 'Confirm the sentinel finding on #20376 first (Confirm safe); hive will not approve or merge it while the alert is open.',
   why: 'Sentinel alert: changes 1 sensitive path(s).', consequences: [], mergeable_as_is: false, alternatives: [], sentinel_alert: true, sentinel_finding: 'changes 1 sensitive path(s)' };
+const preface = stageTrackerSentinelPreface([{ repo: 'hivecommons/hive', number: 20376, kind: 'pr', head: '4396f46abcdef', sentinel_alert: true, sentinel_reason: 'changes 1 sensitive path(s)' }]);
+assert.ok(preface.includes('Sentinel flagged security-relevant changes'), preface);
 const filled = stageTrackerDelegatePlanHtml(stageTrackerDelegatePlanView([plan], preface));
-assert.ok(filled.includes(dialogChip), filled);
-const strip = s => s.replace(/ title="[^"]*"/, '').replace(/ aria-label="[^"]*"/, '');
-assert.ok(rowChip.includes(' aria-label="Sentinel alert — '), 'the row chip names the alert for screen readers: ' + rowChip);
-assert.strictEqual(strip(rowChip), strip(dialogChip), 'row and dialog draw the same element');
-
-// A row that predates the alert: the plan's own sentinel field still
-// raises the chip and the danger primary.
-const late = stageTrackerDelegatePlanView([plan], '');
-assert.ok(late.finding.includes('changes 1 sensitive path(s)') && late.danger, JSON.stringify(late));
-assert.ok(stageTrackerDelegatePlanHtml(late).includes('<span class="ham-plan-chip" title="'), 'the chip follows the server');
-// No sentinel anywhere: no chip.
-const clean = stageTrackerDelegatePlanView([Object.assign({}, plan, { sentinel_alert: false, sentinel_finding: '' })], '');
-assert.ok(!clean.finding && !clean.danger && !stageTrackerDelegatePlanHtml(clean).includes('ham-plan-chip'));
-
-// The plan's "not checked" caveat is visible, not under Details.
-const caveat = 'Open maintainer comments not checked: read the conversation before approving.';
-const withCaveat = stageTrackerDelegatePlanHtml(stageTrackerDelegatePlanView([Object.assign({}, plan, { unchecked: caveat })], preface));
-assert.ok(stageTrackerDelegatePlanVisibleText(withCaveat).includes(caveat), withCaveat);
-
-// The trusted-author notice is no gate: neither surface draws the red chip.
-const notice = Object.assign({}, flagged, { sentinel_notice: true });
-assert.ok(!stageTrackerSentinelAlertOpen(notice));
-assert.strictEqual(stageTrackerSentinelPreface([notice]), '');
-assert.ok(!stageTrackerSentinelChipHtml(notice).includes('ham-plan-chip') && stageTrackerSentinelChipHtml(notice).includes('ham-sentinel-notice'));
-// Deferred before the gate: no chip on the row, as before.
-assert.strictEqual(stageTrackerSentinelChipHtml(Object.assign({}, flagged, { deferred_modifiers: ['sentinel'] })), '');
-assert.strictEqual(stageTrackerSentinelAlertChipHtml(''), '');
+assert.ok(!filled.includes('ham-plan-chip') && !filled.includes('⚠ Sentinel'), 'the dialog draws no second pill: ' + filled);
+assert.ok(filled.includes('<p class="ham-plan-finding">' + hiveDialogEscape(preface) + '</p>'), 'the finding is plain text under Details: ' + filled);
+const skeleton = stageTrackerDelegatePlanSkeletonContent('hivecommons/hive#20376', preface, '');
+assert.ok(!skeleton.includes('ham-plan-chip') && !skeleton.includes('⚠ Sentinel'), 'the skeleton draws no pill either: ' + skeleton);
+// The danger primary still follows the signal.
+assert.ok(stageTrackerDelegatePlanView([plan], preface).danger, 'a sentinel plan keeps the danger primary');
 `)
 	chips := jsFunc(t, html, "stageTrackerChipsHtml")
-	if strings.Contains(chips, "gated && !item.sentinel_notice ? ''") || !strings.Contains(chips, "const sentinel = stageTrackerSentinelChipHtml(item) +") {
-		t.Errorf("the gate pill must not hide the sentinel chip:\n%s", chips)
+	if !strings.Contains(chips, "stageTrackerSentinelPillHtml(item)") {
+		t.Errorf("the row badge position must draw the one pill:\n%s", chips)
 	}
 	for _, name := range []string{"stageTrackerDelegatePlanHtml", "stageTrackerDelegatePlanSkeletonContent"} {
-		if src := jsFunc(t, html, name); strings.Contains(src, "⚠ Sentinel</span>") || !strings.Contains(src, "stageTrackerSentinelAlertChipHtml(") {
-			t.Errorf("%s must draw the chip through the shared helper:\n%s", name, src)
+		if src := jsFunc(t, html, name); strings.Contains(src, "stageTrackerSentinelAlertChipHtml(") || strings.Contains(src, "ham-plan-chip") {
+			t.Errorf("%s must not draw a second sentinel pill:\n%s", name, src)
 		}
 	}
 }

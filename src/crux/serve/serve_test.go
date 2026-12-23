@@ -294,7 +294,14 @@ func startServerRuntime(t *testing.T, fake *fakeRuntime, rt crux.Runtime, token 
 			if err != nil {
 				t.Errorf("Serve: %v", err)
 			}
-		case <-time.After(5 * time.Second):
+		// Serve's worst-case legitimate return is bounded: it shuts the unix
+		// and TCP servers down in sequence, each with its own shutdownGrace
+		// budget, and http.Server.Shutdown returns when that budget expires.
+		// A wait equal to shutdownGrace (#25800: TestAuthRefusalOnTCPAndWithToken
+		// failed at exactly 5.00s on a loaded runner) races that return and
+		// reports a hung Serve when it merely used its grace, so wait past
+		// the bound instead of racing it.
+		case <-time.After(2*shutdownGrace + 5*time.Second):
 			t.Error("Serve did not return")
 		}
 	})

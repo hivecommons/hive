@@ -613,7 +613,16 @@
         ? inboxRenameEditorHtml(it)
         : '<div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (titleTip ? ' title="' + titleTip + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>' +
           (typeof inboxRenameButtonHtml === 'function' ? inboxRenameButtonHtml(it) : '');
-      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (flagged ? ' is-flagged' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
+      // The card itself is never a drag handle (its text, chips and buttons
+      // keep a normal cursor): the left-edge grab bar is the only place a
+      // filing drag starts. A private item carries the tint and the
+      // decorative watermark; both come from the live payload, so unlocking
+      // drops them on the next render without a reload.
+      const privateClass = typeof inboxItemPrivateClass === 'function' ? inboxItemPrivateClass(it) : '';
+      const grabBar = canFile && typeof inboxItemGrabBarHtml === 'function' ? inboxItemGrabBarHtml(it) : '';
+      const watermark = typeof inboxItemPrivateWatermarkHtml === 'function' ? inboxItemPrivateWatermarkHtml(it) : '';
+      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + privateClass + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (flagged ? ' is-flagged' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
+        grabBar +
         (inboxCanShare(window._hiveRole) ? '<label class="inbox-check"><input type="checkbox" data-change-action="inboxToggleSelect" data-arg0="' + src + '" data-arg1="' + id + '"' + checked + ' aria-label="Select ' + escapeHtml(tp.title) + '"></label>' : '') +
         '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + (flagged ? '<span class="inbox-flag-mark" title="Flagged" aria-hidden="true">★</span>' : '') + '</div>' +
         '<div class="kb-fact-body">' +
@@ -626,7 +635,7 @@
         (pills ? '<div class="inbox-pills">' + pills + '</div>' : '') +
         inboxTranscriptionHtml(it, key) +
         '<div class="inbox-actions">' + actions + '</div>' +
-        inboxTranscriptHtml(it, key) + '</div></div>';
+        inboxTranscriptHtml(it, key) + '</div>' + watermark + '</div>';
     }
 
     function inboxToggleSummary(src, id) {

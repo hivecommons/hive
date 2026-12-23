@@ -44,3 +44,47 @@ func TestSummaryEmptyWithoutRefusals(t *testing.T) {
 		t.Fatalf("summary = %q, want empty", s)
 	}
 }
+
+func TestMintFailureRecordedBoundedAndCleared(t *testing.T) {
+	Reset()
+	t.Cleanup(Reset)
+
+	reason := "creating scoped token for tier shared-uid-read: POST https://api.github.com/app/installations/1/access_tokens: 404 Not Found"
+	RecordMintFailure(reason)
+	if got := LastMintFailure(); got != reason {
+		t.Fatalf("last mint failure = %q, want the recorded reason", got)
+	}
+
+	RecordMintFailure(strings.Repeat("x", maxMintFailureLen+10))
+	if got := LastMintFailure(); len(got) != maxMintFailureLen {
+		t.Fatalf("bounded mint failure length = %d, want %d", len(got), maxMintFailureLen)
+	}
+
+	ClearMintFailure()
+	if got := LastMintFailure(); got != "" {
+		t.Fatalf("mint failure after clear = %q, want empty", got)
+	}
+}
+
+// A recorded mint failure rides along in the summary only when the relay has
+// refused something, and Reset drops it with the counters.
+func TestSummaryCarriesMintFailureOnlyWithRefusals(t *testing.T) {
+	Reset()
+	t.Cleanup(Reset)
+
+	RecordMintFailure("no GitHub App auth to mint a read token")
+	if s := Summary(); s != "" {
+		t.Fatalf("summary without refusals = %q, want empty", s)
+	}
+	Record(503, "the GitHub read credential is unavailable; retry shortly")
+	s := Summary()
+	for _, want := range []string{"503=1", "credential mint: no GitHub App auth to mint a read token"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("summary %q lacks %q", s, want)
+		}
+	}
+	Reset()
+	if got := LastMintFailure(); got != "" {
+		t.Fatalf("mint failure after Reset = %q, want empty", got)
+	}
+}

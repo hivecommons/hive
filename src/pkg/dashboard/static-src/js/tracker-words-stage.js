@@ -13,32 +13,34 @@
     }
     const STAGE_TRACKER_TRAIL_HOPS = 4;
     // Sentinel alert on a PR (payload sentinel_alert, from the sentinel-alert
-    // label or the head's evidence bundle): the human-decision lane names
-    // it in the chevron word itself; every other lane adds a chip. The
-    // words come from the hive's sentinel (possible security override,
-    // privilege escalation or codebase damage), so a maintainer reads the
-    // security reason before the row's "needs human".
+    // label or the head's evidence bundle). The words come from the hive's
+    // sentinel (possible security override, privilege escalation or codebase
+    // damage), so a maintainer reads the security reason before the row's
+    // "needs human".
     const STAGE_TRACKER_SENTINEL_CHIP = 'sentinel';
     const STAGE_TRACKER_SENTINEL_TIP = 'Sentinel flagged security-relevant changes';
     const STAGE_TRACKER_SENTINEL_TIP_FALLBACK = 'possible security override, privilege escalation or codebase damage — a maintainer must review before merge';
-    // The one red "⚠ Sentinel" chip. The row and the "Let hive decide"
-    // dialog both draw it through stageTrackerSentinelAlertChipHtml, and both
-    // decide whether it shows through stageTrackerSentinelAlertOpen, from the
-    // payload's sentinel_alert minus the trusted-author notice. The dialog
-    // showed it for a PR whose row only said "sentinel" inside the amber
-    // gate pill's word, so the two could not be read side by side.
-    const STAGE_TRACKER_SENTINEL_ALERT_CHIP = '⚠ Sentinel';
+    // The one Sentinel pill. Every item surface that shows the signal draws
+    // this markup in the row's badge position: one class and one word. The
+    // human-gate pill keeps the reason for its verbs and hover but does not
+    // repeat the word while this pill is drawn, the detail text says the
+    // finding in words, and the "Let hive decide" dialog carries the
+    // finding as plain text under Details. The trusted-author notice is the
+    // same pill with the info tint and its own accessible name, so the tint
+    // is not the only thing that tells it from a blocking alert.
+    const STAGE_TRACKER_SENTINEL_PILL = 'Sentinel';
+    const STAGE_TRACKER_SENTINEL_NOTICE_NAME = 'Sentinel notice';
     function stageTrackerSentinelAlertOpen(item) {
       return !!(item && item.sentinel_alert && !item.sentinel_notice);
     }
-    // Pure: the chip markup; finding is its hover (the sentinel line, with
-    // the files when the caller has them). '' without a finding.
-    function stageTrackerSentinelAlertChipHtml(finding) {
-      const text = String(finding == null ? '' : finding);
-      if (!text.trim()) return '';
-      const attr = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      // The finding is the accessible name too, not only the hover.
-      return '<span class="ham-plan-chip" title="' + attr + '" aria-label="Sentinel alert — ' + attr + '">' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>';
+    // Pure: the pill markup from the payload's single sentinel_alert fact;
+    // '' without an alert or while the pill waits at the merge queue.
+    function stageTrackerSentinelPillHtml(item) {
+      if (!item || !item.sentinel_alert) return '';
+      if (typeof stageTrackerDeferredMods === 'function' && stageTrackerDeferredMods(item).indexOf(STAGE_TRACKER_SENTINEL_CHIP) >= 0) return '';
+      const tip = typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : (typeof stageTrackerSentinelTip === 'function' ? stageTrackerSentinelTip(item) : STAGE_TRACKER_SENTINEL_TIP);
+      const attr = String(tip).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return '<span class="ham-badge ham-badge-sentinel' + (item.sentinel_notice ? ' ham-sentinel-notice' : '') + '" title="' + attr + '" aria-label="' + (item.sentinel_notice ? STAGE_TRACKER_SENTINEL_NOTICE_NAME : STAGE_TRACKER_SENTINEL_PILL) + '">' + STAGE_TRACKER_SENTINEL_PILL + '</span>';
     }
     // Merge-gate pills the server held back (payload deferred_modifiers:
     // sentinel, needs-human, needs-decision, a merge-time unauthorized
@@ -69,7 +71,18 @@
     const STAGE_TRACKER_DEFAULT_PAGE_SIZE = 50;
     const STAGE_TRACKER_LABEL_CHIP_LIMIT = 24;
     const STAGE_TRACKER_CLOCK_MS = 10000;
-    const STAGE_TRACKER_AGE_MS = { '1h': 3600000, '1d': 86400000, '1w': 604800000 };
+    // The Since control's thresholds, in MILLISECONDS: an age is
+    // nowMs − Date.parse(<basis timestamp>), and Date.now/Date.parse are both
+    // ms, so one unit is used end to end. 'stale' is not here: it compares
+    // against a stage's dwell_seconds and is handled separately.
+    const STAGE_TRACKER_MS_PER_HOUR = 60 * 60 * 1000, STAGE_TRACKER_MS_PER_DAY = 24 * STAGE_TRACKER_MS_PER_HOUR, STAGE_TRACKER_MS_PER_WEEK = 7 * STAGE_TRACKER_MS_PER_DAY;
+    // Keys with no prefix measure the ITEM's age (created_at — when it was
+    // opened); `stage-` keys measure time in the CURRENT STAGE (stage_since).
+    // Both are milliseconds, the unit Date.parse returns. The bare
+    // '1h' / '1d' / '1w' keys are the item-age basis the Since control
+    // defaults to, so a saved filter or an old `am.age=1h` link keeps its
+    // meaning. 'stale' is not here: it is dwell-relative, not a fixed window.
+    const STAGE_TRACKER_AGE_MS = { '1h': STAGE_TRACKER_MS_PER_HOUR, '1d': STAGE_TRACKER_MS_PER_DAY, '1w': STAGE_TRACKER_MS_PER_WEEK, 'stage-1h': STAGE_TRACKER_MS_PER_HOUR, 'stage-1d': STAGE_TRACKER_MS_PER_DAY };
     const STAGE_TRACKER_ATTENTION_STAGES = [45, 71, 72, 85, 90];
     // "Needs human" (one definition with Go stageTrackerNeedsHuman; the
     // payload's needs_human flag/count come from it too): a person's
@@ -136,11 +149,22 @@
       if (mods.indexOf('stalled') >= 0) return 'Stalled';
       if (mods.indexOf('regressed') >= 0 && !stageTrackerRegressionHandled(item)) return 'Sent back';
       // Advisory (hivecommons/hive#15381): the chip is the headline.
-      if (n === 0 && item.kind !== 'pr' && item.advisory && typeof item.advisory === 'object') return item.advisory.chip || 'Advisory · read & close';
+      if ((n === 0 || n === 5) && item.kind !== 'pr' && item.advisory && typeof item.advisory === 'object') return item.advisory.chip || 'Advisory · read & close';
       // One state for a row a person must move (gated by the hive and the like).
       if (typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item)) return STAGE_TRACKER_NEEDS_HUMAN_WORD + ' · ' + String(item.needs_human_why.reason || '').trim();
-      if (n === 0 && mods.indexOf('hold') >= 0) return 'Open · on hold' + (holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
-      if (n === 0 && mods.indexOf('blocked') >= 0) return 'Open · blocked';
+      // Open work reads "Open · <qualifier>" through the one shared helper.
+      // A stage/005 row is no exception: held → Open · hold, blocked →
+      // Open · blocked, a tracker/umbrella/filtered issue names its reason
+      // there too (operator directive, 2026-12-21). The literal branches
+      // below are fallbacks for harnesses that lift this function alone.
+      if ((n === 0 || n === 5) && typeof stageTrackerOpenQualifier === 'function') {
+        const q = stageTrackerOpenQualifier(item);
+        // A stage-0 row keeps its old two qualifiers; the wider vocabulary
+        // (tracker, filtered, RFC) is the excluded bucket's.
+        if (q && (n === 5 || q === 'hold' || q === 'blocked')) return 'Open · ' + q + (q === 'hold' && holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
+      }
+      if ((n === 0 || n === 5) && mods.indexOf('hold') >= 0) return 'Open · on hold' + (holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
+      if ((n === 0 || n === 5) && mods.indexOf('blocked') >= 0) return 'Open · blocked';
       if (n === 0 && mods.indexOf('draft') >= 0) return 'Open · draft';
       // Guarded: test harnesses lift this function by name without the 000-new helpers.
       // An open contributor PR rides the triage word (hivecommons/hive#19843).
@@ -152,6 +176,7 @@
       const viaPR = item.kind === 'issue' && n >= 50 && (n !== 85 || item.via_pr) ? ' (its PR)' : '';
       switch (n) {
         case 0: return 'Open';
+        case 5: return 'Open';
         case 10: return 'Waiting for a worker';
         case 15: return 'Triage needed' + triagePR;
         case 17: return 'Possibly exists · needs author';

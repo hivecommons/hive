@@ -106,6 +106,7 @@ type glMergeRequest struct {
 	WebURL          string    `json:"web_url"`
 	CreatedAt       time.Time `json:"created_at"`
 	Draft           bool      `json:"draft"`
+	Body            string    `json:"description"`
 	WorkInProg      bool      `json:"work_in_progress"`
 	SourceBranch    string    `json:"source_branch"`
 	TargetBranch    string    `json:"target_branch"`
@@ -219,6 +220,7 @@ func (f *gitLabForge) ListOpenChangeRequests(ctx context.Context, repo string) (
 				SourceBranch: mr.SourceBranch,
 				TargetBranch: mr.TargetBranch,
 				HeadSHA:      mr.SHA,
+				Body:         mr.Body,
 			})
 		}
 		return nil

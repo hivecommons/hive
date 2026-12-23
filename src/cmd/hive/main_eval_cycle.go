@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -792,6 +791,8 @@ func runEvalCycle(
 	if !budgetDecision.SkipOptional {
 		applyDuplicatePRGuard(github.WithRESTCaller(ctx, "hive:duplicate_pr_guard"), cfg, ghClient, actionable, logger)
 		syncForgeIssueStages(ctx, cfg, ghClient, actionable, logger)
+		syncForgePRStages(ctx, cfg, actionable, forgeStageGate(), logger)
+		syncForgeVerdictGateRelease(ctx, cfg, actionable, forgeStageGate(), logger)
 	}
 	if enumFallback || (source == evalSourceCached && cachedSnapshot == nil) {
 		// A cached wake whose snapshot was wholly stale enumerated fresh
@@ -825,9 +826,7 @@ func runEvalCycle(
 	// landed while the cycle ran.
 	if cachedSnapshot == nil {
 		publishEnumeratedSnapshot(lastActionable, actionable, logger)
-		if data, err := json.Marshal(actionable); err == nil {
-			atomicWrite(lastActionablePath, data)
-		}
+		writeLastActionable(lastActionablePath, actionable)
 	}
 	publishStageSharedCIIncidents(actionable)
 	publishStageBaseRedMemory(ghClient.BaseRedSnapshot())
@@ -1282,7 +1281,7 @@ func runEvalCycle(
 	dueBeforeDeferral := append([]string(nil), agentsDue...)
 	agentsDue = sched.FilterFirstScanDeferredAgents(agentsDue)
 	agentsSkipped = append(agentsSkipped, firstScanDeferredSkips(dueBeforeDeferral, agentsDue)...)
-	reviewPlan := planReviewDispatchWith(ctx, cfg, actionable, agentMgr, beadStores, reviewPlannerReadsFor(cfg, ghClient, logger), logger)
+	reviewPlan := planReviewDispatchWith(ctx, cfg, actionable, agentMgr, beadStores, reviewPlannerReadsFor(cfg, ghClient, logger), dashSrv.ReviewFixerHeld, logger)
 	// Before the cadence kicks are built: a queue-mode reviewer's ${PR_LIST}
 	// marks the heads the swarm has in flight, this cycle's kicks included,
 	// so the two never review the same head side by side. Only live rows of
@@ -1953,12 +1952,12 @@ func runEvalCycle(
 			"since_render_s", time.Since(renderedAt).Round(time.Second).String())
 		dispatchAgentKicks(messages, releaseProviderBudgetProbe, kickDispatchDeps{
 			backoffRemaining: agentMgr.ProviderErrorBackoffRemaining,
-			sendKick: kickOutcomeSender(kickOutcomesFor(cfg, logger), func(agentName, message string) error {
+			sendKick: fixKickReservingSender(reviewKickByMessage, dashSrv.ReserveResidentFix, kickOutcomeSender(kickOutcomesFor(cfg, logger), func(agentName, message string) error {
 				return agentMgr.SendKickWithSource(agentName, message, crux.GovernorCadenceKickSource)
 			}, func(agent, message string) bool {
 				_, ok := workflowKickByMessage[workflowDispatchKickKey(scheduler.KickMessage{Agent: agent, Message: message})]
 				return ok
-			}),
+			}), logger),
 			startStoppedAgent: func(agentName string) error {
 				if !agentMgr.GovernorMayStart(agentName) {
 					return nil

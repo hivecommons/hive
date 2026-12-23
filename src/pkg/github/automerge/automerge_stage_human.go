@@ -965,6 +965,12 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 		return prstage.CauseWorkflowRunsHeld(ids)
 	case strings.HasPrefix(reason, workflowApprovalRequiredPrefix):
 		return prstage.CauseWorkflowApprovalRequired()
+	case strings.HasPrefix(reason, prstage.StageReasonCIRerunExhaustedPrefix):
+		return "the hive re-ran `" + strings.TrimPrefix(reason, prstage.StageReasonCIRerunExhaustedPrefix) + "` as often as `auto_merge.ci_rerun.max_per_head` allows and it is still not green, and there is nothing to change in this pull request that the hive knows of. Open the run: re-run it, fix the workflow, or ask for a change"
+	case strings.HasPrefix(reason, prstage.StageReasonCIRerunCancelledPrefix):
+		return "`" + strings.TrimPrefix(reason, prstage.StageReasonCIRerunCancelledPrefix) + "` was cancelled on this head, and the hive does not re-run a cancelled run: GitHub does not say whether a person cancelled it. Open the run: re-run it, fix its time limit or the workflow, or close or hold the pull request"
+	case strings.HasPrefix(reason, requiredCheckNeverReportedPrefix):
+		return "the base branch requires a check named `" + strings.TrimPrefix(reason, requiredCheckNeverReportedPrefix) + "`, and no run on this head reports it. Usually a job or matrix entry was renamed. A maintainer changes the required name (branch protection, or `auto_merge.required_checks`) or the workflow, or merges by hand"
 	case reason == "approval-desk-withheld":
 		return prstage.CauseApprovalDeskWithheld
 	case strings.HasPrefix(reason, prstage.FiledForHelpReasonPrefix):
@@ -1463,9 +1469,28 @@ func (c *Engine) fixerExhaustedRoute(obs stageObservation, fixer review.FixDispa
 	}
 	summary := fixerExhaustedSummary(v, obs.LaneReason)
 	if contributor {
-		return stagelabels.FixerExhaustedContributorRoute(obs.HeadSHA, fixer.Attempts, summary)
+		return withRerouteSpent(stagelabels.FixerExhaustedContributorRoute(obs.HeadSHA, fixer.Attempts, summary), fixer.Rerouted)
 	}
-	return stagelabels.FixerExhaustedRoute(obs.HeadSHA, fixer.Attempts, summary, reauthoredFrom)
+	return withRerouteSpent(stagelabels.FixerExhaustedRoute(obs.HeadSHA, fixer.Attempts, summary, reauthoredFrom), fixer.Rerouted)
+}
+
+// withRerouteSpent names a spent reroute in the 085 route's reasons when
+// the dispatch state records rerouted attempts (FixDispatchStatus.Rerouted):
+// fixes the reroute policy sent past the cap to a fixer agent the PR's
+// earlier attempts never ran on, which did not clear the review either. It
+// counts only attempts the reroute itself dispatched, never the attempt
+// count past the cap, so an attempt a direction or regression grant allowed
+// — or a hive with the reroute disabled — never reads as a reroute.
+func withRerouteSpent(r stagelabels.Route, rerouted int) stagelabels.Route {
+	if rerouted <= 0 {
+		return r
+	}
+	word := "attempt"
+	if rerouted != 1 {
+		word = "attempts"
+	}
+	r.Reasons = append(r.Reasons, "the reroute policy spent "+strconv.Itoa(rerouted)+" extra "+word+" past the fix cap on another fixer agent too, and the review still blocks")
+	return r
 }
 
 // botAuthorFinding returns the author login when obs is another bot's PR

@@ -148,16 +148,16 @@ assert.deepStrictEqual(done, [[[pr], 'decide:approve']]);
 `)
 }
 
-// The strip and chip renderers hand the popover trigger to the "Needs
-// human decision" chevron word and the lead needs-human pill — and keep a
-// plain row's native title.
+// The strip hands the popover trigger to the lit stage word, and the one
+// needs-human pill (full gate or status-only) opens it too — a plain row
+// keeps its native title.
 func TestStageTrackerDecisionPopoverTriggersInRow(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
 		`typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : null`,
 		`stageTrackerDecisionTriggerHtml(decision, caption, fullTip)`,
 		`if (typeof hideConfigTooltip === 'function') hideConfigTooltip();`,
-		`stageTrackerDecisionTriggerHtml(popAsk, askIco ? askIco + ` + "`<span class=\"ham-mod-word\">${inner}</span>`" + ` : inner, tip, 'ham-badge ham-badge-mod ' + cls + (askIco ? ' ham-mod-ask' : ''))`,
+		`stageTrackerDecisionTriggerHtml(ask, inner, tip, 'ham-gate-status ham-mod-ask')`,
 		`<h4 class="ham-decision-h">Why Hive is waiting</h4>`,
 		`<h4 class="ham-decision-h">What you can do</h4>`,
 		`'open:review': 'Review on GitHub'`,

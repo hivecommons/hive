@@ -95,7 +95,7 @@ func (c *Client) defaultStageFactSink() stageengine.FactSink {
 		if f, err = c.enrichCoveringPR(ctx, store, f); err != nil {
 			return f, err
 		}
-		return enrichTriageClearYield(store, f, c.logger), nil
+		return enrichStandingDirection(store, enrichTriageClearYield(store, f, c.logger)), nil
 	}})
 	// A fact derived from a snapshot the issue reconciler has just overtaken
 	// must not put a stage back in the same cycle (stage_revision.go,
@@ -285,8 +285,17 @@ func (c *Client) enrichCoveringPR(ctx context.Context, store *stagelabels.Store,
 	if strings.EqualFold(live.GetState(), "closed") || live.GetMerged() || !live.GetMergedAt().IsZero() {
 		return f, nil
 	}
-	f.Issue.Bucket = stageengine.BucketCoveredByPR
+	neverMerges := prNeverMerges(live)
+	// A never-merge PR is not a cover, so it must not displace a live claim's
+	// bucket (the engine keeps 020/030 for it, hivecommons/hive#25907).
+	if !(neverMerges && (f.Issue.Bucket == stageengine.BucketClaimed || f.Issue.Bucket == stageengine.BucketInProgress)) {
+		f.Issue.Bucket = stageengine.BucketCoveredByPR
+	}
 	f.Issue.CoveringPR = &pr
+	// The same fresh read says whether the PR can never merge — a draft, or
+	// a never-merge marker (hivecommons/hive#25907): the engine then refuses
+	// it as a cover and the issue derives its unclaimed stage.
+	f.Issue.CoveringPRNeverMerges = neverMerges
 	if prRec, ok := store.Get(pr.Key()); ok {
 		f.Issue.CoveringPRStage = prRec.Stage
 	}
@@ -316,15 +325,16 @@ func (c *Client) rememberedCoveringPR(store *stagelabels.Store, issue stageengin
 // fact that followed (lease revoked once the PR covered the work) had no
 // memory to fall back on and re-derived 010 — nine issues sat at
 // stage/010-actionable with bucket=claimed_by_pr for hours while cached
-// cycles planned around them. Only a claim FilterClaimedIssues would
-// suppress the issue for counts (IssueClaim.CoversOpenIssue); the ledger is
-// keyed by the configured repo spelling, so both the bare and the
-// owner-qualified name are tried. A contributor lease revoked while the
-// holder's own PR covers the issue now keeps the claim as a PR-held claim
+// cycles planned around them. The predicate is the scanner lane's
+// (IssueClaim.OpenPRClaim), so a hive-authored non-closing reference claim
+// the lane refuses under open_pr_claim re-derives 040 here too rather than
+// 010; the ledger is keyed by the configured repo spelling, so both the bare
+// and the owner-qualified name are tried. A contributor lease revoked while
+// the holder's own PR covers the issue now keeps the claim as a PR-held claim
 // (hivecommons/hive#17300); this fallback still covers every other release.
 func (c *Client) ledgerCoveringPR(issue stageengine.Ref) (pr stageengine.Ref, partial bool, ok bool) {
 	claim, found := c.ledgerClaim(issue)
-	if !found || !claim.CoversOpenIssue() {
+	if !found || !claim.OpenPRClaim() {
 		return stageengine.Ref{}, false, false
 	}
 	pr, ok = c.claimPRRef(claim, issue)

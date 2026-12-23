@@ -487,6 +487,188 @@ func TestRoleWorkSurfaceOffersOnlyLaneWork(t *testing.T) {
 	}
 }
 
+// TestRoleWorkClaimSerializesOneLoginsWorkerInstances pins the farm race this
+// surface must close for a fleet: a reviewer farm runs many workers behind ONE
+// shared GitHub login, and the claim store keys ownership on the holder. When
+// every pod's claim arrives as the same login holder, a second worker's claim
+// of the same item lands on the live record and answers "renewed", so N
+// workers all run the same review turn (measured live: 14 workers on one PR
+// while others sat unreviewed). The instance makes each worker its own holder:
+// the second worker gets a 409 naming the first, only the owning instance
+// renews or releases, and a caller that sends no instance keeps the old
+// one-holder-per-login behaviour.
+func TestRoleWorkClaimSerializesOneLoginsWorkerInstances(t *testing.T) {
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(7), "title": "ordinary bug", "author": "bob", "url": "https://x/7",
+			"labels": []any{"stage/010-actionable"}},
+	)
+	claimWith := func(instance string) *httptest.ResponseRecorder {
+		return roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+			map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7, "instance": instance})
+	}
+	decode := func(rec *httptest.ResponseRecorder) map[string]any {
+		t.Helper()
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode claim answer: %v (body %s)", err, rec.Body.String())
+		}
+		return body
+	}
+
+	// The first worker of the login takes the item and the holder names it.
+	first := decode(claimWith("worker-1"))
+	if first["status"] != "claimed" {
+		t.Fatalf("first claim = %v", first)
+	}
+	claim, ok := first["claim"].(map[string]any)
+	if !ok || claim["holder"] != "alice#worker-1" {
+		t.Fatalf("first claim holder = %v, want alice#worker-1", first)
+	}
+	if ttl, ok := first["claim_ttl_s"].(float64); !ok || ttl <= 0 {
+		t.Fatalf("claim_ttl_s = %v, want the live claim lifetime", first["claim_ttl_s"])
+	}
+
+	// The second worker of the SAME login is refused by name: this is the
+	// race the incident measured, and it must be a conflict, not a renewal.
+	second := claimWith("worker-2")
+	if second.Code != http.StatusConflict {
+		t.Fatalf("second worker claim = %d %s, want 409", second.Code, second.Body.String())
+	}
+	if body := decode(second); body["held_by"] != "alice#worker-1" {
+		t.Fatalf("second worker refusal names %v, want alice#worker-1", body["held_by"])
+	}
+
+	// The owning worker re-claiming (a restart taking its own claim back)
+	// renews rather than conflicting with itself.
+	if body := decode(claimWith("worker-1")); body["status"] != "renewed" {
+		t.Fatalf("own re-claim = %v, want renewed", body["status"])
+	}
+
+	// Renew and release are holder-scoped the same way: another instance of
+	// the login can neither renew nor release the owner's claim.
+	for _, path := range []string{"/api/contribute/role-work/renew", "/api/contribute/role-work/release"} {
+		rec := roleWorkPost(t, s, path, "alice",
+			map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7, "instance": "worker-2"})
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("other instance %s = %d %s, want 409 held", path, rec.Code, rec.Body.String())
+		}
+	}
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7, "instance": "worker-1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("own release = %d %s", rec.Code, rec.Body.String())
+	}
+	// Released by its owner, the item is free for the other worker.
+	if body := decode(claimWith("worker-2")); body["status"] != "claimed" {
+		t.Fatalf("claim after release = %v, want claimed", body["status"])
+	}
+
+	// A caller that sends no instance keeps the one-holder-per-login
+	// behaviour: the holder is the plain login.
+	rec = roleWorkPost(t, s, "/api/contribute/role-work/release", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7, "instance": "worker-2"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("own release by worker-2 = %d %s", rec.Code, rec.Body.String())
+	}
+	if body := decode(roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7})); body["status"] != "claimed" {
+		t.Fatalf("instance-less claim = %v", body)
+	} else if c, ok := body["claim"].(map[string]any); !ok || c["holder"] != "alice" {
+		t.Fatalf("instance-less holder = %v, want the plain login", body)
+	}
+	noInstance := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7})
+	if noInstance.Code != http.StatusOK {
+		t.Fatalf("instance-less release = %d %s", noInstance.Code, noInstance.Body.String())
+	}
+
+	// An instance the store cannot key on safely is refused rather than
+	// silently dropped: dropping it would collapse the login's workers onto
+	// one holder and re-open the race.
+	bad := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7, "instance": "worker 1; drop table"})
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid instance = %d %s, want 400", bad.Code, bad.Body.String())
+	}
+}
+
+// TestRoleWorkClaimFleetCapCountsEveryInstanceOfTheLogin pins the capacity
+// contract's two bounds. The relay fan-out bounds ONE worker instance (a farm
+// worker holds one item), the grant's max_runners bounds the login's whole
+// fleet of instances TOGETHER — so many workers sharing one login can each
+// hold a different item, yet the login cannot multiply the grant's cap, and a
+// caller minting a fresh instance string per claim cannot reset the count.
+func TestRoleWorkClaimFleetCapCountsEveryInstanceOfTheLogin(t *testing.T) {
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "first bug", "author": "bob", "url": "https://x/1",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "second bug", "author": "bob", "url": "https://x/2",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(3), "title": "third bug", "author": "bob", "url": "https://x/3",
+			"labels": []any{"stage/010-actionable"}},
+	)
+	claimItem := func(instance string, number int) *httptest.ResponseRecorder {
+		return roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+			map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": number, "instance": instance})
+	}
+	decodeStatus := func(rec *httptest.ResponseRecorder) map[string]any {
+		t.Helper()
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode claim answer: %v (body %s)", err, rec.Body.String())
+		}
+		return body
+	}
+
+	// With no max_runners on the grant, the fan-out of 1 bounds each worker
+	// instance: the first worker's second item is refused at_cap.
+	if body := decodeStatus(claimItem("worker-1", 1)); body["status"] != "claimed" {
+		t.Fatalf("first worker's first item = %v, want claimed", body)
+	}
+	second := claimItem("worker-1", 3)
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("first worker's second item = %d %s, want 429 at_cap", second.Code, second.Body.String())
+	}
+	if body := decodeStatus(second); body["status"] != "at_cap" || body["max_runners"] != float64(1) {
+		t.Fatalf("per-instance refusal = %v, want at_cap with the instance's fan-out of 1", body)
+	}
+	// A second worker of the SAME login takes a DIFFERENT item: the farm
+	// parallelism the instance-keyed holder exists for.
+	if body := decodeStatus(claimItem("worker-2", 2)); body["status"] != "claimed" {
+		t.Fatalf("second worker's own item = %v, want claimed", body)
+	}
+
+	// The grant now caps the login's fleet at two. A third claim from a
+	// FRESH instance string — the evasion a per-instance count would allow —
+	// is refused: the login's workers already hold two together.
+	cfg := s.deps.Config
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner", MaxRunners: 2}}
+	third := claimItem("worker-3", 3)
+	if third.Code != http.StatusTooManyRequests {
+		t.Fatalf("fresh instance over the fleet cap = %d %s, want 429 at_cap", third.Code, third.Body.String())
+	}
+	body := decodeStatus(third)
+	if body["status"] != "at_cap" || body["max_runners"] != float64(2) || body["running"] != float64(2) {
+		t.Fatalf("fleet refusal = %v, want at_cap max_runners 2 running 2", body)
+	}
+	if reason, _ := body["reason"].(string); !strings.Contains(reason, "whole fleet") {
+		t.Fatalf("fleet refusal reason %q does not name the fleet-wide bound", reason)
+	}
+	// Renewing a held item is never refused at the cap: it is not a new runner.
+	if body := decodeStatus(claimItem("worker-1", 1)); body["status"] != "renewed" {
+		t.Fatalf("renewal at the fleet cap = %v, want renewed", body)
+	}
+	// Releasing one of the login's items returns room to the whole fleet.
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 1, "instance": "worker-1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body.String())
+	}
+	if body := decodeStatus(claimItem("worker-3", 3)); body["status"] != "claimed" {
+		t.Fatalf("claim after a fleet-wide release = %v, want claimed", body)
+	}
+}
+
 // TestRoleWorkRefusesUngrantedAndNoLaneRoles pins that the pre-existing gate
 // still decides admission, and that a role with no lane is refused with its
 // reason rather than an empty page.

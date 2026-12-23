@@ -363,9 +363,10 @@ func TestReconcileBlockedIssuesWaitsOnEveryMarker(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#13093: a blocked issue derives no stage, whatever its
-// bucket, and the legacy deriver and the engine adapter agree (the golden
-// corpus carries the blocked label sets; this pins the live-shape input).
+// hivecommons/hive#13093: a blocked issue is out of the pipeline, whatever
+// its bucket, and that state is its explicit stage (005-excluded) naming the
+// block; the legacy deriver and the engine adapter agree (the golden corpus
+// carries the blocked label sets; this pins the live-shape input).
 func TestIssueStageForBlockedDerivesNone(t *testing.T) {
 	in := IssueStageInput{
 		Repo:   "hivecommons/hive",
@@ -375,13 +376,13 @@ func TestIssueStageForBlockedDerivesNone(t *testing.T) {
 		Reason: "blocked on hivecommons/hive#13092",
 	}
 	stage, covered, reason := IssueStageFor(in, nil)
-	if stage != stagelabels.None || covered || reason != "blocked on hivecommons/hive#13092" {
+	if stage != stagelabels.Excluded || covered || reason != "blocked on hivecommons/hive#13092" {
 		t.Fatalf("IssueStageFor = %v %v %q", stage, covered, reason)
 	}
 	in.Bucket, in.Reason, in.ClaimKind = workBucketClaimed, "", "contributor"
 	stage, _, reason = IssueStageFor(in, nil)
-	if stage != stagelabels.None || reason != "blocked" {
-		t.Fatalf("claimed+blocked = %v %q, want none/blocked", stage, reason)
+	if stage != stagelabels.Excluded || reason != "blocked" {
+		t.Fatalf("claimed+blocked = %v %q, want excluded/blocked", stage, reason)
 	}
 }
 
@@ -796,7 +797,7 @@ func TestBlockedFilterReasonRecheckAfter(t *testing.T) {
 		Repo: "o/r", Number: 13267, Labels: []string{"blocked"},
 		Bucket: workBucketFiltered, Reason: "blocked until 2026-10-21T21:20:00Z",
 	}, nil)
-	if stage != stagelabels.None || covered || reason != "blocked until 2026-10-21T21:20:00Z" {
+	if stage != stagelabels.Excluded || covered || reason != "blocked until 2026-10-21T21:20:00Z" {
 		t.Fatalf("IssueStageFor = %v %v %q", stage, covered, reason)
 	}
 }

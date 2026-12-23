@@ -126,6 +126,8 @@ governor:
     interval_s: 600
     model: judge-small
     transcript_lines: 400
+    reasoning_effort: none
+    max_tokens: 300
     on_divergence: nudge
     exempt_agents: [scribe]
   kick_limits:

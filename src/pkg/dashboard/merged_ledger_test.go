@@ -433,6 +433,57 @@ func TestClosedSweepBackfillsMergedLedger(t *testing.T) {
 	}
 }
 
+// TestClosedSweepFeedsMergedLedgerFromForge: a hive whose repository lives
+// on another forge has no GitHub client and no GitHub closed list, so its
+// closed sweep runs on the installed forge list alone, and a merge by
+// anyone (a human, an external merge queue) reaches the merged ledger
+// through it (hivecommons/hive#25602 part 2).
+func TestClosedSweepFeedsMergedLedgerFromForge(t *testing.T) {
+	isolateMergedLedger(t)
+	s := closedRowsFixture(t)
+	s.deps = &Dependencies{Ctx: context.Background(), Logger: s.logger, Config: &config.Config{}, ApplyWebhookItems: func([]github.WebhookItemSnapshot) {}}
+	s.status.Repos = []FrontendRepo{{Name: "guinea-pig", Full: "clubanderson/guinea-pig", Forge: "gitea"}}
+	read := make(chan struct{}, 1)
+	s.SetForgeClosedListFn(func(_ context.Context, repo string, since time.Time) ([]github.WebhookItemSnapshot, error) {
+		// The sweep hands the forge list the full slug, which is what the
+		// adapters' RecentlyMergedPulls expect.
+		if repo != "clubanderson/guinea-pig" {
+			t.Errorf("forge list read repo %q, want clubanderson/guinea-pig", repo)
+		}
+		if since.IsZero() {
+			t.Error("forge list read needs a since")
+		}
+		read <- struct{}{}
+		return []github.WebhookItemSnapshot{
+			{Repo: repo, Number: 94, IsPR: true, State: "closed", Merged: true, Title: "fix: merged by a person", Author: "octocat", MergedBy: "octocat", MergedAt: closedRowsViewedAt.Add(-time.Hour), URL: "https://forge.example.com/clubanderson/guinea-pig/pulls/94", UpdatedAt: closedRowsViewedAt.Add(-time.Hour)},
+		}, nil
+	})
+	if !s.maybeSweepClosedRows(closedRowsViewedAt) {
+		t.Fatal("a forge-only hive with an installed forge list must sweep")
+	}
+	select {
+	case <-read:
+	case <-time.After(10 * time.Second):
+		t.Fatal("sweep did not read the forge list")
+	}
+	s.closedSweep.mu.Lock()
+	done := s.closedSweep.done
+	s.closedSweep.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("sweep did not finish")
+	}
+	sum := s.mergedLedger().Summary(closedRowsViewedAt, nil)
+	if sum.AllTime != 1 || len(sum.Recent) != 1 {
+		t.Fatalf("the forge merge is in the ledger: %+v", sum)
+	}
+	e := sum.Recent[0]
+	if e.Number != 94 || e.MergedBy != "octocat" || e.URL == "" {
+		t.Fatalf("ledger entry = %+v, want PR 94 merged by octocat with its forge URL", e)
+	}
+}
+
 // TestWriteFileAtomicUniqueConcurrent: concurrent writers to one path never
 // fail with a missing temp file, and a missing parent dir is created
 // (hivecommons/hive#16629).

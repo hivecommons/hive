@@ -25,6 +25,7 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsConstBlock(t, html, "STAGE_TRACKER_DECISION_GLOSSARY"),
 		jsFunc(t, html, "stageTrackerPlainWords"),
 		jsFunc(t, html, "stageTrackerShortAgo"),
+		stageTrackerAdoptLabelJS(t, html),
 		jsConstBlock(t, html, "STAGE_TRACKER_ACTION_LABELS"),
 		jsConstLine(t, html, "STAGE_TRACKER_WHY_WRITE"),
 		jsConstLine(t, html, "STAGE_TRACKER_WHY_ROLE"),
@@ -406,7 +407,7 @@ assert.strictEqual(by.open.enabled, true);
 // Menu markup.
 const menu = stageTrackerMenuHtml(as, 'o/r#1 · Parked');
 assert.ok(menu.startsWith('<div class="ham-menu ham-menu-hinted" role="menu"'), 'the rescan hint makes it a hinted menu: ' + menu.slice(0, 60));
-assert.ok(menu.includes('<div class="ham-menu-head">o/r#1 · Parked</div>'));
+assert.ok(menu.includes('<div class="ham-menu-head" title="o/r#1 · Parked">o/r#1 · Parked</div>'), 'the head carries its full text in a title too: ' + menu.slice(0, 200));
 assert.strictEqual((menu.match(/role="menuitem"/g) || []).length, 12, 'seven top-level items including Close issue + five decide options');
 assert.ok(menu.includes('data-ham-act="hold" tabindex="-1" aria-disabled="true" title="' + STAGE_TRACKER_WHY_WRITE + '"'), 'disabled items carry the reason');
 assert.ok(menu.includes('aria-haspopup="menu" aria-expanded="false"'), 'Decide is a collapsed submenu');
@@ -503,6 +504,16 @@ func TestStageTrackerSelectionSurvivesReconcile(t *testing.T) {
 		jsFunc(t, html, "stageTrackerRowMotionOn"),
 		jsFunc(t, html, "stageTrackerRowExit"),
 		jsFunc(t, html, "stageTrackerRowEnter"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_FLASH_MS"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_HOLD_MS"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_SAY_NEW"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_SAY_GONE"),
+		jsFunc(t, html, "stageTrackerRowSetDiff"),
+		jsFunc(t, html, "stageTrackerRowReduced"),
+		jsFunc(t, html, "stageTrackerRowSay"),
+		jsFunc(t, html, "stageTrackerRowSayRemove"),
+		jsFunc(t, html, "stageTrackerRowFlashOff"),
+		jsFunc(t, html, "stageTrackerRowFlashNew"),
 		jsFunc(t, html, "stageTrackerAfter"),
 		jsFunc(t, html, "stageTrackerReconcile"),
 	}, "\n")+`
@@ -922,9 +933,7 @@ func stageTrackerConfirmOptOutJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerSentinelTip"),
 		jsFunc(t, html, "stageTrackerSentinelPathLines"),
 		jsFunc(t, html, "stageTrackerSentinelTipWithPaths"),
-		jsConstLine(t, html, "STAGE_TRACKER_SENTINEL_ALERT_CHIP"),
 		jsFunc(t, html, "stageTrackerSentinelAlertOpen"),
-		jsFunc(t, html, "stageTrackerSentinelAlertChipHtml"),
 		jsFunc(t, html, "stageTrackerSentinelPreface"),
 		jsFunc(t, html, "stageTrackerConfirmSkipped"),
 		jsFunc(t, html, "stageTrackerSetConfirmSkip"),
@@ -940,12 +949,10 @@ func stageTrackerConfirmOptOutJS(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_TITLE"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_EYEBROW"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_NEXT_MAX"),
-		jsConstLine(t, html, "STAGE_TRACKER_PLAN_TITLE_MAX"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_RAILS"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_MERGE_WHY"),
 		jsFunc(t, html, "hiveDialogEscape"),
 		jsFunc(t, html, "stageTrackerPlanSentence"),
-		jsFunc(t, html, "stageTrackerPlanTruncate"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_ACTOR_PX"),
 		jsFunc(t, html, "stageTrackerPlanClankers"),
 		jsFunc(t, html, "stageTrackerPlanActorFacts"),
@@ -969,6 +976,10 @@ func stageTrackerConfirmOptOutJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerDelegatePlanFailure"),
 		jsFunc(t, html, "stageTrackerPrefetchDelegatePlan"),
 		jsFunc(t, html, "stageTrackerFetchDelegatePlan"),
+		jsConstLine(t, html, "STAGE_TRACKER_PLAN_SLOW_RETRIES"),
+		jsConstLine(t, html, "STAGE_TRACKER_PLAN_SLOW_CAPTION"),
+		jsFunc(t, html, "stageTrackerDelegatePlanSlowHtml"),
+		jsFunc(t, html, "stageTrackerDelegatePlanSlowNotice"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_SKELETON_LINES"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_RETRY"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_BUTTONS_OPEN"),
@@ -1614,7 +1625,7 @@ const merger = { user: true, canHold: true, canHuman: true };
 const options = [
   { action: 'decide:queue-merge', label: 'Approve and let hive merge', enabled: true, consequence: 'records your approval as the trust override for this head; hive merges #317 as-is on its next merge pass once CI is green and the head has soaked, and does not adopt it' },
   { action: 'decide:merge-now', label: 'Merge PR…', enabled: true, consequence: 'merges #317 into main now via hive\'s identity, attributed to you; 2 of 3 commits have no Signed-off-by, so GitHub refuses the merge where DCO is required' },
-  { action: 'decide:adopt', label: 'Adopt as hive PR', enabled: true, consequence: 'the hive re-homes #317\'s commits on a hive-owned, signed-off branch and opens a superseding PR; #317 is closed when that one merges; nothing is merged as-is' },
+  { action: 'decide:adopt', label: 'Adopt now', enabled: true, consequence: 'the hive re-homes #317\'s commits on a hive-owned, signed-off branch and opens a superseding PR; #317 is closed when that one merges; nothing is merged as-is' },
   { action: 'decide:delegate', label: 'Let hive decide', enabled: true, consequence: 'the hive answers at once why it will not merge this itself and lists these options; it never merges it' },
   { action: 'decide:close-wontfix', label: "Close as won't fix", enabled: true, consequence: 'closes #317 unmerged' },
   { action: 'hold', label: 'Hold', enabled: true },
@@ -1624,13 +1635,13 @@ const pr317 = { repo: 'hivecommons/hotshot', kind: 'pr', number: 317, url: 'http
 const issue316 = { repo: 'hivecommons/hotshot', kind: 'issue', number: 316, url: 'u', stage: 90, mirrored: true, modifiers: [],
   linked_prs: [{ number: 317, url: pr317.url, author: 'hive[bot]', author_kind: 'hive', base_ref: 'main', stage: 90, modifiers: [], human_merge_reason: 'untrusted-author', dco_unsigned: 2, dco_total: 3, decision_needed: { question: 'q', options } }] };
 
-// The adopt-as-hive-PR choice leads right after the two Approve answers,
+// The adopt choice leads right after the two Approve answers,
 // on the PR sub-row and on the issue row over it. (It was "re-author"
 // before the hive learned to re-author its own exhausted PRs by itself;
 // a person's rewrite of a PR is adopt.)
 let as = stageTrackerRowActions(pr317, merger);
 assert.deepStrictEqual(ids(as).slice(0, 4), ['decide:queue-merge', 'decide:merge-now', 'decide:adopt', 'decide'], ids(as));
-assert.strictEqual(as[2].label, 'Adopt as hive PR');
+assert.strictEqual(as[2].label, 'Adopt now');
 assert.ok(as[2].enabled && as[2].lead);
 assert.ok(as[2].hint.includes('nothing is merged as-is'));
 as = stageTrackerRowActions(issue316, merger);
@@ -1648,7 +1659,7 @@ assert.strictEqual(STAGE_TRACKER_ACTED_OPTION_ID['re-author'], 'decide:adopt');
 assert.strictEqual(STAGE_TRACKER_ACTED_OPTION_ID['adopt'], 'decide:adopt');
 // The DCO caveat, in plain words, only when the record counted unsigned commits.
 assert.ok(stageTrackerDCOCaveat([pr317]).includes('2 of 3 commits on this head lack a Signed-off-by'), stageTrackerDCOCaveat([pr317]));
-assert.ok(stageTrackerDCOCaveat([pr317]).includes('"Adopt as hive PR" is the separate choice'));
+assert.ok(stageTrackerDCOCaveat([pr317]).includes('"Adopt now" is the separate choice'));
 assert.strictEqual(stageTrackerDCOCaveat([{ ...pr317, dco_unsigned: 0 }]), '');
 assert.strictEqual(stageTrackerDCOCaveat([]), '');
 (async () => {
@@ -1663,7 +1674,7 @@ assert.strictEqual(stageTrackerDCOCaveat([]), '');
   assert.ok(dialogs[1].cfg.message.includes('lack a Signed-off-by'), dialogs[1].cfg.message);
   // Adopt keeps its own confirm; a cancelled confirm acts on nothing.
   assert.deepStrictEqual(await stageTrackerActionPayload([pr317], 'decide:adopt'), {});
-  assert.strictEqual(dialogs[2].cfg.title, 'Adopt pull request');
+  assert.strictEqual(dialogs[2].cfg.title, 'Adopt now');
   dialogAnswer = false;
   assert.strictEqual(await stageTrackerActionPayload([pr317], 'decide:adopt'), null, 'cancel acts on nothing');
   // A signed head: no DCO sentence in the Approve confirm.
@@ -1787,7 +1798,7 @@ assert.notStrictEqual(stageTrackerItemState(pr), stageTrackerItemState({ ...pr, 
 func TestStageTrackerDelegatePlanDialogIsOneDecision(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		`.ham-plan-sentence {`, `.ham-plan-details {`, `.ham-plan-chip {`, `.ham-plan-eyebrow, .ham-plan-label {`,
+		`.ham-plan-sentence {`, `.ham-plan-details {`, `.ham-plan-eyebrow, .ham-plan-label {`,
 		`stageTrackerDelegatePlanHtml(view)`, `<details class="ham-plan-details"><summary>Details</summary>`,
 	} {
 		if !strings.Contains(html, want) {
@@ -1816,7 +1827,7 @@ let view = stageTrackerDelegatePlanView([pr15332], sentinel);
 let html = stageTrackerDelegatePlanHtml(view);
 let visible = visibleOf(html);
 assert.strictEqual(view.title, 'Let hive decide');
-assert.strictEqual(view.subject, "hivecommons/hive#15332 · ci: run crux's Go file-size ratchet against…");
+assert.strictEqual(view.subject, "hivecommons/hive#15332 · ci: run crux's Go file-size ratchet against src/crux on hive PRs", 'the subject names the decision in full, never a mid-word ellipsis');
 assert.strictEqual((visible.match(/Hive would/g) || []).length, 1, 'the eyebrow says Hive would exactly once: ' + visible);
 assert.ok(!/Hive would:\s*Hive would:/i.test(html), 'no doubled prefix');
 assert.strictEqual((visible.match(/hivecommons\/hive#15332/g) || []).length, 1, 'repo#number appears once: ' + visible);
@@ -1828,7 +1839,7 @@ for (const j of JARGON) assert.ok(!visible.toLowerCase().includes(j), 'visible t
 const details = detailsOf(html);
 assert.ok(details.includes('Sentinel flagged security-relevant changes at 7af26e9') && details.includes('mergeable-as-is: CI not green') && details.includes('Rails: never merges'), 'finding, ruled-out rungs and rails live under Details: ' + details);
 assert.ok(!visible.includes('Rails'), 'the rails are not visible by default');
-assert.ok(html.includes('<span class="ham-plan-chip" title="' + hiveDialogEscape(sentinel) + '" aria-label="Sentinel alert — ' + hiveDialogEscape(sentinel) + '">⚠ Sentinel</span>'), 'a compact chip flags the sentinel finding, named for screen readers too');
+assert.ok(!html.includes('ham-plan-chip') && !html.includes('⚠ Sentinel'), 'the dialog draws no second sentinel pill: ' + html);
 assert.deepStrictEqual(buttons(html), ['Cancel', 'Let hive do that'], 'exactly two buttons when the head is not mergeable');
 assert.ok(html.includes('btn-danger hive-dialog-btn primary" data-initial-focus'), 'the sentinel case keeps the danger primary');
 assert.ok(html.indexOf('hive-dialog-btn cancel') < html.indexOf('hive-dialog-btn primary'), 'Cancel first, primary last');
@@ -1848,7 +1859,7 @@ assert.strictEqual(preface, '⚠ hivecommons/hive#16230 — Sentinel flagged sec
 assert.strictEqual(stageTrackerSentinelPreface([Object.assign({}, flagged, { sentinel_details: [] })]), '⚠ hivecommons/hive#16230 — Sentinel flagged security-relevant changes at 4396f46: changes 1 sensitive path(s)', 'no details: the line is unchanged');
 html = stageTrackerDelegatePlanHtml(stageTrackerDelegatePlanView([Object.assign({}, pr15332, { ref: 'hivecommons/hive#16230', number: 16230 })], preface));
 assert.ok(detailsOf(html).includes('<p class="ham-plan-finding">' + hiveDialogEscape(preface) + '</p>'), 'the Details finding names the files: ' + detailsOf(html));
-assert.ok(html.includes('<span class="ham-plan-chip" title="' + hiveDialogEscape(preface) + '" aria-label="Sentinel alert — ' + hiveDialogEscape(preface) + '">⚠ Sentinel</span>'), 'the chip tooltip names the files too');
+assert.ok(!html.includes('ham-plan-chip') && detailsOf(html).includes(hiveDialogEscape(preface)), 'the details keep the finding, not a chip: ' + detailsOf(html));
 assert.ok(!visibleOf(html).includes('.github/workflows/release.yml'), 'the paths stay behind Details');
 
 // 2. A stale "Hive would:" prefix in the payload is still rendered once.

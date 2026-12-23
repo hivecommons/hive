@@ -535,7 +535,7 @@ func TestIssueStageFor(t *testing.T) {
 		// "addresses part of it", never "covers it".
 		{"partial: Refs claim is 040 but not a cover", IssueStageInput{Bucket: workBucketClaimedByPR, Claim: &IssueClaimContext{PRNumber: 5, Reference: true, Decision: ClaimDecisionCoveredByOpenPR}}, stagelabels.CoveredByPR, false},
 		{"likely-done is no stage", IssueStageInput{Labels: []string{LikelyDoneLabel}}, stagelabels.None, false},
-		{"filtered out", IssueStageInput{Bucket: "filtered"}, stagelabels.None, false},
+		{"filtered out", IssueStageInput{Bucket: "filtered"}, stagelabels.Excluded, false},
 		// Owner decision: an issue parked on a person wears 045, never 085
 		// (085 is PR-only); needs-human implies the park.
 		{"needs-human is parked at 045 (stale 085 dropped)", IssueStageInput{Bucket: "filtered", Reason: "needs-human", Labels: []string{"needs-human", stagelabels.NeedsDecision.Label()}}, stagelabels.IssueNeedsDecision, false},
@@ -544,19 +544,19 @@ func TestIssueStageFor(t *testing.T) {
 		{"parked by legacy 085 on an issue", IssueStageInput{Bucket: "filtered", Reason: PRNeedsDecisionStageLabel, Labels: []string{PRNeedsDecisionStageLabel}}, stagelabels.IssueNeedsDecision, false},
 		{"renamed needs-human bucket is parked at 045", IssueStageInput{Bucket: "filtered", Reason: "needs-human", Labels: []string{"triage/needs-maintainer"}}, stagelabels.IssueNeedsDecision, false},
 		{"parked label still on a claimed issue", IssueStageInput{Bucket: workBucketClaimed, ClaimKind: string(claims.KindAgent), Labels: []string{"needs-spec"}}, stagelabels.IssueNeedsDecision, false},
-		{"exempt label is not parked", IssueStageInput{Bucket: "filtered", Reason: "Exempt label", Labels: []string{"wontfix"}}, stagelabels.None, false},
+		{"exempt label is not parked", IssueStageInput{Bucket: "filtered", Reason: "Exempt label", Labels: []string{"wontfix"}}, stagelabels.Excluded, false},
 		// hivecommons/hive#13268: the reporter-trust gate's bucket is
 		// "actionable but untriaged" — 015, not "outside the pipeline".
 		{"reporter triage", IssueStageInput{Bucket: "reporter_triage"}, stagelabels.TriageNeeded, false},
 		// hivecommons/hive#13012: a held issue is paused, not parked — hold
 		// outranks needs-human / needs-decision / needs-spec and the issue
-		// shows as "Open · on hold", never 045. #9846's label set first.
-		{"held: hold + needs-human (#9846) is Open · on hold", IssueStageInput{Held: true, Labels: []string{"hold", "needs-human", stagelabels.IssueNeedsDecision.Label()}}, stagelabels.None, false},
-		{"held: hold alone", IssueStageInput{Held: true, Labels: []string{"hold"}}, stagelabels.None, false},
-		{"held: hold read from labels without the enumeration flag", IssueStageInput{Labels: []string{"hold", "needs-human"}}, stagelabels.None, false},
-		{"held: do-not-merge alone", IssueStageInput{Bucket: "filtered", Reason: "Exempt label", Labels: []string{"do-not-merge"}}, stagelabels.None, false},
-		{"held: do-not-merge/* + needs-spec", IssueStageInput{Labels: []string{"do-not-merge/blocked-paths", "needs-spec"}}, stagelabels.None, false},
-		{"held: hive-pause/<id> alone", IssueStageInput{Held: true, Labels: []string{"hive-pause/hv-test"}}, stagelabels.None, false},
+		// shows as "Open · hold", never 045. #9846's label set first.
+		{"held: hold + needs-human (#9846) is Open · hold", IssueStageInput{Held: true, Labels: []string{"hold", "needs-human", stagelabels.IssueNeedsDecision.Label()}}, stagelabels.Excluded, false},
+		{"held: hold alone", IssueStageInput{Held: true, Labels: []string{"hold"}}, stagelabels.Excluded, false},
+		{"held: hold read from labels without the enumeration flag", IssueStageInput{Labels: []string{"hold", "needs-human"}}, stagelabels.Excluded, false},
+		{"held: do-not-merge alone", IssueStageInput{Bucket: "filtered", Reason: "Exempt label", Labels: []string{"do-not-merge"}}, stagelabels.Excluded, false},
+		{"held: do-not-merge/* + needs-spec", IssueStageInput{Labels: []string{"do-not-merge/blocked-paths", "needs-spec"}}, stagelabels.Excluded, false},
+		{"held: hive-pause/<id> alone", IssueStageInput{Held: true, Labels: []string{"hive-pause/hv-test"}}, stagelabels.Excluded, false},
 		{"not held: provenance hive/<id> is not a hold", IssueStageInput{Labels: []string{"hive/placeholder-r05x", "needs-human"}}, stagelabels.IssueNeedsDecision, false},
 		{"not held: needs-human alone stays 045", IssueStageInput{Bucket: "filtered", Reason: "needs-human", Labels: []string{"needs-human"}}, stagelabels.IssueNeedsDecision, false},
 		{"not held: #12964 label set stays actionable", IssueStageInput{Labels: []string{"help wanted", stagelabels.Actionable.Label()}}, stagelabels.Actionable, false},
@@ -627,7 +627,7 @@ func TestIssueStageFor_TriageNeeded(t *testing.T) {
 		{"claim with PR evidence is 030", IssueStageInput{AuthorKind: authorkind.Hive, Labels: []string{awaiting}, Bucket: workBucketClaimed, ClaimKind: string(claims.KindAgent), PRStarted: true}, stagelabels.PRInProgress, ""},
 		{"covered untriaged issue is 040", IssueStageInput{AuthorKind: authorkind.Hive, Bucket: workBucketClaimedByPR, Claim: &IssueClaimContext{PRNumber: 5}}, stagelabels.CoveredByPR, ""},
 		{"parked untriaged issue is 045", IssueStageInput{AuthorKind: authorkind.Hive, Labels: []string{awaiting, "needs-human"}}, stagelabels.IssueNeedsDecision, ""},
-		{"held untriaged issue is Open · on hold", IssueStageInput{AuthorKind: authorkind.Hive, Held: true, Labels: []string{"hold"}}, stagelabels.None, ""},
+		{"held untriaged issue is Open · hold", IssueStageInput{AuthorKind: authorkind.Hive, Held: true, Labels: []string{"hold"}}, stagelabels.Excluded, ""},
 		{"likely-done untriaged issue leaves the pipeline", IssueStageInput{AuthorKind: authorkind.Hive, Labels: []string{LikelyDoneLabel}}, stagelabels.None, ""},
 	}
 	for _, tc := range cases {
@@ -712,7 +712,7 @@ func TestSyncIssueStageLabels_NeedsHumanClearsStaleDecisionStage(t *testing.T) {
 // hivecommons/hive#13012: #9846 wore stage/045-needs-decision beside `hold`
 // + `needs-human`. The held issue is walked from the Hold list, the 045
 // label comes off, the store record is forgotten (so the dashboard reads
-// Open · on hold), and no stage label is added. A held issue with no stage
+// Open · hold), and no stage label is added. A held issue with no stage
 // label costs no write; a hive-pause/<id> hold reaches the classifier
 // through the Hold list.
 func TestSyncIssueStageLabels_HeldIssueLeaves045(t *testing.T) {
@@ -735,8 +735,11 @@ func TestSyncIssueStageLabels_HeldIssueLeaves045(t *testing.T) {
 		if !in.Held {
 			t.Fatalf("issue %d from the Hold list must be Held", in.Number)
 		}
-		if stage, _, reason := IssueStageFor(in, nil); stage != stagelabels.None || !strings.HasPrefix(reason, "held: ") {
-			t.Fatalf("issue %d: stage %s reason %q, want none/held", in.Number, stage, reason)
+		// A held issue is out of the pipeline on purpose, and that state is
+		// its explicit stage (005-excluded) naming the hold — never a blank
+		// stage the board cannot place.
+		if stage, _, reason := IssueStageFor(in, nil); stage != stagelabels.Excluded || !strings.HasPrefix(reason, "held: ") {
+			t.Fatalf("issue %d: stage %s reason %q, want excluded/held", in.Number, stage, reason)
 		}
 	}
 
@@ -750,15 +753,15 @@ func TestSyncIssueStageLabels_HeldIssueLeaves045(t *testing.T) {
 		t.Fatalf("held issue must shed 045: removed=%v", fake.removed[9846])
 	}
 	for _, n := range []int{9846, 9735, 9700} {
-		if len(fake.added[n]) != 0 {
-			t.Fatalf("held issue %d must carry no stage label: added=%v", n, fake.added[n])
+		if got := strings.Join(fake.added[n], ","); got != stagelabels.Excluded.Label() {
+			t.Fatalf("held issue %d must carry the excluded stage: added=%v", n, fake.added[n])
 		}
 	}
 	if len(fake.removed[9735])+len(fake.removed[9700])+len(fake.removed[77])+len(fake.added[77]) != 0 {
 		t.Fatalf("unexpected writes: removed=%v added=%v", fake.removed, fake.added)
 	}
-	if _, ok := store.Get(stagelabels.Key("acme/widgets", 9846)); ok {
-		t.Fatal("store must forget a held issue so the tracker reads Open · on hold")
+	if rec, ok := store.Get(stagelabels.Key("acme/widgets", 9846)); !ok || rec.Stage != stagelabels.Excluded {
+		t.Fatalf("store must hold the excluded stage for a held issue, got %+v", rec)
 	}
 }
 
@@ -789,7 +792,7 @@ func TestSyncIssueStageLabels_MapsBucketsAndRetiresLegacy(t *testing.T) {
 		2: {add: []string{stagelabels.Claimed.Label()}, remove: []string{claims.LegacyLabelClaimed}},
 		3: {add: []string{stagelabels.PRInProgress.Label()}, remove: []string{claims.LegacyLabelInProgress}},
 		4: {add: []string{stagelabels.CoveredByPR.Label()}, remove: []string{stagelabels.LegacyCoveredByPR}}, // PR staged 050, issue stays 040 (hivecommons/hive#12451)
-		5: {remove: []string{stagelabels.Actionable.Label()}},
+		5: {add: []string{stagelabels.Excluded.Label()}, remove: []string{stagelabels.Actionable.Label()}},
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()

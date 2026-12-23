@@ -563,7 +563,11 @@ type webhookEventPayload struct {
 		CreatedAt *time.Time `json:"created_at"`
 		UpdatedAt *time.Time `json:"updated_at"`
 		HTMLURL   string     `json:"html_url"`
-		User      *struct {
+		Draft     bool       `json:"draft"`
+		Labels    []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+		User *struct {
 			Login string `json:"login"`
 		} `json:"user"`
 		Head struct {
@@ -998,6 +1002,7 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 			ref.URL = pr.GetHTMLURL()
 			ref.BaseRef = pr.GetBase().GetRef()
 			ref.HiveAuthored = c.IsHiveAuthorLogin(ref.Author)
+			ref.Draft = pr.GetDraft()
 			break
 		}
 		if ref.Number > 0 {

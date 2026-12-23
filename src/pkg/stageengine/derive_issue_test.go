@@ -35,11 +35,11 @@ func TestDeriveIssueTable(t *testing.T) {
 		{"dependency dashboard parked by a bot", func(f *Facts) {
 			f.Issue.Bucket = BucketDependencyDashboard
 			f.Park.NeedsHuman = true
-		}, stagelabels.None, false, "standing meta issue, not work: dependency_dashboard"},
+		}, stagelabels.Excluded, false, "standing meta issue, not work: dependency_dashboard"},
 		{"hive advisory with a decision label", func(f *Facts) {
 			f.Issue.Bucket = BucketHiveAdvisory
 			f.Park.DecisionLabel = "stage/045-needs-decision"
-		}, stagelabels.None, false, "standing meta issue, not work: hive_advisory"},
+		}, stagelabels.Excluded, false, "standing meta issue, not work: hive_advisory"},
 		{"reporter triage bucket", func(f *Facts) {
 			f.Issue.Bucket = BucketReporterTriage
 			f.Issue.TriageAwaiting = "reporter-trust gate: awaiting the triage label"
@@ -79,8 +79,31 @@ func TestDeriveIssueTable(t *testing.T) {
 			f.Issue.CoveringPRStage = stagelabels.MergeQueue
 			f.Issue.Claim = &ClaimFact{PRNumber: 99, Partial: true}
 		}, stagelabels.CoveredByPR, true, "open PR #99 addresses part of it (references it without a closing keyword; PR at 100-merge-queue)"},
+		// hivecommons/hive#25907 (the quorum#197 shape): a PR that can
+		// never merge — a draft, or one carrying a never-merge marker — is
+		// not a cover however strongly it references the issue. The issue
+		// routes back to its unclaimed stage so it can be worked.
+		{"never-merge draft PR is not a cover", func(f *Facts) {
+			f.Issue.Bucket = BucketCoveredByPR
+			f.Issue.CoveringPR = pr99
+			f.Issue.CoveringPRStage = stagelabels.MergeQueue
+			f.Issue.Claim = &ClaimFact{PRNumber: 99, Partial: true}
+			f.Issue.CoveringPRNeverMerges = true
+		}, stagelabels.Actionable, false, "never-merge PR #99 references it (a draft or a never-merge marker); the issue is still workable"},
+		{"never-merge draft PR, untriaged issue", func(f *Facts) {
+			f.Issue.Bucket = BucketCoveredByPR
+			f.Issue.CoveringPR = pr99
+			f.Issue.CoveringPRNeverMerges = true
+			f.Issue.TriageAwaiting = "carries needs-triage"
+		}, stagelabels.TriageNeeded, false, "triage needed: carries needs-triage"},
+		{"never-merge draft PR under a live claim keeps the claim stage", func(f *Facts) {
+			f.Issue.Bucket = BucketClaimed
+			f.Issue.Claim = &ClaimFact{Holder: "bob", Kind: "human"}
+			f.Issue.CoveringPR = pr99
+			f.Issue.CoveringPRNeverMerges = true
+		}, stagelabels.Claimed, false, "live issue claim"},
 		{"likely done", func(f *Facts) { f.Issue.LikelyDone = true }, stagelabels.None, false, "merged PR awaiting confirmation"},
-		{"filtered", func(f *Facts) { f.Issue.Bucket = BucketFiltered; f.Issue.FilteredReason = "Exempt label" }, stagelabels.None, false, "outside the pipeline: filtered"},
+		{"filtered", func(f *Facts) { f.Issue.Bucket = BucketFiltered; f.Issue.FilteredReason = "Exempt label" }, stagelabels.Excluded, false, "outside the pipeline: filtered"},
 		{"needs-human", func(f *Facts) { f.Issue.Bucket = BucketFiltered; f.Park.NeedsHuman = true }, stagelabels.IssueNeedsDecision, false, "held for a person: needs-human"},
 		{"parked on a person", func(f *Facts) { f.Issue.Bucket = BucketFiltered; f.Park.DecisionLabel = "needs-direction" }, stagelabels.IssueNeedsDecision, false, "parked on a person: needs-direction"},
 		{"park outranks claim", func(f *Facts) {
@@ -88,11 +111,11 @@ func TestDeriveIssueTable(t *testing.T) {
 			f.Issue.Claim = &ClaimFact{Kind: claims.KindAgent}
 			f.Park.DecisionLabel = "needs-spec"
 		}, stagelabels.IssueNeedsDecision, false, "parked on a person: needs-spec"},
-		{"hold outranks park", func(f *Facts) { f.Issue.HoldLabel = "hold"; f.Park.NeedsHuman = true }, stagelabels.None, false, "held: hold"},
+		{"hold outranks park", func(f *Facts) { f.Issue.HoldLabel = "hold"; f.Park.NeedsHuman = true }, stagelabels.Excluded, false, "held: hold"},
 		{"blocked", func(f *Facts) {
 			f.Issue.BlockedReason = "blocked on acme/widgets#7"
 			f.Park.DecisionLabel = "needs-spec"
-		}, stagelabels.None, false, "blocked on acme/widgets#7"},
+		}, stagelabels.Excluded, false, "blocked on acme/widgets#7"},
 		{"umbrella claim not staged", func(f *Facts) {
 			f.Issue.Bucket = BucketClaimed
 			f.Issue.Claim = &ClaimFact{Kind: claims.KindAgent}
@@ -104,7 +127,7 @@ func TestDeriveIssueTable(t *testing.T) {
 			f.Issue.TriageAwaiting = "carries needs-triage"
 		}, stagelabels.TriageNeeded, false, "triage needed: carries needs-triage"},
 		{"umbrella actionable is plain 010", func(f *Facts) { f.Issue.UmbrellaLabel = "epic" }, stagelabels.Actionable, false, "actionable"},
-		{"unknown bucket", func(f *Facts) { f.Issue.Bucket = "weird" }, stagelabels.None, false, "outside the pipeline: weird"},
+		{"unknown bucket", func(f *Facts) { f.Issue.Bucket = "weird" }, stagelabels.Excluded, false, "outside the pipeline: weird"},
 		{"decomposed parent", func(f *Facts) { f.Issue.OpenChildren = 2 }, stagelabels.Actionable, false, "actionable; waiting on 2 open child issue(s)"},
 		// hivecommons/hive#17150: an unclaimed proposal / design issue is a
 		// discussion, not idle agent work; a live claim stages it as usual.
@@ -184,7 +207,7 @@ func TestDeriveIssueFlags(t *testing.T) {
 		t.Fatalf("stalled carried: %+v", d)
 	}
 	if d := DeriveIssue(derivedIssueFacts(func(f *Facts) { f.Issue.Stalled = true; f.Issue.HoldLabel = "hold" })); d.Stalled {
-		t.Fatalf("stalled dropped with the stage: %+v", d)
+		t.Fatalf("a stale stalled fact is dropped on an excluded issue (no dwell): %+v", d)
 	}
 	if d := DeriveIssue(derivedIssueFacts(func(f *Facts) { f.Issue = nil })); !d.Abstain || d.Reason != reasonIssueNoBucket {
 		t.Fatalf("no bucket: %+v", d)
@@ -222,7 +245,7 @@ func TestDeriveIssueBlockerAndApprovedDirection(t *testing.T) {
 		f.Park.NeedsHuman = true
 		f.Issue.ApprovedDirectionLabel = "approved-direction"
 	}))
-	if d.Stage != stagelabels.None || d.Reason != "decided; remaining work held for a person: needs-human" || len(d.Clear) != 0 {
+	if d.Stage != stagelabels.Excluded || d.Reason != "decided; remaining work held for a person: needs-human" || len(d.Clear) != 0 {
 		t.Fatalf("a plain needs-human after a decision keeps the ack out of 045 (#16579): %+v", d)
 	}
 	// A newer, different `/hive decision` is pending (the label relay let
@@ -247,7 +270,7 @@ func TestDeriveIssueBlockerAndApprovedDirection(t *testing.T) {
 		f.Issue.HoldLabel = "hold"
 		f.Issue.ApprovedDirectionLabel = "approved-direction"
 	}))
-	if d.Stage != stagelabels.None || len(d.Clear) != 0 {
+	if d.Stage != stagelabels.Excluded || len(d.Clear) != 0 {
 		t.Fatalf("held: %+v", d)
 	}
 }
@@ -276,13 +299,13 @@ func TestDeriveIssueDecisionSticksOverHumanOnlyRemainder(t *testing.T) {
 			f.Issue.Bucket = BucketFiltered
 			f.Park.NeedsHuman = true
 			f.Issue.ApprovedDirectionLabel = "approved-direction"
-		}, stagelabels.None},
+		}, stagelabels.Excluded},
 		{"next pass re-evaluates", func(f *Facts) {
 			f.Issue.Bucket = BucketFiltered
 			f.Park.NeedsHuman = true
 			f.Issue.ApprovedDirectionLabel = "approved-direction"
 			f.Issue.Stalled = true
-		}, stagelabels.None},
+		}, stagelabels.Excluded},
 	}
 	for _, tc := range steps {
 		d := DeriveIssue(derivedIssueFacts(tc.mutate))

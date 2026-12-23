@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/internal/testutil"
+	"github.com/hivecommons/hive/pkg/deliveryhealth"
 	"github.com/hivecommons/hive/pkg/keystore"
 )
 
@@ -90,7 +91,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic("dashboard TestMain: cannot create temp data dir: " + err.Error())
 	}
-	auditLogPath = filepath.Join(testDataDir, "audit.jsonl")
+	setAuditLogPathForTest(filepath.Join(testDataDir, "audit.jsonl"))
 	contribAuditDirPath = filepath.Join(testDataDir, "contrib-audit")
 	// The first-delivery marker (#23269) lives on the data volume too; a
 	// test delivery must never write the REAL one on a hive host.
@@ -114,6 +115,10 @@ func TestMain(m *testing.M) {
 	// Likewise the uid_isolation check (#11713) reads ambient HIVE_* env and
 	// the serviceaccount mount; a CI runner inside a hive pod has both.
 	uidIsolationExpectedFn = func() bool { return false }
+	// The notification_delivery check (#26056) reads a process-wide registry
+	// that any test driving a chat service or notifier records into; pin it
+	// empty so HealthSummary assertions do not depend on test order.
+	deliveryHealthSnapshotFn = func() []deliveryhealth.Backend { return nil }
 	// And the at-rest keystore (hive#18214): keystore.Active() builds its
 	// provider ONCE per process from the ambient env, and HIVE_HEARTBEAT_KEY
 	// alone turns sealing on. Tests here t.Setenv that key (npsRelayServer),

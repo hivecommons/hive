@@ -455,6 +455,15 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   // Point it at an empty per-test dir so the host's real counters never leak
   // in; a test that wants a fake cgroup names its own dir via `env`.
   process.env.HIVE_CGROUP_DIR = path.join(tmpDir, 'cgroup');
+  // #26397: the relay's own-credential probe reads the launcher's git
+  // credential helper and the ambient token env. Pin the helper at a path
+  // that does not exist and clear the token env so the default answer is
+  // "cannot tell" (no declaration); a test that wants the no-credential or
+  // has-credential posture names a helper file or token via `env`, which the
+  // Object.assign below applies on top of these pins.
+  process.env.HIVE_GIT_CREDENTIAL_HELPER = path.join(tmpDir, 'no-git-credential-helper');
+  delete process.env.GH_TOKEN;
+  delete process.env.GITHUB_TOKEN;
   if (env) Object.assign(process.env, env);
 
   // The cache must be cleared on every load so each test gets a fresh module
@@ -5305,6 +5314,58 @@ test('#25022 lent credentials stay bound to the task and issuing hub', () => {
     assert.deepEqual(relay.deferredFixes, []);
     assert.deepEqual(fs.readdirSync(relay.FIX_PUSH_DIR), []);
   } finally { teardown(relay); }
+});
+
+function goldenLentPush() {
+  const golden = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'testdata', 'fix-push-credential.golden.json'), 'utf8'));
+  return { task: { ...golden.task_assign, prompt: 'Run $HIVE_FIX_PUSH --pr org/r#7' }, frame: golden.fix_push_credential };
+}
+
+test('#26510 the relay stores the push key exactly as the hub sends it', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+  try {
+    const { task, frame } = goldenLentPush();
+    relay.setCurrentTask(task);
+    relay.handleMessage(JSON.stringify(frame), relay.getHubs()[0]);
+    const stored = JSON.parse(fs.readFileSync(path.join(relay.FIX_PUSH_DIR, `hive-fix-push-${task.task_id}.json`), 'utf8'));
+    assert.strictEqual(stored.token, frame.github_token);
+    assert.strictEqual(relay.getCurrentTask(), task, 'the run goes on');
+    // A bad renewal keeps the key already stored, and the run.
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try { relay.handleMessage(JSON.stringify({ ...frame, github_token: 'bad key' }), relay.getHubs()[0]); }
+    finally { console.warn = origWarn; }
+    assert.strictEqual(relay.getCurrentTask(), task);
+    assert.ok(!relay.__sent.some(m => m.type === 'task_failed'));
+  } finally { teardown(relay); }
+});
+
+test('#26510 a push key the relay cannot use hands the task back and names only the field', () => {
+  for (const waiting of [false, true]) {
+    const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+    const origWarn = console.warn; const origError = console.error;
+    const lines = [];
+    console.warn = console.error = (...a) => { lines.push(a.join(' ')); };
+    try {
+      const { task, frame } = goldenLentPush();
+      const hub = relay.getHubs()[0];
+      if (waiting) relay.deferredFixes.push({ task, hub }); else relay.setCurrentTask(task);
+      relay.handleMessage(JSON.stringify({ ...frame, github_token: 'CANARY key' }), hub);
+      const failed = relay.__sent.filter(m => m.type === 'task_failed');
+      assert.strictEqual(failed.length, 1);
+      assert.strictEqual(failed[0].task_id, task.task_id);
+      assert.strictEqual(failed[0].task_gen, task.task_gen);
+      assert.strictEqual(failed[0].lent_push_result, 'unusable');
+      assert.strictEqual(failed[0].lent_push_detail, 'token');
+      assert.strictEqual(relay.getCurrentTask(), null);
+      assert.strictEqual(relay.deferredFixes.length, 0);
+      assert.ok(lines.some(l => /unusable token/.test(l)), `the log must name the field: ${lines}`);
+      assert.ok(!lines.concat(JSON.stringify(relay.__sent)).some(l => l.includes('CANARY')), 'the value must never be logged or sent');
+    } finally {
+      console.warn = origWarn; console.error = origError;
+      teardown(relay);
+    }
+  }
 });
 
 function withImmediateTimers(fn) {
@@ -20791,6 +20852,31 @@ test('#22785 relay: a fix-only relay asks a fix_only_ready_v1 hub for rework onl
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#26265 relay: a fix_only_no_fix answer honours the hive retry hint over the batch poll interval', () => {
+  const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const lines = [];
+  const log = console.log; console.log = l => lines.push(String(l));
+  const origSetTimeout = global.setTimeout;
+  const delays = [];
+  global.setTimeout = (fn, ms) => { delays.push(ms); return 0; };
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCliReady(true);
+    // The hive kept the rework for another contributor whose turn it is and
+    // asks the relay back inside the turn bound: the hint wins over the batch
+    // poll interval, or the reserved item lapses before the next ask.
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'fix_only_no_fix', retry_after_s: 30, message: "another contributor's turn: this item is reserved for bob" }), hub);
+    assert.strictEqual(delays[delays.length - 1], 30000, 'the retry hint outranks the batch poll interval');
+    assert.ok(lines.some(l => /No fix-pr rework waiting/.test(l)), lines.join('\n'));
+    assert.ok(lines.some(l => /another contributor's turn/.test(l)), 'the hive\'s reason is printed');
+    // Without a hint the batch poll interval stands, as before.
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'fix_only_no_fix' }), hub);
+    assert.strictEqual(delays[delays.length - 1], relay.__batchConfig().pollMs, 'no hint keeps the batch poll interval');
+    // Only the delay changes on a repeat: the wording is still said once.
+    assert.strictEqual(lines.filter(l => /No fix-pr rework waiting/.test(l)).length, 1, 'said once, not every retry');
+  } finally { global.setTimeout = origSetTimeout; console.log = log; teardown(relay); }
+});
+
 test('#22785 relay: an idle fix-only relay exits when its PRs clear, not before', async () => {
   const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_BATCH_IDLE_TIMEOUT: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   const log = console.log; console.log = () => {};
@@ -24845,6 +24931,11 @@ test('#19049 no-work wording selection (table)', () => {
     assert.strictEqual(relay.describeNoWork('something_new', target, 30000, true), null,
       'an unknown reason keeps the raw-reason line');
     assert.deepStrictEqual([1, 2, 3, 4, 5, 9].map(relay.noWorkRetryDelayMs), [30000, 60000, 120000, 240000, 300000, 300000]);
+    // hivecommons/hive#26265: the hive's retry_after_s replaces the backoff,
+    // bounded both ways; absent or malformed, the relay keeps its own cadence.
+    assert.deepStrictEqual(
+      [{ retry_after_s: 30 }, { retry_after_s: 1 }, { retry_after_s: 9999 }, {}, { retry_after_s: 'soon' }, { retry_after_s: -5 }, null].map(relay.hubRetryHintMs),
+      [30000, 5000, 300000, 0, 0, 0, 0]);
   } finally { teardown(relay); }
 });
 
@@ -25519,6 +25610,125 @@ test('eval: a failed agent run reports a failed eval_result, not task_failed (#2
   } finally { teardown(relay); }
 });
 
+// ── Owner-assigned ClankeR reviews (hivecommons/hive#25133) ──
+// The hub sends clanker_review_assign for one PR head; the relay reviews a
+// credential-free checkout and reports both agent-written files in
+// clanker_review_result. The hub, not the relay, posts the review.
+
+const CLANKER_REVIEW_HEAD = 'abc123def4567890abc123def4567890abc12345';
+
+function clankerReviewAssign(relay, hub, over) {
+  relay.handleMessage(JSON.stringify(Object.assign({
+    type: 'clanker_review_assign',
+    task_id: 'crv-0123456789abcdef',
+    kind: 'clanker-review',
+    repo: 'foo/bar',
+    number: 7,
+    head_sha: CLANKER_REVIEW_HEAD,
+    title: 'a change',
+    url: 'https://github.com/foo/bar/pull/7',
+    forge: 'github',
+    host: 'github.com',
+    prompt: 'Review foo/bar#7.',
+  }, over || {})), hub);
+}
+
+function clankerReviewGitReplies(args) {
+  if (args.includes('rev-parse')) return `${CLANKER_REVIEW_HEAD}\n`;
+  return null;
+}
+
+function clankerReviewScratch(relay, taskID) {
+  const name = fs.readdirSync(relay.__tmpDir).find(n => n.startsWith(`review-${taskID}-`));
+  assert.ok(name, `no review scratch directory for ${taskID}`);
+  return path.join(relay.__tmpDir, name);
+}
+
+test('clanker review: relay_capabilities declares clanker_review_v1', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  try {
+    assert.ok(relay.RELAY_CAPABILITIES.includes('clanker_review_v1'));
+    assert.ok(relay.detectCapabilities().relay_capabilities.includes('clanker_review_v1'));
+  } finally { teardown(relay); }
+});
+
+test('clanker review: clanker_review_assign is declined while a real task is active', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless' });
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCurrentTask({ task_id: 'ct-real', kind: 'issue', repo: 'foo/bar', number: 6, title: 'real work' });
+    clankerReviewAssign(relay, hub);
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined, 'expected a task_declined');
+    assert.strictEqual(declined.reason, 'review_while_task_active');
+    assert.strictEqual(declined.task_id, 'crv-0123456789abcdef');
+    assert.strictEqual(relay.getCurrentTask().task_id, 'ct-real', 'the real task must be untouched');
+    assert.ok(!relay.__sent.some(m => m.type === 'clanker_review_result'));
+  } finally { teardown(relay); }
+});
+
+test('clanker review: the review agent environment has no GitHub token', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies });
+  const previous = process.env;
+  process.env = { ...previous, GH_TOKEN: 'gh-test', GITHUB_TOKEN: 'github-test', GH_ENTERPRISE_TOKEN: 'ent-test', GITHUB_PAT: 'pat-test' };
+  try {
+    const hub = relay.getHubs()[0];
+    clankerReviewAssign(relay, hub);
+    const run = relay.__execFileCalls.find(c => c.opts && c.opts.env && c.opts.cwd && /review-crv-0123456789abcdef-[^/]+$/.test(c.opts.cwd));
+    assert.ok(run, `the review agent was not spawned: ${JSON.stringify(relay.__execFileCalls.map(c => c.bin))}`);
+    for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT']) {
+      assert.ok(!Object.hasOwn(run.opts.env, name), `${name} reached the review agent`);
+    }
+    const gitCalls = relay.__execFileSyncCalls.filter(c => c.bin === 'git').map(c => c.args.join(' '));
+    assert.ok(gitCalls.some(c => c.includes('clone') && c.includes('https://github.com/foo/bar.git')), `no credential-free clone: ${gitCalls.join(' | ')}`);
+    assert.ok(gitCalls.some(c => c.includes('remote set-url --push') && c.includes('no-push-allowed-in-review://invalid')), `push URL not invalidated: ${gitCalls.join(' | ')}`);
+    assert.ok(gitCalls.some(c => c.includes('checkout') && c.includes(CLANKER_REVIEW_HEAD)), `head not pinned: ${gitCalls.join(' | ')}`);
+  } finally { process.env = previous; teardown(relay); }
+});
+
+test('clanker review: the review agent starts outside the PR checkout', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies });
+  try {
+    clankerReviewAssign(relay, relay.getHubs()[0]);
+    const runs = relay.__execFileCalls.filter(c => c.opts && c.opts.cwd && c.opts.cwd.includes('review-crv-0123456789abcdef-'));
+    assert.strictEqual(runs.length, 1, 'expected exactly one review agent');
+    assert.ok(!runs[0].opts.cwd.includes('review-checkout'), `started inside the PR checkout: ${runs[0].opts.cwd}`);
+  } finally { teardown(relay); }
+});
+
+test('clanker review: result frame carries the verdict and comment files', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies, execFileResult: { defer: true } });
+  try {
+    const hub = relay.getHubs()[0];
+    clankerReviewAssign(relay, hub);
+    assert.ok(relay.__sent.some(m => m.type === 'task_accepted' && m.task_id === 'crv-0123456789abcdef'), 'the review task was not accepted');
+    const scratch = clankerReviewScratch(relay, 'crv-0123456789abcdef');
+    fs.writeFileSync(path.join(scratch, 'hive-review-verdict.json'), '{"verdict":"approve"}');
+    fs.writeFileSync(path.join(scratch, 'hive-review-comment.md'), 'Looks correct.');
+    relay.__completeDeferredExecFile(null);
+    const result = relay.__sent.find(m => m.type === 'clanker_review_result');
+    assert.ok(result, 'no clanker_review_result frame');
+    assert.strictEqual(result.result, 'completed');
+    assert.strictEqual(result.review_report, '{"verdict":"approve"}');
+    assert.strictEqual(result.review_body, 'Looks correct.');
+    assert.strictEqual(result.repo, 'foo/bar');
+    assert.strictEqual(result.number, 7);
+    assert.strictEqual(result.head_sha, CLANKER_REVIEW_HEAD);
+    assert.strictEqual(relay.getCurrentTask(), null, 'the review task slot must be released');
+  } finally { teardown(relay); }
+
+  const missing = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies, execFileResult: { defer: true } });
+  try {
+    const hub = missing.getHubs()[0];
+    clankerReviewAssign(missing, hub, { task_id: 'crv-fedcba9876543210' });
+    missing.__completeDeferredExecFile(null);
+    const result = missing.__sent.find(m => m.type === 'clanker_review_result');
+    assert.ok(result, 'no clanker_review_result frame');
+    assert.strictEqual(result.result, 'failed');
+    assert.ok(!result.review_report, 'a missing verdict file must not report one');
+  } finally { teardown(missing); }
+});
+
 test('#22606 opt-in works with HIVE_HUB unset (default hub counts as one hive)', () => {
   const consoleLib = require('./lib/contributor-console.js');
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-defhub-'));
@@ -25797,6 +26007,86 @@ test('#22607 relay context: a hub socket event wins over the current task; the t
     relay.__setConsoleStartupPhase(true);
     assert.deepStrictEqual(relay.__consoleContext(), { startup: true });
     assert.ok(relay.RELAY_CAPABILITIES.includes('console_diagnostics_v1'));
+  } finally { teardown(relay); }
+});
+
+// ---------------------------------------------------------------------------
+// Own GitHub credential declaration (hivecommons/hive#26397).
+//
+// A relay started without GH_TOKEN — a supported state — runs with a git
+// credential helper that answers an empty password, so a fix-pr the hub
+// expects its login to push is refused ("Invalid username or token") and the
+// run is thrown away. Such a relay must SAY so, as no_own_github_credential_v1,
+// so the hub lends the rework a push key or leaves it queued for a relay that
+// can push. These pin the probe and every direction of the declaration: the
+// helper's empty password, a helper holding a token, a token env, and the
+// cannot-tell case (no helper — a local-mode relay whose host credential
+// store is not the relay's to inspect).
+// ---------------------------------------------------------------------------
+
+test('#26397 a git credential helper with an empty password declares no credential of its own', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'own-cred-empty-'));
+  try {
+    const helper = path.join(dir, 'git-credential-hive');
+    fs.writeFileSync(helper,
+      '#!/bin/sh\n' +
+      'case "$1" in\n' +
+      '  get)\n' +
+      '    echo "protocol=https"\n' +
+      '    echo "host=github.com"\n' +
+      '    echo "username=x-access-token"\n' +
+      '    echo "password="\n' +
+      '    ;;\n' +
+      'esac\n');
+    // loadRelay restores process.env after the load, so the probe is handed
+    // the same environment the relay loaded with.
+    const env = { HIVE_GIT_CREDENTIAL_HELPER: helper };
+    const relay = loadRelay({ backend: 'copilot', env });
+    try {
+      assert.strictEqual(relay.ownsGitHubCredential(env), false);
+      assert.ok(relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'),
+        `the relay must declare it holds no credential: ${JSON.stringify(relay.RELAY_CAPABILITIES)}`);
+      assert.ok(relay.detectCapabilities().relay_capabilities.includes('no_own_github_credential_v1'),
+        'the declaration must reach the hub in auth_response capabilities');
+    } finally { teardown(relay); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#26397 a helper holding a token declares nothing', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'own-cred-token-'));
+  try {
+    const helper = path.join(dir, 'git-credential-hive');
+    fs.writeFileSync(helper, '#!/bin/sh\necho "password=ghp_exampletoken"\n');
+    // loadRelay restores process.env after the load, so the probe is handed
+    // the same environment the relay loaded with.
+    const env = { HIVE_GIT_CREDENTIAL_HELPER: helper };
+    const relay = loadRelay({ backend: 'copilot', env });
+    try {
+      assert.strictEqual(relay.ownsGitHubCredential(env), true);
+      assert.ok(!relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'),
+        `a relay with a credential must not declare otherwise: ${JSON.stringify(relay.RELAY_CAPABILITIES)}`);
+    } finally { teardown(relay); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#26397 a token in the environment counts as a credential even without a helper', () => {
+  const env = { GH_TOKEN: 'ghp_exampletoken' };
+  const relay = loadRelay({ backend: 'copilot', env });
+  try {
+    assert.strictEqual(relay.ownsGitHubCredential(env), true);
+    assert.ok(!relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'));
+  } finally { teardown(relay); }
+});
+
+test('#26397 no helper and no token env is cannot-tell, never a declaration', () => {
+  // loadRelay pins HIVE_GIT_CREDENTIAL_HELPER at a path that does not exist,
+  // so the default posture of every other test in this file is also
+  // "cannot tell" — this pins that that silence is not a declaration.
+  const relay = loadRelay({ backend: 'copilot' });
+  try {
+    assert.strictEqual(relay.ownsGitHubCredential({ HIVE_GIT_CREDENTIAL_HELPER: path.join(relay.__tmpDir, 'no-git-credential-helper') }), null);
+    assert.ok(!relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'),
+      `a relay that cannot tell must not declare: ${JSON.stringify(relay.RELAY_CAPABILITIES)}`);
   } finally { teardown(relay); }
 });
 

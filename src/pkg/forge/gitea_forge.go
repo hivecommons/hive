@@ -160,6 +160,7 @@ type gtPull struct {
 	HTMLURL        string    `json:"html_url"`
 	CreatedAt      time.Time `json:"created_at"`
 	Draft          bool      `json:"draft"`
+	Body           string    `json:"body"`
 	User           gtUser    `json:"user"`
 	Head           gtBranch  `json:"head"`
 	Base           gtBranch  `json:"base"`
@@ -283,6 +284,7 @@ func (f *giteaForge) ListOpenChangeRequests(ctx context.Context, repo string) ([
 				SourceBranch: pr.Head.Ref,
 				TargetBranch: pr.Base.Ref,
 				HeadSHA:      pr.Head.SHA,
+				Body:         pr.Body,
 			})
 		}
 		return len(page), nil

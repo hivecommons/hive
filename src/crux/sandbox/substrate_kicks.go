@@ -40,6 +40,12 @@ type SubstrateActorInfo struct {
 	// Suspended is true when the launcher kept a snapshot of the actor
 	// (snapshot_on_idle) instead of deleting it.
 	Suspended bool
+	// Resumed is true when this kick warmed the actor up from its
+	// snapshot_on_idle snapshot instead of cold-booting a new one.
+	Resumed bool
+	// Image is the digest-pinned image the retained suspended actor runs;
+	// a later kick resumes it only when it resolved the same image.
+	Image string
 	// Done is true once the launcher has finished with the actor.
 	Done bool
 }
@@ -74,8 +80,9 @@ type SubstrateKicks struct {
 	mu       sync.Mutex
 	byLaunch map[string]*substrateKick
 	// lastSuspended is the newest actor each launch name left suspended
-	// (snapshot_on_idle), with the atespace it was created in; in memory
-	// only, so a hive restart forgets it.
+	// (snapshot_on_idle), with the atespace it was created in and the image
+	// it was pinned to, so the next kick can resume it; in memory only, so a
+	// hive restart forgets it.
 	lastSuspended map[string]SubstrateActorInfo
 }
 
@@ -100,9 +107,9 @@ func (s *SubstrateKicks) begin(launchName string, info SubstrateActorInfo) *subs
 	return k
 }
 
-// swapSuspended records actor (name and atespace) as launchName's retained
-// suspended actor and returns the one it replaces, or a zero value when
-// there was none.
+// swapSuspended records actor (name, atespace and pinned image) as
+// launchName's retained suspended actor and returns the one it replaces, or
+// a zero value when there was none.
 func (s *SubstrateKicks) swapSuspended(launchName string, actor SubstrateActorInfo) SubstrateActorInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -110,8 +117,30 @@ func (s *SubstrateKicks) swapSuspended(launchName string, actor SubstrateActorIn
 		s.lastSuspended = map[string]SubstrateActorInfo{}
 	}
 	prev := s.lastSuspended[launchName]
-	s.lastSuspended[launchName] = SubstrateActorInfo{Name: actor.Name, Atespace: actor.Atespace}
+	s.lastSuspended[launchName] = SubstrateActorInfo{Name: actor.Name, Atespace: actor.Atespace, Image: actor.Image}
 	return prev
+}
+
+// suspendedFor returns the actor launchName's last kick left suspended with
+// a snapshot (snapshot_on_idle), if any: its name, atespace and pinned
+// image. Like the whole record it is in memory only, so a hive restart
+// forgets it and the next kick cold-boots.
+func (s *SubstrateKicks) suspendedFor(launchName string) (SubstrateActorInfo, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	info, ok := s.lastSuspended[launchName]
+	return info, ok
+}
+
+// forgetSuspended drops launchName's retained suspended-actor record when it
+// names actorName — that actor was deleted, so the record is stale and must
+// not send a later kick looking for it.
+func (s *SubstrateKicks) forgetSuspended(launchName, actorName string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if info, ok := s.lastSuspended[launchName]; ok && info.Name == actorName {
+		delete(s.lastSuspended, launchName)
+	}
 }
 
 // update applies fn to the kick's latest state and records the result as

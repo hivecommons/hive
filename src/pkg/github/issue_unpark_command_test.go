@@ -426,8 +426,9 @@ func TestSweepIssueUnparkCommandsNeedsDirectionClearsParkingLabel(t *testing.T) 
 	if strings.Contains(removed, "hold") {
 		t.Fatalf("hold must never be removed, got %v", rec.removed[6])
 	}
-	if len(rec.added[6]) != 1 || rec.added[6][0] != HumanAckLabel {
-		t.Fatalf("expected %s added, got %v", HumanAckLabel, rec.added[6])
+	// The issue keeps its `hold`, so the reconcile writes the excluded stage.
+	if len(rec.added[6]) != 2 || rec.added[6][0] != HumanAckLabel || rec.added[6][1] != stagelabels.Excluded.Label() {
+		t.Fatalf("expected %s then %s added, got %v", HumanAckLabel, stagelabels.Excluded.Label(), rec.added[6])
 	}
 	// v6 names the labels actually removed rather than the built-in ones.
 	if joined := strings.Join(rec.posted[6], "\n"); !strings.Contains(joined, "`"+issueNeedsDirectionLabel+"` removed") {
@@ -1174,9 +1175,10 @@ func TestSweepIssueUnparkCommandsNeedsHumanOnlyApproveLifts(t *testing.T) {
 // bluefin-bling#110: stage/010 written, then removed by the sweep two
 // minutes later as "outside the pipeline: filtered", under an "un-parked"
 // reply). The park lifts, but the engine re-reads the issue against the
-// filter and writes no stage — the result the sweep derives, so nothing is
-// added only to be taken off — and the reply names the label that would
-// admit it instead of promising the queue. The hive never adds that label.
+// filter and writes the excluded stage — the state the sweep derives, so
+// nothing is added only to be taken off, and the row keeps its explicit
+// out-of-pipeline place — and the reply names the label that would admit it
+// instead of promising the queue. The hive never adds that label.
 func TestSweepIssueUnparkCommandsApproveOnFilteredIssue(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -1184,7 +1186,7 @@ func TestSweepIssueUnparkCommandsApproveOnFilteredIssue(t *testing.T) {
 		wantAdded string
 		wantNote  bool
 	}{
-		{"refused by the filter", []wireLabel{{Name: "needs-human"}, {Name: "kind/bug"}}, HumanAckLabel, true},
+		{"refused by the filter", []wireLabel{{Name: "needs-human"}, {Name: "kind/bug"}}, HumanAckLabel + "," + stagelabels.Excluded.Label(), true},
 		{"admitted by the filter", []wireLabel{{Name: "needs-human"}, {Name: "triage/accepted"}}, HumanAckLabel + "," + stagelabels.Actionable.Label(), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1277,7 +1279,7 @@ func TestSweepIssueUnparkCommandsNeedsHumanByApplier(t *testing.T) {
 			labels:      []string{"needs-human", "hold"},
 			timeline:    []unparkWireTimelineEvent{labeledAt(1, hiveBot, "needs-human", base), labeledAt(2, "maintainer", "hold", base)},
 			wantRemoved: []string{"needs-human"},
-			wantAdded:   []string{HumanAckLabel},
+			wantAdded:   []string{HumanAckLabel, stagelabels.Excluded.Label()},
 			wantReply:   "any `hold` label is left exactly as it was. `needs-human` cleared",
 			wantUnpark:  true,
 		},

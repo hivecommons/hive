@@ -31,7 +31,7 @@ and make the policy deterministic so a persuaded agent cannot argue past it.
 | Egress controls | Fetches pinned to resolved public addresses, file reads confined, credential shapes caught outbound | Mostly covered. Forced egress, the credential-free sandbox and placeholder keys. No exfil-URL check on agent-written text. |
 | Persistent blocklist | A refused source stays refused for a set time | Gap. An author whose text was withheld is not remembered. |
 | Operator-only allowlist | The agent cannot widen trust; each call has a floor mode | Covered. Trust tiers and the repository allowlist are operator-set. |
-| Measured corpora | Attack and benign corpora gate every image build | Partly covered. [ioscan-red-team.md](ioscan-red-team.md) measures attacks, but the benign set is small (17 cases) and does not gate releases. |
+| Measured corpora | Attack and benign corpora gate every image build | Partly covered. [ioscan-red-team.md](ioscan-red-team.md) measures attacks, but the benign set is small (18 cases) and does not gate releases. |
 | Honest known gaps | States openly that a model can launder an injection into clean prose | Partly covered. [security-model.md](security-model.md#11-what-hive-does-not-do-yet) lists gaps; the paraphrase limit now sits there too. |
 
 Not relevant to Hive: token minification, an OAuth server, the Matrix

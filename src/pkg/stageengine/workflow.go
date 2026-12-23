@@ -88,7 +88,11 @@ func (d modelDeriver) Derive(f Facts) Decision {
 				return dec
 			}
 		}
-		if dec.Abstain || dec.Stage == stagelabels.None {
+		if dec.Abstain || dec.Stage == stagelabels.None || dec.Stage == stagelabels.Excluded {
+			// 005-excluded is bookkeeping, not a workflow state: no profile
+			// maps it, and it must pass through (like None) so a held or
+			// sidelined issue on a profile hive still sheds the stage the
+			// hold caught it with and gains its explicit excluded stage.
 			return dec
 		}
 		state, ok := d.p.StateForNumber(dec.Stage.Number())

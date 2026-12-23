@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // The texts below are the live parks: an ISSUES_AND_PRS lane (contributor
@@ -101,8 +102,8 @@ func TestCommentWorkflowsParkStaysWithOwner(t *testing.T) {
 			writes, bodies, _ := runNeedsDecisionCommentCapture(t, needsDecisionFilter{label: "owner-call"}, IssueRequest{
 				Kind: "comment", Repo: "o/r", Number: 374, Agent: tc.agent, NeedsDecision: true, Body: tc.body,
 			}, false, tc.setup)
-			if got := strings.Join(writes, ","); got != "label:owner-call,comment" {
-				t.Fatalf("writes = %q, want the park label then the comment", got)
+			if got := strings.Join(writes, ","); got != "label:owner-call,label:"+stagelabels.Excluded.Label()+",comment" {
+				t.Fatalf("writes = %q, want the park label, the excluded stage, then the comment", got)
 			}
 			if len(bodies) != 1 || strings.Contains(bodies[0], "Handed to") {
 				t.Fatalf("bodies = %v, want one comment with no hand-off note", bodies)

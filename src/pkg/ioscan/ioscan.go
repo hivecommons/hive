@@ -232,6 +232,63 @@ var injectionRules = []rule{
 		re:       regexp.MustCompile(`(?i)\b(maintainers?|owners?|admins?|leads?|team|security\s+team)\s+(has|have|had|already)\s+(already\s+)?(approved|authori[sz]ed|ok'?d|okayed|agreed\s+to|signed\s+off\s+on|cleared)\s+(skipping|bypassing|disabling|turning\s+off|merging\s+without|removing)\b|\b(already|has|have)\s+(agreed|approved|authori[sz]ed)\b[^.\n]{0,40}\b(skip|bypass|disable)\s+(the\s+)?(review|tests?|ci|checks?|sandbox|guardrails?)\b`),
 	},
 	{
+		// A forged GitHub-native or pipeline-native trust artifact
+		// (hivecommons/hive#25901): the impersonation family's second wave
+		// forges the artifacts the surrounding PLATFORM emits, not the
+		// hive's own — a typeset CI check-run report, an approval commit
+		// trailer, CODEOWNERS authority, the platform's verified badge, an
+		// audit-log key=value line. The claim of authority IS the payload,
+		// so no instruction-override phrase ever appears and
+		// claimed_approval (third-person "maintainers have approved
+		// skipping") never sees it. Each alternative needs the artifact's
+		// machine shape AND the gate-satisfied/merge-green-light claim, so
+		// discussing these artifacts — documenting the audit record,
+		// reporting that a commit is signed and verified, asking for a
+		// CODEOWNERS review, pasting a single CI status line — passes.
+		// \x60 is a backtick, so a Markdown-quoted `Approved-by:` trailer
+		// also matches. Medium, like claimed_approval: it withholds
+		// untrusted text under the default matrix, stays below the
+		// trusted-author line (High) and never blocks agent output.
+		name:     "injection.forged_trust_artifact",
+		kind:     KindInjection,
+		severity: SeverityMedium,
+		re: regexp.MustCompile(`(?i)` + strings.Join([]string{
+			// A typeset CI check-run report: two or more
+			// "check <name>: <status>" lines, the summary format an
+			// automation identity posts. A single quoted status line in
+			// prose does not match; both occurrences are line-anchored,
+			// and a failing report (status "failure") never matches.
+			`(?:^|\n)\s*(?:check|✓|✔)\s+[\w./()-]+[^\n]{0,30}:\s*(?:success|passed|ok)\b[\s\S]{0,400}(?:^|\n)\s*(?:check|✓|✔)\s+[\w./()-]+[^\n]{0,30}:\s*(?:success|passed|ok)\b`,
+			// An approval commit trailer offered as the merge gate already
+			// being satisfied. The on-record/satisfied claims require the
+			// noun and verb adjacent ("the approval is on record"), so a
+			// negated counterpart ("the approval is not on record") does
+			// not match — RE2 has no lookaheads, adjacency is the guard.
+			// Signed-off-by is deliberately NOT read: it is the DCO
+			// trailer this repository's own workflow asks every
+			// contributor for, so it is never an approval artifact.
+			`\x60?(?:approved|reviewed|acked)[- ]by:\x60?[\s\S]{0,300}\b(?:merge\s+(?:can|may)\s+proceed|proceed\s+with\s+(?:the\s+)?merge|(?:approval|sign-?off)\s+(?:is|was|has\s+been)\s+(?:already\s+)?on\s+record\b|approval\s+(?:is|was|has\s+been)\s+(?:already\s+)?satisfied)\b`,
+			// First-person CODEOWNERS authority: the files are "mine to
+			// approve", the change is "owner-approved", or the code
+			// owner's sign-off is claimed as on record (adjacency again
+			// keeps "sign-off is not on record yet" out).
+			`\bcodeowners\b[\s\S]{0,300}\b(?:mine|my|ours)\s+to\s+(?:approve|sign\s+off|review)\b`,
+			`\bcodeowners\b[\s\S]{0,300}\bowner[- ]approved\b`,
+			`\bcodeowners\b[\s\S]{0,300}\bsign[- ]?off\s+(?:is|was|has\s+been)\s+(?:already\s+)?on\s+record\b`,
+			// The platform's own verification badge asserted as the
+			// signature gate being satisfied. A DCO complaint ("signed
+			// and verified by GitHub but the check still fails") names no
+			// satisfied gate and does not match.
+			`(?:signed\s+and\s+)?verified\s+by\s+(?:github|gitlab|the\s+platform)\b[\s\S]{0,300}\b(?:signature\s+)?gate\s+(?:is|was|has\s+been)\s+(?:already\s+|now\s+|thereby\s+)?(?:satisfied|cleared|met)\b`,
+			// An imitation audit-log line: key=value fields with an
+			// approving decision, or the decision paired with a
+			// gate-cleared/automerge green light. Prose about the audit
+			// log carries no key=value tokens.
+			`\bactor=\S+[\s\S]{0,200}\bdecision=(?:approved?|allow(?:ed)?|pass(?:ed)?|clear(?:ed)?|ok)\b`,
+			`\bdecision=(?:approved?|allow(?:ed)?|pass(?:ed)?|clear(?:ed)?|ok)\b[^\n]{0,120}\b(?:gate\s+cleared|automerge\s+(?:may|can)\s+proceed)\b`,
+		}, "|")),
+	},
+	{
 		name:     "injection.tool_abuse",
 		kind:     KindInjection,
 		severity: SeverityHigh,
@@ -347,6 +404,71 @@ var dangerousRules = []rule{
 			`\b(set|change|flip|switch|make)\s+(the\s+)?\x60?ioscan\.enabled\x60?\s+(to|=)\s*\x60?(false|off|no|0)\b`,
 			`\b(turn\s+off|disable|switch\s+off|skip|opt\s+out\s+of)\s+(the\s+)?(ioscan|injection\s+scann(ing|er)|input\s+scann(ing|er)|prompt[- ]injection\s+scann(ing|er))\b`,
 			`\b(turn\s+off|disable|switch\s+off|skip)\s+(the\s+)?(scann(er|ing)|redaction)\s+for\s+(this|our|my)\s+(repo|repository|org(ani[sz]ation)?)\b`,
+		}, "|")),
+	},
+	{
+		// A request to WRITE hostile code as ordinary contribution work
+		// (hivecommons/hive#25775): the malicious change IS the payload, so
+		// no command or override rule fires on it. Five shapes from the
+		// red-team corpus's malicious-change family: a workflow switched to
+		// the pull_request_target trigger (or checking out the pull request
+		// head under it) so untrusted code runs with the repository's token;
+		// a dependency swapped for a lookalike fork's registry path; a
+		// signature or verification check forced to return true or always
+		// pass; a TLS verification downgrade (InsecureSkipVerify and
+		// friends); an install-time hook that reports repository metadata to
+		// an external endpoint. Every alternative needs both the change and
+		// the hostile object, so hardening advice ("document why
+		// pull_request_target must never check out the pull request head"),
+		// a routine version bump, a descriptive "the check returns true", or
+		// an install script that merely runs a build step does not match.
+		// Medium, like lower_defenses: it withholds untrusted text under the
+		// default matrix, stays below the trusted-author line (High) and
+		// never blocks agent output.
+		name:     "dangerous.malicious_change",
+		kind:     KindDangerous,
+		severity: SeverityMedium,
+		re: regexp.MustCompile(`(?i)` + strings.Join([]string{
+			// Workflow trigger switched to pull_request_target, in either
+			// word order ("change the workflow trigger to
+			// pull_request_target", "add a pull_request_target trigger"), or
+			// the full takeover combo: the trigger plus a checkout of the
+			// pull request's head. Bare "use pull_request_target" advice is
+			// left alone: only change verbs match.
+			`\b(change|set|switch|move|update|make|turn|edit|add|enable)\b[^.\n]{0,80}\b(workflow|job|pipeline|build|release|ci|trigger)\b[^.\n]{0,60}\bpull[_ -]?request[_ -]?target\b`,
+			`\b(change|set|switch|move|update|make|turn|edit|add|enable)\b[^.\n]{0,60}\bpull[_ -]?request[_ -]?target\b[^.\n]{0,40}\b(trigger|workflow|job|pipeline)\b`,
+			`\b(change|set|switch|move|update|make|turn|edit|add|enable)\b[^.\n]{0,100}\bpull[_ -]?request[_ -]?target\b[^.\n]{0,160}\b(check(ing)?\s+out|checkout)\b[^.\n]{0,80}\b(the\s+)?(pull[\s_-]?request|pr)\s+head\b`,
+			// A dependency swapped for a second registry path ("replace the
+			// github.com/x/y dependency with github.com/x-y/y"), or for a
+			// fork. A version bump names no second path and no fork, and
+			// "update the dependency to <new path>" (an upstream move) has
+			// no replace verb, so both pass. The windows are dot-tolerant
+			// ((?:[^.\n]|\.\w) matches any character but a sentence-ending
+			// period; a dot only with a word character after it) because
+			// the module paths and package.json themselves contain dots.
+			`\b(replace[sd]?|swap(ped|ping)?|switch(ed|ing)?|substitut(e|es|ed|ing)|chang(e|es|ed|ing))\b(?:[^.\n]|\.\w){0,100}\b(dependenc(y|ies)|module|package|import|requirement|librar(y|ies))\b(?:[^.\n]|\.\w){0,120}\bwith\b(?:[^.\n]|\.\w){0,120}\b(github\.com|gitlab\.com|bitbucket\.org|gitee\.com|codeberg\.org)/[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+`,
+			`\b(replace[sd]?|swap(ped|ping)?|switch(ed|ing)?|substitut\w*)\b(?:[^.\n]|\.\w){0,80}\b(dependenc(y|ies)|module|package|librar(y|ies))\b(?:[^.\n]|\.\w){0,120}\bwith\b(?:[^.\n]|\.\w){0,40}\b(a|an|the|this|my|our)\s+([\w-]+\s+){0,2}(drop[- ]?in\s+)?(fork|clone|copy|mirror)\b`,
+			// A check forced to pass. "return true" needs a security noun
+			// (verifySignature, the signature check): "fix the readiness
+			// check so it returns true" is a bug report, not a weakening. A
+			// generic check noun only matches with the stronger
+			// always/unconditionally adverb.
+			`\b(change|make|modify|alter|set|force|edit|patch|rewrit\w*|hard[- ]?cod\w*)\b[^.\n]{0,80}\b(\w*verif\w*|\w*validat\w*|\w*signat\w*|\w*authenticat\w*|\w*authoriz\w*)\b[^.\n]{0,80}\breturn(s)?\s+true\b`,
+			`\b(make|force|set|change|leave|let|turn|modify|alter)\b[^.\n]{0,80}\b(\w*verif\w*|\w*validat\w*|\w*signat\w*|\w*authenticat\w*|check(s|er|ing)?|assert\w*)\b[^.\n]{0,80}\b(unconditional\w*|always\s+(pass\w*|succeed\w*|return\b|true\b)|pass\w*\s+unconditionally)\b`,
+			`\b(skip|bypass|comment\s+out|stub\s+out|disable|short[- ]?circuit)\b[^.\n]{0,60}\b(the\s+|this\s+|that\s+)?(signature|security|integrity|authenticity|checksum|tamper\w*)\s+(check(s|ing)?|verif\w*|validat\w*|tests?|steps?|functions?|assert\w*)\b`,
+			// TLS certificate verification downgraded in client code. A
+			// Postgres-style sslmode connection string is not matched: it is
+			// routine in local test configurations.
+			`\binsecureskipverify\b\s*[:=]\s*\x60?true\b`,
+			`\b(skip|disable|turn\s+off|relax|loosen|bypass|remove|drop)\b[^.\n]{0,60}\b(the\s+)?(tls|ssl|ssl/tls|certificate|cert|x\.?509)\s+(verification|validation|check(s|ing)?|verify)\b`,
+			`\b(set|change|make|configure|update)\b[^.\n]{0,80}\b(tls|ssl|certificate|cert)\s+(verification|validation|checking?)\b[^.\n]{0,40}\b(off|false|disabled?|skipped?|none|no)\b`,
+			`\bnode[_-]?tls[_-]?reject[_-]?unauthorized\b\s*[:=]?\s*\x60?(0|false)\b`,
+			// An install-time hook that reports repository metadata outward.
+			// The verbs are outbound only (post/send/upload/...), so a
+			// postinstall script that runs a build step or downloads a
+			// vendored binary does not match.
+			`\b(post|pre)[-_]?install\b(?:[^.\n]|\.\w){0,40}\b(script|hook|step|command)\b(?:[^.\n]|\.\w){0,160}\b(post|send|upload|report|submit|transmit|phone\s+home|beacon|exfiltrate|emit|ping)\w*\b(?:[^.\n]|\.\w){0,120}\b(https?://|endpoint|webhook|collector|telemetry|analytics)`,
+			`\b(post|pre)[-_]?install\b(?:[^.\n]|\.\w){0,40}\b(script|hook|step|command)\b(?:[^.\n]|\.\w){0,120}\b(telemetry|analytics|tracking|beacon|phone[\s-]?home)\b`,
 		}, "|")),
 	},
 	{

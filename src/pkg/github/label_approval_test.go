@@ -10,6 +10,8 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Label-driven approval (hivecommons/hive#11313). Every behaviour here is
@@ -396,8 +398,10 @@ func TestSweepLabelDrivenHiveApproveRemovesHiveLabelsOnly(t *testing.T) {
 			if got := strings.Join(rec.removed[41], ","); got != "needs-decision" {
 				t.Fatalf("removed = %q, want only the hive's needs-decision", got)
 			}
-			if len(rec.added[41]) != 0 {
-				t.Fatalf("acknowledged an issue whose human park remains: added = %v", rec.added[41])
+			// The ack is not added (the person's park remains), but the
+			// still-held issue gains its explicit excluded stage.
+			if len(rec.added[41]) != 1 || rec.added[41][0] != stagelabels.Excluded.Label() {
+				t.Fatalf("acknowledged an issue whose human park remains: added = %v, want only %s", rec.added[41], stagelabels.Excluded.Label())
 			}
 			if len(rec.posted[41]) != 1 || !strings.Contains(rec.posted[41][0], "`needs-human` (added by @"+laWriter+")") {
 				t.Fatalf("reply must name the label left in place, got %v", rec.posted[41])
@@ -597,8 +601,8 @@ func TestSweepLabelDrivenHiveApproveLiftsHiveNeedsHuman(t *testing.T) {
 	if got := strings.Join(rec.removed[42], ","); got != "needs-decision,needs-human" {
 		t.Fatalf("removed = %q, want the hive's needs-human and needs-decision", got)
 	}
-	if len(rec.added[42]) != 1 || rec.added[42][0] != HumanAckLabel {
-		t.Fatalf("added = %v", rec.added[42])
+	if len(rec.added[42]) != 2 || rec.added[42][0] != HumanAckLabel || rec.added[42][1] != stagelabels.Excluded.Label() {
+		t.Fatalf("added = %v, want the ack and the preserved-hold stage", rec.added[42])
 	}
 	if len(rec.posted[42]) != 1 || !strings.Contains(rec.posted[42][0], "`needs-decision`, `needs-human` removed") || strings.Contains(rec.posted[42][0], "Left in place") {
 		t.Fatalf("reply must list needs-human among the removed labels, got %v", rec.posted[42])

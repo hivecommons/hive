@@ -219,12 +219,16 @@ test('every item carries drag attributes and a Move to folder action for writers
   assert.match(btn, /aria-label="Move to folder"/);
   assert.match(btn, /aria-haspopup="menu"/);
   assert.match(btn, /data-arg0="plaud" data-arg1="b" data-arg-types="s,s,t"/);
-  // The item row is the drag source: inboxItemHtml wires data-inbox-drag
+  // The item's left-edge grab bar is the drag source, not the whole card:
+  // inboxItemHtml renders it, and inboxItemGrabBarHtml wires data-inbox-drag
   // and draggable through inboxFoldersCanFile.
   const itemSrc = fnSrc('inboxItemHtml');
-  assert.ok(itemSrc.includes('data-inbox-drag'), 'inboxItemHtml emits the drag key');
-  assert.ok(itemSrc.includes('draggable="true"'), 'inboxItemHtml marks the row draggable');
-  assert.ok(itemSrc.includes('inboxFoldersCanFile'), 'dragging is gated on the viewer being able to file');
+  assert.ok(itemSrc.includes('inboxItemGrabBarHtml(it)'), 'inboxItemHtml renders the grab bar');
+  assert.ok(!itemSrc.includes('data-inbox-drag'), 'the card itself carries no drag key');
+  const barSrc = fnSrc('inboxItemGrabBarHtml');
+  assert.ok(barSrc.includes('data-inbox-drag'), 'the grab bar emits the drag key');
+  assert.ok(barSrc.includes('draggable="true"'), 'the grab bar is what drags');
+  assert.ok(barSrc.includes('inboxFoldersCanFile'), 'dragging is gated on the viewer being able to file');
   assert.ok(itemSrc.includes('inboxMoveButtonHtml'), 'the move action renders with the other item actions');
   // The drop side: rail rows carry data-inbox-drop (asserted above), and
   // the drag handlers are wired at the document level.

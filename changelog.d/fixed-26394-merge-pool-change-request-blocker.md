@@ -1,0 +1,1 @@
+- The activity monitor now names a standing change request as the blocker on a labelled PR sitting in the merge pool (including "on an older commit" when the review predates the head), and the pool's clean PRs say which PR they wait behind, instead of every row reading as plain "merging" while GitHub refuses the merges (hivecommons/hive#26394).

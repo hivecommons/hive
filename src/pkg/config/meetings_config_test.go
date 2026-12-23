@@ -36,6 +36,7 @@ func TestMeetingsConfigDefaults(t *testing.T) {
 		{"lobby", m.LobbyTimeoutSOrDefault(), DefaultMeetingsLobbyTimeoutS},
 		{"retention", m.RetentionDaysOrDefault(), 30},
 		{"consent", m.ConsentTextOrDefault(), DefaultMeetingsConsentText},
+		{"companion consent", m.CompanionConsentOrDefault(), ""},
 		{"data", m.DataDirOrDefault(), DefaultMeetingsDataDir},
 		{"tokens meeting", m.Budget.MaxTokensPerMeetingOrDefault(), DefaultMeetingsMaxTokensPerMeeting},
 		{"tokens hour", m.Budget.MaxTokensPerHourOrDefault(), DefaultMeetingsMaxTokensPerHour},
@@ -188,6 +189,7 @@ func TestMeetingsConfigValidate(t *testing.T) {
 		{"transcribe", MeetingsConfig{TranscribeURL: "whisper"}, "transcribe_url"},
 		{"delivery", MeetingsConfig{Delivery: "email"}, "delivery"},
 		{"invite", MeetingsConfig{InvitePolicy: "anyone"}, "invite_policy"},
+		{"companion consent", MeetingsConfig{CompanionConsent: "recording"}, "companion_consent"},
 		{"bot name", MeetingsConfig{BotName: strings.Repeat("b", meetingsMaxBotNameChars+1)}, "bot_name"},
 		{"consent", MeetingsConfig{ConsentText: long}, "consent_text"},
 		{"negative", MeetingsConfig{RetentionDays: -1}, "retention_days"},
@@ -215,6 +217,34 @@ func TestMeetingsConfigValidate(t *testing.T) {
 	})
 }
 
+// TestMeetingsCompanionConsentVariant covers meetings.companion_consent
+// (hivecommons/hive#25783): the default is the ordinary notice, the
+// recording-fixture value selects the variant, env wins over yaml, and a
+// disabled block is never rejected.
+func TestMeetingsCompanionConsentVariant(t *testing.T) {
+	var def MeetingsConfig
+	if got := def.CompanionConsentOrDefault(); got != "" {
+		t.Fatalf("default = %q, want the ordinary notice", got)
+	}
+	m := MeetingsConfig{Enabled: true, CompanionConsent: MeetingsCompanionConsentRecordingFixture}
+	if got := m.CompanionConsentOrDefault(); got != MeetingsCompanionConsentRecordingFixture {
+		t.Fatalf("yaml value = %q", got)
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("recording-fixture must validate, got %v", err)
+	}
+	// Case is not significant, like the other enum settings.
+	upper := MeetingsConfig{Enabled: true, CompanionConsent: "Recording-Fixture"}
+	if got := upper.CompanionConsentOrDefault(); got != MeetingsCompanionConsentRecordingFixture {
+		t.Fatalf("upper case = %q", got)
+	}
+	t.Setenv(MeetingsCompanionConsentEnv, MeetingsCompanionConsentRecordingFixture)
+	env := MeetingsConfig{Enabled: true, CompanionConsent: "recording"}
+	if got := env.CompanionConsentOrDefault(); got != MeetingsCompanionConsentRecordingFixture {
+		t.Fatalf("env override = %q", got)
+	}
+}
+
 func TestMeetingsConfigYAMLKeys(t *testing.T) {
 	src := `
 enabled: true
@@ -234,6 +264,7 @@ lobby_timeout_s: 5
 budget: {max_tokens_per_meeting: 6, max_tokens_per_hour: 7, max_tokens_per_day: 8, max_intents_per_meeting: 9}
 retention_days: 10
 consent_text: c
+companion_consent: recording-fixture
 data_dir: /d
 `
 	var m MeetingsConfig
@@ -244,6 +275,9 @@ data_dir: /d
 		m.TranscribeTokenFile != "/data/secrets/t" ||
 		m.VoiceOnAddress == nil || *m.VoiceOnAddress || m.Budget.MaxIntentsPerMeeting != 9 || m.DataDir != "/d" || m.LobbyTimeoutS != 5 {
 		t.Fatalf("yaml keys not decoded: %+v", m)
+	}
+	if m.CompanionConsent != MeetingsCompanionConsentRecordingFixture {
+		t.Fatalf("companion_consent = %q", m.CompanionConsent)
 	}
 }
 

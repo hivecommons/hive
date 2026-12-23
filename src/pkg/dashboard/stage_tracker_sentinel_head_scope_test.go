@@ -13,7 +13,7 @@ import (
 // tracker's sentinel state belongs to the PR's current head. A finding the
 // sweep recorded for an earlier head stays in the /api/sentinel ring for
 // audit, but once the sweep has removed its own label for a clean new head
-// the row no longer reads "Needs human · sentinel" and names no findings; a
+// the row no longer carries the sentinel gate or pill and names no findings; a
 // finding on the new head, or a label a person put on, still flags it.
 func TestStageTrackerSentinelJudgesCurrentHead(t *testing.T) {
 	const (

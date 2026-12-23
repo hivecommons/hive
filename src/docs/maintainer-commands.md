@@ -22,7 +22,7 @@ https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md
 | Command | What it does | Who may use it | Where it works | Pickup speed | Labels changed |
 | --- | --- | --- | --- | --- | --- |
 | `/hive approve` | Accepts the recommendation already written on a parked issue. On a pull request it is a trusted merger's release of the swarm's `requires_human` hold (see [PR approvals](#pr-approvals)). | Human commenter with `write`, `maintain`, or `admin` repository permission; on a pull request, a trusted merger. | Open issues carrying `needs-human` or `stage/045-needs-decision` (or the retired `needs-decision` / `needs-direction` / a pre-045 `stage/085-needs-decision`, until migrated). Open pull requests parked at `stage/085-needs-decision`: the merge lanes read the reply as a hold release and the un-park sweep answers it once, explaining what it does and does not clear and whether a `needs-human` label still blocks the PR ([#13087](https://github.com/hivecommons/hive/issues/13087)). On a hive-authored PR it also lifts a `needs-human` **Hive** added, adds `reviewer-passed` and removes `reviewer-handoff` ([#13309](https://github.com/hivecommons/hive/issues/13309)); it changes no other PR labels. | Next un-park sweep, normally within 5 minutes. | Removes `stage/045-needs-decision` (and the retired spellings) when present; adds `approved-direction`; removes `hive/already-done` (or the configured `hub.contribute_already_done_label`) and `hive/likely-done` when present, adding `hive/verified-open` after removing `hive/likely-done` so it is not re-added (on a label-driven repo, only done labels Hive added are removed); removes `decision-needed` (or the configured `governor.labels.decision_needed`), the gate label that says a decision is owed ([#21771](https://github.com/hivecommons/hive/issues/21771)); removes `needs-human` **whoever added it** — your approval is the human input the label asked for ([#13075](https://github.com/hivecommons/hive/issues/13075), [docs#419](https://github.com/hivecommons/docs/issues/419)); the reply names who had added it. Never removes `hold`: add `hold` to keep agents off an issue through a decision. |
-| `/hive decision <text>` | Gives explicit direction for a parked issue. On a hive-authored pull request it is a *changes requested* review in comment form (see [PR approvals](#pr-approvals)). | Human commenter with `write`, `maintain`, or `admin` repository permission; on a pull request, a trusted merger. | Open issues carrying `needs-human` or `stage/045-needs-decision` (or the retired `needs-decision` / `needs-direction` / a pre-045 `stage/085-needs-decision`, until migrated). An open issue that is no longer parked but still carries the hive's unpark notice (a `blocked` park the hive lifted when its PR merged, say) takes it too: Hive replies once with "Direction recorded from @you", adds `approved-direction` and changes no other label or stage ([#23115](https://github.com/hivecommons/hive/issues/23115)). Open pull requests parked at `stage/085-needs-decision`: on a hive-authored PR it moves the PR to `stage/070-fixing` and kicks the author agent with your text ([#13041](https://github.com/hivecommons/hive/issues/13041)); on any other PR it gets one reply naming the review-side equivalents. | Next un-park sweep, normally within 5 minutes. | Removes `stage/045-needs-decision` (and the retired spellings) when present; adds `approved-direction`; removes `needs-human` **whoever added it** — your decision is the human input the label asked for, and left in place it would re-derive 045 two minutes later ([#13075](https://github.com/hivecommons/hive/issues/13075), [docs#419](https://github.com/hivecommons/docs/issues/419)); the reply names who had added it. Never removes `hold`: add `hold` to keep agents off an issue through a decision. An agent's later re-park on 045 is refused while `approved-direction` is present and the recorded decision text is unchanged; an agent's later `needs-human` (the remaining work is human-only) keeps `approved-direction` and holds the issue out of the pipeline instead of re-deriving `stage/045-needs-decision` ([#16579](https://github.com/hivecommons/hive/issues/16579)). A newer `/hive decision` with different text means direction is changing: an agent's park goes through, the stale `approved-direction` is cleared, and the issue waits at `stage/045-needs-decision` until the sweep applies the new decision. |
+| `/hive decision <text>` | Gives explicit direction for a parked issue. On a hive-authored pull request it is a *changes requested* review in comment form (see [PR approvals](#pr-approvals)). | Human commenter with `write`, `maintain`, or `admin` repository permission; on a pull request, a trusted merger. | Open issues carrying `needs-human` or `stage/045-needs-decision` (or the retired `needs-decision` / `needs-direction` / a pre-045 `stage/085-needs-decision`, until migrated). An open issue that is no longer parked but still carries the hive's unpark notice (a `blocked` park the hive lifted when its PR merged, say) takes it too: Hive replies once with "Direction recorded from @you", adds `approved-direction` and changes no other label or stage ([#23115](https://github.com/hivecommons/hive/issues/23115)). A direction sent to the dashboard's decision endpoint is recorded on any open issue, parked or not; see [Directions on an issue that is not parked](#directions-on-an-issue-that-is-not-parked). Open pull requests parked at `stage/085-needs-decision`: on a hive-authored PR it moves the PR to `stage/070-fixing` and kicks the author agent with your text ([#13041](https://github.com/hivecommons/hive/issues/13041)); on any other PR it gets one reply naming the review-side equivalents. | Next un-park sweep, normally within 5 minutes. | Removes `stage/045-needs-decision` (and the retired spellings) when present; adds `approved-direction`; removes `needs-human` **whoever added it** — your decision is the human input the label asked for, and left in place it would re-derive 045 two minutes later ([#13075](https://github.com/hivecommons/hive/issues/13075), [docs#419](https://github.com/hivecommons/docs/issues/419)); the reply names who had added it. Never removes `hold`: add `hold` to keep agents off an issue through a decision. An agent's later re-park on 045 is refused while `approved-direction` is present and the recorded decision text is unchanged; an agent's later `needs-human` (the remaining work is human-only) keeps `approved-direction` and holds the issue out of the pipeline instead of re-deriving `stage/045-needs-decision` ([#16579](https://github.com/hivecommons/hive/issues/16579)). A newer `/hive decision` with different text means direction is changing: an agent's park goes through, the stale `approved-direction` is cleared, and the issue waits at `stage/045-needs-decision` until the sweep applies the new decision. |
 | `/hive decision reroute [@login]` | Hands a contributor pull request's follow-up work to another online contributor's hive, as **Reroute** on the dashboard row does: their hive pushes the fix to the PR's branch if it allows that, or opens a replacement PR carrying the author's commits and sign-off; if nobody picks it up within `governor.reroute.pickup_timeout` the hive falls back to Adopt now. `@login` names the contributor; without it (or with `any`) any online one is chosen. It answers the question Hive asks on a fork PR it cannot adopt while its author is away ([#23077](https://github.com/hivecommons/hive/issues/23077)); to leave such a PR with its author instead, move it back to `stage/072-returned-to-contributor` by hand, or add `hold`. | A trusted merger with `write`, `maintain`, or `admin` repository permission. | Open pull requests parked at `stage/085-needs-decision`, on a hive with stage adoption enabled and a contributor hub. When no contributor is online the reply says so and nothing changes. | Next un-park sweep, normally within 5 minutes. | None directly; one reroute note and one reply on the PR. |
 | `/hive done` | Says you did a step only the owner can do (a repository setting, secret, app install, …). Hive un-parks the issue exactly as `/hive approve` does and records the decision "the owner-only step is done; Hive re-checks it and closes the issue once the fix is verified" in its reply; that reply is the hand-off — the lane that next picks the issue up reads it, re-checks the step and closes the issue once verified. No label or queue state carries the decision. The "What to reply" notice offers it on issues an agent parked with `hive-open-issue comment --needs-decision` or filed with `hive-open-issue issue --needs-decision`, while that text lists no lettered options. `/hive help` does not answer the step; only `/hive approve`, `/hive decision` or `/hive done` does. | Human commenter with `write`, `maintain`, or `admin` repository permission. | Open issues carrying `needs-human` or `stage/045-needs-decision` (or the retired `needs-decision` / `needs-direction` / a pre-045 `stage/085-needs-decision`, until migrated); pull requests are ignored. | Next un-park sweep, normally within 5 minutes. | Removes `stage/045-needs-decision` (and the retired spellings) when present; adds `approved-direction`; removes `needs-human` **whoever added it**, exactly as for `/hive approve` ([#13075](https://github.com/hivecommons/hive/issues/13075), [docs#419](https://github.com/hivecommons/docs/issues/419)); never removes `hold`. |
 | `/hive wait-for-run [why]` | Leaves an issue for the workflow that opened it: the workflow closes it after its next passing run, with no fix to make (the failing finding only ages out of the workflow's window, say). Hive records the decision in a reply carrying `<!-- hive:waits-for-next-run -->`; while it stands the issue is not offered to agents or contributors and sits under **Waiting on another item** ("Its workflow closes it after the next run passes."). A new comment from a maintainer (`OWNER`, `MEMBER` or `COLLABORATOR`) ends it and the issue is work again; the workflow's own comments do not. Same as `/hive decision wait-for-run [why]` ([#22381](https://github.com/hivecommons/hive/issues/22381)). | Human commenter with `write`, `maintain`, or `admin` repository permission. | Open issues a bot or App opened with the [`<!-- hive:closes-on-next-run -->`](labels-and-control-signals/reference.md) marker, parked or not; on any other issue Hive replies that nothing changed. The "What to reply" notice offers it on such an issue. | Next un-park sweep, normally within 5 minutes. | On a parked issue, the same as `/hive decision`: park labels removed, `approved-direction` added. On an issue that is not parked, none. |
@@ -38,7 +38,7 @@ https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md
 | `/hacktober-fest` | Adds the `hacktober-fest` label. | Any non-bot commenter accepted by the label-helper workflow. | Issues and pull requests. | GitHub Actions on the new comment. | Adds `hacktober-fest`. |
 | `/kind <kind>` | Validates or requests a kind label. The Hive label helper reports invalid values and lists the accepted kind names; repositories may also have Prow or other automation that applies valid labels. | Any non-bot commenter accepted by the label-helper workflow, subject to any repository label automation that applies the label. | Issues and pull requests. | GitHub Actions on the new comment. | The helper itself changes no labels for valid `/kind` comments; companion repository automation may add `kind/<kind>` or equivalent labels. |
 | `/area <area>` | Validates or requests an area label. The Hive label helper reports invalid values and lists the accepted area names; repositories may also have Prow or other automation that applies valid labels. | Any non-bot commenter accepted by the label-helper workflow, subject to any repository label automation that applies the label. | Issues and pull requests. | GitHub Actions on the new comment. | The helper itself changes no labels for valid `/area` comments; companion repository automation may add `area/<area>` or equivalent labels. |
-| `/assign` | Assigns the commenter where the repository's assignment automation supports slash-command assignment. The Hive assignment helper deliberately ignores the exact command because Prow handles it, but it points natural-language assignment requests to this command. | Repository assignment automation decides; the helper response is available to non-bot issue commenters. | Issues. | Repository assignment automation or GitHub Actions helper on the new comment. | Assignment state changes, not labels. |
+| `/assign` | Assigns the commenter where the repository's assignment automation supports slash-command assignment (Prow on hivecommons/hive). An assignment made this way is not a claim: the hive counts an assignment only when someone with write access made it. On hivecommons/hive the assignment helper replies once per person per issue to a `/assign` or a plain-words assignment request from anyone who is not an `OWNER`, `MEMBER` or `COLLABORATOR`, saying the issue is not reserved and linking the contributor relay setup. | Repository assignment automation decides; the helper reply goes to non-bot issue commenters without `OWNER`, `MEMBER` or `COLLABORATOR` association. | Issues. | Repository assignment automation, and the GitHub Actions assignment helper on the new comment. | Assignment state changes, not labels. |
 | `/unassign` | Removes the commenter's assignment where the repository's assignment automation supports it. | Repository assignment automation decides; the helper response is available to non-bot issue commenters. | Issues. | Repository assignment automation or GitHub Actions helper on the new comment. | Assignment state changes, not labels. |
 | `/claim` | Says "I am working this issue": a contributor-lane lease on the issue is released and its relay task yanked, no new contributor claim is accepted on it and the hive will not adopt a contributor PR for it unless you release it ([#18899](https://github.com/hivecommons/hive/issues/18899)). It is read from the forge by the claim gate, not parsed by a sweep; when the gate detects it, it records you in the ledger as the claim holder, as the dashboard or `hivectl claim owner/repo#N` would ([#22377](https://github.com/hivecommons/hive/issues/22377)). | A commenter with author association `OWNER`, `MEMBER` or `COLLABORATOR`; bots and the contributor holding the lease are ignored. | Open issues. | The next agent or contributor claim on the issue, the contributor claim's next lease renewal, or the five-minute claim release tick. | Applies `hive/claimed-by-human` and `stage/020-claimed` when the claim is recorded in the ledger. |
 | `/unclaim` | Withdraws your own `/claim` comment. From a hive owner, releases the issue's claim whoever holds it, as an owner override. | The same commenter, or a hive owner (an owner entry in `dashboard.authorized_users`). | Open issues. | Same as `/claim`. | None. |
@@ -130,6 +130,75 @@ notice is edited where it is. The commands sit in a GitHub
 one `` `command` → what it does `` bullet each; the reply `/hive approve`
 accepts is bold and ends `(recommended)` when the park names a recommendation.
 The `/hive help` reply uses the same box.
+
+### Directions on an issue that is not parked
+
+A direction is an instruction, whether or not the hive asked a question first.
+The dashboard's decision endpoint
+(`POST /api/repos/{owner}/{repo}/items/{number}/decision` with
+`{"decision": "direction", "comment": "<your instructions>"}`) therefore
+records one on any open issue
+([#25980](https://github.com/hivecommons/hive/issues/25980)). Who may give
+one is unchanged: the owner or a signed-in user with `write`, `maintain` or
+`admin` permission on the repository.
+
+The activity monitor offers **Give direction** in a row's **Decide** menu
+only on a row that waits on a decision: an issue parked at
+`stage/045-needs-decision`, a row carrying the needs-decision marker, or an
+issue with exactly one parked pull request under it. A direction that
+reaches the endpoint for an issue that is not parked (any more) is recorded
+all the same. An issue that was never parked has no row action for it yet,
+so the direction goes to the endpoint directly, from a signed-in dashboard
+session.
+
+| The issue is | What happens |
+|---|---|
+| parked (`needs-human`, `stage/045-needs-decision`, `blocked`, a retired park spelling) | Exactly what `/hive decision <text>` does: the park labels come off, `approved-direction` is added, Hive replies once. |
+| open and not parked | The direction is recorded: `approved-direction` is added, Hive replies once with "Direction recorded from @you" and the text, no parking label comes off, and a claim already on the issue is left alone. The row answers "Direction recorded". |
+| open, not parked, and carrying a hold label (`hold`, `do-not-merge*`, the hive's pause label) | Refused, and the row says why: "Direction not recorded: the issue is on hold". A hold keeps the issue out of every lane, so recording a direction would promise work that will not start. Release the hold and give the direction again. |
+| closed | Refused: "Direction not recorded: the issue is closed". Reopen it first. |
+
+A refused direction is shown on the row and booked in the item's action log
+as failed with the reason, never as "no change". **Approve** on an issue that
+is not parked still answers "issue is not waiting on a decision": there is no
+recommendation to accept.
+
+In a comment, `/hive decision <text>` is read on a parked issue and on an
+issue that still carries the hive's "What to reply" notice (above). On an
+issue that was never parked a comment is not read; send the direction to the
+decision endpoint as described above.
+
+### A direction makes the issue work
+
+A recorded direction (the `approved-direction` label together with Hive's
+reply carrying the "Decision:" line) stands until a maintainer comments after
+it. While it stands, the agent that takes the issue is given the text, and
+the hive treats the issue as work to hand out even where it would otherwise
+rest ([#25980](https://github.com/hivecommons/hive/issues/25980)):
+
+- a tracker whose listed items are all covered by open or merged pull
+  requests leaves `stage/040-covered-by-pr` for `stage/010-actionable`
+  (`stage/015-triage-needed` while untriaged), and the board row reads
+  "Owner gave a direction; offered to the scanner with it until a PR opened
+  after the direction covers the issue";
+- an issue wearing `hive/likely-done` for a pull request that merged before
+  the direction is staged the same way instead of leaving the pipeline;
+- on the issue lane and in the contributor queue, the tracker rule, a
+  `no_work_needed` verdict recorded before the direction, a merged pull
+  request (or a verified verdict citing one) older than the direction no
+  longer withhold it, and the "too many pull requests on one issue" hold
+  counts only the pull requests opened after the direction.
+
+The direction is spent once something newer than it covers the issue: a pull
+request opened after the direction (open or merged), or a `no_work_needed`
+verdict recorded after it. From then on the issue follows the ordinary rules
+again, and it does not come back when that pull request ages out of the
+hive's ledgers; a newer direction makes it work again. An open pull request
+on the issue, a live claim, a hold, a `blocked` label, a park, an open
+sub-issue, and an umbrella or owner-only issue all outrank a direction. A
+tracker nobody gave a direction on behaves exactly as before, and the
+`approved-direction` label alone, with no recorded decision behind it, changes
+nothing here.
 
 ### When a park's premise moves
 
@@ -409,7 +478,10 @@ recorded there. On any PR, at
 conflicts with its base branch, the reply says so. A recorded `/hive decision
 approve` does not lift the review hold on the dashboard, which follows the
 release rules above (an **Approve** review or `/hive approve`); the Decide row
-names the recorded approval instead of saying nobody answered.
+names the recorded approval instead of saying nobody answered. When an owner
+answers on their own PR, the row instead reads **Waiting on a second trusted account** for up
+to three days, because GitHub refuses the author's own approval; then it
+returns to **Decide** and asks you to bring a second trusted account.
 Issue-link repair preserves edited `Refs` bodies and PRs with a recorded
 decision, so it cannot restore auto-close over the owner's direction.
 The 085 entry comment names both actions. The commenter must hold `write` or better on the

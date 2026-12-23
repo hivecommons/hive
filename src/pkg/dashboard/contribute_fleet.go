@@ -355,13 +355,16 @@ type FleetWorkItem struct {
 	// Who is FleetWhoContributor for a relay-connected contributor's row and
 	// FleetWhoHive for one of the hive's own agents (hivecommons/hive#23606).
 	Who string `json:"who,omitempty"`
+	// StartedAt is when this work began (RFC 3339, UTC): the hub's assignment
+	// time for a contributor's task or repair, the agent's start for a hive
+	// row. Empty when unknown.
+	StartedAt string `json:"started_at,omitempty"`
 	// The fields below are set only on hive rows (see contribute_fleet_hive.go)
 	// and are the whole public projection of the agent: display name, role,
-	// what it is doing (FleetActivity*), when it started and its model.
+	// what it is doing (FleetActivity*) and its model.
 	AgentName string `json:"agent_name,omitempty"`
 	AgentRole string `json:"agent_role,omitempty"`
 	Activity  string `json:"activity,omitempty"`
-	StartedAt string `json:"started_at,omitempty"`
 	Model     string `json:"model,omitempty"`
 }
 
@@ -538,6 +541,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			for _, in := range fc.FleetRework.InFlight {
 				if in.TaskID == task.TaskID && in.Mode == "" {
 					item.WorkKind = in.Kind
+					item.StartedAt = in.StartedAt
 					break
 				}
 			}
@@ -582,6 +586,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 				PrimaryRef:     in.PrimaryRef,
 				PrimaryURL:     in.PrimaryURL,
 				URL:            in.URL,
+				StartedAt:      in.StartedAt,
 			})
 		}
 		snap.Clankers = append(snap.Clankers, fc)

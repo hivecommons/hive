@@ -124,6 +124,13 @@ type Capacity struct {
 	// contributor holds count against its slots; empty counts every in-flight
 	// dispatch (hivecommons/hive#24841).
 	Holder string
+	// Held, when non-nil, is how many fix tasks occupy the asking connection's
+	// slots, and replaces the scheduler's in-flight count in the slot test.
+	// One contributor can run several relays against the one global queue, so
+	// contributor-scoped counting still let one relay's fix fill every other
+	// relay's slots (hivecommons/hive#25905). A pointer keeps "holds none" (0)
+	// distinct from "not supplied" (nil).
+	Held *int
 }
 
 func (c Capacity) spawns() bool { return c.Parallel && c.Max >= 2 }
@@ -160,6 +167,13 @@ type Dispatch struct {
 	ID    string
 	Mode  Mode
 	Items []Item
+	// Holder is the contributor the dispatch was booked for (the relay's
+	// login, lower-cased by the caller that booked it), empty for a
+	// holder-less dispatch. Callers deciding whether somebody is actually
+	// working the dispatch read it together with LiveInFlight: raw InFlight
+	// entries outlive the relay that never leased them
+	// (hivecommons/hive#25724).
+	Holder string
 	// At is when the dispatch was handed out (the contributor's relay took
 	// the fix task); the stage tracker reads it as when the rework began.
 	At time.Time
@@ -184,6 +198,11 @@ const (
 	// ReasonUnspecified marks a removal through the plain Remove, whose
 	// caller gave no cause.
 	ReasonUnspecified = "unspecified"
+	// ReasonHolderNotLive is the sweep's reason for releasing a dispatch whose
+	// holder has no live presence: the item was booked in flight for a worker
+	// that is no longer reporting, so it is nobody's work and returns to the
+	// queue (hivecommons/hive#25724).
+	ReasonHolderNotLive = "holder-not-live"
 )
 
 // Status is the global view exposed on the profile API.
@@ -690,8 +709,12 @@ func (s *Scheduler) parkedLocked() []string {
 }
 
 // heldLocked counts the in-flight dispatches that occupy cap's slots: the
-// asking contributor's own, or all of them when cap names no holder.
+// count the asking connection supplied, else the asking contributor's own,
+// else all of them when cap names no holder (hivecommons/hive#25905).
 func (s *Scheduler) heldLocked(cap Capacity) int {
+	if cap.Held != nil {
+		return max(*cap.Held, 0)
+	}
 	if cap.Holder == "" {
 		return len(s.inflight)
 	}
@@ -847,7 +870,7 @@ func (d *dispatch) public() Dispatch {
 		items = append(items, it)
 	}
 	sortQueue(items)
-	return Dispatch{ID: d.id, Mode: d.mode, Items: items, At: d.at, Lease: d.lease}
+	return Dispatch{ID: d.id, Mode: d.mode, Items: items, Holder: d.holder, At: d.at, Lease: d.lease}
 }
 
 // Overflow removes and returns queued items that have waited longer
@@ -950,6 +973,165 @@ func (s *Scheduler) LiveInFlight(now time.Time, unleasedGrace time.Duration) []D
 		}
 		out = append(out, d.public())
 	}
+	return out
+}
+
+// InFlightHolder is the liveness predicate a stale-in-flight sweep applies to
+// a dispatch's holder: true means the named worker still has live presence.
+// A nil predicate disables the presence leg (a scheduler with no hub to ask).
+type InFlightHolder func(holder string) bool
+
+// SweepStaleInFlight releases every dispatch nobody is working and returns
+// what it released. "Being worked" is the same reading LiveInFlight uses —
+// a live lease, or a dispatch handed out inside unleasedGrace — PLUS a live
+// holder: the dispatch names a holder and, when alive is non-nil, that holder
+// still has live presence. Anything else is not in flight (hivecommons/hive#25724):
+//
+//   - a lease that lapsed while its holder was absent (the existing expired
+//     lease sweep handles the lease, this handles the record);
+//   - a dispatch handed out and never leased past the acceptance window;
+//   - a dispatch whose lease is still open but whose holder's presence
+//     expired mid-item (a dropped relay whose socket teardown has not run).
+//
+// The released items go back to the global queue. A dispatch nobody ever
+// leased goes back with no attempt counted and no backoff: no worker started
+// it, nothing about the PR failed, and the next dispatch may offer it
+// immediately. Neither does a dispatch whose holder is still present and only
+// lost the relay lane that owned it (a dropped socket it reconnected from):
+// that was never an attempt. A dispatch whose lease WAS taken and whose
+// holder has no live presence is different: a worker accepted the fix and
+// then vanished mid-item. That is counted exactly as an
+// expired lease is (ReleaseExpiredLeases): Attempts is incremented and
+// NotBefore set to now plus the retry backoff, so a PR that takes its worker
+// down every time is not handed out again every sweep forever - the caller
+// gives up on relay delivery at its attempt cap, as it does for a fix the
+// relay reported failed. A dispatch that IS being worked — live by the scheduler's
+// reading AND held by a live worker — is kept, so the sweep never opens the
+// duplicate-work hole it exists to close. skip, when non-nil, names dispatch
+// IDs a caller knows are mid-send and must not be recalled. owned, when
+// non-nil, answers whether a live relay lane still owns the dispatch (by ID
+// and by the relay the lease was bound to): presence is per-holder, and one
+// login can run several relay lanes, so a holder that is online through one
+// lane must not keep a dispatch the dropped lane owned (a nil owned keeps the
+// holder-presence reading alone).
+//
+// The callbacks are never invoked while the scheduler mutex is held. alive and
+// owned read the hub's presence and connection state (the hub lock, then each
+// connection's own mutex), while a relay reporting task_progress holds its
+// connection's mutex across RenewLease, which takes the scheduler mutex —
+// calling either callback under s.mu is the AB-BA that wedges the scheduler
+// and the hub together. The sweep therefore runs in three phases: it
+// snapshots the candidates under the lock, judges them with the callbacks
+// outside it, and applies the verdicts under the lock again, re-validating
+// each one so a dispatch that became scheduler-live between the judgment and
+// the apply (its relay took or re-armed the lease) is kept, never recalled.
+func (s *Scheduler) SweepStaleInFlight(now time.Time, unleasedGrace time.Duration, alive InFlightHolder, skip func(id string) bool, owned func(id, relayID string) bool) []Dispatch {
+	if unleasedGrace <= 0 {
+		unleasedGrace = DefaultLeaseTTL
+	}
+	// Phase 1 — scheduler lock only: snapshot what needs judging. The
+	// dispatch IDs are unique for the scheduler's life (epoch + sequence), so
+	// a verdict keyed on an ID can only name the dispatch it was made for.
+	type sweepCandidate struct {
+		id        string
+		holder    string
+		relayID   string
+		schedLive bool
+	}
+	s.mu.Lock()
+	candidates := make([]sweepCandidate, 0, len(s.inflight))
+	for _, d := range s.inflight {
+		relayID := ""
+		if d.lease != nil {
+			relayID = d.lease.RelayID
+		}
+		candidates = append(candidates, sweepCandidate{
+			id:        d.id,
+			holder:    d.holder,
+			relayID:   relayID,
+			schedLive: d.liveAt(now, unleasedGrace) && strings.TrimSpace(d.holder) != "",
+		})
+	}
+	s.mu.Unlock()
+
+	// Phase 2 — no scheduler lock held: judge. A dispatch mid-send is never
+	// recalled (#24085); one that is not live by the scheduler's own reading
+	// needs no callback; the rest are worked only while their holder is live
+	// and a live relay lane owns them.
+	wasSchedLive := map[string]bool{}
+	holderGone := map[string]bool{}
+	release := map[string]bool{}
+	for _, c := range candidates {
+		if skip != nil && skip(c.id) {
+			continue
+		}
+		if !c.schedLive {
+			release[c.id] = true
+			continue
+		}
+		holderLive := alive == nil || alive(c.holder)
+		if holderLive && (owned == nil || owned(c.id, c.relayID)) {
+			continue
+		}
+		wasSchedLive[c.id] = true
+		holderGone[c.id] = !holderLive
+		release[c.id] = true
+	}
+
+	// Phase 3 — scheduler lock again: apply. A dispatch the sweep did not
+	// judge dead is kept; one judged dead only by the callbacks (its lease
+	// was open and its holder absent) is released; one judged dead by the
+	// scheduler's own reading is released only if it is STILL not live — a
+	// lease taken or re-armed since the judgment means somebody just started
+	// working it, and the next sweep judges that state instead.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Dispatch
+	kept := s.inflight[:0:0]
+	for _, d := range s.inflight {
+		if !release[d.id] {
+			kept = append(kept, d)
+			continue
+		}
+		if !wasSchedLive[d.id] && d.liveAt(now, unleasedGrace) && strings.TrimSpace(d.holder) != "" {
+			kept = append(kept, d)
+			continue
+		}
+		if d.lease != nil && holderGone[d.id] {
+			// A worker took this dispatch and then vanished: one attempt,
+			// with the backoff an expired lease books. A holder that is
+			// still present and only lost the relay lane that owned the
+			// dispatch (a dropped socket it reconnected from) is not
+			// counted, as it never was.
+			notBefore := now.Add(fixTaskRetryBackoff)
+			for k, it := range d.items {
+				it.Attempts++
+				it.NotBefore = notBefore
+				d.items[k] = it
+			}
+		}
+		pub := d.public()
+		pub.Reason = ReasonHolderNotLive
+		if d.lease != nil && d.lease.ReleasedAt.IsZero() {
+			d.lease.Reason = ReasonHolderNotLive
+			d.lease.ReleasedAt = now
+			d.lease.ReleasedBy = "scheduler"
+		}
+		pub.Lease = d.lease
+		if d.mode == ModePreempt {
+			// The primary was never parked: no focus window.
+			s.preempted = false
+		}
+		for _, it := range d.items {
+			s.queue = append(s.queue, it)
+		}
+		sortQueue(s.queue)
+		// Same event word the relay-message Release uses: the dispatch leaves
+		// in flight, and ReasonHolderNotLive says why.
+		s.log("release", "", pub, len(s.queue))
+		out = append(out, pub)
+	}
+	s.inflight = kept
 	return out
 }
 

@@ -51,8 +51,8 @@ func TestStageTrackerNumbersPinned(t *testing.T) {
 			t.Errorf("detour %s branches from %d", st.Slug, st.BranchFrom)
 		}
 	}
-	if mains != 13 || detours != 6 {
-		t.Fatalf("mains=%d detours=%d, want 13 main segments (015, 017 and 018 share the Actionable column; 045 is the issue parking bay; 095 shares the merge gate column) and 6 detours", mains, detours)
+	if mains != 14 || detours != 6 {
+		t.Fatalf("mains=%d detours=%d, want 14 main segments (005 shares the Open column; 015, 017 and 018 share the Actionable column; 045 is the issue parking bay; 095 shares the merge gate column) and 6 detours", mains, detours)
 	}
 }
 
@@ -145,6 +145,7 @@ func TestHumanizeStageReason(t *testing.T) {
 		"check-failure":                      "CI failed",
 		"status-error":                       "CI failed",
 		"check-timed_out":                    "CI failed (timed out)",
+		"check-cancelled:rerun":              "CI re-run (cancelled check)",
 		"check-failing:lint":                 "CI failed: lint",
 		"status-failing:tests":               "CI failed: tests",
 		"ci-red":                             "CI failed",
@@ -773,7 +774,7 @@ func TestStageTrackerIssueFeedPRsAreNotIssues(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#13012: a held issue is "Open · on hold" in the tracker
+// hivecommons/hive#13012: a held issue is "Open · hold" in the tracker
 // whatever stage label or store record the hold caught it with — #9846
 // wore stage/045-needs-decision beside `hold` + `needs-human` and rendered
 // as "Needs a human decision". needs-human without a hold still parks at

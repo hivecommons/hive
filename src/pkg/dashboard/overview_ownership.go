@@ -349,9 +349,10 @@ func overviewPartitionOf(status *StatusPayload, autoMergeLabel string) overviewP
 					sources = v.HoldSources
 				}
 				// The cause follows the facts the ownership decision used:
-				// rule 1 (a hiding hold), then rule 3 (open linked PR).
+				// rule 1 (a hiding hold), then rule 3 (open linked PR or the
+				// stage label saying a PR covers it).
 				bucket := ""
-				if !(held && holdSourcesHide(sources)) && issueHasOpenLinkedPR(issue) {
+				if !(held && holdSourcesHide(sources)) && (issueHasOpenLinkedPR(issue) || issueStageCovered(issue.Labels)) {
 					bucket = repoWorkBucketClaimedByPR
 				}
 				part.issues.add(overviewIssueTerm(o, held), o, overviewIssueWaitingCause(held && holdSourcesHide(sources), bucket))

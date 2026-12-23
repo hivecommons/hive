@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -141,6 +142,11 @@ type contributorAdmissionCandidate struct {
 	closesOnNextRun     bool
 	authorCommentedAt   time.Time
 	waitForRunDecidedAt time.Time
+	// directionAt is when the owner direction standing on the issue was
+	// recorded (ContributeWSHub.standingDirectionAt), zero when none
+	// stands. A merged-pull-request claim older than it and the churn hold
+	// do not withhold the candidate (hivecommons/hive#25980).
+	directionAt time.Time
 }
 
 // closesOnNextRunFromIssueMap reads the self-closing workflow fields the
@@ -342,7 +348,7 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 		if ref == (worksource.Ref{}) {
 			ref = worksource.Ref{Repo: candidate.repoFull, Number: candidate.number}
 		}
-		if d := h.server.integrationDispatchDecision(ref); !d.Allowed {
+		if d := h.server.integrationDispatchCheck(ref); !d.Allowed {
 			return contributorAdmissionDecision{reason: "integration_orchestration: " + d.Reason}
 		}
 	}
@@ -377,7 +383,32 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 	if ghpkg.ClosesOnNextRunWaitDecided(candidate.closesOnNextRun, candidate.waitForRunDecidedAt) {
 		return contributorAdmissionDecision{reason: contributorAdmissionReasonClosesOnNextRun}
 	}
-	claim, claimed := h.issueClaimedByOpenPR(candidate.repoFull, candidate.repoName, candidate.number)
+	// hive/verified-open (hivecommons/hive#25929): once the hive's own
+	// verification note disproves the recorded merged verdict claim behind
+	// this issue, that claim no longer withholds it — the issue is work
+	// again, and the rest of this ladder (live PR, live claim, owner,
+	// churn, dependencies) decides as for any other candidate. Only a
+	// recorded no_work_needed claim is tested, and never on the self-closing
+	// workflow path, whose wait reads the same claim. Read-only: the
+	// disproven claim stays in the ledger as historical evidence.
+	var disproved func(ghpkg.IssueClaim) bool
+	if !candidate.closesOnNextRun && hasLabelFold(candidate.labels, ghpkg.VerifiedOpenLabel) {
+		disproved = func(claim ghpkg.IssueClaim) bool {
+			return h.recordedVerdictDisproved(candidate.repoFull, candidate.number, claim)
+		}
+	}
+	// A standing owner direction (hivecommons/hive#25980): a merged claim
+	// whose evidence is older than the direction restates what the owner
+	// knew when they gave it, so it no longer withholds the issue. Tested
+	// before the disproof, which costs a forge read, and never on the
+	// self-closing workflow path, for the same reason as above.
+	discard := disproved
+	if !candidate.closesOnNextRun && !candidate.directionAt.IsZero() {
+		discard = func(claim ghpkg.IssueClaim) bool {
+			return claimPredatesDirection(claim, candidate.directionAt) || claimDisproved(disproved, claim)
+		}
+	}
+	claim, claimed := h.issueClaimedByOpenPRWithDisproof(candidate.repoFull, candidate.repoName, candidate.number, discard)
 	// A self-closing workflow issue (#21670): while its merged fix waits on
 	// the workflow's next run it is nobody's work here; once its author
 	// comments after the merge (the run failed again) the merged claim no
@@ -527,20 +558,65 @@ func observeExternalDependencies(candidate contributorAdmissionCandidate) conver
 // deliberately left the issue open for the rest, so the issue goes back to
 // the queue, as it already does for agents (#7061). Before this it was held as
 // "already claimed by a PR" for the whole merged-claim scan window, and the
-// remainder sat unoffered.
+// remainder sat unoffered. A never-merge claim — a draft PR, or one carrying
+// a do-not-merge marker — does not count either (hivecommons/hive#25907): the
+// PR can never deliver the work, so withholding the issue under it strands it
+// forever; the stage engine reads the same verdict and keeps the issue at its
+// unclaimed stage.
 func (h *ContributeWSHub) issueClaimedByOpenPR(repoFull, repoName string, number int) (ghpkg.IssueClaim, bool) {
+	return h.issueClaimedByOpenPRWithDisproof(repoFull, repoName, number, nil)
+}
+
+// issueClaimedByOpenPRWithDisproof is issueClaimedByOpenPR with an optional
+// per-claim disproof predicate (hivecommons/hive#25929): each key's claim is
+// dropped when discard reports it disproved, independently of the other key,
+// so a disproven merged claim under owner/repo cannot hide a real open claim
+// under the configured short name. A nil discard keeps
+// issueClaimedByOpenPR's behavior exactly, for its other callers.
+func (h *ContributeWSHub) issueClaimedByOpenPRWithDisproof(repoFull, repoName string, number int, discard func(ghpkg.IssueClaim) bool) (ghpkg.IssueClaim, bool) {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.IssueClaimed == nil {
 		return ghpkg.IssueClaim{}, false
 	}
-	if claim, ok := h.server.deps.IssueClaimed(repoFull, number); ok && !mergedReferenceClaim(claim) {
+	if claim, ok := h.server.deps.IssueClaimed(repoFull, number); ok && !claimReleasesIssue(claim) && !claimDisproved(discard, claim) {
 		return claim, true
 	}
 	if repoName != "" && repoName != repoFull {
-		if claim, ok := h.server.deps.IssueClaimed(repoName, number); ok && !mergedReferenceClaim(claim) {
+		if claim, ok := h.server.deps.IssueClaimed(repoName, number); ok && !claimReleasesIssue(claim) && !claimDisproved(discard, claim) {
 			return claim, true
 		}
 	}
 	return ghpkg.IssueClaim{}, false
+}
+
+// claimDisproved applies a nil-safe disproof predicate to one claim.
+func claimDisproved(discard func(ghpkg.IssueClaim) bool, claim ghpkg.IssueClaim) bool {
+	return discard != nil && discard(claim)
+}
+
+// recordedVerdictDisproved reports whether the hive's own verification notes
+// on repoFull#number disprove claim (github.Client.VerdictClaimVerifiedOpen),
+// read with a bounded timeout on the dashboard's dependency context. It is
+// only consulted for a candidate carrying hive/verified-open.
+func (h *ContributeWSHub) recordedVerdictDisproved(repoFull string, number int, claim ghpkg.IssueClaim) bool {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+		return false
+	}
+	ctx := context.Background()
+	if h.server.deps.Ctx != nil {
+		ctx = h.server.deps.Ctx
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return h.server.deps.GHClient.VerdictClaimVerifiedOpen(ctx, repoFull, number, claim)
+}
+
+// claimReleasesIssue reports whether a ledger claim does NOT keep an issue
+// out of the contribute queue: a merged reference released its remainder
+// (#7061), and an open never-merge claim can never deliver the work at all
+// (hivecommons/hive#25907). A PR that merged while still labelled
+// do-not-merge did deliver, so it keeps the merged-claim hold.
+func claimReleasesIssue(c ghpkg.IssueClaim) bool {
+	return mergedReferenceClaim(c) || (c.NeverMerges && !c.MergedPR)
 }
 
 // mergedReferenceClaim reports whether a claim comes from a merged PR that
@@ -615,6 +691,12 @@ func (h *ContributeWSHub) issueNeedsHumanTriage(candidate contributorAdmissionCa
 	churn, ok := h.server.deps.IssueChurn(candidate.repoFull, candidate.number)
 	if !ok && candidate.repoName != "" && candidate.repoName != candidate.repoFull {
 		churn, ok = h.server.deps.IssueChurn(candidate.repoName, candidate.number)
+	}
+	// A standing owner direction answers the guard's question for every
+	// pull request that came before it: only those opened after the
+	// direction count toward the next hold (hivecommons/hive#25980).
+	if ok {
+		churn = churn.Since(candidate.directionAt)
 	}
 	if !ok || !churn.NeedsHumanTriage() {
 		return ghpkg.IssueChurn{}, false

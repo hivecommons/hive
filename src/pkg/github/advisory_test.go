@@ -609,7 +609,7 @@ func TestPostAdvisoryDigest_WithOrgPrefix(t *testing.T) {
 	}
 }
 
-func TestPostAdvisoryDigest_FindCommentError_StillCreates(t *testing.T) {
+func TestPostAdvisoryDigest_FindCommentError_FailsInsteadOfCreatingBlind(t *testing.T) {
 	org, repo := "testorg", "testrepo"
 	var created bool
 	mux := http.NewServeMux()
@@ -630,11 +630,11 @@ func TestPostAdvisoryDigest_FindCommentError_StillCreates(t *testing.T) {
 
 	c := newTestClient(t, server, org, []string{repo})
 	err := c.PostAdvisoryDigest(context.Background(), repo, 10, "digest")
-	if err != nil {
-		t.Fatalf("PostAdvisoryDigest: %v", err)
+	if err == nil {
+		t.Fatal("expected the cycle to fail when the digest scan fails with nothing adoptable (#26304)")
 	}
-	if !created {
-		t.Error("expected comment to be created after find error")
+	if created {
+		t.Error("must not create a digest comment blind after a failed scan (#5507/#5522)")
 	}
 }
 

@@ -31,10 +31,10 @@ func stageTrackerSentinelJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerToolingSuffix"),
 		jsFunc(t, html, "stageTrackerReturnedWord"),
 		jsFunc(t, html, "stageTrackerDirectionCarrier"),
-		jsConstLine(t, html, "STAGE_TRACKER_SENTINEL_ALERT_CHIP"),
+		jsConstLine(t, html, "STAGE_TRACKER_SENTINEL_PILL"),
+		jsConstLine(t, html, "STAGE_TRACKER_SENTINEL_NOTICE_NAME"),
 		jsFunc(t, html, "stageTrackerSentinelAlertOpen"),
-		jsFunc(t, html, "stageTrackerSentinelAlertChipHtml"),
-		jsFunc(t, html, "stageTrackerSentinelChipHtml"),
+		jsFunc(t, html, "stageTrackerSentinelPillHtml"),
 	}, "\n")
 }
 
@@ -297,7 +297,8 @@ func TestStageTrackerSentinelLaneWiring(t *testing.T) {
 		`const STAGE_TRACKER_SENTINEL_CHIP = 'sentinel';`,
 		`const STAGE_TRACKER_SENTINEL_TIP = 'Sentinel flagged security-relevant changes';`,
 		`function stageTrackerSentinelTip(item)`,
-		`function stageTrackerSentinelChipHtml(item)`,
+		`const STAGE_TRACKER_SENTINEL_PILL = 'Sentinel';`,
+		`function stageTrackerSentinelPillHtml(item)`,
 		`function stageTrackerSentinelPreface(items)`,
 		`.ham-badge-sentinel { color: var(--status-error);`,
 		`const sentinel = id.indexOf('decide:') === 0 ? stageTrackerSentinelPreface(items) : '';`,
@@ -315,6 +316,9 @@ func TestStageTrackerSentinelLaneWiring(t *testing.T) {
 	}
 	for _, gone := range []string{
 		`STAGE_TRACKER_SENTINEL_WORD`,
+		`STAGE_TRACKER_SENTINEL_ALERT_CHIP`,
+		`function stageTrackerSentinelChipHtml(item)`,
+		`ham-plan-chip`,
 		`function stageTrackerSentinelInLane(`,
 		`function stageTrackerSentinelAsSuffix(`,
 		`function stageTrackerHeldWord(`,
@@ -372,6 +376,16 @@ func TestStageTrackerSentinelLaneText(t *testing.T) {
 		jsFunc(t, html, "stageTrackerRowMotionOn"),
 		jsFunc(t, html, "stageTrackerRowExit"),
 		jsFunc(t, html, "stageTrackerRowEnter"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_FLASH_MS"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_HOLD_MS"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_SAY_NEW"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_SAY_GONE"),
+		jsFunc(t, html, "stageTrackerRowSetDiff"),
+		jsFunc(t, html, "stageTrackerRowReduced"),
+		jsFunc(t, html, "stageTrackerRowSay"),
+		jsFunc(t, html, "stageTrackerRowSayRemove"),
+		jsFunc(t, html, "stageTrackerRowFlashOff"),
+		jsFunc(t, html, "stageTrackerRowFlashNew"),
 		jsFunc(t, html, "stageTrackerReconcile"),
 	}, "\n") + `
 const ctx = { nowMs: now };
@@ -402,11 +416,14 @@ assert.ok(lit[1].includes('aria-current="step"'));
 assert.ok(lit[2].includes('aria-label="Next move: human"'), 'the 👤 actor icon stays');
 const gate = /<span class="ham-human-gate" data-ham-gate="o\/r\/pr#109" data-ham-gate-reasons="decision sentinel"[^>]*>([\s\S]*?)<\/span><\/li>/.exec(parked);
 assert.ok(gate, 'one human-gate pill with both reasons: ' + parked);
-assert.ok(gate[1].includes('Needs human · decision, sentinel'), gate[1]);
+assert.ok(gate[1].includes('>Needs human</span>') && /aria-label="Needs human"/.test(gate[1]), gate[1]);
 assert.ok(gate[1].includes(esc(TIP)), 'the status hover carries the sentinel reason: ' + gate[1]);
 assert.ok(gate[1].includes('>Confirm safe</button>'), 'the alert has its verb: ' + gate[1]);
-assert.ok(!parked.includes('ham-badge-sentinel'), 'no outlined sentinel badge beside the gate');
-assert.ok(parked.includes(stageTrackerSentinelAlertChipHtml(TIP)), 'the red ⚠ Sentinel chip the Let hive decide dialog shows sits beside the gate too: ' + parked);
+const PILL = stageTrackerSentinelPillHtml(P('o/r', 109, 85, flagged));
+assert.ok(PILL.startsWith('<span class="ham-badge ham-badge-sentinel"') && PILL.includes('aria-label="Sentinel">Sentinel</span>'), PILL);
+assert.strictEqual((parked.match(/class="ham-badge ham-badge-sentinel/g) || []).length, 1, 'exactly one Sentinel pill in the badge position: ' + parked);
+assert.ok(parked.includes(PILL), 'the one Sentinel pill sits beside the gate: ' + parked);
+assert.ok(!parked.includes('ham-plan-chip') && !parked.includes('⚠ Sentinel'), 'no second sentinel chip: ' + parked);
 assert.ok(parked.includes(esc(TIP)), 'the PR link tooltip carries the sentinel line');
 
 // Other lanes: the alert alone is a gate — the pill carries it beside the
@@ -416,12 +433,13 @@ const review = stageTrackerRowHtml(P('o/r', 110, 50, Object.assign({ modifiers: 
 assert.ok(!review.includes('<span class="ham-detour">') && review.includes('data-track="ci"') && review.includes('data-track="review"'), 'the informational notice preserves both independent tracks off the merge gate');
 const chips = /<span class="ham-badges">([\s\S]*?)<\/span><\/li>/.exec(review);
 assert.ok(chips, review);
-assert.ok(chips[1].startsWith(stageTrackerSentinelAlertChipHtml(TIP) + '<span class="ham-badge ham-badge-mod ham-mod-needs-rebase">needs rebase</span><span class="ham-human-gate" data-ham-gate="o/r/pr#110" data-ham-gate-reasons="sentinel"'), 'the red chip, then the modifier chip, then the gate pill: ' + chips[1]);
+assert.ok(chips[1].startsWith(stageTrackerSentinelPillHtml(P('o/r', 110, 50, Object.assign({ modifiers: ['needs-rebase'] }, flagged))) + '<span class="ham-badge ham-badge-mod ham-mod-needs-rebase">needs rebase</span><span class="ham-human-gate" data-ham-gate="o/r/pr#110" data-ham-gate-reasons="sentinel"'), 'the Sentinel pill, then the modifier chip, then the gate pill: ' + chips[1]);
 assert.ok(chips[1].includes('title="sentinel: ' + TIP + '"'), chips[1]);
-assert.ok(review.includes(stageTrackerSentinelAlertChipHtml(TIP)), 'the red chip sits beside the gate: ' + review);
+assert.ok(review.includes(stageTrackerSentinelPillHtml(P('o/r', 110, 50, Object.assign({ modifiers: ['needs-rebase'] }, flagged)))), 'the Sentinel pill sits beside the gate: ' + review);
+assert.strictEqual((review.match(/class="ham-badge ham-badge-sentinel/g) || []).length, 1, 'exactly one Sentinel pill: ' + review);
 assert.ok(!review.includes('ham-sentinel"'), 'the chevron is not tinted off the merge gate');
 const draft = stageTrackerRowHtml(P('o/r', 110, 50, Object.assign({ modifiers: ['draft'] }, flagged)), stages, ctx);
-assert.ok(draft.includes(stageTrackerSentinelAlertChipHtml(TIP)) && !draft.includes('ham-human-gate'), 'a draft is no gate: the chip says it: ' + draft);
+assert.ok(draft.includes(stageTrackerSentinelPillHtml(P('o/r', 110, 50, Object.assign({ modifiers: ['draft'] }, flagged)))) && !draft.includes('ham-human-gate'), 'a draft is no gate: the pill says it: ' + draft);
 assert.ok(draft.includes('title="' + TIP + '"'), draft);
 const generic = stageTrackerRowHtml(P('o/r', 110, 71, { sentinel_alert: true }), stages, ctx);
 assert.ok(generic.includes('Sentinel flagged security-relevant changes: ' + esc(STAGE_TRACKER_SENTINEL_TIP_FALLBACK)), 'generic tooltip without a reason: ' + generic);
@@ -455,7 +473,7 @@ assert.ok(retLit, 'the lit 072 chevron wears the amber outline: ' + returned);
 assert.ok(retLit[2].includes("<span class=\"ham-detour\">Returned to @thatguywob&#39;s clanker</span>"), 'routing word, no sentinel suffix: ' + retLit[2]);
 assert.ok(!/entinel/.test(retLit[2].replace(/<span[^>]*class="config-tooltip ham-chevron-tip"[^>]*>[^<]*<\/span>/g, '')), 'no sentinel word on the chevron: ' + retLit[2]);
 assert.ok(returned.includes('data-ham-gate-reasons="sentinel"') && returned.includes('>Confirm safe</button>'), 'the alert is the gate pill\'s reason: ' + returned);
-assert.ok(returned.includes(stageTrackerSentinelAlertChipHtml(TIP)), 'the red chip sits beside the gate: ' + returned);
+assert.ok(returned.includes(stageTrackerSentinelPillHtml(P('o/r', 15159, 72, Object.assign({ author: 'thatguywob', author_kind: 'clanker' }, flagged)))), 'the Sentinel pill sits beside the gate: ' + returned);
 const needsAuthor = stageTrackerRowHtml(P('o/r', 15160, 71, Object.assign({ author: 'sam', author_kind: 'human' }, flagged)), stages, ctx);
 assert.ok(needsAuthor.includes('<span class="ham-detour">Needs @sam</span>') && needsAuthor.includes('data-ham-gate-reasons="sentinel"'), needsAuthor);
 const returnedClean = stageTrackerRowHtml(P('o/r', 15161, 72, { author: 'thatguywob', author_kind: 'clanker' }), stages, ctx);
@@ -475,7 +493,8 @@ assert.ok(!stageTrackerRowHtml(P('o/r', 1, 50, { modifiers: ['needs-rebase'] }),
 // An issue with one covering PR carries that PR's gate; several covering
 // PRs put the alert on the flagged sub-row only.
 const single = stageTrackerRowHtml(I('o/r', 13, 85, { linked_prs: [Object.assign({ number: 112, stage: 85, title: 'Covers 13' }, flagged)] }), stages, ctx);
-assert.ok(single.includes('data-ham-gate-reasons="decision sentinel"') && !single.includes('ham-badge-sentinel') && !single.includes('Sentinel alert · needs human'), single);
+assert.ok(single.includes('data-ham-gate-reasons="decision sentinel"') && single.includes('aria-label="Sentinel">Sentinel</span>') && !single.includes('Sentinel alert · needs human'), single);
+assert.strictEqual((single.match(/class="ham-badge ham-badge-sentinel/g) || []).length, 1, 'the issue row drawing its PR draws one Sentinel pill: ' + single);
 const multi = stageTrackerRowHtml(I('o/r', 14, 20, { linked_prs: [Object.assign({ number: 115, stage: 85, title: 'A' }, flagged), { number: 116, stage: 50, title: 'B' }] }), stages, ctx);
 const subs = multi.split('<div class="ham-sub"').slice(1);
 assert.strictEqual(subs.length, 2);
@@ -528,9 +547,9 @@ assert.strictEqual(keys(P('o/r', 1, 90)), '');
 const heldSentinel = stageTrackerRowHtml(P('o/r', 17327, 90, Object.assign({ reason: 'a sentinel alert is open on this PR' }, flagged)), stages, ctx);
 assert.ok(!heldSentinel.includes('Held · ') && !heldSentinel.includes('ham-held') && !heldSentinel.includes('ham-sentinel"'), 'no held / sentinel chevron word: ' + heldSentinel);
 assert.ok(/<li class="ham-seg active[^"]*ham-human-gated"/.test(heldSentinel), 'the 090 chevron wears the amber outline: ' + heldSentinel);
-assert.ok(heldSentinel.includes('data-ham-gate-reasons="sentinel"') && heldSentinel.includes('Needs human · sentinel') && heldSentinel.includes('>Confirm safe</button>'), 'the gate pill carries the alert and its verb: ' + heldSentinel);
+assert.ok(heldSentinel.includes('data-ham-gate-reasons="sentinel"') && heldSentinel.includes('>Needs human<') && heldSentinel.includes('>Confirm safe</button>'), 'the gate pill carries the alert and its verb: ' + heldSentinel);
 assert.ok(heldSentinel.includes(esc(TIP)), 'the hover carries the reason: ' + heldSentinel);
-assert.ok(heldSentinel.includes(stageTrackerSentinelAlertChipHtml(TIP)), 'the red sentinel chip sits beside the gate: ' + heldSentinel);
+assert.strictEqual((heldSentinel.match(/class="ham-badge ham-badge-sentinel/g) || []).length, 1, 'one Sentinel pill: ' + heldSentinel);
 const heldHold = stageTrackerRowHtml(P('o/r', 17328, 90, { modifiers: ['hold'], hold: { by: 'clubanderson', reason: 'wait for the release', since: '2026-11-08T09:00:00Z' }, reason: 'held by label hold' }), stages, ctx);
 assert.ok(!heldHold.includes('Held · hold') && !heldHold.includes('ham-held') && heldHold.includes('data-ham-gate-reasons="hold"') && heldHold.includes('>Release hold</button>'), 'held-by-label 090 gate: ' + heldHold);
 assert.ok(heldHold.includes('Held by @clubanderson · wait for the release'), 'the gate hover names the holder: ' + heldHold);

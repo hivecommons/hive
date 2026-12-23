@@ -38,6 +38,7 @@ func TestCardTurnBandFromTheStoredDecision(t *testing.T) {
 		OwnershipReasonHandMergeRunsAwaitingApproval: cardBandTurnOther,
 		OwnershipReasonHandMergeCheckMissing:         cardBandTurnOther,
 		OwnershipReasonReviewAnsweredCheckMissing:    cardBandTurnOther,
+		"merge_gate_failed_run":                      cardBandTurnOther,
 	}
 	inOrder := func(order []string, key string) bool {
 		for _, k := range order {

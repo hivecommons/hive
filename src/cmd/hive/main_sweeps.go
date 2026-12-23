@@ -1238,6 +1238,12 @@ const supersessionSweepInterval = 15 * time.Minute
 // runs per pair, so it runs on the supersession cadence.
 const duplicateFixSweepInterval = 15 * time.Minute
 
+// dedupeActionSweepInterval is the minimum spacing between dedupe-action
+// sweeps (hivecommons/hive#26376). The dedupe agent files its checklists on
+// a daily cadence, so a half-hour sweep reacts well inside one agent pass
+// while keeping the per-repo checklist search cheap.
+const dedupeActionSweepInterval = 30 * time.Minute
+
 // overlapLabelSweepInterval is the minimum spacing between sweeps that clear
 // a stale conflicts-with-open-pr label (hivecommons/hive#21222). It reads only
 // PRs already carrying the label, so it is cheap enough to run on the
@@ -1541,9 +1547,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		opts.RepoOnGitHub = func(repo string) bool { return cfg.RepoOnGitHub(repo) }
 		opts.RequireCurrentBaseStrict = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseStrictFor(repo) }
 		opts.MergeForwardTrustedHuman = func(repo string) bool { return cfg.AutoMerge.MergeForwardTrustedHumanFor(repo) }
-		opts.MergeTrain = func() automerge.MergeTrainPolicy {
-			return automerge.MergeTrainPolicy{Enabled: cfg.AutoMerge.MergeTrain.IsEnabled(), MaxRebaseAttempts: cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts()}
-		}
+		opts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(cfg) }
 		opts.TrustedBotSkipReview = func() bool { return cfg.AutoMerge.TrustedBotSkipsReview() }
 		opts.NativeMergeQueue = func() automerge.NativeMergeQueuePolicy {
 			q := cfg.AutoMerge.NativeMergeQueue
@@ -1766,6 +1770,37 @@ func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 	}
 }
 
+// runDedupeActionSweepIfDue acts on the dedupe agent's verified findings
+// (hivecommons/hive#26376). Off unless scanner.act_on_dedupe_findings is
+// set: the agent's checklist stays a recommendation until the operator opts
+// in. On, it reads each open checklist the hive's own App wrote, re-verifies
+// every row itself (both PRs open on the same base with the subject adding
+// nothing the survivor lacks; an App-filed issue with no claim, open pull
+// request, hold label or newer person comment), and performs the write.
+func runDedupeActionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, logger *slog.Logger) {
+	if ghClient == nil || cfg == nil || !cfg.Scanner.IsActOnDedupeFindings() {
+		return
+	}
+	result, err := ghClient.SweepDedupeChecklistActions(ctx, github.DedupeActionSweepOptions{
+		MaxActions: github.DefaultDedupeActionSweepMaxActions,
+		Audit: func(event github.DedupeActionEvent) {
+			if dashSrv == nil {
+				return
+			}
+			detail := fmt.Sprintf("repo=%s, checklist=%d, row=%s, number=%d, survivor=%d, action=%s, reason=%s",
+				event.Repo, event.Checklist, event.RowKind, event.Number, event.Survivor, event.Action, event.Reason)
+			dashSrv.AuditLogRecord("system", github.DedupeActionSweepAuditPrefix+event.Action, detail, "", event.Repo, event.Number)
+		},
+	})
+	if err != nil {
+		logger.Warn("dedupe-action sweep failed", "error", err)
+		return
+	}
+	if result.Rows > 0 {
+		logger.Info("dedupe-action sweep complete", "checklists", result.Checklists, "rows", result.Rows, "closed", result.Closed, "commented", result.Commented, "escalated", result.Escalated, "suppressed", result.Suppressed, "skipped", result.Skipped)
+	}
+}
+
 // runOverlapLabelSweepIfDue clears a stale conflicts-with-open-pr label when
 // every sibling the overlap comment names is closed, merged or unmergeable
 // (hivecommons/hive#21222): a green PR must not stay parked behind a sibling
@@ -1798,6 +1833,55 @@ func runOverlapLabelSweepIfDue(ctx context.Context, ghClient *github.Client, das
 	}
 	if result.Scanned > 0 {
 		logger.Info("overlap-label sweep complete", "scanned", result.Scanned, "cleared", len(result.Cleared), "kept", result.Kept)
+	}
+}
+
+// requiredCheckDriftSweepInterval is how often the guard re-reads branch
+// protection and recent workflow evidence. A configuration change is rare,
+// so this is cheap housekeeping rather than a hot path.
+const requiredCheckDriftSweepInterval = 20 * time.Minute
+
+// runRequiredCheckDriftSweepIfDue detects a branch-protection configuration
+// no workflow can satisfy (hivecommons/pluk: protection required
+// `test (22)` while the workflow published `test (ubuntu-latest, 22)`).
+// It never edits protection; each finding is logged with the exact
+// recommendation and recorded for the dashboard health surface and the
+// commit-CI reason rewrite.
+func runRequiredCheckDriftSweepIfDue(ctx context.Context, ghClient *github.Client, lastRun *time.Time, logger *slog.Logger) {
+	if ghClient == nil {
+		return
+	}
+	now := time.Now()
+	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < requiredCheckDriftSweepInterval {
+		return
+	}
+	if lastRun != nil {
+		*lastRun = now
+	}
+	result, err := ghClient.SweepRequiredCheckDrift(ctx, github.RequiredCheckDriftOptions{})
+	if err != nil {
+		logger.Warn("required-check drift sweep failed", "error", err)
+		return
+	}
+	drift, unknown := 0, 0
+	for _, f := range result.Findings {
+		if f.Unknown {
+			unknown++
+			logger.Info("required-check drift unknown: branch protection could not be read", "repo", f.Repo, "detail", f.Summary())
+			continue
+		}
+		for _, m := range f.Mismatches {
+			drift++
+			logger.Warn("required-check drift: no workflow publishes the required context",
+				"repo", f.Repo,
+				"required", m.Required,
+				"closest_published", m.ClosestPublished,
+				"kind", m.Kind,
+				"recommendation", m.Recommendation)
+		}
+	}
+	if result.Scanned > 0 {
+		logger.Info("required-check drift sweep complete", "scanned", result.Scanned, "drift", drift, "unknown", unknown)
 	}
 }
 
@@ -2824,7 +2908,7 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 		for name := range cfg.Agents {
 			agents = append(agents, name)
 		}
-		return github.IssueStagePolicy{Enabled: p.Enabled, Dwell: p.Dwell, AgentNames: agents, ParentAutoClose: func(repo string) string { return cfg.ParentAutoCloseFor(repo) }}
+		return github.IssueStagePolicy{Enabled: p.Enabled, CoveredKeepOpen: cfg.Governor.Labels.Stage.KeepsCoveredOpen(), Dwell: p.Dwell, AgentNames: agents, ParentAutoClose: func(repo string) string { return cfg.ParentAutoCloseFor(repo) }}
 	})
 	client.SetReviewCadenceLimits(
 		func() bool { return cfg.Review.CombinedPerspectives },
@@ -3184,7 +3268,7 @@ type reviewPlannerGitHub interface {
 }
 
 func planReviewDispatch(cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, logger *slog.Logger) review.DispatchPlan {
-	return planReviewDispatchWith(context.Background(), cfg, actionable, agentMgr, beadStores, nil, logger)
+	return planReviewDispatchWith(context.Background(), cfg, actionable, agentMgr, beadStores, nil, nil, logger)
 }
 
 // reviewBotAuthorRoute is review.bot_authors / bot_author_model /
@@ -3433,7 +3517,13 @@ func anyAnsweredReviewHead(cfg *config.Config, actionable *github.ActionableResu
 	return false
 }
 
-func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, logger *slog.Logger) review.DispatchPlan {
+// planReviewDispatchWith plans the cycle's review and fix kicks. fixerHeld,
+// when set, is the one-fixer rule's live read of who else is fixing a PR (a
+// lane worker's claim or a relay's fix dispatch, dashboard
+// Server.ReviewFixerHeld): the resident fixer yields to whoever it names
+// rather than pushing to one branch twice (hivecommons/hive#26253). Nil
+// keeps the old behaviour.
+func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), logger *slog.Logger) review.DispatchPlan {
 	if cfg == nil || actionable == nil {
 		return review.DispatchPlan{}
 	}
@@ -3710,6 +3800,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		FixerAgent:           cfg.Review.FixerAgent,
 		FixerFallbackAgents:  cfg.Review.EffectiveFixerFallbackAgents(),
 		FixerAvailable:       reviewFixerAvailability(cfg, agentMgr),
+		// One PR, one fixer across the hive's own agents, relays and lane
+		// workers (hivecommons/hive#26253): the fix kick yields to a PR a
+		// lane worker or a relay is fixing right now, read live.
+		FixerHeld: fixerHeld,
 		// A fix for a PR that edits .github/workflows/** goes to a candidate
 		// whose token can push it and that serves the PR's repo, the repo's
 		// workflows lanes last; the PR's files are read only for a fix being
@@ -3732,20 +3826,24 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		PendingTTL:            cfg.Review.PendingReviewTTL(),
 		PendingFixTTL:         cfg.Review.PendingReviewFixTTL(),
 		MaxRedispatch:         cfg.Review.EffectiveMaxRedispatch(),
-		AgentGitHubRefusal:    github.AgentGitHubRefusalFunc(),
-		HeadMaxRetries:        cfg.Review.HeadMaxRetries,
-		ProjectOrg:            cfg.Project.Org,
-		AIAuthor:              cfg.EffectiveAIAuthor(),
-		AppLogin:              cfg.GitHub.BotLogin(),
-		Agents:                agents,
-		ReviewBotLogins:       reviewBotLogins,
-		ReviewBotMinPriority:  reviewBots.MinPriority,
-		BlockAt:               cfg.Review.Severity.BlockAt,
-		PerspectiveModels:     cfg.Review.EffectivePerspectiveModels(),
-		BotAuthorRoute:        botRoute,
-		DeltaRereview:         cfg.Review.DeltaRereviewEnabled(),
-		DeltaTrivialLines:     cfg.Review.EffectiveDeltaTrivialLines(),
-		DeltaMaxAge:           cfg.Review.EffectiveDeltaMaxAge(),
+		// review.fix_exhausted_reroute_attempts: the bounded extra fix
+		// attempts past the re-engagement cap the reroute policy may spend
+		// on a fixer agent the PR's attempts never ran on.
+		ExhaustedRerouteAttempts: cfg.Review.EffectiveFixExhaustedRerouteAttempts(),
+		AgentGitHubRefusal:       github.AgentGitHubRefusalFunc(),
+		HeadMaxRetries:           cfg.Review.HeadMaxRetries,
+		ProjectOrg:               cfg.Project.Org,
+		AIAuthor:                 cfg.EffectiveAIAuthor(),
+		AppLogin:                 cfg.GitHub.BotLogin(),
+		Agents:                   agents,
+		ReviewBotLogins:          reviewBotLogins,
+		ReviewBotMinPriority:     reviewBots.MinPriority,
+		BlockAt:                  cfg.Review.Severity.BlockAt,
+		PerspectiveModels:        cfg.Review.EffectivePerspectiveModels(),
+		BotAuthorRoute:           botRoute,
+		DeltaRereview:            cfg.Review.DeltaRereviewEnabled(),
+		DeltaTrivialLines:        cfg.Review.EffectiveDeltaTrivialLines(),
+		DeltaMaxAge:              cfg.Review.EffectiveDeltaMaxAge(),
 		// review.own_threads.resolve_fixed_blocking (#21694).
 		VerifyOwnBlockingNotes: verifyOwnBlockingNotes,
 		// The provider floor the autoscalers hold scale-ups at also keeps
@@ -3765,7 +3863,20 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 				"primary", cfg.Review.FixerAgent, "agent", k.Agent)
 		}
 	}
-	recordReviewDeltaRestamps(plan, logger)
+	for _, x := range plan.FixExclusions {
+		if x.Reason == review.FixDispatchExcludedHeldByWorker {
+			// The resident fixer yielded to another channel (a lane worker's
+			// claim or a relay's fix dispatch): worth its own line naming who
+			// holds the PR, next to the routing lines above.
+			logger.Info("review fix deferred: a lane worker or relay holds the PR",
+				"repo", x.Repo, "pr", x.Number, "head", x.HeadSHA, "held_by", x.HeldBy)
+		}
+	}
+	var carryPoster reviewCommentPoster
+	if p, ok := ghr.(reviewCommentPoster); ok {
+		carryPoster = p
+	}
+	recordReviewDeltaRestamps(ctx, plan, carryPoster, logger)
 	pendingRecords, pendingAgents, confirmedAgents := review.PendingReviewerOccupancy(plan.State)
 	if pendingRecords > 0 || plan.SettledReviews > 0 {
 		logger.Info("review dispatch occupancy", "pending_records", pendingRecords,
@@ -3894,8 +4005,11 @@ func fixExclusionReasonSummary(exclusions []review.FixDispatchExclusion) string 
 // recordReviewDeltaRestamps writes the verdicts the planner carried forward
 // onto a new head without a session (trivial delta, review.delta_rereview)
 // into the verdict artifact, and logs each one. A write failure is logged,
-// not fatal: the next cycle plans the same restamp again.
-func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
+// not fatal: the next cycle plans the same restamp again. When the restamp is
+// a same-patch carry (the head moved but the PR's diff against the base did
+// not), poster is used to post a note on the PR, because a verdict carried
+// onto a head no reviewer read must not be silent.
+func recordReviewDeltaRestamps(ctx context.Context, plan review.DispatchPlan, poster reviewCommentPoster, logger *slog.Logger) {
 	if len(plan.DeltaRestamps) == 0 {
 		return
 	}
@@ -3905,6 +4019,7 @@ func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
 			note = r.Aggregate.Delta.Note
 		}
 		baseSync := r.Aggregate.Delta != nil && r.Aggregate.Delta.BaseSync
+		samePatch := r.Aggregate.Delta != nil && r.Aggregate.Delta.SamePatch
 		carried := ""
 		if r.Aggregate.Delta != nil && len(r.Aggregate.Delta.CarriedPerspectives) > 0 {
 			names := make([]string, 0, len(r.Aggregate.Delta.CarriedPerspectives))
@@ -3913,10 +4028,41 @@ func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
 			}
 			carried = strings.Join(names, ",")
 		}
-		logger.Info("review delta re-stamped verdict without a session", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead, "verdict", r.Aggregate.Verdict, "base_sync", baseSync, "carried", carried, "note", note)
+		logger.Info("review delta re-stamped verdict without a session", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead, "verdict", r.Aggregate.Verdict, "base_sync", baseSync, "same_patch", samePatch, "carried", carried, "note", note)
 	}
-	if _, err := review.RecordDeltaRestamps("", plan.DeltaRestamps, time.Now().UTC()); err != nil {
+	written, err := review.RecordDeltaRestamps("", plan.DeltaRestamps, time.Now().UTC())
+	if err != nil {
 		logger.Warn("failed to record review delta re-stamps", "error", err, "count", len(plan.DeltaRestamps))
+		return
+	}
+	if poster == nil || written == 0 {
+		return
+	}
+	for _, r := range plan.DeltaRestamps {
+		body, ok := review.CarriedReviewNotice(r)
+		if !ok {
+			continue
+		}
+		if err := poster.CreateIssueCommentBudgeted(ctx, r.Repo, r.Number, body); err != nil {
+			logger.Warn("review carry: could not post the carried-verdict note", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "error", err)
+			continue
+		}
+		logger.Info("review carry: posted the carried-verdict note", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead)
+		// The aggregate was recorded before the note was posted (a record
+		// failure must be retried, a posted note must not be duplicated), so
+		// it still says no note is on the PR. Record the posting now: the
+		// stage tracker claims the note only when this flag is true, and a
+		// reader must never be told a note is there when posting failed. A
+		// failure here only costs the tracker its sentence, not the verdict.
+		posted := r
+		if posted.Aggregate.Delta != nil {
+			delta := *posted.Aggregate.Delta
+			delta.NotePosted = true
+			posted.Aggregate.Delta = &delta
+		}
+		if _, err := review.RecordDeltaRestamps("", []review.DeltaRestamp{posted}, time.Now().UTC()); err != nil {
+			logger.Warn("review carry: could not record that the carried-verdict note was posted", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "error", err)
+		}
 	}
 }
 
@@ -4202,8 +4348,16 @@ func auditWithheldReviewFixes(plan review.DispatchPlan, auditor reviewFixAuditor
 				level = slog.LevelInfo
 			}
 		}
+		if x.Reason == review.FixDispatchExcludedHeldByWorker {
+			// Another channel is fixing the PR (a lane worker's claim or a
+			// relay's fix dispatch), so the head is not unattended — not a
+			// fault either (hivecommons/hive#26253).
+			if level == slog.LevelWarn {
+				level = slog.LevelInfo
+			}
+		}
 		logger.Log(context.Background(), level, "review fix dispatch excluded",
-			"repo", x.Repo, "pr", x.Number, "head_sha", x.HeadSHA, "author", x.Author, "reason", x.Reason, "attempts", x.Attempts)
+			"repo", x.Repo, "pr", x.Number, "head_sha", x.HeadSHA, "author", x.Author, "reason", x.Reason, "attempts", x.Attempts, "held_by", x.HeldBy)
 	}
 	for _, w := range plan.WithheldFixes {
 		if w.CarriedFrom != "" {
@@ -4250,8 +4404,11 @@ func reviewFixExcludedWarnKey(x review.FixDispatchExclusion) string {
 // exhausted head that holds the regression grant (review.RegressionGrantFor,
 // hivecommons/hive#23643) reads as fixable, judged against the verdict
 // artifact, so the PR is not parked or re-authored before the dispatcher
-// kicks the granted fix; an unreadable artifact grants nothing.
-func fixDispatchStatusReader() func(repo string, number int, head string) (review.FixDispatchStatus, bool) {
+// kicks the granted fix; an unreadable artifact grants nothing. The reroute
+// policy's read side (review.RerouteViewFromConfig) clears the exhaustion
+// while an untried fixer agent could still take the bounded extra attempt,
+// so the PR stays fixing until the dispatcher kicks the reroute or parks it.
+func fixDispatchStatusReader(cfg *config.Config) func(repo string, number int, head string) (review.FixDispatchStatus, bool) {
 	var (
 		mu       sync.Mutex
 		state    review.DispatchState
@@ -4264,6 +4421,9 @@ func fixDispatchStatusReader() func(repo string, number int, head string) (revie
 		s := review.FixDispatchStatusFor(state, repo, number, head)
 		if s.Exhausted() {
 			s = s.WithRegressionGrant(state, artifact.load(), repo, number, head)
+			// Resolved per call so a config reload applies without a
+			// restart, like every other callback the stage options install.
+			s = s.WithRerouteGrant(state, review.RerouteViewFromConfig(cfg), repo, number, head)
 		}
 		return s
 	}

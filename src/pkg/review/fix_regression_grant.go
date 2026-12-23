@@ -87,7 +87,7 @@ func lastFixRecord(state DispatchState, repo string, number int) (FixAttempt, bo
 		}
 	}
 	for _, f := range state.Fixes {
-		consider(FixAttempt{Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA, Agent: f.Agent, Attempts: f.Attempts, Dispatched: f.Dispatched})
+		consider(FixAttempt{Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA, Agent: f.Agent, Attempts: f.Attempts, Dispatched: f.Dispatched, Reroute: f.Reroute})
 	}
 	for _, f := range state.FixAttempts {
 		consider(f)

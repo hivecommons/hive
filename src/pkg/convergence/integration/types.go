@@ -237,6 +237,29 @@ type Event struct {
 	Drift             *Drift              `json:"drift,omitempty"`
 	Execution         *ExecutionEvent     `json:"execution,omitempty"`
 	Checkpoint        *JournalCheckpoint  `json:"checkpoint,omitempty"`
+	// Pos is where the writer believed it was appending this record. It is
+	// set on the journal line only: never part of an event's identity or
+	// digest, and cleared before a replayed event is validated and applied.
+	Pos *RecordPosition `json:"pos,omitempty"`
+	// Retired is the last word in a journal file that a compaction has
+	// replaced. It is never part of the journal's state: a reader that finds
+	// it knows the file it opened is not the journal any more.
+	Retired *JournalRetirement `json:"retired,omitempty"`
+}
+
+// JournalRetirement marks a journal file as replaced and names the checkpoint
+// that replaced it.
+type JournalRetirement struct {
+	Successor string `json:"successor"`
+}
+
+// RecordPosition is the place in the journal a record was written for: the
+// identity of the checkpoint the journal file starts with ("" when it starts
+// with none) and the byte offset of the record. Replay folds a positioned
+// record only if that is where it sits.
+type RecordPosition struct {
+	Base   string `json:"base"`
+	Offset int64  `json:"offset"`
 }
 
 type GroupChange struct {

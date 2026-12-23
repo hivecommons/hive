@@ -19,6 +19,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/netguard"
+	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
 const (
@@ -261,6 +262,9 @@ func onlineContributorIDs(profiles []ContributorProfile, lastSeen map[string]tim
 }
 
 func (s *Server) registerContributeRoutes() {
+	// The in-pod adjudication lane leaves out rows a farm adjudicator holds
+	// (clanker_adjudication_lane.go).
+	scheduler.SetReviewerLaneFarmClaimed(s.adjudicationFarmClaimed)
 	// First put back any profile quarantined by mistake: an allowlisted login,
 	// or one with verified ownership or completed work (#24354). Then
 	// quarantine any bot/app/test contributor profiles that predate the
@@ -535,11 +539,19 @@ func (s *Server) registerContributeRoutes() {
 	// role, one claim record shape, the same pre-existing Clanker gate. The
 	// reviewer queue above is the reviewer lane's existing consumer; these
 	// routes add the claim lifecycle and the other roles' lanes.
-	s.mux.HandleFunc("GET /api/contribute/role-work", s.handleClankerRoleWork)
-	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.handleClankerRoleWorkClaim)
-	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.handleClankerRoleWorkRenew)
-	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.handleClankerRoleWorkRelease)
+	s.mux.HandleFunc("GET /api/contribute/role-work", s.workerRoute(s.handleClankerRoleWork))
+	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.workerRoute(s.handleClankerRoleWorkClaim))
+	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.workerRoute(s.handleClankerRoleWorkRenew))
+	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.workerRoute(s.handleClankerRoleWorkRelease))
 	s.registerExternalAgentJoinRoutes()
+	// Drain mode's question for a one-shot producer turn
+	// (hivecommons/hive#26131). Tail-registered for the same file:line
+	// reason as the routes above; same public prefix, same server-side
+	// identity and grant gate as role-trust.
+	s.mux.HandleFunc("GET /api/contribute/producer-allowed", s.handleContributeProducerAllowed)
+	// A Clanker-run role reporting a turn's start and finish, the accounting
+	// the governor's cadence is decided from (hivecommons/hive#26195).
+	s.mux.HandleFunc("POST /api/contribute/role-turn", s.workerRoute(s.handleContributeRoleTurn))
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
@@ -1689,6 +1701,12 @@ func contributorAgentRoleAssignableRoles(cfg *config.Config) []string {
 		for role := range roleClaimNeedsGrant {
 			role = normalizeAgentRole(role)
 			if set[role] {
+				roles = append(roles, role)
+			}
+		}
+		clankerRoles := cfg.Hub.ClankerAgentRoleSet()
+		for role := range ownerAssignableClankerRoles {
+			if clankerRoles[role] {
 				roles = append(roles, role)
 			}
 		}

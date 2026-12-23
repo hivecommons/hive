@@ -213,6 +213,10 @@ project:
 #   # stay while paused; past this the task is released with no failure
 #   # booked. 0 refuses pauses. Default 3600, capped at 14400 (4 hours).
 #   pause_max_hold_s: 3600
+#   # Most contributor relay WebSockets the hub holds at once, authenticated
+#   # or still authenticating (hivecommons/hive#26297). A dial past it gets
+#   # 503. Default 50, capped at 1000.
+#   max_relay_connections: 50
 
 # GitHub App / PR policy. The #5117 self-authorization hold defaults on through
 # ACMM L5 and off at ACMM L6 (Autonomous). App-authored PRs whose only
@@ -846,6 +850,10 @@ governor:
       #                                 # or hold/do-not-merge/needs-human/hive/keep-open label → Adopt now path
       #   person_repos: [your-org/repo] # default empty; repositories where it applies to owners' agent PRs
       #   person_human_repos: []        # default empty; repositories where it applies to author/human PRs
+      # covered_keep_open: false       # default false; keep an open issue at stage/040-covered-by-pr after every
+      #                                 # covering PR merged, instead of restaging it per its remaining ask
+      #                                 # (045 for a person's decision, 010 for agent work; never closes it).
+      #                                 # An issue carrying hive/keep-open is never restaged either way (#25910)
 
   # Optional: read actionable work from Linear instead of GitHub Issues.
   # Secrets should come from env interpolation, not literal values.
@@ -956,7 +964,9 @@ governor:
     # interval_s: 300
     # model: gpt-4o-mini
     # transcript_lines: 200
-    # on_divergence: pause               # pause | alert
+    # reasoning_effort: none             # sent as reasoning_effort; omit for the endpoint default
+    # max_tokens: 0                      # reply cap; 0 = 200 with reasoning_effort none, else 1024
+    # on_divergence: pause              # pause | alert
     # exempt_agents: [outreach]
 
   # How the one-shot reviewer turns (Let hive decide's model step, grounded

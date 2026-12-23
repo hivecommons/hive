@@ -481,6 +481,39 @@ func TestPRFiledForHelpWorkTargets(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#25833: the filer's PR named its filed-for-help issue
+// only as "Issue: o/r#N", with no keyword and no origin, and the relay opened
+// it (Danathar/zfs-kinoite-complex#752).
+func TestPRFiledForHelpTarget_PlainMentionWithoutKeyword(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/7":
+			_, _ = io.WriteString(w, `{"number":7,"state":"open"}`)
+		case "/repos/o/r/issues/9":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 9, "state": "open", "body": FiledForHelpMarker("scanner"), "created_at": "2026-12-01T00:00:00Z"})
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer api.Close()
+	c := claimValidationClient(t, api)
+	for _, tt := range []struct {
+		name, agent, text, target string
+	}{
+		{"owner/repo mention", "scanner", "fix: resync\nIssue: o/r#9 (filed for outside help and not claimable yet, so this PR is opened without the closing keyword)", "o/r#9"},
+		{"bare mention", "scanner", "fix: resync\nIssue: #9", "o/r#9"},
+		{"keyword present, mention ignored", "scanner", "Fixes #7\nSee o/r#9 for context", ""},
+		{"not the filer", "reviewer", "Issue: o/r#9", ""},
+		{"other repo not looked up", "scanner", "Issue: o/other#7", ""},
+		{"mention in code", "scanner", "Issue: `o/r#9`", ""},
+	} {
+		target, _, err := PRFiledForHelpTarget(context.Background(), c.client, "o/r", tt.text, func() string { return tt.agent }, nil)
+		if err != nil || target != tt.target {
+			t.Errorf("%s: %s %q: target=%q err=%v, want %q", tt.name, tt.agent, tt.text, target, err, tt.target)
+		}
+	}
+}
+
 // hivecommons/hive#17298: #17243 was claimed by a contributor and the
 // agent's PR closing it was opened anyway.
 func TestValidatePRRequestTargets_RefusesContributorClaimedTarget(t *testing.T) {

@@ -252,7 +252,7 @@ func TestIssueRequestWatcher_CommentNeedsDecisionParksExistingIssue(t *testing.T
 		Kind: "comment", Repo: "o/r", Number: 102, Agent: "scanner", NeedsDecision: true,
 		Body: "Agents do not edit repository settings; the owner runs: gh api --method PUT ...",
 	})
-	if got := strings.Join(writes, ","); got != "label:owner-call,comment" {
+	if got := strings.Join(writes, ","); got != "label:owner-call,label:stage/005-excluded,comment" {
 		t.Fatalf("writes = %q, want the configured park label then the comment", got)
 	}
 	if !resp.OK || resp.Number != 102 {

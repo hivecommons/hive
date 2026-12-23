@@ -51,6 +51,7 @@ func (s *Server) registerInboxRoutes() {
 	s.registerInboxMailRoutes()
 	s.mux.HandleFunc("POST /api/inbox/privacy/item", s.handleInboxItemPrivacy)
 	s.mux.HandleFunc("POST /api/inbox/privacy/folder", s.handleInboxFolderPrivacy)
+	s.mux.HandleFunc("GET /api/inbox/privacy/hidden", s.handleInboxPrivacyHidden)
 }
 
 // inboxSourceReadTimeout bounds one read that may spawn the source's MCP

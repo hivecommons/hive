@@ -581,7 +581,10 @@ func (c *Client) markSharedCIRerunForbidden(repo string) bool {
 // timeout-minutes is recorded as cancelled, hivecommons/hive#17500) has no
 // "failed" job for that endpoint, so the whole workflow is re-run.
 func (c *Client) rerunSharedCIRun(ctx context.Context, owner, repo string, run *gh.WorkflowRun) error {
-	if run.GetConclusion() == sharedCIConclusionCancelled {
+	// A cancelled or stale run has no failed job to re-run (the runner was
+	// cut off, or the run never finished reporting), so the whole workflow
+	// is re-run. Only a real failure has failed jobs for that endpoint.
+	if conclusion := run.GetConclusion(); conclusion == sharedCIConclusionCancelled || conclusion == sharedCIConclusionStale {
 		_, err := c.client.Actions.RerunWorkflowByID(ctx, owner, repo, run.GetID())
 		return err
 	}
@@ -592,6 +595,12 @@ func (c *Client) rerunSharedCIRun(ctx context.Context, owner, repo string, run *
 // sharedCIConclusionCancelled is GitHub's conclusion for a run whose job
 // was cancelled, including by its own timeout-minutes.
 const sharedCIConclusionCancelled = "cancelled"
+
+// sharedCIConclusionStale is GitHub's own conclusion for a check or run
+// that never finished reporting ("the check suite was not completed in
+// time"). It carries no verdict, like `cancelled`, and a re-run is the only
+// answer that does not push a new head.
+const sharedCIConclusionStale = "stale"
 
 // latestFailedWorkflowRuns returns, per workflow, the newest run for sha when
 // that run completed red: failure, timed_out, or cancelled (a job cut off

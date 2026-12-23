@@ -1,10 +1,19 @@
 package github
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -391,5 +400,139 @@ func TestVerifiedClose_LaterPartialLiftsOwnPark(t *testing.T) {
 	removed, _ = run(false)
 	if slices.Contains(removed, VerifyCloseLabel) {
 		t.Fatalf("a lane label without hive's own note is not lifted: removed=%v", removed)
+	}
+}
+
+// A verify-close read refused for want of time or GitHub API budget is a
+// deferral, not an unreadable issue: below the GitHub API critical floor the
+// transport refuses every candidate's read the same way, and that refusal
+// warned once per issue — 18 self-reports in ten minutes on bluefin
+// (hivecommons/hive#26290). Anything else really is unreadable.
+func TestVerifyCloseReadDeferred(t *testing.T) {
+	resp := func(code int) *http.Response {
+		return &http.Response{StatusCode: code, Request: &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/x"}}}
+	}
+	// The exact shape bluefin reported: go-github's *url.Error wrapping the
+	// transport's critical-reserve refusal.
+	reserve := &url.Error{Op: "Get", URL: "https://api.github.com/repos/projectbluefin/utah-packages/issues/1208",
+		Err: &apiBudgetReserveError{msg: "github pacing: request refused below the GitHub API critical reserve (caller hive:issue_stage_labels, 249 core calls left, critical 250, reset in 6m57s)"}}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"critical reserve refusal", reserve, true},
+		{"transport shed", &url.Error{Op: "Get", URL: "https://api.github.com/x", Err: pacingShedError(PacingLow, time.Minute, 30*time.Second)}, true},
+		{"go-github rate limit", &gh.RateLimitError{Response: resp(http.StatusForbidden)}, true},
+		{"go-github abuse limit", &gh.AbuseRateLimitError{Response: resp(http.StatusForbidden)}, true},
+		{"sweep deadline", fmt.Errorf("Get %q: %w", "https://api.github.com/x", context.DeadlineExceeded), true},
+		{"not found", &gh.ErrorResponse{Response: resp(http.StatusNotFound)}, false},
+		{"permission denied", &gh.ErrorResponse{Response: resp(http.StatusForbidden)}, false},
+		{"server error", &gh.ErrorResponse{Response: resp(http.StatusBadGateway)}, false},
+		{"anything else", errors.New("boom"), false},
+	} {
+		if got := verifyCloseReadDeferred(tc.err); got != tc.want {
+			t.Errorf("%s: verifyCloseReadDeferred = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// verifyCloseLogRecord is one captured log line: its level and message.
+type verifyCloseLogRecord struct {
+	level slog.Level
+	msg   string
+}
+
+// verifyCloseLogSink is a slog.Handler that keeps every record.
+type verifyCloseLogSink struct {
+	mu   sync.Mutex
+	recs []verifyCloseLogRecord
+}
+
+func (s *verifyCloseLogSink) Enabled(context.Context, slog.Level) bool { return true }
+func (s *verifyCloseLogSink) Handle(_ context.Context, r slog.Record) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recs = append(s.recs, verifyCloseLogRecord{level: r.Level, msg: r.Message})
+	return nil
+}
+func (s *verifyCloseLogSink) WithAttrs([]slog.Attr) slog.Handler { return s }
+func (s *verifyCloseLogSink) WithGroup(string) slog.Handler      { return s }
+
+func (s *verifyCloseLogSink) snapshot() []verifyCloseLogRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]verifyCloseLogRecord(nil), s.recs...)
+}
+
+// Below the GitHub API critical floor the transport refuses the verify-close
+// read in place of a response. The sweep must stand down for the cycle — no
+// close, no relabel — and report it as a Debug deferral, not the Warn that
+// self-reported 18 times in ten minutes on bluefin (hivecommons/hive#26290).
+func TestVerifiedClose_APICriticalReserveDeferralIsDebugNotWarn(t *testing.T) {
+	resetTrackerReadsForTest(t)
+	// A caution window an earlier test left on the shared pacer would pace
+	// the calls the reserve does not refuse.
+	ResetRateLimitPacingForTest()
+	resetParentReopenCacheForTest(t)
+	fake := newIssueStageServer(t)
+	sink := &verifyCloseLogSink{}
+	logger := slog.New(sink)
+	c := NewClientForTest(fake.srv.URL, "acme", []string{"widgets"}, logger)
+	c.SetAppBotLogin("hive[bot]")
+	c.SetIssueStageLabels(func() IssueStagePolicy { return IssueStagePolicy{Enabled: true} })
+	store := stagelabels.NewStore("", stageNow)
+	store.Observe(stagelabels.Key("acme/widgets", 7), stagelabels.Actionable, "actionable")
+	fake.mu.Lock()
+	fake.timelines = map[int][]map[string]any{7: {scannerNote(VerificationMarker(VerificationVerdictComplete, 21))}}
+	fake.pullRequests = map[int]string{21: "2026-11-19T06:00:00Z"}
+	fake.closed[21] = "completed"
+	fake.mu.Unlock()
+	result := &ActionableResult{}
+	result.Issues = IssueResultFromItems([]Issue{{Repo: "acme/widgets", Number: 7, Title: "Slice 5: knowledge advise route",
+		Labels: []string{stagelabels.Actionable.Label(), PartiallyAddressedLabel}}})
+	fake.seed(result)
+
+	// Arm the critical reserve exactly as bluefin hit it: 249 core calls
+	// left against a critical floor of 250, reset in seven minutes.
+	now := time.Now()
+	resetRESTAccountingForTest(t, now)
+	armAPIBudgetFloorsForTest(t, 800, 250)
+	RecordRESTRequest("hive:eval_cycle", http.MethodGet, "/repos/o/r/issues", http.StatusOK, coreRateLimitHeader(249, 7200, now.Add(7*time.Minute)))
+	// Keep the cold-start caution window out of the sweep: it would pace the
+	// calls the reserve does not refuse.
+	sharedSlowStartState.mu.Lock()
+	prevColdStart := sharedSlowStartState.coldStartChecked
+	sharedSlowStartState.coldStartChecked = true
+	sharedSlowStartState.mu.Unlock()
+	t.Cleanup(func() {
+		sharedSlowStartState.mu.Lock()
+		sharedSlowStartState.coldStartChecked = prevColdStart
+		sharedSlowStartState.mu.Unlock()
+	})
+
+	SyncIssueStageLabels(context.Background(), c, result, store, stageNow(), logger)
+
+	fake.mu.Lock()
+	_, closedIssue := fake.closed[7]
+	added := append([]string(nil), fake.added[7]...)
+	fake.mu.Unlock()
+	if closedIssue {
+		t.Fatal("a read refused below the critical reserve must not close the issue")
+	}
+	if len(added) > 0 {
+		t.Fatalf("a read refused below the critical reserve must not relabel the issue: %v", added)
+	}
+	var deferred bool
+	for _, rec := range sink.snapshot() {
+		if rec.level >= slog.LevelWarn && strings.Contains(rec.msg, "verify-close") {
+			t.Errorf("a pacing deferral must not warn: [%s] %s", rec.level, rec.msg)
+		}
+		if rec.level == slog.LevelDebug && strings.Contains(rec.msg, "verify-close issue read deferred") {
+			deferred = true
+		}
+	}
+	if !deferred {
+		t.Fatal("the refused read must be reported as a Debug deferral")
 	}
 }

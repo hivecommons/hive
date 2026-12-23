@@ -97,6 +97,18 @@
       return Date.parse(item.stage_since || '') || Date.parse(item.created_at || '') || 0;
     }
 
+    // How old an item is for the Since filter, in MILLISECONDS, on the basis
+    // its value names: a `stage-` value reads stage_since (time in the
+    // current stage), every other value reads created_at (item age, since it
+    // was opened). Returns -1 when the chosen basis has no readable
+    // timestamp; the caller excludes such a row rather than guessing, so a
+    // missing created_at cannot make an item look young or old.
+    function stageTrackerAgeMs(item, ageKey, nowMs) {
+      const inStage = String(ageKey || '').indexOf('stage-') === 0;
+      const at = Date.parse((inStage ? item.stage_since : item.created_at) || '') || 0;
+      return at > 0 ? nowMs - at : -1;
+    }
+
     // Label family a label belongs to for the chip row: the text before the
     // first "/" or the "needs-" prefix; '' for everything else. Chips from one
     // family OR together, families AND together.
@@ -118,6 +130,9 @@
     }
     // Use the ownership decision shared with the overview. Older rows
     // without ownership still carry the stage and its human-gate reasons.
+    // This legacy fallback can differ from Go stageTrackerNeedsHuman, which
+    // also reads current-head CI, recorded review answers and fork takeover
+    // facts (stage_needs_human_reclassify.go).
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
       if (item.ownership) return item.ownership.your_turn === true;
@@ -256,7 +271,16 @@
           const st = (ctx.stages || []).find(x => Number(x.number) === (Number(item.stage) || 0)) || {};
           const dwellMs = (Number(st.dwell_seconds) || 0) * 1000;
           if (!(mods.indexOf('stalled') >= 0 || (dwellMs > 0 && since > 0 && nowMs - since > dwellMs))) return false;
-        } else if (!(since > 0 && nowMs - since > STAGE_TRACKER_AGE_MS[f.age])) return false;
+        } else {
+          // A fixed-window value keeps rows OLDER than its threshold ("Opened
+          // over 1 hour", "In stage over 1 day") on the basis the VALUE names
+          // (stageTrackerAgeMs): item age for bare keys, current-stage time
+          // for `stage-` keys. Both sides are milliseconds. A row whose basis
+          // timestamp is unreadable has age −1 and is excluded, as is a
+          // future timestamp; neither can be claimed to be over the window.
+          const ageMs = stageTrackerAgeMs(item, f.age, nowMs);
+          if (!(ageMs >= 0 && ageMs > STAGE_TRACKER_AGE_MS[f.age])) return false;
+        }
       }
       return true;
     }
@@ -638,7 +662,14 @@
         }
         default: {
           const keyOf = it => stageTrackerSortKey(it, stages);
-          cmp = (x, y) => { const a = keyOf(x), b = keyOf(y); return sign * (b.anchor - a.anchor) || byTier(x, y) || sign * ((a.since - b.since) || byRepoNumber(x, y)); };
+          // A genuinely New (000-new) row leads in BOTH directions: it is
+          // the newest thing on the board, not the furthest behind, and the
+          // arrow must not sink it back below work that is already moving
+          // (hivecommons/hive#25848). Held, blocked, draft and filtered
+          // stage-0 rows carry no `unplaced` (see stageTrackerSortKey), so
+          // they keep sinking by tier instead of flooding page 1.
+          const unplacedFirst = (x, y) => { const a = keyOf(x), b = keyOf(y); return (a.unplaced ? 0 : 1) - (b.unplaced ? 0 : 1); };
+          cmp = (x, y) => { const a = keyOf(x), b = keyOf(y); return unplacedFirst(x, y) || sign * (b.anchor - a.anchor) || byTier(x, y) || sign * ((a.since - b.since) || byRepoNumber(x, y)); };
         }
       }
       const ordered = cmp;

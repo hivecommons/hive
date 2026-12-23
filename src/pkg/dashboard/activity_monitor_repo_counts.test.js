@@ -28,8 +28,8 @@ const fnSrc = name => {
 };
 const src = [
   constLine('STAGE_TRACKER_PAGE_SIZES'), constLine('STAGE_TRACKER_DEFAULT_PAGE_SIZE'),
-  constLine('STAGE_TRACKER_AGE_MS'), constLine('STAGE_TRACKER_SORTS'), constLine('STAGE_TRACKER_ACTED_FILTERS'),
-  fnSrc('stageTrackerDefaultFilter'), fnSrc('stageTrackerNormalizeFilter'), fnSrc('stageTrackerMatches'),
+  constLine('STAGE_TRACKER_MS_PER_HOUR'), constLine('STAGE_TRACKER_AGE_MS'), constLine('STAGE_TRACKER_SORTS'), constLine('STAGE_TRACKER_ACTED_FILTERS'),
+  fnSrc('stageTrackerDefaultFilter'), fnSrc('stageTrackerNormalizeFilter'), fnSrc('stageTrackerAgeMs'), fnSrc('stageTrackerMatches'),
   fnSrc('stageTrackerIsReviewNote'), fnSrc('stageTrackerIsStandingMeta'), fnSrc('stageTrackerVisible'),
   fnSrc('stageTrackerRepoCounts'), fnSrc('stageTrackerRepoOptionsHtml'),
 ].join('\n');

@@ -42,12 +42,12 @@ function constLine(source, name) {
 
 const PLAN_CONSTS = [
   'STAGE_TRACKER_PLAN_BUTTON_DELEGATE', 'STAGE_TRACKER_PLAN_BUTTON_MERGE', 'STAGE_TRACKER_PLAN_MERGE_ACTIONS',
-  'STAGE_TRACKER_PLAN_TITLE', 'STAGE_TRACKER_PLAN_EYEBROW', 'STAGE_TRACKER_PLAN_NEXT_MAX', 'STAGE_TRACKER_PLAN_TITLE_MAX',
+  'STAGE_TRACKER_PLAN_TITLE', 'STAGE_TRACKER_PLAN_EYEBROW', 'STAGE_TRACKER_PLAN_NEXT_MAX',
   'STAGE_TRACKER_PLAN_ACTOR_PX', 'STAGE_TRACKER_PLAN_RAILS', 'STAGE_TRACKER_PLAN_MERGE_WHY', 'STAGE_TRACKER_PLAN_SKELETON_LINES', 'STAGE_TRACKER_PLAN_RETRY',
   'STAGE_TRACKER_PLAN_BUTTONS_OPEN', 'STAGE_TRACKER_PLAN_NO_PREVIEW_NO_DECISION', 'STAGE_TRACKER_SHEET_QUERY',
 ];
 const PLAN_FUNCS = [
-  'stageTrackerIsPhoneSheet', 'stageTrackerPlanSentence', 'stageTrackerPlanTruncate', 'stageTrackerDelegatePlanView',
+  'stageTrackerIsPhoneSheet', 'stageTrackerPlanSentence', 'stageTrackerDelegatePlanView',
   'stageTrackerPlanClankers', 'stageTrackerPlanActorFacts', 'stageTrackerPlanActorTitle', 'stageTrackerPlanActorFace',
   'stageTrackerPlanClankersHtml', 'stageTrackerDelegatePlanHtml', 'stageTrackerDelegatePlanMergeAction', 'stageTrackerDelegatePlanOffersMerge',
   'stageTrackerDelegatePlanMergeLabel', 'stageTrackerDelegatePlanMergeable', 'stageTrackerDelegatePlanMergeReason',
@@ -110,7 +110,6 @@ function page(phone) {
       wired.push({ overlay: o, submit, close });
       return close;
     },
-    stageTrackerSentinelAlertChipHtml: f => '<span class="ham-plan-chip" title="' + f + '">⚠ Sentinel</span>',
     STAGE_TRACKER_SENTINEL_TIP: 'Sentinel flagged security-relevant changes',
     STAGE_TRACKER_ACTION_LABELS: { 'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…' },
     location: { host: 'hive.example' },

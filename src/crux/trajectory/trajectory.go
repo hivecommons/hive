@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -42,6 +43,19 @@ const (
 	// the request. Measured on the trailing slice actually sent.
 	maxTranscriptChars = 24000
 
+	// verdictMaxTokens caps the completion when the reviewer does not reason:
+	// the verdict is one short JSON object.
+	verdictMaxTokens = 200
+
+	// reasoningMaxTokens caps the completion when reasoning is not turned off.
+	// Reasoning tokens count against max_tokens, so the verdict-only cap cut
+	// most replies off before the JSON (hivecommons/hive#25869). Kept small
+	// enough that a full transcript tail still fits an 8k context.
+	reasoningMaxTokens = 1024
+
+	// reasoningEffortNone is the reasoning_effort value that turns thinking off.
+	reasoningEffortNone = "none"
+
 	// reviewTimeout bounds a single reviewer call so a slow endpoint cannot
 	// stall the governor tick the lane runs on.
 	reviewTimeout = 30 * time.Second
@@ -50,6 +64,14 @@ const (
 	// notifies and leaves the agent running.
 	OnDivergencePause = "pause"
 	OnDivergenceAlert = "alert"
+)
+
+// Errors that mean the reviewer answered but gave no usable verdict.
+var (
+	// ErrCutOff: the reply hit max_tokens before the verdict was complete.
+	ErrCutOff = errors.New("reviewer reply cut off")
+	// ErrUnparsable: the reply was complete but held no verdict JSON.
+	ErrUnparsable = errors.New("unparsable reviewer reply")
 )
 
 // Verdict is the reviewer's structured judgement for one agent's trajectory.
@@ -71,6 +93,8 @@ type Reviewer struct {
 	apiKey          string
 	model           string
 	transcriptLines int
+	reasoningEffort string
+	maxTokens       int
 	http            *http.Client
 }
 
@@ -82,6 +106,10 @@ type Config struct {
 	APIKey          string
 	Model           string
 	TranscriptLines int
+	// ReasoningEffort is sent as `reasoning_effort`; empty omits the field.
+	ReasoningEffort string
+	// MaxTokens caps the completion; <=0 picks a cap from ReasoningEffort.
+	MaxTokens int
 }
 
 // NewReviewer builds a Reviewer. It returns (nil, error) when no endpoint or
@@ -99,11 +127,21 @@ func NewReviewer(c Config) (*Reviewer, error) {
 	if lines <= 0 {
 		lines = DefaultTranscriptLines
 	}
+	effort := strings.ToLower(strings.TrimSpace(c.ReasoningEffort))
+	maxTokens := c.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = reasoningMaxTokens
+		if effort == reasoningEffortNone {
+			maxTokens = verdictMaxTokens
+		}
+	}
 	return &Reviewer{
 		endpoint:        endpoint,
 		apiKey:          c.APIKey,
 		model:           strings.TrimSpace(c.Model),
 		transcriptLines: lines,
+		reasoningEffort: effort,
+		maxTokens:       maxTokens,
 		http:            &http.Client{Timeout: reviewTimeout},
 	}, nil
 }
@@ -154,10 +192,11 @@ type chatMessage struct {
 }
 
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	Temperature float64       `json:"temperature"`
-	MaxTokens   int           `json:"max_tokens"`
+	Model           string        `json:"model"`
+	Messages        []chatMessage `json:"messages"`
+	Temperature     float64       `json:"temperature"`
+	MaxTokens       int           `json:"max_tokens"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
 }
 
 type chatResponse struct {
@@ -165,6 +204,7 @@ type chatResponse struct {
 		Message struct {
 			Content string `json:"content"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 }
 
@@ -179,10 +219,11 @@ func (r *Reviewer) Review(ctx context.Context, agentName, intent, transcript str
 	}
 
 	body, err := json.Marshal(chatRequest{
-		Model:       r.model,
-		Messages:    buildPrompt(agentName, intent, tail),
-		Temperature: 0,
-		MaxTokens:   200,
+		Model:           r.model,
+		Messages:        buildPrompt(agentName, intent, tail),
+		Temperature:     0,
+		MaxTokens:       r.maxTokens,
+		ReasoningEffort: r.reasoningEffort,
 	})
 	if err != nil {
 		return Verdict{}, fmt.Errorf("marshal review request: %w", err)
@@ -219,7 +260,12 @@ func (r *Reviewer) Review(ctx context.Context, agentName, intent, transcript str
 	if len(cr.Choices) == 0 {
 		return Verdict{}, fmt.Errorf("reviewer returned no choices")
 	}
-	return ParseVerdict(cr.Choices[0].Message.Content)
+	choice := cr.Choices[0]
+	verdict, err := ParseVerdict(choice.Message.Content)
+	if err != nil && (choice.FinishReason == "length" || choice.FinishReason == "max_tokens") {
+		return Verdict{}, fmt.Errorf("%w at max_tokens=%d: %s", ErrCutOff, r.maxTokens, err.Error())
+	}
+	return verdict, err
 }
 
 // ParseVerdict extracts the Verdict JSON from a model reply, tolerating models
@@ -227,11 +273,11 @@ func (r *Reviewer) Review(ctx context.Context, agentName, intent, transcript str
 func ParseVerdict(content string) (Verdict, error) {
 	raw := jsonextract.Object(content)
 	if raw == "" {
-		return Verdict{}, fmt.Errorf("no JSON object in reviewer reply")
+		return Verdict{}, fmt.Errorf("%w: no JSON object in reviewer reply", ErrUnparsable)
 	}
 	var v Verdict
 	if err := json.Unmarshal([]byte(raw), &v); err != nil {
-		return Verdict{}, fmt.Errorf("parse verdict: %w", err)
+		return Verdict{}, fmt.Errorf("%w: parse verdict: %w", ErrUnparsable, err)
 	}
 	if v.Confidence < 0 {
 		v.Confidence = 0

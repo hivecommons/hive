@@ -47,6 +47,10 @@ func stageTrackerCuesJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerMergedByText"),
 		jsFunc(t, html, "stageTrackerMergerText"),
 		jsFunc(t, html, "stageTrackerMergedByOf"),
+		jsConstLine(t, html, "STAGE_TRACKER_REPO_TINTS"),
+		jsFunc(t, html, "stageTrackerRepoTint"),
+		jsFunc(t, html, "stageTrackerRepoShort"),
+		jsFunc(t, html, "stageTrackerMergedRepoPillHtml"),
 		jsFunc(t, html, "stageTrackerMergedPopHtml"),
 		jsFunc(t, html, "stageTrackerPRKey"),
 		"let _stageTrackerEvents = {}; var _stageTrackerPRTitle = {};",
@@ -340,6 +344,7 @@ func stageTrackerCelebrateJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerMergedByText"),
 		jsFunc(t, html, "stageTrackerMergerText"),
 		jsFunc(t, html, "stageTrackerMergedByOf"),
+		jsFunc(t, html, "stageTrackerMergedRepoPillHtml"),
 		jsFunc(t, html, "stageTrackerMergedPopHtml"),
 		jsFunc(t, html, "stageTrackerMergedSync"),
 		jsFunc(t, html, "stageTrackerMergedHoldback"),
@@ -724,7 +729,7 @@ const split = stageTrackerMergeBanner({ key: 'o/r/pr#40', repo: 'o/r', number: 4
 assert.strictEqual(split.attrs['data-action'], 'hamBannerDismiss'); assert.strictEqual(split.attrs['data-arg-types'], 't');
 assert.ok(split.innerHTML.includes('<span class="merge-banner-title">fix: forty</span> <span class="merge-banner-meta">(review, by @clubanderson)</span>'), split.innerHTML);
 assert.ok(split.innerHTML.includes('title="fix: forty (review, by @clubanderson) · merged '), split.innerHTML);
-assert.ok(split.innerHTML.includes('data-action="hamBannerOpenLink" data-stop="1">Open on GitHub ↗</a>'), 'the link stops the tap from also dismissing: ' + split.innerHTML);
+assert.ok(split.innerHTML.includes('data-action="hamBannerOpenLink" data-stop="1">Open on github.com ↗</a>'), 'the link stops the tap from also dismissing: ' + split.innerHTML);
 split.remove();
 // Phone (≤480px): only the newest STAGE_TRACKER_MERGE_BANNER_PHONE_MAX banners
 // show; the older ones hide behind a "+N more" pill that opens the Merged

@@ -50,7 +50,7 @@ func TestStageTrackerRendersLiveClaimFromRecord_24247(t *testing.T) {
 		// Labels say claimed but no claim record names anyone: the label
 		// stage stands, and nothing invents a holder.
 		github.Issue{Repo: "acme/console", Number: 24, Title: "Label only", Labels: []string{"stage/020-claimed"}},
-		// A held issue stays "Open · on hold" whatever the claim record says.
+		// A held issue stays "Open · hold" whatever the claim record says.
 		github.Issue{Repo: "acme/console", Number: 25, Title: "Held", Labels: []string{"stage/010-actionable", "needs-human"}},
 		// A claim the live-claim filter chose not to honour stays actionable.
 		github.Issue{Repo: "acme/console", Number: 26, Title: "Cool-off", Labels: []string{"stage/010-actionable"},

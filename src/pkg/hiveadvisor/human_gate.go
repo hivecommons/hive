@@ -72,6 +72,7 @@ var gateReasons = map[string]gateReason{
 	"pr_gate_label":                 {"held by a gate label", "act on the gate labels or remove them"},
 	"hand_merge_required":           {"that only a person can merge", "merge the reviewed PRs by hand in %s"},
 	"ci_reporting_stalled":          {"with a required check GitHub still shows unfinished though its job finished", "look at the stuck check runs and re-run their jobs in %s"},
+	"merge_gate_failed_run":         {"held by the merge gate on a failed workflow run no required check reports, which the hive will not re-run", "re-run the failed workflow runs, or fix or close the PRs the merge gate holds in %s"},
 	"hive_pr_fix_stalled":           {"hive PRs stalled at 070 that nothing in the hive will fix", "request changes on, fix or close the stalled hive PRs in %s"},
 	"review_decision_required":      {"waiting for an approving review that branch protection requires", "approve PRs in %s"},
 	"run_checkpoint":                {"runs waiting at a checkpoint", "answer the run checkpoints"},
@@ -87,7 +88,7 @@ var gateReasons = map[string]gateReason{
 	// A review question a person answered whose required check still has
 	// not reported (hivecommons/hive#23468).
 	"review_answered_required_check_missing": {"whose review a person answered but a required check has not reported", "reconcile the missing required checks in %s"},
-	"hive_capability_gap":            {"delegated decision blocked by a hive capability gap", "address the hive capability gaps in %s"},
+	"hive_capability_gap":                    {"delegated decision blocked by a hive capability gap", "address the hive capability gaps in %s"},
 }
 
 // review_decision_required splits by the rule GitHub is waiting on

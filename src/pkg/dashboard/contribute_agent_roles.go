@@ -34,6 +34,11 @@ var roleClaimNeedsGrant = map[string]bool{
 	scheduler.RoleHiveDoctor: true,
 }
 
+// ownerAssignableClankerRoles are the roles an owner may assign from "Acting
+// as" that run on the ClankeR path (hub.clanker_agent_roles plus a per-login
+// hub.clanker_agent_grants entry) instead of the contributor-delegation path.
+var ownerAssignableClankerRoles = map[string]bool{"reviewer": true}
+
 var trustTierRank = map[string]int{
 	"newcomer":    0,
 	"advisor":     0,
@@ -132,6 +137,13 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 	// resolves, so a role it lists is never one admission calls unknown.
 	_, agent, ok := cfg.AgentForRole(role)
 	if !ok {
+		// A role an operator permitted for ClankeRs whose agent has since been
+		// removed is an orphan, not a typo: say so, so the refusal names what
+		// changed instead of calling a once-valid role unknown.
+		if clankerAgent && cfg.Hub.ClankerAgentRoleSet()[role] {
+			_, reason := cfg.ClankerAgentAllowedOnHive(c.profile.GitHubUsername, role)
+			return false, reason
+		}
 		return false, fmt.Sprintf("unknown agent role %q", role)
 	}
 	// Strict on purpose: admission is the security gate, so a disabled agent

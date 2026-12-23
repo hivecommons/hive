@@ -315,6 +315,19 @@ type ReviewVerdict struct {
 	DecisionAnsweredBy   string
 	DecisionAnsweredHead string
 	DecisionDirective    string
+	// VerifiedBundleHead is the head the verified review evidence bundle
+	// covers; VerifiedBundleComplete is true when every configured
+	// perspective posted a verdict for it; VerifiedBundleVerdict is that
+	// bundle's own aggregate reading (approve, changes_requested or
+	// requires_human). They come from the signed per-perspective bundle, not
+	// from review-verdicts.json, so a head whose evidence is complete and
+	// asks for changes is decided even when the artifact's aggregate lags
+	// (hivecommons/hive#25460). The stage engine advances only when
+	// VerifiedBundleHead equals the observation's own head, so a new head
+	// drops the advance until its bundle is complete.
+	VerifiedBundleHead     string
+	VerifiedBundleComplete bool
+	VerifiedBundleVerdict  string
 }
 
 // Decision directives, mirroring review.DecisionDirective*.

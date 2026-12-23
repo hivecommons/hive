@@ -20,6 +20,7 @@ type fakeCompanionService struct {
 	starts    []CompanionStartRequest
 	startUser string
 	audio     []string
+	segments  []string
 	owner     bool
 	after     int64
 	turns     []string
@@ -47,6 +48,16 @@ func (f *fakeCompanionService) CompanionAudio(_ context.Context, id, user string
 	if f.cerr != nil {
 		return nil, f.cerr
 	}
+	return map[string]any{"seq": seq, "duplicate": false}, nil
+}
+
+func (f *fakeCompanionService) CompanionSegment(_ context.Context, id, user string, asOwner bool, channel string, seq int, seg CompanionSegmentRequest) (any, error) {
+	f.cmu.Lock()
+	defer f.cmu.Unlock()
+	if f.cerr != nil {
+		return nil, f.cerr
+	}
+	f.segments = append(f.segments, fmt.Sprintf("%s/%s/%v/%s/%d/%d-%d/%s", id, user, asOwner, channel, seq, seg.StartMS, seg.EndMS, seg.Text))
 	return map[string]any{"seq": seq, "duplicate": false}, nil
 }
 
@@ -105,6 +116,7 @@ func TestCompanionRoutesNeedOwnerOrReadWriteAndTheFeature(t *testing.T) {
 		{http.MethodGet, "/api/companion/info"},
 		{http.MethodPost, "/api/companion/meetings"},
 		{http.MethodPost, "/api/companion/meetings/mtg-c1/audio?channel=mic&seq=0"},
+		{http.MethodPost, "/api/companion/meetings/mtg-c1/segments?channel=mic&seq=0"},
 		{http.MethodGet, "/api/companion/meetings/mtg-c1/replies"},
 		{http.MethodPost, "/api/companion/meetings/mtg-c1/end"},
 		{http.MethodPost, "/api/companion/meetings/mtg-c1/turn?channel=mic&seq=0&probability=0.5"},
@@ -154,6 +166,26 @@ func TestCompanionStartAudioRepliesEnd(t *testing.T) {
 		t.Fatalf("big chunk = %d", rec.Code)
 	}
 
+	// A text segment reaches the service with its channel, seq and body.
+	if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/segments?channel=mic&seq=2",
+		`{"start_ms":1200,"end_ms":2100,"speech_end_ms":1900,"text":"hello Betty"}`, "owner", true); rec.Code != http.StatusOK {
+		t.Fatalf("segment = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(f.segments) != 1 || f.segments[0] != "mtg-c1/ana/true/mic/2/1200-2100/hello Betty" {
+		t.Fatalf("segment call = %v", f.segments)
+	}
+	if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/segments?channel=mic&seq=2", "not json", "read-write", false); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad segment body = %d", rec.Code)
+	}
+	for _, q := range []string{"channel=mic", "channel=mic&seq=-1", "channel=mic&seq=x"} {
+		if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/segments?"+q, "{}", "read-write", false); rec.Code != http.StatusBadRequest {
+			t.Errorf("segment %q = %d", q, rec.Code)
+		}
+	}
+	if len(f.segments) != 1 {
+		t.Fatalf("bad segments reached the service: %v", f.segments)
+	}
+
 	if rec := companionRequest(s, http.MethodGet, "/api/companion/meetings/mtg-c1/replies?after=7", "", "read-write", false); rec.Code != http.StatusOK || f.after != 7 {
 		t.Fatalf("replies = %d after=%d", rec.Code, f.after)
 	}
@@ -185,6 +217,7 @@ func TestCompanionErrorsMapToStatuses(t *testing.T) {
 		for _, call := range []struct{ method, path string }{
 			{http.MethodPost, "/api/companion/meetings"},
 			{http.MethodPost, "/api/companion/meetings/mtg-c1/audio?channel=call&seq=1"},
+			{http.MethodPost, "/api/companion/meetings/mtg-c1/segments?channel=call&seq=1"},
 			{http.MethodGet, "/api/companion/meetings/mtg-c1/replies"},
 			{http.MethodPost, "/api/companion/meetings/mtg-c1/end"},
 		} {
@@ -202,6 +235,10 @@ func TestCompanionErrorsMapToStatuses(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.ExpectedSeq != 4 {
 		t.Fatalf("gap body = %s (%v)", rec.Body.String(), err)
+	}
+	rec = companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/segments?channel=call&seq=9", "{}", "read-write", false)
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.ExpectedSeq != 4 {
+		t.Fatalf("segment gap body = %s (%v)", rec.Body.String(), err)
 	}
 }
 

@@ -35,6 +35,7 @@ func testCIAwarenessPolicy() CIAwarenessPolicy {
 		Percentile:        90,
 		Margin:            10 * time.Minute,
 		MaxSoak:           6 * time.Hour,
+		MaxAdvisoryHold:   DefaultCIAwarenessMaxAdvisoryHold,
 		BlockOnFailedRuns: true,
 		HoldLabels:        []string{"needs-e2e"},
 		HoldTitleMarkers:  []string{"do not merge", "do-not-merge"},
@@ -69,19 +70,50 @@ func ciRun(id int64, workflowID int64, name, head, event, status, conclusion str
 	return run
 }
 
-// ciRunsFake serves the Actions run listings in front of another lane's
-// fixture and forwards every other request to it.
+// ciRunsFake serves the Actions run listings and the head's check-run
+// inventory in front of another lane's fixture and forwards every other
+// request to it.
 type ciRunsFake struct {
-	mu      sync.Mutex
-	runs    []map[string]any
-	lists   int
-	queries []string
+	mu       sync.Mutex
+	runs     []map[string]any
+	checks   []map[string]any
+	doChecks bool
+	lists    int
+	queries  []string
 }
 
 func (f *ciRunsFake) set(runs ...map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs = runs
+}
+
+// setChecks serves the head's check-run inventory. Only a fixture that calls
+// it intercepts the route: another lane's fixture keeps its own check runs.
+func (f *ciRunsFake) setChecks(checks ...map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checks = checks
+	f.doChecks = true
+}
+
+// servesChecks reports whether the fake owns the check-run route.
+func (f *ciRunsFake) servesChecks() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.doChecks
+}
+
+// ciCheckRun is one GitHub check run as the Checks API serves it: suite links
+// it to the workflow run that produced it.
+func ciCheckRun(name string, suite int64) map[string]any {
+	return map[string]any{
+		"id":          suite*100 + int64(len(name)),
+		"name":        name,
+		"status":      "completed",
+		"conclusion":  "success",
+		"check_suite": map[string]any{"id": suite},
+	}
 }
 
 func (f *ciRunsFake) wrap(t *testing.T, inner *httptest.Server) *httptest.Server {
@@ -94,6 +126,10 @@ func (f *ciRunsFake) wrap(t *testing.T, inner *httptest.Server) *httptest.Server
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/actions/") && strings.HasSuffix(r.URL.Path, "/runs") {
 			f.serve(w, r)
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/commits/") && strings.HasSuffix(r.URL.Path, "/check-runs") && f.servesChecks() {
+			f.serveChecks(w)
 			return
 		}
 		proxy.ServeHTTP(w, r)
@@ -129,6 +165,13 @@ func (f *ciRunsFake) serve(w http.ResponseWriter, r *http.Request) {
 		out = append(out, run)
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(out), "workflow_runs": out})
+}
+
+func (f *ciRunsFake) serveChecks(w http.ResponseWriter) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queries = append(f.queries, "/check-runs")
+	_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(f.checks), "check_runs": f.checks})
 }
 
 func TestCIRunsReason(t *testing.T) {
@@ -243,10 +286,236 @@ func TestCIRunsReason(t *testing.T) {
 			if tc.policy != nil {
 				tc.policy(&p)
 			}
-			if got := ciRunsReason(tc.runs, p); got != tc.want {
+			got, released := ciRunsReason(tc.runs, ciHeadChecks{}, nil, false, p, at)
+			if got != tc.want {
 				t.Fatalf("ciRunsReason = %q, want %q", got, tc.want)
 			}
+			if len(released) != 0 {
+				t.Fatalf("ciRunsReason released %v without a check inventory, want none", released)
+			}
 		})
+	}
+}
+
+// ciRunWithSuite is ciRun with the check suite its check runs carry, which is
+// how the gate matches a run to the checks it produced.
+func ciRunWithSuite(id, workflowID int64, name, head, event, status, conclusion string, started time.Time, took time.Duration, suite int64) map[string]any {
+	run := ciRun(id, workflowID, name, head, event, status, conclusion, started, took)
+	run["check_suite_id"] = suite
+	return run
+}
+
+func decodeCIRuns(t *testing.T, raw ...map[string]any) []*gh.WorkflowRun {
+	t.Helper()
+	var runs []*gh.WorkflowRun
+	for _, r := range raw {
+		b, _ := json.Marshal(r)
+		var run gh.WorkflowRun
+		if err := json.Unmarshal(b, &run); err != nil {
+			t.Fatal(err)
+		}
+		runs = append(runs, &run)
+	}
+	return runs
+}
+
+func ciCheckInventory(suites map[int64][]string) ciHeadChecks {
+	if suites == nil {
+		return ciHeadChecks{}
+	}
+	return ciHeadChecks{known: true, bySuite: suites}
+}
+
+// TestCIRunsReasonAdvisoryBound: a run whose workflow produced no check in the
+// repository's required set holds at most max_advisory_hold_minutes, a
+// required run holds without bound, a run that produced no check on the head
+// holds nothing, and ignore_workflows still short-circuits. The reported case
+// is hivecommons/pluk#584: a green, approved head held by an advisory
+// "Mutation" run.
+func TestCIRunsReasonAdvisoryBound(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	now := at.Add(12 * time.Minute)
+	required := map[string]bool{"build": true}
+	suites := map[int64][]string{
+		11: {"build"},
+		12: {"mutation"},
+		14: {"build", "mutation"},
+	}
+	for _, tc := range []struct {
+		name          string
+		runs          []map[string]any
+		checks        ciHeadChecks
+		required      map[string]bool
+		requiredKnown bool
+		policy        func(p *CIAwarenessPolicy)
+		want          string
+		wantReleased  int
+	}{
+		{
+			name:          "required run holds past the bound",
+			runs:          []map[string]any{ciRunWithSuite(1, 9, "build", "h", "pull_request", "in_progress", "", at.Add(-2*time.Hour), 0, 11)},
+			checks:        ciCheckInventory(suites),
+			required:      required,
+			requiredKnown: true,
+			want:          "ci-in-flight:build",
+		},
+		{
+			name:          "advisory run holds under the bound",
+			runs:          []map[string]any{ciRunWithSuite(2, 9, "mutation", "h", "pull_request", "in_progress", "", now.Add(-12*time.Minute), 0, 12)},
+			checks:        ciCheckInventory(suites),
+			required:      required,
+			requiredKnown: true,
+			want:          "ci-in-flight:mutation (advisory, held 12m/30m)",
+		},
+		{
+			name:          "advisory run releases after the bound",
+			runs:          []map[string]any{ciRunWithSuite(2, 9, "mutation", "h", "pull_request", "in_progress", "", now.Add(-50*time.Minute), 0, 12)},
+			checks:        ciCheckInventory(suites),
+			required:      required,
+			requiredKnown: true,
+			want:          "",
+			wantReleased:  1,
+		},
+		{
+			name: "a required run still holds when an advisory run is released",
+			runs: []map[string]any{
+				ciRunWithSuite(1, 9, "build", "h", "pull_request", "in_progress", "", at.Add(-2*time.Hour), 0, 11),
+				ciRunWithSuite(2, 9, "mutation", "h", "pull_request", "in_progress", "", now.Add(-50*time.Minute), 0, 12),
+			},
+			checks:        ciCheckInventory(suites),
+			required:      required,
+			requiredKnown: true,
+			want:          "ci-in-flight:build",
+			wantReleased:  1,
+		},
+		{
+			name:          "a run that produced no check on the head holds nothing",
+			runs:          []map[string]any{ciRunWithSuite(2, 9, "deploy", "h", "workflow_dispatch", "in_progress", "", now, 0, 99)},
+			checks:        ciCheckInventory(suites),
+			required:      required,
+			requiredKnown: true,
+			want:          "",
+		},
+		{
+			name: "required and advisory in flight name both, required first",
+			runs: []map[string]any{
+				ciRunWithSuite(1, 9, "build", "h", "pull_request", "in_progress", "", at.Add(-2*time.Hour), 0, 11),
+				ciRunWithSuite(2, 9, "mutation", "h", "pull_request", "in_progress", "", now.Add(-5*time.Minute), 0, 12),
+			},
+			checks:        ciCheckInventory(suites),
+			required:      required,
+			requiredKnown: true,
+			want:          "ci-in-flight:build,mutation (advisory, held 5m/30m)",
+		},
+		{
+			name:          "an unknown required set keeps the unbounded hold",
+			runs:          []map[string]any{ciRunWithSuite(2, 9, "mutation", "h", "workflow_dispatch", "in_progress", "", at.Add(-2*time.Hour), 0, 12)},
+			checks:        ciCheckInventory(suites),
+			required:      nil,
+			requiredKnown: false,
+			want:          "ci-in-flight:mutation",
+		},
+		{
+			name:          "an unreadable inventory keeps the unbounded hold",
+			runs:          []map[string]any{ciRunWithSuite(2, 9, "mutation", "h", "workflow_dispatch", "in_progress", "", at.Add(-2*time.Hour), 0, 12)},
+			checks:        ciHeadChecks{},
+			required:      required,
+			requiredKnown: true,
+			want:          "ci-in-flight:mutation",
+		},
+		{
+			name:          "ignore_workflows still short-circuits",
+			runs:          []map[string]any{ciRunWithSuite(2, 9, "mutation", "h", "pull_request", "in_progress", "", now.Add(-5*time.Minute), 0, 12)},
+			checks:        ciCheckInventory(suites),
+			required:      required,
+			requiredKnown: true,
+			policy:        func(p *CIAwarenessPolicy) { p.IgnoreWorkflows = []string{"mutation"} },
+			want:          "",
+		},
+		{
+			name:          "a failed advisory run still blocks via block_on_failed_runs",
+			runs:          []map[string]any{ciRunWithSuite(2, 9, "mutation", "h", "pull_request", "completed", "failure", now.Add(-2*time.Hour), time.Hour, 12)},
+			checks:        ciCheckInventory(suites),
+			required:      required,
+			requiredKnown: true,
+			want:          "ci-failed-run:mutation=failure",
+		},
+		{
+			name:          "the configured bound is the one named",
+			runs:          []map[string]any{ciRunWithSuite(2, 9, "mutation", "h", "pull_request", "in_progress", "", now.Add(-12*time.Minute), 0, 12)},
+			checks:        ciCheckInventory(suites),
+			required:      required,
+			requiredKnown: true,
+			policy:        func(p *CIAwarenessPolicy) { p.MaxAdvisoryHold = 90 * time.Minute },
+			want:          "ci-in-flight:mutation (advisory, held 12m/90m)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testCIAwarenessPolicy()
+			if tc.policy != nil {
+				tc.policy(&p)
+			}
+			got, released := ciRunsReason(decodeCIRuns(t, tc.runs...), tc.checks, tc.required, tc.requiredKnown, p, now)
+			if got != tc.want {
+				t.Fatalf("ciRunsReason = %q, want %q", got, tc.want)
+			}
+			if len(released) != tc.wantReleased {
+				t.Fatalf("released %v, want %d", released, tc.wantReleased)
+			}
+			if tc.wantReleased > 0 && released[0].Bound != p.MaxAdvisoryHold {
+				t.Fatalf("released bound = %v, want %v", released[0].Bound, p.MaxAdvisoryHold)
+			}
+		})
+	}
+}
+
+// TestCIAwarenessGateAdvisoryBound reads the head's check-run inventory: a run
+// whose workflow produced no required check is released at the bound with the
+// release logged once, while a required run is not.
+func TestCIAwarenessGateAdvisoryBound(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	fake := &ciRunsFake{}
+	inner := httptest.NewServer(http.NotFoundHandler())
+	defer inner.Close()
+	api := fake.wrap(t, inner)
+	now := at.Add(12 * time.Minute)
+	e := New(hgithub.NewClient("token", "acme", []string{"widget"}, nil, api.URL), Options{Now: func() time.Time { return now }})
+	enableCIAwareness(e, testCIAwarenessPolicy())
+	e.SetRequiredChecks(map[string]bool{"build": true})
+	fake.set(
+		ciRunWithSuite(1, 9, "build", "sha7", "pull_request", "in_progress", "", at, 0, 11),
+		ciRunWithSuite(2, 9, "Mutation", "sha7", "pull_request", "in_progress", "", at, 0, 12),
+	)
+	fake.setChecks(ciCheckRun("build", 11), ciCheckRun("mutation", 12))
+
+	reason, err := e.ciAwarenessMergeGate(context.Background(), "acme", "widget", nil, "sha7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "ci-in-flight:build,Mutation (advisory, held 12m/30m)"; reason != want {
+		t.Fatalf("reason = %q, want %q", reason, want)
+	}
+	if detail := ciAwarenessRefusalDetail(reason); !strings.Contains(detail, "max_advisory_hold_minutes") {
+		t.Fatalf("relay detail = %q, want the advisory bound named", detail)
+	}
+
+	// Past the bound the advisory run is released and the merge proceeds on
+	// the required checks; the release is recorded once for the log.
+	now = at.Add(45 * time.Minute)
+	fake.set(ciRunWithSuite(2, 9, "Mutation", "sha7", "pull_request", "in_progress", "", at, 0, 12))
+	reason, err = e.ciAwarenessMergeGate(context.Background(), "acme", "widget", nil, "sha7")
+	if err != nil || reason != "" {
+		t.Fatalf("reason=%q err=%v, want the required checks to carry the merge", reason, err)
+	}
+	reason, _ = e.ciAwarenessMergeGate(context.Background(), "acme", "widget", nil, "sha7")
+	if reason != "" {
+		t.Fatalf("second pass reason = %q, want the advisory hold still released", reason)
+	}
+	e.ciAwarenessCache.mu.Lock()
+	releases := len(e.ciAwarenessCache.released)
+	e.ciAwarenessCache.mu.Unlock()
+	if releases != 1 {
+		t.Fatalf("logged releases = %d, want the advisory release logged once", releases)
 	}
 }
 

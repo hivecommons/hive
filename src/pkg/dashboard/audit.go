@@ -23,7 +23,38 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
+// auditLogPath is the production audit log location. It is a var (not a
+// const) only so tests can redirect it away from the real /data/audit.jsonl
+// (#8545), and it is read by background goroutines that outlive their own
+// test — the stall-fallback sweep spawned by UpdateStatusIfFresh reads it
+// through HasOnDiskLog after its test has returned. Every access therefore
+// goes through auditLogFilePath/setAuditLogPathForTest, which guard it with
+// auditLogPathMu: a bare read racing a later test's redirect is a data race
+// under the shuffled -race suite (run 50892486875).
 var auditLogPath = "/data/audit.jsonl"
+
+var auditLogPathMu sync.RWMutex
+
+// auditLogFilePath returns the current audit log path.
+func auditLogFilePath() string {
+	auditLogPathMu.RLock()
+	defer auditLogPathMu.RUnlock()
+	return auditLogPath
+}
+
+// setAuditLogPathForTest points the audit log at path and returns a func
+// that restores the previous path.
+func setAuditLogPathForTest(path string) func() {
+	auditLogPathMu.Lock()
+	prev := auditLogPath
+	auditLogPath = path
+	auditLogPathMu.Unlock()
+	return func() {
+		auditLogPathMu.Lock()
+		auditLogPath = prev
+		auditLogPathMu.Unlock()
+	}
+}
 
 const (
 	auditMaxSizeMB    = 5
@@ -336,14 +367,15 @@ func newAuditLog() *AuditLog {
 
 	dir := "/data"
 	if _, err := os.Stat(dir); err == nil {
+		logPath := auditLogFilePath()
 		// initWriterLease must run before loadFromDisk: acquiring the lease
 		// merges orphaned spill files into audit.jsonl, and loadFromDisk is
 		// the only replay of that file into the in-memory ring.
-		a.initWriterLease(auditLogPath, auditWriterID())
+		a.initWriterLease(logPath, auditWriterID())
 		a.loadFromDisk()
-		a.loadPRThroughputCounters(prThroughputCountersPath, auditLogPath)
-		a.loadConsolidatorCounters(consolidatorCountersPath, auditLogPath)
-		a.startChain(auditLogPath)
+		a.loadPRThroughputCounters(prThroughputCountersPath, logPath)
+		a.loadConsolidatorCounters(consolidatorCountersPath, logPath)
+		a.startChain(logPath)
 		go a.runWriterLease(a.stopLease)
 	}
 
@@ -351,7 +383,7 @@ func newAuditLog() *AuditLog {
 }
 
 func (a *AuditLog) loadFromDisk() {
-	a.loadFromDiskPath(auditLogPath)
+	a.loadFromDiskPath(auditLogFilePath())
 }
 
 // parseAuditLine is the single accept-rule for a persisted audit line, shared
@@ -574,7 +606,7 @@ func (a *AuditLog) ActionsWithPrefixSince(since time.Time, prefix, filePath stri
 // match (callers that pass it must guarantee every matching line contains it).
 func (a *AuditLog) actionsSince(since time.Time, match func(action string) bool, lineHint []byte, filePath string) []AuditEntry {
 	if filePath == "" {
-		filePath = auditLogPath
+		filePath = auditLogFilePath()
 	}
 	var out []AuditEntry
 	for _, path := range auditLogFiles(filePath) {
@@ -636,7 +668,7 @@ func (a *AuditLog) RecentWithPrefixSince(since time.Time, prefix string) []Audit
 // files or must fall back to the ring.
 func (a *AuditLog) HasOnDiskLog(filePath string) bool {
 	if filePath == "" {
-		filePath = auditLogPath
+		filePath = auditLogFilePath()
 	}
 	return len(auditLogFiles(filePath)) > 0
 }

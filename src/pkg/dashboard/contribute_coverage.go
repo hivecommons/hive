@@ -185,10 +185,16 @@ func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentIte
 		seen[key] = true
 		items = append(items, frontendClankerItem(t, fallbackKind))
 	}
-	add(c.currentTask, "task")
+	// Fix tasks first: when the primary task and a fix task share a target
+	// (a review or eval assignment on the same PR the relay is also fixing),
+	// the fix-pr row must win the per-target dedupe. The roster is the board
+	// chip's input, and a primary-task row there would report the runner as
+	// anything-but-the-fixer — the same first-match masking the holder
+	// lookup guards against (stageTrackerRunHolderFor).
 	for _, t := range c.fixTasks {
 		add(t, "fix-pr")
 	}
+	add(c.currentTask, "task")
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Repo != items[j].Repo {
 			return items[i].Repo < items[j].Repo
@@ -260,8 +266,16 @@ func frontendClankerItem(t *WSTaskAssign, fallbackKind string) FrontendClankerAg
 	if url == "" {
 		url = clankerFallbackItemURL(t, kind == taskKindFixPR || kind == "pr")
 	}
+	// The state word is the runner's work, not its transport: a fix-pr task
+	// is remediation, and the board's PR-in-progress chevron calls the same
+	// pickup "Remediating". Keeping the two words equal is what lets an
+	// operator match a board chip to a row in the left menu.
+	state := "working"
+	if kind == taskKindFixPR {
+		state = codeStateRemediating
+	}
 	return FrontendClankerAgentItem{
-		Repo: t.Repo, Number: t.Number, Kind: kind, State: "working",
+		Repo: t.Repo, Number: t.Number, Kind: kind, State: state,
 		Title: t.Title, URL: url, TaskID: t.TaskID,
 	}
 }
@@ -296,6 +310,11 @@ func (h *ContributeWSHub) ClankerAgents(now time.Time) []FrontendClankerAgent {
 		}
 		return out[i].Instance < out[j].Instance
 	})
+	// Drain mode holds producer Clankers too; every reader of these rows
+	// (status poll, SSE frames) sees the same mark (hivecommons/hive#26131).
+	stampClankerProducerDrain(out, h.producerDrainConfig(), now)
+	// The governor's cadence for each row's role (hivecommons/hive#26195).
+	h.roleCadenceServer().stampClankerRoleCadence(out, now)
 	return out
 }
 
@@ -367,7 +386,9 @@ func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
 //     (contribute_quota_hold.go): task selection hands it nothing until the
 //     quota is back, whether or not the relay reported a quota hold itself;
 //   - its identity has not used up its hourly or daily task allowance
-//     (hub.tier_limits max_per_hour / max_per_day for its trust tier). Task
+//     (hub.tier_limits max_per_hour / max_per_day for its trust tier; a
+//     Clanker-run agent is sized by its grant and has no such allowance, see
+//     tierMeterKey). Task
 //     selection refuses such a relay with hourly_limit / daily_limit until the
 //     window rolls, so it takes nothing in the meantime. The check is
 //     tierRateLimitReached, the same function selection refuses with, so the
@@ -430,11 +451,15 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 		// applies the Clanker admission instead of treating the demoted
 		// connection as an ordinary relay (which the flag-only check would).
 		admittedClanker := c.clankerAgent || c.clankerAgentAdmitted
+		// The key the rate allowance is counted under: empty for a
+		// Clanker-run agent, which hub.tier_limits do not meter
+		// (tierMeterKey), exactly as selection reads it.
+		meterKey := tierMeterKeyLocked(c)
 		c.mu.Unlock()
 		if role == "" || !fresh || login == "" || notTakingWork || queueEmpty {
 			continue
 		}
-		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), account: accountOf(c), tier: tier, conn: c, clanker: admittedClanker})
+		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), account: meterKey, tier: tier, conn: c, clanker: admittedClanker})
 	}
 	h.mu.RUnlock()
 

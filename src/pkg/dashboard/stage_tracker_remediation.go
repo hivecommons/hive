@@ -52,6 +52,76 @@ type StageTrackerRemediation struct {
 	Head string `json:"head,omitempty"`
 }
 
+// stageTrackerRunHolder is the live runner the status payload reports holding
+// repo#number. status.ClankerAgents is the SAME roster the left menu renders
+// (relay sockets plus presence heartbeats), so a board chip built from it can
+// only name a worker the panel also lists. It is evidence for a display word,
+// never a claim and never authority.
+type stageTrackerRunHolder struct {
+	Login     string
+	Role      string
+	Kind      string
+	State     string
+	Transport string
+	Instance  string
+}
+
+// stageTrackerRunHolderFor finds the live runner reporting repo#number, or
+// nil when nobody does. A reviewer holding the same PR for review is a runner
+// on the item but not on its fix, and the roster sorts role-ascending, so a
+// reviewer row can sort ahead of the fixer's row on the same PR. The scan
+// therefore keeps going past a non-remediating match and returns the first
+// row remediating() accepts — the fix holder — falling back to the first
+// match only when no row reports the fix, so a live fixer is never masked
+// into "unclaimed" by a reviewer on the same item.
+func stageTrackerRunHolderFor(status *StatusPayload, repo string, number int) *stageTrackerRunHolder {
+	if status == nil || number <= 0 || strings.TrimSpace(repo) == "" {
+		return nil
+	}
+	var first *stageTrackerRunHolder
+	for _, a := range status.ClankerAgents {
+		for _, it := range a.Items {
+			if it.Number != number || !strings.EqualFold(strings.TrimSpace(it.Repo), strings.TrimSpace(repo)) {
+				continue
+			}
+			holder := &stageTrackerRunHolder{
+				Login: a.Login, Role: a.Role, Kind: it.Kind, State: it.State,
+				Transport: a.Transport, Instance: a.Instance,
+			}
+			if first == nil {
+				first = holder
+			}
+			if holder.remediating() {
+				return holder
+			}
+		}
+	}
+	return first
+}
+
+// remediating reports whether the holder's reported work is the fix itself:
+// a fix-pr task, or an item the runner itself calls "remediating". A review
+// row on the same PR is not the fix.
+func (h *stageTrackerRunHolder) remediating() bool {
+	if h == nil {
+		return false
+	}
+	return strings.EqualFold(h.State, codeStateRemediating) || strings.EqualFold(h.Kind, taskKindFixPR)
+}
+
+// name is the holder as the board names it, e.g. "@alice's guide clanker".
+// The role is what the left menu groups by, so the two surfaces name the same
+// worker, not just the same person.
+func (h *stageTrackerRunHolder) name() string {
+	if h == nil || h.Login == "" {
+		return ""
+	}
+	if role := strings.TrimSpace(h.Role); role != "" {
+		return "@" + h.Login + "'s " + role + " clanker"
+	}
+	return "@" + h.Login + "'s clanker"
+}
+
 // stageTrackerRedSince reports when the current head's latest red signal
 // (review changes requested, CI failing) began. A 07x row with no red
 // activity recorded on its head is red since it entered the stage.
@@ -91,8 +161,13 @@ const stageTrackerFixRequestedWord = "Fix requested"
 // or review verdict, which is the CI / Review chevron's information and
 // stays in the detail (hivecommons/hive#16643).
 const (
-	prProgressUnassignedWord = "Unassigned"
-	prProgressFixOwedWord    = "fix owed"
+	// prProgressNeedsRemediationWord is the truthful word for a red PR no
+	// live runner reports holding: the findings are real, the pickup is not.
+	// It never implies a worker is on the row, and the caption appends
+	// "unclaimed" so the board and the left menu agree that nobody holds it.
+	prProgressNeedsRemediationWord = "Needs remediation"
+	prProgressFixOwedWord          = "fix owed"
+	prProgressUnclaimedSuffix      = " · unclaimed"
 )
 
 // stageTrackerRemediationEvidence is the one place pickup evidence is read.
@@ -316,6 +391,15 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 	if !redSince.IsZero() {
 		redAt = " at " + redSince.UTC().Format(time.RFC3339)
 	}
+	// A holder is a LIVE runner reporting the item in the roster the left menu
+	// renders, or a hive fix kick the tracker itself observed running (a fix
+	// dispatch record, or a working agent's current action on the PR). A claim
+	// ledger entry, a claim comment or a fix-queue in-flight flag is evidence
+	// that somebody ONCE picked the item up; it is not proof that anybody
+	// holds it now, which is exactly the gap the operator reported.
+	holder := stageTrackerRunHolderFor(status, it.Repo, it.Number)
+	liveHiveKick := ev != nil && ev.Kind == remediationKindKick && (ev.Source == "fix-dispatch" || ev.Source == "agent-now")
+	held := (holder != nil && holder.remediating()) || liveHiveKick
 	switch {
 	case deferral != nil && !stageTrackerPickupAfter(ev, deferral):
 		// The hive decided this head: its deferral and successors are the
@@ -332,9 +416,34 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 		out.Detail = ev.Actor + " pushed " + stageTrackerShortSHA(ev.Head) + " after the " + strings.ToLower(redWord) + " signal" + redAt +
 			"; CI and the re-review on the new head decide whether it stands (evidence: push, " + ev.Source + ")."
 		it.DisplayColumn = trackerNumberReviewPending
+	case ev != nil && !held:
+		// Pickup evidence with no live holder: a claim or kick was recorded
+		// (a claim ledger row, a claim comment, a fix-queue task left
+		// in-flight), but no relay socket or presence heartbeat reports
+		// holding the item. Say so plainly instead of implying a worker: the
+		// board and the left menu then agree that nobody is on it.
+		next := stageTrackerNextRemediator(it, fixer)
+		out = &StageTrackerActivity{Head: it.Head, State: codeStateUnassigned, Actor: ev.Actor, Source: "no-live-holder", Since: timePtr(redSince)}
+		if redSince.IsZero() {
+			out.Since = nil
+		}
+		out.Caption = prProgressNeedsRemediationWord + prProgressUnclaimedSuffix + " · next: " + next
+		what := map[string]string{remediationKindKick: "a hive fix kick", remediationKindClaim: "a clanker claim", remediationKindComment: "an acknowledgment"}[ev.Kind]
+		out.Detail = redWord + redAt + "; " + what + " was recorded (evidence: " + ev.Kind + ", " + ev.Source
+		if ev.Since != nil {
+			out.Detail += ", since " + ev.Since.UTC().Format(time.RFC3339)
+		}
+		out.Detail += "), but no live relay or presence heartbeat reports holding this item now. It reads Remediating again when a runner announces it, a hive fix kick starts or " + next + " pushes."
+		it.DisplayColumn = trackerNumberPRInProgress
 	case ev != nil:
 		out = &StageTrackerActivity{Head: it.Head, State: codeStateRemediating, Actor: ev.Actor, Source: ev.Source, Since: ev.Since, ObservedAt: timePtr(now), Active: true}
-		out.Caption = "Remediating · " + ev.Actor
+		// Name the live holder when there is one, in the same words the left
+		// menu groups by ("@login's <role> clanker"), so a board chip and a
+		// panel row cannot describe the same claim differently.
+		out.Caption = stageTrackerRemediatingWord + " · " + ev.Actor
+		if holder != nil && holder.remediating() {
+			out.Caption = stageTrackerRemediatingWord + " · " + holder.name()
+		}
 		if age := stageTrackerShortAge(ev.Since, now); age != "" {
 			out.Caption += " · " + age
 		}
@@ -346,6 +455,13 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 		if ev.Since != nil {
 			out.Detail += ", since " + ev.Since.UTC().Format(time.RFC3339)
 		}
+		if holder != nil && holder.remediating() {
+			heldBy := holder.name()
+			if holder.Instance != "" {
+				heldBy += " (" + holder.Instance + ")"
+			}
+			out.Detail += "; held now by " + heldBy + " in the live worker roster"
+		}
 		out.Detail += ")."
 		it.DisplayColumn = trackerNumberPRInProgress
 	case out.State == "waiting_owner":
@@ -353,6 +469,11 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 		// word (CI failing / changes requested) is the CI or Review
 		// chevron's and rides only in the detail (hivecommons/hive#16643).
 		out.Caption = strings.Replace(out.Caption, " · not observed coding", " · "+prProgressFixOwedWord, 1)
+		if holder != nil && holder.remediating() {
+			out.Caption += " · " + holder.name()
+		} else {
+			out.Caption += prProgressUnclaimedSuffix
+		}
 		out.Detail = redWord + redAt + "; no push, claim or fix kick seen since. A new head from @" + it.Author + ", a clanker claim or a hive adoption would move it."
 		it.DisplayColumn = trackerNumberPRInProgress
 	default:
@@ -361,7 +482,17 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 		if redSince.IsZero() {
 			out.Since = nil
 		}
-		out.Caption = prProgressUnassignedWord
+		out.Caption = prProgressNeedsRemediationWord + prProgressUnclaimedSuffix
+		// The 2026-12-20 role-work incident: "Unassigned" beside a non-empty
+		// role-work lane read as available work. A covering PR names the
+		// issues it holds back ("covers #152, #25245 +1"), so the operator
+		// can tell the work behind it is not on offer. An issue the ladder
+		// withholds never reaches this caption — remediation runs on PR rows
+		// only (stageTrackerApplyWithheld marks issue rows) — its row wears
+		// the "held back · …" chip instead.
+		if covers := stageTrackerCoveredIssueWord(it); covers != "" {
+			out.Caption += " · " + covers
+		}
 		if r := it.Rework; r != nil && r.Evidence == reworkEvidenceQueued && r.Actor != "" {
 			out.Caption += fmt.Sprintf(" · fixer queued, %d ahead", r.Ahead)
 			next = "@" + r.Actor + "'s clanker"
@@ -376,7 +507,8 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 	it.CodeActivity = out
 	if it.Stage == trackerNumberFixing && it.Superseded == nil &&
 		(it.Caption == "" || strings.HasPrefix(it.Caption, "Waiting for fixer") || strings.HasPrefix(it.Caption, "New head pushed") ||
-			strings.HasPrefix(it.Caption, "Remediating") || strings.HasPrefix(it.Caption, "Fixing") || strings.HasPrefix(it.Caption, prProgressDeferredWord)) {
+			strings.HasPrefix(it.Caption, stageTrackerRemediatingWord) || strings.HasPrefix(it.Caption, prProgressNeedsRemediationWord) ||
+			strings.HasPrefix(it.Caption, "Fixing") || strings.HasPrefix(it.Caption, prProgressDeferredWord)) {
 		it.Caption = out.Caption
 	}
 }

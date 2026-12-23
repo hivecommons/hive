@@ -297,6 +297,25 @@ func enforceHoldGuard(
 				"recorded_head", rec.HeadSHA, "current_head", pr.HeadSHA, "approver", login)
 			continue
 		}
+		// A trusted merger's standing GitHub Approve of the exact current
+		// head is the review the guard asks for (#25725). It is read straight
+		// from the PR's reviews, so it needs no guard notice or gate-lift
+		// provenance: a moved head they approved is not drift. Bot, hive and
+		// untrusted approvals, other heads and unreadable reviews never
+		// count and fall through to the lift-provenance check below.
+		if prReads != nil && cfg != nil && pr.HeadSHA != "" {
+			login, ok, err := prReads.HoldGuardHeadApproval(ctx, pr.Repo, pr.Number, pr.HeadSHA, trustedMergerFunc(cfg))
+			if err != nil {
+				logger.Warn("hold guard: could not read approvals; treating moved head as drift",
+					"repo", repo, "pr", pr.Number, "error", err)
+			} else if ok {
+				store.Clear(repo, pr.Number)
+				logger.Info("hold guard: current head approved on GitHub by a trusted merger; head accepted",
+					"repo", repo, "pr", pr.Number,
+					"recorded_head", rec.HeadSHA, "current_head", pr.HeadSHA, "approver", login)
+				continue
+			}
+		}
 		if prReads != nil {
 			// A trusted human who removed the gate label AFTER the current
 			// head arrived reviewed the head that is on the branch now; an

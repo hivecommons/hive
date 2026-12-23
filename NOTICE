@@ -694,9 +694,9 @@ SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/charmbracelet/x/ansi
-Version:  v0.12.0
+Version:  v0.12.1
 License:  MIT
-Source:   https://github.com/charmbracelet/x/blob/ansi/v0.12.0/ansi/LICENSE
+Source:   https://github.com/charmbracelet/x/blob/ansi/v0.12.1/ansi/LICENSE
 
 MIT License
 
@@ -2136,9 +2136,9 @@ Source:   https://github.com/hivecommons/colony/blob/v0.4.0/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/klauspost/compress
-Version:  v1.20.4
+Version:  v1.21.0
 License:  Apache-2.0
-Source:   https://github.com/klauspost/compress/blob/v1.20.4/LICENSE
+Source:   https://github.com/klauspost/compress/blob/v1.21.0/LICENSE
 
 Copyright (c) 2012 The Go Authors. All rights reserved.
 Copyright (c) 2019 Klaus Post. All rights reserved.
@@ -3064,9 +3064,9 @@ Source:   https://github.com/nats-io/nats.go/blob/v1.55.0/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/nats-io/nkeys
-Version:  v0.4.17
+Version:  v0.5.1
 License:  Apache-2.0
-Source:   https://github.com/nats-io/nkeys/blob/v0.4.17/LICENSE
+Source:   https://github.com/nats-io/nkeys/blob/v0.5.1/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -4056,9 +4056,11 @@ Source:   https://github.com/tuna-os/ccleft/blob/b243120bfda2/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/vektah/gqlparser/v2
-Version:  v2.5.30
+Version:  v2.5.67
 License:  MIT
-Source:   https://github.com/vektah/gqlparser/blob/v2.5.30/LICENSE
+Source:   https://github.com/vektah/gqlparser/blob/v2.5.67/LICENSE
+
+MIT License
 
 Copyright (c) 2018 Adam Scarr
 
@@ -6816,9 +6818,9 @@ limitations under the License.
 -----------------------------------------------------------------------------
 
 Package:  golang.org/x/crypto
-Version:  v0.60.0
+Version:  v0.61.0
 License:  BSD-3-Clause
-Source:   https://cs.opensource.google/go/x/crypto/+/v0.60.0:LICENSE
+Source:   https://cs.opensource.google/go/x/crypto/+/v0.61.0:LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -7026,9 +7028,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  golang.org/x/sys
-Version:  v0.50.0
+Version:  v0.51.0
 License:  BSD-3-Clause
-Source:   https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE
+Source:   https://cs.opensource.google/go/x/sys/+/v0.51.0:LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -7061,9 +7063,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  golang.org/x/text
-Version:  v0.44.0
+Version:  v0.45.0
 License:  BSD-3-Clause
-Source:   https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE
+Source:   https://cs.opensource.google/go/x/text/+/v0.45.0:LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -7551,9 +7553,9 @@ Source:   https://github.com/googleapis/go-genproto/blob/8a89bd6388cc/googleapis
 -----------------------------------------------------------------------------
 
 Package:  google.golang.org/grpc
-Version:  v1.85.1
+Version:  v1.86.0
 License:  Apache-2.0
-Source:   https://github.com/grpc/grpc-go/blob/v1.85.1/LICENSE
+Source:   https://github.com/grpc/grpc-go/blob/v1.86.0/LICENSE
 
 
                                  Apache License

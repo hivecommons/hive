@@ -132,11 +132,15 @@ func wireMeetingsManager(cfg *config.Config, sup quorumSupervisor, audit func(us
 		return nil, nil
 	}
 	mgr, err := meetings.NewManager(meetings.Options{
-		Store:        store,
-		Quorum:       meetings.NewClient(sup.BaseURL(), sup.Token(), nil),
-		BotName:      cfg.Meetings.BotNameOrDefault(),
-		ConsentText:  cfg.Meetings.ConsentTextOrDefault(),
-		LeavePhrases: cfg.Meetings.Persona.Resolve().LeavePhrases,
+		Store:       store,
+		Quorum:      meetings.NewClient(sup.BaseURL(), sup.Token(), nil),
+		BotName:     cfg.Meetings.BotNameOrDefault(),
+		ConsentText: cfg.Meetings.ConsentTextOrDefault(),
+		// The companion consent notice variant (meetings.companion_consent):
+		// the default listening-only notice, or the one that also names
+		// recording retention and fixture use (#25783).
+		CompanionConsent: cfg.Meetings.CompanionConsentOrDefault(),
+		LeavePhrases:     cfg.Meetings.Persona.Resolve().LeavePhrases,
 		// meeting.join's voice_id: the persona's voice on every platform.
 		VoiceID:      cfg.Meetings.Persona.Resolve().Voice,
 		LobbyTimeout: time.Duration(cfg.Meetings.LobbyTimeoutSOrDefault()) * time.Second,

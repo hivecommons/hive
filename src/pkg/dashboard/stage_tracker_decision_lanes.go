@@ -156,6 +156,11 @@ func decisionForWaitingOnContributor(it StageTrackerItem, held bool, now time.Ti
 	return d
 }
 
+// adoptionReasonLaneOffline is the decision reason for a row-level Adopt
+// offer (stageTrackerAdoptRowOffer): the author's lane is not live and no
+// adoption block was recorded. It is never a maintainer ask.
+const adoptionReasonLaneOffline = "lane-offline"
+
 // decisionForAdoption: a nudged 072 PR whose author maintains the
 // repository, held for an owner under
 // governor.labels.stage.adoption.maintainer_policy: ask
@@ -167,7 +172,11 @@ func decisionForAdoption(it StageTrackerItem, held bool, now time.Time) *StageTr
 	if a.Author != "" {
 		who = "@" + a.Author
 	}
-	d := &StageTrackerDecision{Since: a.Since, AskedBy: decisionAskedByLane, BlockerReason: "adoption:" + a.BlockedBy}
+	reason := a.BlockedBy
+	if reason == "" {
+		reason = adoptionReasonLaneOffline
+	}
+	d := &StageTrackerDecision{Since: a.Since, AskedBy: decisionAskedByLane, BlockerReason: "adoption:" + reason}
 	gone := "has been offline since the nudge"
 	if off := strings.TrimSpace(stageTrackerAdoptionOfflineFor(*a, now)); off != "" {
 		gone = "has been offline for " + off
@@ -175,8 +184,17 @@ func decisionForAdoption(it StageTrackerItem, held bool, now time.Time) *StageTr
 	if a.AuthorOnline {
 		gone = "is online but has not answered " + plural(a.Nudges, "nudge")
 	}
-	d.Question = who + " maintains this repository and " + gone + "; adopt the PR? The hive would take it over as it does any contributor's (the author's commits and sign-off are kept)."
-	d.Blocker = "maintainer_policy is ask: the hive never adopts a maintainer's PR on its own; a person decides."
+	if a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer {
+		d.Question = who + " maintains this repository and " + gone + "; adopt the PR? The hive would take it over as it does any contributor's (the author's commits and sign-off are kept)."
+		d.Blocker = "maintainer_policy is ask: the hive never adopts a maintainer's PR on its own; a person decides."
+	} else {
+		lane := who + " has no live lane, so nothing is moving this PR"
+		if off := strings.TrimSpace(stageTrackerAdoptionOfflineFor(*a, now)); off != "" {
+			lane = who + " has had no live lane for " + off + ", so nothing is moving this PR"
+		}
+		d.Question = lane + "; adopt the PR? The hive would take it over as it does any contributor's (the author's commits and sign-off are kept)."
+		d.Blocker = "No live lane is working on this PR, and the hive does not adopt a PR at this stage on its own; a person decides."
+	}
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
 	}
@@ -184,10 +202,24 @@ func decisionForAdoption(it StageTrackerItem, held bool, now time.Time) *StageTr
 	if it.Takeover != nil && it.Takeover.AdoptNowReason == takeoverAdoptNowDisabledWorkflowPath {
 		adoptOK, adoptWhy = false, takeoverAdoptNowDisabledWorkflowPath
 	}
-	d.Options = []StageTrackerDecisionOption{
-		decisionOption(decisionActionAdopt, "Adopt (hive takes over)", adoptOK, adoptWhy),
+	// One adopt offer per row, in every takeover state. The takeover's
+	// decide:adopt-now is the one entry when its offer is live (adopt_now,
+	// not yet spent); in every other state — no takeover payload, an offer
+	// switched off by its disabled reason, or spent (forced_by) — the policy
+	// decide:adopt is the one entry and the takeover's disabled duplicate is
+	// skipped. Two identically worded options would post different payloads
+	// ({"decision":"adopt"} waits for the sweep, the takeover's adds
+	// force:true), indistinguishable once both read "Adopt now".
+	takeoverLive := it.Takeover != nil && it.Takeover.AdoptNow && it.Takeover.ForcedBy == ""
+	if !takeoverLive {
+		d.Options = append(d.Options, decisionOption(decisionActionAdopt, decisionLabelAdoptNow, adoptOK, adoptWhy))
 	}
-	d.Options = append(d.Options, takeoverDecisionOptions(it.Takeover, held)...)
+	for _, o := range takeoverDecisionOptions(it.Takeover, held) {
+		if o.Action == decisionActionAdoptNow && !takeoverLive {
+			continue
+		}
+		d.Options = append(d.Options, o)
+	}
 	d.Options = append(d.Options, decisionHoldOption(held))
 	return d
 }

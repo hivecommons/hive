@@ -44,7 +44,7 @@ func TestRefsClaimStagesAsCovered(t *testing.T) {
 		t.Fatal("red+stale reference must release coverage")
 	}
 	in.Labels = []string{"hold"}
-	if stage, _, _ := IssueStageFor(in, prStage); stage != stagelabels.None {
+	if stage, _, _ := IssueStageFor(in, prStage); stage != stagelabels.Excluded {
 		t.Fatalf("hold must outrank coverage: %s", stage)
 	}
 	in.Labels = nil

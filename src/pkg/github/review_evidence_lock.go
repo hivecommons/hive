@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // reviewEvidenceLockName is the advisory cross-process lock file in a PR's
@@ -42,7 +44,7 @@ func lockReviewEvidenceDir(path string) func() {
 			return func() {}
 		}
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := filelock.LockExclusive(f, filelock.DefaultWait); err != nil {
 		_ = f.Close() // degrades to in-process serialization only
 		return func() {}
 	}
