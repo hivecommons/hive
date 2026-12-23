@@ -1,1 +1,0 @@
-- The crux callback server now logs through the hive's logger instead of discarding every record, so refused requests on the hive callback endpoint (`hive callback refused`, with method, path, status and refusal code, never a token) reach the operator's log ([#26097](https://github.com/hivecommons/hive/issues/26097)).
