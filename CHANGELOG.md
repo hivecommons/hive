@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.377.0)
+
+### Added
+
+- **`bin/reviewer-farm.sh` can be limited to, or made to prefer, lane sources.** The farm took whatever its lane listed, so on a lane that lists issue work beside pull requests that need finishing an operator could not point a farm at the pull requests: on one hive 41 pull requests waited 3 to 7 hours at "returned to contributor" with unclaimed `rework_author_owned` rows while farm workers spent their turns on issues. Three optional settings, all empty by default (no change): `HIVE_REVIEWER_FARM_SOURCES` (allowlist of lane `source` values), `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` (denylist, wins over the allowlist) and `HIVE_REVIEWER_FARM_PREFER_SOURCES` (listed sources are tried first, in the order named, and nothing is dropped; the hive's priority tiers and the per-worker walk are kept inside each group). The lists are parsed like `bin/scanner-worker.sh`'s `HIVE_SCANNER_REST_SOURCES` (comma separated, trimmed, exact match, `*` for every source). A row with no `source` counts as the role's default (`review_queue` for the reviewer role, `issue_lane` otherwise), and a value the farm does not know is accepted and named once in each worker's log at start (hivecommons/hive#26190).
+
+## 2026-12-23 (v6.376.0)
+
+### Added
+
+- The Activity Monitor's stage-tracker rows now carry a coloured tab down their left edge, like the tab on a notebook page: amber for a row you starred and orange for an issue filed by an end-user customer, with the priority tab as the base when a row is both (an amber stripe and a ★ inside it). The tab is labelled for screen readers and uses a glyph as well as colour, so the two meanings stay distinguishable without relying on hue; it is drawn in a channel every row (and every header, group line and rail sharing the rows' left edge) already reserves, so a tab appearing or disappearing never reflows a row or shifts its content. Phone cards reserve the same channel — their content box narrows by it — and a superseded sub-row's trailing note now shrinks to an ellipsis (full text in its hover) so no phone row scrolls sideways (#25858).
+
 ## 2026-12-23 (v6.375.2)
 
 ### Fixed
