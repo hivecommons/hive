@@ -687,6 +687,16 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		if !relaySupportsFixPR(c) {
 			continue
 		}
+		// hivecommons/hive#26207: no pushed fix to a socket whose read loop
+		// has exited either. The pull paths (selectTask, selectFixTask)
+		// give up on a cancelled connection; a nudge or a completion
+		// refill must not lease a queue item to a relay nobody reads,
+		// recovered only by lease TTL. A just-dropped relay can be the
+		// freshest target — its lastPong predates the close by seconds —
+		// so it is skipped here, not outranked.
+		if c.selectionCancelled.Load() {
+			continue
+		}
 		c.mu.Lock()
 		pong := c.lastPong
 		// #24113 / #24191: a relay still pending its model, or held on one

@@ -286,6 +286,36 @@ func TestWSClosedConnectionCancelsPendingSelection(t *testing.T) {
 	}
 }
 
+// A pushed fix (a nudge, a completion refill) is not booked to a connection
+// whose read loop has exited either: the push target loop skips a cancelled
+// connection just as the pull paths give up on one, so the fix stays queued
+// for a relay that still reads its socket instead of waiting out a lease TTL.
+func TestPushedFixSkipsCancelledConnection(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	var offered []*ContributorConnection
+	hub.fixDispatched = func(c *ContributorConnection, _ WSMessage) { offered = append(offered, c) }
+	now := time.Now()
+	// The cancelled relay is the freshest: without the skip it wins the
+	// target choice on lastPong.
+	dead := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+	dead.selectionCancelled.Store(true)
+	live := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now.Add(-time.Second))
+	enqueueFixSlotTestItem(hub, 1)
+
+	if msg := hub.dispatchFixes([]*ContributorConnection{dead}, false); msg != nil {
+		t.Fatalf("pushed fix booked to a cancelled connection: %+v", msg)
+	}
+	if queued := hub.fixQueue().Queued(""); len(queued) != 1 {
+		t.Fatalf("queued = %d items, want the fix still queued for a live relay", len(queued))
+	}
+	if msg := hub.dispatchFixes([]*ContributorConnection{dead, live}, false); msg == nil {
+		t.Fatal("the live relay was not offered the fix")
+	}
+	if len(offered) != 1 || offered[0] != live {
+		t.Fatalf("fix offered to %+v, want the live relay only", offered)
+	}
+}
+
 // A handler that panics off the read goroutine closes its own connection and
 // leaves the hive, and every other connection, running.
 func TestWSHandlerPanicClosesOnlyThatConnection(t *testing.T) {

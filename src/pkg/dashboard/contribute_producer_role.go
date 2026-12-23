@@ -36,7 +36,12 @@ func (h *ContributeWSHub) producerWithoutLaneRole(c *ContributorConnection) (rol
 		return "", "", false
 	}
 	cfg := h.server.deps.Config
+	// c.role is written under c.mu (SetAssignedAgentRole re-points a runner
+	// from the owner-API goroutine); read it under the same lock so the
+	// answer is not made from a role the connection has just left.
+	c.mu.Lock()
 	role = normalizeAgentRole(c.role)
+	c.mu.Unlock()
 	if role == "" {
 		return "", "", false
 	}
@@ -62,7 +67,13 @@ func (h *ContributeWSHub) producerNothingDueGate(c *ContributorConnection) *WSMe
 	if !held {
 		return nil
 	}
-	if ok, _ := h.roleClaimAllowedForRunner(c, role, c.clankerAgent); !ok {
+	// c.clankerAgent is written under c.mu too (SetAssignedAgentRole,
+	// RevalidateClankerAgents); same lock, same reason: the runner class the
+	// claim is judged by is the one this connection holds now.
+	c.mu.Lock()
+	runner := c.clankerAgent
+	c.mu.Unlock()
+	if ok, _ := h.roleClaimAllowedForRunner(c, role, runner); !ok {
 		return nil
 	}
 	msg := h.taskUnavailable(taskUnavailableRoleNoLane)
