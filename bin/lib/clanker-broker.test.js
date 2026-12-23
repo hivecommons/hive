@@ -2,7 +2,7 @@
 
 // Tests for the opt-in ClankeR credential broker (bin/clanker-broker.js) and
 // its task side (bin/lib/clanker-broker.sh, wired into bin/reviewer-farm.sh,
-// bin/hive-pr-read.sh and bin/hive-review-verdict.sh).
+// bin/scanner-worker.sh, bin/hive-pr-read.sh and bin/hive-review-verdict.sh).
 //
 // Every credential here is an obvious fake. The suite answers four questions:
 //   1. does the broker forward only what is on its allowlist, with its own
@@ -13,6 +13,10 @@
 //      its environment or its files?
 //   4. does the mode fail closed (credential in the task: refuse; broker
 //      down: fail, with no direct call)?
+//
+// The reviewer fixture is read-only GitHub; the scanner fixture
+// (SCANNER_ENV) adds the narrow write allowlist: pushes and pull-request
+// creates under the worker's own branch prefix and nothing else.
 
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
@@ -23,7 +27,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test, after } = require('node:test');
 
-const { createBroker, loadConfig, leakGuard } = require('../clanker-broker.js');
+const { createBroker, loadConfig, leakGuard, parsePushCommands } = require('../clanker-broker.js');
 
 const BIN = path.join(__dirname, '..');
 const FAKE_HIVE_TOKEN = 'FAKE-HIVE-TOKEN-not-a-secret-0001';
@@ -252,6 +256,9 @@ test('github: reads of an allowed repository only; every write, GraphQL and othe
 
   const refused = [
     ['POST', '/github/repos/acme/widget/issues'],
+    // The pull-request create is the scanner's one write; a reviewer broker
+    // refuses it like every other write.
+    ['POST', '/github/repos/acme/widget/pulls'],
     ['PATCH', '/github/repos/acme/widget/pulls/7'],
     ['PUT', '/github/repos/acme/widget/pulls/7/merge'],
     ['DELETE', '/github/repos/acme/widget/git/refs/heads/main'],
@@ -671,5 +678,366 @@ test('fail closed: with the broker down the hive clients fail and make no direct
     '--head', 'abc123', '--verdict-file', path.join(dir, 'verdict.json'), '--body-file', path.join(dir, 'body.md')], env);
   assert.notEqual(verdict.status, 0, verdict.stdout + verdict.stderr);
   assert.equal(direct.seen.length, 0, 'a client called the hive directly when the broker was down');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ── the scanner role: the same split, plus a narrow GitHub write allowlist ──
+
+// The broker configuration of a brokered scanner worker: the scanner's hive
+// routes and a branch prefix of its own. Everything else (the credentials,
+// the fake upstreams) is the shared fixture.
+const SCANNER_ENV = {
+  HIVE_BROKER_ROLE: 'scanner',
+  HIVE_BROKER_PUSH_PREFIX: 'clanker',
+};
+
+// pkt builds one pkt-line; FLUSH ends a section. A git-receive-pack request
+// body is a pkt-line command list ("<old> <new> <ref>", capabilities after a
+// NUL on the first), a flush, then the packfile.
+const pkt = (s) => (Buffer.byteLength(s, 'latin1') + 4).toString(16).padStart(4, '0') + s;
+const FLUSH = '0000';
+const OLD_SHA = '0123456789abcdef0123456789abcdef01234567';
+const NEW_SHA = '89abcdef0123456789abcdef0123456789abcdef0';
+
+function pushBody(...refs) {
+  let body = '';
+  refs.forEach((ref, i) => {
+    body += pkt(`${OLD_SHA} ${NEW_SHA} ${ref}${i === 0 ? '\0report-status object-format=sha1' : ''}\n`);
+  });
+  return body + FLUSH + 'PACK\x00\x00\x00\x02\x00\x00\x00\x00';
+}
+
+test('scanner hive: the scanner\'s routes are forwarded with the broker token; the reviewer\'s are not', async () => {
+  const f = await fixture(SCANNER_ENV);
+  const trust = await call(f.broker.url, 'GET', '/hive/api/contribute/role-trust?role=scanner');
+  assert.equal(trust.status, 200);
+  const lane = await call(f.broker.url, 'GET', '/hive/api/contribute/role-work?role=scanner&limit=50&instance=w1&sources=issues');
+  assert.equal(lane.status, 200);
+  const claim = await call(f.broker.url, 'POST', '/hive/api/contribute/role-work/claim',
+    json({ role: 'scanner', repo: 'acme/widget', number: 5, instance: 'w1' }));
+  assert.equal(claim.status, 200);
+  const renew = await call(f.broker.url, 'POST', '/hive/api/contribute/role-work/renew',
+    json({ role: 'scanner', repo: 'acme/widget', number: 5, instance: 'w1' }));
+  assert.equal(renew.status, 200);
+  const release = await call(f.broker.url, 'POST', '/hive/api/contribute/role-work/release',
+    json({ role: 'scanner', repo: 'acme/widget', number: 5, instance: 'w1', outcome: 'superseded', superseded_by: 'acme/widget#9' }));
+  assert.equal(release.status, 200);
+  const presence = await call(f.broker.url, 'POST', '/hive/api/contribute/worker-presence',
+    json({ role: 'scanner', instance: 'w1', ttl_s: 120, items: [{ repo: 'acme/widget', number: 5, kind: 'issue', state: 'working' }] }));
+  assert.equal(presence.status, 200);
+  assert.equal(f.hive.seen.length, 5);
+  for (const got of f.hive.seen) assert.equal(got.headers.authorization, `Bearer ${FAKE_HIVE_TOKEN}`);
+  assert.equal(JSON.parse(f.hive.seen[2].body).repo, 'acme/widget');
+
+  // The reviewer's read routes are not the scanner's, and neither is another
+  // role or an unlisted repository.
+  for (const [method, target, body] of [
+    ['GET', '/hive/api/contribute/role-trust?role=reviewer'],
+    ['GET', '/hive/api/contribute/review-queue'],
+    ['GET', '/hive/api/contribute/pr-read?repo=acme/widget&number=5'],
+    ['GET', '/hive/api/contribute/review-verdict'],
+    ['POST', '/hive/api/contribute/review-verdict', { role: 'scanner', repo: 'acme/widget', number: 5 }],
+    ['POST', '/hive/api/contribute/role-work/claim', { role: 'reviewer', repo: 'acme/widget', number: 5, instance: 'w1' }],
+    ['POST', '/hive/api/contribute/role-work/claim', { role: 'scanner', repo: 'other/repo', number: 5, instance: 'w1' }],
+  ]) {
+    const got = await call(f.broker.url, method, target, json(body));
+    assert.ok(got.status === 403 || got.status === 400, `${method} ${target} answered ${got.status}`);
+  }
+  assert.equal(f.hive.seen.length, 5, 'the hive must not see a refused request');
+});
+
+test('scanner git: a push of the worker\'s own prefixed branches is forwarded; every other ref is refused', async () => {
+  const f = await fixture(SCANNER_ENV);
+  const ad = await call(f.broker.url, 'GET', '/git/acme/widget/info/refs?service=git-receive-pack');
+  assert.equal(ad.status, 200);
+  const good = pushBody('refs/heads/clanker/fix-1', 'refs/heads/clanker/nested/fix-2');
+  const push = await call(f.broker.url, 'POST', '/git/acme/widget/git-receive-pack', { body: good });
+  assert.equal(push.status, 200);
+  assert.equal(f.git.seen.length, 2);
+  assert.equal(f.git.seen[1].url, '/acme/widget.git/git-receive-pack');
+  assert.equal(f.git.seen[1].headers.authorization, `Basic ${FAKE_BASIC}`);
+  // The forwarded body is the exact buffer that was checked.
+  assert.equal(f.git.seen[1].body, good);
+
+  const refusedRefs = [
+    'refs/heads/main', 'refs/heads/develop', 'refs/tags/v1', 'refs/HEAD',
+    'refs/heads/clanker', 'refs/heads/clanker/', 'refs/heads/clanker/..',
+    'refs/heads/clanker/../evil', 'refs/heads/other/clanker/x',
+  ];
+  for (const ref of refusedRefs) {
+    const got = await call(f.broker.url, 'POST', '/git/acme/widget/git-receive-pack', { body: pushBody(ref) });
+    assert.equal(got.status, 403, `a push to ${ref} answered ${got.status}`);
+  }
+  // One ref outside the prefix refuses the whole push, not just that ref.
+  const mixed = await call(f.broker.url, 'POST', '/git/acme/widget/git-receive-pack',
+    { body: pushBody('refs/heads/clanker/fix-1', 'refs/heads/main') });
+  assert.equal(mixed.status, 403);
+  // A body that is not a readable command list is refused, never guessed at.
+  for (const body of ['PACK', FLUSH, `${FLUSH}PACK`, pkt(`${OLD_SHA} ${NEW_SHA} refs/heads/clanker/x\n`), `zzzz${FLUSH}`,
+    pkt(`${OLD_SHA} ${NEW_SHA} refs/heads/clanker/x\n`) + pkt('garbage\n') + FLUSH + 'PACK']) {
+    const got = await call(f.broker.url, 'POST', '/git/acme/widget/git-receive-pack', { body });
+    assert.ok(got.status === 403 || got.status === 400, `body ${JSON.stringify(body)} answered ${got.status}`);
+  }
+  const unlisted = await call(f.broker.url, 'POST', '/git/other/repo/git-receive-pack',
+    { body: pushBody('refs/heads/clanker/fix-1') });
+  assert.equal(unlisted.status, 403);
+  assert.equal(f.git.seen.length, 2, 'GitHub must not see a refused push');
+});
+
+test('scanner git: a real git client in the task environment pushes a prefixed branch through the broker and nothing else', { skip: !haveTools || spawnSync('git', ['--version']).status !== 0 }, async () => {
+  // A minimal smart-http receive-pack upstream: a valid empty-repo
+  // advertisement, and a report-status answer, so a real `git push` runs to
+  // completion against it.
+  const pushes = [];
+  const gitUpstream = http.createServer((req, res) => {
+    if (req.url.endsWith('/info/refs?service=git-receive-pack')) {
+      res.writeHead(200, { 'content-type': 'application/x-git-receive-pack-advertisement' });
+      res.end(pkt('# service=git-receive-pack\n') + FLUSH +
+        pkt(`${'0'.repeat(40)} capabilities^{}\0report-status object-format=sha1\n`) + FLUSH);
+      return;
+    }
+    if (req.url.endsWith('/git-receive-pack')) {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks);
+        pushes.push({ headers: req.headers, commands: parsePushCommands(body) });
+        res.writeHead(200, { 'content-type': 'application/x-git-receive-pack-result' });
+        res.end(pkt('unpack ok\n') + pkt('ok refs/heads/clanker/e2e\n') + FLUSH);
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const gitUrl = await listen(gitUpstream);
+  const f = await fixture({ ...SCANNER_ENV, HIVE_BROKER_GITHUB_GIT_URL: gitUrl });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-push-'));
+  const repo = path.join(home, 'repo');
+  fs.mkdirSync(repo);
+  const gitEnv = { PATH: process.env.PATH, HOME: home };
+  for (const args of [['init', '-q', '-b', 'work'],
+    ['-c', 'user.email=t@example.org', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'one']]) {
+    const got = spawnSync('git', args, { cwd: repo, env: gitEnv });
+    assert.equal(got.status, 0, `git ${args.join(' ')} failed: ${got.stderr}`);
+  }
+  const taskEnv = { PATH: process.env.PATH, HOME: home, HIVE_CLANKER_BROKER_URL: f.broker.url };
+  const script = (ref) => `. "${BIN}/lib/clanker-broker.sh"; clanker_broker_enter test && git push -q https://github.com/acme/widget HEAD:${ref}`;
+  const good = await run('bash', ['-c', script('refs/heads/clanker/e2e')], taskEnv);
+  assert.equal(good.status, 0, good.stderr);
+  assert.equal(pushes.length, 1, 'the push never reached the git upstream');
+  assert.deepEqual(pushes[0].commands, ['refs/heads/clanker/e2e']);
+  assert.equal(pushes[0].headers.authorization, `Basic ${FAKE_BASIC}`);
+  // A push outside the prefix is refused by the broker: git fails, and the
+  // upstream never sees the receive-pack request.
+  const bad = await run('bash', ['-c', script('refs/heads/main')], taskEnv);
+  assert.notEqual(bad.status, 0, 'a push to the default branch succeeded');
+  assert.equal(pushes.length, 1, 'a refused push reached the git upstream');
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('scanner github: opening a pull request from a prefixed branch is the one write allowed', async () => {
+  const f = await fixture(SCANNER_ENV);
+  const create = await call(f.broker.url, 'POST', '/github/repos/acme/widget/pulls',
+    json({ title: 'Fix the widget', head: 'clanker/fix-1', base: 'main', body: 'Fixes #5' }));
+  assert.equal(create.status, 200);
+  assert.equal(f.api.seen.length, 1);
+  assert.equal(f.api.seen[0].method, 'POST');
+  assert.equal(f.api.seen[0].url, '/repos/acme/widget/pulls');
+  assert.equal(f.api.seen[0].headers.authorization, `Bearer ${FAKE_GITHUB_TOKEN}`);
+  assert.equal(JSON.parse(f.api.seen[0].body).head, 'clanker/fix-1');
+
+  for (const [target, body] of [
+    ['/github/repos/acme/widget/pulls', { title: 'x', head: 'main', base: 'main' }],
+    ['/github/repos/acme/widget/pulls', { title: 'x', head: 'clanker', base: 'main' }],
+    ['/github/repos/acme/widget/pulls', { title: 'x', head: 'clanker/', base: 'main' }],
+    ['/github/repos/acme/widget/pulls', { title: 'x', head: 'clanker/..', base: 'main' }],
+    ['/github/repos/acme/widget/pulls', { title: 'x', head: 'clanker/../evil', base: 'main' }],
+    ['/github/repos/acme/widget/pulls', { title: 'x', head: 'eviler/clanker/x', base: 'main' }],
+    ['/github/repos/acme/widget/pulls', { title: 'x', base: 'main' }],
+    ['/github/repos/acme/widget/pulls', { title: 'x', head: 7, base: 'main' }],
+    ['/github/repos/other/repo/pulls', { title: 'x', head: 'clanker/fix-1', base: 'main' }],
+    ['/github/repos/acme/widget/pulls/7', { head: 'clanker/fix-1' }],
+    ['/github/repos/acme/widget/pulls/7/merge', {}],
+    ['/github/repos/acme/widget/issues', { title: 'x' }],
+    ['/github/repos/acme/widget/labels', { name: 'x' }],
+    ['/github/repos/acme/widget/pulls/7/comments', { body: 'x' }],
+    ['/github/graphql', { query: 'mutation {}' }],
+  ]) {
+    const got = await call(f.broker.url, 'POST', target, json(body));
+    assert.equal(got.status, 403, `POST ${target} ${JSON.stringify(body)} answered ${got.status}`);
+  }
+  // A differently-spelled key that a lenient decoder would fold onto "head"
+  // is refused; a duplicated head is forwarded once, with the checked value.
+  const folded = await call(f.broker.url, 'POST', '/github/repos/acme/widget/pulls',
+    { body: '{"title":"x","Head":"clanker/fix-1","base":"main"}' });
+  assert.equal(folded.status, 400);
+  const dup = await call(f.broker.url, 'POST', '/github/repos/acme/widget/pulls',
+    { body: '{"head":"main","head":"clanker/dup","title":"x"}' });
+  assert.equal(dup.status, 200);
+  assert.equal(f.api.seen.at(-1).body, '{"head":"clanker/dup","title":"x"}');
+  // Reads still work; every other method still does not.
+  assert.equal((await call(f.broker.url, 'GET', '/github/repos/acme/widget/pulls?state=open')).status, 200);
+  assert.equal((await call(f.broker.url, 'PATCH', '/github/repos/acme/widget/pulls/7', json({ title: 'x' }))).status, 403);
+  assert.equal((await call(f.broker.url, 'DELETE', '/github/repos/acme/widget/comments/1')).status, 403);
+  assert.equal(f.api.seen.length, 3);
+});
+
+test('configuration: a push prefix belongs to the scanner role and must be a branch prefix', () => {
+  assert.equal(loadConfig({ HIVE_BROKER_ROLE: 'scanner', HIVE_BROKER_PUSH_PREFIX: 'clanker' }).pushPrefix, 'clanker');
+  assert.equal(loadConfig({ HIVE_BROKER_ROLE: 'scanner', HIVE_BROKER_PUSH_PREFIX: 'clanker/worker-1' }).pushPrefix, 'clanker/worker-1');
+  assert.equal(loadConfig({ HIVE_BROKER_ROLE: 'scanner' }).pushPrefix, null);
+  assert.equal(loadConfig({ HIVE_BROKER_ROLE: 'reviewer' }).role, 'reviewer');
+  assert.throws(() => loadConfig({ HIVE_BROKER_PUSH_PREFIX: 'clanker' }), /only valid with the roles/);
+  assert.throws(() => loadConfig({ HIVE_BROKER_ROLE: 'reviewer', HIVE_BROKER_PUSH_PREFIX: 'clanker' }), /only valid with the roles/);
+  for (const bad of ['/clanker', 'clanker/', 'clanker//x', '..', 'clanker/..', '../clanker', 'a/b/c/d', 'clanker/x?']) {
+    assert.throws(() => loadConfig({ HIVE_BROKER_ROLE: 'scanner', HIVE_BROKER_PUSH_PREFIX: bad }), /HIVE_BROKER_PUSH_PREFIX/,
+      `prefix "${bad}" was accepted`);
+  }
+});
+
+// scannerEnv is the environment of a brokered scanner worker: a broker
+// address, its branch prefix, local gate and lane fixtures, and nothing that
+// is a credential.
+function scannerEnv(dir, brokerUrl) {
+  fs.mkdirSync(path.join(dir, 'home'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'gate.json'), '{"allowed":true,"role":"scanner"}\n');
+  fs.writeFileSync(path.join(dir, 'lane.json'),
+    '{"total":1,"items":[{"repo":"acme/widget","number":5,"title":"Fix the widget","source":"issues","stage":""}]}\n');
+  return {
+    PATH: process.env.PATH,
+    HOME: path.join(dir, 'home'),
+    HIVE_CLANKER_BROKER_URL: brokerUrl,
+    HIVE_CLANKER_BROKER_PUSH_PREFIX: 'clanker',
+    HIVE_SCANNER_CONFIG: '/dev/null',
+    HIVE_SCANNER_WORKER_STATE: path.join(dir, 'state'),
+    HIVE_SCANNER_LEDGER: path.join(dir, 'ledger'),
+    HIVE_SCANNER_POLL_SEC: '1',
+    HIVE_LANE_CLAIM_SPREAD: '0',
+    HIVE_SCANNER_GATE_FILE: path.join(dir, 'gate.json'),
+    HIVE_SCANNER_LANE_FILE: path.join(dir, 'lane.json'),
+  };
+}
+
+// A fake hive that answers a role-work claim the way the real one does: the
+// holder names the instance the request sent, so the worker recognizes the
+// claim as its own.
+function claimAnsweringHive(req, res, body) {
+  if (req.url.endsWith('/role-work/claim') || req.url.endsWith('/role-work/renew')) {
+    const instance = (JSON.parse(body || '{}').instance) || 'w';
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ status: 'claimed', claim: { holder: `login#${instance}` }, claim_ttl_s: 3600 }));
+    return true;
+  }
+  return false;
+}
+
+test('a process started by a brokered scanner worker can read no credential, and delivers through the broker', { skip: !haveTools }, async () => {
+  const f = await fixture(SCANNER_ENV, claimAnsweringHive);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-scan-task-'));
+  const probeOut = path.join(dir, 'probe.out');
+  const agent = path.join(dir, 'agent.sh');
+  fs.writeFileSync(agent, `#!/bin/bash
+{
+  echo "== env"; env; cat /proc/self/environ 2>/dev/null | tr '\\0' '\\n'
+  echo "== parent env"; cat "/proc/$PPID/environ" 2>/dev/null | tr '\\0' '\\n'
+  echo "== files"; find "$HOME" "${dir}/state" -type f -exec cat {} + 2>/dev/null
+  git config --show-origin --list 2>/dev/null
+  echo "== broker"
+  for target in /healthz /credentials /env /github/user "/hive/api/contribute/role-trust?role=scanner" \\
+      /github/repos/acme/widget/pulls /model/key/info /model/v1/models; do
+    curl -sS -i --max-time 10 "$HIVE_CLANKER_BROKER_URL$target"
+  done
+  echo "== prompt"; printf '%s\\n' "$1"
+} >"${probeOut}" 2>&1
+`, { mode: 0o755 });
+
+  const env = { ...scannerEnv(dir, f.broker.url), HIVE_SCANNER_AGENT_CMD: agent };
+  const worker = await run('bash', [path.join(BIN, 'scanner-worker.sh'), 'run', '--once'], env);
+  assert.ok(fs.existsSync(probeOut), `the worker never ran the agent:\n${worker.stdout}\n${worker.stderr}`);
+  const probe = fs.readFileSync(probeOut, 'utf8');
+
+  noFake(probe, 'what the task process could read');
+  noFake(worker.stdout + worker.stderr, 'the worker log');
+  // The probe really ran in broker mode and really reached the upstreams.
+  assert.match(probe, new RegExp(`ANTHROPIC_AUTH_TOKEN=${PLACEHOLDER}`));
+  assert.match(probe, new RegExp(`ANTHROPIC_BASE_URL=${f.broker.url}/model`));
+  assert.match(probe, new RegExp(`HIVE_URL=${f.broker.url}/hive`));
+  assert.doesNotMatch(probe, /^(GH_TOKEN|GITHUB_TOKEN|HIVE_SCANNER_TOKEN|ANTHROPIC_API_KEY)=/m);
+  // The agent is told how to deliver: its own prefix, and the pull-request
+  // create through the broker, not gh.
+  assert.match(probe, /Credential broker mode/);
+  assert.match(probe, /clanker\/<name>/);
+  assert.match(probe, /\/pulls/);
+  const claim = f.hive.seen.find((got) => got.url.endsWith('/role-work/claim'));
+  assert.ok(claim, 'the claim never reached the hive through the broker');
+  assert.equal(claim.headers.authorization, `Bearer ${FAKE_HIVE_TOKEN}`);
+  assert.equal(JSON.parse(claim.body).repo, 'acme/widget');
+  const presence = f.hive.seen.find((got) => got.url.endsWith('/worker-presence'));
+  assert.ok(presence, 'the presence heartbeat never reached the hive through the broker');
+  assert.ok(f.hive.seen.every((got) => got.headers.authorization === `Bearer ${FAKE_HIVE_TOKEN}`));
+  assert.match(worker.stdout + worker.stderr, /pre-create cover check is off/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('fail closed: a brokered scanner worker refuses to start with a credential in reach', { skip: !haveTools }, async () => {
+  const f = await fixture(SCANNER_ENV);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-scan-guard-'));
+  const ran = path.join(dir, 'agent-ran');
+  const agent = path.join(dir, 'agent.sh');
+  fs.writeFileSync(agent, `#!/bin/bash\ntouch "${ran}"\n`, { mode: 0o755 });
+  const base = { ...scannerEnv(dir, f.broker.url), HIVE_SCANNER_AGENT_CMD: agent };
+  const leaked = 'FAKE-LEAKED-VALUE-not-a-secret';
+
+  const cases = [
+    ['GH_TOKEN', { GH_TOKEN: leaked }],
+    ['HIVE_SCANNER_TOKEN', { HIVE_SCANNER_TOKEN: leaked }],
+    ['ANTHROPIC_API_KEY', { ANTHROPIC_API_KEY: leaked }],
+    ['SOME_NEW_BACKEND_TOKEN', { SOME_NEW_BACKEND_TOKEN: leaked }],
+    ['HIVE_CLANKER_BROKER_URL', { HIVE_CLANKER_BROKER_URL: `http://user:${leaked}@127.0.0.1:1` }],
+  ];
+  for (const [name, extra] of cases) {
+    const got = await run('bash', [path.join(BIN, 'scanner-worker.sh'), 'run', '--once'], { ...base, ...extra });
+    assert.equal(got.status, 78, `${name}: exit ${got.status}\n${got.stderr}`);
+    assert.match(got.stderr, new RegExp(name));
+    assert.match(got.stderr, /fail closed/);
+    assert.ok(!(got.stdout + got.stderr).includes(leaked), `${name}: the refusal printed the value`);
+  }
+  // The brokered shape itself is refused when configured for work it cannot
+  // deliver: another role, non-issue lane sources, a missing prefix.
+  for (const [name, extra] of [
+    ['role', { HIVE_SCANNER_ROLE: 'adjudicator' }],
+    ['sources', { HIVE_SCANNER_REST_SOURCES: 'rework_author_owned' }],
+    ['sources-all', { HIVE_SCANNER_REST_SOURCES: '*' }],
+    ['prefix', { HIVE_CLANKER_BROKER_PUSH_PREFIX: '' }],
+  ]) {
+    const got = await run('bash', [path.join(BIN, 'scanner-worker.sh'), 'run', '--once'], { ...base, ...extra });
+    assert.equal(got.status, 78, `${name}: exit ${got.status}\n${got.stderr}`);
+    assert.ok(got.stderr.includes('scanner-worker:'), `${name}: the refusal did not name itself`);
+  }
+  const tokenFile = path.join(base.HOME, '.config', 'hive', 'scanner-token');
+  fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
+  fs.writeFileSync(tokenFile, `${leaked}\n`);
+  const filed = await run('bash', [path.join(BIN, 'scanner-worker.sh'), 'run', '--once'], base);
+  assert.equal(filed.status, 78);
+  assert.match(filed.stderr, /scanner-token/);
+  assert.ok(!fs.existsSync(ran), 'a refused worker still ran the agent');
+  assert.equal(f.hive.seen.length, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('fail closed: with the broker down a brokered scanner worker makes no direct call, even with a hive in reach', { skip: !haveTools }, async () => {
+  const direct = await upstream();
+  const dead = await upstream();
+  const deadUrl = dead.url;
+  await closers.pop()();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-scan-down-'));
+  // A live hive is one environment variable away: the exact situation in
+  // which a fallback would "work". The broker address wins or nothing runs.
+  const env = { ...scannerEnv(dir, deadUrl), HIVE_URL: direct.url, HIVE_SCANNER_PRESENCE: '0' };
+  const got = await run('bash', [path.join(BIN, 'scanner-worker.sh'), 'run', '--once'], env);
+  assert.equal(got.status, 0);
+  assert.match(got.stdout + got.stderr, /refused|could not|unavailable|hub claim/i);
+  assert.equal(direct.seen.length, 0, 'the worker called the hive directly when the broker was down');
   fs.rmSync(dir, { recursive: true, force: true });
 });

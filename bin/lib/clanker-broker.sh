@@ -2,12 +2,12 @@
 # clanker-broker.sh - the TASK side of the opt-in ClankeR credential broker.
 #
 # Sourced by the worker entry points and the hive clients they hand to the
-# coding agent (bin/reviewer-farm.sh, bin/hive-pr-read.sh,
-# bin/hive-review-verdict.sh). It does nothing unless HIVE_CLANKER_BROKER_URL
-# is set. When it is set, the process is the sandboxed half of a split
-# worker: it holds NO hive, GitHub or model credential, and reaches all three
-# through bin/clanker-broker.js, which runs outside the sandbox and holds
-# them. Design: src/docs/clanker-isolation.md.
+# coding agent (bin/reviewer-farm.sh, bin/scanner-worker.sh,
+# bin/hive-pr-read.sh, bin/hive-review-verdict.sh). It does nothing unless
+# HIVE_CLANKER_BROKER_URL is set. When it is set, the process is the
+# sandboxed half of a split worker: it holds NO hive, GitHub or model
+# credential, and reaches all three through bin/clanker-broker.js, which runs
+# outside the sandbox and holds them. Design: src/docs/clanker-isolation.md.
 #
 # The mode fails closed in both directions:
 #   - a credential found in the task's environment or home directory is a
@@ -188,5 +188,62 @@ Credential broker mode (this overrides any instruction above about gh):
 - Every other host and every write is refused by design. If the review needs
   something those routes cannot give, say so in the review; do not work
   around the refusal.
+NOTE
+}
+
+# clanker_broker_push_prefix prints the branch prefix this brokered worker
+# may push to and open pull requests from (HIVE_CLANKER_BROKER_PUSH_PREFIX,
+# informational only: the broker enforces it). Empty means the broker serves
+# a role that cannot write.
+clanker_broker_push_prefix() {
+  printf '%s' "${HIVE_CLANKER_BROKER_PUSH_PREFIX:-}"
+}
+
+# clanker_broker_valid_push_prefix VALUE - the shape the broker accepts for
+# its HIVE_BROKER_PUSH_PREFIX: one to three branch-name segments, no "." or
+# "..". The task side validates the prefix it was handed with the same rule,
+# both to fail closed on a typo and because the prompt note interpolates the
+# value (a shape this narrow cannot carry shell syntax).
+clanker_broker_valid_push_prefix() {
+  local prefix="$1" seg
+  [[ "$prefix" =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+){0,2}$ ]] || return 1
+  local IFS='/'
+  for seg in $prefix; do
+    [[ "$seg" == "." || "$seg" == ".." ]] && return 1
+  done
+  return 0
+}
+
+# clanker_broker_prompt_note_scanner is the scanner's paragraph: unlike the
+# reviewer, its turn DELIVERS on the forge, so it has to be told how to push
+# and to open the pull request through the broker's narrow write routes.
+clanker_broker_prompt_note_scanner() {
+  local prefix
+  prefix="$(clanker_broker_push_prefix)"
+  cat <<NOTE
+Credential broker mode (this overrides any instruction above about gh and
+pushes):
+- This process holds no GitHub, hive or model credential, on purpose. Do not
+  look for one and do not try to log gh in: gh has no login here and none can
+  be created.
+- The hive commands named above work unchanged; they go through the broker.
+- Read-only routes, for the repositories this worker may work on:
+    git clone / git fetch https://github.com/<owner>/<repo>   (fetch only)
+    curl -sS "\$HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo>/..."   (GitHub REST, GET only)
+- Pushing: name every branch you create and push ${prefix}/<name> (for
+  example ${prefix}/fix-123). The broker forwards a push only to
+  refs/heads/${prefix}/...; the default branch, tags and every other branch
+  are refused. Never push to a branch this hive did not author.
+- Opening the pull request (gh does not work here; use curl):
+    curl -sS -X POST "\$HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo>/pulls" \\
+      -H 'Content-Type: application/json' \\
+      -d '{"title":"...","head":"${prefix}/<name>","base":"<base>","body":"..."}'
+  The head must be the same ${prefix}/<name> branch you pushed. Before
+  creating it, check whether an open pull request already closes this issue
+  (GET \$HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo>/pulls?state=open); if
+  one does, do not open a duplicate: stop and say so in your exit message.
+- Every other host and every other write is refused by design. If the change
+  needs something those routes cannot give, say so in your exit message; do
+  not work around the refusal.
 NOTE
 }

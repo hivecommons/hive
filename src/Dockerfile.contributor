@@ -712,11 +712,12 @@ COPY bin/agy-backend.js /usr/local/bin/
 COPY bin/repo-toolchain.sh /usr/local/bin/
 COPY bin/agent-launch.sh /usr/local/bin/
 # Opt-in ClankeR isolation (src/docs/clanker-isolation.md): the brokered
-# reviewer worker runs the farm worker in one pod and the credential broker
-# in another, both from this image. Nothing here runs unless a manifest's
-# command names it; the default ENTRYPOINT below is unchanged.
-COPY bin/clanker-broker.js bin/reviewer-farm.sh bin/reviewer-claim.sh bin/hive-pr-read.sh bin/hive-review-verdict.sh /usr/local/bin/
-COPY src/policies/reviewer-queue.md /usr/local/share/hive/policies/
+# reviewer and scanner workers run their worker script in one pod and the
+# credential broker in another, both from this image. Nothing here runs
+# unless a manifest's command names it; the default ENTRYPOINT below is
+# unchanged.
+COPY bin/clanker-broker.js bin/reviewer-farm.sh bin/scanner-worker.sh bin/reviewer-claim.sh bin/hive-pr-read.sh bin/hive-review-verdict.sh /usr/local/bin/
+COPY src/policies/reviewer-queue.md src/policies/scanner.md /usr/local/share/hive/policies/
 COPY bin/gh-wrapper.sh /usr/local/bin/gh
 COPY bin/hive-config.sh /usr/local/bin/
 # hivecommons/hive#10299: the contributor's own quota reading publisher. The
@@ -753,7 +754,8 @@ COPY config/restrictions/contributor-default.json /etc/hive/restrictions/
 
 RUN chmod +x /usr/local/bin/contributor-agent.sh /usr/local/bin/contributor-relay.sh \
     /usr/local/bin/agent-launch.sh /usr/local/bin/gh /usr/local/bin/repo-toolchain.sh \
-    /usr/local/bin/reviewer-farm.sh /usr/local/bin/reviewer-claim.sh \
+    /usr/local/bin/reviewer-farm.sh /usr/local/bin/scanner-worker.sh \
+    /usr/local/bin/reviewer-claim.sh \
     /usr/local/bin/hive-pr-read.sh /usr/local/bin/hive-review-verdict.sh
 
 # Contributor mode is a root-owned marker file, not a caller-controlled env var.

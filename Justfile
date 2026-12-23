@@ -3854,8 +3854,12 @@ contribute-standby backend="" mode="docker":
 # Print manifests for a reviewer ClankeR whose credentials stay outside the pod
 # that runs model-written code (opt-in; src/docs/clanker-isolation.md): a
 # broker pod holding the Secret, a task pod holding none, and a NetworkPolicy
-# that makes the broker the task's only destination. Reads HIVE_URL,
-# HIVE_BROKER_MODEL_URL and HIVE_BROKER_REPOS; see bin/clanker-brokered-k8s.sh.
+# that makes the broker the task's only destination. The task runs the
+# reviewer farm by default; HIVE_BROKERED_ROLE=scanner emits the scanner
+# worker instead, whose broker also lets it push to its own
+# HIVE_BROKERED_PUSH_PREFIX branches and open a pull request from one. Reads
+# HIVE_URL, HIVE_BROKER_MODEL_URL and HIVE_BROKER_REPOS; see
+# bin/clanker-brokered-k8s.sh.
 # Usage: just contribute-k8s-brokered                 (default namespace: hive-clanker)
 #        just contribute-k8s-brokered my-namespace >manifests.yaml
 contribute-k8s-brokered namespace="hive-clanker":

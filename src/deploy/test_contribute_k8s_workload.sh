@@ -289,11 +289,84 @@ PY
 else
   hive_test_skip "PyYAML unavailable; skipping the brokered manifest structure checks"
 fi
+# ── The brokered scanner worker (HIVE_BROKERED_ROLE=scanner, #26329) ──
+# Same two pods and same network shape as the reviewer, plus the scanner's
+# write allowlist: a push prefix on the broker, issue-only lane sources and
+# the same repository allowlist on the task.
+SCANNER_BROKERED="$FAKE_HOME/brokered-scanner.yaml"
+(cd "$REPO_ROOT" && HIVE_URL=https://hive.example.io HIVE_BROKER_MODEL_URL=http://model.example.io:4000 \
+  HIVE_BROKER_REPOS='acme/widget,octo/*' HIVE_BROKERED_ROLE=scanner \
+  just contribute-k8s-brokered clanker-test >"$SCANNER_BROKERED" 2>"$FAKE_HOME/brokered-scanner.err")
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+  SCANNER_REPORT="$(python3 - "$SCANNER_BROKERED" <<'PY'
+import sys, yaml
+
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+task = by[("Deployment", "clanker-scanner-task")]["spec"]["template"]["spec"]
+broker = by[("Deployment", "clanker-broker")]["spec"]["template"]["spec"]
+task_np = by[("NetworkPolicy", "clanker-scanner-task")]["spec"]
+broker_np = by[("NetworkPolicy", "clanker-broker")]["spec"]
+task_cm = by[("ConfigMap", "clanker-scanner-task-config")]["data"]
+broker_cm = by[("ConfigMap", "clanker-broker-config")]["data"]
+
+
+def secret_refs(pod):
+    refs = [v for v in pod.get("volumes", []) if "secret" in v or "projected" in v]
+    for c in pod["containers"] + pod.get("initContainers", []):
+        refs += [e for e in c.get("envFrom", []) if "secretRef" in e]
+        refs += [e for e in c.get("env", []) if "secretKeyRef" in (e.get("valueFrom") or {})]
+    return refs
+
+
+peers = [p for rule in task_np["egress"] for p in rule["to"]]
+credential_words = ("TOKEN", "KEY", "SECRET", "PASSWORD")
+checks = {
+    "kinds": sorted(d["kind"] for d in docs) == sorted(
+        ["Namespace", "ConfigMap", "ConfigMap", "Deployment", "Deployment", "Service", "NetworkPolicy", "NetworkPolicy"]),
+    "task command runs the scanner worker in the foreground":
+        task["containers"][0]["command"] == ["/bin/bash", "/usr/local/bin/scanner-worker.sh", "run"],
+    "task pod references no Secret": secret_refs(task) == [],
+    "task pod mounts no service-account token": task["automountServiceAccountToken"] is False,
+    "task config holds no credential-named key": not [k for k in task_cm if any(w in k for w in credential_words)],
+    "task config points at the broker": task_cm["HIVE_CLANKER_BROKER_URL"] == "http://clanker-broker.clanker-test.svc:8377",
+    "task takes issue-source lane items only": task_cm["HIVE_SCANNER_REST_SOURCES"] == "issues",
+    "task reads no config file": task_cm["HIVE_SCANNER_CONFIG"] == "/dev/null",
+    "task worker allowlist matches the broker's repositories": task_cm["HIVE_SCANNER_REPOS"] == "acme/widget,octo/*",
+    "task ships the scanner policy": task_cm["HIVE_SCANNER_POLICY"] == "/usr/local/share/hive/policies/scanner.md",
+    "task knows its branch prefix": task_cm["HIVE_CLANKER_BROKER_PUSH_PREFIX"] == "clanker",
+    "broker serves the scanner role": broker_cm["HIVE_BROKER_ROLE"] == "scanner",
+    "broker enforces the branch prefix": broker_cm["HIVE_BROKER_PUSH_PREFIX"] == "clanker",
+    "broker is the only pod with the Secret": [v["secret"]["secretName"] for v in broker["volumes"]] == ["clanker-broker-credentials"],
+    "broker reads credentials from files, not env values": all(
+        broker_cm[k].startswith("/var/run/clanker-broker/") for k in broker_cm if k.endswith("_FILE"))
+        and not [k for k in broker_cm if k.endswith(("_TOKEN", "_KEY"))],
+    "task policy is default deny both ways": task_np["policyTypes"] == ["Ingress", "Egress"] and task_np["ingress"] == [],
+    "task egress peers are the broker and cluster DNS only":
+        len(peers) == 2 and len([p for p in peers if "podSelector" in p]) == 1
+        and len([p for p in peers if "namespaceSelector" in p]) == 1,
+    "broker accepts task pods only": len(broker_np["ingress"]) == 1 and len(broker_np["ingress"][0]["from"]) == 1,
+}
+for name, ok in checks.items():
+    print(("PASS" if ok else "FAIL") + ": brokered scanner: " + name)
+PY
+)"
+  while IFS= read -r line; do
+    echo "  $line"
+    case "$line" in PASS:*) PASS=$((PASS + 1)) ;; *) FAIL=$((FAIL + 1)) ;; esac
+  done <<<"$SCANNER_REPORT"
+else
+  hive_test_skip "PyYAML unavailable; skipping the brokered scanner manifest structure checks"
+fi
+
 for bad_env in "HIVE_URL= HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget" \
   "HIVE_URL=https://user:pw@hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=*/*" \
-  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_K8S_RUNTIME_CLASS=Bad_Name"; do
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_K8S_RUNTIME_CLASS=Bad_Name" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKERED_ROLE=fixer" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKERED_PUSH_PREFIX=clanker" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKERED_ROLE=scanner HIVE_BROKERED_PUSH_PREFIX=clanker//x"; do
   set +e
   # shellcheck disable=SC2086
   (cd "$REPO_ROOT" && env $bad_env just contribute-k8s-brokered clanker-test >"$FAKE_HOME/bad.out" 2>"$FAKE_HOME/bad.err")
