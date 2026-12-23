@@ -512,8 +512,6 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	postCtx := func() (context.Context, context.CancelFunc) {
 		return externalVerdictBounded(ctx, externalVerdictPostTimeout, false)
 	}
-	recordCtx, cancelRecord := externalVerdictBounded(ctx, externalVerdictRecordTimeout, false)
-	defer cancelRecord()
 
 	// A perspective already recorded for this head is not re-recorded. On a
 	// hive where single-perspective turns have already run, a fan-out array
@@ -734,6 +732,13 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}
 	}
 
+	// The record budget starts here, after the post, not at admission: a slow
+	// post (up to externalVerdictPostTimeout) used to spend most of it, so the
+	// record's own PR read ran out of time and logged "could not fetch PR to
+	// bind verdict head and body digest: context deadline exceeded"
+	// (hivecommons/hive#26550).
+	recordCtx, cancelRecord := externalVerdictBounded(ctx, externalVerdictRecordTimeout, false)
+	defer cancelRecord()
 	recorded := c.recordReviewVerdict(recordCtx, verdictReq, "")
 	spent = spent || len(recorded) > 0
 	if len(recorded) == 0 {

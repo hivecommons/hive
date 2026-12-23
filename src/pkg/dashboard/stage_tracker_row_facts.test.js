@@ -160,3 +160,28 @@ test('an adopted-from hover without a state keeps the superseded fallback clause
   assert.ok(hovers(html).includes('adopted from #300'), 'the adoption fact is missing: ' + hovers(html));
   assert.ok(hovers(html).includes('#300 is closed as superseded when this merges'), 'the fallback clause is missing: ' + hovers(html));
 });
+
+test('the early head comparison is in the hover, not a chip', () => {
+  const c = load();
+  const note = 'overlaps #12; position 2 of 2 in merge train v6#12; merging #12 will require this PR to rebase';
+  const html = c.stageTrackerRowHtml(pr({ stage: 50, head_overlap: { with: [{ number: 12 }], train: { id: 'v6#12', position: 2, size: 2 }, note } }), STAGES, { nowMs: NOW });
+  assert.doesNotMatch(html, /class="ham-badge[ "]/);
+  assert.ok(!visible(html).includes('overlaps #12'), visible(html));
+  assert.ok(hovers(html).includes('Not in the merge queue yet: ' + note), hovers(html));
+});
+
+// The Simple view draws from the same shared helpers; its one marker is its
+// own, and the Detailed row it opens has no pills either.
+test('a Simple row draws with the shipped helpers and opens a Detailed row without pills', () => {
+  const c = load();
+  const item = Object.assign({}, noisy, { simple: { stage: 'Merge queue', needs_decision: false, why: 'conflicts with v6' } });
+  const closed = c.stageTrackerSimpleRowHtml(item, STAGES, { nowMs: NOW });
+  assert.match(closed, /ham-simple/);
+  assert.doesNotMatch(closed, /class="ham-badge[ "]/);
+  c.hamSimpleToggle(c.stageTrackerItemKey(item));
+  const open = c.stageTrackerSimpleRowHtml(item, STAGES, { nowMs: NOW });
+  assert.match(open, /ham-simple-detail/);
+  assert.doesNotMatch(open, /class="ham-badge[ "]/);
+  const asks = c.stageTrackerSimpleRowHtml(pr({ simple: { stage: 'Review', needs_decision: true, why: 'sign-off' } }), STAGES, { nowMs: NOW });
+  assert.match(asks, /ham-simple-decision[^>]*>Needs decision</);
+});

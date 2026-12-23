@@ -142,6 +142,11 @@ func bundleAsksForChangesSince(bundle *evidence.Bundle, at time.Time) bool {
 // information about the head lifted it. A superseded report lifts only when
 // the head moves: its pull request is the hive's or the owner's to close.
 func (s *Server) standingNoWork(claims *clankerLaneClaimStore, repo string, number int, head string) (clankerLaneNoWork, bool) {
+	if s.simpleWorkflow() {
+		// A worker's "nothing to push" is one turn that moved nothing, not a
+		// hold: the loop guard counts it (workflow_simple.go).
+		return clankerLaneNoWork{}, false
+	}
 	repo = s.canonicalLaneRepo(repo)
 	rec, ok := claims.noWorkAtHead(repo, number, head)
 	if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded {

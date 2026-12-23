@@ -475,8 +475,13 @@ governor's own snapshot every ~15 minutes:
 - A PR cluster must last 30 minutes before an issue is filed, so a burst of
   runner errors that clears on the next run files nothing. A red-main check
   is filed at once: the breaker already waited.
-- When no open `[shared-ci]` issue names the check, it files one under that
-  exact title, labelled `agent/ci-maintainer` and `kind/bug` with origin
+- When several checks fail on the same pull requests, one outage is one
+  incident: a cluster whose failing PRs overlap the PR list of an open
+  `[shared-ci]` issue in the same repo (read from the body line `Open pull
+  requests failing it`) is folded into that issue and files nothing. A
+  red-main check is never folded.
+- When no open `[shared-ci]` issue names the check or covers its PRs, it files
+  one under that exact title, labelled `agent/ci-maintainer` and `kind/bug` with origin
   `governor`. The body names the check, the failing PRs, whether the check
   is red on the base branch, and up to ten distinct lines from the failing
   runs' annotations. A new red-main issue is recorded as the breaker's
@@ -845,29 +850,6 @@ most 10 writes happen per pass. When the sweep closes an item, the
 close-on-merge backfill ticks the checklist's task line and eventually
 closes the checklist itself, as it already does for rows a person worked.
 
-## Overlap-label sweep (`overlap_label`)
-
-`conflicts-with-open-pr` (written by `.github/workflows/pr-overlap.yml` /
-`.github/scripts/pr-overlap.sh`) must not outlive the conflict it describes.
-It is recomputed when the labelled PR is pushed, when a referenced sibling is
-closed or merged (`pull_request: closed`), and by a bounded 30-minute
-schedule that re-reads only PRs already carrying the label. The runtime adds
-an `overlap_label` sweep (`src/pkg/github/pr_overlap_label_sweep.go`, every
-15 minutes) as a backstop for the one state change no event announces: a
-sibling becoming `DIRTY`/unmergeable.
-
-The sweep reads the `<!-- hive-pr-overlap -->` comment's table rows, fetches
-each referenced sibling's merge state (merged, closed, `dirty`, or open), and
-applies one rule: **the label stays only while at least one referenced
-sibling can still land.** When every sibling is merged, closed or unmergeable
-— the #21136 shape, a green PR behind a DIRTY sibling (#21222) — the label is
-removed and the audit line
-(`overlap-label-cleared`) names the siblings and their states. A sibling
-whose state cannot be read is treated as open, so an API failure never
-unparks a PR on a guess. Only PRs already carrying the label are read, so a
-pass is one open-PR listing plus one comment and one sibling GET per labelled
-PR.
-
 ## What hive writes to GitHub, and when
 
 Besides the writes an agent asks for through the relay (see
@@ -930,7 +912,7 @@ that level, the power the write-back exists to govern?
 | Dependency-bot rebase request (`cmd/hive/dependency_bot_rebase_request.go`, `pkg/github/dependency_bot_rebase.go`) | governor eval, in the dependency-bot hand-off sweep | ticks Renovate's rebase/retry checkbox (only that line of the PR description changes); once per head, no other comment. Never asks Dependabot, which refuses commands from apps: a stranded Dependabot PR is handed to a person at once | dependency-bot PRs behind or conflicting with their base past `governor.dependency_bot_rebase_after_s` (4h) whose bot stopped rebasing them; never a branch carrying someone else's non-merge commit. The stale-red base refresh also asks through it for a red bot branch (row above), and a head unmoved and still red one window later is handed to a person. A bot head the merge queue rejected for being behind its base (the native-queue lanes' mark, also after a restart) is asked about at once, without the window and whether GitHub says `behind` or `blocked` ([native-merge-queue.md](../native-merge-queue.md#a-dependency-bots-rejected-behind-head)) | `bot_rebase_request` → L6 + label; refused: the PR is handed to a person instead (see [README](README.md)) |
 | Dependency-bot adoption request (`cmd/hive/dependency_bot_adopt.go`) | governor eval, in the dependency-bot hand-off sweep, where the red-CI hand-off would fire; only with `auto_merge.dependency_bot_adopt.enabled` (default off) | `adoption/supersede` label (the dashboard Adopt decision's label); once per head, no comment | red dependency-bot PRs by a `trusted_bot_authors` bot whose head the review swarm marked `changes_requested`; never held, human-merge-labelled or `human_merge_paths` PRs, or with stage adoption off | `contributor_adopt` → L6 + label; refused: the PR gets the usual person hand-off |
 | Dependency-bot red-CI issue (`cmd/hive/dependency_bot_red_issue.go`, `pkg/github/dependency_bot_red_issues.go`) | governor eval, in the dependency-bot hand-off sweep, where the red-CI hand-off fires and adoption did not apply, or once for a newer red head of a PR its own earlier hand-off parked; only with `auto_merge.dependency_bot_red_issue.enabled` (default off); at most 3 PRs evaluated per pass, never holding a hand-off | **new** issue asking for the repository change a red bump needs, once per PR and failing check set (first-line marker in the body); one note on that issue when the PR merges, closes or goes green; the hand-off comment gains a line naming it | red dependency-bot PRs whose failure never passed on the head and reproduced in-suite (on a head containing the base tip, a failing re-run after an earlier failing attempt finished, or the transient re-run failed again) or across heads (the same checks failed, never passing, on the previous head, and the newer head contains a base commit the previous head lacks, on which every failing check passed), on checks no other open PR fails, every one concluding `success` on the base tip in a run newer than the failure, with failure-level error annotations; also once for the newer red head of a PR still parked by its own earlier hand-off, or again for the hand-off's head after a temporary answer (at most 3 attempts per head; a lasting 4xx is final), only while its needs-human is the App's own (issue only); never a red or unknown base, an in-suite head behind a passing base, a pending bot rebase, an open `[shared-ci]` incident, or a transient, external or shared-CI triage | `issue_file` → L3, no label (own items); checked before any read; refused: the hand-off posts without an issue |
-| Prow merge-gate self-satisfaction (`automerge/automerge_self_satisfy.go`) | auto-merge sweep | `lgtm` + `approved` labels only (never a merge; Tide merges) | green, clean, soaked, non-draft PRs by `author/hive` or `role/trusted` on the default branch; no `do-not-merge/*`, `hold`, `needs-human`, 045/085, `conflicts-with-open-pr`, WIP, ADOPTERS or llm-d | `self_satisfy_approval` → L6 |
+| Prow merge-gate self-satisfaction (`automerge/automerge_self_satisfy.go`) | auto-merge sweep | `lgtm` + `approved` labels only (never a merge; Tide merges) | green, clean, soaked, non-draft PRs by `author/hive` or `role/trusted` on the default branch; no `do-not-merge/*`, `hold`, `needs-human`, 045/085, WIP, ADOPTERS or llm-d | `self_satisfy_approval` → L6 |
 | Level hold, self-authorization & reporter-trust releases (`pr_level_hold.go`, `automerge/self_authorization_release.go`, `reporter_trust_release.go`) | PR watcher | `hold` label add/remove | agent PRs | own items (hive-authored) — not gated |
 | Migrations & retirements (`hive_hold_migration.go`, `hive_id_label_retire.go`, `claimed_by_human_migration.go`, `origin_labels.go`) | boot, one-shot | label renames | items carrying hive labels | opted in by carrying hive labels |
 

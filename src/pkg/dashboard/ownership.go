@@ -760,6 +760,11 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		}
 		return parkedOwnership(parking)
 	}
+	// (5b) an owner-action block is the owner's turn (#26500): the blocked-on
+	// marker's kind=owner-action names a step only a person can take.
+	if o, ok := blockedOwnerActionOwnership(in); ok {
+		return o
+	}
 	// (6) untrusted reporter awaiting an admission label. Display only:
 	// the bucket keeps the issue off every agent queue whatever this says.
 	// (6a) a design proposal (stage/018) waits on a maintainer's call

@@ -19,7 +19,7 @@ A row draws no status pills and no sentence under its chevrons. What the hive kn
 | Not handed out | `withheld` | lit chevron; `#N` hover |
 | Priority, end user, watching, credits, pipeline, producer | `priority_reasons`, `end_user_issue`, `credits`, `pipeline`, `actor_kind` | lit chevron |
 | Adopted from, supersedes, also closes, closed by | `lineage`, `adopted_from`, `supersedes`, `also_closes`, `closed_issue` | lit chevron |
-| Merge train state, base refresh, integration CI | `merge_train`, `overlap`, `left_train`, `preparation` | lit chevron; `#N` hover |
+| Merge train state, base refresh, integration CI | `merge_train`, `overlap`, `left_train`, `head_overlap`, `preparation` | lit chevron; `#N` hover |
 | Decision pending on another row | `linked_prs[].drawn_under` | lit chevron |
 | Your last action and its result (the history badge) | `last_operator_action` | lit chevron |
 | The *Needs human: …* / *Next move: …* / *Hive: …* line | `human_attention`, `decision_needed`, `stage_actor` | lit chevron; the Needs human popover |
@@ -132,6 +132,21 @@ The server keys items by repository, kind and number. A PR present in both issue
 The header reports the filtered row count and how many need attention; pagination says **showing X–Y of N (M filtered out)**. `stageTrackerCountsText()` produces the header, badge and showing text together. Where pairing reduces the count below open issues + PRs, its tooltip/footnote says **2 PRs shown on their issue's row**, rather than presenting a second competing total. Filters that flatten PRs can change which rows appear; do not add the badge to the payload's `open_issues` / `open_prs`.
 
 **The counter beside the section name.** The left-menu counter and the header lead (`37 rows (33 issues + 4 PRs on their own row) · 3 need attention`) count *rows* of the default view, not items: every open issue is a row; a pull request is its own row only when it is not drawn under a listed issue. The Overview counter (`33/13`) prints the same open set as issues/PRs, so the two differ by exactly the pull requests that share their issue's row (`9 PRs shown on their issue's row` in the tooltip). The header and tooltip also name the PRs sharing issue rows. Filters and the kind tabs narrow the list and the `showing X–Y of N` line, never the counter — a Since window is the exception: the counter follows it and reads the filtered rows. Standing meta issues — bot Dependency Dashboards and the Hive Advisory Report — are control panels, not pipeline work: they are never rows, label chips or needs-attention items, and the header's sum names them (`… · 2 bot dashboards or advisory reports not listed`); they stay in the payload, so the Overview counter still counts them.
+
+### Simple and Detailed rows
+
+The **Simple** / **Detailed** buttons at the start of the toolbar choose how much a row says. Simple is the default. The choice is kept per browser (`hive.tracker.view`); the ⚙ settings modal's **Rows** section sets the view a browser with no choice of its own opens in (`dashboard.stage_tracker.view`, `simple` or `detailed`). Everything else on this page describes the Detailed row.
+
+A Simple row is the issue and its pull request, the title, seven chevrons and an age:
+
+- **One lit chevron**, named after its column, with at most one short fact: *PR in progress · conflicts*, *CI · 12/14*, *Review · passed*, *Soaking · 4m left*. When signals disagree the first of these wins: a conflict, a red check or a fix owed (*PR in progress*); CI running (*CI*); a review running or owed (*Review*); then *Merge queue*.
+- **Needs decision**, with **Approve** and **Let hive decide**, only when your answer is the thing the item waits for. The two buttons and the marker always come together, and never while a worker owes a step. The marker's tooltip says what is asked. *On hold* and *Blocked* are plain markers with no buttons.
+- **Age**: how old the item is, not how long it has been in its stage. An issue counts from when it was opened, a pull request from its first commit (or from when it was opened, until the hive has read its commits). The tooltip says which. Rows are sorted oldest first, with rows on hold at the end; members of a merge train stay together under one *Merge train · 12 PRs · front #26031* line.
+- The **history icon** at the end of the chevrons opens the row's details: why, the time in the current stage, and the whole Detailed row.
+
+Toasts are one line (*crux#299: approved*) with the rest behind **details**.
+
+The server settles each row once, in `simple` (`stage`, `needs_decision`, `fact`, `marker`, `why`, `approve`, and on an issue the `pr` it speaks for). `waiting_on_you` and the *Your turn* list follow it, so a pull request that waits on a fix is not listed there, unless the hive gave up on the fix or its contributor went offline. The payload's `consistency` block counts the contradicting signals that were settled (`rows`, `resolved`, `by_rule`), and one INFO line per rebuild logs the same numbers.
 
 ### How you'll know it is your turn
 
@@ -318,7 +333,7 @@ Every row a person must settle carries exactly **one** control for it ([#17470](
 |---|---|---|---|
 | `merge` | ready for human merge (090 or a manual-merge rule: `human_merge_reason` / `manual_merge`), with no sentinel alert, hold or question in front of it; on an issue row, its covering PR's | **Approve and let hive merge** (**Merge PR…** when the hive refuses to queue the PR) · **Request changes…** · **Let hive decide** · **Decide…** | The merge verbs post the server's own merge option for the row; the others as below. Where the hive cannot carry a direction to the author, Request changes… and Decide… are greyed with the reason. |
 | `review` | the review verdict requires a human on this head (`review_activity.state: human_decision`) **and** the hive parks the PR on it (085 / `needs-decision` / ready for human merge) | **Approve** · **Request changes…** · **Let hive decide** | Approve posts `/lgtm` + `/approve` on the current head (`…/items/{n}/decision`, `approve`); Request changes opens a modal whose text is posted as `/hive decision <text>` (`decision: direction`), the author agent pushes a new head; Let hive decide records a `/hive decision` under the hive's policy. |
-| `decision` | `stage/085-needs-decision` on a PR, `045` on an issue, or a `needs-decision` / `needs-human` modifier; `needs_human` alone only on a parked row | **Approve as-is** (PR rows; *Approve* when stacked with `review`) · **Let hive decide** · **Decide…** | Decide opens a modal with the question pre-filled; the answer is posted as `/hive decision <text>`; Approve as-is is the GitHub approval of the head as it stands; Let hive decide as above. An issue with no PR offers Decide… and Let hive decide only. |
+| `decision` | `stage/085-needs-decision` on a PR, `045` on an issue, or a `needs-decision` / `needs-human` modifier; `needs_human` alone only on a parked row; and, when none of those set it, the ownership fallback ([#26500](https://github.com/hivecommons/hive/issues/26500)): a row the your-turn decision marks `your_turn`, or one whose `decision_needed` already has an enabled option, keeps the reason — so at least the **Decide…** control — and a row that says a person is needed never renders control-less. A row whose ask has its own pill (an unauthorized step, a structured blocker, a nothing-to-change withhold whose wait names the hive's CI re-run) keeps that pill instead | **Approve as-is** (PR rows; *Approve* when stacked with `review`) · **Let hive decide** · **Decide…** | Decide opens a modal with the question pre-filled; the answer is posted as `/hive decision <text>`; Approve as-is is the GitHub approval of the head as it stands; Let hive decide as above. An issue with no PR offers Decide… and Let hive decide only. |
 | `sentinel` | the `sentinel-alert` label or blocking findings on this head (`sentinel_alert`, not the trusted-author notice) | **Confirm safe** | Confirm safe comments `<!-- hive:sentinel-confirmed -->` with the person's words and removes the sentinel label (`POST …/items/{n}/sentinel-confirm`, audited `repo_item_sentinel_confirm`). **Let hive decide** is left off the pill while the alert is open: it only records the hive's view, and the approval it would give is deferred until a person clears the label. The row menu keeps it and says so. |
 | `hold` | a `hold` / `do-not-merge*` label (`hold`, `modifiers: hold`) | **Release hold** · **Let hive decide** | Release hold removes the label (`POST …/items/{n}/hold`). For a PR, the request includes `{"held": false, "type": "pr", "head": "<displayed head SHA>"}`; a missing or changed head returns `409` while a hold label is present, so refresh and review before retrying. Issue releases do not require a head. Let hive decide as above. |
 
@@ -364,16 +379,33 @@ It counts under **Needs attention**. Before the merge gate only the held-workflo
 carries `head_overlap` once its head has been compared with the other open
 heads (`auto_merge.pr_overlap.*`,
 [#26250](https://github.com/hivecommons/hive/issues/26250)): the pull
-requests it overlaps with, its position in the merge train those relations
-form, and which merge will force it to rebase. A train member's row also
-carries `head_overlap.handout`
+requests it overlaps with and at which level — `conflict` where a trial
+merge on the hive's local mirror measured it, each relation carrying
+`measured` to say which levels are git's answer and which are estimates
+([#26264](https://github.com/hivecommons/hive/issues/26264)) — its position
+in the merge train those relations form, and which merge will force it to
+rebase. A PR short of the merge queue says it in the hover of its lit chevron, in
+the server's one line ("overlaps #12, #15;
+position 2 of 3 in merge train v6#12; merging #12 will require this PR to
+rebase"). A PR that already rides a merge train, or carries the planner's
+overlap hint, keeps the queue's own words for the same collision
+([#26260](https://github.com/hivecommons/hive/issues/26260)). A train
+member's row also carries `head_overlap.handout`
 ([#26263](https://github.com/hivecommons/hive/issues/26263)): whether it is
 the front, whether its base is its only problem (`base_only`), how many pull
 requests outside trains wait (`outside_waiting`), why it is not handed out now
-(`waiting`), `no_rebase`, `starved`, and the line to show (`note`). The payload's
-`head_overlap.repos[]` lists every such train with its members in order,
-their heads, the rebases sibling merges caused and a consolidation signal.
-The monitor does not draw these fields yet; they are in the payload. See
+(`waiting`), `no_rebase`, `starved`, and the line to show (`note`). The
+monitor does not draw the hand-out fields yet; they are in the payload.
+
+The per-train view is the **Early merge trains** rail above the list, beside
+the GitHub merge queues: the payload's `head_overlap.repos[]` drawn as one
+block per repository — each train with its members in merge order (linked to
+their rows, with `ready`, `priority`, heads per member, the rebases a
+sibling's merge caused and the time since the first head), the train's
+totals, the consolidation signal in words, and the `merged_in_train` /
+`merged_solo` comparison behind the numbers the trains exist to cut (heads
+per merged PR, minutes from first head to merge). The rail follows the Repo
+filter and hides when no open train exists. See
 [hive-merge.md](../hive-merge.md#merge-trains-seen-early-every-open-head-compared).
 
 **The base refresh is a step of the merge train, not a second queue.** Its

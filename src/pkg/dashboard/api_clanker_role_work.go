@@ -358,10 +358,10 @@ type clankerRoleWorkResponse struct {
 	// read per request and are not. Absent on the review and CI lanes.
 	LaneSnapshotAt time.Time `json:"lane_snapshot_at,omitzero"`
 	// Rotation tells the caller where it stands in the contributor
-	// round-robin on an issue lane (hivecommons/hive#26265): whose turn it
-	// is, whether this listing registered the caller's worker as waiting,
-	// and how soon to list again. Absent when the round-robin is off and on
-	// the review and CI lanes.
+	// round-robin on an issue lane (hivecommons/hive#26265) or the reviewer
+	// lane (hivecommons/hive#26271): whose turn it is, whether this listing
+	// registered the caller's worker as waiting, and how soon to list
+	// again. Absent when the round-robin is off and on the CI lane.
 	Rotation *clankerRoleWorkRotation `json:"rotation,omitempty"`
 }
 
@@ -426,6 +426,10 @@ type clankerLaneClaimStore struct {
 	// verdict being written to the forge right now
 	// (beginAdjudicationDelivery, clanker_adjudication_lane.go).
 	adjudicationDeliveries sync.Map
+	// adjudicationClosed maps a pull request a forge read found closed to
+	// when, so the adjudication lane drops it at once
+	// (clanker_adjudication_ruling.go).
+	adjudicationClosed sync.Map
 
 	mu        sync.Mutex
 	claims    map[string]clankerLaneClaim
@@ -474,6 +478,10 @@ type clankerLaneClaimStore struct {
 	// request heads (clanker_lane_no_work.go), keyed on the pull request. The
 	// fix lanes withhold a head that carries one until the head moves.
 	noWork map[string]clankerLaneNoWork
+	// rulings holds the adjudication verdict delivered on each pull request's
+	// head (clanker_adjudication_ruling.go). The adjudication lane withholds
+	// a head that carries one.
+	rulings map[string]clankerLaneRuling
 	// path is the durable claim ledger's file (hivecommons/hive#25906): the
 	// claims, settlements and release audit are persisted there, re-read on
 	// every claim, renew and release under a file lock, so a restart (or a
@@ -497,6 +505,9 @@ type clankerLaneClaimStore struct {
 	// (issueLaneCoverRefusal, hivecommons/hive#26157), in tests; nil means the
 	// server's GitHub client. Set before the server serves, never after.
 	issueDispatchGate func(ctx context.Context, repo string, number int) (string, error)
+	// backoffOff reports that the dead-holder backoff does not apply (simple
+	// workflow: only a live claim withholds an item); nil means it applies.
+	backoffOff func() bool
 }
 
 // claimTTL returns the lifetime a claim taken or renewed now gets: the live
@@ -754,7 +765,7 @@ func (st *clankerLaneClaimStore) noteDeadHolderLocked(now time.Time, key string)
 // is still running. The caller holds st.mu.
 func (st *clankerLaneClaimStore) deadHolderBackoffLocked(now time.Time, key string) (clankerLaneDeadHolder, bool) {
 	rec, ok := st.deadHolders[key]
-	if !ok || !now.Before(rec.NotBefore) {
+	if !ok || !now.Before(rec.NotBefore) || (st.backoffOff != nil && st.backoffOff()) {
 		return clankerLaneDeadHolder{}, false
 	}
 	return rec, true
@@ -1369,6 +1380,7 @@ func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 		// hot-reloaded in place, and a TTL frozen at first use would make the
 		// lane answer advertise a value claim/renew no longer apply.
 		st.ttlSource = func() time.Duration { return clankerLaneClaimTTLFromConfig(s.laneConfig()) }
+		st.backoffOff = s.simpleWorkflow
 		st.setLedgerPath(clankerLaneClaimsLedgerPath())
 		// A claim is in flight only while its holder is live. The predicate
 		// reads the SAME sources api_clanker_role_work already uses to show a
@@ -1542,12 +1554,13 @@ func (s *Server) gateRoleWorkCaller(w http.ResponseWriter, r *http.Request, role
 	return username, safeRole, true
 }
 
-// laneConfig is the live config, or nil.
+// laneConfig is the live config as the offer rules read it
+// (config.Config.OfferView), or nil. Read-only: in simple mode it is a copy.
 func (s *Server) laneConfig() *config.Config {
 	if s == nil || s.deps == nil {
 		return nil
 	}
-	return s.deps.Config
+	return s.deps.Config.OfferView()
 }
 
 // handleClankerRoleWork serves GET /api/contribute/role-work.
@@ -1704,6 +1717,10 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.LaneTotal = offerableTotal + withheldTotal
 		resp.Total = resp.LaneTotal
 		resp.ActionableTotal = resp.LaneTotal
+		// A reviewer worker that lists with its instance is idle and asking
+		// (hivecommons/hive#26271): that is what makes its contributor count
+		// in the round-robin on this lane too.
+		resp.Rotation = s.laneReviewRotationAsk(role, username, r.URL.Query().Get("instance"), time.Now())
 	case clankerLaneAdjudication:
 		// A dormant lane answers 200 with nothing and says why: the role is
 		// real and granted, the hive's level is what keeps it idle.
@@ -2727,8 +2744,16 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// head has not moved: say so, as the listing's withheld row does.
 			extra["withheld_reason"] = rec.withheldReason()
 			extra["reason"] = "item is withheld from the " + role + " lane: " + withheldReasonLabel(rec.withheldReason())
+		} else if lane.Kind == clankerLaneAdjudication && s.adjudicationPRClosed(req.Repo, req.Number, time.Now()) {
+			extra["withheld_reason"] = adjudicationRefusalClosed
+			extra["reason"] = adjudicationClosedSentence
 		}
 		writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, extra)
+		return
+	}
+	// The adjudication lane's work file lags the forge by minutes: the pull
+	// request itself says whether it is still open and unruled.
+	if lane.Kind == clankerLaneAdjudication && s.refuseAdjudicationClaim(w, r, role, canonicalRepo, req.Number) {
 		return
 	}
 	// One issue, one worker (hivecommons/hive#26157). A claim on an issue is
@@ -2748,7 +2773,13 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// (hivecommons/hive#26253). Read before the exclusion lock is taken.
 		// An issue is never a rework row, so it pays no tracker read.
 		if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
-			if reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number); reason != "" {
+			reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number)
+			if reason == "" && s.simpleWorkflow() {
+				// Any worker is offered any pull request that needs a fix, so
+				// the push check covers every author.
+				reason = s.hiveAuthoredReworkPushRefusal(r.Context(), username, canonicalRepo, req.Number)
+			}
+			if reason != "" {
 				writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
 					"role": role, "repo": canonicalRepo, "number": req.Number,
 					"withheld_reason": filterReworkCannotPush, "reason": reason,
@@ -2766,7 +2797,10 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// against. The count and the take are one locked step inside the store,
 	// so racing claims cannot each see room; a runner that already holds this
 	// item is renewing, not adding a runner, and is never refused.
-	if claims.settledFor(role, canonicalRepo, req.Number, "") {
+	// In simple mode the lane verdict above already read the settlement against
+	// the pull request's current head.
+	laneDecidedSettling := s.simpleWorkflow() && lane.Kind == clankerLaneIssues && !s.laneItemIsActionableIssue(canonicalRepo, req.Number)
+	if !laneDecidedSettling && claims.settledFor(role, canonicalRepo, req.Number, "") {
 		writeClaimResult(w, "settling", clankerLaneClaim{}, nil, map[string]any{
 			"role": role, "repo": canonicalRepo, "number": req.Number,
 		})
@@ -2823,7 +2857,8 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// WHO may take it (hivecommons/hive#26265). The lane has no server-side
 	// "who is next" of its own: every worker lists the same rows and the
 	// first claim used to win, so the login with the most workers took
-	// nearly everything. A new claim on an issue lane is granted only when
+	// nearly everything. A new claim on an issue lane or the reviewer lane
+	// (hivecommons/hive#26271) is granted only when
 	// it is the caller's contributor's turn; otherwise it is answered
 	// `withheld` with the reason, and the turn passes on by itself at
 	// contribute.round_robin_turn_pass_after. A renewal of the caller's own
@@ -2831,10 +2866,16 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	var turnItem rotationItem
 	turn := rotationVerdict{}
 	rotated := false
-	if lane.Kind == clankerLaneIssues {
+	if lane.Kind == clankerLaneIssues || lane.Kind == clankerLaneReviewQueue {
 		if own, ok := claims.liveClaim(role, canonicalRepo, req.Number); !ok || !strings.EqualFold(own.Holder, holder) {
 			rotated = true
-			turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
+			if lane.Kind == clankerLaneReviewQueue {
+				// A review is never kept for the pull request's author
+				// (hivecommons/hive#26271).
+				turnItem = s.laneReviewRotationItem(canonicalRepo, req.Number)
+			} else {
+				turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
+			}
 			turn = s.laneRotationVerdict(role, username, turnItem, time.Now())
 		}
 	}
@@ -2855,6 +2896,11 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	claim, status, blocked, running, fleetCapped := claims.ClaimFleetCapped(role, canonicalRepo, req.Number, string(lane.Kind), holder, limit, username, fleetLimit)
 	if rotated && status == "claimed" {
 		s.laneRotationGranted(role, username, holder, turnItem, turn.Continuity, time.Now())
+		if s.simpleWorkflow() {
+			// Booked outside the exclusion lock: it reads the tracker.
+			unlockFixers()
+			s.simpleLaneClaimed(r.Context(), canonicalRepo, req.Number, time.Now())
+		}
 	}
 	extra := map[string]any{
 		"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit,

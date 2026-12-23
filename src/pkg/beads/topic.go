@@ -162,7 +162,11 @@ func (s *Store) ClaimTopic(actor string, c TopicClaim) (TopicClaim, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.lockAndRefresh()()
+	unlock, lockErr := s.lockAndRefresh()
+	if lockErr != nil {
+		return TopicClaim{}, lockErr
+	}
+	defer unlock()
 
 	now := flexTime{time.Now().UTC()}
 	if b := s.openTopicBead(key); b != nil {
@@ -223,7 +227,11 @@ func (s *Store) ClaimTopicForBranch(actor, key, repo, branch string) (TopicClaim
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.lockAndRefresh()()
+	unlock, lockErr := s.lockAndRefresh()
+	if lockErr != nil {
+		return TopicClaim{}, lockErr
+	}
+	defer unlock()
 
 	now := flexTime{time.Now().UTC()}
 	if b := s.openTopicBead(k); b != nil {
@@ -403,7 +411,11 @@ func closeTopicBead(b *Bead, state string, now flexTime) {
 func (s *Store) mutateOpenTopics(match func(*Bead) bool, fn func(*Bead, flexTime)) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.lockAndRefresh()()
+	unlock, lockErr := s.lockAndRefresh()
+	if lockErr != nil {
+		return false, lockErr
+	}
+	defer unlock()
 
 	now := flexTime{time.Now().UTC()}
 	changed := false

@@ -117,6 +117,7 @@
         stageTrackerClosedIssueText(item, o.slot),
         stageTrackerTrainStatePhrase(stageTrackerTrain(shown)),
         stageTrackerOverlapBadgeText(shown) || stageTrackerLeftTrainBadgeText(shown),
+        stageTrackerHeadOverlap(shown) ? 'Not in the merge queue yet: ' + stageTrackerHeadOverlapTip(shown) : '',
         prep && prep.state !== 'inactive' ? stageTrackerPreparationNoteText(shown) || stageTrackerPreparationWord(prep) : '',
         stageTrackerExecutionText(shown),
         gap ? gap.word + ' · ' + gap.tip : '',

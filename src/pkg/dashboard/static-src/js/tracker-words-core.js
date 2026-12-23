@@ -673,6 +673,93 @@
       if (!lt || typeof lt !== 'object' || stageTrackerTrain(item)) return '';
       return String(lt.badge || '');
     }
+
+    /* ---- head overlap (the early comparison) -------------------------
+       head_overlap is the EARLY view of the same collisions the merge train
+       settles at the merge queue: every open PR whose head has been compared
+       carries which other open PRs change the same code, its place in the
+       train those relations form, and which merge will force it to rebase,
+       before either PR reaches 080 (hivecommons/hive#26250, #26260). A PR
+       that already rides a merge train, or carries the planner's overlap
+       hint, has the queue's own words for the same collision. Everyone else
+       gets the server's one line in the lit chevron's hover
+       (stageTrackerRowFacts): "overlaps #12, #15; position 2 of 3 in merge
+       train v6#12; merging #12 will require this PR to rebase". */
+    // Pure: the row's early head comparison, or null. A row riding a merge
+    // train or carrying the planner's overlap hint keeps those words.
+    function stageTrackerHeadOverlap(item) {
+      const o = item && item.head_overlap;
+      if (!o || typeof o !== 'object' || stageTrackerTrain(item) || stageTrackerOverlap(item)) return null;
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      if (!withPRs.length && !o.train) return null;
+      return o;
+    }
+    // Pure: the hover sentence — the server's note, else built from the
+    // parts the same way.
+    function stageTrackerOverlapTip(item) {
+      const o = stageTrackerOverlap(item);
+      if (!o) return '';
+      if (o.note) return String(o.note);
+      const files = (Array.isArray(o.files) ? o.files : []).filter(Boolean);
+      const paren = files.length ? ' (' + files.join(', ') + ')' : '';
+      if (Number(o.behind) > 0) return 'overlaps #' + Number(o.behind) + paren + ' — joins the merge train behind it when green';
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(Number).filter(n => n > 0);
+      return 'overlaps ' + withPRs.map(n => '#' + n).join(', ') + paren + ' — no member of the train is merge-ready yet; provisionally 1st, merges ahead of ' + (withPRs.length > 1 ? 'them' : 'it') + ' if it is green first';
+    }
+    // Pure: the gray lineage pill for a PR the merge train ejected
+    // (hive#15825): `left_train.badge` ("left merge train · pushed 3m
+    // ago"); the hover carries the why ("left the merge train — new push,
+    // CI re-running after push"). '' when the row rides a train or the
+    // server sent no lineage.
+    function stageTrackerLeftTrainBadgeText(item) {
+      const lt = item && item.left_train;
+      if (!lt || typeof lt !== 'object' || stageTrackerTrain(item)) return '';
+      return String(lt.badge || '');
+    }
+
+    /* ---- head overlap (the early comparison) -------------------------
+       head_overlap is the EARLY view of the same collisions the merge train
+       settles at the merge queue: every open PR whose head has been compared
+       carries which other open PRs change the same code, its place in the
+       train those relations form, and which merge will force it to rebase,
+       before either PR reaches 080 (hivecommons/hive#26250, #26260). A PR
+       that already rides a merge train, or carries the planner's overlap
+       hint, has the queue's own words for the same collision. Everyone else
+       gets the server's one line in the lit chevron's hover
+       (stageTrackerRowFacts): "overlaps #12, #15; position 2 of 3 in merge
+       train v6#12; merging #12 will require this PR to rebase". */
+    // Pure: the row's early head comparison, or null. A row riding a merge
+    // train or carrying the planner's overlap hint keeps those words.
+    function stageTrackerHeadOverlap(item) {
+      const o = item && item.head_overlap;
+      if (!o || typeof o !== 'object' || stageTrackerTrain(item) || stageTrackerOverlap(item)) return null;
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      if (!withPRs.length && !o.train) return null;
+      return o;
+    }
+    // Pure: the chip's words — "head train · 2nd of 3" (its place in the
+    // early train), else "overlaps #12, #15" (related, but no relation of
+    // the grouping level ties it into a train yet).
+    function stageTrackerHeadOverlapBadgeText(item) {
+      const o = stageTrackerHeadOverlap(item);
+      if (!o) return '';
+      const t = o.train;
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) return STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD + stageTrackerTrainOrdinalOfN({ size: Number(t.size) }, Number(t.position));
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      return withPRs.length ? 'overlaps ' + withPRs.map(n => '#' + n).join(', ') : '';
+    }
+    // Pure: the hover sentence — the server's note, else built from the
+    // parts the same way.
+    function stageTrackerHeadOverlapTip(item) {
+      const o = stageTrackerHeadOverlap(item);
+      if (!o) return '';
+      if (o.note) return String(o.note);
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      const t = o.train;
+      const parts = ['overlaps ' + withPRs.map(n => '#' + n).join(', ')];
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) parts.push('position ' + Number(t.position) + ' of ' + Number(t.size) + ' in merge train ' + String(t.id || ''));
+      return parts.join('; ');
+    }
     // Tooltip lines: the queue ahead and the overlapping files — or, for a
     // PR that left its train, the one muted note — or, for a PR short of
     // the merge queue, the overlap hint.

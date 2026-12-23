@@ -6572,6 +6572,181 @@
         }
       }
     },
+    "/api/clankers/roster": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Live Clanker roster: every instance and what it holds now",
+        "description": "The rows of the dashboard's All agents Clanker section, built at request time from three live records and nothing else: the websocket hub's connections and the tasks dispatched to each (relay rows), the presence table (external rows), and the lane claim ledger, which decides what an external instance holds. Where a worker's heartbeat and the ledger disagree the ledger's item is shown and the row's mismatch says how. It never reads the status snapshot, never waits on the status lock, never builds the stage tracker and never calls a forge, so it answers in milliseconds while /api/status is slow; the dashboard polls it every few seconds and shows its own freshness. An instance leaves on a presence sign-off, when its heartbeat lifetime lapses, or as soon as its socket closes. count and groups are counted from agents. The status payload's clankerAgents carries the same rows. Never cached (Cache-Control: no-store).",
+        "responses": {
+          "200": {
+            "description": "The live roster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When this answer was built; the rows are read at that moment."
+                    },
+                    "count": {
+                      "type": "integer",
+                      "description": "Number of instance rows in agents."
+                    },
+                    "mismatches": {
+                      "type": "integer",
+                      "description": "Rows whose heartbeat and claim ledger disagree."
+                    },
+                    "groups": {
+                      "type": "array",
+                      "description": "One entry per role and login, with the number of rows agents carries for it.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string"
+                          },
+                          "login": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "login": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "transport": {
+                            "type": "string",
+                            "description": "relay (a live websocket connection) or external (a presence heartbeat)."
+                          },
+                          "instance": {
+                            "type": "string",
+                            "description": "External rows: the worker's presence instance."
+                          },
+                          "instanceId": {
+                            "type": "string",
+                            "description": "Relay rows: contributor id plus a one-based ordinal; a display label."
+                          },
+                          "state": {
+                            "type": "string",
+                            "description": "working, remediating, reviewing, delivering, claiming, idle or connecting."
+                          },
+                          "phase": {
+                            "type": "string",
+                            "description": "External rows: the worker's own phase word, verbatim."
+                          },
+                          "since": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the instance connected or first announced itself."
+                          },
+                          "lastSeen": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the instance was last heard from."
+                          },
+                          "expiresAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "External rows: when the heartbeat lapses and the row disappears."
+                          },
+                          "claimInstance": {
+                            "type": "string",
+                            "description": "External rows: the instance the worker sends on lane claims, when its heartbeat names one."
+                          },
+                          "mismatch": {
+                            "type": "string",
+                            "description": "Set when the heartbeat and the claim ledger disagree about what the instance holds; says how."
+                          },
+                          "notAuthorized": {
+                            "type": "boolean"
+                          },
+                          "authorizationReason": {
+                            "type": "string"
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "kind": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "headSha": {
+                                  "type": "string",
+                                  "description": "The head an external worker reported it is working at."
+                                },
+                                "since": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "description": "When the instance took the item up: dispatch time (relay), claim time (ledger) or first heartbeat naming it (presence)."
+                                },
+                                "source": {
+                                  "type": "string",
+                                  "description": "dispatch, ledger or presence: the record the item came from."
+                                },
+                                "claimState": {
+                                  "type": "string",
+                                  "description": "External rows: live when a live lane claim of this instance backs the item, none when none does."
+                                },
+                                "claimedAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "claimExpiresAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "claimHolder": {
+                                  "type": "string",
+                                  "description": "The ledger's holder of the item (login#instance)."
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/status": {
       "get": {
         "tags": [
@@ -16570,6 +16745,11 @@
                     "type": "string",
                     "enum": ["", "contributor", "trusted", "merger"],
                     "description": "Lowest trust tier lent a push key: contributor, trusted (default) or merger. Empty restores the default."
+                  },
+                  "workflow_mode": {
+                    "type": "string",
+                    "enum": ["", "simple", "detailed"],
+                    "description": "hub.workflow_mode: detailed (default) keeps every hold its own setting describes; simple offers every item that needs work to all workers unless a live claim holds it. Empty restores the default."
                   },
                   "priority_items_enabled": {
                     "type": "boolean",
@@ -27847,6 +28027,10 @@
                         "state": {
                           "type": "string",
                           "description": "The worker's own word for its progress."
+                        },
+                        "head_sha": {
+                          "type": "string",
+                          "description": "Optional: the head the worker is working at, a hex object name of 7 to 64 characters."
                         }
                       },
                       "required": [
@@ -27862,6 +28046,14 @@
                     "minimum": 30,
                     "maximum": 900,
                     "default": 120
+                  },
+                  "phase": {
+                    "type": "string",
+                    "description": "Optional: the worker's one word for where it is in its turn (idle, claiming, reviewing, delivering). Display only. Set by a heartbeat that names it or replaces items; a lease-only refresh leaves it."
+                  },
+                  "claim_instance": {
+                    "type": "string",
+                    "description": "Optional: the instance this worker sends on its lane claims (the claim holder is login#claim_instance), when it differs from the presence instance. Lets the roster pair the row with the claim ledger exactly. Display only."
                   }
                 },
                 "required": [
@@ -28329,7 +28521,7 @@
             "description": "Role is unknown or not permitted for this caller."
           },
           "409": {
-            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work. While Drain mode holds the role a new claim is refused with status drained, refusal producer_drain, reason saying until when and drain {engaged, until}; renew and release are not refused, so a worker finishes the item it already holds."
+            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work. On the adjudication_queue lane withheld_reason is adjudicated_at_head for a head that already has a verdict and pull_request_closed for a closed or merged pull request. While Drain mode holds the role a new claim is refused with status drained, refusal producer_drain, reason saying until when and drain {engaged, until}; renew and release are not refused, so a worker finishes the item it already holds."
           },
           "429": {
             "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again. The claim's own cap refusal is also a 429 but keeps the claim-result shape with status at_cap and no reason_code: read status or reason_code, not the status code alone."
@@ -28338,7 +28530,7 @@
             "description": "The lane could not be read, so the claim was neither taken nor refused (reason_code review_state_unreadable), or the handler hit a bug (reason_code internal_error). The underlying cause is in the hive's log, not the answer."
           },
           "503": {
-            "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
+            "description": "Claim store unavailable, the pull request of an adjudication_queue claim could not be read (reason_code pull_request_unreadable, with Retry-After), or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
           }
         }
       }
@@ -28387,13 +28579,13 @@
           "Contribute"
         ],
         "summary": "Release the caller's Clanker role-work claim",
-        "description": "Frees the claim without recording the work result, which belongs on the forge or in the review-verdict endpoint. Uses the same identity and role grant as GET /api/contribute/role-work. One lane is the exception: on the adjudication_queue lane a release whose outcome is repair, de-escalate, recommend-close or hand-off IS the result. The hive records the verdict on the pull request with its own identity (comment, then labels) before it frees the claim, needs the evidence in reason and, for hand-off, the one maintainer action in next_step. A repair or de-escalate lifts needs-human only when hub.clanker_adjudicator_lifts_needs_human is on (default off) and the hive applied the label itself; otherwise the verdict is recorded, needs-human stays and the pull request is handed to a maintainer, and the answer's adjudication object carries needs_human_lifted false with needs_human_kept (setting_off, person_applied or applier_unknown). It answers 409 when the caller does not hold the live claim, another release of that claim is already recording a verdict, or the lane is dormant, 400 for an incomplete verdict, and 502 with the claim kept when the forge write fails.",
+        "description": "Frees the claim without recording the work result, which belongs on the forge or in the review-verdict endpoint. Uses the same identity and role grant as GET /api/contribute/role-work. One lane is the exception: on the adjudication_queue lane a release whose outcome is repair, de-escalate, recommend-close or hand-off IS the result. The hive records the verdict on the pull request with its own identity (comment, then labels) before it frees the claim, needs the evidence in reason and, for hand-off, the one maintainer action in next_step. A repair or de-escalate lifts needs-human only when hub.clanker_adjudicator_lifts_needs_human is on (default off) and the hive applied the label itself; otherwise the verdict is recorded, needs-human stays and the pull request is handed to a maintainer, and the answer's adjudication object carries needs_human_lifted false with needs_human_kept (setting_off, person_applied or applier_unknown). A head gets one verdict: a second one is refused with 409, status already_ruled and reason_code adjudicated_at_head, and a verdict on a closed or merged pull request with status item_gone and reason_code pull_request_closed; neither writes anything and both free the claim. It also answers 409 when the caller does not hold the live claim, another release of that claim is already recording a verdict, or the lane is dormant, 400 for an incomplete verdict, and 502 with the claim kept when the forge write fails.",
         "requestBody": {
           "$ref": "#/components/requestBodies/ClankerRoleClaim"
         },
         "responses": {
           "200": {
-            "description": "Status is released or not_held; includes the echoed outcome and the result path. A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read. A delivered adjudication verdict adds adjudication: outcome, labels_added, labels_removed, closed (always false), needs_human_lifted and, when needs-human stayed, needs_human_kept, awaiting and setting."
+            "description": "Status is released or not_held; includes the echoed outcome and the result path. A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read. A delivered adjudication verdict adds adjudication: outcome, labels_added, labels_removed, closed (always false), needs_human_lifted, head_sha and, when needs-human stayed, needs_human_kept, awaiting and setting; finished_earlier_verdict is true when only the labels of an earlier verdict on this head were still to be written."
           },
           "400": {
             "description": "Invalid claim request."
@@ -28414,7 +28606,7 @@
             "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
           },
           "502": {
-            "description": "adjudication_queue lane only: the verdict could not be fully recorded on the forge. The claim is kept."
+            "description": "adjudication_queue lane only: the pull request could not be read (reason_code pull_request_unreadable), or the verdict could not be fully recorded on the forge. The claim is kept."
           },
           "503": {
             "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."

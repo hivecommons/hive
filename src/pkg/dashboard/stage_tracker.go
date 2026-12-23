@@ -87,6 +87,9 @@ type StageTrackerResponse struct {
 	// human gate. That PR is counted once, on its own row, so these issues
 	// are in this bucket and not in NeedsHuman or on_hold.
 	WaitingOnPR int `json:"waiting_on_pr"`
+	// Consistency counts the contradicting signals resolved while building
+	// this payload (stage_tracker_consistency.go).
+	Consistency StageTrackerConsistency `json:"consistency"`
 	// WaitingOnHuman lists the items parked on the operator / maintainers
 	// (stage_tracker_waiting.go): the sidebar badge, topbar pill and
 	// toast read it so a human wait is never silent.
@@ -165,6 +168,9 @@ type StageTrackerSettings struct {
 	ToastInfoS  int `json:"toast_info_s"`
 	ToastErrorS int `json:"toast_error_s"`
 	SoakMinutes int `json:"soak_minutes"`
+	// View is dashboard.stage_tracker.view, the row view a browser with no
+	// choice of its own opens in ("simple" or "detailed").
+	View string `json:"view"`
 }
 
 // StageTrackerMerged is one recently merged pull request.
@@ -402,8 +408,14 @@ type StageTrackerItem struct {
 	// as the ownership pass does (stageReasonFor). Not serialized: it is a
 	// property of this build's read, not of the row.
 	reasonOnOtherHead bool
-	ClaimReference    bool `json:"claim_reference,omitempty"`
-	IsTracker         bool `json:"is_tracker,omitempty"`
+	// ReasonHead is the commit the stage pass read Reason on
+	// (Record.ActivityHead), "" when unrecorded. Unlike reasonOnOtherHead
+	// it survives the payload's JSON round-trip, so the rework lanes that
+	// read the memoised payload can tell a change request on a commit the
+	// PR has since replaced from one on its head (hivecommons/hive#26470).
+	ReasonHead     string `json:"reason_head,omitempty"`
+	ClaimReference bool   `json:"claim_reference,omitempty"`
+	IsTracker      bool   `json:"is_tracker,omitempty"`
 
 	ReviewConversationBlocker string `json:"review_conversation_blocker,omitempty"`
 
@@ -827,6 +839,12 @@ type StageTrackerItem struct {
 	// re-authoring as a separate choice (hivecommons/hive#15136).
 	DCOUnsigned int `json:"dco_unsigned,omitempty"`
 	DCOTotal    int `json:"dco_total,omitempty"`
+	// FirstCommitAt is, on a PR, when its earliest commit was authored, from
+	// the stage pass's own commit read; absent until a head has been read.
+	FirstCommitAt *time.Time `json:"first_commit_at,omitempty"`
+	// Simple is the row's one resolved answer to which column it is in and
+	// whether a person must decide it (stage_tracker_consistency.go).
+	Simple *StageTrackerSimple `json:"simple,omitempty"`
 	// UnauthorizedStep is set when the item wears hive:unauthorized: the
 	// step the hive's GitHub App is not permitted to take, in words
 	// ("approve workflow runs"), from the `unauthorized:<step>` stage
@@ -1155,7 +1173,10 @@ type StageTrackerLinkedPR struct {
 	// hover can say it left its train while under repair.
 	LeftTrain *StageTrackerLeftTrain `json:"left_train,omitempty"`
 	Overlap   *StageTrackerOverlap   `json:"overlap,omitempty"`
-	Soak      *StageTrackerSoak      `json:"soak,omitempty"`
+	// HeadOverlap mirrors the nested PR's own early head comparison
+	// (stage_tracker_head_overlap.go) so its sub-row wears the same chip.
+	HeadOverlap *StageTrackerHeadOverlap `json:"head_overlap,omitempty"`
+	Soak        *StageTrackerSoak        `json:"soak,omitempty"`
 	// Adoption mirrors the nested PR's own row field (hivecommons/hive#14524).
 	Adoption *StageTrackerAdoption `json:"adoption,omitempty"`
 	// LastOperatorAction / OperatorActionCount mirror the nested PR's own
