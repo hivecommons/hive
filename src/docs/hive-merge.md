@@ -2284,6 +2284,10 @@ out in this order:
    first);
 3. members of merge trains, in the lane's own order.
 
+On the issue lanes an item the operator pinned in the queue is still listed
+ahead of all three. The pin is order only: a member withheld by the rule
+below stays withheld.
+
 Step 3 comes after step 2 only while more than `outside_trains_threshold`
 (default 0) pull requests outside trains are ready to merge or up for rework
 in the same repository. With the default the trains are worked as soon as

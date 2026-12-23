@@ -622,8 +622,13 @@ What it changes, and what it does not:
   class keeping its own order. A pull request used to carry no priority at
   all and queued behind every human-filed issue.
 - **Reviewer lane**: the offerable heads keep review-queue order inside each
-  class, priority heads first. The page is cut after the ordering, so a
-  starred head is on the first page however deep it sits in the review queue.
+  class, priority heads first. Among the ordinary heads, members of a merge
+  train are listed after heads outside trains while more than
+  `outside_trains_threshold` pull requests outside trains wait in the
+  repository; this lane withholds nothing for a train
+  ([outside merge trains first](hive-merge.md#outside-merge-trains-first)).
+  The page is cut after the ordering, so a starred head is on the first page
+  however deep it sits in the review queue.
 - **The row says why.** Each row of the issue lanes and the `reviewer` lane
   carries `priority: true` and `priority_reasons`, and each
   `GET /api/stage-tracker` row carries `priority_reasons`, so the board can
@@ -937,9 +942,11 @@ reviewed heads above unreviewed ones within a class, so a worker that read one
 page of it and filtered locally could be handed a page of settled heads while
 claimable ones sat past the cutoff, never seen
 ([#25953](https://github.com/hivecommons/hive/issues/25953)). The lane lists
-only the heads a reviewer can still claim, in the queue's order, and it is the
-same list `offerable_total` counts, so what the autoscaler scales the pool on
-is what a worker will take. A worker reads up to
+only the heads a reviewer can still claim, in the queue's order after
+[priority items](#priority-items-what-is-handed-out-first) and with merge-train
+members behind heads [outside trains](hive-merge.md#outside-merge-trains-first),
+and it is the same list `offerable_total` counts, so what the autoscaler
+scales the pool on is what a worker will take. A worker reads up to
 `HIVE_REVIEWER_FARM_QUEUE_LIMIT` rows of it (default and maximum 200, the
 hive's page cap). A farm started with another `HIVE_REVIEWER_FARM_ROLE` still
 reads the review queue.

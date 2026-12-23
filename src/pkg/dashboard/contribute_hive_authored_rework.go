@@ -170,14 +170,16 @@ func stageTrackerReworkDefects(it StageTrackerItem) reworkDefects {
 	return d
 }
 
-// reworkTrainWithhold is the merge-train hook (hivecommons/hive#26263, not
-// built yet): only the front of a train should get a new head, and a waiting
-// member whose only problem is its base should be rebased by nobody, since the
-// merge ahead of it moves the base again. When that rule exists it answers
-// here with the words the withheld row carries, and both hand-out paths honor
-// it with no further change, because both read the lane's verdict. Until then
-// nothing is withheld for a train, and base-only rework is ordered after
-// rework with a defect of its own instead (contribute.rework_base_only_last).
+// reworkTrainWithhold is a per-row merge-train hook that withholds nothing by
+// default. The rule itself (hivecommons/hive#26263: only the front of a train
+// gets a new head, and a waiting member whose only problem is its base is
+// rebased by nobody) is built, and is applied to the assembled lane rather
+// than here: arrangeLaneTrains (merge_train_handout.go) moves such a member to
+// the withheld rows as merge_train_waits_for_front, and both hand-out paths of
+// this rework read that lane. Words returned here withhold a single row as
+// in_flight before the lane is arranged. Separately, base-only rework that is
+// offered is ordered after rework with a defect of its own
+// (contribute.rework_base_only_last).
 var reworkTrainWithhold = func(StageTrackerItem, reworkDefects) string { return "" }
 
 // hiveAuthoredReworkResidentWorking reports that the hive's own fixer is on
