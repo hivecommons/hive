@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/filelock"
 )
 
@@ -139,5 +140,74 @@ func TestPublicFileLockStatusHasNoPathAndNoErrorText(t *testing.T) {
 	// error text an operator needs.
 	if _, summary, _ := fileLockStatus(entries, now); !strings.Contains(summary, "b.lock could not be replaced: rename /data/hive/state/b.lock.takeover") {
 		t.Fatalf("health summary detail = %q, want the raw error text kept", summary)
+	}
+}
+
+// GET /api/snapshot needs no sign-in when Hub.AutoSnapshot is on and serves the
+// status payload, whose health summary carries the raw lock error text. It
+// gives the public wording of the file_locks check instead, and keeps the
+// other checks as they are (#26437).
+func TestSnapshotAPIDoesNotDiscloseLockErrorText(t *testing.T) {
+	filelock.ResetForTest()
+	t.Cleanup(filelock.ResetForTest)
+	const rawError = "b.lock could not be replaced: rename /data/hive/state/b.lock.takeover /data/hive/state/b.lock: permission denied"
+	serve := func(t *testing.T) (string, map[string]any) {
+		t.Helper()
+		s := newTestServer()
+		s.deps = &Dependencies{Config: &config.Config{Hub: config.HubConfig{AutoSnapshot: true}}}
+		payload := minimalPayload()
+		payload.DeepHealth = map[string]any{
+			"status": "degraded",
+			"checks": []map[string]any{
+				{"name": "ready", "status": "pass"},
+				{"name": healthCheckFileLocks, "status": "warn", "detail": rawError},
+			},
+		}
+		s.statusMu.Lock()
+		s.ready, s.status = true, payload
+		s.statusMu.Unlock()
+		rec := httptest.NewRecorder()
+		s.handleSnapshotAPI(rec, httptest.NewRequest(http.MethodGet, "/api/snapshot", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("/api/snapshot = %d, want 200", rec.Code)
+		}
+		var body struct {
+			DeepHealth struct {
+				Status string           `json:"status"`
+				Checks []map[string]any `json:"checks"`
+			} `json:"deepHealth"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.DeepHealth.Status != "degraded" || len(body.DeepHealth.Checks) != 2 || body.DeepHealth.Checks[0]["name"] != "ready" {
+			t.Fatalf("/api/snapshot deepHealth = %+v, want the other keys and checks kept", body.DeepHealth)
+		}
+		if raw := payload.DeepHealth["checks"].([]map[string]any)[1]["detail"]; raw != rawError {
+			t.Fatalf("the signed-in summary was changed: detail = %v", raw)
+		}
+		return rec.Body.String(), body.DeepHealth.Checks[1]
+	}
+
+	// A lock is busy now: the check gets the public wording.
+	filelock.MarkBusyForTest(filepath.Join(t.TempDir(), "a.lock"))
+	text, check := serve(t)
+	for _, leak := range []string{"/data/hive", "permission denied"} {
+		if strings.Contains(text, leak) {
+			t.Fatalf("/api/snapshot discloses %q", leak)
+		}
+	}
+	if detail, _ := check["detail"].(string); !strings.Contains(detail, "a.lock held by another holder") {
+		t.Fatalf("/api/snapshot file_locks check = %v, want the public wording", check)
+	}
+
+	// Nothing to report now: the check has no detail at all.
+	filelock.ResetForTest()
+	text, check = serve(t)
+	if strings.Contains(text, "/data/hive") {
+		t.Fatal("/api/snapshot discloses a lock path")
+	}
+	if _, has := check["detail"]; has || check["name"] != healthCheckFileLocks {
+		t.Fatalf("/api/snapshot file_locks check = %v, want it without a detail", check)
 	}
 }

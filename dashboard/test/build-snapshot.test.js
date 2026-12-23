@@ -29,7 +29,7 @@ const EXPECTED_ENDPOINTS = new Set([
   '/api/status', '/api/history', '/api/trends?range=week', '/api/timeline',
   '/api/config', '/api/version', '/api/nous/status', '/api/nous/ledger',
   '/api/nous/principles', '/api/knowledge/stats', '/api/knowledge',
-  '/api/contributors', '/api/leaderboard', '/api/audit',
+  '/api/contributors', '/api/leaderboard', '/api/audit', '/api/health/deep',
 ]);
 
 const STUB_STATUS = { projectName: 'SnapTest', primaryRepo: 'hivecommons/snaptest' };
@@ -289,6 +289,59 @@ test('falls back to a safe JSON literal when an endpoint answers non-JSON', asyn
   assert.ok(!out.includes('insufficient access'), 'the non-JSON body never reaches the snapshot');
   assert.doesNotThrow(() => new vm.Script(bakedScript(out)), 'baked script parses');
   assert.match(res.stderr, /\/api\/audit returned non-JSON \(status 403\)/, 'warns about the non-JSON body');
+});
+
+test('bakes the public file_locks wording, never the raw lock error text (#26437)', async (t) => {
+  const rawError = 'b.lock could not be replaced: rename /data/hive/state/b.lock.takeover /data/hive/state/b.lock: permission denied';
+  const status = {
+    projectName: 'SnapTest',
+    note: '</script><b>',
+    deepHealth: {
+      status: 'warning',
+      checks: [
+        { name: 'ready', status: 'pass' },
+        { name: 'file_locks', status: 'warn', detail: rawError },
+      ],
+    },
+  };
+  const publicHealth = { checks: { file_locks: { status: 'warn', detail: 'b.lock could not be replaced: replace_failed', locks: [] } } };
+  const { server, url } = await startStub({
+    '/api/status': { body: JSON.stringify(status), contentType: 'application/json' },
+    '/api/health/deep': { body: JSON.stringify(publicHealth), contentType: 'application/json' },
+  });
+  t.after(() => closeStub(server));
+  const dir = tmpDir(t);
+  const outPath = path.join(dir, 'snapshot.html');
+
+  const res = await runBuilder([url, outPath]);
+  assert.equal(res.status, 0, `builder exited ${res.status}\nstdout: ${res.stdout}\nstderr: ${res.stderr}`);
+
+  const out = fs.readFileSync(outPath, 'utf8');
+  assert.ok(!out.includes('/data/hive'), 'no lock path reaches the snapshot');
+  assert.ok(!out.includes('permission denied'), 'no raw lock error text reaches the snapshot');
+  assert.ok(out.includes('b.lock could not be replaced: replace_failed'), 'the public wording is baked in');
+  assert.ok(!out.includes('</script><b>'), 'a re-encoded status cannot close the inline script');
+  assert.doesNotThrow(() => new vm.Script(bakedScript(out)), 'baked script parses');
+});
+
+test('bakes the file_locks check without a detail when the public check is absent', async (t) => {
+  const status = {
+    projectName: 'SnapTest',
+    deepHealth: { checks: [{ name: 'file_locks', status: 'warn', detail: 'x.lock could not be replaced: open /data/hive/x.lock: denied' }] },
+  };
+  const { server, url } = await startStub({
+    '/api/status': { body: JSON.stringify(status), contentType: 'application/json' },
+  });
+  t.after(() => closeStub(server));
+  const dir = tmpDir(t);
+  const outPath = path.join(dir, 'snapshot.html');
+
+  const res = await runBuilder([url, outPath]);
+  assert.equal(res.status, 0, `builder exited ${res.status}\nstdout: ${res.stdout}\nstderr: ${res.stderr}`);
+
+  const out = fs.readFileSync(outPath, 'utf8');
+  assert.ok(!out.includes('/data/hive'), 'no lock path reaches the snapshot');
+  assert.ok(out.includes('{"name":"file_locks","status":"warn"}'), 'the check is kept without its detail');
 });
 
 test('warns when /api/status answers an error payload', async (t) => {

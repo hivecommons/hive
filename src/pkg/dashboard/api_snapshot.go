@@ -28,9 +28,13 @@ func (s *Server) handleSnapshotAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no data yet", http.StatusServiceUnavailable)
 		return
 	}
+	// This endpoint needs no sign-in: serve a copy whose health summary has
+	// the public lock wording, not the raw lock error text (#26437).
+	public := *status
+	public.DeepHealth = publicDeepHealth(status.DeepHealth, time.Now())
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "public, max-age=60")
-	jsonResponse(w, status)
+	jsonResponse(w, &public)
 }
 
 func (s *Server) handleSnapshotFrameAncestors(w http.ResponseWriter, r *http.Request) {

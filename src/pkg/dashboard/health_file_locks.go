@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -102,6 +103,8 @@ func publicFileLockStatus(entries []filelock.Status, now time.Time) (status, det
 		locks = append(locks, publicFileLock{File: entry.File, Reason: reason, Busy: entry.Busy,
 			BusySeconds: entry.BusySeconds, BusySince: entry.BusySince, Timeouts: entry.Timeouts,
 			Takeovers: entry.Takeovers, LastTakeover: entry.LastTakeover})
+		// fileLockStatus does not read Path today; clear it anyway so a
+		// later change to its wording cannot put the path back here.
 		entry.Path = ""
 		if entry.TakeoverError != "" {
 			entry.TakeoverError = fileLockReasonReplaceFailed
@@ -113,4 +116,43 @@ func publicFileLockStatus(entries []filelock.Status, now time.Time) (status, det
 		return "", "", nil, false
 	}
 	return status, detail, locks, true
+}
+
+// publicDeepHealth returns a copy of the signed-in health summary (the
+// StatusPayload's DeepHealth) for a surface that needs no sign-in, such as
+// GET /api/snapshot: the file_locks check carries the public wording of
+// publicFileLockHealth instead of the raw error text, which names absolute
+// paths (#26437). Every other key and check is kept as it is.
+func publicDeepHealth(deepHealth map[string]any, now time.Time) map[string]any {
+	if deepHealth == nil {
+		return nil
+	}
+	out := make(map[string]any, len(deepHealth))
+	for k, v := range deepHealth {
+		out[k] = v
+	}
+	raw, err := json.Marshal(deepHealth["checks"])
+	if err != nil {
+		delete(out, "checks")
+		return out
+	}
+	var checks []map[string]any
+	if err := json.Unmarshal(raw, &checks); err != nil {
+		delete(out, "checks")
+		return out
+	}
+	for _, check := range checks {
+		if check["name"] != healthCheckFileLocks {
+			continue
+		}
+		if _, detail, _, ok := publicFileLockHealth(now); ok {
+			check["detail"] = detail
+		} else {
+			delete(check, "detail")
+		}
+	}
+	if checks != nil {
+		out["checks"] = checks
+	}
+	return out
 }
