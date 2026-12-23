@@ -18,6 +18,7 @@ package github
 import (
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The reasons an item is a priority item, as they appear on the wire
@@ -168,4 +169,32 @@ func ArrangePriorityItems[T any](items []T, isPriority func(T) bool, ordinaryAft
 		run++
 	}
 	return append(out, ordinary...)
+}
+
+// priorityItemSource is where RankActionableIssues reads the hive's priority
+// items from. The classifier needs the dashboard's star store, which this
+// package does not import, so the hive installs a source at boot
+// (SetPriorityItemSource), the way it installs SetEndUserResolver.
+var priorityItemSource = struct {
+	sync.RWMutex
+	fn func() (classifier *PriorityItemClassifier, org string)
+}{}
+
+// SetPriorityItemSource installs the source of the live classifier for the
+// hive's own issue order (RankActionableIssues). fn returns the classifier
+// the lanes read and the hive's organisation; the organisation qualifies an
+// issue listed under a bare repository name, so a star stored as
+// "owner/repo#number" matches it. nil removes the source, and the issue
+// order is then exactly ActionableIssueRank's.
+func SetPriorityItemSource(fn func() (classifier *PriorityItemClassifier, org string)) {
+	priorityItemSource.Lock()
+	defer priorityItemSource.Unlock()
+	priorityItemSource.fn = fn
+}
+
+// PriorityItemSourceInstalledForTest reports whether a source is installed.
+func PriorityItemSourceInstalledForTest() bool {
+	priorityItemSource.RLock()
+	defer priorityItemSource.RUnlock()
+	return priorityItemSource.fn != nil
 }
