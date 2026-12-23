@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.369.0)
+
+### Added
+
+- Chat and notification delivery now has a failure signal: a Discord bot whose token or permissions are rejected fails a new `notification_delivery` check on `/api/health/deep` and the health summary, dropped chat chunks, full-queue drops and failing ntfy/Slack/Discord webhooks warn after a streak, and `/metrics` exports `hive_notification_delivery_total`, `hive_notification_last_success_timestamp_seconds` and `hive_notification_auth_rejected` ([#26056](https://github.com/hivecommons/hive/issues/26056)).
+
 ## 2026-12-23 (v6.368.1)
 
 ### Fixed
