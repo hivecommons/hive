@@ -252,8 +252,9 @@ func (s *Sweeper) admitOne(ctx context.Context, api forge.SweepAPI, commits forg
 		labels = []string{s.AutoMergeLabel}
 	}
 	// An unsolicited label write on an item the hive did not open: the
-	// write-back gate decides, as it does for every other sweep write. The
-	// label set a recorded review verdict drives is KindVerdictLabel.
+	// write-back gate decides, under the same kind the sibling queue pass
+	// uses for the same labels (KindSelfSatisfyApproval), so both passes
+	// share one level floor.
 	item := writeback.Item{
 		Number:       cr.Number,
 		IsPR:         true,
@@ -263,7 +264,7 @@ func (s *Sweeper) admitOne(ctx context.Context, api forge.SweepAPI, commits forg
 		HiveAuthored: sweepSelf != "" && strings.EqualFold(cr.Author, sweepSelf),
 	}
 	preview := "admit the approved change request to the merge queue (" + strings.Join(labels, ", ") + ")"
-	if d := s.allowed(repo, item, writeback.KindVerdictLabel, preview); !d.Allowed {
+	if d := s.allowed(repo, item, writeback.KindSelfSatisfyApproval, preview); !d.Allowed {
 		return skip("writeback:" + nonEmpty(d.Reason, "refused"))
 	}
 	headMoved := false
