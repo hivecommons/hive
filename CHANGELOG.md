@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.375.2)
+
+### Fixed
+
+- When the adjudicator clears a hive pull request that the stall fallback parked with `needs-human` (DE-ESCALATE or REPAIR on the current head, every required check green), the hive now lifts that label itself; agents still cannot remove `needs-human`, and a `needs-human` labeled again after the fallback's own labeling (by a person or by an agent through the label relay) is never touched; the lift needs the adjudication marker to open the review body, and neither external review text nor a non-reviewer agent's relayed review can carry it (#25831).
+
+## 2026-12-23 (v6.375.1)
+
+### Fixed
+
+- The move of an issue to covered-by-pr after its pull request opens no longer files unclassified self-reports under GitHub API pressure ([hivecommons/hive#26189](https://github.com/hivecommons/hive/issues/26189)). A deadline, pacing shed or critical-reserve refusal on that best-effort, off-request-path move is now logged at Debug as a deferral (the stage sweep converges the labels on its next cycle), the same stand-down the legacy decision-label retirement already used, and the repeated-error feed recognises the critical-reserve refusal text as rate limiting, so one pacing window no longer crosses the repeat threshold as `unclassified_error_repeated` — it repeated 51 times in ten minutes on one hive. Real failures (a 403, a 404) still log at Warn and stay reportable.
+
 ## 2026-12-23 (v6.375.0)
 
 ### Added
