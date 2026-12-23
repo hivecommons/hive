@@ -382,9 +382,9 @@ func (c *Client) hasNewerDifferentDecisionCommand(comments []*gh.IssueComment, a
 			continue
 		}
 		// A withdrawal counts only from a human maintainer, as the
-		// standing-direction reader requires; a drive-by comment must not
-		// let a park through while the direction still stands.
-		if c.isHumanAuthor(cm.GetUser()) && closesOnNextRunAuthorAssociations[strings.ToUpper(strings.TrimSpace(cm.GetAuthorAssociation()))] && directionWithdrawalComment(cm.GetBody()) {
+		// standing-direction reader requires. The decision-command branch
+		// below is unchanged and does not check the author.
+		if c.humanMaintainerComment(cm.GetUser(), cm.GetAuthorAssociation()) && directionWithdrawalComment(cm.GetBody()) {
 			return true
 		}
 		cmd, ok := parseUnparkCommand(cm.GetBody())

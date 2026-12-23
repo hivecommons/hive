@@ -333,7 +333,7 @@ func (c *Client) closesOnNextRunComments(ctx context.Context, owner, repo string
 			if at.After(waitDecidedAt) {
 				waitDecidedAt = at
 			}
-		case c.isHumanAuthor(user) && closesOnNextRunAuthorAssociations[strings.ToUpper(strings.TrimSpace(comment.GetAuthorAssociation()))]:
+		case c.humanMaintainerComment(user, comment.GetAuthorAssociation()):
 			if at.After(maintainerAt) {
 				maintainerAt = at
 			}
@@ -407,7 +407,7 @@ func (c *Client) standingUnparkDecisionRecordFromComments(comments []*gh.IssueCo
 					decidedID = id
 				}
 			}
-		case c.isHumanAuthor(user) && closesOnNextRunAuthorAssociations[strings.ToUpper(strings.TrimSpace(comment.GetAuthorAssociation()))] && maintainerCommentChangesDirection(comment.GetBody()):
+		case c.humanMaintainerComment(user, comment.GetAuthorAssociation()) && maintainerCommentChangesDirection(comment.GetBody()):
 			if changedAt.IsZero() || at.After(changedAt) || (at.Equal(changedAt) && id > changedID) {
 				changedAt = at
 				changedID = id
@@ -421,6 +421,13 @@ func (c *Client) standingUnparkDecisionRecordFromComments(comments []*gh.IssueCo
 		return "", time.Time{}
 	}
 	return decided, decidedAt
+}
+
+// humanMaintainerComment reports whether a comment's author is a human
+// whose association marks them a maintainer. The standing-direction reader
+// and the re-park refusal both use it, so they agree on who counts.
+func (c *Client) humanMaintainerComment(user *gh.User, association string) bool {
+	return c.isHumanAuthor(user) && closesOnNextRunAuthorAssociations[strings.ToUpper(strings.TrimSpace(association))]
 }
 
 // directionWithdrawalPhrases are the ways a maintainer explicitly takes a
@@ -487,8 +494,9 @@ func directionWithdrawalComment(body string) bool {
 // honours — `/hive decision` (including `/hive wait-for-run`), `/hive
 // approve`, `/hive done`, `/fixed` (alias `/close`), or a prose
 // `Decision: <text>` first line — which ends the old text whether or not a
-// newer accepted reply carries a replacement (only `/hive decision` answered
-// by the sweep does; the others leave no new direction behind), or it
+// newer accepted reply carries a replacement (an accepted `/hive decision`,
+// `/hive approve` or `/hive done` answered by the sweep does; `/fixed` and
+// `/hive wait-for-run` leave no new direction behind), or it
 // explicitly withdraws the direction. Any other maintainer comment —
 // confirming the direction, asking about it, musing about another option —
 // changes nothing, so the direction stands until one of these does.
