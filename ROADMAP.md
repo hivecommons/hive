@@ -15,7 +15,7 @@ near-term work plan (Now / Next / Later, item by item), see the
 | Line | Branch | Status | Publishes channels |
 | --- | --- | --- | --- |
 | v4 | `v4` | Historical: retired from CI on 2026-12-11 by [#23260](https://github.com/hivecommons/hive/pull/23260); EOL reached 2026-12-21 and the line is closed (see [v4 section](#v4--maintenance-line)) | none (it published `v4-latest` and short-SHA tags only, [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
-| v5 | `v5` | Release line (cuts `v5.x.y` tags) | `v5-latest` only: it stopped retagging `candidate` with [#23194](https://github.com/hivecommons/hive/pull/23194) and stopped writing `latest` with [#25615](https://github.com/hivecommons/hive/pull/25615) ([#25245](https://github.com/hivecommons/hive/issues/25245)); its freeze/EOL lifecycle is undecided ([#26018](https://github.com/hivecommons/hive/issues/26018)) |
+| v5 | `v5` | Release line (cuts `v5.x.y` tags) | `v5-latest` only: it stopped retagging `candidate` with [#23194](https://github.com/hivecommons/hive/pull/23194) and stopped writing `latest` with [#25615](https://github.com/hivecommons/hive/pull/25615) ([#25245](https://github.com/hivecommons/hive/issues/25245)); lifecycle decided on [#26018](https://github.com/hivecommons/hive/issues/26018): feature freeze since 2026-12-23 ([#26399](https://github.com/hivecommons/hive/issues/26399)), EOL 2027-02-05 ([#26400](https://github.com/hivecommons/hive/issues/26400)), then CI retirement ([#26401](https://github.com/hivecommons/hive/issues/26401)) |
 | v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `latest` (moved with `stable`), plus `v6-latest` |
 | v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml`; edge-only by design (see [v7 section](#v7--crux-integration-line-edge-only)) | `edge` (plus `v7-latest`); its `docker.yml` case gives `v7` the `edge` channel |
 
@@ -88,8 +88,8 @@ to `v5` retagged `candidate` and `latest`, and `stable` advanced by digest
 through the soak-gated promotion workflow. Since the re-cut `v6` owns
 `candidate`, the promotion workflow moves `stable` and `latest` together, and
 `v5` publishes only `v5-latest` (it stopped writing `latest` with #25615, closing
-#25245). v5 still cuts `v5.x.y` tags; its post-re-cut freeze, support window
-and EOL are not yet decided (#26018). Structural changes were gated by public
+#25245). v5 still cuts `v5.x.y` tags until its end of life (lifecycle below).
+Structural changes were gated by public
 `[v5 RFC]` issues during development. Accepted workstreams:
 
 - **Reviewer lane.** A dedicated agent role with authority to adjudicate
@@ -197,6 +197,35 @@ The [v5 GA readiness bar](https://github.com/hivecommons/hive/blob/v5/src/docs/v
 closed 2026-09-21) governed this line's promotion to `stable`; the
 post-hoc soak evidence for the emergency promotion is recorded in
 [#8062](https://github.com/hivecommons/hive/issues/8062).
+
+### v5 lifecycle (decided 2026-12-23)
+
+The owner decision on [#26018](https://github.com/hivecommons/hive/issues/26018) (Option A) applies the v4
+precedent to v5 — the feature freeze of
+[#6346](https://github.com/hivecommons/hive/issues/6346), the 90-day support window of
+[#8168](https://github.com/hivecommons/hive/issues/8168), and the CI retirement of
+[#23260](https://github.com/hivecommons/hive/pull/23260):
+
+- **Feature freeze — declared 2026-12-23**, the date of the decision
+  ([#26399](https://github.com/hivecommons/hive/issues/26399)). v5 now accepts security fixes and critical fixes
+  only, and v5→v6 movement is cherry-pick-only, each cherry-pick carrying its
+  own DCO-valid sign-off. New features land on `v6`. Enforcement mirrors v4's:
+  a required `freeze-gate` check on `v5` that passes only for PRs labelled
+  `security`, `agent/security`, `priority/critical-urgent` or
+  `v5-freeze-exempt`; until that check lands, reviewers apply the rule by
+  hand.
+- **Support window: v5 reaches end-of-life on 2027-02-05** — 90 days after
+  the v6 line cut (2026-11-07; `CHANGELOG.md` dates the v6.0.0 release
+  2026-11-08), the same window
+  v4 had ([#26400](https://github.com/hivecommons/hive/issues/26400)). Until that date v5 receives security and
+  critical fixes only; after it, no further `v5.x.y` tags or `v5-latest`
+  retags are produced. Operators still on `v5-latest`, a v5 short-SHA tag or
+  manifests copied from the v5 branch should follow the
+  [v5→v6 migration guide](src/docs/migration-v5-v6.md).
+- **CI retirement** follows the EOL: `v5` leaves `release_lines` and the
+  workflows that still build it, and the branch keeps its protection so no
+  further commit can merge, the v4 end state of
+  [#26084](https://github.com/hivecommons/hive/issues/26084) ([#26401](https://github.com/hivecommons/hive/issues/26401)).
 
 ## v6 — Dashboard-Optional Operation (line open)
 
