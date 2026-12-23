@@ -492,7 +492,7 @@ func (c *Client) PostAdvisoryDigest(ctx context.Context, repo string, issueNum i
 		if !existing.found() {
 			return fmt.Errorf("searching for existing advisory digest comment on %s#%d: %w", repo, issueNum, err)
 		}
-		c.logger.Warn("advisory digest comment scan failed after finding the digest — editing it",
+		c.logger.Warn("advisory digest comment scan failed after finding the digest, editing it",
 			slog.String("repo", repo), slog.Int("issue", issueNum),
 			slog.Int("comment_id", existing.id), slog.String("error", err.Error()))
 	}
