@@ -780,6 +780,10 @@ type AutoMergeConfig struct {
 	// the repository's typical CI duration. Default ON; see
 	// CIAwarenessConfig.
 	CIAwareness CIAwarenessConfig `yaml:"ci_awareness,omitempty" json:"ci_awareness,omitempty"`
+	// CIRerun re-runs CI a bounded number of times on heads nobody will push
+	// to (default OFF), and names a required check that never reports; see
+	// CIRerunConfig.
+	CIRerun CIRerunConfig `yaml:"ci_rerun,omitempty" json:"ci_rerun,omitempty"`
 	// ForkPRs governs the two automatic actions Hive takes on a pull request
 	// whose head lives in a fork: releasing Prow's presubmits with the
 	// `ok-to-test` label, and re-homing a PR whose only failure is the
@@ -1027,6 +1031,11 @@ type MergeTrainAutoMergeConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// MaxRebaseAttempts bounds rebase-resolve tasks before human escalation.
 	MaxRebaseAttempts int `yaml:"max_rebase_attempts,omitempty" json:"max_rebase_attempts,omitempty"`
+	// RequeueTurnsPerPass is how many of the hive's own pull requests whose
+	// recorded front is gone one lane pass over a repository evaluates again,
+	// priority class first, then oldest (hivecommons/hive#26371). Unset is
+	// DefaultMergeTrainRequeueTurnsPerPass; 0 is off.
+	RequeueTurnsPerPass *int `yaml:"requeue_turns_per_pass,omitempty" json:"requeue_turns_per_pass,omitempty"`
 	// FrontGreenWithin bounds how long the front of a merge train may hold
 	// a base's refresh slot without merging, counted from taking the slot or
 	// from its latest refresh (hivecommons/hive#26258). Past it the front
@@ -1079,6 +1088,10 @@ const (
 	// DefaultMergeTrainFrontMaxPasses: three unrelated merges in a row cost
 	// a front three extra CI runs; the fourth waits for it.
 	DefaultMergeTrainFrontMaxPasses = 3
+	// DefaultMergeTrainRequeueTurnsPerPass is enough to put a line of
+	// stranded pull requests back in a few passes without turning one lane's
+	// pass into a full sweep of another's.
+	DefaultMergeTrainRequeueTurnsPerPass = 5
 )
 
 func (m MergeTrainAutoMergeConfig) IsEnabled() bool {
@@ -1119,6 +1132,14 @@ func (m MergeTrainAutoMergeConfig) EffectiveFrontMaxPasses() int {
 	return *m.FrontMaxPasses
 }
 
+// EffectiveRequeueTurnsPerPass applies the default; an explicit 0 is off.
+func (m MergeTrainAutoMergeConfig) EffectiveRequeueTurnsPerPass() int {
+	if m.RequeueTurnsPerPass == nil {
+		return DefaultMergeTrainRequeueTurnsPerPass
+	}
+	return *m.RequeueTurnsPerPass
+}
+
 // SkipDisjointRefreshEnabled reports auto_merge.merge_train.skip_disjoint_refresh;
 // unset is off.
 func (m MergeTrainAutoMergeConfig) SkipDisjointRefreshEnabled() bool {
@@ -1128,6 +1149,9 @@ func (m MergeTrainAutoMergeConfig) SkipDisjointRefreshEnabled() bool {
 // Validate rejects a merge-train duration that does not parse or is not
 // positive, and a negative refresh cap.
 func (m MergeTrainAutoMergeConfig) Validate() error {
+	if m.RequeueTurnsPerPass != nil && *m.RequeueTurnsPerPass < 0 {
+		return fmt.Errorf("auto_merge.merge_train.requeue_turns_per_pass must not be negative, got %d", *m.RequeueTurnsPerPass)
+	}
 	for _, setting := range []struct{ name, raw string }{
 		{"auto_merge.merge_train.front_green_within", m.FrontGreenWithin},
 		{"auto_merge.merge_train.refreshed_seat_window", m.RefreshedSeatWindow},

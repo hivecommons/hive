@@ -2528,6 +2528,27 @@ func TestPRGateCanaryWriteTimeoutStaysInLog(t *testing.T) {
 	}
 }
 
+// #26039: a gate PR re-read that times out posts nothing, and the next event
+// or the backstop sweep covers the head; it is not a hive defect.
+func TestPRGateRereadTimeoutStaysInLog(t *testing.T) {
+	const msg = "pr-gate: could not re-read the PR head, nothing posted"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "repo", "hivecommons/hive", "number", 26035, "error", errors.New("context deadline exceeded"))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("pr-gate re-read timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "repo", "hivecommons/hive", "number", 26035,
+		"error", "GET https://api.github.com/repos/hivecommons/hive/pulls/26035: 404 Not Found []")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout pr-gate re-read failure must stay reportable, observed %+v", *seen)
+	}
+}
+
 // #19407: an unresolved-conversation refusal of the native enqueue is a normal not-ready state.
 func TestUnresolvedConversationsSkipLogsWithoutFleetReport(t *testing.T) {
 	const refusal = "effect outcome uncertain, reconciliation required: graphql: UNPROCESSABLE: Pull request All comments must be resolved."
