@@ -1709,6 +1709,8 @@ hand_over_to_lane_worker() {
   export HIVE_SCANNER_WORKER_STATE="$STATE/lane-worker-$id"
   export HIVE_SCANNER_LEDGER="$STATE/lane-ledger"
   export HIVE_SCANNER_POLL_SEC="$POLL_SEC"
+  # The farm's repo allowlist bounds the lane worker too.
+  export HIVE_SCANNER_REPOS="${REPOS:-${HIVE_SCANNER_REPOS:-}}"
   export HIVE_SCANNER_CONFIG="${HIVE_SCANNER_CONFIG:-/dev/null}"
   if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
     export HIVE_SCANNER_TOKEN="$HIVE_REVIEWER_TOKEN"

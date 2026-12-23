@@ -208,7 +208,7 @@ func TestAdjudicationClaimExclusivity(t *testing.T) {
 	if rec := adjPost(t, s, "claim", "bob", 11, nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "alice") {
 		t.Fatalf("bob claim = %d %s, want 409 naming alice", rec.Code, rec.Body.String())
 	}
-	if resp := adjList(t, s, "bob"); resp.Items[0].Number != 11 || resp.Items[0].ClaimedBy != "alice" {
+	if resp := adjList(t, s, "bob"); resp.Items[0].Number != 11 || resp.Items[0].ClaimedBy != "alice" || resp.Items[0].ClaimedSince.IsZero() {
 		t.Fatalf("held item not marked for another worker: %+v", resp.Items[0])
 	}
 	// The scheduler's in-pod lane is told the farm holds #11 and no other row.
@@ -228,6 +228,14 @@ func TestAdjudicationClaimExclusivity(t *testing.T) {
 	// And the reverse: a reviewer claim on the pull request alice adjudicates.
 	if blocker, why := s.reviewAdjudicationConflict(clankerLaneReviewQueue, adjTestRepo, 11); blocker == nil || !strings.Contains(why, "adjudicator is working") || !strings.Contains(blocker.Holder, "alice") {
 		t.Fatalf("review claim under adjudication: blocker=%+v why=%q, want alice's adjudication claim", blocker, why)
+	}
+	// A relay's review offer goes through the same rule: refused on the pull
+	// request alice adjudicates, granted on one nobody holds.
+	if s.claimRelayReview(adjTestRepo, 11, "frank") {
+		t.Fatal("a relay took a review claim on a pull request under adjudication")
+	}
+	if !s.claimRelayReview(adjTestRepo, 14, "frank") {
+		t.Fatal("a relay was refused a review claim on a pull request nobody adjudicates")
 	}
 	if blocker, _ := s.reviewAdjudicationConflict(clankerLaneReviewQueue, adjTestRepo, 13); blocker != nil {
 		t.Fatalf("a pull request nobody adjudicates blocked a review claim: %+v", blocker)
@@ -573,15 +581,50 @@ func TestAdjudicationOutcomeRefusals(t *testing.T) {
 	}
 }
 
+// Two releases of one claim at the same moment deliver one verdict: the
+// second is refused while the first is still writing to the forge, and the
+// guard is lifted once the first is done.
+func TestAdjudicationConcurrentReleaseDeliversOnce(t *testing.T) {
+	s, _ := adjudicationTestServer(t, adjRow(50))
+	verdict := map[string]any{"outcome": "repair", "reason": "fixed"}
+	if rec := adjPost(t, s, "claim", "alice", 50, nil); rec.Code != http.StatusOK {
+		t.Fatalf("claim = %d %s", rec.Code, rec.Body.String())
+	}
+	deliveries := 0
+	var second *httptest.ResponseRecorder
+	adjudicationDeliverFunc = func(context.Context, string, int, adjudicationVerdict) error {
+		deliveries++
+		if deliveries == 1 {
+			second = adjPost(t, s, "release", "alice", 50, verdict)
+		}
+		return nil
+	}
+	if rec := adjPost(t, s, "release", "alice", 50, verdict); rec.Code != http.StatusOK {
+		t.Fatalf("first release = %d %s", rec.Code, rec.Body.String())
+	}
+	if second == nil || second.Code != http.StatusConflict || !strings.Contains(second.Body.String(), "already being recorded") {
+		t.Fatalf("the release during a delivery = %+v, want 409", second)
+	}
+	if deliveries != 1 {
+		t.Fatalf("deliveries = %d, want 1", deliveries)
+	}
+	done, alone := s.clankerLaneClaims().beginAdjudicationDelivery("adjudicator", adjTestRepo, 50)
+	if !alone {
+		t.Fatal("the delivery guard was not lifted after the release")
+	}
+	done()
+}
+
 // A row the in-pod adjudicator was handed is withheld from the farm with its
 // reason, is not claimable, and is not counted as demand.
 func TestAdjudicationLaneWithholdsInPodRows(t *testing.T) {
 	rows := []scheduler.ReviewerLaneRow{adjRow(41), adjRow(42)}
 	s, _ := adjudicationTestServer(t, rows...)
 	held := map[int]bool{41: true}
-	offerable, withheld, ok := s.adjudicationLaneSplit(rows, func(_ string, number int) bool { return held[number] })
-	if !ok || len(offerable) != 1 || offerable[0].Number != 42 || len(withheld) != 1 ||
-		withheld[0].Number != 41 || withheld[0].Reason != withheldReasonInPodAdjudicator || withheld[0].Detail == "" {
+	offerable, withheld := s.adjudicationLaneSplit(rows, func(_ string, number int) bool { return held[number] })
+	if len(offerable) != 1 || offerable[0].Number != 42 || len(withheld) != 1 ||
+		withheld[0].Number != 41 || withheld[0].Reason != withheldReasonInPodAdjudicator || withheld[0].Detail == "" ||
+		withheld[0].Filtered != filterInFlight || withheld[0].Short != "in-pod adjudicator" {
 		t.Fatalf("split = offerable %+v withheld %+v", offerable, withheld)
 	}
 }

@@ -85,6 +85,11 @@
 #                                `*` means every source (only for a pod with no
 #                                relay). Issue and fix work stay on the
 #                                websocket, so the channels never double-pull.
+#   HIVE_SCANNER_REPOS           optional comma-separated allowlist of repos
+#                                (owner/name) this worker may claim from. Empty
+#                                (default) means every repo in the lane. A
+#                                reviewer farm that hands over to this worker
+#                                passes its HIVE_REVIEWER_FARM_REPOS here.
 #   HIVE_SCANNER_PRESENCE        `1` (default) registers this worker through
 #                                POST /api/contribute/worker-presence for its
 #                                whole life; `0` disables it.
@@ -205,6 +210,8 @@ if [[ "$ROLE" != "scanner" ]]; then
   REST_SOURCES_DEFAULT="*"
 fi
 REST_SOURCES="${HIVE_SCANNER_REST_SOURCES:-$REST_SOURCES_DEFAULT}"
+# Optional comma-separated allowlist of owner/name repos (lane_rows).
+REPOS="${HIVE_SCANNER_REPOS:-}"
 # Presence heartbeat: announce each worker to the hive for its whole life, not
 # only while it holds a claim, so "All agents" lists a scanner runner with no
 # relay socket. A beat only on each poll cycle would lapse whenever POLL_SEC
@@ -486,8 +493,11 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
 # line. Withheld rows live in `.withheld`, never in `.items`, so they cannot
 # reach this printer or the claim loop.
 lane_rows() {
-  jq -r --arg allow "$REST_SOURCES" --arg me "$LANE_CLAIMS_INSTANCE" \
-    "$LANE_CLAIMS_EXPIRY_JQ $REST_SOURCES_JQ"' | (.claimed_by // "") as $holder
+  jq -r --arg allow "$REST_SOURCES" --arg repos "$REPOS" --arg me "$LANE_CLAIMS_INSTANCE" \
+    "$LANE_CLAIMS_EXPIRY_JQ $REST_SOURCES_JQ"' | (.repo // "" | ascii_downcase) as $item_repo
+    | ($repos | ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $repo_allow
+    | select(($repo_allow | length) == 0 or ($repo_allow | index($item_repo)) != null)
+    | (.claimed_by // "") as $holder
     | (.claim_expires_at | lane_claim_expiry) as $expiry
     | (if ($holder | endswith("#" + $me)) or ($expiry != null and $expiry <= now) then "" else $holder end) as $held_by
     | [.repo, (.number|tostring), (.claim_key // ""), $held_by,
@@ -714,6 +724,9 @@ read_turn_outcome() {
   IFS= read -r line <"$OUTCOME_FILE" || true
   rm -f "$OUTCOME_FILE" 2>/dev/null || true
   read -r word rest <<<"$line" || true
+  # An agent that writes REPAIR or De-Escalate means the same verdict, as the
+  # hive reads it.
+  word="$(printf '%s' "$word" | tr 'A-Z' 'a-z')"
   case "$word" in
     superseded)
       [[ -n "$rest" ]] || return 0
@@ -809,9 +822,10 @@ release_claim() { # <repo> <number> <outcome> [outcome-arg] [next-step]
   if [[ "$verdict" == "1" && "$LANE_CLAIM_STATUS" != "released" ]]; then
     # The hive did not record the verdict (it keeps the claim when the forge
     # write fails, and refuses a verdict from a worker that lost the claim).
-    # Say so plainly: the pull request is unchanged and the lane offers it
-    # again once the hub lease lapses.
-    log "verdict NOT recorded for $repo#$number (outcome=$outcome): the hive answered '${LANE_CLAIM_STATUS:-no status}'; nothing was posted or relabelled, and the item returns to the lane when the claim lapses"
+    # Say so plainly. When only the labels failed, the verdict's comment is
+    # already on the pull request; the hive's log has the cause. The lane
+    # offers the item again once the hub lease lapses.
+    log "verdict NOT recorded for $repo#$number (outcome=$outcome): the hive answered '${LANE_CLAIM_STATUS:-no status}'; the item returns to the lane when the claim lapses"
     ledger release "$repo" "$number" "$WORKER_ID" || true
     return 0
   fi
@@ -947,7 +961,7 @@ one_cycle() {
     # Nothing in this page belongs to this channel. Do not call it an empty
     # lane: the lane does have work, it is just the websocket's.
     rm -f "$HELD_SEEN_FILE" "$HELD_SUMMARY_FILE" 2>/dev/null || true
-    log "lane offered $total item(s), none in the REST-only sources ($REST_SOURCES); issue and fix work stay on the websocket; polling again in ${POLL_SEC}s"
+    log "lane offered $total item(s), none in the REST-only sources ($REST_SOURCES)${REPOS:+ and allowed repos ($REPOS)}; issue and fix work stay on the websocket; polling again in ${POLL_SEC}s"
     return 0
   fi
 

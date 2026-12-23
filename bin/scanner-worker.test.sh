@@ -1345,6 +1345,29 @@ else
   bad "a hand-off with no next step was delivered"
 fi
 
+# The verdict word is read in any case, as the hive reads it.
+adjudicate case19h "REPAIR fixed the nil check; tests pass"
+if release_body | jq -e 'select(.outcome == "repair" and .reason == "fixed the nil check; tests pass")' >/dev/null 2>&1; then
+  ok "a verdict written in capitals is delivered"
+else
+  bad "a verdict written in capitals was dropped"
+fi
+
+# HIVE_SCANNER_REPOS bounds what the worker claims: an item of another repo is
+# left alone, one of a listed repo (any case, spaces trimmed) is taken.
+HIVE_SCANNER_REPOS="acme/other" adjudicate case19i "repair fixed it"
+if [[ ! -s "$INVOCATIONS" && "$(count_requests POST 'acme/widget')" == "0" ]]; then
+  ok "an item outside HIVE_SCANNER_REPOS is not claimed"
+else
+  bad "an item outside HIVE_SCANNER_REPOS was claimed"
+fi
+HIVE_SCANNER_REPOS="acme/other, Acme/Widget" adjudicate case19j "repair fixed it"
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#80" ]]; then
+  ok "an item of a repo listed in HIVE_SCANNER_REPOS is claimed"
+else
+  bad "an item of a listed repo was not claimed"
+fi
+
 # The scanner role is unchanged: it still leaves a source outside its
 # allowlist alone, including the adjudication lane's.
 state="$(instance case19g)"

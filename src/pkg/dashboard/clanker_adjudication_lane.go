@@ -59,7 +59,9 @@ const adjudicationLaneSource = "hive-authored pull requests escalated to needs-h
 // Withheld reasons specific to this lane.
 const (
 	// withheldReasonInPodAdjudicator: a kick handed the row to the in-pod
-	// adjudicator within its hold window.
+	// adjudicator within its hold window. Its label, tag and short phrase are
+	// beside the rest of the vocabulary (contribute_withheld.go,
+	// contribute_offerability.go).
 	withheldReasonInPodAdjudicator = "in_pod_adjudicator"
 )
 
@@ -135,27 +137,29 @@ func (s *Server) adjudicationLane(now time.Time) (offerable []scheduler.Reviewer
 	if !ok {
 		return nil, nil, false
 	}
-	return s.adjudicationLaneSplit(rows, func(repo string, number int) bool {
+	offerable, withheld = s.adjudicationLaneSplit(rows, func(repo string, number int) bool {
 		return scheduler.ReviewerLaneInPodOffered(repo, number, now)
 	})
+	return offerable, withheld, true
 }
 
 // adjudicationLaneSplit divides the lane's rows by whether the in-pod
 // adjudicator currently has them (inPod), keeping the lane's order.
-func (s *Server) adjudicationLaneSplit(rows []scheduler.ReviewerLaneRow, inPod func(repo string, number int) bool) (offerable []scheduler.ReviewerLaneRow, withheld []clankerRoleWorkWithheld, ok bool) {
+func (s *Server) adjudicationLaneSplit(rows []scheduler.ReviewerLaneRow, inPod func(repo string, number int) bool) (offerable []scheduler.ReviewerLaneRow, withheld []clankerRoleWorkWithheld) {
 	for _, row := range rows {
 		if inPod(row.Repo, row.Number) {
 			withheld = append(withheld, clankerRoleWorkWithheld{
 				Repo: row.Repo, Number: row.Number, Title: row.Title,
-				Reason: withheldReasonInPodAdjudicator,
-				Short:  "in-pod adjudicator",
-				Detail: "the hive's own adjudicator was handed this pull request on its last kick; it is offered here if that adjudicator has not ruled on it within " + scheduler.ReviewerLaneInPodHoldWindow.String(),
+				Reason:   withheldReasonInPodAdjudicator,
+				Filtered: withheldFilteredKey(withheldReasonInPodAdjudicator),
+				Short:    withheldShortPhrase(AdmissionWithheldItem{Reason: withheldReasonInPodAdjudicator}),
+				Detail:   "the hive's own adjudicator was handed this pull request on its last kick; it is offered here if that adjudicator has not ruled on it within " + scheduler.ReviewerLaneInPodHoldWindow.String(),
 			})
 			continue
 		}
 		offerable = append(offerable, row)
 	}
-	return offerable, withheld, true
+	return offerable, withheld
 }
 
 // adjudicationLaneItems builds the lane's role-work page.
@@ -184,7 +188,8 @@ func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (i
 		}
 		if claim, held := claimRecords[item.ClaimKey]; held {
 			item.ClaimedBy = claim.Holder
-			item.ClaimExpiresAt = claim.ExpiresAt
+			item.ClaimedSince = laneClaimWireTime(claim.ClaimedAt)
+			item.ClaimExpiresAt = laneClaimWireTime(claim.ExpiresAt)
 		}
 		items = append(items, item)
 	}
@@ -194,8 +199,9 @@ func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (i
 	return items, withheld, len(offerable), true
 }
 
-// adjudicationLaneDemand is the lane's demand: the number of pull requests a
-// farm adjudicator may claim right now. It is the count an autoscaler sizes
+// adjudicationLaneDemand is the lane's demand: the number of pull requests
+// waiting for a farm adjudicator, including those another farm worker holds
+// (a held item still needs the worker that holds it). It is the count an autoscaler sizes
 // the pool on, and it is what role-work reports as offerable_total.
 func (s *Server) adjudicationLaneDemand(now time.Time) int {
 	offerable, _, ok := s.adjudicationLane(now)
@@ -269,6 +275,23 @@ func (s *Server) reviewAdjudicationConflict(kind clankerLaneKind, repo string, n
 		}
 	}
 	return nil, ""
+}
+
+// claimRelayReview takes the review claim a relay's review offer needs, and
+// refuses it while an adjudicator works the pull request. The check and the
+// take are one step under fixerExclusionMu, as in the lane claim handler.
+func (s *Server) claimRelayReview(repo string, number int, login string) bool {
+	claims := s.clankerLaneClaims()
+	if claims == nil {
+		return false
+	}
+	claims.fixerExclusionMu.Lock()
+	defer claims.fixerExclusionMu.Unlock()
+	if blocker, _ := s.reviewAdjudicationConflict(clankerLaneReviewQueue, repo, number); blocker != nil {
+		return false
+	}
+	_, status, _ := claims.Claim(clankerReviewRole, repo, number, string(clankerLaneReviewQueue), login)
+	return status == "claimed"
 }
 
 // adjudicationVerdict is one validated verdict ready for delivery.
@@ -463,6 +486,20 @@ func (s *Server) deliverAdjudicationVerdict(ctx context.Context, repo string, nu
 	return nil
 }
 
+// beginAdjudicationDelivery marks a verdict on one lane item as being
+// delivered. alone is false while another release is already delivering one
+// for the same item: the claim is freed only after the forge writes, so
+// without this two concurrent releases from one holder would both find the
+// claim live and both post. done ends the delivery and must run after the
+// claim is freed.
+func (st *clankerLaneClaimStore) beginAdjudicationDelivery(role, repo string, number int) (done func(), alone bool) {
+	key := clankerLaneClaimKey(role, repo, number)
+	if _, busy := st.adjudicationDeliveries.LoadOrStore(key, struct{}{}); busy {
+		return func() {}, false
+	}
+	return func() { st.adjudicationDeliveries.Delete(key) }, true
+}
+
 // deliverAdjudicationOnRelease handles a release that carries an adjudication
 // outcome. It runs BEFORE the claim is released: the caller must hold the
 // live claim, the lane must be awake, and the verdict must be recorded on the
@@ -494,7 +531,7 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 	if err := s.deliverAdjudicationVerdict(r.Context(), repo, req.Number, verdict); err != nil {
 		s.logger.Warn("[clanker-lane] adjudication verdict not delivered; claim kept",
 			"repo", repo, "number", req.Number, "holder", holder, "outcome", verdict.Outcome, "error", err)
-		jsonError(w, "the verdict was not recorded, so the claim is kept and the pull request is unchanged as far as this hive knows: "+err.Error(), http.StatusBadGateway)
+		jsonError(w, "the verdict was not fully recorded, so the claim is kept; when only the labels failed its comment is already on the pull request: "+err.Error(), http.StatusBadGateway)
 		return nil, true
 	}
 	lifted := false

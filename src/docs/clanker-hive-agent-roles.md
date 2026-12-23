@@ -864,7 +864,7 @@ What the hive itself answers:
 |---|---|---|---|
 | `429` | `identity_rate_limited` | GitHub is rate limiting the hive's check of the caller's token. The credential was not rejected. | Wait `Retry-After` seconds (also in `retry_after_s`), then ask again. |
 | `503` | `identity_unavailable` | GitHub could not be reached, or answered something that is neither a login nor a rejection. The credential was not rejected. | Same. |
-| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed. A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
+| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed, or the adjudication lane's work list could not be read. A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
 | `500` | `internal_error` | The handler hit a bug. | Back off and report it; the hive's log has the detail. |
 | `401` | (none) | No credential, or GitHub rejected it. | Do not retry with the same token. |
 
@@ -1172,7 +1172,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_TOKEN` | unset | GitHub token used for the gate and queue reads |
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
-| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
+| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
 | `HIVE_REVIEWER_FARM_SOURCES` | empty | optional comma-separated allowlist of lane `source` values; only rows whose source is listed are taken. Empty or `*` means every source |
 | `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` | empty | optional comma-separated denylist of lane `source` values; it wins over the allowlist |
@@ -2009,9 +2009,10 @@ and does not run review turns, although the agent's `role` is `reviewer`.
 kick: pull requests that are escalated, authored by the hive, and carry none of
 `reviewer-passed`, `reviewer-recommend-close` or `reviewer-handoff`, oldest
 first. `GET /api/contribute/role-work?role=adjudicator` lists them.
-`offerable_total` is the number a worker may claim right now. It is the lane's
-demand and the number to size a pool on: it is a count of lane items, not a
-match on board text. `lane_total` adds the withheld rows.
+`offerable_total` is the lane's demand and the number to size a pool on: every
+pull request waiting for a farm adjudicator, including the ones farm workers
+hold a claim on at that moment (each still needs the worker that holds it). It
+is a count of lane items, not a match on board text. `lane_total` adds the withheld rows.
 
 Which agent gets the lane: the agent named `adjudicator`, and any agent whose
 `role` is `reviewer` and whose `queue_effect` is `resolves`. An agent with role
@@ -2036,7 +2037,8 @@ delivered verdict adds its label and the row leaves the lane for everyone.
   hands it over again. With both running, the in-pod adjudicator takes the
   oldest rows up to its cap and the farm takes the rest.
 - Reviewer workers: a pull request under a live review claim cannot be claimed
-  for adjudication, and one under adjudication cannot be claimed for review.
+  for adjudication, and one under adjudication cannot be claimed for review or
+  offered to a relay for review.
 - Fixing lanes (scanner rework, `ci_queue`, the fix queue): the existing
   one-fixer rule covers the adjudication lane in both directions.
 
@@ -2060,8 +2062,11 @@ curl -sS -X POST -H "Authorization: Bearer $HIVE_SCANNER_TOKEN" -H "Content-Type
 `reason` carries the evidence and is required. The comment is written first and
 the labels only after it, so a verdict is never visible to the hive without its
 record. The answer is `409` when the caller does not hold the live adjudication
-claim or the lane is dormant, `400` for an incomplete verdict, and `502` with
-the claim kept when the forge write fails. A release with any other outcome
+claim, when another release of that claim is already recording a verdict, or
+when the lane is dormant, `400` for an incomplete verdict, and `502` with
+the claim kept when the forge write fails. If the comment was written and only
+the labels failed, that comment stays on the pull request and the next verdict
+adds its own. A release with any other outcome
 frees the claim and writes nothing. A farm verdict never closes or merges a pull
 request at any level: closing after `recommend-close` stays with the in-pod
 adjudicator at level 6 or with a person.
@@ -2103,10 +2108,11 @@ gate.
 
 What else bounds a farm verdict, and what does not:
 
-- It is accepted only from the worker holding the live adjudication claim, on
-  a row the lane lists: escalated, authored by one of the hive's own
-  identities, with no earlier verdict label. A person's pull request is never
-  in the lane.
+- It is accepted only from the worker holding the live adjudication claim, and
+  a claim is granted only on a row the lane lists: escalated, authored by one
+  of the hive's own identities, with no earlier verdict label. A person's pull
+  request is never in the lane. The row is not checked again when the verdict
+  arrives, so a label a person changes while the claim is live does not stop it.
 - A reviewer's `requires_human` on a head is not answered by a verdict: it is
   held by the review record, not by the label, and still needs a person's
   approval of that head.
@@ -2128,23 +2134,26 @@ not to comment, label, close or merge. A turn that reaches no verdict releases
 the claim and leaves the pull request with a person. A reviewer farm started
 with `HIVE_REVIEWER_FARM_ROLE=adjudicator` asks the hive for the role's lane
 and hands the worker over to `scanner-worker.sh`, so an existing farm
-deployment needs no new entrypoint. The worker registers presence under role
+deployment needs no new entrypoint; the farm's `HIVE_REVIEWER_FARM_REPOS`
+allowlist goes with it as `HIVE_SCANNER_REPOS`. The worker registers presence under role
 `adjudicator`, which is the group it appears in under All agents, idle or not;
 while it holds a pull request the row reads
 `working on: owner/repo#42 (adjudication)`. Its log says what the hive did with
 each verdict: `verdict recorded for owner/repo#42 (outcome=repair
 needs_human_lifted=false needs_human_kept=setting_off)`.
 
-**Why a worker is not listed.** Presence is refused for a role that is not
-permitted or not granted to the caller, so a farm started before the role is
-enabled has no row in All agents at all, and nothing to click there. Its own
+**Why a worker is not listed as working.** Presence is refused for a role that
+is not permitted or not granted to the caller, so a farm started before the role
+is enabled is never listed in All agents as an admitted adjudicator. It has no
+ordinary row there; at most the hive lists it as not authorized, with the reason.
+Either way it is running and does no work until the role is enabled. Its own
 log carries the reason (`refused: agent role "adjudicator" is not permitted to
 be run by a Clanker; add it to hub.clanker_agent_roles`). Permit the role and
 grant it (Settings, the hub configuration, or
 `POST /api/contribute/clanker-grant` with
 `{"login":"<login>","role":"adjudicator","action":"authorize"}`, which does
-both); the worker's next poll passes the gate and its row appears within one
-heartbeat.
+both); the worker's next poll passes the gate and its ordinary row appears
+within one heartbeat.
 
 **Sizing a pool.** Size on `offerable_total` of
 `GET /api/contribute/role-work?role=adjudicator`, one worker per item, between

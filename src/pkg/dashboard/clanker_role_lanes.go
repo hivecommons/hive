@@ -20,7 +20,9 @@ import (
 //
 // This file is the one table that answers, for each configured role:
 //
-//   - Kind: review_queue (the reviewer's ranked PR queue), issue_lane
+//   - Kind: review_queue (the reviewer's ranked PR queue), ci_queue (open
+//     PRs with failing checks), adjudication_queue (escalated hive PRs
+//     awaiting a verdict, clanker_adjudication_lane.go), issue_lane
 //     (actionable issues that match the lane's own filters), or none.
 //   - Reason: for none, the sentence an operator and a Clanker see explaining
 //     why the role has no separable work stream. A role is never offered to a

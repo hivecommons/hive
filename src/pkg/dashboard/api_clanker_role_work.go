@@ -415,6 +415,10 @@ type clankerLaneClaimStore struct {
 	// (fixer_exclusivity.go carries the whole lock order,
 	// hivecommons/hive#25978).
 	fixerExclusionMu sync.Mutex
+	// adjudicationDeliveries holds the claim key of every adjudication
+	// verdict being written to the forge right now
+	// (beginAdjudicationDelivery, clanker_adjudication_lane.go).
+	adjudicationDeliveries sync.Map
 
 	mu        sync.Mutex
 	claims    map[string]clankerLaneClaim
@@ -2784,6 +2788,12 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 	// verdict that could not be recorded leaves the worker holding the item.
 	var adjudicated map[string]any
 	if releaseLane.Kind == clankerLaneAdjudication && isAdjudicationOutcome(req.Outcome) {
+		done, alone := claims.beginAdjudicationDelivery(role, repo, req.Number)
+		if !alone {
+			jsonError(w, "a verdict on this pull request is already being recorded by another release of this claim; this one wrote nothing", http.StatusConflict)
+			return
+		}
+		defer done()
 		delivered, handled := s.deliverAdjudicationOnRelease(w, r, role, repo, holder, req)
 		if handled {
 			return
