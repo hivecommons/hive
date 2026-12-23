@@ -163,8 +163,11 @@ func TestFixingLaneOwnershipIsLiveness(t *testing.T) {
 			it.Rework = &StageTrackerRework{State: reworkStateInProgress}
 		}), "the author's rework lane"},
 		{"hive rebase loop still has the head", row(func(it *StageTrackerItem) {
-			it.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2}
+			it.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true}
 		}), "the hive's rebase loop"},
+		{"rebase attempt queued, no worker holds it yet", row(func(it *StageTrackerItem) {
+			it.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2}
+		}), ""},
 		{"hive rebase loop gave up", row(func(it *StageTrackerItem) {
 			it.Rebase = &StageTrackerRebase{Attempt: 2, Max: 2, Exhausted: true}
 		}), ""},
@@ -713,7 +716,7 @@ func TestFixingWithheldReasonsAreRegistered(t *testing.T) {
 	})
 	add(fixingWithheldBotAuthor, func(it *StageTrackerItem) { it.Author, it.AuthorKind = "dependabot[bot]", "" })
 	add(fixingWithheldHeld, func(it *StageTrackerItem) { it.OnHold = true })
-	add(fixingWithheldTaken, func(it *StageTrackerItem) { it.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2} })
+	add(fixingWithheldTaken, func(it *StageTrackerItem) { it.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true} })
 	add(fixingWithheldNoFixableSignal, func(it *StageTrackerItem) { it.CIActivity, it.Reason = nil, "human-changes-requested" })
 	if len(rows) != len(fixingWithheldReasons) {
 		t.Fatalf("the fixture covers %d reasons, the lane lists %d: add the missing one", len(rows), len(fixingWithheldReasons))
