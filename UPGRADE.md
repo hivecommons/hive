@@ -14,8 +14,9 @@ entrypoint in `src/deploy/` remain the source of truth.
 > `edge` followed v6); they have since moved again — `candidate` and `edge`
 > follow v6 and `latest` follows the v6 `stable` digest, while v5 merges still
 > write `latest` until a v5-side change lands (see
-> `src/docs/release-channels.md`). v4 is frozen to security and critical fixes only until
-> its 2026-12-21 EOL. For the operator runbook, see the
+> `src/docs/release-channels.md`). v4 reached its EOL on 2026-12-21 and is
+> closed — retired from CI on 2026-12-11, no further releases, retags, or
+> fixes. For the operator runbook, see the
 > [v4 → v5 migration guide](src/docs/migration-v4-v5.md). The v5.0.0 changelog
 > entry records **no `/data` schema migration** — the notes below on `/data`
 > ownership and per-agent UIDs describe how the shipped v5 entrypoint behaves.

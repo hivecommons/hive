@@ -238,6 +238,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Hub.ValidateReworkAcceptWindow(); err != nil {
 		return err
 	}
+	if err := c.Hub.ValidatePriorityItems(); err != nil {
+		return err
+	}
 	if err := c.Meetings.Validate(); err != nil {
 		return err
 	}
@@ -354,6 +357,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := c.AutoMerge.PRGate.Validate(); err != nil {
+		return err
+	}
+	if err := c.AutoMerge.PROverlap.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.ValidateQueueAwareBaseSync(); err != nil {
