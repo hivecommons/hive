@@ -8,8 +8,8 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// basePreparationQueuedPrefix is the lane reason of a PR parked in the base
-// preparation train behind its front (automerge_base_preparation.go). The
+// basePreparationQueuedPrefix is the lane reason of a PR parked in the
+// base-refresh merge train behind its front (automerge_base_preparation.go). The
 // stage engine files every base-refresh reason under 050 whether or not the
 // head already holds a verdict, so the 050 caption composed from the stage
 // alone reads "waiting for a verdict" next to a Review 5/5 approved chevron

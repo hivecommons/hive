@@ -715,6 +715,11 @@ type StageTrackerItem struct {
 	// so a run that has not settled cannot be taken over mid-run
 	// (hivecommons/hive#24922).
 	ciUnsettled bool
+	// baseConflict is GitHub's conflict with the base (or the needs-rebase
+	// label); noChangeWait is what a row withheld as "nothing to change" waits
+	// for (stage_tracker_real_blocker.go).
+	baseConflict bool
+	noChangeWait string
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;

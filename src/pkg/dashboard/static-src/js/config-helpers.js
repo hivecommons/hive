@@ -1035,7 +1035,7 @@
             source: '/api/stage-tracker.base_preparation',
             state: Array.isArray(tracker.base_preparation) ? 'observed' : 'unavailable',
             queues: Array.isArray(tracker.base_preparation) ? tracker.base_preparation : null,
-            meaning: 'Preparation ownership/backlog only; not green or approved train seats, and not native queue membership.'
+            meaning: 'Merge-train ownership/backlog only; not green or approved seats, and not native queue membership.'
           };
         } else {
           data.preparation = { state: 'unavailable', reason: `Tracker HTTP ${preparation.status}` };
