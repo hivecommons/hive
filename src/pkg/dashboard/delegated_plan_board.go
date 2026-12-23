@@ -99,11 +99,7 @@ func (s *Server) delegatedPlanFromBoard(ctx context.Context, repoFull string, nu
 	ctx, cancel := context.WithTimeout(ctx, delegatedPlanBoardProbeTimeout)
 	defer cancel()
 	in := delegatedecision.Input{Repo: repoFull, Number: number, ContributorOnline: true}
-	for _, words := range []string{strings.TrimSpace(req.Reason), strings.TrimSpace(req.Caption)} {
-		if words != "" && (len(in.Reasons) == 0 || in.Reasons[0] != words) {
-			in.Reasons = append(in.Reasons, words)
-		}
-	}
+	in.Reasons = delegatedRequestReasons(req)
 	var push adoptedPushFacts
 	var unread []string
 	if pr, ok := s.delegatedSnapshotPR(repoFull, number); ok {

@@ -52242,6 +52242,17 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "unchecked": {
+                      "type": "string",
+                      "description": "What the plan did not read before it proposed an approval or a merge; when source is \"board\", the caveat that says why the plan came from the board and what was not read"
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "board"
+                      ],
+                      "description": "\"board\" when GitHub refused or did not answer within decisions.delegate.preview_budget and the plan was built from the hive's own board instead; empty for a plan read live from GitHub"
                     }
                   }
                 }
@@ -52256,6 +52267,15 @@
           },
           "403": {
             "description": "Not permitted, or decisions.delegate disabled for the repository"
+          },
+          "409": {
+            "description": "The item is no longer open on GitHub (merged or closed after the row loaded)"
+          },
+          "424": {
+            "description": "A GitHub read the plan depends on failed or is not configured, or the live read did not finish inside decisions.delegate.preview_budget and the board cannot preview the item; the body is the plan failure (ok, error, reason, retryable, hint)"
+          },
+          "429": {
+            "description": "GitHub is refusing this hive's requests for quota; Retry-After names when the limit resets"
           }
         }
       }

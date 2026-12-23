@@ -853,6 +853,22 @@ func (s *Server) gatherDelegatedInput(ctx context.Context, repoFull string, numb
 	return in, err
 }
 
+// delegatedRequestReasons is the row's park reason and lit-chevron caption,
+// trimmed and deduplicated, in that order: the reasons the policy reads. The
+// live gather and the board preview both fill Input.Reasons with it, so the
+// two paths cannot drift apart.
+func delegatedRequestReasons(req delegatedDecisionRequest) []string {
+	var reasons []string
+	reason := strings.TrimSpace(req.Reason)
+	if reason != "" {
+		reasons = append(reasons, reason)
+	}
+	if c := strings.TrimSpace(req.Caption); c != "" && c != reason {
+		reasons = append(reasons, c)
+	}
+	return reasons
+}
+
 // gatherDelegatedInputWith is gatherDelegatedInput with the preview's read
 // bounds; the report names any optional signal it gave up on.
 func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, number int, itemType string, req delegatedDecisionRequest, opts delegatedGatherOpts) (delegatedecision.Input, delegatedGatherReport, error) {
@@ -862,13 +878,7 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 	in := delegatedecision.Input{Repo: repoFull, Number: number, Kind: delegatedecision.KindIssue, ContributorOnline: true}
 	var report delegatedGatherReport
 	var push adoptedPushFacts
-	reason := strings.TrimSpace(req.Reason)
-	if reason != "" {
-		in.Reasons = append(in.Reasons, reason)
-	}
-	if c := strings.TrimSpace(req.Caption); c != "" && c != reason {
-		in.Reasons = append(in.Reasons, c)
-	}
+	in.Reasons = delegatedRequestReasons(req)
 	// A row the board lists as a PR is read as issue and PR at once: the
 	// two reads do not depend on each other.
 	pull := delegatedPullAhead(ctx, api, owner, repoName, number, itemType == "pr")
