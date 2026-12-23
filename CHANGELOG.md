@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.392.0)
+
+### Added
+
+- Exact open-PR overlap from trial merges on a read-only local mirror: `auto_merge.pr_overlap.trial_merge` (on by default) adds git's own answer to the early head comparison — a measured pair relates at `conflict` or, when git merges it, `same-file` with `measured` set, and a train's `consolidation.trial_merge` says `clean` or `conflict` — and retires the `Open PR Overlap` workflow with its `conflicts-with-open-pr` label and sweep ([#26264](https://github.com/hivecommons/hive/issues/26264)).
+- The reviewer lane's REST claims (`POST /api/contribute/role-work/claim` with role `reviewer`) are now shared in turn across reviewer contributors, as the issue lanes are: a reviewer worker that lists the lane with `instance` counts as waiting, a head in a repository the login has no verdict grant for is never kept for it, and a login does not hold a turn on its own pull request ([#26271](https://github.com/hivecommons/hive/issues/26271)).
+
 ## 2026-12-23 (v6.391.1)
 
 ### Fixed
