@@ -136,3 +136,27 @@ test('an issue whose several PRs carry the chevrons puts its facts on the strip 
   assert.doesNotMatch(html, /class="ham-badge[ "]/);
   assert.ok(hovers(html).includes('Not merging: nested words'), 'the sub-row says its own: ' + hovers(html));
 });
+
+// The withheld sentence steps aside for both covering-PR payload shapes:
+// linked_prs (several) and linked_pr (the single one, #26485) — a row that
+// already names its covering PR does not repeat what holds it.
+test('a withheld issue that names its covering PR says no withheld sentence', () => {
+  const c = load();
+  const withheld = { pill: 'waiting for PR #152 to merge or close', short: 'an agent is working on it', reason: 'claimed_by_pr' };
+  const issue = over => pr(Object.assign({ kind: 'issue', number: 60, stage: 10, base_ref: '', modifiers: [] }, over));
+  for (const [name, over] of [['linked_pr', { withheld, linked_pr: 152 }], ['linked_prs', { withheld, linked_prs: [pr({ number: 152 })] }]]) {
+    const html = c.stageTrackerRowHtml(issue(over), STAGES, { nowMs: NOW });
+    assert.ok(!hovers(html).includes('waiting for PR #152 to merge or close'), name + ': the withheld sentence repeats the covering PR: ' + hovers(html));
+  }
+  const alone = c.stageTrackerRowHtml(issue({ withheld }), STAGES, { nowMs: NOW });
+  assert.ok(hovers(alone).includes('waiting for PR #152 to merge or close'), 'the withheld sentence is missing: ' + hovers(alone));
+});
+
+// Without adopted_from.state the hover still says what becomes of the
+// original — the fallback clause the chip's tooltip always carried.
+test('an adopted-from hover without a state keeps the superseded fallback clause', () => {
+  const c = load();
+  const html = c.stageTrackerRowHtml(pr({ adopted_from: { number: 300, author: 'octo' } }), STAGES, { nowMs: NOW });
+  assert.ok(hovers(html).includes('adopted from #300'), 'the adoption fact is missing: ' + hovers(html));
+  assert.ok(hovers(html).includes('#300 is closed as superseded when this merges'), 'the fallback clause is missing: ' + hovers(html));
+});

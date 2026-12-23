@@ -29513,7 +29513,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const what = af.decided_action === 'let-hive-decide' ? 'let hive decide' : 'approved';
       return 'adopted from #' + af.number + (af.author ? ' by @' + af.author : '')
         + (af.decided_at ? ' · ' + (af.decided_by ? '@' + af.decided_by + ' ' : '') + what + ' ' + agentNowClockTime(Date.parse(af.decided_at), nowMs) : '')
-        + (af.state ? ' ·' + stageTrackerSupersededOriginalClause(Number(af.number), af.state) : '');
+        + ' ·' + (stageTrackerSupersededOriginalClause(Number(af.number), af.state) || ' #' + af.number + ' is closed as superseded when this merges.');
     }
     function stageTrackerAlsoClosesText(lp) {
       const list = Array.isArray(lp && lp.also_closes) ? lp.also_closes.filter(li => li && Number(li.number) > 0) : [];
@@ -29539,7 +29539,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // The modifiers' own words, less the hold the row still marks and the
     // asks its Needs human marker stands for.
-    function stageTrackerModsText(item) {
+    function stageTrackerModsText(item, nowMs) {
       const mods = (Array.isArray(item && item.modifiers) ? item.modifiers : []).filter(m => m !== 'hold' && STAGE_TRACKER_ASK_MODS.indexOf(m) < 0);
       const handled = stageTrackerRegressionHandled(item);
       const pushReset = !!(item.push && item.push.state === 'pushed') || /\b(push|new head|head changed)\b/i.test(String(item.regressed_reason || ''));
@@ -29548,7 +29548,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (m === 'unauthorized' && String(item.unauthorized || '').trim()) return STAGE_TRACKER_MOD_TEXT[m] + ': ' + String(item.unauthorized).trim();
         return STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' ');
       });
-      const regressed = mods.indexOf('regressed') >= 0 ? stageTrackerRegressionText(item, Date.now()) : '';
+      const regressed = mods.indexOf('regressed') >= 0 ? stageTrackerRegressionText(item, typeof nowMs === 'number' ? nowMs : Date.now()) : '';
       if (regressed) words.push(regressed);
       if (mods.indexOf('blocked') >= 0) {
         const pr = stageTrackerBlockedOnPR(item);
@@ -29556,7 +29556,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (pr) words.push(pr.tip);
         if (decision) words.push('Blocked only because PR #' + Number(decision.number) + ' waits on a human decision');
         const recheck = Date.parse((/^blocked until (\S+)/i.exec(String(item.bucket_reason || '')) || [])[1] || '');
-        if (!isNaN(recheck)) words.push('re-check at ' + agentNowClockTime(recheck, Date.now()));
+        if (!isNaN(recheck)) words.push('re-check at ' + agentNowClockTime(recheck, typeof nowMs === 'number' ? nowMs : Date.now()));
       }
       return words.join(' · ');
     }
@@ -29583,8 +29583,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         passive ? 'decision pending on #' + passive : '',
         shown.review_conversation_blocker ? 'Blocked: ' + shown.review_conversation_blocker : '',
         shown.sentinel_alert && deferred.indexOf(STAGE_TRACKER_SENTINEL_CHIP) < 0 ? 'Sentinel: ' + stageTrackerSentinelTipWithPaths(shown) : '',
-        stageTrackerModsText(shown),
-        w && !(item.linked_prs || []).length ? String(w.pill || '') : '',
+        stageTrackerModsText(shown, nowMs),
+        w && !item.linked_pr && !(item.linked_prs || []).length ? String(w.pill || '') : '',
         shown.adoption ? stageTrackerAdoptionChipText(shown) : stageTrackerPresenceChipText(shown),
         stageTrackerPushChipText(shown, nowMs),
         tk && tk.rerouted && tk.rerouted.to ? tk.rerouted.text || 'rerouted to @' + tk.rerouted.to : '',

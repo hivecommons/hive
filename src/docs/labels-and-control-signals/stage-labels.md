@@ -1312,18 +1312,21 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    The activity monitor shows the same presence the adoption rules read, so
    the operator can anticipate the next move ([hivecommons/hive#15051](https://github.com/hivecommons/hive/issues/15051)):
    every PR row waiting on a named person (071, 072, 017) carries
-   `presence{login, state, kind, since, last_seen, next, adopt_at}` and
-   its waiting-on pill an indicator before the `@login` — a filled **dot**
+   `presence{login, state, kind, since, last_seen, next, adopt_at}`; the
+   row draws no pill for it — the lit chevron's hover says
+   `waiting on @login` (a human's own PR: "waiting on @zoe to push"), and
+   the indicator glyphs render only in the Needs-human decision popover
+   and, for a holder the row names, in the suffix after the chevron's
+   holder token — a filled **dot**
    when the author's contributor agent is online (`next: wait`: the hive waits for
    them through the online grace), a filled **square** when it is offline
    (`next: adopt`; `adopt_at` is the projection of the rule below, and the
-   tooltip reads "@hanthor's clanker: offline 26h — hive will adopt at
+   popover line reads "@hanthor's clanker: offline 26h — hive will adopt at
    15:10 (in 38m)"), a **hollow ring** when no contributor agent is registered here
-   (a human's PR: "no clanker registered — waiting for a human reply", pill
-   `waiting on @zoe (human · no clanker)`; another hive's PR: the
-   unregistered clock). A held adoption (`ask` / `never`, or
+   (a human's PR: "no clanker registered — waiting for a human reply";
+   another hive's PR: the unregistered clock). A held adoption (`ask` / `never`, or
    `adoption.enabled: false`) keeps `next: wait` with no `adopt_at`, so the
-   indicator never promises an adoption the pill text denies.
+   indicator never promises an adoption the hover text denies.
    An operator can end the wait early from the activity monitor
    row (hivecommons/hive#15038): **Adopt now** (decision API `adopt` with
    `force: true`) posts `<!-- hive:adoption-requested by=<login>
