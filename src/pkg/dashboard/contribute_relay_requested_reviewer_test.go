@@ -1,11 +1,9 @@
 package dashboard
 
 import (
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/gorilla/websocket"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
