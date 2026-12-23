@@ -58,6 +58,13 @@ type ciRerunTransport interface {
 	RerunUnfinishedOptionalHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (hgithub.CIShutdownRerunOutcome, error)
 }
 
+// ciUnassignedRunnerTransport is the optional transport hook for re-running an
+// optional run whose jobs never got a runner (hgithub.Client,
+// ci_head_rerun.go, hivecommons/hive#26444).
+type ciUnassignedRunnerTransport interface {
+	RerunUnassignedRunnerHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (hgithub.CIShutdownRerunOutcome, error)
+}
+
 const workflowRunActionRequired = "action_required"
 
 func (c *Engine) currentCIRerunPolicy() CIRerunPolicy {
@@ -87,7 +94,13 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	noChange := !isUnfinished && policy.NoChangeReported != nil &&
 		(red || strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")) &&
 		policy.NoChangeReported(fullRepo, obs.Number, obs.HeadSHA)
-	if !isUnfinished && !noChange {
+	// An optional run that ended `failure` may have failed only because
+	// GitHub never gave its jobs a runner. Only the transport can tell, so it
+	// is asked for every failed-run hold (hivecommons/hive#26444).
+	unassigned, canAskUnassigned := c.transport.(ciUnassignedRunnerTransport)
+	maybeUnassigned := canAskUnassigned && !isUnfinished && !noChange &&
+		strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")
+	if !isUnfinished && !noChange && !maybeUnassigned {
 		// Also on a red head: once a no-change record lifts, the red is a
 		// fixer's again and the missing permission is not what blocks it.
 		c.clearRerunUnauthorized(ctx, obs)
@@ -103,9 +116,18 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	if isUnfinished {
 		rerun, cause = hook.RerunUnfinishedOptionalHead, "unfinished optional run"
 	}
+	if maybeUnassigned {
+		rerun, cause = unassigned.RerunUnassignedRunnerHead, "optional run never got a runner"
+	}
 	out, err := rerun(ctx, fullRepo, obs.Number, obs.HeadSHA, obs.Author, policy.MaxPerHead)
 	if err != nil {
 		c.warn("stage labels: CI re-run could not be attempted", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "cause", cause, "error", err)
+		return false, ""
+	}
+	if maybeUnassigned && !out.Rerun && !out.Waiting && out.Skipped != hgithub.CIRerunSkippedExhausted && out.Skipped != hgithub.CIRerunSkippedCancelled {
+		// A real failure, a refused re-run or a closed write-back gate: the
+		// row stays the failed optional run it was, for a person.
+		c.clearRerunUnauthorized(ctx, obs)
 		return false, ""
 	}
 	switch {
