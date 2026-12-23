@@ -71,6 +71,7 @@ All series carry a `hive_id` label. Cost series are **estimates** (token counts 
 | `hive_pr_followup_*` | PR follow-up routing (resumed, fallback, skipped, deferred, handoffs, pruned pointers). Appear only once follow-ups have run. |
 | `hive_trajectory_*` | Trajectory review lane decisions: reviewed/skipped and the reasons, plus reviews that gave no verdict (`hive_trajectory_no_verdict_total{reason}`). |
 | `hive_stage_*` | Central stage engine: derivations, rejected transitions (`hive_stage_transition_anomaly_total`), writer writes and healed duplicate pills. |
+| `hive_admin_mcp_tool_calls_total{tool,outcome}` | Admin MCP `tools/call` requests answered by the HTTP endpoint, per allowlisted tool (or `unknown`) and outcome class (`success`, `invalid_request`, `forbidden`, `error`). The endpoint answers JSON-RPC errors with HTTP 200, so this series and the Warn-level log records are what tell a failing admin tool call from a working one. |
 
 The authoritative list is the comment block at the top of `pkg/dashboard/metrics_prometheus.go`; `curl` the endpoint to see what your hive exports.
 
@@ -82,7 +83,7 @@ The alert rules ship with the monitoring component (`src/deploy/kustomize/compon
 
 ### Alert reference
 
-Conditions are defined in the component's `prometheusrule.yaml` ([#15438](https://github.com/hivecommons/hive/issues/15438)).
+Conditions are defined in the component's `prometheusrule.yaml` ([#15438](https://github.com/hivecommons/hive/issues/15438)). The four `hive-unattended-jobs` alerts ([#26069](https://github.com/hivecommons/hive/issues/26069)) watch the unattended backup and surgery-watchdog CronJobs through standard kube-state-metrics series (`kube_job_status_failed`, `kube_cronjob_status_last_successful_time`), not Hive's own `/metrics`; they need kube-state-metrics (bundled with kube-prometheus-stack) on the cluster and never fire without it.
 
 #### HiveMetricsDown
 
@@ -95,6 +96,22 @@ Estimated spend (`hive_estimated_cost_usd_total`) is rising faster than the conf
 #### HiveStageTransitionAnomalies
 
 The stage engine is rejecting transitions (`hive_stage_transition_anomaly_total` is increasing). Check the hive log for the rejected transitions and the work items involved; a sustained increase suggests a writer is emitting invalid stage changes.
+
+#### HiveBackupJobFailed
+
+A `hive-hub-backup` Job (the disaster-recovery backup CronJob in `hive-hub`) exited non-zero within the last hour — the backup binary fails the Job on purpose so this alert can fire. Check the Job's pod logs (image pull, spoke exec and OCI upload are the usual causes) and confirm the next scheduled run succeeds. Read from kube-state-metrics, not Hive's own `/metrics`.
+
+#### HiveBackupStale
+
+The `hive-hub-backup` CronJob has not completed successfully in over 26 hours, so at least one daily run has been missed or has failed and the newest stored archive is aging. Check whether the CronJob is suspended, its Jobs are failing, or the backup key, RBAC or Secret references have drifted; `hive-backup verify` checks the newest stored archive when run by hand.
+
+#### HiveSurgeryWatchdogJobFailed
+
+A `hive-surgery-watchdog` Job exited non-zero within the last hour. By design that means a Deployment sits at 0 replicas with no recorded surgery target — a hive serving 503 — or the watchdog itself is broken. Nothing is left to restore the replica count automatically: scale the Deployment back by hand and check the Job's pod logs.
+
+#### HiveSurgeryWatchdogStale
+
+The `hive-surgery-watchdog` CronJob has not completed successfully in over 30 minutes (six scheduled passes). While it is not completing, a config-surgery window that outlives its pod leaves the hive at 0 replicas with nothing to restore it. Check whether the CronJob is suspended or its Jobs are failing.
 
 ## Scraping without Prometheus Operator
 

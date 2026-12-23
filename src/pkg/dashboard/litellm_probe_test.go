@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -463,15 +464,31 @@ func TestProbeLiteLLMModels_TimeoutCarriesUnreachableHint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer ln.Close()
+	var (
+		mu    sync.Mutex
+		conns []net.Conn
+	)
+	defer func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			// Hold the connection open without ever answering it.
-			_ = conn
+			// Hold the connection open without ever answering it. It must stay
+			// referenced until the test ends: an unreferenced conn is finalized
+			// by the GC, and closing it with unread request bytes sends an RST,
+			// so the probe saw "connection reset by peer" instead of its timeout.
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
 		}
 	}()
 

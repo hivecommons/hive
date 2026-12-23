@@ -114,9 +114,14 @@ func (c *Engine) givePreparationOwnersTheirTurn(ctx context.Context, lane string
 		return
 	}
 	targets := c.preparationOwnerTurnTargets(owner, repo, prs)
+	if opts.Targets == nil {
+		// prs is the whole open list only on a full pass.
+		c.addStrandedQueueTurns(targets, owner, repo, prs)
+	}
 	if len(targets) == 0 {
 		return
 	}
+	ctx = c.withGuardWait(ctx)
 	c.info("automerge base preparation owner given its turn", "repo", owner+"/"+repo, "prs", targets.Numbers(owner+"/"+repo), "from_lane", lane)
 	turn, err := c.SweepSelfAuthoredAutoMerges(ctx, AutoMergeSweepOptions{MaxMerges: remaining, Audit: opts.Audit, Targets: targets})
 	if err != nil {
@@ -134,7 +139,11 @@ func (c *Engine) ownsBasePreparation(owner, repo, base string, number int) bool 
 		return false
 	}
 	snapshot, err := c.preparationStore().ownerSnapshot(preparationKey(owner, repo, base))
-	return err == nil && snapshot.Owner.Number == number
+	if err != nil {
+		return false
+	}
+	_, _, holds := snapshot.front(number)
+	return holds
 }
 
 // waitDestinationMergeForOwner retries a busy destination guard for a

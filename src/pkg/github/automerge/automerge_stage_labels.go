@@ -709,6 +709,7 @@ func (c *Engine) removeNonStageLabel(ctx context.Context, owner, repo string, nu
 // policy is off so lanes never pay for it.
 func (c *Engine) recordStage(lane, displayRepo, owner, repo string, pr *gh.PullRequest, reason string, merged bool, err error) {
 	c.observeBasePreparation(lane, owner, repo, pr, reason, merged, err)
+	c.observeMergeTrainStack(lane, owner, repo, pr, reason, merged, err)
 	policy := c.stagePolicy()
 	if !policy.Enabled || pr == nil || pr.GetNumber() <= 0 {
 		return
@@ -1688,6 +1689,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		}
 		if verdict.Rank == stageRankNone {
 			if !stageEntryRungEligible(obs, store, key) {
+				c.repointStrandedQueue(ctx, store, key, obs)
 				result.Skipped++
 				continue
 			}
@@ -1714,7 +1716,15 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		// the workflows and record the wait as `check-cancelled:rerun`
 		// (CI pending), so the PR stays at 060 progressing instead of going
 		// to 07x for a check no one failed (hivecommons/forager#145).
-		if c.rerunCancelledRequiredCheck(ctx, &obs, verdict) {
+		// The same for a head a worker found nothing to change on, and for an
+		// optional run that timed out, where
+		// auto_merge.ci_rerun is on; and a required check no run on the
+		// head produces is named (automerge_unattended_ci_rerun.go).
+		rewritten, ciRerunParked := c.rerunCancelledRequiredCheck(ctx, &obs, verdict), ""
+		if !rewritten {
+			rewritten, ciRerunParked = c.rerunUnattendedCI(ctx, &obs, verdict)
+		}
+		if rewritten || c.nameUnreportedRequiredCheck(ctx, &obs, verdict) {
 			for i := range list {
 				if sameStageRef(list[i], obs) {
 					list[i].Reason = obs.Reason
@@ -2340,6 +2350,13 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					route.Reasons = []string{cause}
 				}
 				obs.Route = &route
+			}
+			if ciRerunParked != "" && stageengine.CIRerunParkOwnsStage(verdict, obs.Reason, obs.Detail) {
+				pass.CIRerunParked = ciRerunParked
+				verdict.Stage = stagelabels.NeedsDecision
+				verdict.Rank = stageRankOwned
+				obs.Reason = ciRerunParked
+				obs.Route = &stagelabels.Route{Stage: stagelabels.NeedsDecision, Reasons: []string{decisionCause(obs.Reason)}}
 			}
 			// Only re-park when the post-steps would leave 085: an adoption
 			// that cleared it, or a fresher 085 reason, must stand.

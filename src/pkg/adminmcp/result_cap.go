@@ -58,6 +58,8 @@ func shrinkLists(data any, originalBytes int) ([]byte, bool) {
 	prior, _ := out["_admin_mcp"].(map[string]any)
 	totals := map[string]int{}
 	sizes := listSizes(out)
+	offset, paged := pagingInt(out["offset"])
+	next, hasNext := pagingInt(out["next_offset"])
 	for round := 0; round < maxShrinkRounds; round++ {
 		key := largestList(sizes)
 		if key == "" {
@@ -75,6 +77,9 @@ func shrinkLists(data any, originalBytes int) ([]byte, bool) {
 			sizes[key] = encodedSize(kept)
 		}
 		out[key+"_truncated"] = true
+		if isPage := (hasNext && next-offset == totals[key]) || (!hasNext && (key == "items" || key == "rows")); paged && isPage && len(kept) > 0 {
+			out["next_offset"] = offset + len(kept)
+		}
 		meta := textCapMeta(originalBytes)
 		for k, v := range prior {
 			if _, set := meta[k]; !set {
@@ -90,6 +95,23 @@ func shrinkLists(data any, originalBytes int) ([]byte, bool) {
 		}
 	}
 	return nil, false
+}
+
+// pagingInt reads an offset or next_offset value, whatever number type the
+// tool or the scrubber left it in.
+func pagingInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	case json.Number:
+		i, err := n.Int64()
+		return int(i), err == nil
+	}
+	return 0, false
 }
 
 // listSizes returns the encoded size of every non-empty top-level list.
