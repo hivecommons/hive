@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.380.0)
+
+### Added
+
+- The monitoring component's PrometheusRule gained a `hive-unattended-jobs` rule group that turns the unattended CronJobs' designed failure signal into alerts: a failed `hive-hub-backup` or `hive-surgery-watchdog` Job pages within the hour (`HiveBackupJobFailed`, `HiveSurgeryWatchdogJobFailed`), and a backup that has not succeeded in over 26 hours or a watchdog silent for over 30 minutes stays paged until it succeeds again (`HiveBackupStale`, `HiveSurgeryWatchdogStale`), so a suspended or broken disaster-recovery backup or a break-glass watchdog that dies with its own pod is no longer invisible. The rules read standard kube-state-metrics series pinned to the two named workloads and need no new instrumentation in the binaries (#26069).
+
 ## 2026-12-23 (v6.379.0)
 
 ### Added
