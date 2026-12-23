@@ -11,7 +11,7 @@ func TestStageTrackerExternalMergeUsesVerifiedTerminalModels(t *testing.T) {
 		"stageTrackerTerminalObserve(d, fresh, nowMs)",
 		"stageTrackerTerminalView(held, nowMs)",
 		"stageTrackerTerminalEvents(nowMs)",
-		"nowMs, it => stageTrackerRowHtml(it, stages, ctx)",
+		"nowMs, it => drawRow(it, stages, ctx)",
 	} {
 		if !strings.Contains(html, wire) {
 			t.Fatalf("missing production terminal-model seam: %s", wire)

@@ -230,6 +230,9 @@ type Record struct {
 	DCOUnsignedOther     int    `json:"dco_unsigned_other,omitempty"`
 	DCOSquashUnsafeHive  int    `json:"dco_squash_unsafe_hive,omitempty"`
 	DCOSquashUnsafeKnown bool   `json:"dco_squash_unsafe_known,omitempty"`
+	// FirstCommitAt is when the PR's earliest commit was authored, from the
+	// same commits GET; it outlives the head, which it does not depend on.
+	FirstCommitAt time.Time `json:"first_commit_at,omitzero"`
 	// DCOSplitHiveIdentity marks a split computed with the hive's own
 	// identities (project.ai_author) counted as the hive's; records cached
 	// before that (hivecommons/hive#16701) lack it and are read again once.
@@ -4047,6 +4050,23 @@ func (s *Store) NoteDCOSignoff(key, head string, squashUnsafeOther, mismatched i
 		return
 	}
 	r.DCOSignoffHead, r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff = head, squashUnsafeOther, mismatched
+	s.items[key] = r
+	s.dirty = true
+}
+
+// NoteFirstCommit caches when the PR's earliest commit was authored on an
+// existing record; a zero time (nothing was read this pass) changes nothing.
+func (s *Store) NoteFirstCommit(key string, at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.FirstCommitAt.Equal(at) {
+		return
+	}
+	r.FirstCommitAt = at
 	s.items[key] = r
 	s.dirty = true
 }

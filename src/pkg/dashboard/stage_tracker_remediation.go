@@ -555,7 +555,7 @@ func stageTrackerAdoptHumanDecision(it *StageTrackerItem) {
 		who = "the row is under repair"
 	}
 	a.State, a.Caption, a.Active = "changes_requested", "Review findings · changes requested", false
-	a.Source += "+adopted-decision"
+	a.Source += reviewSourceAdoptedDecision
 	detail := "The review swarm asked for a human decision; " + who + ", so its findings are the changes to make."
 	if a.Blocker != "" {
 		detail += " Question: " + a.Blocker
