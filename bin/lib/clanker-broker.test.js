@@ -892,6 +892,31 @@ test('configuration: the scanner role needs a well-formed push prefix, and only 
   assert.equal(loadConfig({}).pushPrefix, '');
 });
 
+// The manifest generator is bash and cannot call the broker's parser, so it
+// carries its own copy of the push-prefix rule. This keeps the two copies
+// from drifting: each prefix is accepted by both or refused by both.
+test('configuration: the manifest generator and the broker agree on the push prefix', { skip: !haveTools && 'needs bash' }, () => {
+  const generator = path.join(__dirname, '..', 'clanker-brokered-k8s.sh');
+  const prefixes = ['clanker/', 'hive/clanker/', 'a_b-c.d/', 'x.lock.y/', '_x/', '-x/',
+    'clanker', '/clanker/', 'clanker//', '../', 'a/../', '.x/', 'x.lock/', 'a/x.lock/', 'clan ker/', 'main', 'a..b/'];
+  for (const prefix of prefixes) {
+    let broker = true;
+    try {
+      loadConfig({ HIVE_BROKER_ROLE: 'scanner', HIVE_BROKER_PUSH_PREFIX: prefix });
+    } catch {
+      broker = false;
+    }
+    const run = spawnSync('bash', [generator, 'hive-clanker'], {
+      env: { PATH: process.env.PATH, HIVE_URL: 'https://hive.example', HIVE_BROKER_MODEL_URL: 'http://m.example',
+        HIVE_BROKER_REPOS: 'acme/widget', HIVE_BROKERED_ROLE: 'scanner', HIVE_BROKER_PUSH_PREFIX: prefix },
+      encoding: 'utf8',
+    });
+    const refusedPrefix = run.status !== 0 && /HIVE_BROKER_PUSH_PREFIX/.test(run.stderr);
+    assert.ok(run.status === 0 || refusedPrefix, `${prefix}: generator failed for another reason: ${run.stderr}`);
+    assert.equal(run.status === 0, broker, `${JSON.stringify(prefix)}: generator ${run.status === 0 ? 'accepts' : 'refuses'}, broker ${broker ? 'accepts' : 'refuses'}`);
+  }
+});
+
 // scannerHive answers the hive routes bin/scanner-worker.sh uses, the way the
 // hive does: one lane item, a claim held by login#instance, then released.
 function scannerHive(req, res, body) {

@@ -123,7 +123,9 @@ SCANNER_SOURCES=""
 if [[ "$ROLE" == "scanner" ]]; then
   PUSH_PREFIX="${HIVE_BROKER_PUSH_PREFIX:-$DEFAULT_PUSH_PREFIX}"
   # The broker refuses a malformed prefix at start; refusing it here too
-  # keeps a broken manifest from being applied at all.
+  # keeps a broken manifest from being applied at all. This generator cannot
+  # call the broker's parser (it needs no node), so the rule is copied here;
+  # bin/lib/clanker-broker.test.js checks the two accept the same prefixes.
   [[ "$PUSH_PREFIX" =~ ^([A-Za-z0-9_-][A-Za-z0-9._-]*/)+$ && "$PUSH_PREFIX" != *.lock/* ]] ||
     die "HIVE_BROKER_PUSH_PREFIX must be branch-name segments ending in / (for example clanker/)"
   SCANNER_SOURCES="${HIVE_BROKERED_SCANNER_SOURCES:-$DEFAULT_SCANNER_SOURCES}"

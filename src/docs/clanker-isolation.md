@@ -49,8 +49,8 @@ described below. The worker still holds its credentials.
   cluster without one, the policy objects exist and do nothing.
 - The task pod may query cluster DNS. That is a slow channel out of the pod.
 - Without `HIVE_K8S_RUNTIME_CLASS` the pod shares the node's kernel.
-- Only the reviewer farm worker is brokered. The scanner farm worker, the
-  relay and scheduled producers are not; see
+- Only the reviewer and scanner farm workers are brokered. The relay and
+  scheduled producers are not; see
   [Other worker shapes](#other-worker-shapes).
 - A laptop gets neither property; see [Outside Kubernetes](#outside-kubernetes).
 
@@ -217,6 +217,11 @@ against accidental reflection, not a decoder. A credential carried back
 re-encoded, other than the git Basic form the broker does catch, would pass,
 and a response that ends in a proper prefix of a credential delivers those
 bytes. The broker has no endpoint that returns or describes a credential.
+
+The broker never forwards an `Expect` header, for any role. It answers a
+caller's `Expect: 100-continue` itself and sends the upstream the whole body
+without waiting for a `100 Continue`. This applies to the reviewer's broker
+as well as the scanner's; an upstream never sees the header.
 
 ### Failing closed
 

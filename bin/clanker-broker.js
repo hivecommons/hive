@@ -481,6 +481,17 @@ function forward(cfg, req, res, plan, log) {
   }
 }
 
+// readJsonObject parses an inspected body; null unless it is a JSON object.
+function readJsonObject(body) {
+  let parsed;
+  try {
+    parsed = JSON.parse(body.toString('utf8'));
+  } catch {
+    return null;
+  }
+  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+}
+
 async function planHive(cfg, req, target, rest) {
   if (!cfg.hiveBase) return { status: STATUS_UNAVAILABLE, reason: 'no hive upstream is configured' };
   const path = `/${rest.join('/')}`;
@@ -500,14 +511,8 @@ async function planHive(cfg, req, target, rest) {
         ? { status: STATUS_TOO_LARGE, reason: 'the request body is too large' }
         : { status: STATUS_BAD_REQUEST, reason: 'the request body could not be read' };
     }
-    try {
-      parsed = JSON.parse(body.toString('utf8'));
-    } catch {
-      parsed = null;
-    }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { status: STATUS_BAD_REQUEST, reason: 'the request body must be a JSON object' };
-    }
+    parsed = readJsonObject(body);
+    if (!parsed) return { status: STATUS_BAD_REQUEST, reason: 'the request body must be a JSON object' };
     // The hive decodes JSON with case-insensitive field names, so "Role" or
     // "REPO" beside the checked field could carry a second value past the
     // checks below. Such a key is refused, and the body is re-serialised so
@@ -551,16 +556,6 @@ async function planHive(cfg, req, target, rest) {
 
 function githubSecrets(token) {
   return [token, Buffer.from(`${GIT_BASIC_USER}:${token}`).toString('base64')];
-}
-
-function readJsonObject(body) {
-  let parsed;
-  try {
-    parsed = JSON.parse(body.toString('utf8'));
-  } catch {
-    return null;
-  }
-  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
 }
 
 // planPullCreate checks POST /repos/<owner>/<name>/pulls for a write role:
