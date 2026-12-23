@@ -12,6 +12,12 @@ import (
 	"github.com/hivecommons/hive/pkg/github/automerge"
 )
 
+// fixStaleHeadMoved is the word fixReasonStale returns when the PR's head
+// moved under the queued reason. A released item dropped for it records the
+// same word as its QueueRelease.Why (releaseDroppedHeadMoved), so the row's
+// wording cannot drift between two spellings of it.
+const fixStaleHeadMoved = "head-moved"
+
 // fixReasonStale re-checks, right before a fix-pr dispatch, that the
 // conflict reason it was queued on ("conflicting", "label:needs-rebase", ...)
 // still holds for the PR as it reads now, and says why not ("head-moved" or
@@ -39,7 +45,7 @@ func (h *ContributeWSHub) fixReasonStale(ctx context.Context, it fixqueue.Item) 
 		return ""
 	}
 	if head := strings.TrimSpace(pr.GetHead().GetSHA()); head != "" && strings.TrimSpace(it.HeadSHA) != "" && !strings.EqualFold(head, strings.TrimSpace(it.HeadSHA)) {
-		return "head-moved"
+		return fixStaleHeadMoved
 	}
 	return "conflict-cleared"
 }

@@ -379,12 +379,23 @@ jobs:
           # with the module root package as "crux", so crux/config can never
           # alias pkg/config and crux/agent keeps the floor pkg/agent carried
           # before the module cut.
+          #
+          # internal packages are keyed "internal/<path>" for the same reason
+          # (#26062): the tree carries both internal/settingsparity and
+          # internal/tools/settingsparity, which both fell to the bare-basename
+          # branch and keyed to "settingsparity", so the per-package report
+          # printed two indistinguishable lines and any floor added for one
+          # would silently apply to both. The case sits below the crux ones so
+          # a crux/internal/<pkg> path keeps its "crux/"-prefixed key and can
+          # never alias a root internal/<pkg> (crux/internal/testutil at 92.0%
+          # vs internal/testutil at 94.3%).
           floor_key() {
             case "$1" in
               */cmd/*)  echo "cmd/${1##*/}" ;;
               */pkg/*)  echo "${1##*/pkg/}" ;;
               */crux/*) echo "crux/${1##*/crux/}" ;;
               */crux)   echo "crux" ;;
+              */internal/*) echo "internal/${1##*/internal/}" ;;
               *)        echo "${1##*/}" ;;
             esac
           }
@@ -429,9 +440,14 @@ jobs:
                 # Go >=1.20 with -cover prints no-test packages as a
                 # tab-prefixed "<pkg>\t\tcoverage: 0.0% of statements" line
                 # instead of the old "?   <pkg> [no test files]" line.
+                # crux paths are matched too (#26062): the ok-branch above
+                # floors them and the pre-merge scorer hard-fails an untested
+                # crux package, so a crux package with zero test files must
+                # fail here as well — a direct push bypassing PR checks is
+                # only covered by this half of the gate.
                 pkgpath=$(echo "$line" | awk '{print $1}')
                 case "$pkgpath" in
-                  */pkg/*|*/cmd/*|*/internal/*)
+                  */pkg/*|*/cmd/*|*/internal/*|*/crux/*|*/crux)
                     pkg=$(floor_key "$pkgpath")
                     case " $UNTESTED_CMD_MAINS " in
                       *" $pkg "*)

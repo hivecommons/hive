@@ -714,6 +714,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Claimant = stageTrackerPRClaimant(stageTrackerClaimInputs{Ledger: s.stageTrackerLedgerClaim(repoName, pr.Number), HiveID: status.HiveID,
 				Worker: worker, Since: it.StageSince, Labels: pr.Labels, Author: it.Author, AuthorKind: it.AuthorKind, HiveAgent: pr.HiveAgent})
 		}
+		// The relay working the row's rework holds it, whoever opened the PR
+		// (hivecommons/hive#26249).
+		stageTrackerReworkWorkerClaimant(&it)
 		add(it)
 	}
 	for _, repo := range status.Repos {
@@ -809,11 +812,6 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// waiting on a person.
 	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
-	// Priority reasons first: the head comparison below reads them to rank a
-	// train (a priority item leads an ordinary one among equally ready
-	// members, hivecommons/hive#26260).
-	s.stageTrackerApplyPriority(resp.Items)
-	s.stageTrackerApplyHeadOverlap(&resp, qualifyRepo)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
 	preparationState := s.stageTrackerPRStateResolver(nil, resp.Merged24h)
@@ -865,6 +863,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// Identity facts (relay id, tier, live role/admission, current load) are
 	// filled once here so every avatar hover is a client-side map lookup.
 	s.enrichStageTrackerPeople(resp.People)
+	s.stageTrackerApplyPriority(resp.Items)
+	// After the priority reasons: they rank the members of a merge train.
+	s.stageTrackerApplyHeadOverlap(&resp, qualifyRepo)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	return resp

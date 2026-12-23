@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"sort"
@@ -44,6 +45,27 @@ const readyQueueDefaultLimit = 150
 // limit so a pathological or malicious ?limit=<huge> query can never force the
 // server to marshal an unbounded JSON payload.
 const readyQueueMaxPageSize = 1000
+
+// The three reasons a contribute SSE stream can end (hivecommons/hive#26075).
+// This is the ENTIRE enum — it labels the hive_sse_streams_ended_total metric
+// and the stream-termination WARN log, so it must stay a small fixed set with
+// bounded cardinality: no per-client, per-session or per-error labels.
+const (
+	// sseEndClientDisconnect is the routine end: the browser went away and
+	// r.Context() fired.
+	sseEndClientDisconnect = "client_disconnect"
+	// sseEndWriteError is a write failure on the stream itself (hello, event,
+	// gap frame or heartbeat ping) — the "silently dead stream" case.
+	sseEndWriteError = "write_error"
+	// sseEndRegistryClosed is the server side tearing the subscriber down
+	// (server shutdown / forced drop): the channel was closed under it.
+	sseEndRegistryClosed = "registry_closed"
+)
+
+// sseEndReasons lists every close reason in a fixed order so the /metrics
+// exposition is stable across scrapes and every reason appears even at 0
+// (a missing series and a 0 series are different questions for an alert).
+var sseEndReasons = []string{sseEndClientDisconnect, sseEndWriteError, sseEndRegistryClosed}
 
 // sseEvent is one framed message pushed to subscribers. Type distinguishes the
 // initial hydration payload (queue + replay) from subsequent single activity
@@ -182,10 +204,22 @@ type sseRegistry struct {
 	// seq is the monotonic stream position, incremented once per broadcast so a
 	// single event carries one number for every subscriber. Guarded by mu.
 	seq uint64
+	// droppedTotal is the server-wide count of events discarded because a
+	// subscriber's buffer was full (hivecommons/hive#26075). Atomic rather than
+	// mu-guarded so /metrics can read it without touching the lock the hub's
+	// event path takes on every broadcast.
+	droppedTotal atomic.Uint64
+	// ended counts streams by close reason (the sseEnd* enum above). Guarded by
+	// mu; written once per stream by the handler's deferred termination
+	// bookkeeping, read by /metrics.
+	ended map[string]uint64
 }
 
 func newSSERegistry() *sseRegistry {
-	return &sseRegistry{subs: make(map[*sseSubscriber]struct{})}
+	return &sseRegistry{
+		subs:  make(map[*sseSubscriber]struct{}),
+		ended: make(map[string]uint64),
+	}
 }
 
 // subscribe registers a new subscriber and returns it. Caller MUST call
@@ -251,15 +285,45 @@ func (r *sseRegistry) broadcast(ev sseEvent) {
 			// RECOVERS the state, but it only gets a chance to if it knows it
 			// needs to.
 			sub.dropped.Add(1)
+			// And server-side too (#26075): until now the only record of the
+			// discard was the per-subscriber counter the gap frame drains, so
+			// an operator watching /metrics or the logs saw a healthy stream.
+			r.droppedTotal.Add(1)
 		}
 	}
 }
 
-// count returns the number of live subscribers (used by tests to assert cleanup).
+// count returns the number of live subscribers (used by tests to assert cleanup,
+// and by /metrics as the hive_sse_subscribers gauge).
 func (r *sseRegistry) count() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.subs)
+}
+
+// recordEnd notes that one stream ended for the given reason (a value from the
+// sseEnd* enum). Called exactly once per subscriber by the HTTP handler's
+// deferred termination bookkeeping, so the counts line up with stream lifetimes.
+func (r *sseRegistry) recordEnd(reason string) {
+	r.mu.Lock()
+	r.ended[reason]++
+	r.mu.Unlock()
+}
+
+// endCount returns how many streams ended with the given reason. The reason set
+// is the fixed sseEnd* enum, so a count of 0 is meaningful ("this failure mode
+// has never fired"), not "series absent".
+func (r *sseRegistry) endCount(reason string) uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ended[reason]
+}
+
+// droppedEvents returns the server-wide count of events discarded because a
+// subscriber's buffer was full. Atomic read: /metrics must not take the same
+// lock the hub's event path holds during every broadcast.
+func (r *sseRegistry) droppedEvents() uint64 {
+	return r.droppedTotal.Load()
 }
 
 // broadcastActivity is the hook addActivity calls after appending an entry. It
@@ -543,6 +607,23 @@ func (s *Server) handleContributeEvents(w http.ResponseWriter, r *http.Request) 
 	sub := s.contributeHub.sse.subscribe()
 	defer s.contributeHub.sse.unsubscribe(sub)
 
+	// Server-side stream observability (hivecommons/hive#26075): until now a
+	// wedged or silently-dead stream was invisible to the operator — the only
+	// signal was the "gap" frame sent to the already-slow client (#6218 covered
+	// the client half). Every stream now leaves exactly one WARN log and one
+	// sseEnd* counter behind naming why it ended and how long it lived, so a
+	// fleet of dead streams is greppable and alertable instead of rendering
+	// stale queue data as current with no trace.
+	started := time.Now()
+	endReason := sseEndClientDisconnect
+	defer func() {
+		s.sseLogger().Warn("[contribute-sse] stream ended",
+			"reason", endReason,
+			"duration_ms", time.Since(started).Milliseconds())
+		s.contributeHub.sse.recordEnd(endReason)
+	}()
+	s.sseLogger().Debug("[contribute-sse] subscriber connected", "start_seq", sub.startSeq)
+
 	// Initial hydration: recent activity (bounded) + the ready-work queue snapshot.
 	replay := s.contributeHub.RecentActivity()
 	if len(replay) > sseReplayCap {
@@ -572,6 +653,7 @@ func (s *Server) handleContributeEvents(w http.ResponseWriter, r *http.Request) 
 		hello.AdmissionCoverage = &cov
 	}
 	if !writeSSE(w, hello) {
+		endReason = sseEndWriteError
 		return
 	}
 	flusher.Flush()
@@ -610,10 +692,18 @@ func (s *Server) handleContributeEvents(w http.ResponseWriter, r *http.Request) 
 		if n == 0 {
 			return true
 		}
+		// The gap frame tells the CLIENT it is behind; this WARN is what tells
+		// the OPERATOR (#26075). Emitted once per gap frame (the swap above
+		// guarantees exactly-once per gap), not per discarded event, so a
+		// chronically behind subscriber is visible server-side without
+		// flooding the log.
+		seq := s.contributeHub.sse.currentSeq()
+		s.sseLogger().Warn("[contribute-sse] subscriber fell behind; events discarded",
+			"dropped", n, "seq", seq)
 		return writeSSE(w, sseEvent{
 			Type:    "gap",
 			Dropped: n,
-			Seq:     s.contributeHub.sse.currentSeq(),
+			Seq:     seq,
 		})
 	}
 
@@ -623,25 +713,41 @@ func (s *Server) handleContributeEvents(w http.ResponseWriter, r *http.Request) 
 			return
 		case ev, open := <-sub.events:
 			if !open {
+				endReason = sseEndRegistryClosed
 				return // registry closed our channel (server shutdown / forced drop)
 			}
 			if !flushGap() {
+				endReason = sseEndWriteError
 				return
 			}
 			if !writeSSE(w, ev) {
+				endReason = sseEndWriteError
 				return
 			}
 			flusher.Flush()
 		case <-ticker.C:
 			if !flushGap() {
+				endReason = sseEndWriteError
 				return
 			}
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				endReason = sseEndWriteError
 				return
 			}
 			flusher.Flush()
 		}
 	}
+}
+
+// sseLogger returns the server's logger for the contribute SSE stream, falling
+// back to the default logger for a Server built without one (struct-literal
+// construction in tests). Nil-safe so the observability paths added in #26075
+// can never themselves panic the stream.
+func (s *Server) sseLogger() *slog.Logger {
+	if s != nil && s.logger != nil {
+		return s.logger
+	}
+	return slog.Default()
 }
 
 // sseHeartbeatInterval is how often an idle stream emits an SSE comment ping. It is
