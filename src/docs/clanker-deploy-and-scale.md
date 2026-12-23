@@ -145,8 +145,8 @@ HIVE_AGENT_ROLE=scanner  hivectl relay start <scan-relay>
 HIVE_AGENT_ROLE=reviewer hivectl relay start <review-relay>
 ```
 
-A relay that asks for `reviewer` needs the `reviewer` grant from step 1 of the
-quick start. The full steps for the owner and the contributor, the Kubernetes
+A relay that asks for any role needs that role's grant (the quick start grants
+`reviewer` and `scanner` in step 1) and is refused at connect without it. The full steps for the owner and the contributor, the Kubernetes
 form, and the refusals a relay can print are in
 [Run two or more ClankeRs with different roles under one login](clanker-hive-agent-roles.md#run-two-or-more-clankers-with-different-roles-under-one-login).
 
@@ -171,8 +171,8 @@ and scanner) is neither refused by nor counted against `hub.tier_limits`, so
 its bound is `max_runners` alone
 ([#26134](https://github.com/hivecommons/hive/pull/26134) made it so). Tier
 limits still meter the login's ordinary relay sessions — general work, or a
-delegated role run without a Clanker agent grant — and all of those under one
-login share one account's row: twenty ordinary scanner relays under a
+delegated role the owner assigned with **Acting as** — and all of those under
+one login share one account's row: twenty ordinary relays under a
 `trusted` login still hold 5 tasks between them, and the other 15 stay
 connected and idle. Raise `hub.tier_limits.<tier>.max_concurrent` (and the
 hourly and daily values) for that tier before adding ordinary relays. Farm

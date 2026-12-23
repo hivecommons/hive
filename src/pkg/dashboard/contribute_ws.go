@@ -4389,20 +4389,14 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		if ok, reason := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
 			clankerAgent = true
 		} else {
-			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
-			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
-			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
-			closeWithReason(s.conn, websocket.ClosePolicyViolation, "agent role claim rejected")
+			h.rejectRoleClaim(s.conn, profile, requestedRole, reason)
 			return true
 		}
 	}
 	probeContributor := &ContributorConnection{profile: profile}
 	if requestedRole != "" || clankerAgent {
 		if ok, reason := h.roleClaimAllowedForRunner(probeContributor, requestedRole, clankerAgent); !ok {
-			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
-			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
-			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
-			closeWithReason(s.conn, websocket.ClosePolicyViolation, "agent role claim rejected")
+			h.rejectRoleClaim(s.conn, profile, requestedRole, reason)
 			return true
 		}
 	}
@@ -4587,10 +4581,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	if clankerAgent && requestedRole != "" {
 		if reason := h.clankerRunnerCapReasonLocked(profile.GitHubUsername, requestedRole, contributor); reason != "" {
 			h.mu.Unlock()
-			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
-			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
-			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
-			closeWithReason(s.conn, websocket.ClosePolicyViolation, "agent role claim rejected")
+			h.rejectRoleClaim(s.conn, profile, requestedRole, reason)
 			return true
 		}
 	}
@@ -8276,6 +8267,15 @@ const roleRejectLogWindow = 10 * time.Minute
 // logRoleClaimRejected logs an expected trust-tier role rejection at Info (it is
 // a policy decision, not a hub error) and at most once per (user, role) per
 // roleRejectLogWindow. The authorization decision is unchanged.
+// rejectRoleClaim is the one refusal sequence for a role claim: the auth_failed
+// frame, the log line, the audit row and the policy-violation close.
+func (h *ContributeWSHub) rejectRoleClaim(conn *websocket.Conn, profile *ContributorProfile, role, reason string) {
+	_ = sendJSON(conn, WSMessage{Type: "auth_failed", Reason: reason, Role: role})
+	h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, role, reason)
+	h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
+	closeWithReason(conn, websocket.ClosePolicyViolation, "agent role claim rejected")
+}
+
 func (h *ContributeWSHub) logRoleClaimRejected(username, tier, role, reason string) {
 	key := username + "\x00" + role
 	now := time.Now()

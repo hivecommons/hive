@@ -1850,7 +1850,7 @@ Choose <strong>Apple MLX</strong> above for copy-pastable installation, model ve
 brew install just gh
 git clone -b {{HIVE_BRANCH}} https://github.com/hivecommons/hive && cd hive
 export HIVE_HUB=%s
-# Optional: export HIVE_AGENT_ROLE=scanner (or a granted privileged role such as ci-maintainer) to claim a spoke-agent lane.
+# Optional: export HIVE_AGENT_ROLE=<role> to claim a spoke-agent lane; the hub refuses it unless your login holds a ClankeR grant for that role.
 just contribute-setup claude
 just contribute-hive</pre>
 </div>
@@ -1896,7 +1896,7 @@ macos:'brew install just gh',
 linux:'curl --proto \'=https\' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to ~/.local/bin\n(type -p wget >/dev/null || (sudo apt update && sudo apt install wget -y)) && sudo mkdir -p -m 755 /etc/apt/keyrings && out=$(mktemp) && wget -nv -O$out https://cli.github.com/packages/githubcli-archive-keyring.gpg && cat $out | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && sudo mkdir -p -m 755 /etc/apt/sources.list.d && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null && sudo apt update && sudo apt install gh -y',
 windows:'winget install --id Casey.Just --exact\nwinget install --id GitHub.cli'
 };
-var roleHelp='# Optional: export HIVE_AGENT_ROLE=scanner (or a granted privileged role such as ci-maintainer) to claim a spoke-agent lane.\n';
+var roleHelp='# Optional: export HIVE_AGENT_ROLE=<role> to claim a spoke-agent lane; the hub refuses it unless your login holds a ClankeR grant for that role.\n';
 var containerTpl='PREREQ\ngit clone -b {{HIVE_BRANCH}} https://github.com/hivecommons/hive && cd hive\nexport HIVE_HUB='+hubURL+'\nROLEHELPjust contribute-setup CLI\njust contribute-hive CLI';
 var hostTpl='PREREQ\nINSTALL\ngit clone -b {{HIVE_BRANCH}} https://github.com/hivecommons/hive && cd hive\nexport HIVE_HUB='+hubURL+'\nROLEHELPjust contribute-setup CLI\njust contribute-hive CLI local';
 // Kubernetes (#2549): register locally, then generate + apply a headless

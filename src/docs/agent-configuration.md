@@ -2217,9 +2217,10 @@ What does **not** change:
   standby dispatch keeps its meaning. If the budget *is* exhausted, the lane
   reads as paused for budget exactly as before, and the contributor relay
   keeps working because the contributor path has never been budget-gated.
-- **Who may act as the role.** Trust tier, grants and the delegatable list are
-  decided by the contributor path as before; `contributor_first` only reads
-  the result. A relay that is busy on a task still counts as covering — it is
+- **Who may act as the role.** Owner "Acting as" assignments are decided by the
+  contributor path as before; a relay asking for the role itself needs a
+  `hub.clanker_agent_grants` entry (`hub.contribute_delegatable_roles` is not
+  consulted). `contributor_first` only reads the result. A relay that is busy on a task still counts as covering — it is
   draining the lane, which is the point.
 - **What a relay may take.** Contributors run on their own GitHub identity and
   scoped token, so work the role does *outside* contributor task assignment

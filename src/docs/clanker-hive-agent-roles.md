@@ -363,8 +363,8 @@ is done, start the second and later relays with `hivectl` as shown above.
 - **On the hive.** The contribute page lists each connected relay on its own
   row. While a relay works a task, its status ends in `as <role>`. The owner
   also sees the **Acting as** control on the row, which should read
-  **relay decides**. A reviewer relay that was admitted through its grant also
-  appears in **All agents** as its own row, naming the role and the person.
+  **relay decides**. A role relay (reviewer, scanner, quality and the rest) admitted
+  through its grant also appears in **All agents** as its own row, naming the role and the person.
 - **In the relay's output.** A relay that was admitted prints
   `Authenticated with <hub> as <contributor id> (tier: <tier>)`. A relay whose
   role was refused prints `Authentication with <hub> failed: <reason>` and
