@@ -662,6 +662,11 @@ claim ledger (2 seconds), bead stores, merge lane records, review evidence,
 the `base-preparation` store, the mutation claim ledger, retro lessons, the doctor ledger
 and the hivectl profiles file. Those are not replaced automatically.
 
+`GET /api/health` and `GET /api/health/deep` need no sign-in, so they give
+each lock file's base name and a `reason` (`busy`, `replace_failed` or
+`replaced`) and never its path or the error text of a failed replacement. The
+error text is in the health summary behind the header pill.
+
 ## Existing merge train visibility
 
 The inspector composes the existing cached

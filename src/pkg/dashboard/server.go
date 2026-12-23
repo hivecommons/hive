@@ -4699,7 +4699,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	// A lock file held elsewhere past its wait, or replaced as stale, is named
 	// here (#26101) instead of showing only as a growing goroutine count.
-	if st, detail, entries, ok := fileLockHealth(time.Now()); ok {
+	if st, detail, entries, ok := publicFileLockHealth(time.Now()); ok {
 		body[healthCheckFileLocks] = map[string]any{"status": st, "detail": detail, "locks": entries}
 		body["status"] = "degraded"
 	}
@@ -5118,7 +5118,7 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// State lock files held elsewhere or replaced as stale (#26101).
-	if st, detail, entries, ok := fileLockHealth(time.Now()); ok {
+	if st, detail, entries, ok := publicFileLockHealth(time.Now()); ok {
 		checks[healthCheckFileLocks] = map[string]any{"status": st, "detail": detail, "locks": entries}
 		if st == "fail" {
 			failCount++
