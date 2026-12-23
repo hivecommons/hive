@@ -36,7 +36,9 @@ import (
 //     so its bound is the claim itself; the pool's size is the grant's
 //     max_runners. The cap is not applied to the farm listing.
 //   - One pass per pull request: unchanged. A delivered verdict adds its
-//     label, which removes the row from the lane for everyone.
+//     label, which removes the row from the lane for everyone. The work file
+//     shows that label only minutes later, so the ruling is also recorded
+//     against its head (clanker_adjudication_ruling.go).
 //   - Closing: a farm outcome never closes a pull request, at any level.
 //     RECOMMEND-CLOSE records the recommendation and its label; closing stays
 //     with the in-pod adjudicator at level 6 or a person.
@@ -158,8 +160,24 @@ func (s *Server) adjudicationLane(now time.Time) (offerable []scheduler.Reviewer
 
 // adjudicationLaneSplit divides the lane's rows by whether the in-pod
 // adjudicator currently has them (inPod), keeping the lane's order.
+//
+// A pull request known to be closed is left out altogether, and one whose
+// listed head already has a verdict is withheld (hivecommons/hive#26540).
 func (s *Server) adjudicationLaneSplit(rows []scheduler.ReviewerLaneRow, inPod func(repo string, number int) bool) (offerable []scheduler.ReviewerLaneRow, withheld []clankerRoleWorkWithheld) {
 	for _, row := range rows {
+		if s.adjudicationPRClosed(row.Repo, row.Number, time.Now()) {
+			continue
+		}
+		if rec, ruled := s.adjudicationRuled(row.Repo, row.Number, row.HeadSHA); ruled {
+			withheld = append(withheld, clankerRoleWorkWithheld{
+				Repo: row.Repo, Number: row.Number, Title: row.Title,
+				Reason:   withheldReasonAdjudicated,
+				Filtered: withheldFilteredKey(withheldReasonAdjudicated),
+				Short:    withheldShortPhrase(AdmissionWithheldItem{Reason: withheldReasonAdjudicated}),
+				Detail:   adjudicationRuledSentence(rec),
+			})
+			continue
+		}
 		if inPod(row.Repo, row.Number) {
 			withheld = append(withheld, clankerRoleWorkWithheld{
 				Repo: row.Repo, Number: row.Number, Title: row.Title,
@@ -268,14 +286,25 @@ func (st *clankerLaneClaimStore) liveAdjudicationClaimOn(repo string, number int
 }
 
 // adjudicationFarmClaimed is the predicate the scheduler's in-pod lane asks:
-// does a farm adjudicator hold repo#number right now.
+// does a farm adjudicator hold repo#number right now. A pull request a farm
+// verdict already settled, or one that closed, is left out of the in-pod list
+// the same way: that list is read from the same lagging work file.
 func (s *Server) adjudicationFarmClaimed(repo string, number int) bool {
 	claims := s.clankerLaneClaims()
 	if claims == nil {
 		return false
 	}
-	_, held := claims.liveAdjudicationClaimOn(repo, number)
-	return held
+	if _, held := claims.liveAdjudicationClaimOn(repo, number); held {
+		return true
+	}
+	if s.adjudicationPRClosed(repo, number, time.Now()) {
+		return true
+	}
+	if _, recorded := claims.ruling(s.canonicalLaneRepo(repo), number); !recorded {
+		return false
+	}
+	_, ruled := s.adjudicationRuled(repo, number, s.adjudicationListedHead(repo, number))
+	return ruled
 }
 
 // reviewAdjudicationConflict enforces that a pull request is never under
@@ -492,17 +521,21 @@ func (s *Server) deliverAdjudicationVerdict(ctx context.Context, repo string, nu
 	if d := gh.WritebackAllowed(repo, item, writeback.KindVerdictLabel, "adjudication verdict: "+v.Outcome); !d.Allowed {
 		return fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
 	}
-	if err := gh.CreateIssueComment(ctx, repo, number, v.Comment); err != nil {
-		return fmt.Errorf("recording the verdict comment: %w", err)
+	// An empty comment is a verdict whose comment is already posted and whose
+	// labels are being finished.
+	if v.Comment != "" {
+		if err := gh.CreateIssueComment(ctx, repo, number, v.Comment); err != nil {
+			return fmt.Errorf("recording the verdict comment: %w", err)
+		}
 	}
 	if len(v.AddLabels) > 0 {
 		if err := gh.AddLabels(ctx, repo, number, v.AddLabels); err != nil {
-			return fmt.Errorf("adding %s: %w", strings.Join(v.AddLabels, ", "), err)
+			return fmt.Errorf("%w: adding %s: %w", errAdjudicationLabelsFailed, strings.Join(v.AddLabels, ", "), err)
 		}
 	}
 	for _, label := range v.RemoveLabels {
 		if err := gh.RemoveLabel(ctx, repo, number, label); err != nil {
-			return fmt.Errorf("removing %s: %w", label, err)
+			return fmt.Errorf("%w: removing %s: %w", errAdjudicationLabelsFailed, label, err)
 		}
 	}
 	return nil
@@ -534,8 +567,32 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 		return nil, true
 	}
 	claim, held := s.clankerLaneClaims().liveClaim(role, repo, req.Number)
+	if !held {
+		// A worker whose claim lapsed learns that the head is settled, not
+		// that it should claim it again.
+		if rec, ruled := s.adjudicationRuled(repo, req.Number, s.adjudicationListedHead(repo, req.Number)); ruled {
+			s.refuseAdjudicationVerdict(w, r, role, repo, holder, req, adjudicationStatusRuled, withheldReasonAdjudicated, adjudicationRuledSentence(rec))
+			return nil, true
+		}
+	}
 	if !held || !strings.EqualFold(claim.Holder, holder) || claim.Source != string(clankerLaneAdjudication) {
 		jsonError(w, "an adjudication outcome is accepted only from the worker holding the live adjudication claim on this pull request; claim it first", http.StatusConflict)
+		return nil, true
+	}
+	// The pull request as it is now, before anything is written: a closed one
+	// gets no verdict, and a head gets exactly one (hivecommons/hive#26540).
+	open, head, err := s.adjudicationPullState(r.Context(), repo, req.Number)
+	if err != nil {
+		writeWorkerRouteFailure(w, r, http.StatusBadGateway, workerRouteReasonPullRequestUnreadable,
+			"the pull request could not be read from the forge, so no verdict was recorded and the claim is kept", err.Error(), 0)
+		return nil, true
+	}
+	if !open {
+		s.refuseAdjudicationVerdict(w, r, role, repo, holder, req, clankerLaneStatusItemGone, adjudicationRefusalClosed, adjudicationClosedSentence)
+		return nil, true
+	}
+	if rec, ruled := s.adjudicationRuled(repo, req.Number, head); ruled {
+		s.refuseAdjudicationVerdict(w, r, role, repo, holder, req, adjudicationStatusRuled, withheldReasonAdjudicated, adjudicationRuledSentence(rec))
 		return nil, true
 	}
 	// Whether this verdict may lift needs-human is decided here, at delivery,
@@ -550,17 +607,31 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return nil, true
 	}
+	ruling := clankerLaneRuling{HeadSHA: head, ListedHead: s.adjudicationListedHead(repo, req.Number), Outcome: verdict.Outcome, Holder: holder}
+	pending, unfinished, resumed := s.pendingAdjudicationVerdict(repo, req.Number, head)
+	if resumed {
+		// An earlier verdict on this head has its comment on the pull request
+		// and lacks its labels. That verdict stands; only the labels are left.
+		ruling, verdict = pending, unfinished
+	}
 	if err := s.deliverAdjudicationVerdict(r.Context(), repo, req.Number, verdict); err != nil {
+		if errors.Is(err, errAdjudicationLabelsFailed) {
+			s.recordAdjudicationRuling(repo, req.Number, ruling, verdict, true)
+		}
 		s.logger.Warn("[clanker-lane] adjudication verdict not delivered; claim kept",
 			"repo", repo, "number", req.Number, "holder", holder, "outcome", verdict.Outcome, "error", err)
 		jsonError(w, "the verdict was not fully recorded, so the claim is kept; when only the labels failed its comment is already on the pull request: "+err.Error(), http.StatusBadGateway)
 		return nil, true
 	}
+	s.recordAdjudicationRuling(repo, req.Number, ruling, verdict, false)
 	lifted := false
 	for _, label := range verdict.RemoveLabels {
 		if label == escalation.NeedsHumanLabel {
 			lifted = true
 		}
+	}
+	if lifted {
+		s.holdAdjudicatedStall(repo, req.Number, head, time.Now())
 	}
 	s.logger.Info("[clanker-lane] adjudication verdict delivered",
 		"repo", repo, "number", req.Number, "holder", holder, "outcome", verdict.Outcome,
@@ -571,6 +642,10 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 		"labels_removed":     verdict.RemoveLabels,
 		"closed":             false,
 		"needs_human_lifted": lifted,
+		"head_sha":           head,
+	}
+	if resumed {
+		answer["finished_earlier_verdict"] = true
 	}
 	if verdict.NeedsHumanKept != "" {
 		// Why the hold stayed, and what lifts it: a maintainer's
