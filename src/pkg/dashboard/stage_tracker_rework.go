@@ -56,8 +56,10 @@ type StageTrackerRework struct {
 	// the PR since), in_progress (the clanker's relay holds the fix task)
 	// or pushed (a new head is up; re-review pending).
 	State string `json:"state"`
-	// Actor is who the signal is about: the author, or the clanker an
-	// operator rerouted the fix to.
+	// Actor is who the signal is about: the author, the clanker an
+	// operator rerouted the fix to, or - once a relay holds the fix task -
+	// the contributor whose relay is working it, who may be neither
+	// (hivecommons/hive#26249).
 	Actor string `json:"actor"`
 	// RequestedAt is when the request went out: the first nudge / 071 note
 	// when one was posted, else when the row entered the stage.
@@ -187,6 +189,10 @@ type StageTrackerFixWork struct {
 	// LentPush: the in-flight task was lent a push key
 	// (hivecommons/hive#25022).
 	LentPush bool
+	// Worker is the login of the relay that holds the in-flight task. The
+	// fix queue is global, so it can be another contributor than the one the
+	// lookup was asked about (hivecommons/hive#26249). Empty when unknown.
+	Worker string
 }
 
 // stageTrackerFixWorkLookup is the live fix-queue lookup the tracker uses:
@@ -264,6 +270,11 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 			}
 			if w.InFlight {
 				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, actor, w.Mode
+				if worker := strings.TrimSpace(w.Worker); worker != "" {
+					// The row names whoever holds the task now, not only the
+					// author it was first asked of (hivecommons/hive#26249).
+					out.Actor = worker
+				}
 				out.LentPush = w.LentPush
 				if !w.DispatchedAt.IsZero() {
 					d := w.DispatchedAt
@@ -351,4 +362,25 @@ func stageTrackerReworkPushed(it StageTrackerItem, stage stagelabels.Stage, rec 
 // conflict, sign-off).
 func stageTrackerReworkAnswered(reason string) bool {
 	return stageTrackerPushNext(stagelabels.NeedsAuthor, reason) == pushNextReReview
+}
+
+// stageTrackerReworkWorkerClaimant makes the row's holder the contributor
+// whose relay is working its rework, when that is somebody other than the
+// author (hivecommons/hive#26249). The fix queue hands a returned PR to any
+// relay that can deliver the fix, so the author-derived claimant named the
+// wrong person for exactly the rows another contributor had taken over. A row
+// the claim ledger already names a holder for keeps that holder, and a row
+// its own author is working is left as it was.
+func stageTrackerReworkWorkerClaimant(it *StageTrackerItem) {
+	if it == nil || it.Rework == nil || it.Rework.State != reworkStateInProgress || it.Rework.Evidence != reworkEvidenceClaim {
+		return
+	}
+	worker := strings.TrimSpace(it.Rework.Actor)
+	if worker == "" || strings.EqualFold(worker, strings.TrimSpace(it.Author)) {
+		return
+	}
+	if c := it.Claimant; c != nil && c.Source != claimantSourceAuthor {
+		return
+	}
+	it.Claimant = &StageTrackerClaimant{Kind: claimantKindClanker, Login: worker, Since: it.Rework.Since, Source: claimantSourceFixQueue}
 }
