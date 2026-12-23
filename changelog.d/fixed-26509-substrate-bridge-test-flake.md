@@ -1,0 +1,1 @@
+- fix(crux): force-close substrate bridge when graceful shutdown stalls (#26509)
