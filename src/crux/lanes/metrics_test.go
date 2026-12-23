@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/api"
+	"github.com/hivecommons/hive/crux/internal/testutil"
 	"github.com/nats-io/nats-server/v2/server"
 
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -157,9 +158,8 @@ func TestBrokerLogsConnectionStatusChanges(t *testing.T) {
 	// not a silent reconnect loop.
 	s.Shutdown()
 	s.WaitForShutdown()
-	if !logs.waitFor("broker connection lost", testWait) {
-		t.Fatalf("disconnect not logged: %s", logs)
-	}
+	testutil.Eventually(t, testWait, func() bool { return strings.Contains(logs.String(), "broker connection lost") },
+		"disconnect not logged: %s", logs)
 	// A server back on the same port lets the infinite reconnect succeed;
 	// that too must be visible.
 	restart := startServer(t, &server.Options{Host: "127.0.0.1", Port: port, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
@@ -167,9 +167,8 @@ func TestBrokerLogsConnectionStatusChanges(t *testing.T) {
 		restart.Shutdown()
 		restart.WaitForShutdown()
 	}()
-	if !logs.waitFor("broker connection reestablished", testWait) {
-		t.Fatalf("reconnect not logged: %s", logs)
-	}
+	testutil.Eventually(t, testWait, func() bool { return strings.Contains(logs.String(), "broker connection reestablished") },
+		"reconnect not logged: %s", logs)
 	if state, connected := b.ConnectionState(); !connected || state != "connected" {
 		t.Fatalf("connection state after reconnect %q connected=%v", state, connected)
 	}
@@ -191,15 +190,4 @@ func (l *logBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.buf.String()
-}
-
-func (l *logBuffer) waitFor(substr string, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if strings.Contains(l.String(), substr) {
-			return true
-		}
-		time.Sleep(fixturePoll)
-	}
-	return strings.Contains(l.String(), substr)
 }
