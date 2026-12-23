@@ -125,6 +125,11 @@ const (
 	// withheldReasonPRNoWorkNeeded: a fixer reported that the pull request
 	// needs no change at this head.
 	withheldReasonPRNoWorkNeeded = "pr_no_work_needed"
+	// withheldReasonAwaitingReReview: every change request standing on the
+	// pull request is on an older commit than its green head, so it waits on
+	// the person who asked, not on a worker (hivecommons/hive#26470). It
+	// re-enters on a new change request, a failing check or a conflict.
+	withheldReasonAwaitingReReview = "awaiting_re_review"
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
@@ -170,6 +175,7 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts). Add the repository to the grant's repos, or set repos to [\"@managed\"] so the grant follows every repository this hive manages",
 	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
 	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
+	withheldReasonAwaitingReReview:              "Waiting on the reviewer who requested changes: the head has moved past their review and its checks are green, so there is nothing to push until they re-review",
 	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
 }
 
@@ -231,6 +237,7 @@ var withheldReasonTags = map[string]string{
 	withheldReasonReviewNotGranted:              "Repo not granted",
 	withheldReasonPRSuperseded:                  "Reported superseded",
 	withheldReasonPRNoWorkNeeded:                "Nothing to push",
+	withheldReasonAwaitingReReview:              "Waiting on a re-review",
 	withheldReasonMergeTrainWaits:               "Merge train, not the front",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.

@@ -372,6 +372,24 @@ func ReviewRerequestedNote(acr AddressedChangeRequest, head string) string {
 	return b.String()
 }
 
+// ReReviewWaitNote is the one short note posted when the hive re-requests the
+// review of a person whose change request is on an older commit than the green
+// head (hivecommons/hive#26470). It says only what the hive saw, not that
+// every point was addressed, and carries the once-per-(reviewer, head) marker.
+func ReReviewWaitNote(w ReReviewWait, head string) string {
+	return ReviewRerequestedMarker(w.Reviewer, head) + "\n" +
+		fmt.Sprintf("`%s` requested changes on `%s`; the head is now `%s` and its checks are green, so the hive re-requested their review.\n\n", w.Reviewer, rerequestShortSHA(w.Commit), rerequestShortSHA(head)) +
+		"The change request still stands until its reviewer approves or asks for changes again; the hive never dismisses it."
+}
+
+func rerequestShortSHA(sha string) string {
+	sha = strings.TrimSpace(sha)
+	if len(sha) > rerequestNoteShortSHA {
+		return sha[:rerequestNoteShortSHA]
+	}
+	return sha
+}
+
 // RerequestReview re-requests reviewer's review on repo#number for head
 // (POST pulls/{n}/requested_reviewers). The effect claim is keyed on the
 // head so a re-request on a new head is a new effect.

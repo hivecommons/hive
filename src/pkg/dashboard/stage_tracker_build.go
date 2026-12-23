@@ -577,6 +577,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.ChangesAddressedBy = stageTrackerChangesAddressedBy(pr)
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
+		it.AwaitingReReviewBy = stageTrackerReReviewWaits(pr, qualifyRepo(repoName))
 		// A stage/* label is written by the hive, but a hand-applied or
 		// stale one must not cross kinds either: only PR stages survive.
 		finish(&it, pr.Labels, stageTrackerPRStage(labelStage(pr.Labels)), rec, ok, pr.Draft)
@@ -768,6 +769,8 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// Never leave old-head approval/check verdicts on the projected item.
 		if it.CIActivity == nil || !strings.EqualFold(it.CIActivity.Head, it.Head) {
 			it.CIActivity = trackerUnknownActivity(it.Head, stageTrackerCINoDataCaption(it.Head))
+			// Read for the head before it, whose checks were green.
+			it.AwaitingReReviewBy = nil
 		}
 		if it.ReviewActivity == nil || !strings.EqualFold(it.ReviewActivity.Head, it.Head) {
 			currentPR := github.PullRequest{Repo: activityItem.Repo, Number: it.Number, HeadSHA: it.Head, Author: it.Author}
@@ -805,6 +808,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerApplyReviewGateCaption(it)
 		s.stageTrackerApplyRealBlocker(it, activityItem.Repo)
 		stageTrackerApplyPersonActsOnPRPill(it)
+		stageTrackerApplyReReviewWait(it)
 	}
 	stageTrackerApplyReauthor(resp.Items, store, status.GitHubBaseURL, now)
 	// The live-holder rule (hivecommons/hive#25460): an item the role-work

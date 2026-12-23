@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/crux/proxy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/reviewfeedback"
 	"github.com/hivecommons/hive/pkg/reviewrules"
 )
@@ -266,6 +268,47 @@ type reviewFeedbackSweep struct {
 	// process already made, on top of the marker the note leaves on the PR
 	// (hivecommons/hive#19538). Nil keeps only the marker.
 	Rerequests *reviewRerequestMemory
+	// ReReviews are the enumerated PRs that wait on a person's re-review
+	// (hivecommons/hive#26470), by lower-cased "owner/repo#n".
+	ReReviews map[string]reReviewWaiting
+}
+
+// reReviewWaiting is one enumerated PR whose standing change requests are all
+// on older commits than its green head.
+type reReviewWaiting struct {
+	Head  string
+	Waits []github.ReReviewWait
+}
+
+// reReviewsWaiting indexes the enumerated PRs that wait on a re-review. A
+// request the hive recorded against the head (carried over a merge of the
+// base, or given with /hive decision) still asks for a change, so that PR is
+// left out, as is a reviewer whose review is already requested again.
+func reReviewsWaiting(org string, actionable *github.ActionableResult, store review.HumanChangeRequestStore) map[string]reReviewWaiting {
+	if actionable == nil {
+		return nil
+	}
+	out := map[string]reReviewWaiting{}
+	for _, pr := range actionable.PRs.Items {
+		waits := pr.ReReviewWaits()
+		if len(waits) == 0 {
+			continue
+		}
+		repo := pr.Repo
+		if !strings.Contains(repo, "/") {
+			repo = org + "/" + repo
+		}
+		if review.HumanChangeRequestFor(store, repo, pr.Number, pr.HeadSHA) != nil {
+			continue
+		}
+		waits = slices.DeleteFunc(waits, func(w github.ReReviewWait) bool {
+			return slices.ContainsFunc(pr.RequestedReviewers, func(login string) bool { return strings.EqualFold(login, w.Reviewer) })
+		})
+		if len(waits) > 0 {
+			out[strings.ToLower(reviewfeedback.Key(repo, pr.Number))] = reReviewWaiting{Head: pr.HeadSHA, Waits: waits}
+		}
+	}
+	return out
 }
 
 // reviewRerequester is the write the sweep needs to re-request a reviewer
@@ -391,6 +434,44 @@ func (s reviewFeedbackSweep) rerequestStaleApprovals(ctx context.Context, repo s
 	}
 }
 
+// rerequestOutdatedRequests re-requests the review of each person whose change
+// request is on an older commit than the green head (s.ReReviews), once per
+// (reviewer, head), and posts one short note saying so
+// (hivecommons/hive#26470). It runs after rerequestAddressedReviews, whose
+// note says more when the hive answered every point. The enumeration behind
+// s.ReReviews may be older than fb, so a head that moved since is left for a
+// later pass.
+func (s reviewFeedbackSweep) rerequestOutdatedRequests(ctx context.Context, repo string, number int, fb github.PRFeedback, res *reviewFeedbackResult) {
+	head := strings.TrimSpace(fb.HeadSHA)
+	waiting, ok := s.ReReviews[strings.ToLower(reviewfeedback.Key(repo, number))]
+	if !ok || head == "" || !strings.EqualFold(head, waiting.Head) {
+		return
+	}
+	rr, ok := s.Source.(reviewRerequester)
+	if !ok {
+		return
+	}
+	for _, w := range waiting.Waits {
+		key := reviewRerequestKey(repo, number, w.Reviewer, head)
+		addressed := slices.ContainsFunc(fb.AddressedChangeRequests, func(acr github.AddressedChangeRequest) bool { return strings.EqualFold(acr.Reviewer, w.Reviewer) })
+		if addressed || fb.RerequestedMarkers[strings.ToLower(w.Reviewer+"@"+head)] || s.Rerequests.has(key) {
+			continue
+		}
+		if err := rr.RerequestReview(ctx, repo, number, w.Reviewer, head); err != nil {
+			res.Errors++
+			s.Logger.Warn("review feedback: could not re-request the reviewer of an outdated change request, retrying next pass", "repo", repo, "pr", number, "reviewer", w.Reviewer, "head", head, "error", err)
+			continue
+		}
+		if err := s.Source.CreateIssueComment(ctx, repo, number, github.ReReviewWaitNote(w, head)); err != nil { // writeback:solicited the reviewer's own change request on this hive-authored PR, now on an older commit
+			s.Logger.Warn("review feedback: re-requested the reviewer of an outdated change request but the note was not posted", "repo", repo, "pr", number, "reviewer", w.Reviewer, "head", head, "error", err)
+			continue
+		}
+		s.Rerequests.add(key)
+		res.Rerequested++
+		s.Logger.Info("review feedback: change request is on an older commit, reviewer re-requested", "repo", repo, "pr", number, "reviewer", w.Reviewer, "head", head, "requested_on", w.Commit)
+	}
+}
+
 // reviewFeedbackResult counts one pass, for tests and the summary line.
 type reviewFeedbackResult struct {
 	Checked, Kicked, Debounced, CapReached, NeedsHuman, Errors int
@@ -440,6 +521,7 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 			continue
 		}
 		s.rerequestAddressedReviews(ctx, repo, number, fb, &res)
+		s.rerequestOutdatedRequests(ctx, repo, number, fb, &res)
 		s.rerequestStaleApprovals(ctx, repo, number, fb, &res)
 		s.answerCommandRequests(ctx, repo, number, fb.CommandRequests)
 		if s.Rules != nil {
@@ -852,7 +934,7 @@ func reviewRetryPolicy(cfg *config.Config) reviewfeedback.RetryPolicy {
 }
 
 // sweepReviewFeedback is the eval-tick entry point.
-func sweepReviewFeedback(ctx context.Context, cfg *config.Config, client *github.Client, agentMgr crux.Runtime, logger *slog.Logger) {
+func sweepReviewFeedback(ctx context.Context, cfg *config.Config, client *github.Client, actionable *github.ActionableResult, agentMgr crux.Runtime, logger *slog.Logger) {
 	if cfg == nil || client == nil || !reviewfeedback.Enabled() {
 		return
 	}
@@ -879,6 +961,7 @@ func sweepReviewFeedback(ctx context.Context, cfg *config.Config, client *github
 	}
 	sweep := newReviewFeedbackSweep(cfg, client, agentMgr, store, activeRuleStore(reviewRuleStore, rulesOn), now, logger,
 		reviewFeedbackAudit{record: sharedRelayOpenedRecord()})
+	sweep.ReReviews = reReviewsWaiting(cfg.Project.Org, actionable, review.DefaultHumanChangeRequests())
 	res := sweep.run(ctx, parseReviewFeedbackKey)
 	reviewFeedbackCursor = res.NextCursor
 	if res.Kicked+res.NeedsHuman+res.Debounced+res.CapReached+res.Errors+res.Retried+res.Rerequested > 0 {

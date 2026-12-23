@@ -226,6 +226,9 @@ func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, 
 		// (#24915/#24917/#24922).
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: stageTrackerReworkHoldDetail(it, hold)}
 	}
+	if stageTrackerWaitsOnReReview(it) {
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonAwaitingReReview, detail: stageTrackerReReviewWaitWords(it)}
+	}
 	if stageTrackerAuthorOwnedOwnerWorking(it, presence) {
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonOwnerWorking, detail: withheldReasonLabel(withheldReasonOwnerWorking)}
 	}
@@ -260,7 +263,7 @@ func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
 	if !stageTrackerAuthorOwnedLaneStage(it.Stage) || !s.authorOwnedReworkItem(it) {
 		return false
 	}
-	if it.FromFork && !it.MaintainerCanModify || stageTrackerAuthorOwnedLaneHold(it) != "" {
+	if it.FromFork && !it.MaintainerCanModify || stageTrackerAuthorOwnedLaneHold(it) != "" || stageTrackerWaitsOnReReview(it) {
 		return false
 	}
 	if claims := s.clankerLaneClaims(); claims != nil && claims.settledAtHeadAnyRole(it.Repo, it.Number, it.Head) {

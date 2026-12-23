@@ -801,6 +801,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).postCommentOnlyReview` | `required_review` | comment-only review posting an external reviewer's verdict submitted through the contribute route |
 | `main.reviewFeedbackSweep.rerequestAddressedReviews` | `required_review` | the note listing what changed, posted with the re-request ([#19538](https://github.com/hivecommons/hive/issues/19538)) |
 | `main.reviewFeedbackSweep.rerequestStaleApprovals` | `required_review` | the note saying an approval predates the head, posted with the re-request ([#22901](https://github.com/hivecommons/hive/issues/22901)) |
+| `main.reviewFeedbackSweep.rerequestOutdatedRequests` | `required_review` | the note saying a change request is on an older commit than the green head, posted with the re-request ([#26470](https://github.com/hivecommons/hive/issues/26470)) |
 | `dashboard.postClaimComment` | `protocol_command` |  |
 | `github.(*Client).PostClaimNote` | `protocol_command` |  |
 | `github.(*Client).reportOperatorPullRequestApproval` | `protocol_command` |  |

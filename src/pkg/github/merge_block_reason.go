@@ -46,6 +46,10 @@ type ProtectionFacts struct {
 	// with write access, and a review from anyone else is listed above but
 	// does not block the merge.
 	ChangesRequestedByWriters []string `json:"changes_requested_by_writers,omitempty"`
+	// ChangesRequestedCommits is the commit each ChangesRequestedBy login
+	// submitted that review on. A login GitHub reported no commit for has no
+	// entry (hivecommons/hive#26470).
+	ChangesRequestedCommits map[string]string `json:"changes_requested_commits,omitempty"`
 	// LatestHumanReviewState is the newest trusted human opinionated review
 	// (APPROVED or CHANGES_REQUESTED) observed on the PR. GitHub's aggregate
 	// ReviewDecision can stay CHANGES_REQUESTED after an agent pushed or

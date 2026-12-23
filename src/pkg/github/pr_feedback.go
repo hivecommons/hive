@@ -139,6 +139,9 @@ type PRFeedback struct {
 	// (hivecommons/hive#22901): an APPROVED review on an earlier commit, or
 	// an lgtm a later push took away. The sweep re-requests those reviewers.
 	StaleApprovals []StaleApproval
+	// RerequestedMarkers is the set of lower-cased "reviewer@head" pairs the
+	// sweep already re-requested, read from its own notes on the PR.
+	RerequestedMarkers map[string]bool
 }
 
 // Open reports whether the PR can still take a revision.
@@ -276,6 +279,7 @@ func (c *Client) FetchPRFeedback(ctx context.Context, repo string, number int) (
 		RuleCandidates:          RuleCandidates(raw.rawPRConversation, c.isHumanFeedbackAuthor),
 		AddressedChangeRequests: AddressedChangeRequests(raw.rawPRConversation, raw.HeadRefOid, c.isHumanFeedbackAuthor, c.isHiveIdentityComment),
 		StaleApprovals:          StaleApprovals(raw.rawPRConversation, staleApprovalInput{Head: raw.HeadRefOid, HeadCommittedAt: raw.headCommittedAt(), Labels: labels, LabelEvents: raw.TimelineItems.Nodes}, c.isHumanFeedbackAuthor, c.isHiveIdentityComment),
+		RerequestedMarkers:      rerequestedMarkers(raw.rawPRConversation, c.isHiveIdentityComment),
 	}, nil
 }
 

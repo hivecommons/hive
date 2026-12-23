@@ -789,6 +789,11 @@ type StageTrackerItem struct {
 	// repository (stageTrackerChangesRequestedBy), on any commit. At 090 the
 	// decision card says that review is what GitHub will not merge past.
 	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
+	// AwaitingReReviewBy names the people whose re-review the PR waits on:
+	// every change request standing on it is on an older commit than its
+	// green, conflict-free head (stageTrackerReReviewWaits). A rework row
+	// that carries them is not offered to workers (hivecommons/hive#26470).
+	AwaitingReReviewBy []string `json:"awaiting_re_review_by,omitempty"`
 	// HumanMergeReason is, at 090, the compact code naming why a person
 	// and not the hive merges this PR (prstage.HumanMergeReason*:
 	// "workflow-files", "untrusted-author", "branch-protection", …;

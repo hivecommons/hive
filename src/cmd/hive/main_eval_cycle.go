@@ -931,7 +931,7 @@ func runEvalCycle(
 	// kick the authoring agent to verify and answer it, whatever the PR's draft
 	// state, hold labels or repo lane. Polling; no webhook needed.
 	if !budgetDecision.SkipOptional {
-		sweepReviewFeedback(ctx, cfg, ghClient, agentMgr, logger)
+		sweepReviewFeedback(ctx, cfg, ghClient, githubPRView(cfg, actionable), agentMgr, logger)
 	}
 
 	// Stuck-PR reaper (backstop): DELIVER a targeted FIX-BEFORE-NEW kick for any

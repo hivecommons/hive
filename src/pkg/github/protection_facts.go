@@ -50,14 +50,17 @@ type prReviewState struct {
 	// changesRequestedByWriters is changesRequestedBy cut to reviewers whose
 	// association with the repository is OWNER, MEMBER or COLLABORATOR.
 	changesRequestedByWriters []string
-	approvals                 int
-	latestHumanState          ReviewDecision
-	latestHumanBy             string
-	latestHumanAt             time.Time
-	latestHumanCommit         string
-	comments                  int
-	reviewThreads             int
-	linkedIssues              []PRLinkedIssue
+	// changesRequestedCommits is the commit each changesRequestedBy review
+	// was submitted on, by login.
+	changesRequestedCommits map[string]string
+	approvals               int
+	latestHumanState        ReviewDecision
+	latestHumanBy           string
+	latestHumanAt           time.Time
+	latestHumanCommit       string
+	comments                int
+	reviewThreads           int
+	linkedIssues            []PRLinkedIssue
 }
 
 func newProtectionCollector(c *Client) *protectionCollector {
@@ -88,6 +91,7 @@ func (pc *protectionCollector) attach(ctx context.Context, pr *PullRequest, repo
 		f.ReviewDecision = rs.decision
 		f.ChangesRequestedBy = rs.changesRequestedBy
 		f.ChangesRequestedByWriters = rs.changesRequestedByWriters
+		f.ChangesRequestedCommits = rs.changesRequestedCommits
 		f.ApprovalsGiven = rs.approvals
 		f.LatestHumanReviewState = rs.latestHumanState
 		f.LatestHumanReviewBy = rs.latestHumanBy
@@ -501,6 +505,12 @@ func (c *Client) reviewStateFromNode(n reviewDecisionNode) prReviewState {
 				st.changesRequestedBy = append(st.changesRequestedBy, login)
 				if trustedCommentAssociations[strings.ToUpper(strings.TrimSpace(r.AuthorAssociation))] {
 					st.changesRequestedByWriters = append(st.changesRequestedByWriters, login)
+				}
+				if r.Commit != nil && strings.TrimSpace(r.Commit.Oid) != "" {
+					if st.changesRequestedCommits == nil {
+						st.changesRequestedCommits = map[string]string{}
+					}
+					st.changesRequestedCommits[login] = strings.TrimSpace(r.Commit.Oid)
 				}
 			}
 		}

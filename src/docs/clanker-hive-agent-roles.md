@@ -833,7 +833,9 @@ status is one of:
   with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
   head moves. A `pr_no_work_needed` withhold also lifts on the same head when a
   newer review asks for changes, the pull request starts to conflict with its
-  base, or its checks settle with a different result.
+  base, or its checks settle with a different result. A pull request whose
+  green head has moved past every standing change request answers
+  `awaiting_re_review`: it waits on the reviewer the `reason` names.
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone

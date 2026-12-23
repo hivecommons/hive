@@ -154,6 +154,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).rerequestReview":                      {Class: NotificationClassRequiredReview},
 	"main.reviewFeedbackSweep.rerequestAddressedReviews":    {Class: NotificationClassRequiredReview},
 	"main.reviewFeedbackSweep.rerequestStaleApprovals":      {Class: NotificationClassRequiredReview},
+	"main.reviewFeedbackSweep.rerequestOutdatedRequests":    {Class: NotificationClassRequiredReview},
 
 	// protocol_command: machine-consumed comments.
 	"dashboard.postClaimComment":                         {Class: NotificationClassProtocolCommand},

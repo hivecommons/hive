@@ -105,7 +105,7 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Blocker = strings.TrimSpace(it.Unauthorized)
 		delegateOK, delegateWhy = false, decisionWhyNoPermission
 		approveOK, approveWhy = false, decisionWhyApproveNoGrant
-	case len(it.ChangesAddressedBy) > 0:
+	case len(it.ChangesAddressedBy) > 0 && !reReview:
 		// hivecommons/hive#19538: the reviewer's change request is
 		// addressed and their review re-requested; only their (or an
 		// owner's) approval is missing.

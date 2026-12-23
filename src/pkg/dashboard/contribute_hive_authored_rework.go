@@ -171,8 +171,11 @@ func stageTrackerReworkDefects(it StageTrackerItem) reworkDefects {
 	case strings.HasPrefix(reason, reworkReasonRequiredCheckPrefix), strings.HasPrefix(reason, reworkReasonCheckPrefix),
 		strings.HasPrefix(reason, reworkReasonOptionalCheckPrefix):
 		d.CheckFailing = true
-	case reason == reworkReasonChangesRequested, reason == stagelabels.LaneReasonChangesRequested,
-		reason == stagelabels.LaneReasonHumanChangesRequested, reason == reworkReasonLaneChanges:
+	case reason == stagelabels.LaneReasonChangesRequested:
+		d.ChangesRequested = true
+	case slices.Contains(reworkReasonsPersonChanges, reason) && len(it.AwaitingReReviewBy) == 0:
+		// A person's request the head has moved past is theirs to re-review,
+		// not a worker's to repair (hivecommons/hive#26470).
 		d.ChangesRequested = true
 	}
 	return d
@@ -259,6 +262,9 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 			detail += " (agent " + agent + ")"
 		}
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: detail}
+	}
+	if stageTrackerWaitsOnReReview(it) {
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonAwaitingReReview, detail: stageTrackerReReviewWaitWords(it)}
 	}
 	defects := stageTrackerReworkDefects(it)
 	if !defects.any() {
