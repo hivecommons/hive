@@ -1064,6 +1064,20 @@ const FILTERED_WORDS = {
   forgejo_capability_required: 'on Forgejo, which this relay does not declare',
   forgejo_tier_ineligible: 'on Forgejo, closed to your trust tier',
   forgejo_external_execution_unsupported: 'on Forgejo, which cannot run external tasks',
+  // PR rework the role-work lane lists (hivecommons/hive#26249).
+  rework_claimed: 'PR rework another worker is fixing',
+  rework_repo_out_of_scope: 'PR rework outside your repository scope',
+  rework_disabled_repo: 'PR rework in a repository switched off on this hive',
+  rework_operator_hold: 'PR rework held by the hive owner',
+  rework_other_author: 'PR rework kept for its author (takeover is off on this hive)',
+  rework_author_first: 'PR rework its author still has first refusal on',
+  rework_cooldown: 'PR rework handed out a moment ago',
+  rework_handouts_spent: 'PR rework that has used up its hand-outs on this head',
+  rework_no_stage_record: 'PR rework the hive has no stage record for',
+  rework_cannot_push: 'PR rework on a branch you cannot push to',
+  rework_no_longer_offered: 'PR rework the lane withdrew',
+  rework_not_checked_yet: 'PR rework not checked yet on this request',
+  rework_queued_cannot_push: 'queued PR fixes on a branch you cannot push to',
 };
 const FILTERED_KEY_RE = /^[a-z0-9_]{1,64}$/;
 const FILTERED_MAX_KEYS = 32;

@@ -2239,7 +2239,7 @@ func (h *ContributeWSHub) FixWorkFor(username, repo string, number int) (StageTr
 	for _, d := range sched.LiveInFlight(time.Now(), h.reworkAcceptWindow()) {
 		for _, it := range d.Items {
 			if it.Key() == key {
-				return StageTrackerFixWork{InFlight: true, DispatchedAt: d.At, Mode: string(d.Mode), LentPush: h.fixTaskLent(d.ID)}, true
+				return StageTrackerFixWork{InFlight: true, DispatchedAt: d.At, Mode: string(d.Mode), LentPush: h.fixTaskLent(d.ID), Worker: fixDispatchWorker(d)}, true
 			}
 		}
 	}
@@ -2291,4 +2291,17 @@ func (s *Server) contributorFixQueue(username string) *ContributorFixQueue {
 		out.PRs = append(out.PRs, ContributorFixPR{Repo: it.Repo, Number: it.Number, URL: it.URL, Title: it.Title, Cause: cause})
 	}
 	return out
+}
+
+// fixDispatchWorker is the login working dispatch d: the lease's owner (the
+// relay's contributor as it signed in), else the holder the dispatch was
+// booked for. The global queue hands a PR to any relay that can push it, so
+// this is not always the PR's author (hivecommons/hive#26249).
+func fixDispatchWorker(d fixqueue.Dispatch) string {
+	if d.Lease != nil {
+		if owner := strings.TrimSpace(d.Lease.Owner); owner != "" {
+			return owner
+		}
+	}
+	return strings.TrimSpace(d.Holder)
 }
