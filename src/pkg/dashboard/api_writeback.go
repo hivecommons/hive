@@ -80,7 +80,7 @@ type clankerStatusRows struct {
 	// rotation is the contributor round-robin block. It is read here, before
 	// statusMu, like the rows: its lock is held across a state-file write.
 	rotation *FrontendContributorRotation
-	cadences     []roleCadenceInfo
+	cadences []roleCadenceInfo
 }
 
 // clankerStatusRows reads the live Clanker rows for statusForDashboard. Call

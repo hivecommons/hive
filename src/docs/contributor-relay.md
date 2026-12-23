@@ -3104,7 +3104,7 @@ The hub now reads the reason of every `task_failed` (`contribute_quota_hold.go`,
 - **The contributor is told once per hold**, in a `notice` frame every relay already prints: the provider reports the account out of quota, until when no work will be offered, and what changes that (run the relay on a backend that still has quota, or wait). The same text rides on each `no_matching_work` answer while the hold stands, so an existing relay backs off and repeats it at its slow cadence instead of printing a raw reason code every 30 seconds.
 - **Operators see it** on the dashboard's Contributors card ("Out of provider quota until ...", the reported reason in the tooltip) and in `quota_holds` on `GET /api/contributors` (`reason`, `count`, `held_at`, `until`, `reset_stated`, and `session` when the relay named one), which is what the admin MCP's `contributors_list` returns.
 
-Holds are kept in `contributor-quota-holds.json` beside the push holds, so a hub restart keeps them. There is no setting. Fix-pr tasks are not covered: the fix queue dispatches and settles them on its own path.
+Holds are kept in `contributor-quota-holds.json` beside the push holds, so a hub restart keeps them. There is no setting. Fix-pr tasks settle on the fix queue's own path (`contribute_fixqueue.go`): a fix-pr `task_failed` whose reason is one of these refusals books the same hold, and the PRs return to the queue without counting a relay-delivery attempt, so one exhausted plan cannot burn a PR's three attempts in seconds.
 
 ### A relay busy on another hive tells the hub (`busy_elsewhere_v1`)
 
