@@ -89,7 +89,7 @@ func TestReviewerClaimsDoNotRebuildTheQueue(t *testing.T) {
 	// the whole fleet; it is timed on its own so the budget below is about
 	// the claims, not about how fast this machine parses JSON under -race.
 	coldBegan := time.Now()
-	if _, _, inLane, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", claimLoadFirstPR); err != nil || !inLane {
+	if _, _, inLane, _, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", claimLoadFirstPR); err != nil || !inLane {
 		t.Fatalf("first claim = inLane %v, err %v, want in lane", inLane, err)
 	}
 	cold := time.Since(coldBegan)
@@ -106,7 +106,7 @@ func TestReviewerClaimsDoNotRebuildTheQueue(t *testing.T) {
 			for r := 0; r < rounds; r++ {
 				number := claimLoadFirstPR + (w*rounds+r)%claimLoadPRs
 				began := time.Now()
-				repo, withheld, inLane, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", number)
+				repo, withheld, inLane, _, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", number)
 				took[w*rounds+r] = time.Since(began)
 				if err != nil || !inLane || withheld != "" || repo != "myorg/repo1" {
 					t.Errorf("claim of #%d = (%q, %q, %v, %v), want in lane as myorg/repo1", number, repo, withheld, inLane, err)
@@ -164,7 +164,7 @@ func TestReviewerClaimEntryMatchesTheListing(t *testing.T) {
 		t.Fatalf("short spelling = %+v (found %v), want myorg/repo1", got, found)
 	}
 
-	if _, _, inLane, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", admissionPRGreen050); err != nil || !inLane {
+	if _, _, inLane, _, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", admissionPRGreen050); err != nil || !inLane {
 		t.Fatalf("claim before the verdict = inLane %v, err %v, want in lane", inLane, err)
 	}
 	offered := func() bool {
@@ -186,7 +186,7 @@ func TestReviewerClaimEntryMatchesTheListing(t *testing.T) {
 	}}}); err != nil {
 		t.Fatalf("WriteArtifact: %v", err)
 	}
-	_, withheld, inLane, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", admissionPRGreen050)
+	_, withheld, inLane, _, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", admissionPRGreen050)
 	if err != nil || inLane || withheld != withheldReasonReviewSettled {
 		t.Fatalf("claim after the verdict = (withheld %q, inLane %v, err %v), want withheld %s", withheld, inLane, err, withheldReasonReviewSettled)
 	}
@@ -201,7 +201,7 @@ func TestReviewerClaimEntryMatchesTheListing(t *testing.T) {
 	if rec := roleWorkGet(t, s, "/api/contribute/role-work?role=reviewer", admissionReviewer); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("listing over an unreadable artifact = %d, want 500", rec.Code)
 	}
-	if _, _, inLane, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", admissionPRGreen050); err == nil || inLane {
+	if _, _, inLane, _, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", admissionPRGreen050); err == nil || inLane {
 		t.Fatalf("claim over an unreadable artifact = inLane %v, err %v, want an error", inLane, err)
 	}
 }
