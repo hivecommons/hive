@@ -113,6 +113,21 @@ The header reports the filtered row count and how many need attention; paginatio
 
 **The counter beside the section name.** The left-menu counter and the header lead (`37 rows (33 issues + 4 PRs on their own row) · 3 need attention`) count *rows* of the default view, not items: every open issue is a row; a pull request is its own row only when it is not drawn under a listed issue. The Overview counter (`33/13`) prints the same open set as issues/PRs, so the two differ by exactly the pull requests that share their issue's row (`9 PRs shown on their issue's row` in the tooltip). The header and tooltip also name the PRs sharing issue rows. Filters and the kind tabs narrow the list and the `showing X–Y of N` line, never the counter — a Since window is the exception: the counter follows it and reads the filtered rows. Standing meta issues — bot Dependency Dashboards and the Hive Advisory Report — are control panels, not pipeline work: they are never rows, label chips or needs-attention items, and the header's sum names them (`… · 2 bot dashboards or advisory reports not listed`); they stay in the payload, so the Overview counter still counts them.
 
+### Simple and Detailed rows
+
+The **Simple** / **Detailed** buttons at the start of the toolbar choose how much a row says. Simple is the default. The choice is kept per browser (`hive.tracker.view`); the ⚙ settings modal's **Rows** section sets the view a browser with no choice of its own opens in (`dashboard.stage_tracker.view`, `simple` or `detailed`). Everything else on this page describes the Detailed row.
+
+A Simple row is the issue and its pull request, the title, seven chevrons and an age:
+
+- **One lit chevron**, named after its column, with at most one short fact: *PR in progress · conflicts*, *CI · 12/14*, *Review · passed*, *Soaking · 4m left*. When signals disagree the first of these wins: a conflict, a red check or a fix owed (*PR in progress*); CI running (*CI*); a review running or owed (*Review*); then *Merge queue*.
+- **Needs decision**, with **Approve** and **Let hive decide**, only when your answer is the thing the item waits for. The two buttons and the marker always come together, and never while a worker owes a step. The marker's tooltip says what is asked. *On hold* and *Blocked* are plain markers with no buttons.
+- **Age**: how old the item is, not how long it has been in its stage. An issue counts from when it was opened, a pull request from its first commit (or from when it was opened, until the hive has read its commits). The tooltip says which. Rows are sorted oldest first, with rows on hold at the end; members of a merge train stay together under one *Merge train · 12 PRs · front #26031* line.
+- The **history icon** at the end of the chevrons opens the row's details: why, the time in the current stage, and the whole Detailed row.
+
+Toasts are one line (*crux#299: approved*) with the rest behind **details**.
+
+The server settles each row once, in `simple` (`stage`, `needs_decision`, `fact`, `marker`, `why`, `approve`, and on an issue the `pr` it speaks for). `waiting_on_you` and the *Your turn* list follow it, so a pull request that waits on a fix is not listed there. The payload's `consistency` block counts the contradicting signals that were settled (`rows`, `resolved`, `by_rule`), and one INFO line per rebuild logs the same numbers.
+
 ### How you'll know it is your turn
 
 A verified trusted-author security notice without the live blocking sentinel label is informational, not the reason a human must act. Its tooltip says **Informational security notice (not a merge gate)**. An independent reviewer decision retains its quoted question with reviewer provenance. A login mentioned in that question is not an assignment or exclusive authority; neither that suggestion nor the PR author's identity supplies a decision owner. A real blocking sentinel label still names its security gate, even when a reviewer question also exists.

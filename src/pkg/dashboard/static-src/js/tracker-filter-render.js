@@ -162,6 +162,9 @@
         if (sortCols.innerHTML !== want) sortCols.innerHTML = want;
       }
       stageTrackerSyncToolbar(f);
+      // Simple view: one-answer rows, oldest first (tracker-row-simple.js).
+      const simple = typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn();
+      if (typeof stageTrackerSimpleSyncToolbar === 'function') stageTrackerSimpleSyncToolbar(simple);
       const ctx = { nowMs, stages, moves: _stageTrackerMoves, viewerLogin };
       // Workflow-model columns for bound repositories (hivecommons/hive#17620).
       ctx.workflows = d.workflows || null;
@@ -182,7 +185,7 @@
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       ctx.starred = _hamStars;
       const visible = stageTrackerVisible(d.items, f, ctx);
-      const sorted = stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
+      const sorted = stageTrackerTrainContiguous(simple && f.sort === 'furthest' ? stageTrackerSimpleSort(visible, d.items, f.dir) : stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
       // Starred rows lead the list without narrowing filters or grouping.
       // Shared-PR contiguity still keeps secondary rows with their primary.
@@ -216,7 +219,7 @@
       // header per run; grouped, a group header carries its own columns
       // when the sticky header is another model's. The sticky header is
       // the lead row's. A hive with no binding resolves one run, no model.
-      const wfRuns = !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
+      const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
       if (wfRuns && wfRuns.length > 1) page.rows = wfRuns.reduce((all, run) => all.concat(run.rows), []);
       const leadRepo = page.rows.length ? (grouping ? (byPerson ? ((page.rows[0].group.rows[0] || {}).repo || '') : page.rows[0].group.repo) : page.rows[0].repo) : '';
       ctx.leadWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, leadRepo) : null;
@@ -276,7 +279,7 @@
       // A filter / sort / paging / grouping change is a view change: the rows
       // it swaps are not arrivals and departures, so the first paint and every
       // view change suppress the row flash (the reconcile still runs).
-      const viewSig = stageTrackerViewSignature(f, _stageTrackerGroup);
+      const viewSig = stageTrackerViewSignature(f, simple ? _stageTrackerGroup + '|simple' : _stageTrackerGroup);
       const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig;
       _stageTrackerViewSig = viewSig;
       const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };
@@ -306,18 +309,19 @@
       // Every train on the page, so a queue word can name its train when
       // there is more than one and each train's rows share a rail accent.
       const trains = typeof stageTrackerTrainIndex === 'function' ? stageTrackerTrainIndex(pageItems) : { count: 0, index: {} };
-      const itemRow = (it, i) => {
-        const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index });
-        return { key: stageTrackerItemKey(it), html: stageTrackerRowHtml(it, stages, near) };
+      const drawRow = simple ? stageTrackerSimpleRowHtml : stageTrackerRowHtml;
+      const itemRow = (it, i, rail) => {
+        const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index, simpleTrain: rail });
+        return { key: stageTrackerItemKey(it), html: drawRow(it, stages, near) };
       };
-      const rowOf = (e, i) => grouping && !e.item
+      const rowOf = (e, i, rail) => grouping && !e.item
         ? { key: e.group.key, html: byPerson ? stageTrackerPersonGroupHeaderHtml(e.group, d) : stageTrackerGroupHeaderHtml(e.group, stages, ctx) }
-        : itemRow(pageItems[i], i);
-      const trainRows = stageTrackerTrainRows(page.rows, rowOf, typeof stageTrackerTrainWhere === 'function' ? stageTrackerTrainWhere(ordered, d.items) : null);
-      const inlineRows = typeof stageTrackerPreparationInlineRows === 'function' ? stageTrackerPreparationInlineRows(trainRows, pageItems, stages) : trainRows;
+        : itemRow(pageItems[i], i, rail);
+      const trainRows = simple ? stageTrackerSimpleRows(grouping ? page.rows : pageItems, rowOf, stages) : stageTrackerTrainRows(page.rows, rowOf, typeof stageTrackerTrainWhere === 'function' ? stageTrackerTrainWhere(ordered, d.items) : null);
+      const inlineRows = !simple && typeof stageTrackerPreparationInlineRows === 'function' ? stageTrackerPreparationInlineRows(trainRows, pageItems, stages) : trainRows;
       const runRows = wfRuns && wfRuns.length > 1 ? stageTrackerWorkflowRunHeaderRows(inlineRows, wfRuns, stages) : inlineRows;
-      const headHtml = typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
-      const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => stageTrackerRowHtml(it, stages, ctx));
+      const headHtml = simple ? stageTrackerSimpleHeaderHtml() : typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
+      const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => drawRow(it, stages, ctx));
       const rec = stageTrackerReconcile(el, rows, rowOpts);
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept

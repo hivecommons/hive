@@ -2623,6 +2623,24 @@
     .ham-filter-sheet-extra { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: var(--line-width) solid var(--line); }
     .ham-filter-sheet-title { color: var(--text-muted); font-size: var(--fs-sm); }
     .ham-filter-sheet-extra .ham-chip { min-height: var(--tap-target-touch); }
+    .ham-simple-age { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
+    @media (max-width: 1100px) { .ham-simple-age { width: 3em; } }
+    .ham-simple .ham-seg.active { animation: none; }
+    .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
+    .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    .ham-simple-more { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; padding: 0 var(--sp-2); border: 0; background: none; color: inherit; cursor: pointer; }
+    .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
+    .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
+    .ham-simple-act::after { content: none; }
+    .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
+    .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+    .ham-simple-toast-more { font-size: var(--fs-xs); }
+    .ham-simple-toast-more > summary { cursor: pointer; }
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
+      .ham-simple.ham-row > .ham-strip-row > .ham-strip { display: flex; }
+      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg:not(.active):not(.cap) { flex: 0 1 1.5em; min-width: 0; padding: 0; }
+      .ham-simple-more { min-width: var(--tap-target); min-height: var(--tap-target); justify-content: center; }
+    }
     .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) calc(var(--ham-tab-w) + var(--sp-5)); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
     .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-native-rail .ham-native-head { flex-wrap: wrap; padding-left: 0; margin-top: 0; }
@@ -12209,6 +12227,10 @@ html[data-ff="phone"] .hive-row-menu {
     </div>
     <div class="section-body">
       <div class="ham-toolbar" id="activity-monitor-toolbar">
+        <span class="ham-chips" role="group" aria-label="Row view">
+          <button type="button" class="ham-chip" data-ux-tier="beginner" data-ham-view="simple" data-action="hamView" data-arg0="simple" aria-pressed="true" title="Where each item is, whether it needs your decision, and its age">Simple</button>
+          <button type="button" class="ham-chip" data-ux-tier="beginner" data-ham-view="detailed" data-action="hamView" data-arg0="detailed" aria-pressed="false" title="Everything the hive knows about each item">Detailed</button>
+        </span>
         <span class="ham-chips" role="group" aria-label="Item kind">
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="all" aria-pressed="true">All</button>
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="pr" aria-pressed="false">Pull requests</button>
@@ -31299,6 +31321,283 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         phoneRowQuery.addEventListener('change', function () { stageTrackerPhoneBarSync(); if (typeof renderStageTracker === 'function') renderStageTracker(); });
       }
     }
+    /* ---- Simple view -----------------------------------------------------
+       One row answers three things: which column the item is in, whether it
+       needs a person's decision, and how old it is. The server settles the
+       first two (item.simple, stage_tracker_consistency.go); this file draws
+       them and derives nothing. Everything else the Detailed row draws
+       (tracker-row-render.js) is behind the history icon at the end of the
+       chevrons. */
+    const STAGE_TRACKER_VIEW_KEY = 'hive.tracker.view';
+    const STAGE_TRACKER_VIEW_SIMPLE = 'simple';
+    const STAGE_TRACKER_VIEW_DETAILED = 'detailed';
+    // The seven chevrons in order; name is the server's simple.stage.
+    const STAGE_TRACKER_SIMPLE_COLUMNS = [
+      { name: 'Open', icon: 0, sort: '0' },
+      { name: 'Actionable', icon: 10, sort: '10' },
+      { name: 'Claimed', icon: 20, sort: '20' },
+      { name: 'PR in progress', icon: 30, sort: '30' },
+      { name: 'CI', icon: 'ci', sort: 'ci' },
+      { name: 'Review', icon: 50, sort: 'review' },
+      { name: 'Merge queue', icon: 80, sort: '80' },
+    ];
+    const STAGE_TRACKER_SIMPLE_MERGE = 'Merge queue';
+    // Merge queue stages whose own name says more than the column's.
+    const STAGE_TRACKER_SIMPLE_WORDS = { 95: 'Soaking', 100: 'Merging', 110: 'Merged' };
+    const STAGE_TRACKER_SIMPLE_MARKERS = { hold: 'On hold', blocked: 'Blocked' };
+    const STAGE_TRACKER_SIMPLE_DECISION_WORD = 'Needs decision';
+    const STAGE_TRACKER_SIMPLE_WHY_MAX = 90;
+    const STAGE_TRACKER_SIMPLE_TRAIN_MIN = 2;
+    const STAGE_TRACKER_SIMPLE_DATE_CHARS = 10;
+
+    // ---- which view ----
+    function stageTrackerSimpleOn() {
+      let v = '';
+      try { v = localStorage.getItem(STAGE_TRACKER_VIEW_KEY) || ''; } catch { v = ''; }
+      if (v !== STAGE_TRACKER_VIEW_SIMPLE && v !== STAGE_TRACKER_VIEW_DETAILED) {
+        const settings = typeof _stageTracker !== 'undefined' && _stageTracker && _stageTracker.settings;
+        v = (settings && settings.view) || STAGE_TRACKER_VIEW_SIMPLE;
+      }
+      return v !== STAGE_TRACKER_VIEW_DETAILED;
+    }
+    function hamView(view) {
+      const v = view === STAGE_TRACKER_VIEW_DETAILED ? STAGE_TRACKER_VIEW_DETAILED : STAGE_TRACKER_VIEW_SIMPLE;
+      try { localStorage.setItem(STAGE_TRACKER_VIEW_KEY, v); } catch { /* private mode */ }
+      _stageTrackerFilter.page = 1;
+      renderStageTracker();
+    }
+    // The toggle's pressed state, and the default sort under its real name:
+    // "Furthest along" orders the Simple view by age.
+    function stageTrackerSimpleSyncToolbar(simple) {
+      document.querySelectorAll('[data-ham-view]').forEach(b => b.setAttribute('aria-pressed', (b.getAttribute('data-ham-view') === STAGE_TRACKER_VIEW_SIMPLE) === simple ? 'true' : 'false'));
+      const sort = document.getElementById('activity-monitor-sort');
+      const def = sort && sort.querySelector('option[value="furthest"]');
+      const want = simple ? 'Oldest first' : 'Furthest along';
+      if (def && def.textContent !== want) def.textContent = want;
+    }
+    // Settings: the view every browser without a choice of its own opens in.
+    function stageTrackerSimpleSettingsHtml(view) {
+      const option = (v, label) => `<option value="${v}"${v === view ? ' selected' : ''}>${label}</option>`;
+      return `<section class="overview-settings-section" id="sts-view" aria-labelledby="sts-view-title">
+          <div class="overview-settings-card-title" id="sts-view-title">Rows</div>
+          <p class="sts-hint">Simple shows the column an item is in, whether it needs a decision, and its age. Detailed shows everything. The Simple / Detailed buttons above the list choose for this browser; this is the default for everyone else (dashboard.stage_tracker.view).</p>
+          <div class="sts-row"><label class="overview-settings-field">Default view <select class="ham-select" id="sts-view-default" data-change-action="stageTrackerSimpleDefaultChange" data-arg-types="v">${option(STAGE_TRACKER_VIEW_SIMPLE, 'Simple')}${option(STAGE_TRACKER_VIEW_DETAILED, 'Detailed')}</select></label></div>
+        </section>`;
+    }
+    async function stageTrackerSimpleDefaultChange(view) {
+      let saved = false;
+      try {
+        const r = await fetch('/api/config/dashboard', { method: 'PUT', headers: stageTrackerTimingHeaders(), body: JSON.stringify({ stage_tracker: { view } }) });
+        saved = !!(r && r.ok);
+      } catch { saved = false; }
+      if (saved && _stageTracker) _stageTracker.settings = Object.assign({}, _stageTracker.settings, { view });
+      stageTrackerRenderSettings();
+      renderStageTracker();
+      showToast(saved ? 'Default view saved' : 'Could not save the default view', saved ? 'success' : 'error');
+      return saved;
+    }
+
+    // ---- what a row says ----
+    // Pure: the item a row speaks for: an issue's covering PR (simple.pr), or
+    // the item itself. rows is the payload's item list, whose PR entries carry
+    // more than the issue's nested copy.
+    function stageTrackerSimpleSubject(item, rows) {
+      const n = Number(item.simple && item.simple.pr) || 0;
+      if (item.kind !== 'issue' || !n) return item;
+      const listed = (rows || []).find(x => x && x.kind === 'pr' && x.repo === item.repo && Number(x.number) === n);
+      const nested = (Array.isArray(item.linked_prs) ? item.linked_prs : []).find(lp => lp && Number(lp.number) === n);
+      return listed || (nested ? stageTrackerLinkedPRItem(item, nested) : item);
+    }
+    // Pure: the resolved state. A payload from a server without it (a cached
+    // one, right after an upgrade) reads as Open and asks for nothing.
+    function stageTrackerSimpleState(item) {
+      return (item && item.simple) || { stage: STAGE_TRACKER_SIMPLE_COLUMNS[0].name, needs_decision: false };
+    }
+    // Pure: the lit chevron's words: the column and at most one short fact.
+    function stageTrackerSimpleWords(state, subject, place) {
+      if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return state.stage + (state.fact ? ' · ' + state.fact : '');
+      const word = STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
+      const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
+      const fact = soak || (place && !word ? stageTrackerOrdinal(place) : '');
+      return (word || state.stage) + (fact ? ' · ' + fact : '');
+    }
+    // Pure: one plain line, cut at a word, without the login it opens with.
+    function stageTrackerSimpleClip(text) {
+      const t = String(text || '').replace(/\s+/g, ' ').replace(/^@[\w-]+[,:]?\s+/, '').trim();
+      return t.length > STAGE_TRACKER_SIMPLE_WHY_MAX ? t.slice(0, STAGE_TRACKER_SIMPLE_WHY_MAX - 1).replace(/\s+\S*$/, '') + '…' : t;
+    }
+
+    // ---- age ----
+    // Pure: { ms, tip }: an issue's age runs from when it was opened, a PR's
+    // from its first commit, or from when it was opened when the hive has not
+    // read its commits. Never the time in the current stage.
+    function stageTrackerSimpleAge(subject) {
+      const first = subject.kind === 'pr' ? Date.parse(subject.first_commit_at || '') : NaN;
+      const ms = first || Date.parse(subject.created_at || '') || 0;
+      const what = subject.kind !== 'pr' ? 'issue opened ' : first ? 'PR first commit ' : 'PR opened ';
+      return { ms, tip: ms ? what + new Date(ms).toISOString().slice(0, STAGE_TRACKER_SIMPLE_DATE_CHARS) : '' };
+    }
+    // Pure: oldest first; rows on hold after the rest, unknown ages last.
+    function stageTrackerSimpleSort(items, rows, dir) {
+      const sign = dir === 'asc' ? -1 : 1;
+      const keyed = (items || []).map(item => ({
+        item, held: stageTrackerSimpleState(item).marker === 'hold' ? 1 : 0,
+        at: stageTrackerSimpleAge(stageTrackerSimpleSubject(item, rows)).ms || Infinity,
+      }));
+      return keyed.sort((a, b) => (a.held - b.held) || (a.at === b.at ? 0 : sign * (a.at < b.at ? -1 : 1)) || (a.item.number - b.item.number)).map(k => k.item);
+    }
+
+    // ---- the row ----
+    var _stageTrackerSimpleExpanded = new Set();
+    function hamSimpleToggle(key) {
+      if (_stageTrackerSimpleExpanded.has(key)) _stageTrackerSimpleExpanded.delete(key); else _stageTrackerSimpleExpanded.add(key);
+      renderStageTracker();
+    }
+    function stageTrackerSimpleHeaderHtml() {
+      const cols = STAGE_TRACKER_SIMPLE_COLUMNS.map(c => `<li class="ham-seg" data-ham-sort-col="${c.sort}"><span class="ham-seg-t">${esc(c.name)}</span></li>`).join('');
+      return `<div class="ham-cols" aria-hidden="true"><div class="ham-strip-row"><ol class="ham-strip">${cols}<li class="ham-seg cap"></li></ol><span class="ham-simple-age">age</span></div></div>`;
+    }
+    // The only pill of a Simple row, and the only two buttons. They come and
+    // go together: a decision nobody can press would say nothing.
+    function stageTrackerSimpleMarkerHtml(subject, state) {
+      const why = esc(stageTrackerSimpleClip(state.why));
+      if (state.marker) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc(STAGE_TRACKER_SIMPLE_MARKERS[state.marker])}</span>`;
+      if (!state.needs_decision) return '';
+      const ref = stageTrackerRefOf(subject);
+      const button = (id, label) => `<button type="button" class="ham-lead-act ham-simple-act" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
+      return `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>${button(state.approve || 'decide:approve', 'Approve')}${button('decide:delegate', 'Let hive decide')}`;
+    }
+    function stageTrackerSimpleStripHtml(state, words, key, open) {
+      const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
+      const cells = STAGE_TRACKER_SIMPLE_COLUMNS.map((c, i) => {
+        const icon = stageTrackerIcon(c.icon, 'ham-ico', i === lit ? '' : c.name);
+        if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}">${icon}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step">${icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span></li>`;
+      }).join('');
+      const label = open ? 'Hide details' : 'Show details';
+      return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
+    }
+    // Line 1: the issue on the left, its PR on the right. Line 2: the title.
+    function stageTrackerSimpleHeadHtml(item, subject, ctx, chips) {
+      const issue = item.kind === 'issue';
+      const slot = issue ? { number: item.number, url: item.url, soft: !!item.claim_reference } : stageTrackerPRIssueSlot(item);
+      const base = subject.kind === 'pr' ? subject : null;
+      const others = issue && base ? (Array.isArray(item.linked_prs) ? item.linked_prs : []).filter(lp => lp && Number(lp.number) !== Number(base.number) && stageTrackerLinkedPROpen(lp, item)) : [];
+      const chip = (ctx.repoChips ? stageTrackerRepoChipHtml(item.repo, ctx) : '') + (base ? stageTrackerBasePillHtml(base.base_ref, base.number) : '');
+      const icon = issue ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico');
+      const number = Number(slot.number) || 0;
+      const ref = number ? `<a class="ham-ref" href="${esc(slot.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>` : `<span class="ham-title ham-no-issue-t">${esc(slot.text || '')}</span>`;
+      const refs = slot.soft ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
+      const lead = `<div class="ham-head-main">${icon}${chip}${ref}${refs}</div>`;
+      const link = (pr, title) => stageTrackerPRRef(pr.number, pr.url, pr.author_kind || '', pr.author, pr.title, pr.title || '', title);
+      const links = base ? [link(base, issue)].concat(others.map(lp => link(lp, false))) : [];
+      return stageTrackerHeadColsHtml(links, lead, chips, '', stageTrackerTitleHtml(item.title || ''));
+    }
+    function stageTrackerSimpleRowHtml(item, stages, ctx) {
+      ctx = ctx || {};
+      const nowMs = Number(ctx.nowMs) || Date.now();
+      const subject = stageTrackerSimpleSubject(item, ctx.items);
+      const state = stageTrackerSimpleState(item);
+      const key = stageTrackerItemKey(item);
+      const open = _stageTrackerSimpleExpanded.has(key);
+      const age = stageTrackerSimpleAge(subject);
+      const words = stageTrackerSimpleWords(state, subject, stageTrackerSimpleTrain(item, stages).place);
+      const notes = stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
+      const prKeys = stageTrackerRowPRKeys(item);
+      return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
+        ${stageTrackerRowToolsHtml(item)}
+        <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(subject, state) + notes)}</div>
+        <div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>
+        ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
+      </div>`;
+    }
+    // The Detailed row, under the reason and the time in the current stage.
+    function stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) {
+      const since = Date.parse(subject.stage_since || '');
+      const facts = [state.why, since ? 'In this stage for ' + stageTrackerShortAgo(nowMs - since) : ''].filter(Boolean).join(' · ');
+      return `<div class="ham-simple-detail">${facts ? `<p class="ham-simple-facts">${esc(facts)}</p>` : ''}${stageTrackerRowHtml(item, stages, ctx)}</div>`;
+    }
+
+    // ---- merge trains ----
+    // The train a row belongs to: a merge train, or the recorded base-refresh
+    // group (tracker-preparation.js). place is its 1-based slot, 0 unknown.
+    function stageTrackerSimpleTrain(item, stages) {
+      const rt = stageTrackerRowTrain(item);
+      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number(rt.mt.front) || 0, place: Number(rt.mt.position) || 0 };
+      const info = stageTrackerPreparationRowInfo(item, stages);
+      if (!info) return { key: '', size: 0, front: 0, place: 0 };
+      const group = _stageTrackerPreparationInline[info.groupIndex];
+      const e = info.members[0];
+      const owner = group.queue.owner;
+      const place = e.state !== 'current' ? 0 : e.role === 'owner' ? 1 : e.position > 0 ? e.position + 1 : 0;
+      return { key: 'preparation:' + info.groupIndex, size: group.members.length, front: Number(owner && owner.number) || group.members[0].ticket.number, place };
+    }
+    // Rows with one header line above each run of train members. rowOf draws
+    // entry i; its third argument is the rail class for a member.
+    function stageTrackerSimpleRows(entries, rowOf, stages) {
+      const trains = entries.map(e => {
+        const it = e && e.group ? e.item : e;
+        const t = it ? stageTrackerSimpleTrain(it, stages) : null;
+        return t && t.key && t.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN ? t : null;
+      });
+      const out = [], runs = {};
+      entries.forEach((e, i) => {
+        const t = trains[i], prev = trains[i - 1], next = trains[i + 1];
+        if (t && (!prev || prev.key !== t.key)) {
+          runs[t.key] = (runs[t.key] || 0) + 1;
+          out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon')} ${esc('Merge train · ' + t.size + ' PRs · front #' + t.front)}</span></div>` });
+        }
+        out.push(rowOf(e, i, t ? ' ham-train' + (!next || next.key !== t.key ? ' ham-train-last' : '') : ''));
+      });
+      return out;
+    }
+
+    // ---- actions and toasts ----
+    // Pure: what a Simple row's button acts on: the item the row speaks for.
+    // null when the click did not come from a row that asks for a decision,
+    // so the Detailed view's own mapping stands.
+    const STAGE_TRACKER_SIMPLE_VERBS = ['decide:approve', 'decide:queue-merge', 'decide:merge-now', 'decide:delegate', 'gate:confirm-sentinel'];
+    function stageTrackerSimpleActionItems(items, id) {
+      if (STAGE_TRACKER_SIMPLE_VERBS.indexOf(id) < 0 || !items.length || !stageTrackerSimpleOn()) return null;
+      const rows = _stageTracker && _stageTracker.items;
+      return items.every(it => stageTrackerSimpleState(it).needs_decision) ? items.map(it => stageTrackerSimpleSubject(it, rows)) : null;
+    }
+    const STAGE_TRACKER_SIMPLE_UNREACHABLE = 'could not reach GitHub, try again';
+    const STAGE_TRACKER_SIMPLE_FAILED = 'not done, try again';
+    const STAGE_TRACKER_SIMPLE_NETWORK_RE = /HTTP 5\d\d|gateway|network|failed to fetch|load failed|timed? ?out|rate limit/i;
+    // What happened, by the action the server says it took.
+    const STAGE_TRACKER_SIMPLE_OUTCOMES = {
+      approved: 'approved', 'queued-for-merge': 'approved, merging', merged: 'merged', 'rebase-queued': 'approved, rebasing first', 'sentinel-confirmed': 'approved', 'triage-accepted': 'approved',
+      adopted: 'sent back for rework', directed: 'sent back for rework', dispatched: 'sent back for rework', closed: 'closed', 'released-to-queue': 'sent back for rework',
+      recommended: 'left to you', refused: 'left to you', 'no-effect': 'left to you', 'noop-already-applied': 'already done', 'decided-each': 'decided for each PR',
+    };
+    // Pure: "crux#299: approved". A failure is a person's old change request,
+    // or an error worth a retry; status codes stay behind "details".
+    function stageTrackerSimpleToastLine(result, item) {
+      const t = result.target || {};
+      const repo = String(t.repo || item.repo || '');
+      const who = Array.isArray(item.changes_requested_by) ? item.changes_requested_by.map(w => String(w).replace(/^@/, '')).filter(Boolean).join(', ') : '';
+      const failed = result.action === 'error' || result.action === 'refused';
+      const what = failed && who ? 'not approved, old change request from ' + who + ' is still open'
+        : result.action === 'error' ? (STAGE_TRACKER_SIMPLE_NETWORK_RE.test(String(result.outcome || '')) ? STAGE_TRACKER_SIMPLE_UNREACHABLE : STAGE_TRACKER_SIMPLE_FAILED)
+          : STAGE_TRACKER_SIMPLE_OUTCOMES[result.action] || STAGE_TRACKER_ACTION_WORDS[result.action] || 'done';
+      return repo.split('/').pop() + '#' + (Number(t.number) || Number(item.number) || 0) + ': ' + what;
+    }
+    // The toast's one line, and the element its long text goes into.
+    function stageTrackerSimpleToastBody(el, line) {
+      const head = document.createElement('div');
+      head.className = 'ham-result-head';
+      head.textContent = line;
+      const more = document.createElement('details');
+      more.className = 'ham-simple-toast-more';
+      const summary = document.createElement('summary');
+      summary.textContent = 'details';
+      more.appendChild(summary);
+      more.addEventListener('click', e => e.stopPropagation());
+      el.appendChild(head);
+      el.appendChild(more);
+      return more;
+    }
     /* ---- tracker-people: per-person clanker counts (hivecommons/hive#22383)
        Count-on-demand, never count-per-row: the counts ride the native
        hover tooltip of a person's icon (a PR's author icon, the Claimed
@@ -34788,6 +35087,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (sortCols.innerHTML !== want) sortCols.innerHTML = want;
       }
       stageTrackerSyncToolbar(f);
+      // Simple view: one-answer rows, oldest first (tracker-row-simple.js).
+      const simple = typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn();
+      if (typeof stageTrackerSimpleSyncToolbar === 'function') stageTrackerSimpleSyncToolbar(simple);
       const ctx = { nowMs, stages, moves: _stageTrackerMoves, viewerLogin };
       // Workflow-model columns for bound repositories (hivecommons/hive#17620).
       ctx.workflows = d.workflows || null;
@@ -34808,7 +35110,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       ctx.starred = _hamStars;
       const visible = stageTrackerVisible(d.items, f, ctx);
-      const sorted = stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
+      const sorted = stageTrackerTrainContiguous(simple && f.sort === 'furthest' ? stageTrackerSimpleSort(visible, d.items, f.dir) : stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
       // Starred rows lead the list without narrowing filters or grouping.
       // Shared-PR contiguity still keeps secondary rows with their primary.
@@ -34842,7 +35144,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // header per run; grouped, a group header carries its own columns
       // when the sticky header is another model's. The sticky header is
       // the lead row's. A hive with no binding resolves one run, no model.
-      const wfRuns = !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
+      const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
       if (wfRuns && wfRuns.length > 1) page.rows = wfRuns.reduce((all, run) => all.concat(run.rows), []);
       const leadRepo = page.rows.length ? (grouping ? (byPerson ? ((page.rows[0].group.rows[0] || {}).repo || '') : page.rows[0].group.repo) : page.rows[0].repo) : '';
       ctx.leadWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, leadRepo) : null;
@@ -34902,7 +35204,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // A filter / sort / paging / grouping change is a view change: the rows
       // it swaps are not arrivals and departures, so the first paint and every
       // view change suppress the row flash (the reconcile still runs).
-      const viewSig = stageTrackerViewSignature(f, _stageTrackerGroup);
+      const viewSig = stageTrackerViewSignature(f, simple ? _stageTrackerGroup + '|simple' : _stageTrackerGroup);
       const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig;
       _stageTrackerViewSig = viewSig;
       const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };
@@ -34932,18 +35234,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Every train on the page, so a queue word can name its train when
       // there is more than one and each train's rows share a rail accent.
       const trains = typeof stageTrackerTrainIndex === 'function' ? stageTrackerTrainIndex(pageItems) : { count: 0, index: {} };
-      const itemRow = (it, i) => {
-        const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index });
-        return { key: stageTrackerItemKey(it), html: stageTrackerRowHtml(it, stages, near) };
+      const drawRow = simple ? stageTrackerSimpleRowHtml : stageTrackerRowHtml;
+      const itemRow = (it, i, rail) => {
+        const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index, simpleTrain: rail });
+        return { key: stageTrackerItemKey(it), html: drawRow(it, stages, near) };
       };
-      const rowOf = (e, i) => grouping && !e.item
+      const rowOf = (e, i, rail) => grouping && !e.item
         ? { key: e.group.key, html: byPerson ? stageTrackerPersonGroupHeaderHtml(e.group, d) : stageTrackerGroupHeaderHtml(e.group, stages, ctx) }
-        : itemRow(pageItems[i], i);
-      const trainRows = stageTrackerTrainRows(page.rows, rowOf, typeof stageTrackerTrainWhere === 'function' ? stageTrackerTrainWhere(ordered, d.items) : null);
-      const inlineRows = typeof stageTrackerPreparationInlineRows === 'function' ? stageTrackerPreparationInlineRows(trainRows, pageItems, stages) : trainRows;
+        : itemRow(pageItems[i], i, rail);
+      const trainRows = simple ? stageTrackerSimpleRows(grouping ? page.rows : pageItems, rowOf, stages) : stageTrackerTrainRows(page.rows, rowOf, typeof stageTrackerTrainWhere === 'function' ? stageTrackerTrainWhere(ordered, d.items) : null);
+      const inlineRows = !simple && typeof stageTrackerPreparationInlineRows === 'function' ? stageTrackerPreparationInlineRows(trainRows, pageItems, stages) : trainRows;
       const runRows = wfRuns && wfRuns.length > 1 ? stageTrackerWorkflowRunHeaderRows(inlineRows, wfRuns, stages) : inlineRows;
-      const headHtml = typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
-      const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => stageTrackerRowHtml(it, stages, ctx));
+      const headHtml = simple ? stageTrackerSimpleHeaderHtml() : typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
+      const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => drawRow(it, stages, ctx));
       const rec = stageTrackerReconcile(el, rows, rowOpts);
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept
@@ -37348,7 +37651,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const sum = stageTrackerActionSummary(label, results, id);
       // One item that succeeded: its result toast says it all. A batch or
       // a failure keeps the summary line beside the per-item toasts.
-      if (toasts.length === 1 && results.length === 1 && results[0].ok) prog.done(null); else prog.done(sum.msg, sum.type);
+      // The Simple view's one line is the result toast, failed or not.
+      const simple = typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn();
+      if (toasts.length === 1 && results.length === 1 && (results[0].ok || simple)) prog.done(null); else prog.done(sum.msg, sum.type);
       stageTrackerAfterActions();
       results.toasts = toasts;
       results.pending = pending;
@@ -38437,11 +38742,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const container = document.getElementById('toast-container');
       const el = document.createElement('div');
       el.className = 'toast ' + text.type + ' ham-result-toast';
-      const head = document.createElement('div'); head.className = 'ham-result-head'; head.textContent = text.head; el.appendChild(head);
-      if (text.outcome) { const o = document.createElement('div'); o.className = 'ham-result-outcome'; o.textContent = text.outcome; el.appendChild(o); }
-      if (text.warn) { const w = document.createElement('div'); w.className = 'ham-result-warn'; w.textContent = text.warn; el.appendChild(w); }
-      if (text.next) { const n = document.createElement('div'); n.className = 'ham-result-next'; n.textContent = text.next; el.appendChild(n); }
-      if (text.posted) { const p = document.createElement('div'); p.className = 'ham-result-posted'; p.textContent = text.posted; el.appendChild(p); }
+      // Simple view: one line, the rest of the text behind "details".
+      const body = typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn() ? stageTrackerSimpleToastBody(el, stageTrackerSimpleToastLine(result, item)) : el;
+      const head = document.createElement('div'); head.className = 'ham-result-head'; head.textContent = text.head; body.appendChild(head);
+      if (text.outcome) { const o = document.createElement('div'); o.className = 'ham-result-outcome'; o.textContent = text.outcome; body.appendChild(o); }
+      if (text.warn) { const w = document.createElement('div'); w.className = 'ham-result-warn'; w.textContent = text.warn; body.appendChild(w); }
+      if (text.next) { const n = document.createElement('div'); n.className = 'ham-result-next'; n.textContent = text.next; body.appendChild(n); }
+      if (text.posted) { const p = document.createElement('div'); p.className = 'ham-result-posted'; p.textContent = text.posted; body.appendChild(p); }
       if (text.options && text.options.length) {
         // The stuck decision's next actions (#14822): each runs the row
         // action on the toast's target; "open:github" is a link.
@@ -38460,12 +38767,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           });
           acts.appendChild(b);
         }
-        el.appendChild(acts);
+        body.appendChild(acts);
       }
       if (text.url) {
         const a = document.createElement('a'); a.className = 'ham-result-link'; a.href = text.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text.linkText + ' ↗';
         a.addEventListener('click', e => e.stopPropagation());
-        el.appendChild(a);
+        body.appendChild(a);
       }
       if (container) container.appendChild(el);
       makeToastSticky(el);
@@ -38642,6 +38949,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const id = action;
       const rows = items.slice();
       if (!items.length) return { toasts: [], pending: [] };
+      // A Simple row's button acts on the item the row speaks for; the server
+      // already said a decision is owed on it (tracker-row-simple.js).
+      const simpleItems = typeof stageTrackerSimpleActionItems === 'function' ? stageTrackerSimpleActionItems(items, id) : null;
+      if (simpleItems) items = simpleItems;
       if (id === 'decide:close-issue') {
         // Never remap an issue close through its covering PR or fan it out.
         if (items.length !== 1 || !stageTrackerActionRequest(items[0], id)) {
@@ -38778,7 +39089,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // parent and its sub-rows run each PR once, with every PR named in
         // the shared confirmation. A parent with one parked PR keeps
         // deciding just that PR ("Decide PR #N › Let hive decide").
-        items = [].concat(...items.map(it => stageTrackerGateTargets(it, id)))
+        items = [].concat(...items.map(it => simpleItems ? [it] : stageTrackerGateTargets(it, id)))
           .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
         if (!items.length) { stageTrackerNothingToActOn(id, rows); return { toasts: [], pending: [] }; }
         // A decision on a head whose CI or review is still running is not
@@ -42035,6 +42346,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + `<p class="ham-sound-help text-muted">Sounds play for every repo this hive governs when the tab is visible. Replace either with your own WAV (or any audio the browser decodes, up to ${Math.round(STAGE_TRACKER_CLIP_MAX_BYTES / (1024 * 1024))} MB); files stay in this browser.</p>`
         + rows
         + `<div class="overview-settings-links"><button type="button" class="hv-btn btn-sm" data-action="stageTrackerPlayTest" data-arg-types="t" data-stop="1">▶ Play both</button></div></div>`
+        + (typeof stageTrackerSimpleSettingsHtml === 'function' ? stageTrackerSimpleSettingsHtml(state.view) : '')
         + stageTrackerRepoSectionHtml(state.repoChip, state.group)
         + stageTrackerConfirmSectionHtml(state.skippedConfirms)
         + stageTrackerCelebrateSectionHtml(state.celebrate !== false, state.celebrateGlyph)
@@ -42192,7 +42504,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!body) return;
       const names = {};
       for (const kind of Object.keys(STAGE_TRACKER_SOUND_KINDS)) names[kind] = stageTrackerClipStatusText(kind);
-      setIfChanged(body, stageTrackerSettingsHtml({ on: _stageTrackerSoundOn, volume: _stageTrackerVolume, clips: _stageTrackerClips, names, motion: stageTrackerMotionSetting(), stages: (_stageTracker && _stageTracker.stages) || [], celebrate: stageTrackerCelebrateSetting(), noteTuck: stageTrackerNoteTuckSetting(), celebrateGlyph: stageTrackerCelebrateGlyphId((() => { try { return localStorage.getItem(STAGE_TRACKER_CELEBRATE_GLYPH_KEY); } catch { return null; } })()), skippedConfirms: stageTrackerSkippedConfirms(), timing: stageTrackerTimingState(), repoChip: stageTrackerRepoChipSetting(), group: _stageTrackerGroup }));
+      setIfChanged(body, stageTrackerSettingsHtml({ on: _stageTrackerSoundOn, volume: _stageTrackerVolume, clips: _stageTrackerClips, names, motion: stageTrackerMotionSetting(), stages: (_stageTracker && _stageTracker.stages) || [], celebrate: stageTrackerCelebrateSetting(), noteTuck: stageTrackerNoteTuckSetting(), celebrateGlyph: stageTrackerCelebrateGlyphId((() => { try { return localStorage.getItem(STAGE_TRACKER_CELEBRATE_GLYPH_KEY); } catch { return null; } })()), skippedConfirms: stageTrackerSkippedConfirms(), timing: stageTrackerTimingState(), repoChip: stageTrackerRepoChipSetting(), group: _stageTrackerGroup, view: ((_stageTracker && _stageTracker.settings) || {}).view }));
       const rm = document.getElementById('sts-rm-preview');
       if (rm) rm.checked = document.body.classList.contains('ham-rm-preview');
     }
