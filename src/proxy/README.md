@@ -18,7 +18,7 @@ Every response gets a restrictive CSP, `X-Content-Type-Options: nosniff`, `Refer
 
 ## Request log
 
-Every request the proxy serves — including terminal websocket sessions, the 401/403 its auth gates answer themselves, and its 502 error paths, none of which reach the Go request log behind it — is recorded as one JSON line by `request_log.js` and kept in the `proxy` log source through the `output_log.js` sink, so the admin MCP `log_read` tool can read it. Each record carries the time, level, method, path with query values removed, status, duration and the proxy's own auth outcome (`public` / `ok` / `session` / `failed` / `none`), and its request id is echoed in an `X-Hive-Request-Id` response header and in the proxy's failure lines for correlation with the Go `requests` source.
+Every request the proxy serves — including terminal websocket sessions, the 401/403 its auth gates answer themselves, and its 502 error paths, none of which reach the Go request log behind it — is recorded as one JSON line by `request_log.js` and kept in the `proxy` log source through the `output_log.js` sink, so the admin MCP `log_read` tool can read it. Each record carries the time, level, method, path with query values removed, status, duration and the proxy's own auth outcome (`public` / `ok` / `session` / `failed` / `none`), and its request id is echoed in an `X-Hive-Request-Id` response header and in the proxy's failure lines, so a client-visible refusal can be matched to the proxy's own record (the Go `requests` record carries no id).
 
 ## Local development
 

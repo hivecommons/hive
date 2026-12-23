@@ -78,6 +78,11 @@ await test('requestLogPath keeps query keys, drops every query value', () => {
   assert.equal(requestLogPath('/terminal/ws?arg=x&code=SECRETCODE'), '/terminal/ws?arg=&code=');
   assert.equal(requestLogPath('/a/b'), '/a/b');
   assert.equal(requestLogPath(''), '/');
+  // An absolute-form target with an invalid port makes new URL throw; the raw
+  // URL must never be written down, query values included.
+  assert.equal(requestLogPath('http://hive.local:99999/a/b?token=SECRET'), '/a/b?token=');
+  assert.ok(!requestLogPath('http://hive.local:99999/a?token=SECRET').includes('SECRET'));
+  assert.equal(requestLogPath('http://[bad/a?x=SECRET'), '/a?x=');
   assert.equal(requestLogPath(`/${'a'.repeat(REQUEST_LOG_PATH_MAX + 50)}`).length, REQUEST_LOG_PATH_MAX);
 });
 

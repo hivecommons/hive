@@ -56,7 +56,14 @@ export function requestLogPath(rawUrl) {
   try {
     u = new URL(rawUrl, 'http://hive.local');
   } catch {
-    return String(rawUrl || '').slice(0, REQUEST_LOG_PATH_MAX);
+    // new URL throws on a target such as an absolute-form one with an invalid
+    // port. Never write the raw string: keep only what precedes a query or
+    // fragment, and drop an absolute-form scheme and authority.
+    const bare = String(rawUrl || '').split(/[?#]/)[0].replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '');
+    const keys = (String(rawUrl || '').match(/\?([^#]*)/) || [])[1];
+    let p = bare.startsWith('/') ? bare : '/';
+    if (keys) p += `?${keys.split('&').map((part) => `${part.split('=')[0]}=`).join('&')}`;
+    return p.slice(0, REQUEST_LOG_PATH_MAX);
   }
   let p = u.pathname;
   if (u.search) {

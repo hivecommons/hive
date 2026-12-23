@@ -520,15 +520,17 @@ start-up script, its process launch, PIDs, signal handling and exit codes are un
   requests carry no IDs and log exactly as before.
   The auth proxy's request records are the same
   shape with `time` and `level` first, plus the request `id` it echoes in the
-  `X-Hive-Request-Id` response header and in its failure lines, so a proxy-side refusal can
-  be correlated with the `requests` record of the same request.
+  `X-Hive-Request-Id` response header and in its failure lines, so a client-visible refusal
+  can be matched to the proxy's own record and failure lines (the `requests` record carries
+  no id, so the header does not join the two sources).
 - **Auth outcome.** `auth` is `public` (a route that needs no sign-in), `ok` (admitted on a
   route that needs it), `failed` (credentials presented and refused) or `none` (no
   credentials on a route that needs them). The auth proxy's own records use the same
   vocabulary for its own gates, plus `session` (a mutation it deferred to the Go API's
-  session check). Terminal traffic handled by the auth proxy itself, and requests the
-  gateway refuses before they reach the dashboard, are not in the `requests` source — they
-  are in `proxy` (#26032): terminal websocket sessions record as status `101` on handoff,
+  session check). Terminal traffic handled by the auth proxy itself, and the
+  requests it refuses itself, are not in the `requests` source — they are in `proxy`
+  (#26032); requests the nginx gateway refuses before they reach the container are in
+  neither: terminal websocket sessions record as status `101` on handoff,
   `401` on a refusal the proxy answers itself, and `444` (nginx's close-without-response)
   when an upgrade to a path with no websocket is dropped. Recording keeps
   websocket upgrades and streamed responses working (the wrapped writer still flushes and
