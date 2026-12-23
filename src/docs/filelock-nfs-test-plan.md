@@ -175,9 +175,12 @@ For each store:
 Passes when: every write either succeeded or failed with the busy error, none
 blocked past the store's wait; no acknowledged record is missing or
 duplicated in the final read; while a writer was stopped, `GET /api/health`
-on a hive process sharing the volume listed the store's lock file as busy,
-and the entry left the list once the lock was taken again; and no takeover
-was attempted for any of these lock files.
+on one of the other writers (a process that itself timed out waiting for the
+lock) listed the store's lock file as busy, and the entry left the list once
+that writer took the lock again; and no takeover was attempted for any of
+these lock files. `filelock.Health()` reports only the queried process's own
+lock state, so a process that never waited on the lock, such as the reader in
+step 3, lists nothing.
 
 Record for each store the wait percentiles and the share of busy failures, so
 a store whose writers routinely run into the wait under realistic contention
@@ -185,7 +188,10 @@ is visible.
 
 ## Reporting
 
-Attach to the tracking issue, per case: the `mount` output, the clock offsets,
-every process's harness output, and pass or fail against the criteria above.
+Attach to the tracking issue,
+[#26284](https://github.com/hivecommons/hive/issues/26284), per case: the
+`mount` output, the clock offsets, every process's harness output, and pass or
+fail against the criteria above. Redact lab hostnames and IP addresses from
+the `mount` output first: the issue is public.
 A failing case is filed as its own issue, with these attachments, before any
 fix is written.
