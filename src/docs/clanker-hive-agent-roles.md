@@ -89,14 +89,18 @@ agents this hive has configured at the moment the settings are opened
   be permitted and granted without an agent of that name and is never an orphan.
 
 `hub.clanker_agent_role_lanes` says, for every role on the list, what a ClankeR
-holding it can be handed: `review_queue`, `ci_queue`, `issue_lane`, or `none`
-with the reason (for example a cadence-kicked role with no separable work). A
+holding it can be handed: `review_queue`, `ci_queue`, `adjudication_queue`,
+`issue_lane`, or `none` with the reason (for example a cadence-kicked role with no separable work). A
 role with no lane is still listable and grantable. An agent the built-in lane
 table does not name (any agent you add) defaults to `issue_lane`: issues
 labelled with its lane name, or matching its `lane_keywords` and
 `detect_keywords` when it sets any. That default is used because a label is the
 one routing signal every user-added agent already has. An agent that sets
-`role` takes the lane of that role, so `adjudicator` reads the review queue.
+`role` takes the lane of that role, with one exception: the agent named
+`adjudicator`, and any agent whose `role` is `reviewer` and whose
+`queue_effect` is `resolves`, reads `adjudication_queue` (the escalated pull
+requests, see [Run an adjudicator](#run-an-adjudicator)), not the review queue.
+A `reviewer`-role agent with the default `gates` effect keeps the review queue.
 
 A contributor may run a role only when the role is listed and they hold a grant
 for that same role. The trust-tier floor applies on top:

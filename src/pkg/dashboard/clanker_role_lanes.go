@@ -152,9 +152,12 @@ func clankerLaneFiltersFor(agent config.AgentConfig) []string {
 }
 
 // resolveClankerLane resolves one configured agent NAME (the key a Clanker
-// names in its role claim) to its work lane. The agent's own Role wins over its
-// name when it names one, so a replica or an agent named after its function
-// (e.g. adjudicator, whose role is reviewer) lands on the same lane.
+// names in its role claim) to its work lane. The adjudicator is resolved first:
+// the agent named adjudicator, or a reviewer-role agent whose queue_effect is
+// resolves, gets the adjudication lane (agentAdjudicates), even though its Role
+// is reviewer. Otherwise the agent's own Role wins over its name when it names
+// one, so a replica or an agent named after its function lands on the lane of
+// that role.
 //
 // A role's lane comes from the table when the table names it, from its lane
 // filters when it configures any, and otherwise from its lane LABEL: a

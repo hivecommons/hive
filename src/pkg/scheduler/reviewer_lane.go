@@ -235,6 +235,10 @@ func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *githu
 			"Nothing to adjudicate — stand down this kick. Do NOT go hunting for other work.\n", idleReason
 	}
 
+	// The rows this kick hands the in-pod adjudicator are its own for the
+	// hold window: a farm adjudicator is not offered them meanwhile.
+	noteReviewerLaneInPodOffer(time.Now())
+
 	// The shipped template renders the same contract from
 	// pkg/policies/defaults/reviewer-lane.md. It is proven byte-identical to the
 	// fallback below by TestReviewerLaneTemplate_ByteIdenticalToBuilder, so this
@@ -242,9 +246,6 @@ func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *githu
 	// template cannot be resolved at all — a stripped binary, or an operator
 	// override that reads as empty — because a reviewer with no contract is far
 	// worse than one with the compiled-in wording.
-	// The rows this kick hands the in-pod adjudicator are its own for the
-	// hold window: a farm adjudicator is not offered them meanwhile.
-	noteReviewerLaneInPodOffer(time.Now())
 	if rendered := s.renderReviewerLaneTemplate(agentName, actionable, level, workList); rendered != "" {
 		return rendered, ""
 	}
