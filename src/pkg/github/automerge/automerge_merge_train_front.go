@@ -163,10 +163,16 @@ const (
 // whose role counts, or carrying a high-priority label) is
 // mergeTrainClassPriority and every other pull request
 // mergeTrainClassOrdinary, from the hive's one classifier
-// (github.PriorityItemClassifier, Options.PriorityItems). With no
+// (github.PriorityItemClassifier, Options.PriorityItems); a pull request that
+// closes an open priority issue takes that issue's reasons too
+// (hivecommons/hive#26447). With no
 // classifier, or hub.priority_items off, every pull request is ordinary and
 // the order is the one before the classes existed. The end-user reason is an
-// issue's and never applies to a pull request.
+// issue's and does not apply to a pull request directly, only through a
+// closed issue that has it.
+//
+// The tracker stores an inherited reason under its row's spelling of the
+// repository, qualified or bare, so the lookup asks with both.
 //
 // preparationTicketLess, stackTicketLess and the stranded-queue turn read
 // the class. mergeTrainSeatLess, the order of the ready-train seats, does
@@ -179,7 +185,7 @@ func (c *Engine) mergeTrainPriorityClass(owner, repo string, pr *gh.PullRequest)
 	if !classifier.Active() {
 		return mergeTrainClassOrdinary
 	}
-	if len(classifier.Reasons(pr.GetNumber(), labelNames(pr.Labels), false, owner+"/"+repo)) > 0 {
+	if len(classifier.Reasons(pr.GetNumber(), labelNames(pr.Labels), false, owner+"/"+repo, repo)) > 0 {
 		return mergeTrainClassPriority
 	}
 	return mergeTrainClassOrdinary

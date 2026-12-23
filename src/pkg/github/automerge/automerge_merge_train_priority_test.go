@@ -90,3 +90,21 @@ func TestMergeTrainPriorityClass_OffIsOneClass(t *testing.T) {
 		t.Errorf("nil pull request: class = %d, want %d (ordinary)", got, ordinary)
 	}
 }
+
+// A pull request that inherits a priority reason from an issue it closes is
+// the priority class whether the tracker stored the reason under the
+// qualified or the bare repository name (hivecommons/hive#26438).
+func TestMergeTrainPriorityClass_InheritedUnderEitherSpelling(t *testing.T) {
+	for _, key := range []string{"acme/widgets#21", "widgets#21"} {
+		items := func() *hgithub.PriorityItemClassifier {
+			return mergeTrainPriorityTestItems()().WithInherited(map[string][]string{key: {hgithub.PriorityReasonStarred}})
+		}
+		c := New(nil, Options{PriorityItems: items})
+		if got := c.mergeTrainPriorityClass("acme", "widgets", mergeTrainPriorityTestPR(21)); got != mergeTrainClassPriority {
+			t.Errorf("inherited under %q: class = %d, want %d (priority)", key, got, mergeTrainClassPriority)
+		}
+		if got := c.mergeTrainPriorityClass("acme", "widgets", mergeTrainPriorityTestPR(22)); got != mergeTrainClassOrdinary {
+			t.Errorf("inherited under %q, other PR #22: class = %d, want ordinary", key, got)
+		}
+	}
+}
