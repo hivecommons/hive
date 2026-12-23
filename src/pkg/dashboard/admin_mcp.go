@@ -72,6 +72,7 @@ func (s *Server) handleAdminMCP(w http.ResponseWriter, r *http.Request) {
 	adminmcp.NewHandler(provider,
 		// Read per request, so the Settings → Channels switch takes effect on
 		// the next call (write_confirm included) with no restart.
+		adminmcp.WithLogger(s.logger),
 		adminmcp.WithWritesEnabled(s.adminMCPWritesEnabled()),
 		adminmcp.WithWritesUnavailable(s.adminMCPWritesUnavailableReason(provider)),
 		adminmcp.WithActor(provider.user),

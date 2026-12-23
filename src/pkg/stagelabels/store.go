@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/atomicfile"
 )
 
 // DefaultStateDir matches the review swarm's durable data dir (the PVC on a
@@ -705,6 +707,9 @@ type Record struct {
 	// hivecommons/hive#24092). omitzero, so a PR never requeued persists
 	// exactly the bytes it did before.
 	ReworkRequeue ReworkRequeue `json:"rework_requeue,omitzero"`
+	// QueueRelease is an operator's "Release to the fix queue" and what
+	// became of it (queue_release.go, hivecommons/hive#26254).
+	QueueRelease QueueRelease `json:"queue_release,omitzero"`
 	// LentPushRefusedHead is the head at which a push with a key the hub
 	// lent for this PR's rework was refused (SetLentPushRefusedHead,
 	// hivecommons/hive#25022): the hub lends no key for the PR again until
@@ -950,12 +955,22 @@ func NewStore(path string, now func() time.Time) *Store {
 }
 
 // markSeenSaved notes the LastSeen the file now holds for every record.
-// Caller holds s.mu.
+// Keys that have left the store keep their tombstone (see dropTombstone),
+// so a peer pod's stale copy of a record this process dropped is not
+// adopted back by the next merge. Tombstones live in memory only: they are
+// needed for the length of one rollout overlap, not across restarts, and
+// they are replaced the moment the key returns. Caller holds s.mu.
 func (s *Store) markSeenSaved() {
-	s.seenSaved = make(map[string]time.Time, len(s.items))
-	for k, r := range s.items {
-		s.seenSaved[k] = r.LastSeen
+	seen := make(map[string]time.Time, len(s.items)+len(s.seenSaved))
+	for k, at := range s.seenSaved {
+		if _, live := s.items[k]; !live {
+			seen[k] = at
+		}
 	}
+	for k, r := range s.items {
+		seen[k] = r.LastSeen
+	}
+	s.seenSaved = seen
 }
 
 var (
@@ -964,8 +979,12 @@ var (
 )
 
 // Shared returns the process-wide store backed by StatePath, loading it on
-// first use. A missing or unreadable file starts empty: the only effect is
-// that stalled timers restart from this cycle.
+// first use. A missing or unreadable file starts empty, which resets every
+// persisted per-item state the record carries — stall and quiet clocks,
+// regression/stall/entry comment deduplication, nudge counts and caps,
+// adoption and supersession marks, sticky yield flags — not just the stall
+// timers; a torn file is usually a sign two pods wrote it at once, which
+// Save no longer allows (hivecommons/hive#25959).
 func Shared() *Store {
 	sharedOnce.Do(func() {
 		sharedStore = NewStore(StatePath, nil)
@@ -1008,6 +1027,15 @@ func (s *Store) Load() error {
 }
 
 // Save writes the store if anything changed since the last Save/Load.
+//
+// The write is safe across a hosted-spoke rolling update
+// (hivecommons/hive#25959): a rollout runs two pods over one ReadWriteMany
+// /data, so Save first takes a best-effort cross-process lock on the
+// store's lock file, then re-reads the file and merges whatever the other
+// pod persisted since this process's last write (mergeFromDiskLocked), then
+// replaces the file through pkg/atomicfile — a unique temp name, fsync,
+// rename and a directory sync, where the old fixed path+".tmp" let two pods
+// rename each other's partial write into place and publish torn JSON.
 func (s *Store) Save() error {
 	if s == nil || s.path == "" {
 		return nil
@@ -1017,6 +1045,10 @@ func (s *Store) Save() error {
 	if !s.dirty {
 		return nil
 	}
+	if unlock := s.lockStore(); unlock != nil {
+		defer unlock()
+	}
+	s.mergeFromDiskLocked()
 	data, err := json.MarshalIndent(s.items, "", "  ")
 	if err != nil {
 		return err
@@ -1024,11 +1056,7 @@ func (s *Store) Save() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
+	if err := atomicfile.WriteFile(s.path, data, 0o644); err != nil {
 		return err
 	}
 	s.markSeenSaved()
@@ -2880,6 +2908,12 @@ func (r Record) AdoptionForced() (string, bool) {
 // head.
 const StallActionNeedsHuman = "needs-human"
 
+// StallActionNeedsHumanLifted records that the hive lifted its own
+// StallActionNeedsHuman after the adjudicator cleared the head. It keeps the
+// head's fallback budget spent (StallFallbackFor still matches, so no second
+// fallback) and stops the lift from re-running on a stale label view.
+const StallActionNeedsHumanLifted = "needs-human-lifted"
+
 // StallFallbackFor reports the fallback already performed for reason's class
 // on head, if any. An empty or different recorded head does not match: a new
 // revision restarts the stall budget. A record with no head (an issue) is
@@ -3506,6 +3540,7 @@ func (s *Store) Forget(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.items[key]; ok {
+		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 		s.dirty = true
 	}
@@ -3530,6 +3565,7 @@ func (s *Store) forgetStageLocked(key string, r Record) {
 	// an issue that derives no stage for a while (likely-done, blocked)
 	// must not come back offering a direction that was already worked.
 	if r.UnblockedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
+		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 	} else {
 		s.items[key] = Record{UnblockedAt: r.UnblockedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
@@ -3611,6 +3647,7 @@ func (s *Store) Prune(maxAge time.Duration) int {
 			c = trustCutoff
 		}
 		if r.LastSeen.Before(c) {
+			s.dropTombstone(k, now)
 			delete(s.items, k)
 			delete(s.dampener, k)
 			delete(s.dampenerHead, k)

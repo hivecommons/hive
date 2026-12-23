@@ -238,6 +238,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Hub.ValidateReworkAcceptWindow(); err != nil {
 		return err
 	}
+	if err := c.Hub.ValidatePriorityItems(); err != nil {
+		return err
+	}
 	if err := c.Meetings.Validate(); err != nil {
 		return err
 	}
@@ -356,13 +359,22 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.AutoMerge.PRGate.Validate(); err != nil {
 		return err
 	}
+	if err := c.AutoMerge.PROverlap.Validate(); err != nil {
+		return err
+	}
 	if err := c.AutoMerge.ValidateQueueAwareBaseSync(); err != nil {
+		return err
+	}
+	if err := c.AutoMerge.MergeTrain.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.ContributorLane.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.CIAwareness.Validate(); err != nil {
+		return err
+	}
+	if err := c.AutoMerge.CIRerun.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.ContributorTier.Validate(); err != nil {
@@ -526,6 +538,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		if err := validateModePolicies(modeName, mode.Policies); err != nil {
 			return err
 		}
+	}
+	if err := validateClankerCadenceClasses(c.Governor.ClankerCadenceClasses); err != nil {
+		return err
 	}
 	for agentName, ac := range c.Agents {
 		if !ValidateQueueEffect(ac.QueueEffect) {

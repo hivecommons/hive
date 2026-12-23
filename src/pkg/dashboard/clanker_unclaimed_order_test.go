@@ -241,6 +241,60 @@ func TestLaneFanoutCapacityOffersSeveralItems(t *testing.T) {
 	})
 }
 
+// TestUnclaimedLaneOperatorPinLeadsListing pins the REST lane's half of
+// #queue-reorder (hivecommons/hive#26235): the operator's queue pin is the
+// TOP key of the role-work listing, as it already is for the websocket
+// selector (TestSelectTaskHonorsOperatorOrder). A pinned issue the shared
+// order would rank last leads the listing, the operator's order holds among
+// pinned items, and the pin is order only — a pinned item the lane withholds
+// stays withheld.
+func TestUnclaimedLaneOperatorPinLeadsListing(t *testing.T) {
+	// The shared order alone is #1 (end-user) then #2 (older) then #3
+	// (youngest ordinary). The operator drags #3 then #2 to the front.
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "end-user bug", "end_user": true, "age_minutes": float64(5),
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "old ordinary bug", "age_minutes": float64(500),
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(3), "title": "young ordinary bug", "age_minutes": float64(3),
+			"labels": []any{"stage/010-actionable"}},
+	)
+	s.deps.Config.Hub.ContributeQueueOrder = []string{"myorg/repo1#3", "myorg/repo1#2"}
+	resp := readLane(t, s, "alice")
+	if len(resp.Items) != 3 {
+		t.Fatalf("the pin must not change the set: %+v", resp.Items)
+	}
+	want := []int{3, 2, 1}
+	for i, n := range want {
+		if resp.Items[i].Number != n {
+			t.Fatalf("pinned items must lead the listing in the operator's order: item %d = #%d, want #%d (order: %+v)",
+				i, resp.Items[i].Number, n, resp.Items)
+		}
+	}
+
+	// The pin is order only: an issue the operator both pins and holds is
+	// withheld exactly as an unpinned one is, never promoted to offered.
+	held := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "end-user bug", "end_user": true, "age_minutes": float64(5),
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "old ordinary bug", "age_minutes": float64(500),
+			"labels": []any{"stage/010-actionable"}},
+	)
+	held.deps.Config.Hub.ContributeQueueOrder = []string{"myorg/repo1#2"}
+	held.deps.Config.Hub.ContributeQueueHold = []string{"myorg/repo1#2"}
+	resp = readLane(t, held, "alice")
+	if len(resp.Items) != 1 || resp.Items[0].Number != 1 {
+		t.Fatalf("a pinned-but-held issue must stay withheld: items = %+v", resp.Items)
+	}
+	withheldNumbers := map[int]bool{}
+	for _, w := range resp.Withheld {
+		withheldNumbers[w.Number] = true
+	}
+	if !withheldNumbers[2] {
+		t.Fatalf("the pinned-but-held issue must appear as withheld, not offered: %+v", resp.Withheld)
+	}
+}
+
 // Rule A: issues are claimed priority-first, then oldest-first. The priority
 // key is the repository's own rank (github.ActionableIssueRank), reused rather
 // than re-derived, so a labelled priority issue outranks an older ordinary one.

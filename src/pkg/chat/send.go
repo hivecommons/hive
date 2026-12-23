@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/hivecommons/hive/pkg/deliveryhealth"
 )
 
 // Outbound delivery contract (hivecommons/hive#9127).
@@ -67,12 +69,17 @@ func (s *Service) sendChunk(ctx context.Context, content string) bool {
 	for attempt := 1; ; attempt++ {
 		err := s.backend.Send(content)
 		if err == nil {
+			deliveryhealth.RecordSend(deliveryhealth.PathChat, s.backend.Name(), deliveryhealth.OutcomeSent, "")
 			return true
 		}
 		var retryable *RetryableError
 		if !errors.As(err, &retryable) || attempt >= maxSendAttempts {
 			s.logger.Warn("chat send failed; message dropped",
 				"backend", s.backend.Name(), "attempt", attempt, "error", err)
+			// The Warn above is the only log line; the counter and the
+			// failure streak are what /metrics and the health check read
+			// (hivecommons/hive#26056).
+			deliveryhealth.RecordSend(deliveryhealth.PathChat, s.backend.Name(), deliveryhealth.OutcomeDropped, err.Error())
 			return true
 		}
 		wait := retryable.RetryAfter

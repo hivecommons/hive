@@ -1,6 +1,6 @@
 # Hive Security Self-Assessment
 
-Last reviewed: 2026-10-23
+Last reviewed: 2026-12-22
 
 ## Table of contents
 
@@ -119,7 +119,7 @@ This document provides the CNCF TAG-Security with an initial understanding of Hi
 
 ### Security relevant
 
-* **`ioscan` input scanner.** On by default. It uses fixed rules to catch prompt-injection text in issues, comments and files before an agent reads them. It reads a whole issue or PR thread as one unit, so an attack split across comments is caught. It undoes common disguises (base64, hex, HTML entities, rot13) before matching, and a bug report that only quotes an attack phrase is no longer redacted. For text from strangers, any rule that fires withholds the text; the hive's own accounts and repo members get more leeway. In our own test of 82 attack samples it withheld 90%, and it wrongly redacted one of 18 harmless samples ([red-team results](ioscan-red-team.md)). Rules match phrasings, so a new paraphrase can still get through. From L4 up a model-based classifier also scores the text; at L5–L6 the text is withheld if that classifier cannot answer. Text beyond the classifier's per-pass call limit or daily quota is not scored: at L5–L6 it is withheld like text the classifier could not answer, and below that it passes on with an audit-log entry. Nobody outside the project has tested any of this yet.
+* **`ioscan` input scanner.** On by default. It uses fixed rules to catch prompt-injection text in issues, comments and files before an agent reads them. It reads a whole issue or PR thread as one unit, so an attack split across comments is caught. It undoes common disguises (base64, hex, HTML entities, rot13) before matching, and a bug report that only quotes an attack phrase is no longer redacted. For text from strangers, any rule that fires withholds the text; the hive's own accounts and repo members get more leeway. In our own test of 87 attack samples it withheld 91%, and it wrongly redacted one of 19 harmless samples ([red-team results](ioscan-red-team.md)). Rules match phrasings, so a new paraphrase can still get through. From L4 up a model-based classifier also scores the text; at L5–L6 the text is withheld if that classifier cannot answer. Text beyond the classifier's per-pass call limit or daily quota is not scored: at L5–L6 it is withheld like text the classifier could not answer, and below that it passes on with an audit-log entry. Nobody outside the project has tested any of this yet.
 * **Canaries.** On by default. Each task gets its own fake secret planted in the prompt. If that string shows up in anything the agent sends out, the agent was tricked into leaking it; Hive logs the event and, at L5–L6, blocks the request. The check undoes the encodings it knows about (base64, hex, percent, reversed, split), so a new encoding gets through. `git push` content cannot be scanned; it is refused outright only at the two strictest levels (L5–L6).
 * **`fail_mode`.** `open` (redact) at L1–L4, `closed` (block) at L5–L6; an explicit setting overrides either. `closed` turns every false positive into a stalled task.
 * **Trajectory review.** A second model compares an agent's stated intent with its recent transcript and can pause it. Advisory only; fails open.
@@ -152,7 +152,7 @@ Hive holds no formal certification (SOC 2, ISO 27001, FIPS). It holds the [OpenS
 
 ### Ecosystem
 
-Hive works with GitHub and GitHub Enterprise (GitLab and Gitea adapters exist but are not production-ready), takes work from GitHub Issues, GitHub Projects, Linear and Jira (a core design goal is to be work-source agnostic, so any tracker can feed the same agents), with the Claude Code, GitHub Copilot, Codex, Antigravity, Goose and Bob CLIs, and with self-hosted inference gateways such as LiteLLM, vLLM, llm-d and watsonx. It is used in production by Hive Commons itself (Hive maintains the `hivecommons/hive` repository and the other Hive Commons projects), KubeStellar Console, tunaos.org and Project Bluefin (see Case studies). Hive is a CNCF Sandbox project ([cncf/sandbox#516](https://github.com/cncf/sandbox/issues/516)).
+Hive works with GitHub and GitHub Enterprise (GitLab and Gitea adapters exist but are not production-ready), takes work from GitHub Issues, GitHub Projects, Linear and Jira (a core design goal is to be work-source agnostic, so any tracker can feed the same agents), with the Claude Code, GitHub Copilot, Codex, Antigravity, Goose and Bob CLIs, and with self-hosted inference gateways such as LiteLLM, vLLM, llm-d and watsonx. It is used in production by Hive Commons itself (Hive maintains the `hivecommons/hive` repository and the other Hive Commons projects), KubeStellar Console and Project Bluefin (see Case studies); tunaos.org ran a self-hosted production hive until 2026-12-17, when the fleet moved to the hive-lite community fork ([#24964](https://github.com/hivecommons/hive/issues/24964)). Hive is a CNCF Sandbox project ([cncf/sandbox#516](https://github.com/cncf/sandbox/issues/516)).
 
 ## Security issue resolution
 
@@ -195,7 +195,7 @@ Passing badge held since 2026-08-27 ([project 14261](https://www.bestpractices.d
 
 ### Case studies
 
-* **tunaos.org** runs a self-hosted hub with two spokes at L5/L6 across 43 repositories, the levels at which agents may merge ([#5773](https://github.com/hivecommons/hive/issues/5773)).
+* **tunaos.org** ran a self-hosted hub with two spokes at L5/L6 across 43 repositories, the levels at which agents may merge ([#5773](https://github.com/hivecommons/hive/issues/5773)), until 2026-12-17, when the fleet moved to the hive-lite community fork ([#24964](https://github.com/hivecommons/hive/issues/24964)).
 * **Project Bluefin** runs a self-managed hive over `projectbluefin/dakota` and related repositories, documented by the adopter at [docs.projectbluefin.io/factory](https://docs.projectbluefin.io/factory/).
 * **KubeStellar Console** is maintained end to end by Hive agents: triage, fixes, review and merge.
 

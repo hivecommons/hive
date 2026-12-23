@@ -30,6 +30,16 @@ these scripts were written for they remain the supported path.
 also generates a project-specific `hive.yaml` and `.env` for a chosen ACMM
 level. It is the fastest way from a fresh Ubuntu 24.04 LXC to a running hive.
 
+Credentials never go on the command line: the GitHub PAT is read from the
+`HIVE_GITHUB_TOKEN` environment variable (the dashboard token and Anthropic
+key from `HIVE_DASHBOARD_TOKEN` and `ANTHROPIC_API_KEY`), and a terminal run
+with no token supplied prompts for it quietly instead of failing. The
+`--gh-token`-style flags remain as an escape hatch for automation that cannot
+set environment variables, but each use warns — a secret passed as a flag is
+world-readable in `ps(1)` for the whole install and is saved verbatim in the
+operator's shell history
+([#26058](https://github.com/hivecommons/hive/issues/26058)).
+
 **Docker-only.** It installs Docker Engine and the Compose plugin, builds or
 pulls the image, and drives the stack with `docker compose`. It predates
 `HIVE_DEPLOY_RUNTIME` (#4205) and has no concept that a runtime choice exists,
@@ -56,6 +66,12 @@ capability drop), then starts SSH. Tunable flags include `--ctid`, `--hostname`,
 Compose plugin, clones the `v4` branch (override with `HIVE_BRANCH`) to
 `/opt/hive`, builds the Hive image, and writes `/opt/hive/.env` with
 placeholders for GitHub, dashboard, model, and notification credentials.
+
+`create-lxc.sh` prints the in-container bootstrap command fetching that script
+at an immutable release tag (`BOOTSTRAP_REF`, defaulting to the current
+release) rather than a mutable branch ref, so the revision that runs as root
+is fixed and auditable; override it per-run with `BOOTSTRAP_REF=<tag-or-sha>`
+([#26007](https://github.com/hivecommons/hive/issues/26007)).
 
 Use this path when you operate Hive on Proxmox or another LXC-first host and want
 a lightweight VM-like container that still runs the normal Docker Compose

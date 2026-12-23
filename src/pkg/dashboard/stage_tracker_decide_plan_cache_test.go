@@ -106,6 +106,45 @@ func TestDelegatedPlanCacheBounded(t *testing.T) {
 	}
 }
 
+// The detached gather runs on its own goroutine, so a panic in it must not
+// take the dashboard down (net/http absorbed panics for request-scoped
+// gathers): the flight answers with the panic as its error, unregisters
+// itself, and the next request starts a fresh gather.
+func TestDelegatedPlanFlightRecoversPanic(t *testing.T) {
+	var c delegatedPlanCache
+	f, joined := c.flight("k", func() (*delegatedDecisionPlan, int, error) {
+		panic("boom")
+	})
+	if joined {
+		t.Fatal("the first caller starts the gather, it does not join one")
+	}
+	<-f.done
+	if f.err == nil || !strings.Contains(f.err.Error(), "boom") {
+		t.Fatalf("flight err = %v, want the panic recorded as the gather's error", f.err)
+	}
+	if f.plan != nil || f.attempts != 0 {
+		t.Fatalf("a panicked gather has no answer: %+v %d", f.plan, f.attempts)
+	}
+	c.mu.Lock()
+	_, stillInFlight := c.flights["k"]
+	c.mu.Unlock()
+	if stillInFlight {
+		t.Fatal("the panicked flight stayed registered")
+	}
+	ran := false
+	f2, joined := c.flight("k", func() (*delegatedDecisionPlan, int, error) {
+		ran = true
+		return &delegatedDecisionPlan{Number: 8}, 1, nil
+	})
+	if joined {
+		t.Fatal("the next request must start a fresh gather, not join the panicked one")
+	}
+	<-f2.done
+	if !ran || f2.err != nil || f2.plan.Number != 8 {
+		t.Fatalf("the fresh gather did not answer: ran=%v err=%v plan=%+v", ran, f2.err, f2.plan)
+	}
+}
+
 // The app-wide Server-Timing wrapper adds its metric beside the handler's
 // own instead of overwriting it.
 func TestServerTimingKeepsHandlerMetrics(t *testing.T) {
@@ -319,6 +358,37 @@ func TestStageTrackerDelegatePreviewSkeletonPrefetch(t *testing.T) {
   assert.strictEqual(await stageTrackerActionPayload([item], 'decide:delegate'), null);
   assert.deepStrictEqual(dialogs.map(d => d.kind), ['plan-error']);
   assert.ok(dialogs[0].cfg.html.includes('Could not preview o/r#4: Hive Commons could not read it from GitHub.') && dialogs[0].cfg.html.includes('Retry'), dialogs[0].cfg.html);
+
+  // "Still reading" (reason slow) is the server's budget running out with
+  // its gather still going: the click asks again, joining that gather,
+  // rewrites the open skeleton's loading line, and shows the plan when it
+  // lands instead of failing the preview.
+  posts.length = 0; dialogs.length = 0;
+  const stillReading = { ok: false, status: 424, json: async () => ({ error: 'still reading o/r#4 from GitHub after 3s', reason: 'slow', retryable: true, hint: 'The hive is still reading.', hive: 'Hive Commons' }) };
+  let slowLeft = 2;
+  reply = () => (slowLeft-- > 0 ? stillReading : { ok: true, status: 200, json: async () => plan });
+  const loadingLine = { innerHTML: 'Asking the hive…' };
+  const notices = [];
+  const prevQuery = document.querySelectorAll;
+  document.querySelectorAll = sel => { notices.push(sel); return [loadingLine]; };
+  assert.deepStrictEqual(await stageTrackerActionPayload([item], 'decide:delegate'), { chosen: 'Let hive do that · previewed approve' });
+  assert.strictEqual(posts.length, 3, 'two slow answers, then the plan');
+  assert.deepStrictEqual(notices, ['.ham-plan-skeleton .ham-plan-loading', '.ham-plan-skeleton .ham-plan-loading']);
+  assert.ok(loadingLine.innerHTML.includes(STAGE_TRACKER_PLAN_SLOW_CAPTION) && loadingLine.innerHTML.includes('toast-spinner'), loadingLine.innerHTML);
+  assert.deepStrictEqual(dialogs.map(d => d.kind), ['plan']);
+  // The repeats are bounded: a forge that stays slow ends in the inline
+  // error, which says the hive is still reading and offers Retry.
+  posts.length = 0; dialogs.length = 0;
+  reply = () => stillReading;
+  assert.strictEqual(await stageTrackerActionPayload([item], 'decide:delegate'), null);
+  assert.strictEqual(posts.length, 1 + STAGE_TRACKER_PLAN_SLOW_RETRIES);
+  assert.deepStrictEqual(dialogs.map(d => d.kind), ['plan-error']);
+  assert.ok(dialogs[0].cfg.html.includes('Could not preview o/r#4 yet: Hive Commons is still reading it from GitHub.') && dialogs[0].cfg.html.includes('The hive is still reading.') && dialogs[0].cfg.html.includes('Retry'), dialogs[0].cfg.html);
+  document.querySelectorAll = prevQuery;
+  // No open preview (a prefetch), or a root that cannot be queried:
+  // nothing to rewrite.
+  assert.strictEqual(stageTrackerDelegatePlanSlowNotice({ querySelectorAll: () => [] }), 0);
+  assert.strictEqual(stageTrackerDelegatePlanSlowNotice({}), 0);
 
   // Only an enabled Let hive decide (or one in a submenu) prefetches from the menu.
   assert.strictEqual(stageTrackerMenuOffersDelegate([{ id: 'decide:approve' }, { id: 'more', submenu: [{ id: 'decide:delegate' }] }]), true);

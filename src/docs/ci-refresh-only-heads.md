@@ -1,7 +1,7 @@
 # Refresh-only heads: which CI jobs skip a base refresh
 
 Repositories governed by `auto_merge.require_current_base` (see
-[Final base preparation](hive-merge.md#final-base-preparation-one-refresh-owner-no-ready-work-blockade))
+[Base refresh on the merge train](hive-merge.md#base-refresh-on-the-merge-train-one-refresh-owner-no-ready-work-blockade))
 get their behind pull requests refreshed by the hive App: an update-branch
 merge commit, "Merge branch 'v5' into ...", authored by the App and signed by
 GitHub. Each refresh is a new head, so every pull_request workflow runs again.
@@ -98,5 +98,5 @@ negative case); it runs in the `PR Auto-update Regression Tests` workflow.
 
 ## Related
 
-- [Final base preparation](hive-merge.md#final-base-preparation-one-refresh-owner-no-ready-work-blockade): who refreshes a behind PR and when.
+- [Base refresh on the merge train](hive-merge.md#base-refresh-on-the-merge-train-one-refresh-owner-no-ready-work-blockade): who refreshes a behind PR and when.
 - [CI runner labels](ci-runner-labels.md): where these jobs run.
