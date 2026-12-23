@@ -33,17 +33,30 @@ func evidenceHub(t *testing.T, issue int, at, now time.Time) (*ContributeWSHub, 
 	hub.mu.Lock()
 	hub.connections["conn-a"] = conn
 	hub.mu.Unlock()
-	// Taken at "at", renewed at now: ClaimedAt stays put (a renewal never
-	// moves it), ExpiresAt moves out — a claim kept alive by its holder's
-	// presence, exactly the shape the rule bounds.
+	// Taken at "at", renewed to stay live at "now": ClaimedAt stays put (a
+	// renewal never moves it), ExpiresAt moves out — a claim kept alive by
+	// its holder's presence, exactly the shape the rule bounds. The renewals
+	// step along inside the 30-minute contributor TTL, the way the progress
+	// pings that held the 20-hour claim did: one clock jump from "at" to
+	// "now" would let the TTL lapse in between, and the claim at "now" would
+	// be a fresh one with a fresh ClaimedAt instead of a renewal.
 	reaperSeedClaim(t, l, &at, issue, identityOf(conn), "worker", "a")
-	l.SetNow(func() time.Time { return now })
-	if res, err := l.Claim(claims.Request{
-		Repo: "myorg/repo1", Issue: issue, Holder: "worker", HolderID: identityOf(conn),
-		Kind: claims.KindContributor, Session: "a",
-	}); err != nil || res.Outcome != claims.OutcomeRenewed {
-		t.Fatalf("renew claim #%d: outcome=%v err=%v", issue, res.Outcome, err)
+	renew := func(when time.Time) {
+		t.Helper()
+		l.SetNow(func() time.Time { return when })
+		res, err := l.Claim(claims.Request{
+			Repo: "myorg/repo1", Issue: issue, Holder: "worker", HolderID: identityOf(conn),
+			Kind: claims.KindContributor, Session: "a",
+		})
+		if err != nil || res.Outcome != claims.OutcomeRenewed {
+			t.Fatalf("renew claim #%d at %v: outcome=%v err=%v", issue, when, res.Outcome, err)
+		}
 	}
+	step := claims.DefaultContributorTTL / 2
+	for when := at.Add(step); when.Before(now); when = when.Add(step) {
+		renew(when)
+	}
+	renew(now)
 	return hub, s, l, conn
 }
 
