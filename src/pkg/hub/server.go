@@ -3350,7 +3350,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// per-SHA image, whether or not the channel carries it, so a roll never
 	// rides the moving channel tag (#10719, #26212). Switching it back now would
 	// roll the pod a second time onto that moving tag; the next upgrade patches
-	// SHA -> SHA in a single roll and never returns to the channel tag. The
+	// SHA → SHA in a single roll and never returns to the channel tag. The
 	// sent-pin record is in memory only, so after a hub restart this guard is
 	// gone and the re-arm below moves a settled follower back onto the channel
 	// tag once.

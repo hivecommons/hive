@@ -361,8 +361,9 @@ func UpgradeSelfToSHA(logger *slog.Logger, targetSHA string) (needsRestart bool,
 // (spokeReleaseChannel's SHA-tag fallback), so the next upgrade is the same
 // one-roll SHA → SHA patch — one roll per upgrade, now a deterministic one.
 //
-// Anything else (another channel mid-switch, a branch tag, a digest) is not
-// handled here and falls through to the existing logic.
+// Anything else (another channel mid-switch, a branch tag, a digest, or a
+// SHA-tagged follower whose target is not a per-SHA tag) is not handled here
+// and falls through to the existing logic.
 func upgradeSelfOnChannelTag(logger *slog.Logger, current, channel, targetSHA string) (handled, needsRestart bool, err error) {
 	if strings.Contains(current, "@") {
 		return false, false, nil
@@ -390,6 +391,7 @@ func upgradeSelfOnChannelTag(logger *slog.Logger, current, channel, targetSHA st
 		needsRestart, err = upgradeSelfMutableToSHA(logger, current, targetSHA)
 		return true, needsRestart, err
 	}
+	// SHA-tagged follower with a non-SHA target: nothing to pin to; fall through.
 	return false, false, nil
 }
 
