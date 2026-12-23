@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.374.6)
+
+### Fixed
+
+- The open-PR guard's listing refused below the GitHub API critical reserve (or shed by the pacing transport, or answered with a GitHub rate limit) now logs a Debug deferral instead of a WARN: the guard still admits the claim on ledger evidence alone, but a sustained API budget crunch no longer files an `open_pr_guard_listing_failed` fleet report once per failure window — the same stand-down the verify-close sweep already applies; other listing failures still report ([#26393](https://github.com/hivecommons/hive/issues/26393)).
+
 ## 2026-12-23 (v6.374.5)
 
 ### Fixed
