@@ -361,7 +361,7 @@ func (c *Engine) nativeQueueChangesRequested(ctx context.Context, pr *gh.PullReq
 	if err == nil {
 		return "", nil
 	}
-	if reason, ok := mergeGateSkipReason(err); ok {
+	if reason, ok := c.mergeGateRefusalReason(ctx, owner, name, pr.GetNumber(), pr.GetHead().GetSHA(), err); ok {
 		return reason, nil
 	}
 	return nativeQueueReasonRead, err

@@ -717,6 +717,10 @@ COPY bin/agent-launch.sh /usr/local/bin/
 # command names it; the default ENTRYPOINT below is unchanged.
 COPY bin/clanker-broker.js bin/reviewer-farm.sh bin/reviewer-claim.sh bin/hive-pr-read.sh bin/hive-review-verdict.sh /usr/local/bin/
 COPY src/policies/reviewer-queue.md /usr/local/share/hive/policies/
+# The brokered scanner worker (HIVE_BROKERED_ROLE=scanner) runs from the same
+# image; hive-pr-cover-gh.sh is what it puts in front of gh outside broker mode.
+COPY bin/scanner-worker.sh bin/hive-pr-cover-gh.sh /usr/local/bin/
+COPY src/policies/scanner.md /usr/local/share/hive/policies/
 COPY bin/gh-wrapper.sh /usr/local/bin/gh
 COPY bin/hive-config.sh /usr/local/bin/
 # hivecommons/hive#10299: the contributor's own quota reading publisher. The

@@ -6572,6 +6572,181 @@
         }
       }
     },
+    "/api/clankers/roster": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Live Clanker roster: every instance and what it holds now",
+        "description": "The rows of the dashboard's All agents Clanker section, built at request time from three live records and nothing else: the websocket hub's connections and the tasks dispatched to each (relay rows), the presence table (external rows), and the lane claim ledger, which decides what an external instance holds. Where a worker's heartbeat and the ledger disagree the ledger's item is shown and the row's mismatch says how. It never reads the status snapshot, never waits on the status lock, never builds the stage tracker and never calls a forge, so it answers in milliseconds while /api/status is slow; the dashboard polls it every few seconds and shows its own freshness. An instance leaves on a presence sign-off, when its heartbeat lifetime lapses, or as soon as its socket closes. count and groups are counted from agents. The status payload's clankerAgents carries the same rows. Never cached (Cache-Control: no-store).",
+        "responses": {
+          "200": {
+            "description": "The live roster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When this answer was built; the rows are read at that moment."
+                    },
+                    "count": {
+                      "type": "integer",
+                      "description": "Number of instance rows in agents."
+                    },
+                    "mismatches": {
+                      "type": "integer",
+                      "description": "Rows whose heartbeat and claim ledger disagree."
+                    },
+                    "groups": {
+                      "type": "array",
+                      "description": "One entry per role and login, with the number of rows agents carries for it.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string"
+                          },
+                          "login": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "login": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "transport": {
+                            "type": "string",
+                            "description": "relay (a live websocket connection) or external (a presence heartbeat)."
+                          },
+                          "instance": {
+                            "type": "string",
+                            "description": "External rows: the worker's presence instance."
+                          },
+                          "instanceId": {
+                            "type": "string",
+                            "description": "Relay rows: contributor id plus a one-based ordinal; a display label."
+                          },
+                          "state": {
+                            "type": "string",
+                            "description": "working, remediating, reviewing, delivering, claiming, idle or connecting."
+                          },
+                          "phase": {
+                            "type": "string",
+                            "description": "External rows: the worker's own phase word, verbatim."
+                          },
+                          "since": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the instance connected or first announced itself."
+                          },
+                          "lastSeen": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the instance was last heard from."
+                          },
+                          "expiresAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "External rows: when the heartbeat lapses and the row disappears."
+                          },
+                          "claimInstance": {
+                            "type": "string",
+                            "description": "External rows: the instance the worker sends on lane claims, when its heartbeat names one."
+                          },
+                          "mismatch": {
+                            "type": "string",
+                            "description": "Set when the heartbeat and the claim ledger disagree about what the instance holds; says how."
+                          },
+                          "notAuthorized": {
+                            "type": "boolean"
+                          },
+                          "authorizationReason": {
+                            "type": "string"
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "kind": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "headSha": {
+                                  "type": "string",
+                                  "description": "The head an external worker reported it is working at."
+                                },
+                                "since": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "description": "When the instance took the item up: dispatch time (relay), claim time (ledger) or first heartbeat naming it (presence)."
+                                },
+                                "source": {
+                                  "type": "string",
+                                  "description": "dispatch, ledger or presence: the record the item came from."
+                                },
+                                "claimState": {
+                                  "type": "string",
+                                  "description": "External rows: live when a live lane claim of this instance backs the item, none when none does."
+                                },
+                                "claimedAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "claimExpiresAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "claimHolder": {
+                                  "type": "string",
+                                  "description": "The ledger's holder of the item (login#instance)."
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/status": {
       "get": {
         "tags": [
@@ -16570,6 +16745,11 @@
                     "type": "string",
                     "enum": ["", "contributor", "trusted", "merger"],
                     "description": "Lowest trust tier lent a push key: contributor, trusted (default) or merger. Empty restores the default."
+                  },
+                  "workflow_mode": {
+                    "type": "string",
+                    "enum": ["", "simple", "detailed"],
+                    "description": "hub.workflow_mode: detailed (default) keeps every hold its own setting describes; simple offers every item that needs work to all workers unless a live claim holds it. Empty restores the default."
                   },
                   "priority_items_enabled": {
                     "type": "boolean",
@@ -27847,6 +28027,10 @@
                         "state": {
                           "type": "string",
                           "description": "The worker's own word for its progress."
+                        },
+                        "head_sha": {
+                          "type": "string",
+                          "description": "Optional: the head the worker is working at, a hex object name of 7 to 64 characters."
                         }
                       },
                       "required": [
@@ -27862,6 +28046,14 @@
                     "minimum": 30,
                     "maximum": 900,
                     "default": 120
+                  },
+                  "phase": {
+                    "type": "string",
+                    "description": "Optional: the worker's one word for where it is in its turn (idle, claiming, reviewing, delivering). Display only. Set by a heartbeat that names it or replaces items; a lease-only refresh leaves it."
+                  },
+                  "claim_instance": {
+                    "type": "string",
+                    "description": "Optional: the instance this worker sends on its lane claims (the claim holder is login#claim_instance), when it differs from the presence instance. Lets the roster pair the row with the claim ledger exactly. Display only."
                   }
                 },
                 "required": [
