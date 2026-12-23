@@ -443,6 +443,13 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		// label with no open PR as verified done (#26500), so its decision
 		// drives the same ask and the two ladders cannot disagree.
 		return decisionForVerifyClose(it, held)
+	case it.Kind == "issue" && it.likelyDone:
+		// The hive marked it likely done and left it without a stage on
+		// purpose (hivecommons/hive#26579): a merged PR awaits a person's
+		// confirmation, so the row the caption calls the maintainer's move
+		// carries that lead (Close, one click) instead of only the generic
+		// danger entry in the ⋯ menu.
+		return decisionForLikelyDoneIssue(it, held)
 	case it.Kind == "issue" && it.Mirrored:
 		// The issue rides its covering PR; the PR's own row (nested under
 		// the issue) carries the decision.
