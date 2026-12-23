@@ -436,12 +436,6 @@ func (p *mergeTrainPlan) group(number int) (*mergeTrainGroup, bool) {
 	return g, ok
 }
 
-// isSibling reports whether number waits behind a front this pass.
-func (p *mergeTrainPlan) isSibling(number int) bool {
-	g, ok := p.group(number)
-	return ok && g.Front() != number && !p.stacked(g.Base)
-}
-
 // isFront reports whether number leads a train this pass.
 func (p *mergeTrainPlan) isFront(number int) bool {
 	g, ok := p.group(number)

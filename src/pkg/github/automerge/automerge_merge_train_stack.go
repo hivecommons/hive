@@ -371,6 +371,9 @@ func (c *Engine) mergeTrainStackGate(ctx context.Context, owner, repo, base stri
 			return "", true, nil
 		}
 	case mergestack.StateEjected:
+		// Written on every evaluation: the seat planner, which runs before
+		// it, knows only that the lane called the head red.
+		c.stageStoreOrShared().NoteTrainEjected(stagelabels.Key(owner+"/"+repo, number), head, mergeTrainStackEjectNote(status), now)
 		return requiredCheckFailingPrefix + status.Check, true, nil
 	case mergestack.StateUnsupported, mergestack.StatePaused, mergestack.StateNoChecks:
 		return fallBack(status.State + ": " + status.Check)
@@ -454,8 +457,7 @@ func (c *Engine) mergeTrainStackRecheckTickets(ctx context.Context, owner, repo,
 	}
 }
 
-// mergeTrainStackReport logs what a pass did, with the base's totals, and
-// puts an ejection on the member's row.
+// mergeTrainStackReport logs what a pass did, with the base's totals.
 func (c *Engine) mergeTrainStackReport(owner, repo, base string, st mergestack.Stack, events []mergestack.Event) {
 	m := st.Metrics
 	for _, e := range events {
@@ -469,15 +471,12 @@ func (c *Engine) mergeTrainStackReport(owner, repo, base string, st mergestack.S
 		default:
 			c.info("merge train stack", args...)
 		}
-		if e.Kind == "eject" {
-			c.stageStoreOrShared().NoteTrainEjected(stagelabels.Key(owner+"/"+repo, e.Number), st.Excluded[e.Number].Head, mergeTrainStackEjectNote(e), c.now())
-		}
 	}
 }
 
 // mergeTrainStackEjectNote is the row's sentence for an ejection.
-func mergeTrainStackEjectNote(e mergestack.Event) string {
-	note := "required check " + e.Detail + " failed on the merge result"
+func mergeTrainStackEjectNote(e mergestack.Status) string {
+	note := "required check " + e.Check + " failed on the merge result"
 	if len(e.OnTopOf) == 0 {
 		return note
 	}
@@ -593,6 +592,12 @@ func (c *Engine) noteMergeTrainStackHeadPush(owner, repo string, number int) {
 // stacked reports whether base's ready members are ordered by the stack this
 // pass: the train's seats then keep none of them from being evaluated.
 func (p *mergeTrainPlan) stacked(base string) bool { return p != nil && p.stackedBases[base] }
+
+// isSibling reports whether number waits behind a front this pass.
+func (p *mergeTrainPlan) isSibling(number int) bool {
+	g, ok := p.group(number)
+	return ok && g.Front() != number && !p.stacked(g.Base)
+}
 
 // mergeTrainStackPlan marks the bases of prs the stack serves this pass (a
 // paused base goes back to seats), or cleans up after a stack that is off.

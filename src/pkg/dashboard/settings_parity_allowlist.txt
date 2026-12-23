@@ -233,6 +233,14 @@ auto_merge.merge_train.front_max_passes # unrelated pull requests that may merge
 auto_merge.merge_train.max_concurrent_refreshes # disjoint merge-train fronts refreshing side by side per base (#26258); yaml-only
 auto_merge.merge_train.refreshed_seat_window # how long a train seat follows a head the hive refreshed (#26252, #26258); yaml-only
 auto_merge.merge_train.skip_disjoint_refresh # merge as tested when the base moved only in files the PR does not touch (#26258); yaml-only
+auto_merge.merge_train.stack.check_every # how often a stack's refs and base are read (#26315); yaml-only
+auto_merge.merge_train.stack.depth # merge-train members tested at once on throwaway refs (#26315); yaml-only
+auto_merge.merge_train.stack.max_per_repo # bases of one repository with a stack at the same time (#26315); yaml-only
+auto_merge.merge_train.stack.proof_timeout # how long a ref may wait for its required checks (#26315); yaml-only
+auto_merge.merge_train.stack.repos[].depth # per-repository stack depth (#26315); yaml-only
+auto_merge.merge_train.stack.repos[].repo # repository that opted in to stack testing (#26315); yaml-only
+auto_merge.merge_train.stack.repos[].required_checks[] # checks that prove a ref (#26315); yaml-only
+auto_merge.merge_train.stack.rerun_failed # test a failed ref once more before ejecting its member (#26315); yaml-only
 auto_merge.branch_updates.merge_ready_only_on_strict_base # strict bases update only merge-ready PRs, one at a time (#26219); yaml-only
 auto_merge.ci_awareness.enabled # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.lookback_runs # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
