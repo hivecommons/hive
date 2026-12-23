@@ -160,6 +160,15 @@ test('hive: reviewer routes are forwarded with the broker token, never the calle
     assert.ok(!JSON.stringify(got.headers).includes(CALLER_TOKEN));
   }
   assert.equal(f.hive.seen[0].url, '/api/contribute/role-trust?role=reviewer');
+  // A duplicated field reaches the hive once, with the value that was checked.
+  const dup = await call(f.broker.url, 'POST', '/hive/api/contribute/role-work/claim',
+    { body: '{"role":"scanner","repo":"other/repo","role":"reviewer","repo":"acme/widget","number":9}' });
+  assert.equal(dup.status, 200);
+  assert.equal(f.hive.seen[4].body, '{"role":"reviewer","repo":"acme/widget","number":9}');
+  const override = await call(f.broker.url, 'GET', '/hive/api/contribute/review-queue',
+    { headers: { 'x-http-method-override': 'DELETE' } });
+  assert.equal(override.status, 200);
+  assert.equal(f.hive.seen[5].headers['x-http-method-override'], undefined);
   assert.equal(JSON.parse(f.hive.seen[1].body).number, 7);
 });
 
@@ -197,6 +206,15 @@ test('hive: other routes, other roles and other repositories are refused before 
   }
   const notJson = await call(f.broker.url, 'POST', '/hive/api/contribute/role-work/claim', { body: 'role=reviewer' });
   assert.equal(notJson.status, 400);
+  // A decoder that matches field names without regard to case must not be
+  // handed a second role or repository beside the checked one.
+  for (const body of [
+    '{"role":"reviewer","Role":"scanner","repo":"acme/widget","number":1}',
+    '{"role":"reviewer","repo":"acme/widget","REPO":"other/repo","number":1}',
+  ]) {
+    const got = await call(f.broker.url, 'POST', '/hive/api/contribute/role-work/claim', { body });
+    assert.equal(got.status, 400, `${body} answered ${got.status}`);
+  }
   assert.equal(f.hive.seen.length, 0, 'the hive must not see a refused request');
 });
 

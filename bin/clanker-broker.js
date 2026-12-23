@@ -78,6 +78,8 @@ const UPSTREAM_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const GIT_BASIC_USER = 'x-access-token';
 const MAX_PORT = 65535;
 const GIT_UPLOAD_PACK = 'git-upload-pack';
+// The body fields the hive routes are checked on.
+const INSPECTED_BODY_FIELDS = ['role', 'repo'];
 
 const STATUS_BAD_REQUEST = 400;
 const STATUS_FORBIDDEN = 403;
@@ -121,6 +123,9 @@ const DROPPED_REQUEST_HEADERS = new Set([
   'host', 'connection', 'keep-alive', 'proxy-connection', 'te', 'trailer',
   'transfer-encoding', 'upgrade', 'forwarded', 'x-forwarded-for',
   'x-forwarded-host', 'x-forwarded-proto', 'accept-encoding', 'content-length',
+  // An upstream that honours a method override would turn an allowed GET
+  // into a write the allowlist never saw.
+  'x-http-method-override', 'x-http-method', 'x-method-override',
 ]);
 const DROPPED_RESPONSE_HEADERS = new Set([
   'set-cookie', 'connection', 'keep-alive', 'transfer-encoding', 'trailer',
@@ -390,6 +395,17 @@ async function planHive(cfg, req, target, rest) {
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { status: STATUS_BAD_REQUEST, reason: 'the request body must be a JSON object' };
     }
+    // The hive decodes JSON with case-insensitive field names, so "Role" or
+    // "REPO" beside the checked field could carry a second value past the
+    // checks below. Such a key is refused, and the body is re-serialised so
+    // the hive decodes exactly the object that was checked (no duplicate
+    // keys, no bytes the parser skipped).
+    for (const key of Object.keys(parsed)) {
+      if (INSPECTED_BODY_FIELDS.includes(key.toLowerCase()) && !INSPECTED_BODY_FIELDS.includes(key)) {
+        return { status: STATUS_BAD_REQUEST, reason: `the request body field "${key.toLowerCase()}" must be spelled in lower case` };
+      }
+    }
+    body = Buffer.from(JSON.stringify(parsed));
   }
   if (route.role) {
     const named = route.role === 'query' ? query.getAll('role') : [parsed.role];
