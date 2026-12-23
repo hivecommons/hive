@@ -200,6 +200,10 @@ func (a *strictBaseAPI) server(t *testing.T) *httptest.Server {
 				runs = append(runs, map[string]string{"name": "build", "status": "completed", "conclusion": "success"})
 			}
 			encode(map[string]any{"total_count": len(runs), "check_runs": runs})
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/commits/") && strings.Count(path, "/") == 5:
+			// The front's refreshed head, read to tell the hive's refresh from
+			// a push (hivecommons/hive#26258). No parents: not judgeable.
+			encode(map[string]any{"sha": strings.TrimPrefix(path, "/repos/acme/widget/commits/"), "parents": []any{}})
 		case r.Method == http.MethodGet && path == "/repos/acme/widget/actions/runs":
 			encode(map[string]any{"total_count": 0, "workflow_runs": []any{}})
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/compare/main..."):
@@ -310,8 +314,10 @@ func TestStrictBaseUpdatesOneMergeReadyPullRequestAtATime(t *testing.T) {
 	}
 	for _, n := range []int{12, 13} {
 		// The row keeps saying why it waits and behind which pull request.
-		if reasons[n] != preparationQueued(11) {
-			t.Fatalf("approved PR %d reason = %q, want %q", n, reasons[n], preparationQueued(11))
+		// The fixture pull requests change different files: what makes them
+		// wait is GitHub's up-to-date rule, and the reason says so.
+		if reasons[n] != basePreparationGitHubCurrent {
+			t.Fatalf("approved PR %d reason = %q, want %q", n, reasons[n], basePreparationGitHubCurrent)
 		}
 	}
 	for _, n := range unreviewed {

@@ -91,6 +91,10 @@ const (
 	// `ready` (laneReworkMaxAccessReads), or the `ready` had already queued
 	// laneReworkMaxHandouts rows; the next one looks again.
 	filterReworkNotChecked = "rework_not_checked_yet"
+	// filterReworkResidentFixer: the hive's resident fixer is working the PR
+	// (a delivered fix kick on its current head, inside
+	// the pending-fix TTL).
+	filterReworkResidentFixer = "rework_resident_fixer"
 	// filterReworkQueuedCannotPush: fixes waiting in the fix queue that this
 	// relay may not take.
 	filterReworkQueuedCannotPush = "rework_queued_cannot_push"
@@ -221,7 +225,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 	// end user's item, a high-priority label, then the operator pin and
 	// oldest first, with its ordinary-item guard), so a relay and a lane
 	// worker are offered rework in one priority order.
-	items, _ := s.issueLanePage(snap, role, 0)
+	items, laneWithheld := s.issueLanePage(snap, role, 0)
+	// Rework the lane withholds because the hive's own fixer is on the head
+	// is rework this relay was not handed: the idle answer names it
+	// (hivecommons/hive#26253).
+	if n := residentFixerWithheldRows(laneWithheld); n > 0 {
+		filtered[filterReworkResidentFixer] += n
+	}
 
 	inQueue := map[string]bool{}
 	for _, it := range sched.Queued("") {
@@ -249,7 +259,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			continue
 		}
 		if row.ClaimedBy != "" && row.ClaimExpiresAt.After(now) {
-			filtered[filterReworkClaimed]++
+			if row.residentFixer {
+				// The hive's own fixer is on this head: one worker per PR,
+				// the fixer included (hivecommons/hive#26253).
+				filtered[filterReworkResidentFixer]++
+			} else {
+				filtered[filterReworkClaimed]++
+			}
 			continue
 		}
 		if config.RepoMatchesAny(repo, row.Repo, cfg.Hub.DisabledRepos) {
@@ -271,12 +287,22 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		}
 		author := nonEmpty(strings.TrimSpace(row.Author), rec.Author)
 		own := author != "" && strings.EqualFold(author, login)
-		if !own && !takeover {
+		// A hive-authored row has no author relay to keep it for: the hive
+		// opened it, and any contributor's relay that holds the role and can
+		// deliver the fix may take it (hivecommons/hive#26253). Neither
+		// contribute.rework_takeover nor the author's first refusal applies.
+		if !own && !row.HiveAuthored && !takeover {
 			filtered[filterReworkOtherAuthor]++
 			continue
 		}
-		if !own && h.laneReworkAuthorFirst(author, rec, now) {
+		if !own && !row.HiveAuthored && h.laneReworkAuthorFirst(author, rec, now) {
 			filtered[filterReworkAuthorFirst]++
+			continue
+		}
+		// Whose turn it is (hivecommons/hive#26265), asked before a hand-out
+		// is spent on the head: the dispatch below asks again and books it.
+		if turn := h.rotationRelayVerdict(c, s.rotationReworkItem(role, repo, row.Number, author, rec.EnteredAt, row.Priority), now); turn.Withheld {
+			filtered[turn.Reason]++
 			continue
 		}
 		head := nonEmpty(strings.TrimSpace(row.HeadSHA), rec.NudgeHead)
@@ -310,7 +336,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		// The lane's own claim-time question, asked again now: the listing
 		// is a snapshot, and a row that was held, pushed or taken by its
 		// owner since must not go out.
-		if _, offered := s.claimInAuthorOwnedReworkLane(context.Background(), role, repo, row.Number); !offered {
+		if _, offered, _ := s.claimInAuthorOwnedReworkLane(context.Background(), role, repo, row.Number); !offered {
 			filtered[filterReworkNoLongerOffered]++
 			continue
 		}

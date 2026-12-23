@@ -7,6 +7,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/evidence"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Review-track states the fallback derivation produces for a head with no
@@ -31,10 +32,17 @@ type stageTrackerReviewFallbackInputs struct {
 	Merged       bool
 	CI           *StageTrackerActivity
 	ReviewerLane bool
+	// Returned is a PR sent back for a fix (070, 071, 072): the next review
+	// is of the head that fix pushes, not of this one.
+	Returned bool
 }
 
 func stageTrackerReviewFallbackInputsFor(it *StageTrackerItem, pr github.PullRequest, reviewerLane bool) stageTrackerReviewFallbackInputs {
 	in := stageTrackerReviewFallbackInputs{Head: it.Head, CI: it.CIActivity, ReviewerLane: reviewerLane}
+	switch stageByNumber(it.Stage) {
+	case stagelabels.Fixing, stagelabels.NeedsAuthor, stagelabels.ReturnedToContributor:
+		in.Returned = true
+	}
 	in.Draft = pr.Draft || slices.Contains(it.Modifiers, modDraft)
 	in.Merged = !pr.MergedAt.IsZero()
 	in.Closed = in.Merged || !pr.ClosedAt.IsZero() || strings.EqualFold(pr.State, "closed")
@@ -79,6 +87,11 @@ func stageTrackerReviewFallbackState(out *StageTrackerActivity, in stageTrackerR
 				out.Detail = fmt.Sprintf("No review has started on %s: the reviewer is requested once CI reports on this commit.", sha7)
 			}
 		case "done":
+			if in.Returned {
+				out.State, out.Caption = reviewStateNotStarted, "Review · not started · a fix is owed first"
+				out.Detail = fmt.Sprintf("The PR was sent back on %s, so its author or a fixer acts next; a reviewer looks at the head they push.", sha7)
+				return
+			}
 			next := "needs reviewer"
 			out.Detail = fmt.Sprintf("CI has reported on %s and no reviewer has picked the head up; the hive dispatches no reviewer here (no hive reviewer lane, or the review swarm is off: review.require_approval / review.fan_out), so a person must review.", sha7)
 			if in.ReviewerLane {
