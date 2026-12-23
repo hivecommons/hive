@@ -27,3 +27,26 @@ func TestScannerSkipIssuesWithOpenPRDefaultsOn(t *testing.T) {
 		}
 	}
 }
+
+// Acting on the dedupe agent's findings is an opt-in
+// (hivecommons/hive#26376): unset and false both stay off; only an explicit
+// true turns the dedupe-action sweep on.
+func TestScannerActOnDedupeFindingsDefaultsOff(t *testing.T) {
+	cases := []struct {
+		src  string
+		want bool
+	}{
+		{"project:\n  org: acme\n", false},
+		{"scanner:\n  act_on_dedupe_findings: false\n", false},
+		{"scanner:\n  act_on_dedupe_findings: true\n", true},
+	}
+	for _, tc := range cases {
+		var cfg Config
+		if err := yaml.Unmarshal([]byte(tc.src), &cfg); err != nil {
+			t.Fatalf("unmarshal %q: %v", tc.src, err)
+		}
+		if got := cfg.Scanner.IsActOnDedupeFindings(); got != tc.want {
+			t.Errorf("%q: IsActOnDedupeFindings = %v, want %v", tc.src, got, tc.want)
+		}
+	}
+}

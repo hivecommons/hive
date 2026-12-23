@@ -94,7 +94,7 @@ func (c *Engine) preparationInvalidPR(pr *gh.PullRequest, base string, repair bo
 }
 
 func preparationQueued(front int) string {
-	return fmt.Sprintf("%squeued-behind#%d", basePreparationPrefix, front)
+	return fmt.Sprintf("%s%d", basePreparationQueuedPrefix, front)
 }
 
 // admitBasePreparation is called only after admission gates, not after the
