@@ -27,8 +27,13 @@ The boundary an operator crosses is the channel re-base, not the v6.0.0 tag.
 |---|---|---|
 | `candidate` | `v5` builds | `v6` builds — 2026-12-11 ([#23193](https://github.com/hivecommons/hive/pull/23193)) |
 | `stable` | `v5` builds | `v6` builds, promoted by digest from the `v6` candidate after the soak gate — 2026-12-12 ([#23216](https://github.com/hivecommons/hive/pull/23216)) |
-| `latest` | `v5` builds | moves with `stable` in the same promotion; `v5` kept writing it until 2026-12-21 ([#25615](https://github.com/hivecommons/hive/pull/25615)), so between 2026-12-12 and 2026-12-21 it could be a v5 build between promotions |
-| `edge` | `v6` builds | `v7` builds (v6 plus crux) — [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut, 2026-12-12 |
+| `latest` | `v5` builds | `v6` `stable` digest, moved by stable promotion since 2026-12-20 ([#25338](https://github.com/hivecommons/hive/pull/25338)); see the note below |
+| `edge` | `v6` builds | `v7` builds (v6 plus crux) — 2026-12-13 ([#23623](https://github.com/hivecommons/hive/pull/23623)) |
+
+**`latest` is still in transition.** v5 merges still write `latest` until a
+v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)),
+so `latest` can be a v5 build between promotions; track `stable` if you need
+v6-only builds. `src/docs/release-channels.md` is authoritative.
 
 **No operator action was or is required to cross the boundary on a floating
 channel.** The project re-pointed the tags; a channel-tracking hive picked up a
@@ -92,8 +97,8 @@ note for an explicit downgrade step.
 
 ## v4 → v5
 
-> **Status**: v5 is released — v5.0.0 shipped 2026-09-21 and the v5 line is
-> current (see `CHANGELOG.md` for the latest v5.x.y entry). The release
+> **Status**: v5 is released — v5.0.0 shipped 2026-09-21 and the v5 line was
+> current at the time (see `CHANGELOG.md` for the latest v5.x.y entry). The release
 > channels were re-based the same day (`latest` and `candidate` followed v5,
 > `edge` followed v6); they have since moved again — `candidate` and `edge`
 > follow v6 and `latest` follows the v6 `stable` digest; v5 now publishes only
