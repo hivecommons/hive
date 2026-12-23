@@ -143,7 +143,7 @@ func TestWSFleetAskingAtOnceStaysLiveAndIsAnswered(t *testing.T) {
 	defer ts.Close()
 	hub := s.contributeHub
 	const fleetHeadroom = 10
-	fleet := maxWSConnections - fleetHeadroom
+	fleet := int(hub.maxWSConnections()) - fleetHeadroom
 	var selecting sync.Mutex
 	var selections atomic.Int64
 	hub.evalSelectProduction = func(*ContributorConnection) *WSMessage {
