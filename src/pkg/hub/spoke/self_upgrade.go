@@ -277,7 +277,7 @@ func UpgradeSelfToSHA(logger *slog.Logger, targetSHA string) (needsRestart bool,
 		return true, nil
 	}
 	if channel := upgradeChannelTagFor(targetSHA); channel != "" {
-		if handled, needsRestart, err := upgradeSelfOnChannelTag(logger, current, channel, targetSHA); handled {
+		if handled, needsRestart, err := upgradeSelfChannelFollower(logger, current, channel, targetSHA); handled {
 			return needsRestart, err
 		}
 	}
@@ -289,7 +289,7 @@ func UpgradeSelfToSHA(logger *slog.Logger, targetSHA string) (needsRestart bool,
 		// hive record, so later channel moves still target this spoke as a channel
 		// follower even while the Deployment is temporarily on a SHA tag. When
 		// the channel already carries the target the hub says so
-		// (UpgradeChannelTag) and upgradeSelfOnChannelTag above pins to the same
+		// (UpgradeChannelTag) and upgradeSelfChannelFollower above pins to the same
 		// per-SHA image. Reaching here means no hint arrived: the channel lags
 		// the target (#10719), or the hub is too old to say anything about the
 		// channel (#17978, #26212).
@@ -337,7 +337,7 @@ func UpgradeSelfToSHA(logger *slog.Logger, targetSHA string) (needsRestart bool,
 	return false, nil
 }
 
-// upgradeSelfOnChannelTag lands a release-channel follower's upgrade on the
+// upgradeSelfChannelFollower lands a release-channel follower's upgrade on the
 // target's immutable per-SHA image (#26212).
 //
 // #17978 rolled once ON the channel tag when the hub's UpgradeChannelTag said
@@ -364,7 +364,7 @@ func UpgradeSelfToSHA(logger *slog.Logger, targetSHA string) (needsRestart bool,
 // Anything else (another channel mid-switch, a branch tag, a digest, or a
 // SHA-tagged follower whose target is not a per-SHA tag) is not handled here
 // and falls through to the existing logic.
-func upgradeSelfOnChannelTag(logger *slog.Logger, current, channel, targetSHA string) (handled, needsRestart bool, err error) {
+func upgradeSelfChannelFollower(logger *slog.Logger, current, channel, targetSHA string) (handled, needsRestart bool, err error) {
 	if strings.Contains(current, "@") {
 		return false, false, nil
 	}

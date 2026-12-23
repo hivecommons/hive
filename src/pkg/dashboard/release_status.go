@@ -92,7 +92,7 @@ func applyHubDesiredChannel(st ReleaseChannelStatus, policy *spoke.HeartbeatUpgr
 	st.Channel = desired
 	st.Resolved = true
 	if tag := strings.TrimSpace(st.ImageTag); tag != "" {
-		st.Detail = fmt.Sprintf("Following the hub's desired %q release channel; this hive's image tag %q does not itself name a channel; the hub pins each upgrade to the target's per-SHA image.", desired, tag)
+		st.Detail = fmt.Sprintf("Following the hub's desired %q release channel; this hive's image tag %q does not itself name a channel; the hub pins each spoke-delivered upgrade to the target's per-SHA image.", desired, tag)
 	} else {
 		st.Detail = fmt.Sprintf("Following the hub's desired %q release channel; this hive's image reference does not itself name a channel.", desired)
 	}

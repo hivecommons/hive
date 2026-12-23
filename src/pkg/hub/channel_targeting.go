@@ -318,12 +318,13 @@ func channelRevisionSHA(channel string, logger *slog.Logger) string {
 // follows, or "" when it tracks a branch tag or a pin.
 //
 // The REPORTED image ref leads, because it is what the kubelet will pull; the
-// hive record's tracked_channel is intent, and the two disagree exactly while a
-// channel switch is still on the wire. Targeting on intent during that window
+// hive record's tracked_channel is intent, and the two disagree while a
+// channel switch is still on the wire, and after an instructed upgrade (which
+// leaves a follower on a per-SHA image until a hub restart re-arms it). Targeting on intent during that window
 // would aim at a channel the spoke is not on yet — the same unreachable-target
 // mistake, one step removed. tracked_channel remains the fallback for spokes
-// too old to report an image ref at all, plus channel followers temporarily
-// pinned to an immutable SHA image while the moving channel tag catches up.
+// too old to report an image ref at all, plus channel followers pinned to an
+// immutable per-SHA image by an instructed upgrade (#26212).
 func spokeReleaseChannel(imageRef, trackedChannel string) string {
 	channel, _, tag := ResolveSpokeReleaseChannel(imageRef, trackedChannel)
 	if channel == "" && trackedChannel != "" && imageTagSHAPattern.MatchString(tag) && isReleaseChannel(trackedChannel) {

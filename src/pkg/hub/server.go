@@ -1437,12 +1437,13 @@ type HubServer struct {
 	// different tag, or a cleared switch, resets the clock.
 	heartbeatSwitchSent map[string]switchSend
 	// heartbeatChannelPinSent records, per hive, the target last sent as
-	// UpgradeTo to a release-channel follower. A follower whose channel lagged
-	// that target pins its Deployment to the target's SHA tag; the tracked-
-	// channel re-arm leaves that pin alone instead of rolling the pod a second
-	// time just to restore the channel tag, and the next upgrade returns it to
-	// the channel (#17978). In memory only: after a hub restart the re-arm
-	// behaves as before.
+	// UpgradeTo to a release-channel follower. A current spoke pins its
+	// Deployment to the target's per-SHA tag on every instructed upgrade,
+	// whether or not the channel lags (#26212); the tracked-channel re-arm
+	// leaves that pin alone instead of rolling the pod a second time just to
+	// restore the channel tag, and the next upgrade patches SHA to SHA rather
+	// than returning to the channel. In memory only: after a hub restart the
+	// re-arm moves a settled follower back onto its channel tag once.
 	heartbeatChannelPinSent map[string]string
 
 	// pendingWebhooks stores GitHub App installation webhooks that arrived

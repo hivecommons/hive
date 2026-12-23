@@ -187,7 +187,7 @@ func TestUpgradeChannelTagFor_RejectsNonChannel(t *testing.T) {
 func TestUpgradeSelfOnChannelTag_NonSHATarget(t *testing.T) {
 	t.Run("channel tag annotates", func(t *testing.T) {
 		patches := fakeSelfDeployment(t, "ghcr.io/hivecommons/hive:stable")
-		handled, _, err := upgradeSelfOnChannelTag(slog.Default(), "ghcr.io/hivecommons/hive:stable", "stable", "not-a-sha")
+		handled, _, err := upgradeSelfChannelFollower(slog.Default(), "ghcr.io/hivecommons/hive:stable", "stable", "not-a-sha")
 		if err != nil || !handled {
 			t.Fatalf("handled=%v err=%v, want handled with no error", handled, err)
 		}
@@ -197,7 +197,7 @@ func TestUpgradeSelfOnChannelTag_NonSHATarget(t *testing.T) {
 	})
 	t.Run("sha tag falls through", func(t *testing.T) {
 		patches := fakeSelfDeployment(t, "ghcr.io/hivecommons/hive:bf3c61a")
-		handled, needsRestart, err := upgradeSelfOnChannelTag(slog.Default(), "ghcr.io/hivecommons/hive:bf3c61a", "stable", "not-a-sha")
+		handled, needsRestart, err := upgradeSelfChannelFollower(slog.Default(), "ghcr.io/hivecommons/hive:bf3c61a", "stable", "not-a-sha")
 		if err != nil || handled || needsRestart {
 			t.Fatalf("handled=%v needsRestart=%v err=%v, want unhandled", handled, needsRestart, err)
 		}
