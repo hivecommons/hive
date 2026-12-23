@@ -516,6 +516,14 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		c.rejectPRRequest(path, req, "claim", target+": "+FiledForHelpRefusal(filer, req.Agent, false, after, time.Time{}, time.Time{}), nowFn)
 		return
 	}
+	// #26434: the same refusal when the PR names no such issue but changes
+	// a file that one of this lane's filed-for-help issues cites while someone
+	// else holds that issue.
+	if heldTarget, heldFiler, heldFile := c.prFiledForHelpHeldOverlap(ctx, owner, name, req.Base, req.Head, req.Agent, c.filedForHelpReleased(nowFn())); heldFiler != "" {
+		_, after := c.filedForHelpRelease()
+		c.rejectPRRequest(path, req, "claim", heldTarget+": "+FiledForHelpRefusal(heldFiler, req.Agent, false, after, time.Time{}, time.Time{})+". This pull request changes "+heldFile+", which that issue cites, and someone else holds the issue now, so the fix is theirs to deliver", nowFn)
+		return
+	}
 	// #10527: an authorized PR request naming an issue is the agent's start
 	// signal on it, whether or not the claim gates below let the PR open.
 	for _, n := range req.IssueN {
