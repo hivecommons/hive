@@ -446,3 +446,29 @@ func TestSweepDuplicateFixPRs_UnknownLoginSuppressedByGate(t *testing.T) {
 		t.Fatalf("events = %+v, want one suppressed", events)
 	}
 }
+
+// Seen on hivecommons/quorum#216 (2026-12-22): PR #299 fixed #239 and also
+// named #216, which the earlier PR #283 fixed. The sweep closed #299 as a
+// duplicate of #283 and #239 lost its only fix.
+func TestSweepDuplicateFixPRs_LaterPRThatAlsoFixesAnotherIssueIsLeftOpen(t *testing.T) {
+	srv, obs := dupFixServer(t, []dupFixPR{
+		{Number: 283, Body: "Fixes #216", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "red"},
+		{Number: 299, Body: "Fixes #216\nFixes #239", Author: "hive-app[bot]", CreatedAt: dupT0.Add(51 * time.Minute), UpdatedAt: dupT0.Add(51 * time.Minute), Checks: "red"},
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+
+	res, err := c.SweepDuplicateFixPRs(context.Background(), DuplicateFixSweepOptions{Now: dupNow})
+	if err != nil {
+		t.Fatalf("SweepDuplicateFixPRs: %v", err)
+	}
+	if len(obs.closed) != 0 {
+		t.Fatalf("closed = %v, want none: PR #299 also fixes #239, which keeper #283 does not", obs.closed)
+	}
+	if len(obs.comments[299]) != 0 || len(obs.labels[299]) != 0 {
+		t.Fatalf("PR #299 got comments %v and labels %v, want it untouched", obs.comments[299], obs.labels[299])
+	}
+	if res.Pairs != 1 || res.Actions() != 0 || res.Skipped != 1 {
+		t.Fatalf("result = %+v, want one pair examined, no action, one skipped", res)
+	}
+}

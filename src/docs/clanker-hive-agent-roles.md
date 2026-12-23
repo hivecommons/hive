@@ -483,9 +483,20 @@ registry is what a worker renews or releases.
 the whole lane (`offerable_total` + every withheld item; the `withheld`
 array itself is one page, capped at 200 rows); `total` equals `lane_total`.
 Scale replicas on `offerable_total`, never on `total` — a lane can be large
-while nothing in it is offerable. The one item that appears in neither list
-is one released after a push and still settling: CI/review own it until its
-head moves or the settle window lapses.
+while nothing in it is offerable. On the issue lane `actionable_total` is the
+board's own count (every row of every `repo.ActionableIssues` list): every one
+of those rows appears in `items` or `withheld`, so the lane can say "10
+actionable, 0 offerable" honestly instead of omitting rows it refuses.
+Fix-queue pull requests and author-owned rework pull requests, which the lane
+also offers in `items`, are not board rows: `offerable_total` and `lane_total`
+count them, `actionable_total` does not. The
+reserved reasons `blocked`, `needs_human`, `meta_tracker` and
+`partially_addressed` name the standing labels that make an actionable issue a
+person's work, `role_mismatch` names an issue outside the role's band, and
+`settled_after_push` names an item CI/review own until its head moves or the
+settle window lapses. Accounting reasons (`closed_row`, `unreadable_row`,
+`duplicate_row`, `unclassified`) keep a board row that is not workable in the
+totals rather than letting it disappear.
 
 `limit` defaults to 50 and is capped at 200. A caller with no credential, or
 one GitHub rejected, gets `401`; a role the caller may not run gets `403`. A
@@ -891,6 +902,7 @@ What the hive itself answers:
 | Status | `reason_code` | Meaning | What a worker does |
 |---|---|---|---|
 | `429` | `identity_rate_limited` | GitHub is rate limiting the hive's check of the caller's token. The credential was not rejected. | Wait `Retry-After` seconds (also in `retry_after_s`), then ask again. |
+| `502`, `503` | `pull_request_unreadable` | Adjudication lane only: the pull request could not be read from GitHub. On a claim (`503`) nothing was taken; on a verdict (`502`) nothing was written and the claim is kept. | Claim: wait `Retry-After` seconds or take another item. Verdict: release again. |
 | `503` | `identity_unavailable` | GitHub could not be reached, or answered something that is neither a login nor a rejection. The credential was not rejected. | Same. |
 | `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed, or the adjudication lane's work list could not be read. (A work list the hive has not written yet after a start is not this: the lane answers `200` with no items and a `reason`.) A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
 | `500` | `internal_error` | The handler hit a bug. | Back off and report it; the hive's log has the detail. |
@@ -1115,6 +1127,12 @@ signal reaches it. The presence lifetime is the backstop for a worker that
 could not sign off (an OOM kill, a lost node): three missed heartbeats, 90
 seconds at the default 30 second interval.
 
+On Kubernetes a reviewer worker can run with its credentials in a separate
+pod: with `HIVE_CLANKER_BROKER_URL` set, the worker and the agent it starts
+hold no hive, GitHub or model credential and reach all three through a broker
+that enforces an allowlist. It is opt-in and off by default; see
+[ClankeR isolation](clanker-isolation.md).
+
 The hive decides which heads are reviewer work, once, for the listing, the
 count and the claim. A head is on the lane when it is unreviewed (`reviewed`
 false), or when the hive marks it `review_incomplete`: every perspective that
@@ -1201,7 +1219,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
 | `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
-| `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
+| `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist |
 | `HIVE_REVIEWER_FARM_SOURCES` | empty | optional comma-separated allowlist of lane `source` values; only rows whose source is listed are taken. Empty or `*` means every source |
 | `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` | empty | optional comma-separated denylist of lane `source` values; it wins over the allowlist |
 | `HIVE_REVIEWER_FARM_PREFER_SOURCES` | empty | optional comma-separated lane `source` values in priority order; their rows are tried first and nothing is dropped |
@@ -1385,8 +1403,10 @@ the create.
 Should two pull requests for one issue be opened anyway, the duplicate-fix
 sweep still resolves them: it keeps the earliest, and closes a later
 hive-authored one or comments on a later one a person or relay contributor
-opened. It works per repository, so a pair split across two repositories is
-not resolved by it.
+opened — unless the later PR also closes an issue the keeper does not,
+in which case it is left untouched so that issue keeps its only fix
+([#26308](https://github.com/hivecommons/hive/issues/26308)). It works per
+repository, so a pair split across two repositories is not resolved by it.
 
 ### The resident fixer joins the rule
 
@@ -1563,6 +1583,13 @@ hive-authored row, since there is no author relay to keep it for.
   Not offered at all: a fork the hive cannot push, a superseded PR, and a row
   that waits on a person or a dependency (`needs-human`, `needs-decision`,
   `blocked`, a draft).
+- **A pushed head follows its CI.** The row's `push` stays `pushed` until the
+  head changes, so it does not mean checks are running. While they run the row
+  is withheld as in CI. Once they have all finished (Prow's `tide` status is a
+  merge gate, not a check) the row is offered when the pushed head is red, has
+  changes requested on it, or was returned to rework after the push; otherwise
+  it is withheld as waiting for the hive's review
+  ([#26558](https://github.com/hivecommons/hive/issues/26558)).
 - **What is withheld, by name.** A row something else has in hand stays in the
   lane's `withheld` list as `in_flight` with the reason in `detail`: checks
   still running on the head, an operator hold, a rebase attempt a delivered
@@ -1570,7 +1597,11 @@ hive-authored row, since there is no author relay to keep it for.
   queued behind the fixer's one session holds nothing), a maintainer's
   rebase-then-merge follow-through, a head
   the hive deferred to an open incident, and the resident fixer working the
-  head.
+  head. A head whose last push the tracker row still shows as `pushed` is
+  withheld as checks still running too, with one exception: when the PR
+  conflicts with its base or wears `needs-rebase` the row is offered, because
+  no CI run or re-review ends a conflict
+  ([#26533](https://github.com/hivecommons/hive/issues/26533)).
 - **One worker per pull request, the resident fixer included.** See
   [The resident fixer joins the rule](#the-resident-fixer-joins-the-rule).
 - **The credential.** Nothing new is lent. A relay takes the row when its
@@ -2061,6 +2092,16 @@ holds one claim and delivers one verdict per turn, and the pool is bounded by
 `max_runners` on the grant. One pass per pull request is unchanged, because a
 delivered verdict adds its label and the row leaves the lane for everyone.
 
+**One ruling per head.** The hive's work list can lag GitHub by several minutes,
+so the hive also records each delivered verdict against the pull request's head,
+in the same ledger as the lane claims. From that moment the head is withheld
+(`adjudicated_at_head`) from the farm and from the in-pod adjudicator, also
+after a restart. It can come back when its head changes, or when the hive
+records a new `needs-human` after the verdict; a pull request that still carries
+a verdict label stays out of the lane either way. A closed or merged pull
+request is not listed. The hive reads the pull request again when a claim is
+taken and when a verdict arrives, so what the list missed is refused there.
+
 **One pull request, one worker.**
 
 - Two adjudicator workers: the second claim answers `held`, naming the holder.
@@ -2094,12 +2135,16 @@ curl -sS -X POST -H "Authorization: Bearer $HIVE_SCANNER_TOKEN" -H "Content-Type
 
 `reason` carries the evidence and is required. The comment is written first and
 the labels only after it, so a verdict is never visible to the hive without its
-record. The answer is `409` when the caller does not hold the live adjudication
+record. A verdict on a head that already has one is refused with `409`, status
+`already_ruled` and `reason_code` `adjudicated_at_head`; one on a closed or
+merged pull request with status `item_gone` and `reason_code`
+`pull_request_closed`. Neither writes anything, and both free the claim. The
+answer is also `409` when the caller does not hold the live adjudication
 claim, when another release of that claim is already recording a verdict, or
 when the lane is dormant, `400` for an incomplete verdict, and `502` with
-the claim kept when the forge write fails. If the comment was written and only
-the labels failed, that comment stays on the pull request and the next verdict
-adds its own. A release with any other outcome
+the claim kept when the forge read or write fails. If the comment was written
+and only the labels failed, the next verdict on that head finishes those labels,
+posts no second comment and answers `finished_earlier_verdict`. A release with any other outcome
 frees the claim and writes nothing. A farm verdict never closes or merges a pull
 request at any level: closing after `recommend-close` stays with the in-pod
 adjudicator at level 6 or with a person.
@@ -2129,7 +2174,10 @@ hub:
 - **On.** The hive lifts a `needs-human` it applied itself as soon as the
   verdict is delivered, and the pull request can merge on green with no person
   involved. A `needs-human` a person applied is never lifted by a ClankeR
-  verdict, and neither is one whose applier the hive cannot read.
+  verdict, and neither is one whose applier the hive cannot read. A lift is
+  final for that head: the stall fallback does not ask a person again for a
+  reason that was on record when the verdict arrived. A new head or a new reason
+  still does, and the sentinel reasons always do.
 
 The setting is an owner-only write (`PUT /api/config/governor/hub` with
 `{"clanker_adjudicator_lifts_needs_human": true}`, or the toggle under the
@@ -2150,8 +2198,9 @@ What else bounds a farm verdict, and what does not:
   held by the review record, not by the label, and still needs a person's
   approval of that head.
 - There is no per-repository scope on the grant, no hourly verdict limit
-  beyond one verdict per pull request and one claim per worker, and the
-  verdict is not bound to a head SHA. The lane holds only the hive's own pull
+  beyond one verdict per pull request and one claim per worker, and a verdict
+  is recorded on the head the pull request has when it arrives, not the head the
+  worker read. The lane holds only the hive's own pull
   requests, so a worker whose login is one of the hive's identities rules on
   pull requests that login authored; there is no self-review refusal here as
   there is on the review queue.
