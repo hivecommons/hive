@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.390.0)
+
+### Added
+
+- **ClankeR isolation, opt-in and off by default.** `HIVE_K8S_ISOLATION=hardened` makes the `just contribute-k8s` worker pod non-root with no service-account token, no capabilities and a read-only root filesystem, and emits a default-deny NetworkPolicy; `just contribute-k8s-brokered` runs the reviewer farm worker as two pods so the hive token, the GitHub token and the model key live in a broker pod (`bin/clanker-broker.js`, allowlisted reverse proxy) and the pod that runs model-written code holds none and can reach only the broker. A worker that sets neither is unchanged; the hive's own agents and `HIVE_PROXY_INJECT_GH_AUTH` are not touched. See `src/docs/clanker-isolation.md` ([#26326](https://github.com/hivecommons/hive/issues/26326)).
+
+### Fixed
+
+- The role-work lane now accounts for every issue the board counts as actionable: each appears in `items` or in `withheld` with a named reason, and `actionable_total` sits beside `offerable_total`, so "10 actionable, 0 offerable" is honest instead of the board saying "waiting for the scanner" while the lane silently refused `blocked`, `needs-human`, `meta-tracker` and `partially-addressed` work (#25817).
+- The shared rework lane now offers a hive-authored pull request that conflicts with its base even while its last push is still shown as "pushed", so a conflicting hive PR at 070 is no longer left for hours with no worker ([#26533](https://github.com/hivecommons/hive/issues/26533)).
+- A review fix for a PR whose lane agent (or `review.fixer_agent`) is paused by the governor's current mode now goes to the next fixer candidate, by default `scanner`. Before, the planner chose the paused agent every cycle and the governor gate dropped the kick every cycle, so the PR sat at `stage/070-fixing` with nobody fixing it ([#26536](https://github.com/hivecommons/hive/issues/26536)).
+- The ClankeR adjudication lane no longer hands out a pull request again after a verdict on its head, or one that has closed or merged, so verdict comments stop repeating ([#26540](https://github.com/hivecommons/hive/issues/26540)). A de-escalation that lifts `needs-human` now also holds against the stall fallback for that head and the reasons already on record.
+
 ## 2026-12-23 (v6.389.0)
 
 ### Added
