@@ -75,7 +75,7 @@ func TestReviewPreparationHandoffWiringCurrentHeadAdmissionAndPerDestinationCach
 				}
 			}
 			actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{other, owner}}}
-			plan := planReviewDispatchWith(context.Background(), cfg, actionable, nil, nil, observer, restoreTestLogger())
+			plan := planReviewDispatchWith(context.Background(), cfg, actionable, nil, nil, observer, nil, restoreTestLogger())
 			want := other.Number
 			if mode == "convoy" || mode == "stale-bundle" {
 				want = owner.Number

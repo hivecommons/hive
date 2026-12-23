@@ -49,6 +49,19 @@ const (
 	// answered 401 to every request for the rest of the window.
 	ghTokenRetryTTL = 60 * time.Second
 
+	// ghTokenStaleGrace is how long past a success a token GitHub verified
+	// keeps its login while the re-check cannot be answered (GitHub rate
+	// limiting the check, or unreachable). The re-check falls due every
+	// ghTokenSuccessTTL for every worker of a farm at once, and a farm's
+	// token is the one most likely to be rate limited; without the grace a
+	// refused re-check answered 429 to every renew and heartbeat of the whole
+	// fleet for ghTokenRetryTTL, claims lapsed under live workers, and their
+	// finished reviews were refused as stale (hivecommons/hive#26188). A
+	// re-check GitHub answers 401 for is a rejection and ends the login at
+	// once: the grace covers only answers that say nothing about the
+	// credential.
+	ghTokenStaleGrace = 15 * time.Minute
+
 	// ghTokenCacheMaxEntries bounds the process-wide cache. Failures are
 	// cached now too, and a failure is reachable by anyone who can send a
 	// bearer token to a public /api/contribute route, so the map needs a cap
@@ -82,6 +95,10 @@ type ghTokenCacheEntry struct {
 	username  string
 	failure   string
 	expiresAt time.Time
+	// verifiedAt is when GitHub last answered for this login with a 200. It
+	// is carried across a grace extension, so the grace is measured from the
+	// real verification and cannot renew itself.
+	verifiedAt time.Time
 }
 
 // ghTokenCacheKey hashes a bearer token so the process-wide cache never holds
@@ -118,42 +135,100 @@ func validateGitHubToken(token, apiURL string) string {
 	return username
 }
 
+// ghTokenCheckResult is one token check's answer, as shared between the
+// callers that asked for the same token while it ran.
+type ghTokenCheckResult struct {
+	username string
+	failure  string
+}
+
+// ghTokenChecks shares one live check among every caller presenting the same
+// token while that check runs (hivecommons/hive#25981). The cache alone did
+// not do that: when an entry lapsed, every worker of a fleet that called
+// before the first check returned made its own GET /user with the same
+// token, which is the same-second burst GitHub's secondary rate limit
+// refuses and, against a slow GitHub, a pile of ten-second waits. Keyed by
+// the token hash, like the cache.
+var ghTokenChecks inflightGroup[ghTokenCheckResult]
+
+// ghTokenCached returns the live cache entry for key, if there is one.
+func ghTokenCached(key string) (ghTokenCacheEntry, bool) {
+	ghTokenCacheMu.RLock()
+	defer ghTokenCacheMu.RUnlock()
+	entry, ok := ghTokenCache[key]
+	if !ok || !time.Now().Before(entry.expiresAt) {
+		return ghTokenCacheEntry{}, false
+	}
+	return entry, true
+}
+
 // validateGitHubTokenDetail resolves token to a GitHub login, or returns the
 // reason it could not. Both successes and failures are cached (keyed by token
 // hash) so a fleet-wide gate check costs at most one GitHub call per token per
-// TTL, even while GitHub is refusing the check.
+// TTL, even while GitHub is refusing the check, and callers that arrive while
+// that one call is in flight wait for its answer instead of making their own.
+//
+// Revocation is unchanged by the sharing: a shared answer is exactly the
+// answer the cache would have given a moment later, a success is trusted for
+// ghTokenSuccessTTL and no longer, and a failure never yields a login.
 func validateGitHubTokenDetail(token, apiURL string) (username, failure string) {
 	if token == "" {
 		return "", ghTokenFailureMissing
 	}
 
 	key := ghTokenCacheKey(token)
-	ghTokenCacheMu.RLock()
-	if entry, ok := ghTokenCache[key]; ok && time.Now().Before(entry.expiresAt) {
-		ghTokenCacheMu.RUnlock()
+	if entry, ok := ghTokenCached(key); ok {
 		return entry.username, entry.failure
 	}
-	ghTokenCacheMu.RUnlock()
 
-	username, failure, ttl := checkGitHubToken(token, apiURL)
+	res, _ := ghTokenChecks.do(key, func() ghTokenCheckResult {
+		// A caller that missed the cache just as the previous check stored
+		// its answer must not repeat that check.
+		if entry, ok := ghTokenCached(key); ok {
+			return ghTokenCheckResult{username: entry.username, failure: entry.failure}
+		}
+		username, failure, ttl := checkGitHubToken(token, apiURL)
 
-	now := time.Now()
-	ghTokenCacheMu.Lock()
-	for cachedKey, entry := range ghTokenCache {
-		if !now.Before(entry.expiresAt) {
+		now := time.Now()
+		verifiedAt := now
+		ghTokenCacheMu.Lock()
+		if prev, ok := ghTokenCache[key]; ok && ghTokenKeepsLogin(prev, failure, now) {
+			// The re-check could not be answered and says nothing about the
+			// credential: keep the login GitHub last verified, and ask again
+			// after the retry TTL.
+			username, failure, verifiedAt = prev.username, "", prev.verifiedAt
+		}
+		for cachedKey, entry := range ghTokenCache {
+			if !now.Before(entry.expiresAt) {
+				delete(ghTokenCache, cachedKey)
+			}
+		}
+		for cachedKey := range ghTokenCache {
+			if len(ghTokenCache) < ghTokenCacheMaxEntries {
+				break
+			}
 			delete(ghTokenCache, cachedKey)
 		}
-	}
-	for cachedKey := range ghTokenCache {
-		if len(ghTokenCache) < ghTokenCacheMaxEntries {
-			break
-		}
-		delete(ghTokenCache, cachedKey)
-	}
-	ghTokenCache[key] = ghTokenCacheEntry{username: username, failure: failure, expiresAt: now.Add(ttl)}
-	ghTokenCacheMu.Unlock()
+		ghTokenCache[key] = ghTokenCacheEntry{username: username, failure: failure, expiresAt: now.Add(ttl), verifiedAt: verifiedAt}
+		ghTokenCacheMu.Unlock()
+		return ghTokenCheckResult{username: username, failure: failure}
+	})
+	return res.username, res.failure
+}
 
-	return username, failure
+// ghTokenKeepsLogin reports whether a token whose re-check just failed with
+// failure keeps the login in prev, its previous cache entry: prev is a
+// success GitHub verified within ghTokenStaleGrace past its own TTL, and the
+// failure is one that says nothing about the credential. A rejection (401),
+// and a token never verified, keep nothing.
+func ghTokenKeepsLogin(prev ghTokenCacheEntry, failure string, now time.Time) bool {
+	if failure != ghTokenFailureRateLimited && failure != ghTokenFailureUnavailable {
+		return false
+	}
+	if prev.username == "" || prev.verifiedAt.IsZero() {
+		return false
+	}
+	return now.Before(prev.verifiedAt.Add(ghTokenSuccessTTL + ghTokenStaleGrace))
 }
 
 // checkGitHubToken performs one live validation and returns the login (empty

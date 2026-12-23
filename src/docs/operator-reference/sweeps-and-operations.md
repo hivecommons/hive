@@ -188,7 +188,14 @@ the follow-up work goes to an online contributor clanker's fix queue as a
 alternative, which clears the adoption request, a queued Adopt now and a
 pending reroute, then enqueues the PR as a holder-less fix-queue item any
 relay, hive lane or person may pick up — the author keeps the PR and their
-commits, and, unlike Reroute, it needs nobody online. A rerouted task the
+commits, and, unlike Reroute, it needs nobody online. The release and what
+became of it are kept on the PR's stage record (hivecommons/hive#26254): a
+hive restart puts a released PR no relay had taken back in the queue at the
+next relay's `ready`, and the row says whether the item is still queued, a
+relay is working it, or a relay's run ended without a commit (then it says
+so at once and points at Adopt now or a second release; see
+[What became of a release](../dashboard-sections/activity-monitor.md#hive-activity-monitor)).
+A rerouted task the
 target relay has not
 taken within `governor.reroute.pickup_timeout` (default `30m`) falls back to
 Adopt now by itself, with a system alert and a `repo_item_reroute_fallback`
@@ -1317,9 +1324,9 @@ A build of a release line publishes, in one multi-architecture manifest operatio
 
 - `ghcr.io/hivecommons/hive:<line>-latest` — the rolling tag for the current HEAD of that branch: `v4-latest` on `v4`, `v5-latest` on `v5`, `v6-latest` on `v6`;
 - `ghcr.io/hivecommons/hive:<git-short-sha>` — immutable per-commit tags;
-- that line's moving **release channel**, if it owns one — `v6` merge builds own `:candidate`, and `v7` merge builds own `:edge`; `v5` merge builds still write `:latest` (and may retag `:candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges); `v4` is a maintenance line and publishes **no** channel, only `v4-latest` and short-SHA tags ([#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1). Channels are retags of the same digest; see [release-channels.md](../release-channels.md).
+- that line's moving **release channel**, if it owns one — `v6` merge builds own `:candidate`, and `v7` merge builds own `:edge`; `v5` merge builds publish **no** channel, only `v5-latest` and short-SHA tags (they stopped retagging `:candidate` with [#23194](https://github.com/hivecommons/hive/pull/23194) and writing `:latest` with [#25615](https://github.com/hivecommons/hive/pull/25615)); `v4` is a maintenance line and publishes **no** channel, only `v4-latest` and short-SHA tags ([#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1). Channels are retags of the same digest; see [release-channels.md](../release-channels.md).
 
-> **`:latest` follows the `v6` `stable` digest.** The stable-promotion workflow moves `:stable` and `:latest` (hive, hive-contributor, hive-hub) together by digest, and it reconciles `:latest` even when `:stable` already carries that digest, so a stale `:latest` is repaired on the next hourly pass. `v5`'s `docker.yml` still writes `:latest` on its own merges until a v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)), so a v5 merge can re-point the tag between promotions; `hive-mx:latest` deliberately stays on the v5 line, because promotion does not move it. The channel is in transition while v5 still publishes. For production, still prefer a named channel (`stable`) or a digest over `:latest`.
+> **`:latest` follows the `v6` `stable` digest.** The stable-promotion workflow moves `:stable` and `:latest` (hive, hive-contributor, hive-hub) together by digest, and it reconciles `:latest` even when `:stable` already carries that digest, so a stale `:latest` is repaired on the next hourly pass. No line's `docker.yml` writes `:latest` since [#25615](https://github.com/hivecommons/hive/pull/25615) ([#25245](https://github.com/hivecommons/hive/issues/25245)); `hive-mx:latest` is no longer written by anything (promotion does not move it) and stays frozen at its last v5 build. For production, still prefer a named channel (`stable`) or a digest over `:latest`.
 
 Channel ownership is deliberately **per-line**: without the split, every merge to one line would silently re-point another line's channel back onto its own build minutes after a deliberate promotion (`src/scripts/publish-image-tags.sh`). Two consequences follow that are easy to get backwards:
 

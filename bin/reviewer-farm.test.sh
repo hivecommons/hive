@@ -16,6 +16,12 @@ cleanup() {
   if [[ -n "${stub_pid:-}" ]]; then
     kill "$stub_pid" 2>/dev/null || true
   fi
+  if [[ -n "${scanner_stub_pid:-}" ]]; then
+    kill "$scanner_stub_pid" 2>/dev/null || true
+  fi
+  if [[ -n "${oldscanner_stub_pid:-}" ]]; then
+    kill "$oldscanner_stub_pid" 2>/dev/null || true
+  fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -24,6 +30,11 @@ export HIVE_REVIEWER_FARM_STATE="$tmp/state"
 export HIVE_REVIEWER_FARM_POLL_SEC=1
 export HIVE_REVIEWER_FARM_CLAIM_TTL=1800
 export HIVE_REVIEWER_TOKEN=test-token
+# The reviewer cases below rely on the role default. Pin it: this suite is
+# often run from a farm pod whose environment exports
+# HIVE_REVIEWER_FARM_ROLE=scanner, which would silently turn every reviewer
+# case into a scanner case. The scanner cases set the role per case.
+unset HIVE_REVIEWER_FARM_ROLE
 # The file-seam cases below never talk to a hive for gate or queue, but the
 # presence heartbeat still posts to HIVE_URL. Port 1 refuses instantly, so a
 # beat fails fast (and logged-once) instead of hanging on a slow timeout; the
@@ -36,6 +47,11 @@ export HIVE_URL="${HIVE_URL:-http://127.0.0.1:1}"
 export HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1
 # No start jitter unless a case asks for it: every worker here starts alone.
 export HIVE_REVIEWER_FARM_START_JITTER_SEC=0
+# The cases below pin WHICH row a worker takes, so they walk the lane exactly
+# as it is listed. The DEFAULT (each worker walks a priority tier in its own
+# order, so a fleet does not all ask for the first row) is exercised by
+# section 12g onward, which turns this back on.
+export HIVE_LANE_CLAIM_SPREAD=0
 
 pass=0
 fail=0
@@ -407,8 +423,10 @@ else
   bad "a worker took a head held by a different instance"
 fi
 
-# A record with no readable expiry cannot be called live from here: the row is
-# tried and the hub claim decides.
+# A record of ANOTHER holder with no readable expiry cannot be called lapsed
+# from here, so it stays held: the worker passes it over and takes the next
+# head. Reading it as lapsed is what sent workers after rows other workers
+# held (the cases below).
 cat >"$tmp/lane-noexpiry.json" <<'JSON'
 {"role":"reviewer","offerable_total":1,"withheld":[],"items":[
   {"source":"review-queue","role":"reviewer","repo":"acme/widget","number":66,"head_sha":"l66","author":"bob",
@@ -416,10 +434,102 @@ cat >"$tmp/lane-noexpiry.json" <<'JSON'
 ]}
 JSON
 lane_case "$tmp/lane-noexpiry.json" 66 ""
-if grep -qx 'acme/widget#66' "$INVOCATIONS"; then
-  ok "a claim record with no expiry is tried rather than skipped"
+if [[ ! -s "$INVOCATIONS" ]] && grep -q 'found no reviewable' "$tmp/w66.log"; then
+  ok "another holder's claim record with no expiry stays held"
 else
-  bad "a claim record with no expiry hid its head"
+  bad "a claim record with no expiry was read as lapsed: reviewed $(tr '\n' ' ' <"$INVOCATIONS")"
+fi
+
+# The hive has sent claim_expires_at with a LOCAL OFFSET instead of "Z"
+# ("2026-12-22T08:30:00-05:00"). jq's fromdateiso8601 reads only "Z", the
+# failed parse was mapped to "expired", and every live claim read as lapsed:
+# each worker asked for rows other workers held. expiry_case serves one row
+# another worker holds with the given expiry, and a free row behind it, and
+# prints which of the two the worker took.
+expiry_case() { # $1=worker id, $2=claim_expires_at value (a JSON literal)
+  cat >"$tmp/lane-expiry-$1.json" <<JSON
+{"role":"reviewer","offerable_total":2,"withheld":[],"items":[
+  {"source":"review-queue","role":"reviewer","repo":"acme/widget","number":${1}1,"head_sha":"held","author":"bob",
+   "claimed_by":"reviewer-login#pod-busy-worker-1","claim_expires_at":$2},
+  {"source":"review-queue","role":"reviewer","repo":"acme/widget","number":${1}2,"head_sha":"free","author":"bob"}
+]}
+JSON
+  lane_case "$tmp/lane-expiry-$1.json" "$1" "HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-idle"
+  tr '\n' ' ' <"$INVOCATIONS"
+}
+# Live claims: the held row is passed over and the free row behind it taken.
+while IFS='|' read -r wid stamp what; do
+  [[ -n "$wid" ]] || continue
+  took="$(expiry_case "$wid" "$stamp")"
+  if [[ "$took" == "acme/widget#${wid}2 " ]]; then
+    ok "a live claim of another worker is held when its expiry is $what"
+  else
+    bad "live claim, expiry $what ($stamp): took '$took', want only acme/widget#${wid}2: $(cat "$tmp/w$wid.log")"
+  fi
+done <<'CASES'
+70|"2099-01-01T00:00:00Z"|a Z stamp
+71|"2099-01-01T08:30:00-05:00"|a negative-offset stamp
+72|"2099-01-01T08:30:00.123456789+05:30"|a positive-offset stamp with fractional seconds
+73|"2099-01-01T08:30:00.5-0500"|an offset stamp with no colon
+74|"next tuesday"|unparsable
+75|""|an empty string
+76|20990101|not a string
+77|"2099-01-01"|a date with no time
+CASES
+# Lapsed claims, in both shapes: the row is takeable, and it is listed first.
+while IFS='|' read -r wid stamp what; do
+  [[ -n "$wid" ]] || continue
+  took="$(expiry_case "$wid" "$stamp")"
+  if [[ "$took" == "acme/widget#${wid}1 " ]]; then
+    ok "a lapsed claim is offered when its expiry is $what"
+  else
+    bad "lapsed claim, expiry $what ($stamp): took '$took', want acme/widget#${wid}1: $(cat "$tmp/w$wid.log")"
+  fi
+done <<'CASES'
+78|"2020-01-01T00:00:00Z"|a Z stamp
+79|"2020-01-01T00:00:00-05:00"|a negative-offset stamp
+80|"2020-01-01T00:00:00.123456789+05:30"|a positive-offset stamp with fractional seconds
+CASES
+# The offset is applied, not dropped: a stamp whose wall-clock reading is
+# hours ahead but whose instant has passed is lapsed, and one whose wall clock
+# has passed but whose instant is still ahead is live. Both are built around
+# the present, 14 hours off UTC, with a one-hour margin.
+OFFSET_EDGE_SEC=3600
+now_epoch="$(date -u +%s)"
+ahead_wall="$(jq -rn --argjson t "$((now_epoch - OFFSET_EDGE_SEC))" '($t + 14 * 3600) | strftime("%Y-%m-%dT%H:%M:%S") + "+14:00"')"
+behind_wall="$(jq -rn --argjson t "$((now_epoch + OFFSET_EDGE_SEC))" '($t - 12 * 3600) | strftime("%Y-%m-%dT%H:%M:%S") + "-12:00"')"
+took="$(expiry_case 81 "\"$ahead_wall\"")"
+if [[ "$took" == "acme/widget#811 " ]]; then
+  ok "an offset stamp that lapsed an hour ago is offered although its wall clock reads ahead"
+else
+  bad "lapsed +14:00 stamp ($ahead_wall): took '$took', want acme/widget#811"
+fi
+took="$(expiry_case 82 "\"$behind_wall\"")"
+if [[ "$took" == "acme/widget#822 " ]]; then
+  ok "an offset stamp with an hour left is held although its wall clock reads past"
+else
+  bad "live -12:00 stamp ($behind_wall): took '$took', want only acme/widget#822"
+fi
+# The worker's own record stays selectable whatever its expiry reads as: the
+# hive answers the holder's own claim as a renewal.
+cat >"$tmp/lane-own-offset.json" <<'JSON'
+{"role":"reviewer","offerable_total":2,"withheld":[],"items":[
+  {"source":"review-queue","role":"reviewer","repo":"acme/widget","number":831,"head_sha":"o1","author":"bob",
+   "claimed_by":"reviewer-login#pod-busy-worker-83","claim_expires_at":"2099-01-01T08:30:00-05:00"}
+]}
+JSON
+lane_case "$tmp/lane-own-offset.json" 83 "HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-busy"
+if grep -qx 'acme/widget#831' "$INVOCATIONS"; then
+  ok "a worker retakes its own claim when the expiry carries an offset"
+else
+  bad "a worker waited out its own offset-stamped claim: $(cat "$tmp/w83.log")"
+fi
+sed 's/"claim_expires_at":"[^"]*"/"claim_expires_at":"next tuesday"/' "$tmp/lane-own-offset.json" >"$tmp/lane-own-garbled.json"
+lane_case "$tmp/lane-own-garbled.json" 83 "HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-busy"
+if grep -qx 'acme/widget#831' "$INVOCATIONS"; then
+  ok "a worker retakes its own claim when the expiry is unparsable"
+else
+  bad "a worker waited out its own claim with an unparsable expiry: $(cat "$tmp/w83.log")"
 fi
 
 # A head with a swarm review in flight is WITHHELD by the lane (reason
@@ -619,6 +729,531 @@ HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-empty.json" "$FARM" worker 4 --once >"
 rc=$?
 set -e
 if [[ "$rc" == "0" ]]; then ok "worker with no queue exits 0"; else bad "worker with no queue exited $rc, want 0"; fi
+
+# ── 6a. the scanner role works the role-work lane, not the review queue ────
+# The scanner lane serves two shapes — actionable issues (no head_sha) and
+# fix-queue/rework pull requests (head_sha set) — and a row a live holder
+# already claims is never taken. The prompt must follow the item's shape: the
+# first cut told the agent to PR-read an issue (hivecommons/hive#25896), and
+# the issue row's EMPTY head_sha must not shift the title into the head field
+# (the unit separator exists for exactly that).
+#
+# The scanner cases run against a stub hive that answers the role-work claim
+# endpoint: a scanner turn must never run on a claim the hub could not make
+# reliable (see 6c), so unlike the reviewer cases there is no local-claim
+# fallback to exercise against port 1.
+scanner_agent="$tmp/scanner-agent.sh"
+cat >"$scanner_agent" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$1" >"$SCANNER_PROMPT_OUT"
+echo INVOKED >>"$INVOCATIONS"
+STUB
+chmod +x "$scanner_agent"
+export SCANNER_PROMPT_OUT="$tmp/scanner-prompt.txt"
+
+scanner_port_file="$tmp/scanner-port"
+scanner_claims_log="$tmp/scanner-claims.jsonl"
+cat >"$tmp/scanner-hub.py" <<'PY'
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
+
+port_file, claims_log = sys.argv[1], sys.argv[2]
+# Optional 3rd argument "oldhub": the claim answer names the bare shared
+# login instead of login#instance — an older hive without instance-aware
+# holders, whose claim cannot serialize the fleet.
+oldhub = len(sys.argv) > 3 and sys.argv[3] == "oldhub"
+# Optional 4th argument: a JSON file served as the role-work lane on GET, so
+# a case can exercise queue_json's real auth_curl path (no QUEUE_FILE seam).
+lane_file = sys.argv[4] if len(sys.argv) > 4 else ""
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _json(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        # GETs land in the same log (path only) so a case can assert which
+        # surface the worker actually read — the file seams above never
+        # exercise queue_json's scanner branch.
+        with open(claims_log, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"path": self.path}) + "\n")
+        url = urlparse(self.path)
+        if url.path == "/api/contribute/role-trust":
+            self._json(200, {"allowed": True, "role": "scanner",
+                             "github_username": "tester"})
+        elif url.path == "/api/contribute/role-work":
+            try:
+                with open(lane_file, encoding="utf-8") as fh:
+                    lane = json.load(fh)
+            except (OSError, ValueError):
+                lane = {"items": []}
+            self._json(200, lane)
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = {}
+        if self.path.startswith("/api/contribute/worker-presence"):
+            # Presence bodies land in the same log (with their path) so the
+            # cases below can assert the item kind a scanner worker beats.
+            with open(claims_log, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"path": self.path, "body": body}) + "\n")
+            self._json(200, {"ok": True})
+            return
+        if not self.path.startswith("/api/contribute/role-work"):
+            self._json(404, {"error": "not found"})
+            return
+        with open(claims_log, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"path": self.path, "body": body}) + "\n")
+        if self.path.startswith("/api/contribute/role-work/claim"):
+            # Grant the claim to whoever asked: the holder must name the
+            # requester's instance, or lane_claims_claim reads the answer as
+            # instance-unaware and the worker releases it again (the oldhub
+            # mode does exactly that on purpose).
+            holder = "tester" if oldhub else "tester#%s" % body.get("instance", "")
+            self._json(200, {"status": "claimed",
+                             "claim": {"holder": holder},
+                             "claim_ttl_s": 600})
+        elif self.path.startswith("/api/contribute/role-work/renew"):
+            self._json(200, {"status": "renewed"})
+        elif self.path.startswith("/api/contribute/role-work/release"):
+            self._json(200, {"status": "released"})
+        else:
+            self._json(404, {"error": "not found"})
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+with open(port_file, "w", encoding="utf-8") as fh:
+    fh.write(str(server.server_address[1]))
+server.serve_forever()
+PY
+rm -f "$scanner_port_file" "$scanner_claims_log"
+python3 -I "$tmp/scanner-hub.py" "$scanner_port_file" "$scanner_claims_log" &
+scanner_stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$scanner_port_file" ]] && break
+  sleep 0.1
+done
+if [[ -s "$scanner_port_file" ]]; then
+  scanner_hive="http://127.0.0.1:$(cat "$scanner_port_file")"
+else
+  scanner_hive="http://127.0.0.1:1"
+  bad "scanner stub hub did not start"
+fi
+
+scanner_case() { # $1=queue json, $2=worker id
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  printf '%s\n' "$1" >"$tmp/queue-scanner-$2.json"
+  HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-$2.json" \
+    HIVE_URL="$scanner_hive" \
+    "$FARM" worker "$2" --once >"$tmp/ws$2.log" 2>&1
+}
+
+scanner_case '{"items":[
+  {"repo":"acme/widget","number":31,"title":"claimed by another worker","url":"https://example/i/31","source":"issue_lane","claimed_by":"someone#other-instance","claim_expires_at":"2099-01-01T00:00:00Z"},
+  {"repo":"acme/widget","number":32,"title":"an actionable\nissue spanning lines","url":"https://example/i/32","source":"issue_lane"}
+]}' 31
+if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]] \
+  && grep -q '^Item: acme/widget#32$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Title: an actionable issue spanning lines$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Lane: issue_lane$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Head: none' "$SCANNER_PROMPT_OUT" \
+  && grep -q 'This item is an issue, not a pull request' "$SCANNER_PROMPT_OUT" \
+  && ! grep -q 'hive-pr-read' "$SCANNER_PROMPT_OUT"; then
+  ok "scanner worker skips a claimed row and kicks an issue-shaped prompt"
+else
+  bad "scanner issue turn did not skip the claimed row or shape the prompt"
+fi
+# A scanner turn reports no verdict a queue later reads, so the LOCAL claim
+# goes back with the turn instead of shadowing the machine for CLAIM_TTL.
+if "$CLAIM" list | grep -q 'acme_widget_32'; then
+  bad "a finished scanner turn left its local claim behind"
+else
+  ok "a finished scanner turn releases the local claim"
+fi
+# The turn ran the real hub-claim path: one claim for the item it worked (not
+# the row another holder already had), claimed under the scanner role, and
+# released as completed when the turn ended.
+if grep -q '"path": "/api/contribute/role-work/claim"' "$scanner_claims_log" \
+  && grep -q '"role": "scanner"' "$scanner_claims_log" \
+  && grep -q '"number": 32' "$scanner_claims_log" \
+  && ! grep -q '"number": 31' "$scanner_claims_log" \
+  && grep -q '"outcome": "completed"' "$scanner_claims_log"; then
+  ok "a scanner turn claims and releases through the hub as the scanner role"
+else
+  bad "the scanner hub-claim path did not record the expected claim/release"
+fi
+
+scanner_case '{"items":[
+  {"repo":"acme/gadget","number":33,"title":"CI is red","url":"https://example/pull/33","source":"fix_ci","head_sha":"abc123def456"}
+]}' 33
+if grep -q '^Item: acme/gadget#33$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Title: CI is red$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Lane: fix_ci$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Head: abc123def456$' "$SCANNER_PROMPT_OUT" \
+  && grep -q 'This item is a pull request' "$SCANNER_PROMPT_OUT" \
+  && grep -q -- '--repo acme/gadget --number 33 --head abc123def456' "$SCANNER_PROMPT_OUT"; then
+  ok "a lane row with a head kicks a pull-request-shaped prompt"
+else
+  bad "scanner PR turn did not carry the head into the prompt"
+fi
+
+scanner_case '{"items":[{"repo":"acme/widget","number":34,"title":"held","claimed_by":"x#y","claim_expires_at":"2099-01-01T00:00:00Z"}]}' 34
+if [[ ! -s "$INVOCATIONS" ]] && grep -q 'found no reviewable lane items' "$tmp/ws34.log"; then
+  ok "an empty scanner lane reports no reviewable items"
+else
+  bad "scanner worker did not report the empty lane"
+fi
+
+# The claim-record rule the scanner lane shares with the reviewer lane
+# (hivecommons/hive#25896 review): a row whose claim record has LAPSED names
+# a holder that is gone — the hive prunes the record on the next claim, so
+# the row is takeable, and skipping any claimed_by outright would strand the
+# item forever, because nobody else sends the claim that prunes it. The
+# fractional seconds are the shape the hive really sends.
+scanner_case '{"items":[
+  {"repo":"acme/widget","number":41,"title":"holder died","url":"https://example/i/41","source":"issue_lane",
+   "claimed_by":"someone#pod-gone-worker-9","claim_expires_at":"2020-01-01T00:00:00.123456789Z"}
+]}' 41
+if grep -q '^Item: acme/widget#41$' "$SCANNER_PROMPT_OUT" \
+  && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then
+  ok "a scanner row whose claim record has lapsed is taken, not skipped"
+else
+  bad "a lapsed claim record hid its scanner row: $(cat "$tmp/ws41.log")"
+fi
+
+# A live record left behind by THIS worker (claimed_by ends in #<its own
+# instance>): the hive answers the holder's own claim as a renewal, so a
+# restarted worker picks its item back up instead of waiting out its own
+# lease — and a different worker of the same login still passes the row
+# over. Worker 37 on host pod-busy composes the instance pod-busy-worker-37.
+cat >"$tmp/queue-scanner-own.json" <<'JSON'
+{"items":[
+  {"repo":"acme/widget","number":42,"title":"own leftover","url":"https://example/i/42","source":"issue_lane",
+   "claimed_by":"someone#pod-busy-worker-37","claim_expires_at":"2099-01-01T00:00:00Z"}
+]}
+JSON
+scanner_own_case() { # $1=worker id, $2=instance host
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-own.json" \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST="$2" \
+    HIVE_URL="$scanner_hive" \
+    "$FARM" worker "$1" --once >"$tmp/ws-own-$1.log" 2>&1
+}
+scanner_own_case 37 pod-busy
+if grep -q '^Item: acme/widget#42$' "$SCANNER_PROMPT_OUT"; then
+  ok "a scanner worker retakes the row its own instance still holds"
+else
+  bad "a scanner worker waited out its own leftover claim: $(cat "$tmp/ws-own-37.log")"
+fi
+scanner_own_case 4 other-host
+if [[ ! -s "$INVOCATIONS" ]] && grep -q 'found no reviewable lane items' "$tmp/ws-own-4.log"; then
+  ok "another worker's live scanner claim is not mistaken for its own"
+else
+  bad "a scanner worker took a row held by a different instance"
+fi
+
+# ── 6b. a failed scanner turn releases both claims and names its role ──────
+scanner_fail_agent="$tmp/scanner-fail-agent.sh"
+cat >"$scanner_fail_agent" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$1" >"$SCANNER_PROMPT_OUT"
+echo INVOKED >>"$INVOCATIONS"
+exit 3
+STUB
+chmod +x "$scanner_fail_agent"
+: >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+printf '%s\n' '{"items":[{"repo":"acme/widget","number":36,"title":"boom","url":"https://example/i/36","source":"issue_lane"}]}' >"$tmp/queue-scanner-fail.json"
+HIVE_REVIEWER_FARM_ROLE=scanner \
+  HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_fail_agent" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-fail.json" \
+  HIVE_URL="$scanner_hive" \
+  "$FARM" worker 36 --once >"$tmp/ws36.log" 2>&1
+if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]] \
+  && grep -q 'scanner turn failed for acme/widget#36' "$tmp/ws36.log" \
+  && ! "$CLAIM" list | grep -q 'acme_widget_36' \
+  && grep -q '"outcome": "failed"' "$scanner_claims_log"; then
+  ok "a failed scanner turn releases the local and hub claims"
+else
+  bad "a failed scanner turn kept a claim or misnamed the turn"
+fi
+
+# ── 6c. a scanner turn never runs on an unreliable hub claim ───────────────
+# A reviewer turn may fall back to the local claim when the hub claim cannot
+# be made: the hub refuses a duplicate verdict at submission (the reviewer's
+# HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1 opt-in). A scanner turn lands its
+# result on the forge, where nothing refuses a duplicate, so it must release
+# the local claim and fail closed — the same backoff path a reviewer turn
+# takes, never the opt-in.
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+printf '%s\n' '{"items":[{"repo":"acme/widget","number":35,"title":"an issue","url":"https://example/i/35","source":"issue_lane"}]}' >"$tmp/queue-scanner-unreachable.json"
+HIVE_REVIEWER_FARM_ROLE=scanner \
+  HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-unreachable.json" \
+  HIVE_URL="http://127.0.0.1:1" \
+  "$FARM" worker 35 --once >"$tmp/ws35.log" 2>&1
+if [[ ! -s "$INVOCATIONS" ]] \
+  && ! "$CLAIM" list | grep -q 'acme_widget_35' \
+  && grep -q 'not starting the scanner turn without a confirmed hub claim' "$tmp/ws35.log" \
+  && ! grep -q 'HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1' "$tmp/ws35.log"; then
+  ok "a scanner turn refuses to run without a reliable hub claim"
+else
+  bad "a scanner turn ran on (or kept a claim from) an unreliable hub claim"
+fi
+
+# ── 6d. an instance-unaware hive still gets its scanner turn ────────────────
+# Rollout skew: the hub does not key claims on the worker instance, so its
+# answer cannot serialize the fleet. The worker detects that, gives the
+# useless claim back (released as abandoned), warns once, and still runs the
+# turn on the local ledger — the instance-unaware exception is the one escape
+# hatch the scanner role shares with the reviewer (an older hive that
+# answered cannot serialize this login's workers whatever the farm does).
+oldscanner_port_file="$tmp/oldscanner-port"
+oldscanner_claims_log="$tmp/oldscanner-claims.jsonl"
+rm -f "$oldscanner_port_file" "$oldscanner_claims_log"
+python3 -I "$tmp/scanner-hub.py" "$oldscanner_port_file" "$oldscanner_claims_log" oldhub &
+oldscanner_stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$oldscanner_port_file" ]] && break
+  sleep 0.1
+done
+if [[ -s "$oldscanner_port_file" ]]; then
+  oldscanner_hive="http://127.0.0.1:$(cat "$oldscanner_port_file")"
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  printf '%s\n' '{"items":[{"repo":"acme/widget","number":43,"title":"old hub","url":"https://example/i/43","source":"issue_lane"}]}' >"$tmp/queue-scanner-oldhub.json"
+  HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-oldhub.json" \
+    HIVE_URL="$oldscanner_hive" \
+    "$FARM" worker 43 --once >"$tmp/ws43.log" 2>&1
+  if grep -q '^Item: acme/widget#43$' "$SCANNER_PROMPT_OUT" \
+    && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then
+    ok "an instance-unaware hub still gets its scanner turn"
+  else
+    bad "an instance-unaware hub stopped the scanner worker: $(cat "$tmp/ws43.log")"
+  fi
+  if grep -q 'continuing on the local claim only' "$tmp/ws43.log"; then
+    ok "the instance-unaware scanner turn is reported with the fallback warning"
+  else
+    bad "the instance-unaware hub was not reported on the scanner turn"
+  fi
+  if grep -q '"outcome": "abandoned"' "$oldscanner_claims_log" \
+    && ! "$CLAIM" list | grep -q 'acme_widget_43'; then
+    ok "the useless claim from an instance-unaware hub is given back and the local claim released"
+  else
+    bad "the scanner worker kept a claim an older hub could not arbitrate"
+  fi
+else
+  bad "oldhub scanner stub did not start"
+fi
+kill "$oldscanner_stub_pid" 2>/dev/null || true
+wait "$oldscanner_stub_pid" 2>/dev/null || true
+oldscanner_stub_pid=""
+
+# ── 6e. a scanner turn reports its own outcome on release ──────────────────
+# A pull request with nothing left to push must not come back as a plain
+# "completed" release, which the hub only records: the row would be re-offered
+# on the worker's next poll and — its local claim already gone — re-claimed
+# for another full turn over it (hivecommons/hive#25896 review; the poll nap
+# itself is section 6g). The agent writes ONE line to the outcome file the
+# prompt names, and the hub release carries it: `superseded` names the merged
+# pull request, `no_work_needed` carries a one-line reason — the same words
+# bin/scanner-worker.sh reports.
+scanner_outcome_agent="$tmp/scanner-outcome-agent.sh"
+cat >"$scanner_outcome_agent" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$1" >"$SCANNER_PROMPT_OUT"
+echo INVOKED >>"$INVOCATIONS"
+outcome_file="$(printf '%s\n' "$1" | sed -n 's/^Outcome file: //p')"
+if [[ -n "${SCANNER_OUTCOME_LINE:-}" && -n "$outcome_file" && "$outcome_file" != "unknown" ]]; then
+  printf '%s\n' "$SCANNER_OUTCOME_LINE" >"$outcome_file"
+fi
+STUB
+chmod +x "$scanner_outcome_agent"
+
+scanner_outcome_case() { # $1=queue json, $2=worker id
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  printf '%s\n' "$1" >"$tmp/queue-scanner-out-$2.json"
+  HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_outcome_agent" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-out-$2.json" \
+    HIVE_URL="$scanner_hive" \
+    "$FARM" worker "$2" --once >"$tmp/ws-out-$2.log" 2>&1
+}
+
+# A stale outcome left by an earlier turn must never count for this one: the
+# file starts empty every turn, and a line that names nothing (or an
+# unrecognized word) is an ordinary completed turn.
+mkdir -p "$tmp/state/scanner-outcome"
+printf 'superseded stale/leftover#1\n' >"$tmp/state/scanner-outcome/53"
+export SCANNER_OUTCOME_LINE="superseded"
+scanner_outcome_case '{"items":[
+  {"repo":"acme/widget","number":53,"title":"nothing to push","url":"https://example/pull/53","source":"fix_review","head_sha":"fed654cba321"}
+]}' 53
+if grep -q '^Outcome file: ' "$SCANNER_PROMPT_OUT" \
+  && grep -q 'outcome=completed' "$tmp/ws-out-53.log" \
+  && ! grep -q 'stale/leftover' "$scanner_claims_log" \
+  && [[ ! -e "$tmp/state/scanner-outcome/53" ]]; then
+  ok "a superseded line naming nothing, and a stale outcome file, stay completed"
+else
+  bad "a stale or empty scanner outcome leaked into the release: $(cat "$tmp/ws-out-53.log")"
+fi
+unset SCANNER_OUTCOME_LINE
+
+export SCANNER_OUTCOME_LINE="superseded acme/other#9"
+scanner_outcome_case '{"items":[
+  {"repo":"acme/widget","number":54,"title":"already landed elsewhere","url":"https://example/pull/54","source":"fix_ci","head_sha":"abc999def111"}
+]}' 54
+if grep -q '"outcome": "superseded"' "$scanner_claims_log" \
+  && grep -q '"superseded_by": "acme/other#9"' "$scanner_claims_log" \
+  && grep -q 'outcome=superseded: acme/other#9' "$tmp/ws-out-54.log" \
+  && ! "$CLAIM" list | grep -q 'acme_widget_54'; then
+  ok "a superseded scanner turn releases naming the merged pull request"
+else
+  bad "a nothing-to-push scanner turn did not report superseded: $(cat "$tmp/ws-out-54.log")"
+fi
+
+export SCANNER_OUTCOME_LINE="no_work_needed CI is green at this head"
+scanner_outcome_case '{"items":[
+  {"repo":"acme/widget","number":55,"title":"green again","url":"https://example/pull/55","source":"fix_ci","head_sha":"bcd888ef012"}
+]}' 55
+if grep -q '"outcome": "no_work_needed"' "$scanner_claims_log" \
+  && grep -q '"reason": "CI is green at this head"' "$scanner_claims_log" \
+  && grep -q 'outcome=no_work_needed: CI is green at this head' "$tmp/ws-out-55.log" \
+  && ! "$CLAIM" list | grep -q 'acme_widget_55'; then
+  ok "a no_work_needed scanner turn releases carrying its reason"
+else
+  bad "a no-change scanner turn did not report no_work_needed: $(cat "$tmp/ws-out-55.log")"
+fi
+unset SCANNER_OUTCOME_LINE
+
+# The presence item's kind follows the role (a scanner holding a fix-lane PR
+# is not its live reviewer, api_external_worker_presence.go reviewClaims), so
+# every beat the scanner cases above sent names the scanner's work, never a
+# review.
+if grep -q '"kind": "issue"' "$scanner_claims_log" \
+  && ! grep -q '"kind": "review"' "$scanner_claims_log"; then
+  ok "a scanner worker beats presence with the scanner's work kind"
+else
+  bad "a scanner worker's presence row named the wrong work kind"
+fi
+
+# ── 6f. the scanner branch of queue_json runs against the real lane URL ─────
+# Every scanner case above feeds its lane through HIVE_REVIEWER_FARM_QUEUE_FILE,
+# which short-circuits queue_json before its scanner branch: nothing exercised
+# the role actually reaching the role-work URL — the exact class of bug (a role
+# that never reaches the path that uses it) this farm's scanner support exists
+# to fix (hivecommons/hive#25896 review). Here no file seam is set: the worker
+# loads a token, passes the gate and reads the scanner lane through the real
+# auth_curl path, against a fresh stub started with a lane to serve.
+scanner_lane_file="$tmp/scanner-lane.json"
+printf '%s\n' '{"items":[
+  {"repo":"acme/widget","number":44,"title":"read over http","url":"https://example/i/44","source":"issue_lane"}
+]}' >"$scanner_lane_file"
+kill "$scanner_stub_pid" 2>/dev/null || true
+wait "$scanner_stub_pid" 2>/dev/null || true
+scanner_stub_pid=""
+rm -f "$scanner_port_file"
+: >"$scanner_claims_log"
+python3 -I "$tmp/scanner-hub.py" "$scanner_port_file" "$scanner_claims_log" "" "$scanner_lane_file" &
+scanner_stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$scanner_port_file" ]] && break
+  sleep 0.1
+done
+if [[ -s "$scanner_port_file" ]]; then
+  scanner_hive="http://127.0.0.1:$(cat "$scanner_port_file")"
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  env -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
+    HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+    HIVE_REVIEWER_TOKEN=stub-token \
+    HIVE_URL="$scanner_hive" \
+    "$FARM" worker 44 --once >"$tmp/ws44.log" 2>&1
+  if grep -q '"path": "/api/contribute/role-work?role=scanner&limit=200"' "$scanner_claims_log" \
+    && ! grep -q '/api/contribute/review-queue' "$scanner_claims_log"; then
+    ok "a scanner worker reads its role-work lane over real HTTP, not the review queue"
+  else
+    bad "the scanner lane URL was not read: $(tr '\n' ' ' <"$scanner_claims_log")"
+  fi
+  if grep -q '^Item: acme/widget#44$' "$SCANNER_PROMPT_OUT" \
+    && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then
+    ok "the lane row read over HTTP reaches the scanner prompt"
+  else
+    bad "the HTTP lane row did not reach the agent: $(cat "$tmp/ws44.log")"
+  fi
+
+  # ── 6g. a finished scanner turn still takes its poll nap ──────────────────
+  # TURN_FINISHED is what lets run_worker re-read the lane without waiting.
+  # A reviewer verdict settles the item, so the nap-free re-read is safe; a
+  # scanner turn's result lands on the forge and its item may stay in the
+  # lane (the hub settles it only on the superseded / no_work_needed outcome
+  # words), so a nap-free re-read would re-claim the same item and run
+  # unbounded back-to-back full turns over work already done
+  # (hivecommons/hive#25896 review). The loop worker below finishes one
+  # scanner turn over the still-offered item; the nap-skip log line must not
+  # follow, and the agent must have run exactly once.
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  env -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
+    HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+    HIVE_REVIEWER_TOKEN=stub-token \
+    HIVE_REVIEWER_FARM_POLL_SEC=30 \
+    HIVE_URL="$scanner_hive" \
+    "$FARM" worker 45 >"$tmp/ws45.log" 2>&1 &
+  loop_pid=$!
+  finished=0
+  for _ in $(seq 1 100); do
+    if grep -q 'finished acme/widget#44 (outcome=completed)' "$tmp/ws45.log"; then
+      finished=1
+      break
+    fi
+    sleep 0.1
+  done
+  # Give a buggy worker (one that skips the nap) a moment to make the
+  # re-claim visible; a correct worker is napping for POLL_SEC here.
+  sleep 2
+  if (( finished )) && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]] \
+    && ! grep -q 'reading the lane again without waiting' "$tmp/ws45.log"; then
+    ok "a finished scanner turn takes its poll nap before re-reading the lane"
+  else
+    bad "a finished scanner turn re-read the lane without waiting: $(tail -3 "$tmp/ws45.log")"
+  fi
+  kill "$loop_pid" 2>/dev/null || true
+  wait "$loop_pid" 2>/dev/null || true
+else
+  bad "lane-serving scanner stub did not start"
+fi
+
+kill "$scanner_stub_pid" 2>/dev/null || true
+wait "$scanner_stub_pid" 2>/dev/null || true
+scanner_stub_pid=""
+unset SCANNER_PROMPT_OUT
 
 # ── 7. the real auth_curl path: worker loads a token from a 0600 file ──────
 # A stub HTTP server serves the gate, the queue and the presence heartbeat,
@@ -828,6 +1463,88 @@ PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
 started="$(grep -c 'new-session' "$tmp/tmux.log" || true)"
 if [[ "$started" == "3" ]]; then ok "allowed identity starts exactly N workers"; else bad "started $started workers, want 3"; fi
 
+# ── 9b. start propagates the role into every worker it spawns ──────────────
+# `start --role scanner` is the documented entry point for the scanner lane.
+# The role must travel IN the tmux command string: the tmux server does not
+# inherit the start process's environment when it was already running, so an
+# export in the start process would silently spawn reviewer workers behind a
+# scanner gate (hivecommons/hive#25896 review).
+: >"$tmp/tmux.log"
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 2 --role scanner >"$tmp/start-role.out" 2>&1
+role_spawns="$(grep -c "HIVE_REVIEWER_FARM_ROLE='scanner'" "$tmp/tmux.log" || true)"
+if [[ "$role_spawns" == "2" ]] \
+  && ! grep -q "HIVE_REVIEWER_FARM_ROLE='reviewer'" "$tmp/tmux.log" \
+  && grep -q "worker '1'" "$tmp/tmux.log"; then
+  ok "start --role scanner reaches every spawned worker"
+else
+  bad "start --role scanner reached $role_spawns of 2 spawned workers"
+fi
+
+: >"$tmp/tmux.log"
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 1 >"$tmp/start-def.out" 2>&1
+if grep -q "HIVE_REVIEWER_FARM_ROLE='reviewer'" "$tmp/tmux.log"; then
+  ok "start without --role spawns reviewer workers"
+else
+  bad "default start did not name the reviewer role in the spawn"
+fi
+
+# An unknown role is refused before any session is created: the role is
+# embedded in a shell command string, so it must be a known word.
+: >"$tmp/tmux.log"
+set +e
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 1 --role auditor >"$tmp/start-bad.out" 2>"$tmp/start-bad.err"
+rc=$?
+set -e
+if [[ "$rc" != "0" ]] && [[ ! -s "$tmp/tmux.log" ]] && grep -q 'unknown role' "$tmp/start-bad.err"; then
+  ok "start refuses an unknown role before spawning"
+else
+  bad "start accepted an unknown role (rc=$rc)"
+fi
+
+# ── 9c. a live farm cannot change role ──────────────────────────────────────
+# `start --role scanner` over a running reviewer farm used to rewrite farm.env
+# to ROLE=scanner while spawning nothing (every session answers "already
+# running"): the reviewers kept working the review queue while status and every
+# LaunchAgent restart spoke of a scanner farm. The role change must be refused
+# before farm.env is touched; the operator stops the farm first
+# (hivecommons/hive#25896 review).
+rolestate="$tmp/rolestate"
+mkdir -p "$rolestate"
+printf 'WORKERS=1\nROLE=reviewer\n' >"$rolestate/farm.env"
+: >"$tmp/tmux.log"
+set +e
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
+  FAKE_SESSIONS="reviewer-farm-1" \
+  HIVE_REVIEWER_FARM_STATE="$rolestate" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 1 --role scanner >"$tmp/start-rolechg.out" 2>"$tmp/start-rolechg.err"
+rc=$?
+set -e
+if [[ "$rc" != "0" ]] \
+  && grep -q "a farm is already running as role 'reviewer'" "$tmp/start-rolechg.err" \
+  && grep -q '^ROLE=reviewer$' "$rolestate/farm.env" \
+  && ! grep -q 'new-session' "$tmp/tmux.log"; then
+  ok "start --role scanner refuses over a live reviewer farm"
+else
+  bad "a role change over a live farm was not refused (rc=$rc)"
+fi
+
+# The same role over the same live farm is the ordinary "top up workers" path:
+# the running session is kept, farm.env is rewritten with the same role.
+: >"$tmp/tmux.log"
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
+  FAKE_SESSIONS="reviewer-farm-1" FAKE_HAS_SESSION_RC=0 \
+  HIVE_REVIEWER_FARM_STATE="$rolestate" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 1 >"$tmp/start-same.out" 2>&1
+if grep -q 'worker 1 already running' "$tmp/start-same.out" \
+  && grep -q '^ROLE=reviewer$' "$rolestate/farm.env"; then
+  ok "start over a live farm of the same role is the ordinary top-up"
+else
+  bad "start over a same-role live farm was refused: $(cat "$tmp/start-same.out")"
+fi
+
 # ── 10. stop is durable and authoritative across restarts ──────────────────
 stop_state="$tmp/stopstate"
 : >"$tmp/tmux-stop.log"
@@ -930,6 +1647,7 @@ fi
 # HIVE_REVIEWER_FARM_INSTANCE_HOST values (two pods reusing worker id 41).
 cat >"$tmp/stub-hub.py" <<'PY'
 import json
+import os
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -946,6 +1664,18 @@ ttl = float(sys.argv[4]) if len(sys.argv) > 4 else 1800.0
 # enough to serve the lane but cannot take a claim, as during a restart): the
 # first N claim POSTs fail, or every one when N is negative. Default 0.
 fail_claims = int(sys.argv[5]) if len(sys.argv) > 5 else 0
+# Per-item claim answers, each a comma-separated list of PR numbers from the
+# environment: STUB_FAIL_NUMBERS answer the claim HTTP 500, STUB_DROP_NUMBERS
+# close the connection without answering (the worker's curl reports HTTP 000,
+# an unreachable endpoint), STUB_HELD_NUMBERS answer 409 held by another
+# worker. STUB_LANE_FILE, when set, is the role-work listing served instead of
+# the two-row default.
+def numbers(name):
+    return {int(n) for n in os.environ.get(name, "").split(",") if n.strip()}
+fail_numbers = numbers("STUB_FAIL_NUMBERS")
+drop_numbers = numbers("STUB_DROP_NUMBERS")
+held_numbers = numbers("STUB_HELD_NUMBERS")
+lane_file = os.environ.get("STUB_LANE_FILE", "")
 # mode "hang": the claim works, then the release and the presence sign-off
 # hold the connection open for this long without answering.
 HANG_S = 20
@@ -977,7 +1707,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/contribute/role-trust"):
             self._json(200, {"allowed": True, "role": "reviewer", "github_username": LOGIN})
+        elif self.path.startswith("/api/contribute/role-work") and lane_file:
+            self._event("lane", {})
+            with open(lane_file, encoding="utf-8") as fh:
+                self._json(200, json.load(fh))
         elif self.path.startswith("/api/contribute/role-work"):
+            self._event("lane", {})
             self._json(200, {"items": [
                 {"position": 1, "repo": "acme/widget", "number": 7,
                  "head_sha": "aaa", "reviewed": False},
@@ -1010,6 +1745,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         global claim_posts
         if self.path.endswith("/claim"):
+            asked = int(body.get("number") or 0)
+            if asked in drop_numbers:
+                self._event("claim_dropped", body)
+                self.close_connection = True
+                return
+            if asked in fail_numbers:
+                self._event("claim_failed", body)
+                self._json(500, {"error": "claim store unavailable"})
+                return
+            if asked in held_numbers:
+                self._event("conflict", body)
+                self._json(409, {"ok": False, "status": "held",
+                                 "held_by": LOGIN + "#pod-other-worker-1",
+                                 "reason": "already claimed"})
+                return
             claim_posts += 1
             if fail_claims < 0 or claim_posts <= fail_claims:
                 self._event("claim_failed", body)
@@ -2207,10 +2957,23 @@ if hub_stub "$c_events" 1800 -1; then
   else
     bad "an unconfirmed hub claim kept the local claim"
   fi
-  if [[ "$(grep -c '"kind": "claim_failed"' "$c_events")" == "1" ]]; then
-    ok "an unconfirmed claim ends the cycle instead of trying every other row"
+  # Both rows are tried (one unconfirmed row is no reason to wait on it), the
+  # pass then reports that it confirmed nothing, and with the per-pass limit
+  # at 1 the pass stops after the first row.
+  if [[ "$(grep -c '"kind": "claim_failed"' "$c_events")" == "2" ]] &&
+    grep -q 'could not claim acme/widget#7: .*trying the next candidate' "$tmp/c-500.log" &&
+    grep -q 'confirmed no hub claim this pass (2 unconfirmed)' "$tmp/c-500.log"; then
+    ok "an unconfirmed claim moves on to the next row, and a pass that confirmed none says so"
   else
-    bad "the worker tried $(grep -c '"kind": "claim_failed"' "$c_events") claims in one cycle (want 1)"
+    bad "the worker tried $(grep -c '"kind": "claim_failed"' "$c_events") claims in one pass (want 2): $(cat "$tmp/c-500.log")"
+  fi
+  rm -f "$c_events"; rm -rf "$c_state"
+  hub_worker 61 "$c_state" "$lane_agent" "$tmp/c-500-one.log" HIVE_LANE_CLAIM_PASS_TRIES=1
+  if [[ "$(grep -c '"kind": "claim_failed"' "$c_events")" == "1" ]] &&
+    grep -q 'not asking for another row this pass' "$tmp/c-500-one.log" && [[ ! -s "$INVOCATIONS" ]]; then
+    ok "a pass spends no more unconfirmed claims than HIVE_LANE_CLAIM_PASS_TRIES"
+  else
+    bad "the per-pass claim limit was not kept ($(grep -c '"kind": "claim_failed"' "$c_events") claims, want 1): $(cat "$tmp/c-500-one.log")"
   fi
 
   # 12b. The single-machine opt-in still runs the turn on the local claim.
@@ -2271,10 +3034,11 @@ else
   bad "an unreachable claim endpoint still ran a turn: $(cat "$tmp/c-unreach.log")"
 fi
 
-# 12e. The claim fails twice, then the hive is back: the worker backs off
-#      (1s, then 2s: doubling, no jitter here), claims, and the turn for that
-#      PR starts exactly once.
-if hub_stub "$c_events" 1800 2; then
+# 12e. Two whole passes fail (both rows each, so four claims), then the hive
+#      is back: the worker backs off once per failed PASS (1s, then 2s:
+#      doubling, no jitter here), claims, and the turn for that PR starts
+#      exactly once.
+if hub_stub "$c_events" 1800 4; then
   : >"$INVOCATIONS"
   rm -rf "$c_state"; mkdir -p "$c_state/claims"
   env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
@@ -2297,7 +3061,7 @@ if hub_stub "$c_events" 1800 2; then
   recover_waits="$(sed -n 's/.*retrying the claim in \([0-9]*\)s .*/\1/p' "$tmp/c-recover.log" | tr '\n' ' ')"
   if [[ "$(grep -c 'acme/widget#7' "$INVOCATIONS" || true)" == "1" ]] && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]] &&
     grep -q 'finished acme/widget#7' "$tmp/c-recover.log"; then
-    ok "a claim that succeeds after two failures starts the turn exactly once"
+    ok "a claim that succeeds after two failed passes starts the turn exactly once"
   else
     bad "claim recovery ran $(wc -l <"$INVOCATIONS" | tr -d ' ') turn(s): $(cat "$tmp/c-recover.log")"
   fi
@@ -2305,6 +3069,12 @@ if hub_stub "$c_events" 1800 2; then
     ok "the claim retry backs off 1s then 2s before the hive answers"
   else
     bad "claim retry waits were '$recover_waits' (want '1 2 ')"
+  fi
+  # The lane is read again before every pass: three passes, three reads.
+  if [[ "$(grep -c '"kind": "lane"' "$c_events")" -ge 3 ]]; then
+    ok "every pass after a backoff reads the lane again"
+  else
+    bad "the lane was read $(grep -c '"kind": "lane"' "$c_events") time(s) over three passes (want at least 3)"
   fi
   hub_stub_stop
 fi
@@ -2331,6 +3101,401 @@ if ! grep -q 'before its first poll' "$tmp/c-nostart.log"; then
   ok "start jitter 0 waits for nothing"
 else
   bad "a worker waited with the start jitter off"
+fi
+
+# ── 12g. a fleet does not all ask for the same row (hivecommons/hive#26024) ─
+# 15 workers read one listing, walked it top-down and all claimed the first
+# row: 82 refused claims and 42 unanswered ones in 30 minutes, 9 workers idle
+# beside 9 unclaimed heads. These cases run with the DEFAULT order (each
+# worker's own walk inside a priority tier) against the stub hub, and read the
+# claim calls the hub actually received.
+h_events="$tmp/herd-events.jsonl"
+h_state="$tmp/herd-state"
+LANE_LIB="$TEST_DIR/lib/lane-claims.sh"
+# claimed_numbers <events file>: the PR numbers of every claim call the hub
+# received, in order, whatever it answered.
+claimed_numbers() {
+  jq -r 'select(.kind == "claim" or .kind == "claim_failed" or .kind == "claim_dropped" or .kind == "conflict")
+         | .body.number' "$1" 2>/dev/null | tr '\n' ' '
+}
+
+# 12g. The first listed row is held live by another worker: no claim call is
+#      spent on it, and the second row is claimed and reviewed.
+cat >"$tmp/herd-held.json" <<'JSON'
+{"role":"reviewer","items":[
+  {"repo":"acme/widget","number":71,"head_sha":"h71","author":"bob",
+   "claimed_by":"reviewer-login#pod-busy-worker-1","claim_expires_at":"2099-01-01T00:00:00Z"},
+  {"repo":"acme/widget","number":72,"head_sha":"h72","author":"bob"}
+]}
+JSON
+if STUB_LANE_FILE="$tmp/herd-held.json" hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"
+  hub_worker 71 "$h_state" "$lane_agent" "$tmp/h-held.log" HIVE_LANE_CLAIM_SPREAD=1
+  if [[ "$(claimed_numbers "$h_events")" == "72 " ]] && grep -qx 'acme/widget#72' "$INVOCATIONS"; then
+    ok "a row the listing shows held by another worker gets no claim call, and the next row is claimed"
+  else
+    bad "held first row: claim calls for '$(claimed_numbers "$h_events")' (want '72 '), reviewed '$(tr '\n' ' ' <"$INVOCATIONS")'"
+  fi
+  hub_stub_stop
+fi
+
+# 12h. Two workers with different instance ids start on different rows, and
+#      one worker starts on the same row every time. Eight free rows in one
+#      tier; each worker runs alone against a fresh hub, so the first claim
+#      call it sends is its own first candidate, not the loser's second pick.
+{
+  printf '{"role":"reviewer","items":['
+  for n in 81 82 83 84 85 86 87 88; do
+    printf '{"repo":"acme/widget","number":%s,"head_sha":"h%s","author":"bob"}' "$n" "$n"
+    [[ "$n" == "88" ]] || printf ','
+  done
+  printf ']}\n'
+} >"$tmp/herd-free.json"
+first_claim() { # $1=instance host, $2=log tag
+  local first=""
+  if STUB_LANE_FILE="$tmp/herd-free.json" hub_stub "$h_events"; then
+    rm -rf "$h_state"
+    hub_worker 81 "$h_state" "$lane_agent" "$tmp/h-first-$2.log" \
+      HIVE_LANE_CLAIM_SPREAD=1 HIVE_REVIEWER_FARM_INSTANCE_HOST="$1"
+    first="$(claimed_numbers "$h_events" | cut -d' ' -f1)"
+    hub_stub_stop
+  fi
+  printf '%s' "$first"
+}
+first_a="$(first_claim pod-a a)"
+first_b="$(first_claim pod-b b)"
+first_a_again="$(first_claim pod-a a2)"
+if [[ -n "$first_a" && -n "$first_b" && "$first_a" != "$first_b" ]]; then
+  ok "two workers with different instance ids start on different rows"
+else
+  bad "workers pod-a and pod-b both started on row '${first_a:-none}' / '${first_b:-none}'"
+fi
+if [[ -n "$first_a" && "$first_a" == "$first_a_again" ]]; then
+  ok "one worker walks the same lane in the same order every pass"
+else
+  bad "worker pod-a started on '${first_a:-none}' then '${first_a_again:-none}'"
+fi
+# With the spread off both walk the listing as it is: the first listed row.
+first_listed="$(HIVE_LANE_CLAIM_SPREAD=0 bash -c 'source "$1"; LANE_CLAIMS_INSTANCE=pod-b-worker-81 lane_claims_order <"$2" | jq -r ".items[0].number"' _ "$LANE_LIB" "$tmp/herd-free.json")"
+if [[ "$first_listed" == "81" ]]; then
+  ok "HIVE_LANE_CLAIM_SPREAD=0 walks the lane exactly as the hive listed it"
+else
+  bad "the spread-off order started on '$first_listed' (want 81)"
+fi
+
+# 12i. The order keeps the hive's priority tiers and loses no row: an
+#      end-user tier, then tier 1, then tier 2, each shuffled only inside
+#      itself, for a spread of worker instances.
+cat >"$tmp/herd-tiers.json" <<'JSON'
+{"role":"scanner","total":9,"items":[
+  {"repo":"acme/widget","number":1,"end_user":true,"priority_tier":2},
+  {"repo":"acme/widget","number":2,"end_user":true,"priority_tier":2},
+  {"repo":"acme/widget","number":3,"end_user":true,"priority_tier":2},
+  {"repo":"acme/widget","number":4,"priority_tier":1},
+  {"repo":"acme/widget","number":5,"priority_tier":1},
+  {"repo":"acme/widget","number":6,"priority_tier":1},
+  {"repo":"acme/widget","number":7,"priority_tier":2},
+  {"repo":"acme/widget","number":8,"priority_tier":2},
+  {"repo":"acme/widget","number":9,"priority_tier":2}
+]}
+JSON
+tier_bad=""
+tier_orders=""
+for inst in pod-a-worker-1 pod-b-worker-1 pod-c-worker-1 pod-d-worker-2 pod-e-worker-3 pod-f-worker-1; do
+  order="$(HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; LANE_CLAIMS_INSTANCE="$3" lane_claims_order <"$2" | jq -r "[.items[].number] | join(\" \")"' _ "$LANE_LIB" "$tmp/herd-tiers.json" "$inst")"
+  tier_orders+="$order"$'\n'
+  # shellcheck disable=SC2086
+  set -- $order
+  [[ "$#" == "9" ]] || tier_bad+=" $inst:count=$#"
+  [[ "$(printf '%s\n' "$1" "$2" "$3" | sort -n | tr '\n' ' ')" == "1 2 3 " ]] || tier_bad+=" $inst:tier1=$1,$2,$3"
+  [[ "$(printf '%s\n' "$4" "$5" "$6" | sort -n | tr '\n' ' ')" == "4 5 6 " ]] || tier_bad+=" $inst:tier2=$4,$5,$6"
+  [[ "$(printf '%s\n' "$7" "$8" "$9" | sort -n | tr '\n' ' ')" == "7 8 9 " ]] || tier_bad+=" $inst:tier3=$7,$8,$9"
+done
+if [[ -z "$tier_bad" ]]; then
+  ok "the per-worker order keeps every priority tier in the hive's order and drops no row"
+else
+  bad "the per-worker order crossed a priority tier:$tier_bad"
+fi
+if [[ "$(printf '%s' "$tier_orders" | sort -u | grep -c .)" -ge 3 ]]; then
+  ok "different workers get different orders inside a tier"
+else
+  bad "six workers produced fewer than three distinct orders: $(printf '%s' "$tier_orders" | tr '\n' '|')"
+fi
+# 12i2. Priority items (hub.priority_items, hivecommons/hive#26224) are a run
+#      of their own. A reviewer lane row carries neither end_user nor
+#      priority_tier, so before `priority` was part of the run key the whole
+#      lane was one run and a starred head was walked in hashed order with the
+#      rest. The hive lists P P P o P o o (its starvation guard puts one
+#      ordinary row after three priority rows): every worker must walk the
+#      first three priority rows first, then row 34, then row 35, then the
+#      two ordinary rows, whatever its instance.
+cat >"$tmp/herd-priority.json" <<'JSON'
+{"role":"reviewer","total":7,"items":[
+  {"repo":"acme/widget","number":31,"priority":true,"priority_reasons":["starred"]},
+  {"repo":"acme/widget","number":32,"priority":true,"priority_reasons":["high_priority"]},
+  {"repo":"acme/widget","number":33,"priority":true,"priority_reasons":["starred"]},
+  {"repo":"acme/widget","number":34},
+  {"repo":"acme/widget","number":35,"priority":true,"priority_reasons":["starred"]},
+  {"repo":"acme/widget","number":36},
+  {"repo":"acme/widget","number":37}
+]}
+JSON
+prio_bad=""
+prio_orders=""
+for inst in pod-a-worker-1 pod-b-worker-1 pod-c-worker-1 pod-d-worker-2 pod-e-worker-3 pod-f-worker-1; do
+  order="$(HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; LANE_CLAIMS_INSTANCE="$3" lane_claims_order <"$2" | jq -r "[.items[].number] | join(\" \")"' _ "$LANE_LIB" "$tmp/herd-priority.json" "$inst")"
+  prio_orders+="$order"$'\n'
+  # shellcheck disable=SC2086
+  set -- $order
+  [[ "$#" == "7" ]] || prio_bad+=" $inst:count=$#"
+  [[ "$(printf '%s\n' "$1" "$2" "$3" | sort -n | tr '\n' ' ')" == "31 32 33 " ]] || prio_bad+=" $inst:first=$1,$2,$3"
+  [[ "$4" == "34" && "$5" == "35" ]] || prio_bad+=" $inst:guard=$4,$5"
+  [[ "$(printf '%s\n' "$6" "$7" | sort -n | tr '\n' ' ')" == "36 37 " ]] || prio_bad+=" $inst:rest=$6,$7"
+done
+if [[ -z "$prio_bad" ]]; then
+  ok "priority rows are walked before ordinary rows by every worker, in the hive's order"
+else
+  bad "a worker walked an ordinary row before a priority row:$prio_bad"
+fi
+if [[ "$(printf '%s' "$prio_orders" | sort -u | grep -c .)" -ge 2 ]]; then
+  ok "workers still spread inside a run of priority rows"
+else
+  bad "six workers walked the priority rows in one order: $(printf '%s' "$prio_orders" | tr '\n' '|')"
+fi
+# A hive too old to send `priority` lists none: the order is what it was.
+legacy_a="$(jq -c 'del(.items[].priority, .items[].priority_reasons)' "$tmp/herd-priority.json" | HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; LANE_CLAIMS_INSTANCE=pod-a-worker-1 lane_claims_order | jq -r "[.items[].number] | sort | join(\" \")"' _ "$LANE_LIB")"
+if [[ "$legacy_a" == "31 32 33 34 35 36 37" ]]; then
+  ok "a listing without priority marks keeps every row"
+else
+  bad "a listing without priority marks lost rows: '$legacy_a'"
+fi
+# A listing the filter cannot read passes through untouched, so the caller's
+# own error handling still sees it.
+garbled="$(HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; printf "not json" | LANE_CLAIMS_INSTANCE=pod-a-worker-1 lane_claims_order' _ "$LANE_LIB")"
+no_items="$(HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; printf "{\"error\":\"nope\"}" | LANE_CLAIMS_INSTANCE=pod-a-worker-1 lane_claims_order' _ "$LANE_LIB" | jq -c .)"
+if [[ "$garbled" == "not json" && "$no_items" == '{"error":"nope"}' ]]; then
+  ok "a listing with no readable items passes through the order untouched"
+else
+  bad "the order rewrote an unreadable listing: '$garbled' / '$no_items'"
+fi
+
+# 12j. A row this worker's own instance still holds (unexpired) is asked for
+#      FIRST and renewed, not skipped and not left behind seven free rows.
+#      Worker 82 on host pod-d composes the instance pod-d-worker-82.
+jq -c '.items += [{"repo":"acme/widget","number":89,"head_sha":"h89","author":"bob",
+  "claimed_by":"reviewer-login#pod-d-worker-82","claim_expires_at":"2099-01-01T00:00:00Z"}]' \
+  "$tmp/herd-free.json" >"$tmp/herd-own.json"
+if STUB_LANE_FILE="$tmp/herd-own.json" hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"
+  hub_worker 82 "$h_state" "$lane_agent" "$tmp/h-own.log" HIVE_LANE_CLAIM_SPREAD=1
+  if [[ "$(claimed_numbers "$h_events")" == "89 " ]] && grep -qx 'acme/widget#89' "$INVOCATIONS"; then
+    ok "a worker's own unexpired claim is asked for first and renewed, not skipped"
+  else
+    bad "own live claim: claim calls for '$(claimed_numbers "$h_events")' (want '89 '), reviewed '$(tr '\n' ' ' <"$INVOCATIONS")'"
+  fi
+  hub_stub_stop
+fi
+
+# 12k. The claim for row A is unreachable (the hub closes the connection: the
+#      worker's curl reports HTTP 000) and row B's claim succeeds IN THE SAME
+#      PASS: B is reviewed, A never is, the local claim on A is given back,
+#      and the worker does not back off.
+if STUB_DROP_NUMBERS=7 hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"; mkdir -p "$h_state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    -u HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-d \
+    HIVE_REVIEWER_FARM_STATE="$h_state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$lane_agent" \
+    HIVE_REVIEWER_FARM_POLL_SEC=30 \
+    HIVE_URL="http://127.0.0.1:$hub_port" \
+    "$FARM" worker 83 >"$tmp/h-next.log" 2>&1 &
+  next_pid=$!
+  for _ in $(seq 1 200); do
+    grep -q 'finished acme/widget#8' "$tmp/h-next.log" 2>/dev/null && break
+    sleep 0.1
+  done
+  kill "$next_pid" 2>/dev/null || true
+  wait "$next_pid" 2>/dev/null || true
+  # The worker reads the lane again as soon as #8 is finished (12n), and that
+  # second pass asks for the unreachable #7 again and backs off. This case is
+  # about the FIRST pass, so it reads the log up to the finished turn and the
+  # first two claim calls.
+  sed '/finished acme\/widget#8/q' "$tmp/h-next.log" >"$tmp/h-next-first.log"
+  if grep -q 'could not claim acme/widget#7: the claim endpoint was unreachable (HTTP 000); not starting the review without a confirmed hub claim, trying the next candidate' "$tmp/h-next-first.log" &&
+    [[ "$(cat "$INVOCATIONS")" == "acme/widget#8" ]] && [[ "$(claimed_numbers "$h_events" | cut -d' ' -f1-2)" == "7 8" ]]; then
+    ok "an unreachable claim on one row is followed by a confirmed claim on the next row in the same pass"
+  else
+    bad "unreachable-then-next: claim calls '$(claimed_numbers "$h_events")', reviewed '$(tr '\n' ' ' <"$INVOCATIONS")': $(cat "$tmp/h-next.log")"
+  fi
+  if ! grep -q 'retrying the claim in' "$tmp/h-next-first.log" && ! grep -q 'confirmed no hub claim this pass' "$tmp/h-next-first.log"; then
+    ok "a pass that confirmed a claim does not back off"
+  else
+    bad "the worker backed off although a claim was confirmed: $(cat "$tmp/h-next.log")"
+  fi
+  if ! HIVE_REVIEWER_FARM_STATE="$h_state" "$CLAIM" list | grep -q 'acme_widget_7'; then
+    ok "the row whose claim went unanswered keeps no local claim"
+  else
+    bad "the unanswered row kept its local claim"
+  fi
+  hub_stub_stop
+fi
+
+# 12l. A whole pass with no confirmed claim backs off: row A unreachable, row
+#      B answers 500. No turn, both rows asked once per pass, and the wait is
+#      the claim backoff, not the poll interval.
+if STUB_DROP_NUMBERS=7 STUB_FAIL_NUMBERS=8 hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"; mkdir -p "$h_state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    -u HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-d \
+    HIVE_REVIEWER_FARM_STATE="$h_state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$lane_agent" \
+    HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC=1 \
+    HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC=0 \
+    HIVE_REVIEWER_FARM_POLL_SEC=30 \
+    HIVE_URL="http://127.0.0.1:$hub_port" \
+    "$FARM" worker 84 >"$tmp/h-pass.log" 2>&1 &
+  pass_pid=$!
+  for _ in $(seq 1 200); do
+    [[ "$(grep -c 'retrying the claim in' "$tmp/h-pass.log" 2>/dev/null || true)" -ge 2 ]] && break
+    sleep 0.1
+  done
+  kill "$pass_pid" 2>/dev/null || true
+  wait "$pass_pid" 2>/dev/null || true
+  pass_waits="$(sed -n 's/.*retrying the claim in \([0-9]*\)s .*/\1/p' "$tmp/h-pass.log" | head -2 | tr '\n' ' ')"
+  if [[ "$pass_waits" == "1 2 " ]] && [[ ! -s "$INVOCATIONS" ]] &&
+    grep -q 'confirmed no hub claim this pass (2 unconfirmed)' "$tmp/h-pass.log" &&
+    [[ "$(claimed_numbers "$h_events" | cut -d' ' -f1-4)" == "7 8 7 8" ]]; then
+    ok "a whole pass with no confirmed claim backs off with a growing wait and starts no turn"
+  else
+    bad "whole-pass failure: waits '$pass_waits' (want '1 2 '), claim calls '$(claimed_numbers "$h_events")': $(cat "$tmp/h-pass.log")"
+  fi
+  hub_stub_stop
+fi
+
+# 12m. "Held by another" is an answer, not a failure: a pass whose every claim
+#      is refused 409 never enters the claim backoff, and a 409 beside one
+#      unconfirmed claim is not counted with it.
+if STUB_HELD_NUMBERS=7,8 hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"; mkdir -p "$h_state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    -u HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-d \
+    HIVE_REVIEWER_FARM_STATE="$h_state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$lane_agent" \
+    HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC=1 \
+    HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC=0 \
+    HIVE_REVIEWER_FARM_POLL_SEC=1 \
+    HIVE_URL="http://127.0.0.1:$hub_port" \
+    "$FARM" worker 85 >"$tmp/h-409.log" 2>&1 &
+  held_pid=$!
+  for _ in $(seq 1 200); do
+    [[ "$(grep -c 'found no reviewable' "$tmp/h-409.log" 2>/dev/null || true)" -ge 2 ]] && break
+    sleep 0.1
+  done
+  kill "$held_pid" 2>/dev/null || true
+  wait "$held_pid" 2>/dev/null || true
+  if [[ "$(grep -c 'found no reviewable' "$tmp/h-409.log")" -ge 2 ]] &&
+    grep -q 'skipped acme/widget#7: another holder has it in the hive' "$tmp/h-409.log" &&
+    ! grep -q 'retrying the claim in' "$tmp/h-409.log" && [[ ! -s "$INVOCATIONS" ]]; then
+    ok "a pass refused 409 on every row polls again and never enters the claim backoff"
+  else
+    bad "409-only passes were treated as failures: $(cat "$tmp/h-409.log")"
+  fi
+  hub_stub_stop
+fi
+if STUB_DROP_NUMBERS=7 STUB_HELD_NUMBERS=8 hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"
+  hub_worker 86 "$h_state" "$lane_agent" "$tmp/h-mixed.log"
+  if grep -q 'confirmed no hub claim this pass (1 unconfirmed)' "$tmp/h-mixed.log" &&
+    grep -q 'skipped acme/widget#8: another holder has it in the hive' "$tmp/h-mixed.log" && [[ ! -s "$INVOCATIONS" ]]; then
+    ok "a 409 is not counted with the unconfirmed claims of its pass"
+  else
+    bad "a 409 was counted as an unconfirmed claim: $(cat "$tmp/h-mixed.log")"
+  fi
+  hub_stub_stop
+fi
+
+# 12n. A worker that just delivered a review reads the lane again at once: it
+#      does not sit out POLL_SEC beside unclaimed work. Two free rows and a
+#      poll interval far longer than the case: both are reviewed by ONE
+#      worker, back to back, and the worker naps only after the pass that
+#      found nothing left to take.
+lane_reads() {
+  jq -r 'select(.kind == "lane") | .kind' "$1" 2>/dev/null | wc -l | tr -d ' '
+}
+NO_NAP_POLL_SEC=300
+if hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"; mkdir -p "$h_state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    -u HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-d \
+    HIVE_REVIEWER_FARM_STATE="$h_state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$lane_agent" \
+    HIVE_REVIEWER_FARM_POLL_SEC="$NO_NAP_POLL_SEC" \
+    HIVE_URL="http://127.0.0.1:$hub_port" \
+    "$FARM" worker 87 >"$tmp/h-nonap.log" 2>&1 &
+  nonap_pid=$!
+  for _ in $(seq 1 200); do
+    grep -q 'found no reviewable' "$tmp/h-nonap.log" 2>/dev/null && break
+    sleep 0.1
+  done
+  nonap_reads="$(lane_reads "$h_events")"
+  kill "$nonap_pid" 2>/dev/null || true
+  wait "$nonap_pid" 2>/dev/null || true
+  if [[ "$(sort "$INVOCATIONS" | tr '\n' ' ')" == "acme/widget#7 acme/widget#8 " ]] &&
+    [[ "$(grep -c 'finished a turn; reading the lane again without waiting' "$tmp/h-nonap.log")" == "2" ]]; then
+    ok "a worker that delivered a review takes the next unclaimed row without waiting out the poll interval"
+  else
+    bad "no-nap: reviewed '$(tr '\n' ' ' <"$INVOCATIONS")' (want #7 and #8 inside one ${NO_NAP_POLL_SEC}s poll interval): $(cat "$tmp/h-nonap.log")"
+  fi
+  if [[ "$nonap_reads" == "3" ]] && grep -q 'found no reviewable' "$tmp/h-nonap.log"; then
+    ok "the pass that finds nothing left to take ends the run of back-to-back turns"
+  else
+    bad "no-nap: $nonap_reads lane reads (want 3: two turns, then the empty pass): $(cat "$tmp/h-nonap.log")"
+  fi
+  hub_stub_stop
+fi
+# A turn that was NOT DELIVERED still waits out the poll interval: the worker
+# must not go straight back to the lane with an agent that delivers nothing.
+# NOT_DELIVERED_SETTLE_SEC is how long the case watches for a second pass.
+NOT_DELIVERED_SETTLE_SEC=2
+if hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"; mkdir -p "$h_state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    -u HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-d \
+    HIVE_REVIEWER_FARM_STATE="$h_state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$silent_agent" \
+    HIVE_REVIEWER_FARM_POLL_SEC="$NO_NAP_POLL_SEC" \
+    HIVE_URL="http://127.0.0.1:$hub_port" \
+    "$FARM" worker 88 >"$tmp/h-napfail.log" 2>&1 &
+  napfail_pid=$!
+  for _ in $(seq 1 200); do
+    grep -q 'reviewer turn failed' "$tmp/h-napfail.log" 2>/dev/null && break
+    sleep 0.1
+  done
+  sleep "$NOT_DELIVERED_SETTLE_SEC"
+  napfail_reads="$(lane_reads "$h_events")"
+  kill "$napfail_pid" 2>/dev/null || true
+  wait "$napfail_pid" 2>/dev/null || true
+  if grep -q 'NOT DELIVERED' "$tmp/h-napfail.log" && [[ "$napfail_reads" == "1" ]] &&
+    [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]] &&
+    ! grep -q 'reading the lane again without waiting' "$tmp/h-napfail.log"; then
+    ok "a turn that was not delivered still waits out the poll interval"
+  else
+    bad "not-delivered turn: $napfail_reads lane read(s), $(wc -l <"$INVOCATIONS" | tr -d ' ') turn(s) (want 1 and 1): $(cat "$tmp/h-napfail.log")"
+  fi
+  hub_stub_stop
 fi
 
 # ── 13. a stopped worker signs off ─────────────────────────────────────────
@@ -2540,6 +3705,49 @@ if hub_stub "$s_events"; then
   done
   hub_stub_stop
 fi
+
+# ── renew retries an unanswered renewal inside one heartbeat ───────────────
+# A renewal the hub did not answer (no reply, a 500, a 429) is asked again
+# after a short pause, not left until the next heartbeat while the lease runs
+# down (hivecommons/hive#26188). The hub's own refusals stop at once.
+renew_case() { # <answers, space separated: none|500|renewed|held|not_held> -> "<rc> <calls> <status>"
+  (
+    # shellcheck source=/dev/null
+    source "$LANE_LIB"
+    HIVE_URL="http://hub.invalid" LANE_CLAIMS_INSTANCE="w-1" LANE_CLAIMS_ROLE="reviewer"
+    LANE_CLAIMS_RENEW_RETRY_S=0
+    answers=($1)
+    calls=0
+    lane_claims_post() {
+      local answer="${answers[$calls]:-none}"
+      calls=$((calls + 1))
+      LANE_CLAIMS_BODY="" LANE_CLAIMS_HTTP_CODE="000"
+      case "$answer" in
+        none) return 1 ;;
+        500) LANE_CLAIMS_HTTP_CODE="500" LANE_CLAIMS_BODY='{"ok":false,"reason":"lane_unreadable"}' ;;
+        *) LANE_CLAIMS_HTTP_CODE="200" LANE_CLAIMS_BODY="{\"status\":\"$answer\"}" ;;
+      esac
+    }
+    rc=0
+    lane_claims_renew "acme/widget" 7 || rc=$?
+    printf '%s %s %s' "$rc" "$calls" "$LANE_CLAIM_STATUS"
+  )
+}
+for renew_want in \
+  "renewed|0 1 renewed|an answered renewal is asked once" \
+  "none renewed|0 2 renewed|an unanswered renewal is asked again and succeeds" \
+  "500 none renewed|0 3 renewed|a 500 then no answer is retried to the third try" \
+  "none none none renewed|0 3 |three unanswered tries keep the heartbeat and stop asking" \
+  "none held|1 2 held|a retry the hub answers held stops the heartbeat" \
+  "not_held|1 1 not_held|a lost claim stops the heartbeat without a retry"; do
+  IFS='|' read -r renew_answers renew_expect renew_name <<<"$renew_want"
+  renew_got="$(renew_case "$renew_answers")"
+  if [[ "$renew_got" == "$renew_expect" ]]; then
+    ok "renew: $renew_name"
+  else
+    bad "renew: $renew_name (got '$renew_got', want '$renew_expect')"
+  fi
+done
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

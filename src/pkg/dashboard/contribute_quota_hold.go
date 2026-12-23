@@ -55,8 +55,9 @@ package dashboard
 //     its ten minutes, so a relay cannot use it to keep an issue hot.
 //   - The failure streak (contribute_failure_streak.go) does not count such a
 //     failure, and is reset, so its ten-minute pause never stacks on this one.
-//   - Fix-pr tasks are not covered: the fix queue dispatches and settles them
-//     on its own path (contribute_fixqueue.go).
+//   - Fix-pr tasks settle on their own path (contribute_fixqueue.go), which
+//     books the same hold for a quota or environment refusal and returns the
+//     PRs without counting a relay-delivery attempt.
 
 import (
 	"encoding/json"

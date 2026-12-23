@@ -30,6 +30,11 @@ export HIVE_SCANNER_TOKEN=test-token
 # they opt into "every source". The channel-disjointness cases (11-13) clear
 # this to exercise the real default, which is lane-only (`rework_author_owned`).
 export HIVE_SCANNER_REST_SOURCES="*"
+# The cases below pin WHICH item a worker takes, so they walk the lane exactly
+# as it is listed. The DEFAULT (each worker walks a priority tier in its own
+# order, so a fleet does not all ask for the first item) is exercised by
+# section 10b, which turns this back on.
+export HIVE_LANE_CLAIM_SPREAD=0
 # `stop` tidies a tmux session by name; keep that away from any server the
 # caller is running.
 export TMUX_TMPDIR="$tmp/tmux"
@@ -56,6 +61,22 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 port_file, requests_file, gate_file, lane_file = sys.argv[1:5]
 claims = {}
+# Per-item claim answers a case sets by writing "<repo>#<number> <answer>"
+# lines to this file: `fail` answers the claim HTTP 500, `drop` closes the
+# connection without answering (the worker's curl reports HTTP 000, an
+# unreachable endpoint).
+answers_file = os.path.join(os.path.dirname(lane_file), "claim-answers.txt")
+
+def claim_answer(key):
+    try:
+        with open(answers_file, encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) == 2 and parts[0] == key:
+                    return parts[1]
+    except OSError:
+        pass
+    return ""
 
 def read_json(path, default):
     try:
@@ -106,6 +127,12 @@ class Handler(BaseHTTPRequestHandler):
         # The hive composes the claim holder as login#instance, so the many
         # workers sharing one login serialize; the stub answers the same way.
         holder = "tester#" + body.get("instance", "")
+        if action == "claim" and claim_answer(key) == "drop":
+            self.close_connection = True
+            return
+        if action == "claim" and claim_answer(key) == "fail":
+            self.send(500, {"error": "claim store unavailable"})
+            return
         if action == "claim":
             current = claims.get(key)
             if current and current != holder:
@@ -230,6 +257,13 @@ if [[ "$(grep -c 'held acme/widget#1' "$tmp/case1/state/logs/worker.log")" == "1
   ok "the held item is logged once"
 else
   bad "the held item was not logged exactly once"
+fi
+# hivecommons/hive#26265: the idle poll names this worker's instance and the
+# lane sources it takes, so the hive can count its login as waiting for a turn.
+if [[ "$(count_requests GET 'role-work\?role=scanner&limit=[0-9]+&instance=[A-Za-z0-9._-]+-worker-[A-Za-z0-9._-]+&sources=\* ')" == "1" ]]; then
+  ok "the idle poll carries the worker's instance and its lane sources"
+else
+  bad "the lane poll did not carry instance and sources: $(jq -r 'select(.method == "GET") | .path' "$requests" | tr '\n' ' ')"
 fi
 
 # ── 2. a failed turn releases the claim (hive and local ledger) ─────────────
@@ -563,6 +597,254 @@ else
   bad "heartbeat clamp: slow=$hb_slow fast=$hb_fast local=$hb_local, want 20 5 600"
 fi
 
+# ── 10b. a fleet does not all ask for the same item (hivecommons/hive#26024) ─
+# Every worker read one listing and walked it top-down, so a fleet spent its
+# claim calls on one item, and a worker whose claim went unanswered ended its
+# cycle with the rest of the lane unclaimed. These cases read the claim calls
+# the stub hive actually received.
+claim_answers="$tmp/claim-answers.txt"
+# claim_calls: the item numbers of every claim POST, in order.
+claim_calls() {
+  jq -r 'select(.method == "POST" and (.path | endswith("/role-work/claim"))) | .body.number' \
+    "$requests" 2>/dev/null | tr '\n' ' '
+}
+
+# The first listed item is held live by another worker (an unexpired claim
+# record): no claim call for it, the second item is claimed. Default order.
+state="$(instance case10b)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"items":[
+  {"repo":"acme/widget","number":41,"claim_key":"k41",
+   "claimed_by":"tester#pod-busy-worker-x","claim_expires_at":"2099-01-01T00:00:00Z"},
+  {"repo":"acme/widget","number":42,"claim_key":"k42"}
+]}
+JSON
+HIVE_LANE_CLAIM_SPREAD=1 HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10b/ledger" \
+  "$WORKER" run --once >"$tmp/case10b/out.log" 2>&1
+if [[ "$(claim_calls)" == "42 " && "$(cat "$INVOCATIONS")" == "acme/widget#42" ]]; then
+  ok "an item the listing shows held by another worker gets no claim call, and the next item is claimed"
+else
+  bad "held first item: claim calls '$(claim_calls)' (want '42 '), took '$(cat "$INVOCATIONS")'"
+fi
+
+# A LAPSED record (expiry passed) names a holder that is gone: the hive prunes
+# it on the next claim, so the item is claimed, not skipped. Fractional
+# seconds are the shape the hive really sends.
+state="$(instance case10c)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":43,"claim_key":"k43",
+   "claimed_by":"tester#pod-gone-worker-x","claim_expires_at":"2020-01-01T00:00:00.123456789Z"}
+]}
+JSON
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10c/ledger" \
+  "$WORKER" run --once >"$tmp/case10c/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#43" ]]; then
+  ok "an item whose claim record has lapsed is claimed, not skipped"
+else
+  bad "a lapsed claim record hid its item: $(cat "$tmp/case10c/state/logs/worker.log" 2>/dev/null)"
+fi
+
+# claim_expires_at has reached workers with a LOCAL OFFSET instead of "Z"
+# ("2026-12-22T08:30:00-05:00"), which jq's fromdateiso8601 cannot read. Both
+# shapes must be read: a live record of another worker is held (no claim call
+# for it, the free item behind it is claimed) and a lapsed one is claimed. An
+# expiry that cannot be read at all leaves the record HELD, never lapsed.
+# expiry_case serves a held item 48 with the given expiry and a free item 49,
+# and prints the claim calls the hive received.
+expiry_n=0
+expiry_case() { # $1=claim_expires_at value (a JSON literal)
+  expiry_n=$((expiry_n + 1))
+  state="$(instance "case10x$expiry_n")"
+  : >"$INVOCATIONS"
+  reset_requests
+  lane <<JSON
+{"role":"scanner","lane":"issues","total":2,"items":[
+  {"repo":"acme/widget","number":48,"claim_key":"k48",
+   "claimed_by":"tester#pod-busy-worker-x","claim_expires_at":$1},
+  {"repo":"acme/widget","number":49,"claim_key":"k49"}
+]}
+JSON
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10x$expiry_n/ledger" \
+    "$WORKER" run --once >"$tmp/case10x$expiry_n/out.log" 2>&1
+  claim_calls
+}
+while IFS='|' read -r stamp want what; do
+  [[ -n "$stamp" ]] || continue
+  expiry_case "$stamp" >"$tmp/expiry-calls.txt"
+  if [[ "$(cat "$tmp/expiry-calls.txt")" == "$want " ]]; then
+    ok "claim expiry $what"
+  else
+    bad "claim expiry $what ($stamp): claim calls '$(cat "$tmp/expiry-calls.txt")', want '$want '"
+  fi
+done <<'CASES'
+"2099-01-01T00:00:00Z"|49|a live Z stamp is held
+"2099-01-01T08:30:00-05:00"|49|a live negative-offset stamp is held
+"2099-01-01T08:30:00.123456789+05:30"|49|a live positive-offset stamp with fractional seconds is held
+"2020-01-01T00:00:00Z"|48|a lapsed Z stamp is claimed
+"2020-01-01T00:00:00-05:00"|48|a lapsed negative-offset stamp is claimed
+"2020-01-01T00:00:00.123456789+05:30"|48|a lapsed positive-offset stamp with fractional seconds is claimed
+"next tuesday"|49|an unparsable stamp leaves the record held
+""|49|an empty stamp leaves the record held
+CASES
+
+# The worker's OWN unexpired claim (claimed_by ends in #<its instance>) is
+# asked for first and renewed, not skipped and not left behind free items.
+# Worker id sw-own on host pod-own composes the instance pod-own-worker-sw-own.
+state="$(instance case10d)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":4,"items":[
+  {"repo":"acme/widget","number":44,"claim_key":"k44"},
+  {"repo":"acme/widget","number":45,"claim_key":"k45"},
+  {"repo":"acme/widget","number":46,"claim_key":"k46"},
+  {"repo":"acme/widget","number":47,"claim_key":"k47",
+   "claimed_by":"tester#pod-own-worker-sw-own","claim_expires_at":"2099-01-01T00:00:00Z"}
+]}
+JSON
+HIVE_LANE_CLAIM_SPREAD=1 HIVE_LANE_CLAIM_INSTANCE_HOST=pod-own HIVE_SCANNER_WORKER_ID=sw-own \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10d/ledger" \
+  "$WORKER" run --once >"$tmp/case10d/out.log" 2>&1
+if [[ "$(claim_calls)" == "47 " && "$(cat "$INVOCATIONS")" == "acme/widget#47" ]]; then
+  ok "a worker's own unexpired claim is asked for first and renewed, not skipped"
+else
+  bad "own live claim: claim calls '$(claim_calls)' (want '47 '), took '$(cat "$INVOCATIONS")'"
+fi
+# The instance must match whole, after the # separator: another worker's
+# record with the same suffix letters stays held.
+state="$(instance case10e)"
+: >"$INVOCATIONS"
+reset_requests
+HIVE_SCANNER_REST_SOURCES="*" HIVE_LANE_CLAIM_INSTANCE_HOST=pod-other HIVE_SCANNER_WORKER_ID=sw-own \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10e/ledger" \
+  "$WORKER" run --once >"$tmp/case10e/out.log" 2>&1
+if [[ "$(claim_calls)" == "44 " ]]; then
+  ok "another worker's live claim is not mistaken for the worker's own"
+else
+  bad "a different instance's claim was treated as its own: claim calls '$(claim_calls)'"
+fi
+
+# Two workers with different instance ids start on different items, and one
+# worker starts on the same item every time. Each runs alone, so its first
+# claim call is its own first candidate.
+first_item() { # $1=instance host, $2=case dir name
+  local st
+  st="$(instance "$2")"
+  reset_requests
+  HIVE_LANE_CLAIM_SPREAD=1 HIVE_LANE_CLAIM_INSTANCE_HOST="$1" HIVE_SCANNER_WORKER_ID=sw-1 \
+    HIVE_SCANNER_WORKER_STATE="$st" HIVE_SCANNER_LEDGER="$tmp/$2/ledger" \
+    "$WORKER" run --once >"$tmp/$2/out.log" 2>&1
+  claim_calls | cut -d' ' -f1
+}
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":8,"items":[
+  {"repo":"acme/widget","number":81,"claim_key":"k81"},
+  {"repo":"acme/widget","number":82,"claim_key":"k82"},
+  {"repo":"acme/widget","number":83,"claim_key":"k83"},
+  {"repo":"acme/widget","number":84,"claim_key":"k84"},
+  {"repo":"acme/widget","number":85,"claim_key":"k85"},
+  {"repo":"acme/widget","number":86,"claim_key":"k86"},
+  {"repo":"acme/widget","number":87,"claim_key":"k87"},
+  {"repo":"acme/widget","number":88,"claim_key":"k88"}
+]}
+JSON
+first_a="$(first_item pod-a case10f-a)"
+first_b="$(first_item pod-b case10f-b)"
+first_a_again="$(first_item pod-a case10f-a2)"
+if [[ -n "$first_a" && -n "$first_b" && "$first_a" != "$first_b" ]]; then
+  ok "two scanner workers with different instance ids start on different items"
+else
+  bad "workers pod-a and pod-b started on '${first_a:-none}' / '${first_b:-none}'"
+fi
+if [[ -n "$first_a" && "$first_a" == "$first_a_again" ]]; then
+  ok "one scanner worker walks the same lane in the same order every cycle"
+else
+  bad "worker pod-a started on '${first_a:-none}' then '${first_a_again:-none}'"
+fi
+
+# A higher priority tier is never passed for a lower one: whatever the
+# worker's own order, its first claim is inside the first tier.
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":6,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","priority_tier":1},
+  {"repo":"acme/widget","number":92,"claim_key":"k92","priority_tier":1},
+  {"repo":"acme/widget","number":93,"claim_key":"k93","priority_tier":2},
+  {"repo":"acme/widget","number":94,"claim_key":"k94","priority_tier":2},
+  {"repo":"acme/widget","number":95,"claim_key":"k95","priority_tier":2},
+  {"repo":"acme/widget","number":96,"claim_key":"k96","priority_tier":2}
+]}
+JSON
+tier_bad=""
+for host in pod-a pod-b pod-c pod-d; do
+  got="$(first_item "$host" "case10g-$host")"
+  [[ "$got" == "91" || "$got" == "92" ]] || tier_bad+=" $host:$got"
+done
+if [[ -z "$tier_bad" ]]; then
+  ok "the per-worker order never takes a lower priority tier first"
+else
+  bad "a worker started below the first priority tier:$tier_bad"
+fi
+
+# The claim for item A is unreachable (the hive closes the connection: HTTP
+# 000) and item B's claim succeeds IN THE SAME CYCLE: B is worked, A is not,
+# and A keeps no local claim.
+state="$(instance case10h)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"items":[
+  {"repo":"acme/widget","number":51,"claim_key":"k51"},
+  {"repo":"acme/widget","number":52,"claim_key":"k52"}
+]}
+JSON
+printf 'acme/widget#51 drop\n' >"$claim_answers"
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10h/ledger" \
+  "$WORKER" run --once >"$tmp/case10h/out.log" 2>&1
+if [[ "$(claim_calls)" == "51 52 " && "$(cat "$INVOCATIONS")" == "acme/widget#52" ]] &&
+  grep -q 'could not claim acme/widget#51: the claim endpoint was unreachable (HTTP 000); trying the next candidate' "$tmp/case10h/state/logs/worker.log"; then
+  ok "an unreachable claim on one item is followed by a confirmed claim on the next item in the same cycle"
+else
+  bad "unreachable-then-next: claim calls '$(claim_calls)', took '$(cat "$INVOCATIONS")': $(cat "$tmp/case10h/state/logs/worker.log" 2>/dev/null)"
+fi
+if HIVE_SCANNER_LEDGER="$tmp/case10h/ledger" "$CLAIM" list | grep -q 'acme_widget_51'; then
+  bad "the item whose claim went unanswered kept its local claim"
+else
+  ok "the item whose claim went unanswered keeps no local claim"
+fi
+
+# A whole cycle with no confirmed claim (A unreachable, B answers 500) starts
+# no turn, says so, and keeps no local claim; with the per-cycle limit at 1
+# the cycle stops after the first item.
+state="$(instance case10i)"
+: >"$INVOCATIONS"
+reset_requests
+printf 'acme/widget#51 drop\nacme/widget#52 fail\n' >"$claim_answers"
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10i/ledger" \
+  "$WORKER" run --once >"$tmp/case10i/out.log" 2>&1
+if [[ "$(claim_calls)" == "51 52 " && ! -s "$INVOCATIONS" ]] &&
+  grep -q 'confirmed no hub claim this cycle (2 unconfirmed); retrying the lane next cycle' "$tmp/case10i/state/logs/worker.log" &&
+  ! HIVE_SCANNER_LEDGER="$tmp/case10i/ledger" "$CLAIM" list | grep -q 'acme_widget_5'; then
+  ok "a whole cycle with no confirmed claim starts no turn and is retried"
+else
+  bad "whole-cycle failure: claim calls '$(claim_calls)', took '$(cat "$INVOCATIONS")': $(cat "$tmp/case10i/state/logs/worker.log" 2>/dev/null)"
+fi
+state="$(instance case10j)"
+reset_requests
+HIVE_LANE_CLAIM_PASS_TRIES=1 HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10j/ledger" \
+  "$WORKER" run --once >"$tmp/case10j/out.log" 2>&1
+if [[ "$(claim_calls)" == "51 " && ! -s "$INVOCATIONS" ]] &&
+  grep -q 'not asking for another item this cycle' "$tmp/case10j/state/logs/worker.log"; then
+  ok "a cycle spends no more unconfirmed claims than HIVE_LANE_CLAIM_PASS_TRIES"
+else
+  bad "the per-cycle claim limit was not kept: claim calls '$(claim_calls)' (want '51 ')"
+fi
+rm -f "$claim_answers"
+
 # ── 11. channel disjointness: lane-only rework is taken, issues are not ─────
 state="$(instance case11)"
 : >"$INVOCATIONS"
@@ -757,6 +1039,186 @@ if [[ "$(count_requests POST 'acme/widget.*70.*completed')" == "1" ]]; then
   ok "a stale outcome file is cleared before the turn"
 else
   bad "a stale outcome file was replayed as this turn's outcome"
+fi
+
+# ── 18. the pre-create cover check: no duplicate pull request ───────────────
+# hivecommons/hive#26157: the same issue was worked twice and ended with two
+# open pull requests. Immediately before the agent's `gh pr create` on a
+# claimed issue the worker's gh asks the forge whether an open pull request
+# already closes it, and stops the turn with outcome `covered` instead.
+mkdir -p "$tmp/case18/bin"
+fake_gh="$tmp/case18/bin/gh"
+gh_calls="$tmp/case18/gh-calls.txt"
+cat >"$fake_gh" <<'FAKE'
+#!/bin/bash
+# The "real" gh: records every call, answers the cover query from
+# FAKE_GH_COVER_ROWS (one TSV row per open closing pull request).
+printf '%s\n' "$*" >>"$FAKE_GH_CALLS"
+if [[ "${1:-}" == "api" && "${2:-}" == "graphql" ]]; then
+  [[ "${FAKE_GH_COVER_FAIL:-}" == "1" ]] && { echo "HTTP 502" >&2; exit 1; }
+  printf '%b' "${FAKE_GH_COVER_ROWS:-}"
+  exit 0
+fi
+exit 0
+FAKE
+chmod +x "$fake_gh"
+cover_agent="$tmp/case18/agent.sh"
+cat >"$cover_agent" <<'AGENT'
+#!/bin/bash
+# The agent's last step: open the pull request, with whatever gh is on PATH.
+rc=0
+# shellcheck disable=SC2086
+gh pr create --repo "${AGENT_PR_REPO:-acme/widget}" ${AGENT_PR_ARGS:-} --title "Fix" --body "Fixes #80" 2>>"$AGENT_GH_STDERR" || rc=$?
+printf '%s\n' "$rc" >"$AGENT_GH_RC"
+exit "${AGENT_EXIT:-0}"
+AGENT
+chmod +x "$cover_agent"
+cover_turn() { # <case-dir> [VAR=value ...] - one worker turn on issue #80
+  local dir="$1"
+  shift
+  mkdir -p "$tmp/$dir"
+  : >"$gh_calls"
+  : >"$tmp/$dir/gh-stderr"
+  rm -f "$tmp/$dir/gh-rc"
+  reset_requests
+  env PATH="$tmp/case18/bin:$PATH" FAKE_GH_CALLS="$gh_calls" \
+    AGENT_GH_RC="$tmp/$dir/gh-rc" AGENT_GH_STDERR="$tmp/$dir/gh-stderr" \
+    HIVE_SCANNER_AGENT_CMD="$cover_agent" \
+    HIVE_SCANNER_WORKER_STATE="$tmp/$dir/state" HIVE_SCANNER_LEDGER="$tmp/$dir/ledger" \
+    "$@" "$WORKER" run --once >"$tmp/$dir/out.log" 2>&1 || true
+}
+pr_creates() { grep -c '^pr create' "$gh_calls" || true; }
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issues"}
+]}
+JSON
+
+# 18a. Another worker's open pull request closes the issue: refused, recorded.
+cover_turn case18a FAKE_GH_COVER_ROWS='acme/widget\t81\thttps://x/acme/widget/pull/81\tfix/other-branch\n'
+if [[ "$(pr_creates)" == "0" && "$(cat "$tmp/case18a/gh-rc" 2>/dev/null)" == "1" ]]; then
+  ok "gh pr create is refused when an open pull request already closes the claimed issue"
+else
+  bad "the duplicate pull request was opened (pr creates: $(pr_creates), agent's gh rc: $(cat "$tmp/case18a/gh-rc" 2>/dev/null))"
+fi
+if grep -q 'reason=issue_covered_by_open_pr' "$tmp/case18a/gh-stderr" && grep -q 'acme/widget#81' "$tmp/case18a/gh-stderr"; then
+  ok "the refusal names the covering pull request and its reason code"
+else
+  bad "the refusal did not name the covering pull request: $(cat "$tmp/case18a/gh-stderr")"
+fi
+if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
+          | .body | select(.number == 80 and .outcome == "covered" and (.reason|test("acme/widget#81")) and (has("superseded_by")|not))' \
+    "$requests" >/dev/null 2>&1; then
+  ok "the claim is released with outcome=covered naming the pull request"
+else
+  bad "the covered turn was not released with outcome=covered"
+fi
+if grep -q 'stopped acme/widget#80 before opening a duplicate pull request (outcome=covered: acme/widget#81' "$tmp/case18a/state/logs/worker.log"; then
+  ok "the worker log records the covered outcome"
+else
+  bad "the worker log does not record the covered outcome"
+fi
+if [[ ! -e "$tmp/case18a/state/turn-cover" ]]; then
+  ok "the cover record is consumed"
+else
+  bad "the cover record was left behind for the next turn"
+fi
+
+# 18b. A turn the agent FAILED after the refusal is still `covered`, not failed.
+cover_turn case18b AGENT_EXIT=3 FAKE_GH_COVER_ROWS='acme/docs\t9\thttps://x/acme/docs/pull/9\tdocs-fix\n'
+if [[ "$(count_requests POST 'acme/widget.*80.*covered')" == "1" && "$(count_requests POST 'acme/widget.*80.*failed')" == "0" ]]; then
+  ok "a covered turn is released as covered whatever the agent exited with (cover in another repository)"
+else
+  bad "a covered turn that exited non-zero was not released as covered"
+fi
+
+# 18c. Nothing closes the issue: the create reaches gh, the turn completes.
+cover_turn case18c
+if [[ "$(pr_creates)" == "1" && "$(cat "$tmp/case18c/gh-rc" 2>/dev/null)" == "0" && "$(count_requests POST 'acme/widget.*80.*completed')" == "1" ]]; then
+  ok "with no covering pull request the create goes through and the turn completes"
+else
+  bad "an uncovered issue's pull request was not opened (pr creates: $(pr_creates))"
+fi
+if [[ "$(grep -c '^api graphql' "$gh_calls" || true)" == "1" ]]; then
+  ok "the cover check is one forge read, made at the create"
+else
+  bad "the cover check made $(grep -c '^api graphql' "$gh_calls" || true) forge reads, want 1"
+fi
+
+# 18d. The only open pull request is this turn's own head branch: gh decides.
+cover_turn case18d AGENT_PR_ARGS='--head me:fix/mine' FAKE_GH_COVER_ROWS='acme/widget\t82\thttps://x/acme/widget/pull/82\tfix/mine\n'
+if [[ "$(pr_creates)" == "1" && "$(count_requests POST 'acme/widget.*80.*covered')" == "0" ]]; then
+  ok "the turn's own head branch is not a covering pull request"
+else
+  bad "the turn's own pull request was treated as cover"
+fi
+# The same branch name in ANOTHER repository is somebody else's pull request.
+cover_turn case18d2 AGENT_PR_ARGS='--head fix/mine' FAKE_GH_COVER_ROWS='acme/docs\t9\thttps://x/acme/docs/pull/9\tfix/mine\n'
+if [[ "$(pr_creates)" == "0" && "$(count_requests POST 'acme/widget.*80.*covered')" == "1" ]]; then
+  ok "a same-named branch in another repository is still cover"
+else
+  bad "a covering pull request in another repository was let through because its branch name matched"
+fi
+
+# 18e. The forge cannot be read: the create goes ahead (fail open).
+cover_turn case18e FAKE_GH_COVER_FAIL=1
+if [[ "$(pr_creates)" == "1" && "$(count_requests POST 'acme/widget.*80.*completed')" == "1" ]]; then
+  ok "an unreadable forge does not block the pull request"
+else
+  bad "an unreadable forge blocked the pull request"
+fi
+
+# 18f. A pull request into another repository is not judged.
+cover_turn case18f AGENT_PR_REPO=acme/docs FAKE_GH_COVER_ROWS='acme/widget\t81\thttps://x/acme/widget/pull/81\tfix/other-branch\n'
+if [[ "$(pr_creates)" == "1" && "$(grep -c '^api graphql' "$gh_calls" || true)" == "0" ]]; then
+  ok "a pull request into another repository is opened without the check"
+else
+  bad "a pull request into another repository was judged by the claimed issue's cover"
+fi
+
+# 18g. Switched off: the agent runs the plain gh.
+cover_turn case18g HIVE_SCANNER_PR_COVER_CHECK=0 FAKE_GH_COVER_ROWS='acme/widget\t81\thttps://x/acme/widget/pull/81\tfix/other-branch\n'
+if [[ "$(pr_creates)" == "1" && "$(grep -c '^api graphql' "$gh_calls" || true)" == "0" ]]; then
+  ok "HIVE_SCANNER_PR_COVER_CHECK=0 disables the check"
+else
+  bad "the disabled check still ran"
+fi
+
+# 18h. A pull request row (rework) pushes to its own head: no check at all.
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"rework_author_owned"}
+]}
+JSON
+cover_turn case18h FAKE_GH_COVER_ROWS='acme/widget\t81\thttps://x/acme/widget/pull/81\tfix/other-branch\n'
+if [[ "$(grep -c '^api graphql' "$gh_calls" || true)" == "0" && "$(count_requests POST 'acme/widget.*80.*completed')" == "1" ]]; then
+  ok "a rework item runs without the cover check"
+else
+  bad "a rework item was judged by the cover check"
+fi
+
+# 18i. A stale cover record from an earlier turn is not replayed.
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issues"}
+]}
+JSON
+mkdir -p "$tmp/case18i/state"
+printf 'covered acme/widget#81 https://x/acme/widget/pull/81\n' >"$tmp/case18i/state/turn-cover"
+cover_turn case18i
+if [[ "$(count_requests POST 'acme/widget.*80.*completed')" == "1" && "$(count_requests POST 'acme/widget.*80.*covered')" == "0" ]]; then
+  ok "a stale cover record is cleared before the turn"
+else
+  bad "a stale cover record was replayed as this turn's outcome"
+fi
+
+# 18j. The shim refuses to run without the real gh it wraps.
+shim_rc=0
+env -u HIVE_PR_COVER_REAL_GH "$TEST_DIR/hive-pr-cover-gh.sh" pr list >/dev/null 2>&1 || shim_rc=$?
+if [[ "$shim_rc" == "127" ]]; then
+  ok "the gh shim fails loudly when the real gh is not named"
+else
+  bad "the gh shim ran without a real gh (rc=$shim_rc)"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
