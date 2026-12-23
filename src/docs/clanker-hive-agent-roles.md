@@ -1143,8 +1143,10 @@ hive-authored row, since there is no author relay to keep it for.
   `blocked`, a draft).
 - **What is withheld, by name.** A row something else has in hand stays in the
   lane's `withheld` list as `in_flight` with the reason in `detail`: checks
-  still running on the head, an operator hold, the hive's rebase loop while it
-  has attempts left, a maintainer's rebase-then-merge follow-through, a head
+  still running on the head, an operator hold, a rebase attempt a delivered
+  kick handed to the hive's fixer (until its deadline; an attempt that is only
+  queued behind the fixer's one session holds nothing), a maintainer's
+  rebase-then-merge follow-through, a head
   the hive deferred to an open incident, and the resident fixer working the
   head.
 - **One worker per pull request, the resident fixer included.** See

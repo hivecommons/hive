@@ -50,7 +50,7 @@ var stageTrackerHiveAuthoredLaneStages = []int{
 // something else has in hand right now.
 const (
 	hiveReworkHeldResidentFixer = "the hive's resident fixer is working this head"
-	hiveReworkHeldRebaseLoop    = "the hive's rebase loop still has this head"
+	hiveReworkHeldRebaseLoop    = "the hive's fixer was handed the rebase of this head"
 	hiveReworkHeldRebaseMerge   = "a maintainer's rebase-then-merge is following this head"
 	hiveReworkHeldDeferred      = "the hive deferred this head to an open incident: no push to this branch fixes it"
 	// hiveReworkWithheldCannotPush and hiveReworkCannotPushShort are the
@@ -230,7 +230,11 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 	if it.Deferral != nil {
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: hiveReworkHeldDeferred}
 	}
-	if stageTrackerRebaseInHand(it) {
+	if it.Rebase != nil && it.Rebase.Delivered {
+		// The fixer was handed this rebase attempt and its deadline has not
+		// passed. An attempt that is only routed or still to come is the
+		// queue behind the fixer's one session: exactly the rework a free
+		// worker should take, so it holds nothing.
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: hiveReworkHeldRebaseLoop}
 	}
 	if it.RebaseMerge != nil {

@@ -205,18 +205,25 @@ func (s *Server) ReviewFixerHeld(repo string, number int) (string, bool) {
 	// exclusion mutex above the lane store and the hub's dispatch reads, so
 	// a claim being written or a dispatch being booked while this runs is
 	// either seen whole or not yet visible.
-	claims.fixerExclusionMu.Lock()
-	defer claims.fixerExclusionMu.Unlock()
-	if claim, held := laneFixClaimOn(claims.liveFixClaims(), repo, number); held {
-		return claim.Holder, true
-	}
 	hub := s.contributeHub
+	now := time.Now()
+	if holder, held := func() (string, bool) {
+		claims.fixerExclusionMu.Lock()
+		defer claims.fixerExclusionMu.Unlock()
+		if claim, held := laneFixClaimOn(claims.liveFixClaims(), repo, number); held {
+			return claim.Holder, true
+		}
+		if hub != nil {
+			if d, ok := hub.liveFixDispatchFor(repo, number, now); ok {
+				return hub.fixDispatchHolderClaim(d, repo, number).Holder, true
+			}
+		}
+		return "", false
+	}(); held {
+		return holder, true
+	}
 	if hub == nil {
 		return "", false
-	}
-	now := time.Now()
-	if d, ok := hub.liveFixDispatchFor(repo, number, now); ok {
-		return hub.fixDispatchHolderClaim(d, repo, number).Holder, true
 	}
 	// A hand-out the stage record booked less than
 	// contribute.rework_requeue_interval ago. The lane's claims are durable
@@ -225,7 +232,9 @@ func (s *Server) ReviewFixerHeld(repo string, number int) (string, bool) {
 	// forgotten it until the relay reconnects and re-adopts. The booked
 	// hand-out is on the stage record, which survives the restart, so the
 	// fixer does not kick a PR a relay was handed moments ago. It is the same
-	// interval that keeps the head from being handed to a second relay.
+	// interval that keeps the head from being handed to a second relay. Read
+	// after the exclusion mutex is released: the record is not part of what
+	// that mutex makes atomic, and no store lock is taken under it here.
 	if store := hub.stageStoreOrShared(); store != nil {
 		if rec, ok := store.Get(stagelabels.Key(hub.canonicalRepoKey(repo), number)); ok {
 			if age, booked := reworkHandoutAge(rec, now); booked && age < hub.reworkRequeueInterval() {

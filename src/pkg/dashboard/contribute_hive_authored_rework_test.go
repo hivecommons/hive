@@ -617,12 +617,13 @@ func TestHiveAuthoredReworkLaneVerdictHolds(t *testing.T) {
 		"working agent on the PR": {func(it *StageTrackerItem) {
 			it.Remediation = &StageTrackerRemediation{Actor: "scanner", Kind: remediationKindKick, Source: "agent-now", Since: &since}
 		}, hiveReworkHeldResidentFixer + " (agent scanner)"},
-		"rebase loop in hand":       {func(it *StageTrackerItem) { it.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2} }, hiveReworkHeldRebaseLoop},
-		"rebase-then-merge armed":   {func(it *StageTrackerItem) { it.RebaseMerge = &StageTrackerRebaseMerge{State: "rebasing"} }, hiveReworkHeldRebaseMerge},
-		"deferred to an incident":   {func(it *StageTrackerItem) { it.Deferral = &StageTrackerDeferral{Head: "abc"} }, hiveReworkHeldDeferred},
-		"operator hold on the row":  {func(it *StageTrackerItem) { it.Modifiers = []string{modHold} }, ""},
-		"checks still running":      {func(it *StageTrackerItem) { it.CIActivity = &StageTrackerActivity{Head: "abc", State: "running"} }, stageTrackerAdoptHeldCI},
-		"exhausted rebase is not a": {func(it *StageTrackerItem) { it.Rebase = &StageTrackerRebase{Attempt: 2, Max: 2, Exhausted: true} }, "admitted"},
+		"rebase handed to the fixer":  {func(it *StageTrackerItem) { it.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true} }, hiveReworkHeldRebaseLoop},
+		"rebase only queued is not a": {func(it *StageTrackerItem) { it.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2} }, "admitted"},
+		"rebase-then-merge armed":     {func(it *StageTrackerItem) { it.RebaseMerge = &StageTrackerRebaseMerge{State: "rebasing"} }, hiveReworkHeldRebaseMerge},
+		"deferred to an incident":     {func(it *StageTrackerItem) { it.Deferral = &StageTrackerDeferral{Head: "abc"} }, hiveReworkHeldDeferred},
+		"operator hold on the row":    {func(it *StageTrackerItem) { it.Modifiers = []string{modHold} }, ""},
+		"checks still running":        {func(it *StageTrackerItem) { it.CIActivity = &StageTrackerActivity{Head: "abc", State: "running"} }, stageTrackerAdoptHeldCI},
+		"exhausted rebase is not a":   {func(it *StageTrackerItem) { it.Rebase = &StageTrackerRebase{Attempt: 2, Max: 2, Exhausted: true} }, "admitted"},
 	} {
 		v := verdict(tc.mutate)
 		if tc.detail == "admitted" {

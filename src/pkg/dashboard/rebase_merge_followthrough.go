@@ -416,6 +416,12 @@ type StageTrackerRebase struct {
 	Exhausted bool   `json:"exhausted"`
 	Head      string `json:"head,omitempty"`
 	Text      string `json:"text"`
+	// Delivered is true while the current attempt has been handed to the
+	// fixer by a delivered kick and has not timed out: the fixer has the
+	// rebase in hand now. An attempt that is only routed, or still to come,
+	// is waiting behind the fixer's one session, and a scanner worker may
+	// take the PR meanwhile (hivecommons/hive#26253).
+	Delivered bool `json:"delivered,omitempty"`
 }
 
 // applyRebaseAttempts stamps rebase onto PR rows with an open conflict
@@ -435,7 +441,8 @@ func applyRebaseAttempts(items []StageTrackerItem, now time.Time) {
 		if !ok {
 			continue
 		}
-		it.Rebase = &StageTrackerRebase{Attempt: min(max(a.Count(), 1), rebasemerge.MaxRebaseAttempts), Max: rebasemerge.MaxRebaseAttempts, Exhausted: a.Exhausted(), Head: rebaseMergeShortSHA(a.Head()), Text: rebasemerge.AttemptTextAt(a, now)}
+		it.Rebase = &StageTrackerRebase{Attempt: min(max(a.Count(), 1), rebasemerge.MaxRebaseAttempts), Max: rebasemerge.MaxRebaseAttempts, Exhausted: a.Exhausted(), Head: rebaseMergeShortSHA(a.Head()), Text: rebasemerge.AttemptTextAt(a, now),
+			Delivered: !a.Exhausted() && a.Delivered()}
 	}
 }
 
