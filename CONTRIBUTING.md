@@ -23,7 +23,7 @@ Thank you for helping improve Hive. This guide is for contributing code and docu
   - `src/cmd/hive` — main Hive binary.
   - `src/cmd/hivectl`, `src/cmd/apiproxy`, `src/cmd/hive-backup` — supporting command-line tools.
   - `src/pkg/` — Go packages for GitHub integration, scheduling, policies, dashboards, hubs, backups, and related runtime behavior.
-  - `src/crux/` — the Crux agent runtime (agent manager, inference, sandbox, egress proxy, tool approval) as a nested Go module; see [`src/docs/design/crux.md`](src/docs/design/crux.md).
+  - `src/crux/` — the Crux agent runtime (agent manager, inference, sandbox, egress proxy, tool approval) as a nested Go module; see [`src/docs/design/crux.md`](src/docs/design/crux.md). **Frozen** since 2026-12-23 ([hivecommons/crux#255](https://github.com/hivecommons/crux/issues/255), option B): Crux is developed in [hivecommons/crux](https://github.com/hivecommons/crux), pull requests that touch `src/crux` are redirected there, and back-ports land here only as recorded exceptions (see crux's CONTRIBUTING.md).
   - `src/policies/` — policy prompts and rule files used by the deterministic/agent pipeline. Treat policy changes like code: review the behavior they enable, test where possible, and explain risk in the PR.
   - `src/deploy/` and `src/examples/` — deployment manifests and example configuration.
   - `src/docs/` — architecture and operator/developer reference material.

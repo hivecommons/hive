@@ -412,4 +412,4 @@ fixing, not the guide.
 - [`crux serve`](crux-serve.md) — the server, its routes, events and the Go client
 - [`crux` CLI](crux-cli.md) — the local runtime verbs the work-service verbs sit beside
 - [Crux durable lanes](crux-lanes.md) — the transport the work-card contracts will ride on
-- [Publishing Crux](crux-publish.md) — how `src/crux` becomes `hivecommons/crux`
+- [Publishing Crux](crux-publish.md) — where Crux is developed and v6's frozen `src/crux`

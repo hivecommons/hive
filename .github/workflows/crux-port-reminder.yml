@@ -3,22 +3,27 @@ name: Crux Port Reminder
 # Why this exists
 #
 # Since the crux mirror retired (#23890) and crux became the source of truth
-# (crux#192), v6 still develops src/crux in-tree while v7 consumes the
-# external github.com/hivecommons/crux module. Every v6 commit that touches
-# src/crux therefore adds API the external module lacks, and the next v7-sync
-# run fails its post-resolve `go build` with undefined symbols until somebody
-# ports the delta by hand — three manual cycles on 2026-12-14/15 alone
-# (#23980, #24024, #24032). This reminds at the one moment the port is cheap:
-# while the PR is still open, before the treadmill starts.
+# (crux#192), v6 kept developing src/crux in-tree while v7 consumes the
+# external github.com/hivecommons/crux module. Every v6 commit that touched
+# src/crux therefore added API the external module lacked, and the next
+# v7-sync run failed its post-resolve `go build` with undefined symbols until
+# somebody ported the delta by hand — three manual cycles on 2026-12-14/15
+# alone (#23980, #24024, #24032). That treadmill now has a recorded end
+# state: src/crux is FROZEN on v6 (crux#255, option B, decided 2026-12-23).
+# Crux is developed in hivecommons/crux; a v6 pull request that touches
+# src/crux is redirected there, and back-ports into src/crux happen only by
+# recorded exception (crux CONTRIBUTING.md, "Hive v6's in-tree copy is
+# frozen"). This reminds at the one moment the redirect is cheap: while the
+# PR is still open, before the frozen tree drifts.
 #
 # It is ADVISORY ON PURPOSE, and modelled deliberately on
 # changelog-reminder.yml (#4429, #4440). A hard gate would fail honest work:
-# the port lands in a DIFFERENT repository (hivecommons/crux) plus a v7 pin
-# bump, so no state this PR can carry would ever satisfy a block, and a red
-# check would just sit on every crux PR until a human dismissed it. The
-# reminder names the exact mechanical recipe instead and leaves the timing to
-# the author; the v7-sync safety net (#24007/#24008) is the backstop that
-# stays loud if the reminder is ignored.
+# the change belongs in a DIFFERENT repository (hivecommons/crux), so no
+# state this PR can carry would ever satisfy a block, and a red check would
+# just sit on every crux PR until a human dismissed it. The reminder names
+# the redirect and the exception record instead and leaves the timing to the
+# author; the v7-sync safety net (#24007/#24008) is the backstop that stays
+# loud if the reminder is ignored.
 #
 # "Always succeeds" is load-bearing and was learned the hard way (#4440): on a
 # fork PR the comment POST 403s, because GitHub caps GITHUB_TOKEN at read-only
@@ -32,9 +37,9 @@ name: Crux Port Reminder
 # BOTS ARE DELIBERATELY NOT EXCLUDED, unlike changelog-reminder.yml: the
 # population this targets is agent-authored v6 PRs (the hive App is the main
 # source of src/crux changes), and the reminder's whole point is to be
-# actionable by an agent — it carries the mechanical port recipe, not a
-# judgement call. Drafts are still excluded: a draft is not ready for the
-# question yet.
+# actionable by an agent — it carries the redirect target and the exception
+# rule, not a judgement call. Drafts are still excluded: a draft is not
+# ready for the question yet.
 
 on:
   pull_request:
@@ -100,33 +105,27 @@ jobs:
           body_file="$(mktemp)"
           cat > "$body_file" <<EOF
           $marker
-          **Crux port required:** this PR changes \`src/crux/**\`, but v7
-          consumes that code as the external \`github.com/hivecommons/crux\`
-          module (the in-tree mirror retired in #23890; crux#192). Until the
-          delta is ported, the next v7-sync run fails its post-resolve
-          \`go build\` with undefined symbols (#24037 — three manual port
-          cycles on 2026-12-14/15 alone).
+          **src/crux is frozen on v6:** this PR changes \`src/crux/**\`, but
+          that tree is frozen as of 2026-12-23 (crux#255, option B). Crux is
+          developed in hivecommons/crux; v7 already consumes the external
+          \`github.com/hivecommons/crux\` module, and v6 no longer accepts
+          changes to its in-tree copy.
 
-          The port is mechanical — the same rewrite the retired mirror applied
-          (\`src/scripts/crux-publish.sh\`,
-          \`.github/scripts/v7-sync-resolve.sh\`):
+          Please redirect the change: open it against hivecommons/crux
+          \`main\` (module path \`github.com/hivecommons/crux\`; the rewrite
+          is the one the retired mirror applied — path
+          \`src/crux/<path> -> <path>\` at the crux repo root, import
+          \`github.com/hivecommons/hive/crux -> github.com/hivecommons/crux\`,
+          see \`src/scripts/crux-publish.sh\`), and rework this PR so it no
+          longer touches \`src/crux/**\`. A change landed in crux reaches v7
+          through the usual pin bump; no port step is left.
 
-          1. In a \`hivecommons/crux\` checkout, apply this PR's \`src/crux\`
-          diff with the path rewrite \`src/crux/<path> -> <path>\` (repo root)
-          and the import rewrite
-          \`github.com/hivecommons/hive/crux -> github.com/hivecommons/crux\`.
-          Land it on crux \`main\` as one \`-s\` (DCO) commit per v6 commit,
-          preserving original authorship — the #23980 / #24024 / #24032
-          pattern.
-          2. In a hive \`v7\` checkout, bump the
-          \`github.com/hivecommons/crux\` pin in \`src/go.mod\` to the new
-          crux commit and regenerate \`NOTICE\` via
-          \`src/scripts/generate-notice.sh\`.
-          3. Verify \`go build ./...\` passes in v7's \`src/\` — the exact
-          check v7-sync runs — then land the v7 pin-bump PR.
+          Back-ports into v6's \`src/crux\` happen only by recorded
+          exception — see "Hive v6's in-tree copy is frozen" in
+          hivecommons/crux's CONTRIBUTING.md. If this PR is one, name the
+          exception entry in the PR body.
 
-          This is a reminder, not a gate; it never blocks a merge. Without the
-          port, though, v7-sync goes red within six hours of this PR landing.
+          This is a reminder, not a gate; it never blocks a merge.
           EOF
           # Strip the YAML block indentation the heredoc preserved.
           sed -i 's/^          //' "$body_file"
@@ -138,7 +137,7 @@ jobs:
             printf '### Crux port reminder\n\n'
             grep -v "^${marker}$" "$body_file"
           } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-          echo "::notice title=Crux port reminder::This PR changes src/crux, which v7 consumes as the external github.com/hivecommons/crux module. Port the delta to hivecommons/crux (path + import rewrite, see src/scripts/crux-publish.sh), then bump v7's pin and regen NOTICE via src/scripts/generate-notice.sh, or v7-sync goes red (#24037). Not a gate."
+          echo "::notice title=Crux port reminder::This PR changes src/crux, which is frozen on v6 (crux#255, option B). Crux is developed in hivecommons/crux — redirect the change there (path + import rewrite, see src/scripts/crux-publish.sh) and rework this PR to not touch src/crux; back-ports only by recorded exception (crux CONTRIBUTING.md). Not a gate."
 
           # A fork PR cannot post, so do not try: a 403 in the log invites the
           # next reader to debug a permission that is working as designed.

@@ -8,6 +8,14 @@ inside [Hive](https://github.com/hivecommons/hive) and is built to run on
 its own: this directory is the Go module `github.com/hivecommons/hive/crux`
 and depends on nothing else in the Hive repository.
 
+> **Frozen on v6.** Since 2026-12-23 this copy is frozen
+> ([hivecommons/crux#255](https://github.com/hivecommons/crux/issues/255),
+> option B): Crux is developed in
+> [hivecommons/crux](https://github.com/hivecommons/crux), v6 pull requests
+> that touch `src/crux` are redirected there, and changes land here only as
+> recorded back-port exceptions (see crux's CONTRIBUTING.md). hive v7
+> already consumes the external `github.com/hivecommons/crux` module.
+
 The design, the boundary rules and the roadmap are in
 [`src/docs/design/crux.md`](../docs/design/crux.md); the operator pages are
 [`crux-cli.md`](../docs/crux-cli.md) and [`crux-serve.md`](../docs/crux-serve.md).

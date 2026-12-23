@@ -168,9 +168,12 @@ run_remind true
 grep -q "Crux port reminder" <<<"$SUMMARY" \
   && pass "the reminder IS delivered, as a job summary" \
   || fail "the reminder is delivered as a job summary" "summary was: '${SUMMARY}'"
-grep -q "generate-notice.sh" <<<"$SUMMARY" \
-  && pass "the summary carries the actual recipe" \
-  || fail "the summary carries the recipe" "got: '${SUMMARY}'"
+grep -q "frozen on v6" <<<"$SUMMARY" \
+  && pass "the summary carries the freeze verdict" \
+  || fail "the summary carries the freeze verdict" "got: '${SUMMARY}'"
+grep -q "crux-publish.sh" <<<"$SUMMARY" \
+  && pass "the summary carries the redirect rewrite" \
+  || fail "the summary carries the redirect rewrite" "got: '${SUMMARY}'"
 grep -q "::notice title=Crux port reminder::" <<<"$REMIND_OUT" \
   && pass "and as a check annotation" \
   || fail "emits a ::notice:: annotation" "got: $REMIND_OUT"
@@ -194,8 +197,11 @@ grep -q "Crux port reminder" <<<"$SUMMARY" \
   && pass "and still writes the summary, so both surfaces agree" \
   || fail "writes the summary too"
 grep -q "github.com/hivecommons/crux" <<<"$SUMMARY" \
-  && pass "the comment names the port target repo" \
-  || fail "names the port target repo" "got: '${SUMMARY}'"
+  && pass "the comment names the redirect target repo" \
+  || fail "names the redirect target repo" "got: '${SUMMARY}'"
+grep -q "recorded" <<<"$SUMMARY" \
+  && pass "the comment names the back-port exception rule" \
+  || fail "names the back-port exception rule" "got: '${SUMMARY}'"
 
 # --- same-repo PR where the POST fails anyway ----------------------------------
 # An org policy can narrow GITHUB_TOKEN even on a same-repo PR. The reminder
