@@ -61,19 +61,19 @@ func TestRunEvalCycle_ForgeOnlyQuietHiveLogsNoWarnings(t *testing.T) {
 	review.ReviewOutcomesPath = filepath.Join(t.TempDir(), review.ReviewOutcomesFile)
 	t.Cleanup(func() { review.ReviewOutcomesPath = origOutcomes })
 
-	// The merge-eligibility pass also rewrites merge-eligible.json and
-	// ci-failing.json under /var/run/hive-metrics. Self-hosted runners can
-	// create that directory; GitHub-hosted ones cannot, and since #26530 a
-	// failed ci-failing write logs at ERROR — which is exactly what this
-	// test exists to flag. Point both at a temp dir so the cycle stays
-	// hermetic on every runner pool (same pattern as forge_merge_test.go).
+	// The cycle also rewrites merge-eligible.json and ci-failing.json under
+	// /var/run/hive-metrics. On a hosted CI runner that directory cannot be
+	// created, and since #26531 a failed ci-failing write logs an ERROR —
+	// which this test would read as an unhealthy hive. On a live hive host
+	// the opposite happens: the test would clobber the running hive's own
+	// work files. Point both at a temp dir either way.
+	origMerge, origFail, origIntent := mergeEligiblePath, ciFailingPath, intentVerdictsPath
 	dir := t.TempDir()
-	origMerge, origFail := mergeEligiblePath, ciFailingPath
 	mergeEligiblePath = filepath.Join(dir, "merge-eligible.json")
 	ciFailingPath = filepath.Join(dir, "ci-failing.json")
+	intentVerdictsPath = filepath.Join(dir, "intent-verdicts.json")
 	t.Cleanup(func() {
-		mergeEligiblePath = origMerge
-		ciFailingPath = origFail
+		mergeEligiblePath, ciFailingPath, intentVerdictsPath = origMerge, origFail, origIntent
 	})
 
 	srv := newQuietForgejoAPI(t)

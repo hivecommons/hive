@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.393.0)
+
+### Added
+
+- The Activity Monitor opens in a Simple view: each row shows one lit chevron, the item's real age, and "Needs decision" with Approve and Let hive decide only when your answer is what it waits for; today's rows are one click away as Detailed. The server settles contradicting signals once per row, so "Your turn" lists only rows you can decide, and counts what it had to settle ([#26566](https://github.com/hivecommons/hive/issues/26566)).
+
+### Fixed
+
+- The Activity monitor no longer says `New · waiting for the stage-label pass (→ 010 actionable), then the scanner` for an issue the hive marked `hive/likely-done`: the stage engine leaves such an issue without a stage on purpose, so that pass never places it. The row now reads `Likely done · a merged PR awaits confirmation — close it, or say what is left`, names the maintainer as its actor, no longer leads the board, and carries a decision whose lead is **Close as completed** (with *Say what is left…* recording the maintainer's direction), so the ask the caption makes has its inline answer ([#26579](https://github.com/hivecommons/hive/issues/26579)).
+
 ## 2026-12-23 (v6.392.0)
 
 ### Added
