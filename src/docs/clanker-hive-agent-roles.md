@@ -1130,10 +1130,11 @@ signal reaches it. The presence lifetime is the backstop for a worker that
 could not sign off (an OOM kill, a lost node): three missed heartbeats, 90
 seconds at the default 30 second interval.
 
-On Kubernetes a reviewer worker can run with its credentials in a separate
-pod: with `HIVE_CLANKER_BROKER_URL` set, the worker and the agent it starts
-hold no hive, GitHub or model credential and reach all three through a broker
-that enforces an allowlist. It is opt-in and off by default; see
+On Kubernetes a reviewer worker (and a scanner worker, which also pushes to
+branches under a prefix and opens pull requests from them) can run with its
+credentials in a separate pod: with `HIVE_CLANKER_BROKER_URL` set, the worker
+and the agent it starts hold no hive, GitHub or model credential and reach all
+three through a broker that enforces an allowlist. It is opt-in and off by default; see
 [ClankeR isolation](clanker-isolation.md).
 
 The hive decides which heads are reviewer work, once, for the listing, the
@@ -1379,9 +1380,10 @@ Two different roles' lanes claiming one issue behave as before: claims are
 keyed per role, and this rule is about the lane against the relay.
 
 **Before the pull request is opened.** A second pull request can still appear
-while a worker's turn is running. Both worker paths check again immediately
-before `gh pr create`: they ask GitHub for the open pull requests that close
-the issue (`closedByPullRequestsReferences`, so a pull request in another
+while a worker's turn is running. Both worker paths (except a brokered
+scanner worker, below) check again immediately before `gh pr create`: they
+ask GitHub for the open pull requests that close the issue
+(`closedByPullRequestsReferences`, so a pull request in another
 repository that says `Fixes owner/repo#N` counts), and refuse the create when
 there is one.
 
@@ -1390,7 +1392,11 @@ there is one.
   with the outcome `covered`: the claim is released with `outcome: covered`
   and a `reason` naming the covering pull request, whatever the agent exited
   with, and the worker log says `stopped <repo>#<n> before opening a duplicate
-  pull request`. `HIVE_SCANNER_PR_COVER_CHECK=0` switches it off.
+  pull request`. `HIVE_SCANNER_PR_COVER_CHECK=0` switches it off. A brokered
+  scanner worker (`HIVE_CLANKER_BROKER_URL` set) skips this check: `gh` has no
+  login there and the query is GraphQL, which the broker refuses, so the
+  hive's claim is its only guard against a duplicate; see
+  [ClankeR isolation](clanker-isolation.md#limits-specific-to-the-scanner).
 - A relay's agent gets the same refusal from the `gh` wrapper
   (`reason=issue_covered_by_open_pr`), for the issue in its task file. The
   refusal tells the agent to stop and print `HIVE_VERDICT: no_work_needed`
