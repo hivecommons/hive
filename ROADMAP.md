@@ -254,11 +254,12 @@ with live tracker [#7563](https://github.com/hivecommons/hive/issues/7563) §v6 
 (Original sequencing decision: [#7577](https://github.com/hivecommons/hive/issues/7577);
 v4 freeze policy: [#6346](https://github.com/hivecommons/hive/issues/6346).)
 
-**Known gaps ahead of promotion.** No GA/release-workflow path exists for
-`v6` yet — `tagged-release.yml`, `promote-stable.yml`, and
-`.github/release-lines.yml` are still `v5`-only, so even a fully green
-readiness bar has nowhere to promote to today
-([#9154](https://github.com/hivecommons/hive/issues/9154)). A fast-growing
+**Known gaps ahead of promotion.** The GA/release-workflow path resolved with
+the re-cut — `tagged-release.yml`, `promote-stable.yml`, and
+`.github/release-lines.yml` all carry `v6` now, so a green readiness bar
+promotes through the normal channel path
+([#9154](https://github.com/hivecommons/hive/issues/9154); see the GA note at
+the end of this section). A fast-growing
 bug backlog has appeared across nearly every shipped chat surface and is
 not reflected in the readiness bar's conformance checkmarks
 ([#9227](https://github.com/hivecommons/hive/issues/9227),
@@ -281,9 +282,10 @@ scrubbing on all outbound text. No surface grows its own authz.
 Workstreams (details and sequencing in
 [#7563](https://github.com/hivecommons/hive/issues/7563)). **Status below is
 `v6`-branch status, not a stable-release claim** — none of this code exists
-on `v4` or `v5`. Since the #23260 re-cut, `edge` is built from `v7` (v6 plus crux),
-so an operator tracking `edge` runs these surfaces as active-development
-builds; operators on `stable`/`candidate` (v5) do not have them:
+on `v4` or `v5`. Since the #23260 re-cut, `candidate` (and `stable`, promoted
+from it) is built from `v6` and `edge` from `v7` (v6 plus crux), so operators
+on any of those channels run these surfaces; only operators pinned to the v5
+line (`v5-latest`, its only channel since #25615) do not have them:
 
 - **`pkg/chat` spine** — the transport-agnostic core of the Discord bot
   (command router, dashboard REST/SSE client, notification fan-out) so every
@@ -441,25 +443,28 @@ discipline):
 
 With the dashboard-optional tracks merged, what *that theme* still owes is
 **release-path evidence**, while the line itself stays open to new tracks
-entering via RFC (as the two above did): since 2026-09-21, `v6` publishes
-the `edge` channel
-([#8060](https://github.com/hivecommons/hive/pull/8060)), so the surfaces
-above reach operators tracking `edge` — but `edge` is an active-development
-build, not a stable claim. The line's promotion bar is
+entering via RFC (as the two above did): `v6` has published a pre-stable
+channel since 2026-09-21
+([#8060](https://github.com/hivecommons/hive/pull/8060)) — `edge` until the
+[#23260](https://github.com/hivecommons/hive/pull/23260) re-cut moved it to
+`v7`, `candidate` since — so the surfaces above reach operators tracking
+`candidate`, but `candidate` is a pre-stable build, not a stable claim. The
+line's promotion bar is
 [`src/docs/v6-readiness.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/v6-readiness.md)
 (live tracker: [#7563](https://github.com/hivecommons/hive/issues/7563) §v6 readiness bar):
 guard-invariant conformance rows are checked for all eight shipped
 surfaces; the per-surface live exercises remain open.
 
-**Known gap: `v6` is not yet a release line, though the dangerous part is
-fixed.** The silent-mismerge risk once described here — `tagged-release.yml`
+**Known gap, since closed by the re-cut: `v6` was not yet a release line
+when the dangerous part was fixed.** The silent-mismerge risk once described
+here — `tagged-release.yml`
 and `promote-stable.yml` hardcoded to `v5` regardless of which branch
 triggered them — is resolved: both workflows now derive
 `RELEASE_LINE`/`RELEASE_BRANCH` from `github.ref_name` and refuse to run
 unless that branch is in `.github/release-lines.yml`'s `release_lines` list,
 via a new `check-release-lines.sh --is-release-line` guard
 ([#9154](https://github.com/hivecommons/hive/issues/9154), fixed by
-[#9307](https://github.com/hivecommons/hive/pull/9307) on `v6`). What's
+[#9307](https://github.com/hivecommons/hive/pull/9307) on `v6`). What
 was true then (historical): `release_lines` was `[v4, v5]` and `docker.yml`'s
 `v6` rows only published `edge`. That gate has since been flipped: `v6` is a
 release line, `release_lines` is now `[v5, v6, v7]`, and `v6` publishes
