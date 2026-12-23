@@ -109,16 +109,18 @@ type Built struct {
 // Forge is what the stack needs from the code host. Build creates the branch
 // ref holding parent plus the member, applied by m.Method, in one step: the
 // branch appears once, with the commit CI is to test. DeleteRef of a ref that
-// does not exist is no error. CancelRuns stops the CI runs of a commit whose
+// does not exist is no error, and neither is Abandon, which also removes
+// whatever an interrupted Build of ref left behind. CancelRuns stops the CI runs of a commit whose
 // proof is void.
 // PredictedMergeTree is the tree the host says merging pull request number
 // at head into the base tip baseTip will produce; ok is false when the host
 // has not computed it for exactly that tip and head.
 type Forge interface {
 	BaseTip(ctx context.Context, base string) (commit, tree string, err error)
-	Build(ctx context.Context, ref, parent string, m Member) (Built, error)
+	Build(ctx context.Context, ref, parent, parentTree string, m Member) (Built, error)
 	CancelRuns(ctx context.Context, commit string) error
 	DeleteRef(ctx context.Context, ref string) error
+	Abandon(ctx context.Context, ref string) error
 	Checks(ctx context.Context, commit string, required []string) (CheckResult, error)
 	PredictedMergeTree(ctx context.Context, number int, baseTip, head string) (tree string, ok bool, err error)
 }
@@ -366,6 +368,11 @@ func (e *Engine) removeRef(ctx context.Context, st *Stack, ref string) {
 	}
 }
 
+// removeDoomed abandons the refs earlier passes left.
+func (e *Engine) removeDoomed(ctx context.Context, st *Stack) {
+	st.Doomed = slices.DeleteFunc(st.Doomed, func(ref string) bool { return e.Forge.Abandon(ctx, ref) == nil })
+}
+
 // discardFrom drops slots[i:], deletes their refs and stops their CI. The
 // proofs are void: the tree they were built on will not exist.
 func (e *Engine) discardFrom(ctx context.Context, st *Stack, i int, why string, events *[]Event) {
@@ -418,9 +425,7 @@ func (e *Engine) Advance(ctx context.Context, key, base string, ready []Member, 
 }
 
 func (e *Engine) advance(ctx context.Context, key string, st *Stack, ready []Member, policy Policy, events *[]Event) error {
-	for _, ref := range slices.Clone(st.Doomed) {
-		e.removeRef(ctx, st, ref)
-	}
+	e.removeDoomed(ctx, st)
 	if len(policy.RequiredChecks) == 0 {
 		e.discardFrom(ctx, st, 0, "no-required-checks", events)
 		return nil
@@ -627,7 +632,7 @@ func (e *Engine) build(ctx context.Context, key string, st *Stack, tip string, m
 	if err := e.Store.Save(key, *st); err != nil {
 		return err
 	}
-	built, err := e.Forge.Build(ctx, ref, parentCommit, m)
+	built, err := e.Forge.Build(ctx, ref, parentCommit, parentTree, m)
 	if err != nil {
 		return err // the ref stays in Doomed: the next pass deletes it
 	}
@@ -756,9 +761,7 @@ func (e *Engine) Discard(ctx context.Context, key, why string) ([]Event, error) 
 		return nil, err
 	}
 	var events []Event
-	for _, ref := range slices.Clone(st.Doomed) {
-		e.removeRef(ctx, &st, ref)
-	}
+	e.removeDoomed(ctx, &st)
 	e.discardFrom(ctx, &st, 0, why, &events)
 	st.BaseTree, st.AfterMerge = "", 0
 	return events, e.Store.Save(key, st)

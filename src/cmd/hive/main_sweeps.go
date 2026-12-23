@@ -1541,17 +1541,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		opts.RepoOnGitHub = func(repo string) bool { return cfg.RepoOnGitHub(repo) }
 		opts.RequireCurrentBaseStrict = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseStrictFor(repo) }
 		opts.MergeForwardTrustedHuman = func(repo string) bool { return cfg.AutoMerge.MergeForwardTrustedHumanFor(repo) }
-		opts.MergeTrain = func() automerge.MergeTrainPolicy {
-			return automerge.MergeTrainPolicy{
-				Enabled:                cfg.AutoMerge.MergeTrain.IsEnabled(),
-				MaxRebaseAttempts:      cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts(),
-				FrontGreenWithin:       cfg.AutoMerge.MergeTrain.EffectiveFrontGreenWithin(),
-				MaxConcurrentRefreshes: cfg.AutoMerge.MergeTrain.EffectiveMaxConcurrentRefreshes(),
-				RefreshedSeatWindow:    cfg.AutoMerge.MergeTrain.EffectiveRefreshedSeatWindow(),
-				SkipDisjointRefresh:    cfg.AutoMerge.MergeTrain.SkipDisjointRefreshEnabled(),
-				FrontMaxPasses:         cfg.AutoMerge.MergeTrain.EffectiveFrontMaxPasses(),
-			}
-		}
+		opts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(cfg) }
 		opts.TrustedBotSkipReview = func() bool { return cfg.AutoMerge.TrustedBotSkipsReview() }
 		opts.NativeMergeQueue = func() automerge.NativeMergeQueuePolicy {
 			q := cfg.AutoMerge.NativeMergeQueue

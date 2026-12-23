@@ -59,7 +59,7 @@ func (f *fakeForge) BaseTip(_ context.Context, base string) (string, string, err
 	return c, f.trees[c], nil
 }
 
-func (f *fakeForge) Build(_ context.Context, ref, parent string, m Member) (Built, error) {
+func (f *fakeForge) Build(_ context.Context, ref, parent, parentTree string, m Member) (Built, error) {
 	f.calls["build"]++
 	if _, taken := f.branches[ref]; taken {
 		return Built{}, fmt.Errorf("ref %s exists", ref)
@@ -71,6 +71,9 @@ func (f *fakeForge) Build(_ context.Context, ref, parent string, m Member) (Buil
 		f.t.Fatalf("member %+v built with no merge method", m)
 	}
 	below := f.trees[parent]
+	if below != parentTree {
+		f.t.Fatalf("ref %s built on %s with tree %s, want %s", ref, parent, parentTree, below)
+	}
 	if f.conflict[below+"|"+m.Head] {
 		return Built{Refused: "does not merge cleanly", Conflict: true}, nil
 	}
@@ -90,6 +93,8 @@ func (f *fakeForge) CancelRuns(_ context.Context, commit string) error {
 	f.cancelled = append(f.cancelled, commit)
 	return nil
 }
+
+func (f *fakeForge) Abandon(ctx context.Context, ref string) error { return f.DeleteRef(ctx, ref) }
 
 func (f *fakeForge) DeleteRef(_ context.Context, ref string) error {
 	f.calls["delete"]++

@@ -96,6 +96,9 @@ type MergeTrainPolicy struct {
 	// pull requests outside a front's train may merge past it in a row
 	// while it is green on its refresh. 0 or less means no limit.
 	FrontMaxPasses int
+	// Stack resolves auto_merge.merge_train.stack for a repository
+	// (owner/repo); nil means off everywhere.
+	Stack MergeTrainStackSource
 }
 
 // DefaultMergeTrainPolicy is the policy without an Options.MergeTrain hook:

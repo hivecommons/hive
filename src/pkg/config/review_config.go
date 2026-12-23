@@ -1053,6 +1053,9 @@ type MergeTrainAutoMergeConfig struct {
 	// the limit the front merges first (hivecommons/hive#26258). Unset is
 	// DefaultMergeTrainFrontMaxPasses; 0 is no limit.
 	FrontMaxPasses *int `yaml:"front_max_passes,omitempty" json:"front_max_passes,omitempty"`
+	// Stack tests a merge train's ready members as a stack on throwaway
+	// refs (hivecommons/hive#26315). Off until a repository is listed.
+	Stack MergeTrainStackConfig `yaml:"stack,omitempty" json:"stack,omitempty"`
 }
 
 const (
@@ -1138,7 +1141,7 @@ func (m MergeTrainAutoMergeConfig) Validate() error {
 	if m.MaxConcurrentRefreshes < 0 {
 		return fmt.Errorf("auto_merge.merge_train.max_concurrent_refreshes must not be negative, got %d", m.MaxConcurrentRefreshes)
 	}
-	return nil
+	return m.Stack.Validate()
 }
 
 // DefaultNudgeRepeatAfter is auto_merge.nudge_repeat_after's default: a
