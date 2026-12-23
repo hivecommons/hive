@@ -2,8 +2,8 @@
 # clanker-broker.sh - the TASK side of the opt-in ClankeR credential broker.
 #
 # Sourced by the worker entry points and the hive clients they hand to the
-# coding agent (bin/reviewer-farm.sh, bin/hive-pr-read.sh,
-# bin/hive-review-verdict.sh). It does nothing unless HIVE_CLANKER_BROKER_URL
+# coding agent (bin/reviewer-farm.sh, bin/scanner-worker.sh,
+# bin/hive-pr-read.sh, bin/hive-review-verdict.sh). It does nothing unless HIVE_CLANKER_BROKER_URL
 # is set. When it is set, the process is the sandboxed half of a split
 # worker: it holds NO hive, GitHub or model credential, and reaches all three
 # through bin/clanker-broker.js, which runs outside the sandbox and holds
@@ -188,5 +188,42 @@ Credential broker mode (this overrides any instruction above about gh):
 - Every other host and every write is refused by design. If the review needs
   something those routes cannot give, say so in the review; do not work
   around the refusal.
+NOTE
+}
+
+# clanker_broker_scanner_prompt_note prints what a brokered SCANNER agent is
+# told. Unlike the reviewer it writes to GitHub, through the broker's narrow
+# allowlist: a push to its own branches and a pull request from one of them.
+# HIVE_CLANKER_PUSH_PREFIX names the prefix; it is a hint for the agent, not
+# the enforcement (the broker holds its own copy and refuses anything else).
+clanker_broker_scanner_prompt_note() {
+  local prefix="${HIVE_CLANKER_PUSH_PREFIX:-}"
+  if [[ -z "$prefix" ]]; then
+    prefix="<the push_prefix that GET \$HIVE_CLANKER_BROKER_URL/healthz reports>"
+  fi
+  cat <<NOTE
+Credential broker mode (this overrides any instruction above about gh):
+- This process holds no GitHub, hive or model credential, on purpose. Do not
+  look for one and do not try to log gh in: gh has no login here and none can
+  be created, so no gh command (gh pr create, gh pr checkout, gh api) works.
+- git clone / fetch of https://github.com/<owner>/<repo> works for the
+  repositories this worker may claim from. GitHub REST reads:
+    curl -sS "\$HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo>/..."   (GET only)
+- git push works ONLY to a new or existing branch named ${prefix}<name>.
+  A push to any other branch, a tag, or a branch deletion is refused. Name
+  your work branch ${prefix}<short-slug> and push it with
+    git push origin HEAD:refs/heads/${prefix}<short-slug>
+- Open the pull request with the one GitHub write the broker allows:
+    jq -n --arg title "<title>" --arg head "${prefix}<short-slug>" \\
+      --arg base "<base branch>" --rawfile body <body-file> \\
+      '{title:\$title, head:\$head, base:\$base, body:\$body}' |
+    curl -sS -X POST -H 'Content-Type: application/json' --data-binary @- \\
+      "\$HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo>/pulls"
+  Its answer is the pull request (html_url) or GitHub's error.
+- Nothing else is writable: no comments, labels, reviews, merges or issue
+  edits. A rework item whose head branch is not under ${prefix} cannot be
+  pushed from here: say so in your exit message and exit non-zero.
+- Every other host and every other write is refused by design. Do not work
+  around a refusal.
 NOTE
 }

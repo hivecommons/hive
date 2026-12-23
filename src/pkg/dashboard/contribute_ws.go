@@ -2652,7 +2652,7 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 		AdvisorModel:  adv.Model,
 		AdvisorEffort: adv.Effort,
 		Task:          task,
-		Reason:        activityFailureReason(reason),
+		Reason:        activityFeedReason(reason, task),
 	}
 	if action == "completed" {
 		entry.PRURL, entry.PRRef = activityPRLink(verifiedPR)

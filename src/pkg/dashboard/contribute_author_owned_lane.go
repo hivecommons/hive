@@ -188,6 +188,9 @@ type authorOwnedLaneVerdict struct {
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
+	if s.simpleWorkflow() {
+		return s.simpleReworkLaneVerdict(it, claims)
+	}
 	if s.hiveAuthoredLaneRow(it) {
 		// The hive's own PR in rework (070 or 072) has its own admission
 		// rule: no owner presence to wait for, and the resident fixer to
@@ -257,6 +260,9 @@ func stageTrackerReworkHoldDetail(it StageTrackerItem, hold string) string {
 // role, with the role-agnostic settlement test) so the caption cannot promise
 // a pickup a claim would refuse (hivecommons/hive#25844 review).
 func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
+	if s.simpleWorkflow() {
+		return s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()).admitted
+	}
 	if !stageTrackerAuthorOwnedLaneStage(it.Stage) || !s.authorOwnedReworkItem(it) {
 		return false
 	}

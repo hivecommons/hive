@@ -2,6 +2,7 @@ package panesignal
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -294,5 +295,17 @@ func TestDeduplicateBlocksShortInputUnchanged(t *testing.T) {
 	got := DeduplicateBlocks(in)
 	if !reflect.DeepEqual(got, in) {
 		t.Fatalf("DeduplicateBlocks(%q) = %q, want input unchanged", in, got)
+	}
+}
+
+// A headless turn in flight shows only the running status line once long tool
+// output has scrolled the ready marker away; the crash detector must still
+// see a live CLI pane (#26528).
+func TestHasCLIMarker_HeadlessRunningOnly(t *testing.T) {
+	tool := strings.Repeat("tool output line\n", 200)
+	for _, m := range []string{ClaudeHeadlessRunningMarker, AgyHeadlessRunningMarker} {
+		if !HasCLIMarker(tool + m + "\n") {
+			t.Errorf("HasCLIMarker must recognise running marker %q", m)
+		}
 	}
 }

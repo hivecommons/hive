@@ -474,8 +474,13 @@ governor's own snapshot every ~15 minutes:
 - A PR cluster must last 30 minutes before an issue is filed, so a burst of
   runner errors that clears on the next run files nothing. A red-main check
   is filed at once: the breaker already waited.
-- When no open `[shared-ci]` issue names the check, it files one under that
-  exact title, labelled `agent/ci-maintainer` and `kind/bug` with origin
+- When several checks fail on the same pull requests, one outage is one
+  incident: a cluster whose failing PRs overlap the PR list of an open
+  `[shared-ci]` issue in the same repo (read from the body line `Open pull
+  requests failing it`) is folded into that issue and files nothing. A
+  red-main check is never folded.
+- When no open `[shared-ci]` issue names the check or covers its PRs, it files
+  one under that exact title, labelled `agent/ci-maintainer` and `kind/bug` with origin
   `governor`. The body names the check, the failing PRs, whether the check
   is red on the base branch, and up to ten distinct lines from the failing
   runs' annotations. A new red-main issue is recorded as the breaker's

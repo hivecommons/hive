@@ -100,6 +100,18 @@ func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrack
 		if ctx.Err() != nil || acted >= stallFallbackMaxPerSweep {
 			break
 		}
+		if s.simpleWorkflow() {
+			// No stall budget: a slow item keeps its stage, and its cycle count
+			// stays on the row. Only the loop guard asks a person.
+			// A needs-human the budget added earlier is still lifted here.
+			if s.simpleParkUnmoved(ctx, it, store, now) {
+				acted++
+			} else if rec, ok := store.Get(stagelabels.Key(it.Repo, it.Number)); ok && it.Kind == "pr" && s.liftStallFallbackNeedsHuman(ctx, it, rec) {
+				acted++
+				lifted++
+			}
+			continue
+		}
 		if it.Kind != "pr" || it.OnHold || it.Adopted || it.AdoptionQueued || it.Number <= 0 {
 			continue
 		}
@@ -222,6 +234,9 @@ func (s *Server) applyStallFallback(ctx context.Context, it StageTrackerItem, ac
 // stallFallbackComment is the item comment the fallback leaves: what
 // happened, how many cycles brought it there, and who acts now.
 func stallFallbackComment(stall stallfallback.Stall, what string) string {
+	if stall.Class == simpleUnmovedReason {
+		return simpleUnmovedComment()
+	}
 	return fmt.Sprintf(
 		"Stalled on `%s` for %d cycle(s) (budget %d): %s. %s, and this item will not return to the same stage on the same reason again.",
 		stall.Class, stall.Cycles, stall.Budget, stall.Outcome, what)

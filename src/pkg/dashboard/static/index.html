@@ -371,6 +371,13 @@
     .oc-clanker-item-ref { color: var(--blue); font-variant-numeric: tabular-nums; }
     .oc-clanker-item-state { color: var(--muted); }
     .oc-clanker-idle { font-size: var(--fs-2xs); color: var(--muted); font-style: italic; }
+    .oc-clanker-item-head, .oc-clanker-item-since, .oc-clanker-item-claim, .oc-clanker-seen { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .oc-clanker-item-unclaimed { color: var(--yellow); }
+    .oc-clanker-seen { flex: 0 0 auto; margin-left: auto; }
+    .oc-clanker-mismatch { flex: 0 0 auto; color: var(--yellow); border: 1px solid var(--yellow); border-radius: var(--radius-sm); padding: 0 var(--sp-1); }
+    .oc-clanker-freshness { padding: 0 var(--sp-2) var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .oc-clanker-freshness-stale { color: var(--yellow); font-weight: 600; }
+    .oc-clanker-agent-list.oc-clanker-stale { opacity: 0.5; filter: grayscale(1); }
     .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
     .oc-clanker-unregistered-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px dashed currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
     .oc-clanker-unauthorized { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--red); font-size: var(--fs-2xs); line-height: 1.4; }
@@ -9136,9 +9143,11 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     body.display-mode.display-stale .ham-display-dot { color: var(--amber); }
     body.display-mode.display-stale .ham-display-stale:not([hidden]) { display: block; margin-bottom: var(--sp-3); padding: var(--sp-2) var(--sp-4); border: var(--line-width) solid var(--amber); border-radius: var(--r-sm); background: color-mix(in srgb, var(--amber) 14%, var(--panel)); color: var(--amber); font-size: var(--fs-md); font-weight: 600; }
     body.display-mode #activity-monitor-panel, body.display-mode #activity-monitor-meta,
-    body.display-mode #activity-monitor-sticky, body.display-mode #activity-monitor-native-queue { transition: opacity .6s ease, filter .6s ease; }
+    body.display-mode #activity-monitor-sticky, body.display-mode #activity-monitor-native-queue,
+    body.display-mode #activity-monitor-head-trains { transition: opacity .6s ease, filter .6s ease; }
     body.display-mode.display-stale #activity-monitor-panel, body.display-mode.display-stale #activity-monitor-meta,
-    body.display-mode.display-stale #activity-monitor-sticky, body.display-mode.display-stale #activity-monitor-native-queue { opacity: .45; filter: grayscale(.7); }
+    body.display-mode.display-stale #activity-monitor-sticky, body.display-mode.display-stale #activity-monitor-native-queue,
+    body.display-mode.display-stale #activity-monitor-head-trains { opacity: .45; filter: grayscale(.7); }
 
     body.display-density-tv #activity-monitor-section {
       --fs-2xs: .9rem;
@@ -9148,7 +9157,8 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
       --fs-md: 1.4rem;
     }
     body.display-density-tv #activity-monitor-toolbar, body.display-density-tv #activity-monitor-labels,
-    body.display-density-tv #activity-monitor-native-queue, body.display-density-tv #activity-monitor-section .ham-pager,
+    body.display-density-tv #activity-monitor-native-queue, body.display-density-tv #activity-monitor-head-trains,
+    body.display-density-tv #activity-monitor-section .ham-pager,
     body.display-density-tv #activity-monitor-section .ham-head-pr, body.display-density-tv #activity-monitor-section .ham-badges,
     body.display-density-tv #activity-monitor-section .ham-since, body.display-density-tv #activity-monitor-section [data-ham-sub-key],
     body.display-density-tv #activity-monitor-section .cue-event, body.display-density-tv #activity-monitor-section .ham-review-notes { display: none !important; }
@@ -12255,6 +12265,7 @@ html[data-ff="phone"] .hive-row-menu {
       </div>
       <div class="ham-attn-wrap" id="activity-monitor-attn-line"></div>
       <div id="activity-monitor-native-queue" class="ham-native-rail" role="region" aria-label="GitHub merge queues" hidden></div>
+      <div id="activity-monitor-head-trains" class="ham-native-rail" role="region" aria-label="Early merge trains" hidden></div>
       <div id="activity-monitor-panel"><div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor"><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div></div></div>
       <div class="ham-meta ham-meta-foot" id="activity-monitor-meta-foot"></div>
     </div>
@@ -20533,7 +20544,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // must clear; fall back to the snapshot only when nothing assigned it, so
     // the section still fills from a status payload the fast stream never
     // reached (hivecommons/hive#25349).
+    //
+    // The live roster poll (clankerRoster*, below) outranks both once it has
+    // answered: it is read from the hub at request time on its own short
+    // interval, while a status payload is only as new as the last status
+    // answer this tab received (hivecommons/hive#26140). A hub without the
+    // roster route leaves the two older channels in charge.
     function _sidebarClankerAgents() {
+      const live = typeof clankerRosterAgents === 'function' ? clankerRosterAgents(_clankerRoster) : null;
+      if (live) return live;
       if (Array.isArray(window._lastClankerAgents)) return window._lastClankerAgents;
       const status = window._lastStatus || {};
       return Array.isArray(status.clankerAgents) ? status.clankerAgents : [];
@@ -20552,6 +20571,206 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (Array.isArray(window._lastDoctors)) return window._lastDoctors;
       const status = window._lastStatus || {};
       return Array.isArray(status.doctors) ? status.doctors : [];
+    }
+
+    // ── Live roster: its own poll and its own freshness ────────────────────
+    // "All agents" must be current with what the clankers are doing, and must
+    // say so when it is not (hivecommons/hive#26140). The rows used to arrive
+    // only inside /api/status, so a slow or failing status read left the last
+    // rows on screen with no sign of their age. GET /api/clankers/roster is
+    // the same rows read from the hub at request time (presence table, live
+    // sockets, claim ledger) and is cheap enough to poll every few seconds.
+    //
+    // CLANKER_ROSTER_POLL_MS is the poll interval; CLANKER_ROSTER_TIMEOUT_MS
+    // gives up on one request before the next is due; after
+    // CLANKER_ROSTER_STALE_AFTER_MS without an answer (three missed polls),
+    // or as soon as a poll fails, the rows are greyed and the panel says
+    // since when they are stale.
+    const CLANKER_ROSTER_URL = '/api/clankers/roster';
+    const CLANKER_ROSTER_POLL_MS = 5000;
+    const CLANKER_ROSTER_TIMEOUT_MS = 4000;
+    const CLANKER_ROSTER_STALE_AFTER_MS = 15000;
+    const CLANKER_ROSTER_TICK_MS = 1000;
+    const CLANKER_ROSTER_HTTP_NOT_FOUND = 404;
+    // Characters of a head shown on a row; the hover carries the whole value.
+    const CLANKER_ROSTER_HEAD_CHARS = 7;
+    // agents is null until the first answer. receivedAtMs and failedAtMs are
+    // this tab's clock; generatedAtMs is the hub's, and only ever compared
+    // with the hub's own row times.
+    const _clankerRoster = { agents: null, generatedAtMs: 0, receivedAtMs: 0, failedAtMs: 0, failure: '', unsupported: false, inFlight: false, shownStale: false };
+
+    // The roster's rows, or null while the status channels are still the
+    // source (no answer yet, or a hub that does not serve the route).
+    function clankerRosterAgents(state) {
+      if (!state || state.unsupported || !Array.isArray(state.agents)) return null;
+      return state.agents;
+    }
+
+    function clankerRosterNoteSuccess(state, payload, nowMs) {
+      state.agents = Array.isArray(payload && payload.agents) ? payload.agents : [];
+      const generated = Date.parse(String((payload && payload.generated_at) || ''));
+      state.generatedAtMs = isNaN(generated) ? nowMs : generated;
+      state.receivedAtMs = nowMs;
+      state.failure = '';
+    }
+
+    // A failed poll keeps the rows it had: dropping them would read as "no
+    // clankers". The freshness line and the greyed rows say they are old.
+    function clankerRosterNoteFailure(state, reason, nowMs) {
+      state.failedAtMs = nowMs;
+      state.failure = String(reason || 'the request failed');
+    }
+
+    // "Now" on the hub's clock, for ages of the hub's own timestamps (since,
+    // last seen, claim expiry): the answer's generated_at plus the time this
+    // tab has held it. A tab whose clock is minutes off still prints the
+    // right ages. Without a roster answer the tab's clock is all there is.
+    function clankerRosterNowMs(state, nowMs) {
+      if (!state || !state.receivedAtMs || !state.generatedAtMs) return nowMs;
+      return state.generatedAtMs + Math.max(0, nowMs - state.receivedAtMs);
+    }
+
+    function clankerRosterClock(ms) {
+      const d = new Date(ms);
+      const two = function(n) { return (n < 10 ? '0' : '') + n; };
+      return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+    }
+
+    // A short age: 12s, 4m, 1h 5m. Never negative.
+    function clankerRosterAge(ms) {
+      const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+      if (sec < 60) return sec + 's';
+      const min = Math.floor(sec / 60);
+      if (min < 60) return min + 'm';
+      const rest = min % 60;
+      return Math.floor(min / 60) + 'h' + (rest ? ' ' + rest + 'm' : '');
+    }
+
+    // What the panel says about its own data. show is false while the roster
+    // poll is not the source. stale is true when the last poll failed or the
+    // newest answer is older than staleAfterMs; the text then names the time
+    // of the last good answer instead of an age that keeps looking alive.
+    function clankerRosterFreshness(state, nowMs, staleAfterMs, clock) {
+      const out = { show: false, stale: false, failed: false, ageSec: 0, text: '' };
+      if (!state || state.unsupported) return out;
+      const got = Number(state.receivedAtMs) || 0;
+      const failedAt = Number(state.failedAtMs) || 0;
+      if (!got && !failedAt) return out;
+      out.show = true;
+      out.failed = failedAt > got;
+      if (!got) {
+        out.stale = true;
+        out.text = 'live roster unavailable, last poll failed; rows are from the last status update';
+        return out;
+      }
+      const age = Math.max(0, nowMs - got);
+      out.ageSec = Math.floor(age / 1000);
+      out.stale = out.failed || age > staleAfterMs;
+      if (!out.stale) {
+        out.text = 'updated ' + out.ageSec + 's ago';
+        return out;
+      }
+      out.text = 'stale since ' + clock(got) + (out.failed ? ', last poll failed' : ', no answer for ' + clankerRosterAge(age));
+      return out;
+    }
+
+    // One poll. A request that fails or times out never throws: every
+    // outcome is recorded on the state and the section is repainted from it. A 404 means this hub has no roster route
+    // (an older hub): the poll stops and the status channels stay the source.
+    async function ocPollClankerRoster() {
+      const state = _clankerRoster;
+      if (state.unsupported || state.inFlight) return;
+      state.inFlight = true;
+      const abort = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = abort ? setTimeout(function() { abort.abort(); }, CLANKER_ROSTER_TIMEOUT_MS) : null;
+      try {
+        const resp = await fetch(CLANKER_ROSTER_URL, abort ? { cache: 'no-store', signal: abort.signal } : { cache: 'no-store' });
+        if (resp.status === CLANKER_ROSTER_HTTP_NOT_FOUND) {
+          state.unsupported = true;
+        } else if (!resp.ok) {
+          clankerRosterNoteFailure(state, 'HTTP ' + resp.status, Date.now());
+        } else {
+          clankerRosterNoteSuccess(state, await resp.json(), Date.now());
+        }
+      } catch (err) {
+        clankerRosterNoteFailure(state, err && err.name === 'AbortError' ? 'no answer in ' + clankerRosterAge(CLANKER_ROSTER_TIMEOUT_MS) : (err && err.message) || err, Date.now());
+      } finally {
+        if (timer) clearTimeout(timer);
+        state.inFlight = false;
+      }
+      ocUpdateSidebarAgents();
+    }
+
+    // Once a second: keep "updated Ns ago" counting, and repaint the section
+    // the moment the rows cross into (or out of) stale so they grey without
+    // waiting for the next poll, which may never answer.
+    function ocTickClankerRosterFreshness() {
+      const fresh = clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock);
+      if (!fresh.show) return;
+      if (fresh.stale !== _clankerRoster.shownStale) { ocUpdateSidebarAgents(); return; }
+      const el = document.getElementById('oc-clanker-freshness');
+      if (el && el.textContent !== fresh.text) el.textContent = fresh.text;
+    }
+
+    // Started once from the page bootstrap. A hidden tab does not poll; it
+    // asks again the moment it is shown, so the first thing an operator sees
+    // on returning is a fresh roster or an honest stale line.
+    function ocStartClankerRosterPoll() {
+      // Keyed timers, so a second start replaces the first instead of
+      // stacking a second poller.
+      const every = dashboardSetInterval;
+      const visible = function() { return typeof document === 'undefined' || document.visibilityState !== 'hidden'; };
+      ocPollClankerRoster();
+      every('clanker-roster-poll', function() { if (visible()) ocPollClankerRoster(); }, CLANKER_ROSTER_POLL_MS);
+      every('clanker-roster-freshness', ocTickClankerRosterFreshness, CLANKER_ROSTER_TICK_MS);
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', function() { if (visible()) ocPollClankerRoster(); });
+      }
+    }
+
+    // The detail behind one held item: the head it is at, how long the
+    // instance has had it, and the state of the claim behind it. Each part
+    // appears only when the hub sent it, so a row from an older hub is
+    // unchanged. nowMs is the hub's clock (clankerRosterNowMs).
+    function _clankerItemMetaHTML(item, nowMs) {
+      const parts = [];
+      const head = String((item && item.headSha) || '');
+      if (head) {
+        parts.push('<span class="oc-clanker-item-head" title="' + esc('head ' + head) + '">@' + esc(head.slice(0, CLANKER_ROSTER_HEAD_CHARS)) + '</span>');
+      }
+      const since = Date.parse(String((item && item.since) || ''));
+      if (!isNaN(since)) {
+        parts.push('<span class="oc-clanker-item-since" title="' + esc('since ' + item.since) + '">for ' + esc(clankerRosterAge(nowMs - since)) + '</span>');
+      }
+      const claimState = String((item && item.claimState) || '');
+      const expires = Date.parse(String((item && item.claimExpiresAt) || ''));
+      if (claimState === 'live' && !isNaN(expires)) {
+        const left = expires - nowMs;
+        parts.push('<span class="oc-clanker-item-claim" title="' + esc('claim held by ' + String(item.claimHolder || 'this instance') + ', expires ' + item.claimExpiresAt) + '">' +
+          (left > 0 ? 'claim ' + esc(clankerRosterAge(left)) + ' left' : 'claim expiring') + '</span>');
+      } else if (claimState === 'none') {
+        const holder = String((item && item.claimHolder) || '');
+        parts.push('<span class="oc-clanker-item-claim oc-clanker-item-unclaimed" title="' +
+          esc(holder ? 'the claim ledger says ' + holder + ' holds this item' : 'no live claim in the ledger backs this item') + '">' +
+          (holder ? 'claimed by another' : 'no live claim') + '</span>');
+      }
+      return parts.length ? ' ' + parts.join(' ') : '';
+    }
+
+    // The instance-level detail: when it was last heard from, and the flag
+    // for a heartbeat and a claim ledger that disagree (the hub's own
+    // sentence rides the hover).
+    function _clankerInstanceMetaHTML(instance, nowMs) {
+      let html = '';
+      const seen = Date.parse(String((instance && instance.lastSeen) || ''));
+      if (!isNaN(seen)) {
+        html += '<span class="oc-clanker-seen" title="' + esc('last heard from ' + instance.lastSeen) + '">seen ' + esc(clankerRosterAge(nowMs - seen)) + ' ago</span>';
+      }
+      const mismatch = String((instance && instance.mismatch) || '');
+      if (mismatch) {
+        html += '<span class="oc-clanker-mismatch" role="img" aria-label="Heartbeat and claim ledger disagree" title="' + esc(mismatch) + '">mismatch</span>';
+      }
+      return html;
     }
 
     // ── Clanker instances (expandable rows) ────────────────────────────────
@@ -20592,9 +20811,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ref = repo ? repo + (number ? '#' + number : '') : (number ? '#' + number : 'item');
       const title = String((item && item.title) || '');
       const state = String((item && item.state) || '');
+      const meta = typeof _clankerItemMetaHTML === 'function'
+        ? _clankerItemMetaHTML(item, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
+        : '';
       const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
         (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
-        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '');
+        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '') + meta;
       const url = _clankerActiveItemURL(item);
       if (!url) return '<span class="oc-clanker-active-item">' + inner + '</span>';
       return '<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
@@ -20613,7 +20835,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
       const since = String((instance && instance.since) || '');
       const transport = String((instance && instance.transport) || 'relay');
-      const items = Array.isArray(instance && instance.items) ? instance.items : [];
+      const rawItems = Array.isArray(instance && instance.items) ? instance.items : [];
+      // The hub's one word for the instance (reviewing, delivering, claiming,
+      // connecting, ...) is what the row prints. With a single item it
+      // replaces the item's own word, which for a farm worker is always
+      // "working"; with none it replaces a bare "idle".
+      const rowState = String((instance && instance.state) || '');
+      const items = rowState && rawItems.length === 1
+        ? [Object.assign({}, rawItems[0], { state: rowState })]
+        : rawItems;
+      const rowMeta = typeof _clankerInstanceMetaHTML === 'function'
+        ? _clankerInstanceMetaHTML(instance, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
+        : '';
       const transportBadge = transport && transport !== 'relay'
         ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
         : '';
@@ -20626,13 +20859,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         : '';
       const body = items.length
         ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
-        : '<span class="oc-clanker-idle">idle</span>';
-      return '<div class="oc-clanker-instance">' +
+        : (rowState && rowState !== 'idle'
+          ? '<span class="oc-clanker-idle">' + esc(rowState) + '</span>'
+          : '<span class="oc-clanker-idle">idle</span>');
+      return (rowState
+        ? '<div class="oc-clanker-instance" data-clanker-state="' + esc(rowState) + '">'
+        : '<div class="oc-clanker-instance">') +
         '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
         transportBadge +
         unauthBadge +
         '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
-        body + '</div>';
+        body + rowMeta + '</div>';
     }
 
     // Toggle one aggregated row, persist the choice and keep aria-expanded in
@@ -20751,8 +20988,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, groupKey)) clankerCollapsed[groupKey] = false;
       });
       const roleCadences = _sidebarRoleCadences();
+      // The section's own freshness: "updated Ns ago", or, when the last poll
+      // failed or no answer has come for too long, "stale since HH:MM:SS"
+      // with the rows greyed. Old rows are never shown as if they were live.
+      const rosterFresh = typeof clankerRosterFreshness === 'function'
+        ? clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock)
+        : null;
+      if (rosterFresh) _clankerRoster.shownStale = rosterFresh.stale;
+      if (rosterFresh && rosterFresh.show && (clankerAgents.length || rosterFresh.stale)) {
+        html += '<div class="oc-clanker-freshness' + (rosterFresh.stale ? ' oc-clanker-freshness-stale' : '') + '" id="oc-clanker-freshness" role="status"' +
+          ' title="' + esc(rosterFresh.stale
+            ? 'The rows below are the last ones the hive sent' + (_clankerRoster.failure ? ' (' + _clankerRoster.failure + ')' : '') + '. They may no longer be true.'
+            : 'Read from the hive\'s live connections, presence heartbeats and claim ledger.') + '">' +
+          esc(rosterFresh.text) + '</div>';
+      }
       if (clankerAgents.length) {
-        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents a ClankeR runs">' +
+        html += '<div class="oc-clanker-agent-list' + (rosterFresh && rosterFresh.show && rosterFresh.stale ? ' oc-clanker-stale' : '') + '" role="group" aria-label="Hive agents a ClankeR runs">' +
           _clankerRowGroups(clankerAgents).map(function(group) {
             const first = group[0] || {};
             const login = String((first && first.login) || '');
@@ -25684,6 +25935,60 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tip = 'Not in the merge queue yet: ' + stageTrackerOverlapTip(item);
       return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
     }
+
+    /* ---- head overlap chip (the early comparison) -------------------------
+       head_overlap is the EARLY view of the same collisions the merge train
+       settles at the merge queue: every open PR whose head has been compared
+       carries which other open PRs change the same code, its place in the
+       train those relations form, and which merge will force it to rebase —
+       before either PR reaches 080 (hivecommons/hive#26250, #26260). A PR
+       that already rides a merge train, or carries the planner's overlap
+       hint, has the queue's own words for the same collision, so the chip is
+       for everyone else: "head train · 2nd of 3" (hover: the server's one
+       line, "overlaps #12, #15; position 2 of 3 in merge train v6#12;
+       merging #12 will require this PR to rebase"), or, when no relation
+       groups it with another PR yet, "overlaps #12, #15". */
+    // The chip's lead words, kept apart from the merge-queue train's own.
+    const STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD = 'head train · ';
+    // Pure: the row's early head comparison, or null. A row riding a merge
+    // train or carrying the planner's overlap hint keeps those words.
+    function stageTrackerHeadOverlap(item) {
+      const o = item && item.head_overlap;
+      if (!o || typeof o !== 'object' || stageTrackerTrain(item) || stageTrackerOverlap(item)) return null;
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      if (!withPRs.length && !o.train) return null;
+      return o;
+    }
+    // Pure: the chip's words — "head train · 2nd of 3" (its place in the
+    // early train), else "overlaps #12, #15" (related, but no relation of
+    // the grouping level ties it into a train yet).
+    function stageTrackerHeadOverlapBadgeText(item) {
+      const o = stageTrackerHeadOverlap(item);
+      if (!o) return '';
+      const t = o.train;
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) return STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD + stageTrackerTrainOrdinalOfN({ size: Number(t.size) }, Number(t.position));
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      return withPRs.length ? 'overlaps ' + withPRs.map(n => '#' + n).join(', ') : '';
+    }
+    // Pure: the hover sentence — the server's note, else built from the
+    // parts the same way.
+    function stageTrackerHeadOverlapTip(item) {
+      const o = stageTrackerHeadOverlap(item);
+      if (!o) return '';
+      if (o.note) return String(o.note);
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      const t = o.train;
+      const parts = ['overlaps ' + withPRs.map(n => '#' + n).join(', ')];
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) parts.push('position ' + Number(t.position) + ' of ' + Number(t.size) + ' in merge train ' + String(t.id || ''));
+      return parts.join('; ');
+    }
+    // Pure: the muted badge beside the row's chips; '' without a comparison.
+    function stageTrackerHeadOverlapBadgeHtml(item) {
+      const text = stageTrackerHeadOverlapBadgeText(item);
+      if (!text) return '';
+      const tip = 'Not in the merge queue yet: ' + stageTrackerHeadOverlapTip(item);
+      return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
+    }
     // Tooltip lines: the queue ahead and the overlapping files — or, for a
     // PR that left its train, the one muted note — or, for a PR short of
     // the merge queue, the overlap hint.
@@ -29315,7 +29620,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // never wears two needs-human pills.
       const allMods = Array.isArray(item.modifiers) ? item.modifiers : [];
       const person = !gated && typeof stageTrackerNeedsHumanOnlyHtml === 'function' ? stageTrackerNeedsHumanOnlyHtml(item) : '';
-      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerHeadOverlapBadgeHtml === 'function' ? stageTrackerHeadOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
       // The human pill leads, then the end-user mark (an issue a customer
       // filed), then the sentinel and the other chips.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
@@ -30266,7 +30571,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         stage: lp.stage || 0, stage_since: lp.stage_since || '', stage_slug: lp.stage_slug || '', modifiers: lp.modifiers || [], deferred_modifiers: lp.deferred_modifiers || [], caption: lp.caption || '', reason: lp.reason || '', preparation: lp.preparation || null, human_attention: lp.human_attention || null,
         human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', base_ref: lp.base_ref || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '',
         adoption: lp.adoption || null, takeover: lp.takeover || null, superseded: !!lp.superseded, supersedes: lp.supersedes || null, parent: Number(issue.number) || 0, siblings: open.map(x => Number(x.number) || 0),
-        last_operator_action: lp.last_operator_action || null, operator_action_count: lp.operator_action_count || 0, hold: lp.hold || null, stage_actor: lp.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null,
+        last_operator_action: lp.last_operator_action || null, operator_action_count: lp.operator_action_count || 0, hold: lp.hold || null, stage_actor: lp.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, head_overlap: lp.head_overlap || null,
         decided: lp.decided || null, human_gate: lp.human_gate || null, merge_blocker: lp.merge_blocker || null, mid_flight: lp.mid_flight || null, adopted_by: Number(lp.adopted_by) || 0, adopted_by_state: lp.adopted_by_state || '', adopted_from: lp.adopted_from || null, lineage: lp.lineage || null, state: lp.state || '', superseded_by: Number(lp.superseded_by) || 0,
         finisher: lp.finisher || '', finisher_verb: lp.finisher_verb || '', finisher_reason: lp.finisher_reason || '' };
     }
@@ -30868,7 +31173,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           shown = Object.assign({}, item, { via_pr: true, stage: stageTrackerLeadStage(lp), stage_since: lp.stage_since || item.stage_since, modifiers: lp.modifiers || item.modifiers, deferred_modifiers: lp.deferred_modifiers || item.deferred_modifiers || [], caption: lp.caption || item.caption, reason: lp.reason || item.reason, preparation: lp.preparation || null,
             ci_activity: lp.ci_activity || null, review_activity: lp.review_activity || null, code_activity: lp.code_activity || null, display_column: lp.display_column || 0,
             terminal_merge: !!lp.terminal_merge, merged_by: lp.merged_by || '',
-            human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '', hold: lp.hold || null, adoption: lp.adoption || null, stage_actor: lp.stage_actor || item.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, decided: lp.decided || item.decided || null, human_gate: lp.human_gate || null, merge_blocker: lp.merge_blocker || null, mid_flight: lp.mid_flight || null,
+            human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '', hold: lp.hold || null, adoption: lp.adoption || null, stage_actor: lp.stage_actor || item.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, head_overlap: lp.head_overlap || null, decided: lp.decided || item.decided || null, human_gate: lp.human_gate || null, merge_blocker: lp.merge_blocker || null, mid_flight: lp.mid_flight || null,
             finisher: fin.finisher || '', finisher_verb: fin.finisher_verb || '', finisher_reason: fin.finisher_reason || '' });
         } else if (linked.length) {
           // Several covering PRs: the issue strip ends at Claimed, all passed
@@ -34590,6 +34895,132 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       root.hidden = !html;
       setIfChanged(root, html);
     }
+
+    /* ---- early merge trains rail ------------------------------------------
+       The per-train view of the early head comparison (hivecommons/hive
+       #26250, drawn by #26260): the payload's head_overlap.repos[].trains[],
+       members in merge order with their heads, the rebases a sibling's merge
+       caused and the time since the first head, the consolidation signal,
+       and the merged_in_train / merged_solo comparison behind the two
+       numbers the trains exist to cut — heads per merged PR and minutes
+       from first head to merge. Beside the GitHub merge queues it says what
+       the queue cannot yet: which PRs still at CI or review will force each
+       other to rebase. Pure, like the queue rail above it. */
+    // Pure: one number at one decimal, trailing zero dropped.
+    function stageTrackerHeadTrainsNum(x) {
+      const n = Number(x);
+      if (!Number.isFinite(n)) return '0';
+      return String(Math.round(n * 10) / 10);
+    }
+    // Pure: the repos of the payload's head_overlap the repo filter keeps.
+    // A train's repo is the qualified name; the filter may carry the short
+    // one the rows use.
+    function stageTrackerHeadTrainsRepos(data, repoFilter) {
+      const summary = data && data.head_overlap;
+      const repos = summary && Array.isArray(summary.repos) ? summary.repos.filter(r => r && typeof r === 'object') : [];
+      const want = String(repoFilter || '').toLowerCase();
+      return repos.filter(r => !want || !r.repo || String(r.repo).toLowerCase() === want || String(r.repo).toLowerCase().endsWith('/' + want));
+    }
+    // Pure: one train's member line — "#12 · ready · priority · 2 heads ·
+    // 1 rebase after a sibling merged · first head 3h ago".
+    function stageTrackerHeadTrainsMemberLine(m, url, nowMs) {
+      const parts = [];
+      if (m.ready) parts.push('ready');
+      if (Number(m.priority) > 0) parts.push('priority');
+      parts.push((Number(m.heads) || 0) + (Number(m.heads) === 1 ? ' head' : ' heads'));
+      const rebases = Number(m.sibling_rebases) || 0;
+      if (rebases) parts.push(rebases + (rebases === 1 ? ' rebase' : ' rebases') + ' after a sibling merged');
+      if (m.first_head_at) parts.push('first head ' + stageTrackerNativeAge(m.first_head_at, nowMs) + ' ago');
+      const label = '#' + (Number(m.number) || 0);
+      const name = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : esc(label);
+      return `<li><span class="ham-native-entry">${name}</span><span class="ham-merged-meta">${esc(parts.join(' · '))}</span></li>`;
+    }
+    // Pure: a train's consolidation signal in words — "consolidation
+    // candidate: same issue #45 · same author kind hive · 62% of files
+    // shared (5 of 8) · 2 of 3 pairs change the same lines".
+    function stageTrackerHeadTrainsConsolidation(c) {
+      if (!c || typeof c !== 'object') return '';
+      const parts = [];
+      const issues = (Array.isArray(c.same_issues) ? c.same_issues : []).map(n => '#' + Number(n)).join(', ');
+      if (issues) parts.push('same issue ' + issues);
+      if (c.same_author_kind) parts.push('same author kind ' + String(c.same_author_kind));
+      if (Number(c.files) > 0) parts.push(Number(c.shared_file_share_pct) + '% of files shared (' + Number(c.shared_files) + ' of ' + Number(c.files) + ')');
+      if (Number(c.pairs) > 0) parts.push(Number(c.same_line_pairs) + ' of ' + Number(c.pairs) + ' pairs change the same lines');
+      if (!parts.length) return '';
+      return 'consolidation ' + (c.candidate ? 'candidate: ' : 'signal: ') + parts.join(' · ');
+    }
+    // Pure: one repo's merged_in_train / merged_solo comparison — "merged
+    // from a train: 5 PRs · 2.4 heads/PR · 41m first head→merge — solo:
+    // 9 PRs · 1.2 heads/PR · 18m".
+    function stageTrackerHeadTrainsOutcomes(repo) {
+      const line = (o, lead) => {
+        if (!o || typeof o !== 'object' || !Number(o.merged)) return '';
+        return lead + ': ' + Number(o.merged) + (Number(o.merged) === 1 ? ' PR' : ' PRs') + ' · ' + stageTrackerHeadTrainsNum(o.heads_per_pr) + ' heads/PR'
+          + (Number(o.sibling_rebases) ? ' · ' + Number(o.sibling_rebases) + ' sibling rebases' : '')
+          + ' · ' + stageTrackerHeadTrainsNum(o.minutes_first_head_to_merge) + 'm first head→merge';
+      };
+      const train = line(repo.merged_in_train, 'merged from a train'), solo = line(repo.merged_solo, 'solo');
+      return [train, solo].filter(Boolean).join(' — ');
+    }
+    // Pure: the rail — a header chip and summary, then one block per repo:
+    // its trains with members in order, and the merged comparison. Members
+    // link to their PR when a row of the same payload names one.
+    function stageTrackerHeadTrainsHtml(data, nowMs, repoFilter) {
+      const repos = stageTrackerHeadTrainsRepos(data, repoFilter).filter(r => Array.isArray(r.trains) && r.trains.length);
+      if (!repos.length) return '';
+      // repo#number → PR url, both spellings of the repo name indexed.
+      const urls = {};
+      ((data || {}).items || []).forEach(it => {
+        if (it && it.kind === 'pr' && Number(it.number) > 0 && it.url) {
+          urls[String(it.repo || '').toLowerCase() + '#' + Number(it.number)] = it.url;
+          const slash = String(it.repo || '').lastIndexOf('/');
+          if (slash >= 0) urls[String(it.repo).slice(slash + 1).toLowerCase() + '#' + Number(it.number)] = it.url;
+        }
+      });
+      const url = (repo, number) => urls[String(repo || '').toLowerCase() + '#' + Number(number)] || '';
+      const trainCount = repos.reduce((n, r) => n + r.trains.length, 0);
+      const members = repos.reduce((n, r) => n + r.trains.reduce((m, t) => m + (Array.isArray(t.members) ? t.members.length : 0), 0), 0);
+      const candidates = repos.reduce((n, r) => n + r.trains.filter(t => t.consolidation && t.consolidation.candidate).length, 0);
+      const merged = repos.reduce((n, r) => n + (r.merged_in_train && Number(r.merged_in_train.merged) || 0), 0);
+      const summary = [trainCount + (trainCount === 1 ? ' train' : ' trains') + ' · ' + members + (members === 1 ? ' PR' : ' PRs') + ' overlap',
+        candidates ? candidates + (candidates === 1 ? ' consolidation candidate' : ' consolidation candidates') : '',
+        merged ? merged + ' merged from a train' : ''].filter(Boolean).join(' · ');
+      const head = `<div class="ham-train-head ham-native-head"><span class="ham-train-chip">🚂 Early merge trains</span><span class="ham-native-sum">${esc(summary)}</span></div>`;
+      const blocks = repos.map(repo => {
+        const rows = repo.trains.map(t => {
+          const ms = Array.isArray(t.members) ? t.members.filter(m => m && typeof m === 'object') : [];
+          const front = ms[0];
+          const parts = [(ms.length || 1) + (ms.length === 1 ? ' PR' : ' PRs') + ' to ' + String(t.base || 'the base')];
+          if (front) parts.push('front #' + Number(front.number) + (front.ready ? ' (ready)' : ''));
+          const badges = t.consolidation && t.consolidation.candidate ? '<span class="ham-badge ham-native-badge-notice">consolidation candidate</span>' : '';
+          const totals = [];
+          if (Number(t.heads) > 0) totals.push(Number(t.heads) + ' heads');
+          if (Number(t.sibling_rebases) > 0) totals.push(Number(t.sibling_rebases) + ' rebases after a sibling merged');
+          if (t.first_head_at) totals.push('first head ' + stageTrackerNativeAge(t.first_head_at, nowMs) + ' ago');
+          const consolidation = stageTrackerHeadTrainsConsolidation(t.consolidation);
+          const details = `<details class="ham-native-details"><summary>${esc(String(t.id || 'train'))}</summary>`
+            + `<ol class="ham-merged-list ham-queue-list ham-native-entries">${ms.map((m, i) => `<li value="${i + 1}">${stageTrackerHeadTrainsMemberLine(m, url(repo.repo, m.number), nowMs)}</li>`).join('')}</ol>`
+            + (totals.length ? `<div class="ham-merged-meta">${esc(totals.join(' · '))}</div>` : '')
+            + (consolidation ? `<div class="ham-merged-meta">${esc(consolidation)}</div>` : '')
+            + '</details>';
+          return `<li class="ham-native-row"><span class="ham-native-scope">${esc(String(t.id || 'train'))}</span><span class="ham-native-line">${esc(parts.join(' · '))}</span>${badges}${details}</li>`;
+        }).join('');
+        const outcomes = stageTrackerHeadTrainsOutcomes(repo);
+        const pending = Number(repo.pending) > 0 ? ' · ' + Number(repo.pending) + ' head' + (Number(repo.pending) === 1 ? '' : 's') + ' not compared yet' : '';
+        const outcomesLine = outcomes ? ' — ' + outcomes : '';
+        return `<div class="ham-native-scope">${esc(repo.repo || '')}${esc(pending)}${esc(outcomesLine)}</div>`
+          + `<ol class="ham-merged-list ham-queue-list ham-native-list">${rows}</ol>`;
+      }).join('');
+      return head + blocks;
+    }
+
+    function stageTrackerHeadTrainsSync(data, nowMs, repoFilter) {
+      const root = document.getElementById('activity-monitor-head-trains');
+      if (!root) return;
+      const html = stageTrackerHeadTrainsHtml(data, nowMs, repoFilter);
+      root.hidden = !html;
+      setIfChanged(root, html);
+    }
     let _stageTrackerExecution = null;
     function stageTrackerExecutionSync(data, nowMs) {
       const view = data && data.integration_execution;
@@ -34766,6 +35197,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(null, [], [], [], nowMs);
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
+        if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(null, nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
         setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
@@ -34855,6 +35287,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerRows = page.rows.map(e => grouping ? e.item : e).filter(Boolean);
       if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(d, ordered, page.rows, stages, nowMs);
       if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
+      if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(d, nowMs, f.repo);
       if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(d, nowMs);
       // Attention is counted over the filtered set, nested PRs included.
       const filteredAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
@@ -87400,6 +87833,9 @@ function burnAreaChart() {
     dashboardSetInterval('navbar-clock', tickNavbarClock, NAVBAR_CLOCK_TICK_MS);
     dashboardSetInterval('run-activity-timers', updateRunActivityTimers, 1000);
     fetch('/api/status').then(r => r.json()).then(render).catch(console.error);
+    // The "All agents" clanker rows have their own short poll, so they stay
+    // current (and say so when they are not) while a status read is slow.
+    if (typeof ocStartClankerRosterPoll === 'function') ocStartClankerRosterPoll();
     dashboardSetInterval('sse-watchdog', function() { sseWatchdogTick(false); }, SSE_WATCHDOG_TICK_MS);
     document.addEventListener('visibilitychange', function() {
       if (document.visibilityState === 'visible') sseWatchdogTick(true);
