@@ -611,10 +611,15 @@ var closingKeywords = []string{
 // excluded from the gap a match still contains exactly one reference, and
 // referenceListTail remains reference-tier only.
 //
+// The gap holds no ')' either (hivecommons/hive#26435): a keyword inside a
+// parenthetical belongs to it, and what follows its closing parenthesis is
+// another clause. hive#26176's "(homebrew-hive#1, closed 2026-09-25); Phase 1
+// points at #26172" must not read as closing #26172.
+//
 // The prose alternative must end on a character that cannot continue a repo
 // name, so an ownerless qualifier ("closed utah#1857") is never swallowed as
 // prose with its `#N` left to read as a reference in the default repo.
-const claimKeywordGap = `(?:\s*:?\s+|[ \t][^.\n#(]{0,39}?[^\w.\n#(/-])`
+const claimKeywordGap = `(?:\s*:?\s+|[ \t][^.\n#()]{0,39}?[^\w.\n#()/-])`
 
 // claimRefPattern matches a closing keyword followed by an issue reference in
 // either the same-repo (`#123`) or cross-repo (`owner/repo#123`) form.
