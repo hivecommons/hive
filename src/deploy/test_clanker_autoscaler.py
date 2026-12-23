@@ -13,7 +13,8 @@ live fleet on 2026-12-22 (#26122):
   16 of 20 reviewers busy with 41 on offer       it still wanted more
 
 One test class per rule: single owner, lane sanity bound, hold on a bad read,
-bounded steps, utilisation, shipped defaults, and "every line names its input".
+bounded steps, utilisation, shipped defaults, "every line names its input",
+and a fresh service-account token per request.
 No network and no cluster: the hive and the Kubernetes API are fakes.
 """
 
@@ -22,8 +23,10 @@ import io
 import os
 from pathlib import Path
 import re
+import tempfile
 import unittest
 import urllib.error
+import urllib.request
 import warnings
 from contextlib import redirect_stdout
 
@@ -363,7 +366,7 @@ class HoldOnBadRead(Harness):
             status={"timestamp": FRESH, "clankerAgents": roster(reviewer=(20, 20))},
             lanes={"scanner": TimeoutError("timed out"),
                    "reviewer": {"offerable_total": 41, "generated_at": FRESH},
-                   "architect": {"total": 8}})
+                   "architect": {"offerable_total": 8, "total": 9, "generated_at": FRESH}})
         kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20, "clanker-architect": 2})
         log = self.round(kube, hive)
         scanner = self.role_line(log, "scanner")
@@ -409,7 +412,7 @@ class HoldOnBadRead(Harness):
         # current size forever; it must shrink to its floor instead.
         hive = FakeHive(lanes={"scanner": http_error(409),
                                "reviewer": {"offerable_total": 41, "generated_at": FRESH},
-                               "architect": {"total": 8}})
+                               "architect": {"offerable_total": 8, "total": 9, "generated_at": FRESH}})
         sig, log = self.sense(hive)
         self.assertNotIn("scanner", sig["hold"])
         self.assertEqual(sig["offerable"]["scanner"], 0)
@@ -450,19 +453,34 @@ class HoldOnBadRead(Harness):
                                             "generated_at": "2026-12-22T12:57:59.146820425Z"}})
         self.assertEqual(self.sense(fresh)[0]["hold"], {})
 
+    def test_a_stale_or_implausible_lane_holds_a_non_lane_driven_role_too(self):
+        # architect and ci-maintainer scale on their lane as well, so the
+        # staleness and sanity checks must hold them exactly as they hold
+        # scanner and reviewer - otherwise a bad read sizes their pools while
+        # the driven roles are safely held.
+        for lane in ({"offerable_total": 8, "generated_at": STALE},
+                     {"offerable_total": 50000, "generated_at": FRESH}):
+            hive = FakeHive(lanes={"architect": lane})
+            sig, log = self.sense(hive)
+            self.assertIn("architect", sig["hold"], lane)
+            self.assertIn("HOLDING architect this round", log)
+            kube = FakeKube({"clanker-architect": 2})
+            self.round(kube, hive)
+            self.assertEqual(kube.patched, [], "a bad lane read must not move the role in either direction")
+
     def test_status_unreadable_holds_every_role(self):
         for failure, said in ((http_error(503), "HTTP 503"), (TimeoutError("timed out"), "listing timeout")):
             hive = FakeHive(status=failure,
                             lanes={"scanner": {"offerable_total": 285, "generated_at": FRESH},
                                    "reviewer": {"offerable_total": 0, "generated_at": FRESH},
-                                   "architect": {"total": 40}})
+                                   "architect": {"offerable_total": 40, "generated_at": FRESH}})
             self.assert_all_held(hive, {"clanker-scanner": 20, "clanker-reviewer": 20, "clanker-architect": 2},
                                  "hive unhealthy: /api/status unreadable (%s" % said)
 
     def test_stale_status_timestamp_holds_every_role(self):
         hive = FakeHive(status={"timestamp": STALE, "clankerAgents": []},
                         lanes={"scanner": {"offerable_total": 285, "generated_at": FRESH},
-                               "architect": {"total": 40}})
+                               "architect": {"offerable_total": 40, "generated_at": FRESH}})
         self.assert_all_held(hive, {"clanker-scanner": 20, "clanker-reviewer": 20, "clanker-architect": 2},
                              "/api/status timestamp %s is 2280s old (> 1800s)" % STALE)
 
@@ -492,7 +510,7 @@ class HoldOnBadRead(Harness):
                                 "open_issues": 0, "open_prs": 0},
                         lanes={"scanner": {"offerable_total": 0, "generated_at": FRESH},
                                "reviewer": {"offerable_total": 0, "generated_at": FRESH},
-                               "architect": {"total": 0}})
+                               "architect": {"offerable_total": 0, "generated_at": FRESH}})
         sig, log = self.sense(hive)
         self.assertEqual(sig["board_total"], 0)
         self.assertEqual(sig["hold"], {})
@@ -557,6 +575,24 @@ class BoundedSteps(Harness):
         self.assertIn("HELD by up-cooldown (90s left", self.role_line(log, "scanner"))
         self.round(kube, self.busy_hive(285, 25), state, NOW + 180)
         self.assertEqual(kube.replicas["clanker-scanner"], 32, "25 + ceil(25 x 25%)")
+
+    def test_creating_the_adjudicator_deployment_is_bounded_by_one_step_too(self):
+        # Creation is a scale-up from zero: 40 rows wanting adjudication ask
+        # for 14 replicas, the ceiling clamps that to 12, and the step limit
+        # must still bound the created Deployment to one step (4) rather than
+        # jumping straight to the ceiling.
+        mod = load({"ROLES": "adjudicator"})
+        rows = [{"stage_label": "stage/050-review-pending",
+                 "review_activity": {"state": "adjudication-pending"}} for _ in range(40)]
+        mod.hive_get = FakeHive(stages={"items": rows, "merged": {"velocity_per_hour": 27.0}})
+        mod.adjudicator_manifest = lambda kube, replicas: {"spec": {"replicas": replicas}}
+        kube = FakeKube({})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            mod.run_round(kube, mod.sense(now=NOW), mod.new_state(), NOW, 1)
+        self.assertEqual([m["spec"]["replicas"] for m in kube.created], [4])
+        self.assertIn("CREATED deployment with 4 replica(s)", out.getvalue())
+        self.assertIn("step-limited from 12: at most +4 per decision", out.getvalue())
 
     def test_a_refused_patch_is_not_recorded_as_a_change(self):
         kube = FakeKube({"clanker-scanner": 20})
@@ -691,6 +727,40 @@ class Utilisation(Harness):
         self.assertEqual(note, "utilisation: 16 of 20 reviewer workers busy (external 16/20)")
 
 
+class FreshServiceAccountToken(unittest.TestCase):
+    """Projected service-account tokens are time-bound (about an hour); the
+    kubelet refreshes the mounted file. A token read once at start would send
+    an expired credential and the API server would answer 401 to every call
+    after it - the autoscaler would loop, changing nothing, until the pod
+    restarted."""
+
+    def test_the_token_file_is_reread_per_request(self):
+        mod = load()
+        kube = object.__new__(mod.Kube)
+        kube.namespace = "hive-clankers"
+        kube.ctx = None
+        seen = []
+
+        def urlopen(req, timeout=None, context=None):
+            seen.append(req.get_header("Authorization"))
+            return io.BytesIO(b"{}")
+
+        original = urllib.request.urlopen
+        urllib.request.urlopen = urlopen
+        try:
+            with tempfile.TemporaryDirectory() as sa:
+                mod.SA_DIR = sa
+                Path(sa, "token").write_text("first\n")
+                kube.deployment("clanker-scanner")
+                # The kubelet rotates the mounted token between requests.
+                Path(sa, "token").write_text("second\n")
+                kube.set_replicas("clanker-scanner", 2)
+        finally:
+            urllib.request.urlopen = original
+        self.assertEqual(seen, ["Bearer first", "Bearer second"],
+                         "each request must carry the token as currently mounted")
+
+
 class ShippedDefaults(unittest.TestCase):
     """SCANNER_MAX and REVIEWER_MAX were 100; the most the hive was ever seen
     serving was 17 busy scanners and 17 busy reviewers."""
@@ -746,7 +816,7 @@ class EveryLineNamesItsInput(Harness):
             status={"timestamp": FRESH, "clankerAgents": roster(scanner=(20, 20), reviewer=(20, 20))},
             lanes={"scanner": {"offerable_total": 256, "generated_at": FRESH},
                    "reviewer": {"offerable_total": 42, "generated_at": FRESH},
-                   "architect": {"total": 35}})
+                   "architect": {"offerable_total": 35, "total": 120, "generated_at": FRESH}})
         kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20, "clanker-architect": 9,
                          "clanker-adjudicator": 1})
         log = self.round(kube, hive)
@@ -756,7 +826,10 @@ class EveryLineNamesItsInput(Harness):
         self.assertIn("utilisation: 20 of 20 scanner workers busy", self.role_line(log, "scanner"))
         self.assertIn("lane offerable_total=42 /1 per replica; stage-tracker needs_review=45; took 42; velocity=27.0/h",
                       self.role_line(log, "reviewer"))
-        self.assertIn("9 -> 9 (no change; lane=35 /4 per replica)", self.role_line(log, "architect"))
+        # total=120 (withheld rows included) must not size the pool: the
+        # offerable depth 35 does, ceil(35/4)=9.
+        self.assertIn("9 -> 9 (no change; lane offerable_total=35 /4 per replica)",
+                      self.role_line(log, "architect"))
         self.assertIn("needs_adjudication=0 /3 per replica", self.role_line(log, "adjudicator"))
         summary = [line for line in log.splitlines() if "round 1 board:" in line]
         self.assertEqual(len(summary), 1)

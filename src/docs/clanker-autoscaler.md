@@ -80,11 +80,14 @@ and skips the round.
 | `reviewer` | lane `offerable_total` / `REVIEWER_PRS_PER_REPLICA` |
 | `scanner` | lane `offerable_total` / `SCANNER_ITEMS_PER_REPLICA` |
 | `adjudicator` | board rows needing adjudication / `ADJUDICATOR_ITEMS_PER_REPLICA` |
-| any other role | lane `total` / `<ROLE>_ITEMS_PER_REPLICA` |
+| any other role | lane `offerable_total` / `<ROLE>_ITEMS_PER_REPLICA` |
 
 The result is clamped to `[max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX]`. For
 reviewer and scanner the lane is the demand figure: it counts what a worker
-can claim right now, with in-flight claims already withheld. With
+can claim right now, with in-flight claims already withheld. The same is true
+of every other role's lane: the depth sized on is the lane's `offerable_total`
+— what the dispatcher would hand out — never the raw `total`, which also
+counts withheld rows no worker can claim. With
 `LANE_STAGE_TAKE_MAX=1` (the script default) a board that shows more waiting
 work than the lane offers widens the figure to the larger of the two; the
 shipped ConfigMap sets `0`, sizing on the lane alone. Either way the board
@@ -170,7 +173,10 @@ max(SCALE_UP_MAX_STEP_REPLICAS, ceil(current x SCALE_UP_MAX_STEP_PERCENT / 100))
 
 With the defaults a pool of 20 grows to at most 25 in one decision, then 32,
 then 40, each separated by `COOLDOWN_UP_SECONDS`. A single 20 to 100 jump is
-no longer possible.
+no longer possible. Creating the `clanker-adjudicator` Deployment counts as a
+scale-up from zero and passes through the same gates (utilisation, then the
+step limit): it is created with at most one step of replicas, never straight
+to the role's ceiling, and later rounds scale it like any other Deployment.
 
 ### 5. Hysteresis
 
@@ -207,7 +213,7 @@ start: restart the Deployment after changing one.
 |---|---|---|
 | `HIVE_URL` | none, required | Base URL of the hive. |
 | `HIVE_REVIEWER_TOKEN` | none, required | Read-only token for the hive API. Comes from a Secret, never the ConfigMap. |
-| `ROLES` | `scanner,reviewer,adjudicator` | Roles to manage; each maps to Deployment `clanker-<role>`. A role not listed is never touched. |
+| `ROLES` | `scanner,reviewer,adjudicator` | Roles to manage; each maps to Deployment `clanker-<role>`. A role not listed is never touched. The shipped ConfigMap sets `scanner,architect,ci-maintainer,reviewer,adjudicator`. |
 | `POLL_INTERVAL_SECONDS` | `90` | Seconds between rounds. |
 | `MIN_REPLICAS` | `1` | Hard floor for every managed role, whatever its `_MIN` says. |
 
@@ -219,8 +225,8 @@ start: restart the Deployment after changing one.
 | `REVIEWER_MAX` | `24` | Reviewer ceiling. |
 | `<ROLE>_MAX` | `12` | Ceiling for any other role (`ADJUDICATOR_MAX`, `ARCHITECT_MAX`, `CI_MAINTAINER_MAX`, ...). Hyphens in the role name become underscores. |
 | `<ROLE>_MIN` | `1` | Floor for the role (`SCANNER_MIN`, `REVIEWER_MIN`, `ADJUDICATOR_MIN`, `ARCHITECT_MIN`, `CI_MAINTAINER_MIN`). |
-| `<ROLE>_ITEMS_PER_REPLICA` | `3` | Items one replica is sized for (`SCANNER_ITEMS_PER_REPLICA`, `ADJUDICATOR_ITEMS_PER_REPLICA`, `ARCHITECT_ITEMS_PER_REPLICA`, `CI_MAINTAINER_ITEMS_PER_REPLICA`). |
-| `REVIEWER_PRS_PER_REPLICA` | `2` | The same, for reviewer. |
+| `<ROLE>_ITEMS_PER_REPLICA` | `3` | Items one replica is sized for (`SCANNER_ITEMS_PER_REPLICA`, `ADJUDICATOR_ITEMS_PER_REPLICA`, `ARCHITECT_ITEMS_PER_REPLICA`, `CI_MAINTAINER_ITEMS_PER_REPLICA`). The shipped ConfigMap sets `SCANNER_ITEMS_PER_REPLICA=1`. |
+| `REVIEWER_PRS_PER_REPLICA` | `2` | The same, for reviewer. The shipped ConfigMap sets `1`. |
 | `REVIEWER_FLOOR` | `1` | Reviewers kept while work waits and the merge rate is behind `MERGE_TARGET_PER_HR`. |
 | `ADJUDICATOR_TEMPLATE_DEPLOYMENT` | `clanker-reviewer` | Deployment whose pod template `clanker-adjudicator` is created from when it does not exist. |
 | `ADJUDICATOR_FARM_ROLE` | `adjudicator` | Lane the created adjudicator pods pull from. The shipped ConfigMap sets `reviewer` — they pull from the reviewer farm's lane rather than the adjudicator lane (the script default). |
@@ -284,11 +290,11 @@ producer CronJobs read, so issue production follows the merge rate.
 | Knob | Default | Meaning |
 |---|---|---|
 | `PRODUCER_CONFIGMAP` | `clanker-producer-config` | ConfigMap carrying the producer cap. The shipped Role is scoped to this name; another name needs the Role widened to match. |
-| `BP_HIGH_THRESHOLD` | `40` | Open-issue count above which producers are throttled when the merge rate is behind. |
-| `MERGE_TARGET_PER_HR` | `20` | Merge-rate target. |
-| `PRODUCER_CAP_LOW` | `1` | Cap applied when throttling. |
-| `PRODUCER_CAP_HIGH` | `2` | Cap restored when the merge rate meets the target and the backlog is below the threshold. |
-| `SHARED_CI_CHECKS` | `coverage,mutation,native-queue-policy,dco,shared-ci` | Check names owned by shared CI: a row whose only failure is one of these is not remediation work. |
+| `BP_HIGH_THRESHOLD` | `40` | Open-issue count above which producers are throttled when the merge rate is behind. The shipped ConfigMap sets `80`. |
+| `MERGE_TARGET_PER_HR` | `20` | Merge-rate target. The shipped ConfigMap sets `30`. |
+| `PRODUCER_CAP_LOW` | `1` | Cap applied when throttling. The shipped ConfigMap sets `3`. |
+| `PRODUCER_CAP_HIGH` | `2` | Cap restored when the merge rate meets the target and the backlog is below the threshold. The shipped ConfigMap sets `4`. |
+| `SHARED_CI_CHECKS` | `coverage,mutation,native-queue-policy,dco,shared-ci` | Check names owned by shared CI: a row whose only failure is one of these is not remediation work. The shipped ConfigMap sets the same list without `shared-ci`. |
 
 ## Deploying
 
@@ -316,6 +322,7 @@ bash src/deploy/test_clanker_autoscaler.sh
 
 No cluster and no network: the hive and the Kubernetes API are fakes. One test
 class per rule (single owner, lane sanity bound, hold on a bad read, bounded
-steps, utilisation, shipped defaults, decision lines), with the log lines and
-figures from #26122 as fixtures. The same run asserts that every knob the
-script reads and every key in `config.yaml` is documented on this page.
+steps, utilisation, shipped defaults, decision lines, fresh service-account
+token), with the log lines and figures from #26122 as fixtures. The same run
+asserts that every knob the script reads and every key in `config.yaml` is
+documented on this page.

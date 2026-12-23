@@ -37,7 +37,7 @@ SCALING FORMULA (every knob is env-configurable, see clanker-autoscaler-config):
   adjudicator   want = ceil(needs_adjudication / ADJUDICATOR_ITEMS_PER_REPLICA)
                 created from the reviewer Deployment template when absent so the
                 pool can pull from its own lane (no queue-file pinning)
-  other roles   want = ceil(lane_total / <ROLE>_ITEMS_PER_REPLICA)   (issue lanes)
+  other roles   want = ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA) (issue lanes)
 
   each want is clamped to [max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX] - never
   zero and never above the role's max. reviewer additionally keeps
@@ -132,6 +132,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import Counter
+from datetime import datetime
 
 
 def env_int(name, default):
@@ -410,7 +411,6 @@ def merged_in_window(stages):
         except (TypeError, ValueError):
             pass
     window_minutes = int(merged.get("velocity_window_minutes") or 60)
-    from datetime import datetime, timezone
     now = time.time()
     count = 0
     for item in merged.get("recent") or []:
@@ -586,8 +586,13 @@ def sense(now=None):
         if role in (ROLE_REVIEWER, ROLE_SCANNER, ROLE_ADJUDICATOR):
             continue
         try:
-            lane = hive_get("/api/contribute/role-work?role=%s&limit=1" % role)
-            lanes[role] = int(lane.get("total", 0))
+            lane = hive_get("/api/contribute/role-work?role=%s" % role)
+            # The same read rule as reviewer and scanner: the listing must be
+            # fresh and its depth plausible for this board, or the role is
+            # held. The depth sized on is the offerable one - what a worker
+            # can claim now - not the raw lane size: "total" also counts
+            # withheld rows, which no worker can ever claim.
+            lanes[role] = lane_depth(lane, board_total, now)
         except urllib.error.HTTPError as exc:
             if exc.code in LANE_REFUSED_STATUSES:
                 # A refused lane (role not runnable by a Clanker) is not a bad
@@ -657,17 +662,24 @@ def sense(now=None):
 
 class Kube:
     def __init__(self):
-        with open(os.path.join(SA_DIR, "token")) as fh:
-            self.token = fh.read().strip()
         with open(os.path.join(SA_DIR, "namespace")) as fh:
             self.namespace = fh.read().strip()
         self.ctx = ssl.create_default_context(cafile=os.path.join(SA_DIR, "ca.crt"))
+
+    def _token(self):
+        """The projected service-account token, read from the mounted file per
+        request. These tokens are time-bound (about an hour); the kubelet
+        refreshes the file, so a copy cached at start would expire and the API
+        server would answer 401 to every call after it - the autoscaler would
+        loop, changing nothing, until the pod restarted."""
+        with open(os.path.join(SA_DIR, "token")) as fh:
+            return fh.read().strip()
 
     def _request(self, method, path, body=None, content_type="application/json"):
         url = "%s%s" % (KUBE_API, path)
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
-        req.add_header("Authorization", "Bearer %s" % self.token)
+        req.add_header("Authorization", "Bearer %s" % self._token())
         if data is not None:
             req.add_header("Content-Type", content_type)
         with urllib.request.urlopen(req, timeout=30, context=self.ctx) as resp:
@@ -798,11 +810,11 @@ def want_for(role, sig):
         want = clamp_role(want, cfg)
         reason = "needs_adjudication=%d /%d per replica" % (demand, cfg["per"])
         return want, reason, MODE_LANE
-    # Other issue-lane roles scale on their own lane depth alone.
+    # Other issue-lane roles scale on their own lane's offerable depth alone.
     demand = sig["lanes"].get(role, 0)
     want = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
     want = clamp_role(want, cfg)
-    reason = "lane=%d /%d per replica" % (demand, cfg["per"])
+    reason = "lane offerable_total=%d /%d per replica" % (demand, cfg["per"])
     return want, reason, MODE_LANE
 
 
@@ -1073,10 +1085,21 @@ def run_round(kube, sig, state, now, round_no=0):
                 if mode == MODE_HOLD:
                     log("  %s: deployment absent and round is HELD; not creating it (%s)" % (role, reason))
                     continue
+                # Creation is a scale-up from zero and passes through the same
+                # rules as decide(): the utilisation gate first, then the step
+                # limit - one decision (creation included) raises a Deployment
+                # by at most one step, never straight to the role's ceiling.
+                notes = [reason]
+                want, note = apply_utilisation(role, 0, want, role_cfg(role), sig["roster"])
+                if note:
+                    notes.append(note)
+                want, note = apply_step_limit(0, want)
+                if note:
+                    notes.append(note)
                 kube.create_deployment(adjudicator_manifest(kube, want))
                 state["last_change"][role] = now
                 log("  DECISION %s: CREATED deployment with %d replica(s) from %s template (%s)"
-                    % (role, want, ADJUDICATOR_TEMPLATE_DEPLOYMENT, reason))
+                    % (role, want, ADJUDICATOR_TEMPLATE_DEPLOYMENT, "; ".join(notes)))
                 continue
             current = int(dep["spec"].get("replicas", 0))
         except Exception as exc:  # noqa: BLE001
