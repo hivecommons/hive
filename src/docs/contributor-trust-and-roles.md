@@ -117,7 +117,7 @@ Approval is checked when Hive acts. Raising a contributor to an approved tier ap
 
 A contributor relay can request an agent role with `HIVE_AGENT_ROLE` or the WebSocket `auth_response.role`. The `/contribute` UI labels this as **Acting as**. Operators may also assign a role directly from a contributor card; that owner assignment is shown as the active role and takes precedence over whatever the relay requested. Choosing **relay decides** in that control (API value `unassigned`) removes the owner assignment, so each relay uses its own request again from its next connect; **none (general work)** keeps an assignment that forces general work.
 
-Since [#26319](https://github.com/hivecommons/hive/issues/26319) a role the relay requests itself always runs on the ClanKeR path: the role must be in `hub.clanker_agent_roles` and the login must hold a `hub.clanker_agent_grants` entry for it, for every role, with `max_runners` as the fleet bound. See [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md). The table and allow-list below govern the owner's "Acting as" assignments of delegated roles, which keep the delegation checks.
+Since [#26319](https://github.com/hivecommons/hive/issues/26319) a role the relay requests itself always runs on the ClanKeR path on a configured hub: the role must be in `hub.clanker_agent_roles` and the login must hold a `hub.clanker_agent_grants` entry for it, for every role, with `max_runners` as the fleet bound. See [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md). The table and allow-list below govern the owner's "Acting as" assignments of delegated roles, which keep the delegation checks.
 
 The current role gates are:
 

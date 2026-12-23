@@ -15,10 +15,12 @@ operate a fleet of them, see
 [Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md).
 
 Since [#26319](https://github.com/hivecommons/hive/issues/26319) this is the
-only path a relay's own role request can take. A relay that connects with
-`HIVE_AGENT_ROLE=<role>` is authorised exactly like a lane worker running the
-same role: `hub.clanker_agent_roles` plus a `hub.clanker_agent_grants` entry
-for the login, with `max_runners` capping the fleet.
+only path a relay's own role request can take on a configured hub. A relay
+that connects with `HIVE_AGENT_ROLE=<role>` is authorised exactly like a lane
+worker running the same role: `hub.clanker_agent_roles` plus a
+`hub.clanker_agent_grants` entry for the login, with `max_runners` capping
+the fleet. A hub with no role config has no grant list to consult and keeps
+the historical display-label admission instead.
 
 **Migration note.** Before #26319, a relay asking for one of the delegated
 roles (`scanner`, `quality`, `outreach`, or anything an operator had added to
@@ -189,8 +191,8 @@ role the owner set on the contributor applied to every relay of that login,
 so both relays ended up with the same role. Since
 [#26319](https://github.com/hivecommons/hive/issues/26319) the same rule
 covers every role, not just `reviewer`: a relay that asks for a role with
-`HIVE_AGENT_ROLE` always runs it on the ClanKeR path of this page, never on
-contributor delegation.
+`HIVE_AGENT_ROLE` always runs it on the ClanKeR path of this page on a
+configured hub, never on contributor delegation.
 
 Words used below: the **owner** is the person who administers the hive. The
 **contributor** is the person who runs the relays. A **relay** is the program
