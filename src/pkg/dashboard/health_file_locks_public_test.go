@@ -143,6 +143,33 @@ func TestPublicFileLockStatusHasNoPathAndNoErrorText(t *testing.T) {
 	}
 }
 
+// Each lock entry's reason code follows the lock helper's record: a failed
+// replacement wins over an earlier one, a replacement keeps its code after the
+// notice window (the counter still says it happened), and an entry with
+// nothing to say has no code.
+func TestPublicFileLockReasonCodes(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	entries := []filelock.Status{
+		{File: "failed.lock", Takeovers: 2, LastTakeoverAt: now.Add(-time.Minute), TakeoverError: "rename failed"},
+		{File: "old.lock", Takeovers: 1, LastTakeover: "2026-12-20T12:00:00Z", LastTakeoverAt: now.Add(-3 * fileLockTakeoverNoticeWindow)},
+		{File: "quiet.lock", Timeouts: 1},
+	}
+	_, _, locks, ok := publicFileLockStatus(entries, now)
+	if !ok {
+		t.Fatal("public lock status not reported, want the failed replacement to warn")
+	}
+	reasons := map[string]string{}
+	for _, lock := range locks {
+		reasons[lock.File] = lock.Reason
+	}
+	want := map[string]string{"failed.lock": "replace_failed", "old.lock": "replaced", "quiet.lock": ""}
+	for file, reason := range want {
+		if got, listed := reasons[file]; !listed || got != reason {
+			t.Fatalf("reason for %s = %q (listed %v), want %q; all = %v", file, got, listed, reason, reasons)
+		}
+	}
+}
+
 // GET /api/snapshot needs no sign-in when Hub.AutoSnapshot is on and serves the
 // status payload, whose health summary carries the raw lock error text. It
 // gives the public wording of the file_locks check instead, and keeps the
