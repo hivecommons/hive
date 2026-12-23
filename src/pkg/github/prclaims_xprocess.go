@@ -11,8 +11,10 @@ import (
 // longer is wedged, and Save then degrades to an unserialized merged write
 // rather than to no write, because refusing to write would drop this pod's
 // claims during every roll. flock is not dependable on NFSv3
-// (hivecommons/hive#13046), which is why the merge, not the lock, is what
-// keeps both pods' claims.
+// (hivecommons/hive#13046), so the merge is what keeps both pods' claims
+// across saves that do not overlap. Without the lock, two saves that do
+// overlap can still lose the earlier writer's new claims; the window is a
+// few milliseconds, and the losing pod restores them on its next save.
 var claimLedgerLockWait = 2 * time.Second
 
 // claimFingerprint is the identity of one stored claim's exact contents.

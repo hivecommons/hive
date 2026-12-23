@@ -218,3 +218,34 @@ func TestClaimLedgerSaveHealsUnparseableFile(t *testing.T) {
 		t.Fatalf("claim missing after the save healed the file")
 	}
 }
+
+// A peer's churn record that does not name an issue, a repository, a pull
+// request and a state is ignored by the merge, at the boundary as well as
+// below it: issue 0 and PR 0 are not records, while issue 1 and PR 1 are.
+func TestClaimLedgerMergePeerHistoryRejectsIncompleteRecords(t *testing.T) {
+	now := time.Now()
+	valid := IssuePRRecord{Repo: "o/r", Issue: 1, PRNumber: 1, State: PRStateMerged, ObservedAt: now}
+	for name, r := range map[string]IssuePRRecord{
+		"issue zero":     {Repo: "o/r", Issue: 0, PRNumber: 1, State: PRStateMerged, ObservedAt: now},
+		"issue negative": {Repo: "o/r", Issue: -1, PRNumber: 1, State: PRStateMerged, ObservedAt: now},
+		"pr zero":        {Repo: "o/r", Issue: 1, PRNumber: 0, State: PRStateMerged, ObservedAt: now},
+		"pr negative":    {Repo: "o/r", Issue: 1, PRNumber: -1, State: PRStateMerged, ObservedAt: now},
+		"no repo":        {Repo: "", Issue: 1, PRNumber: 1, State: PRStateMerged, ObservedAt: now},
+		"no state":       {Repo: "o/r", Issue: 1, PRNumber: 1, State: "", ObservedAt: now},
+	} {
+		l := NewClaimLedger(filepath.Join(t.TempDir(), "pr-claims.json"), testLogger())
+		l.mu.Lock()
+		l.mergePeerHistoryLocked(r)
+		l.mu.Unlock()
+		if got := len(l.PRHistory()); got != 0 {
+			t.Fatalf("%s: history records = %d, want 0: %+v", name, got, l.PRHistory())
+		}
+	}
+	l := NewClaimLedger(filepath.Join(t.TempDir(), "pr-claims.json"), testLogger())
+	l.mu.Lock()
+	l.mergePeerHistoryLocked(valid)
+	l.mu.Unlock()
+	if got := len(l.PRHistory()); got != 1 {
+		t.Fatalf("valid record at the boundary: history records = %d, want 1", got)
+	}
+}
