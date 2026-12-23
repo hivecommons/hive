@@ -91,7 +91,7 @@ Because a channel tag is a moving (mutable) tag, a channel-tracking hive gets th
 
 A channel is a moving pointer, so the dashboard shows what it currently points at. The pill on a channel-tracking hive reads, for example:
 
-- `stable (v5)` — the channel currently resolves to a build of branch `v5`;
+- `stable (v6)` — the channel currently resolves to a build of branch `v6` (`stable` is promoted by digest from the v6 `candidate`; earlier releases of this page showed `stable (v5)`);
 - `stable (49e53e6)` — the channel resolves to a digest the hub could not attribute to a tracked branch (short digest shown);
 - `stable (?)` — the channel tag could not be resolved on GHCR at all.
 
