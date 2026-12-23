@@ -641,8 +641,10 @@ both are wrong.
 `GET /api/integration-orchestration` reports under `journal` the lock
 generation, `superseded_records` (records replay did not fold because a
 replaced writer wrote them), `superseded_head` (the journal path holds a
-replaced writer's file and is being read from its live link) and
-`torn_tail_bytes`.
+replaced writer's file and is being read from its live link),
+`torn_tail_bytes` and `owner_write_failures` (how many times this process
+took the lock but could not write its holder record into the lock file; the
+lock was still held, and each one is also a warning in the log).
 
 The lock is not fair: a waiter polls, so under sustained contention from
 several writers that never pause, one of them can wait out `lock_wait` and be
