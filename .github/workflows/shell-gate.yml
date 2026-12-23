@@ -76,3 +76,7 @@ jobs:
       - name: Every production shell script is wired or declared (#26040)
         working-directory: .
         run: bash bin/test_shell_scripts_wired.sh
+
+      - name: The inventory guard ignores trigger path filters (#26040)
+        working-directory: .
+        run: bash bin/test_shell_scripts_wired_fixture.sh
