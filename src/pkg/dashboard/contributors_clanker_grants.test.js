@@ -14,10 +14,8 @@ function fn(name) {
   return found[0];
 }
 
-function load(role, response) {
+function load(role) {
   const calls = [];
-  const boxes = {};
-  const alerts = [];
   const ctx = vm.createContext({
     window: { _hiveRole: role },
     console,
@@ -29,11 +27,10 @@ function load(role, response) {
     JSON,
     async fetch(url, opts) {
       calls.push({ url, opts });
-      return response || { ok: true, status: 200, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({}) };
     },
     _inceptionAuthHeaders() { return { 'Content-Type': 'application/json' }; },
-    async hiveAlert(msg) { alerts.push(msg); },
-    document: { getElementById(id) { return boxes[id] || null; } },
+    async hiveAlert() {},
     renderContributors() {},
     restoreContributorClankerFocus() {},
     _cachedContributors: [],
@@ -54,6 +51,8 @@ function load(role, response) {
     var _clankerRunners = new Map();
     const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
     const _clankerRolesOpen = new Set();
+    ${src.match(/const CLANKER_ROLES_SETTING_PATH = .*;/)[0]}
+    ${src.match(/const CLANKER_ROLES_SETTING_HREF = .*;/)[0]}
     ${fn('contributorCanGrantClankerRole')}
     ${fn('contributorClankerGranted')}
     ${fn('contributorClankerNumberMap')}
@@ -63,7 +62,6 @@ function load(role, response) {
     ${fn('contributorClankerRolesBodyID')}
     ${fn('contributorClankerSection')}
     ${fn('contributorClankerWrite')}
-    ${fn('resetContributorClankerCheckbox')}
     ${fn('setContributorClankerGrant')}
     ${fn('removeContributorClankerGrant')}
     ${fn('setContributorClankerMaxRunners')}
@@ -86,7 +84,7 @@ function load(role, response) {
       setMax: setContributorClankerMaxRunners,
     };
   `, ctx);
-  return { h: ctx.harness, calls, boxes, alerts };
+  return { h: ctx.harness, calls };
 }
 
 const AGENT = {
@@ -107,53 +105,56 @@ test('owner card shows the current grant with one-action removal', () => {
   assert.match(html, /may run this role/);
 });
 
-test('a role the hive does not permit yet can be ticked and says what the tick does', () => {
+// row returns one role's whole row, opening tag included.
+function row(html, role) {
+  const found = html.split('<div class="clanker-role-option').slice(1).find(r => r.includes('data-arg1="' + role + '"'));
+  assert.ok(found, 'the card has a row for ' + role);
+  return found;
+}
+
+const LOCK_TIP = 'Not permitted on this hive yet. Turn it on in Settings &gt; Hub &gt; ClankeR-run hive agent roles, save, then tick it here.';
+
+test('a role the hive does not permit is locked, and says how to turn it on', () => {
   const { h } = load('owner');
   h.setState(AGENT, {});
-  const html = h.section({ trust_tier: 'trusted' }, 'alice');
-  assert.doesNotMatch(html, /\sdisabled/, 'no role on the card is a dead checkbox');
-  const architectRow = html.slice(html.indexOf('contrib-clanker-alice-architect'));
-  assert.match(architectRow, /data-change-action="setContributorClankerGrant" data-arg0="alice" data-arg1="architect"/);
-  assert.ok(architectRow.includes('not permitted yet on this hive: ticking permits the role and grants it here'), architectRow);
-  // A below-floor identity sees both reasons, not only the first.
-  const low = h.section({ trust_tier: 'newcomer' }, 'alice');
-  const lowRow = low.slice(low.indexOf('contrib-clanker-alice-architect'));
-  assert.match(lowRow, /not permitted yet on this hive[^<]*needs trust tier trusted/);
+  const architect = row(h.section({ trust_tier: 'trusted' }, 'alice'), 'architect');
+  assert.match(architect, /^ contrib-clanker-row contrib-clanker-locked config-tip-host"/, 'the row looks locked and hosts the tooltip');
+  assert.match(architect, /<input type="checkbox"[^>]* disabled aria-disabled="true"/);
+  assert.match(architect, /tabindex="0" aria-label="architect, not permitted"/, 'the keyboard can reach the explanation');
+  assert.ok(architect.includes(' title="' + LOCK_TIP + '"'), 'title fallback: ' + architect);
+  assert.ok(architect.includes('<span class="config-tooltip" role="tooltip">' + LOCK_TIP + '</span>'), 'shared tooltip: ' + architect);
+  assert.ok(architect.includes('Not permitted on this hive yet. Turn it on in <a href="#settings/hub.clanker_agent_roles">' +
+    'Settings &gt; Hub &gt; ClankeR-run hive agent roles</a>.'), 'visible hint with the link: ' + architect);
 });
 
-test('ticking an unpermitted role permits and grants it in one save', async () => {
-  const { h, calls } = load('owner');
-  h.setState({ ...AGENT }, { bob: ['scanner'] });
-  h.grant('alice', 'architect', true);
-  await new Promise(r => setImmediate(r));
-  assert.equal(calls.length, 1, 'one save, never a grant without its role');
-  assert.equal(calls[0].url, '/api/contribute/clanker-grant');
-  assert.equal(calls[0].opts.method, 'POST');
-  assert.deepEqual(JSON.parse(calls[0].opts.body), { login: 'alice', role: 'architect', action: 'authorize' });
-  assert.deepEqual(JSON.parse(JSON.stringify(h.grantsSnapshot())), { bob: ['scanner'], alice: ['architect'] });
-  const html = h.section({ trust_tier: 'trusted' }, 'alice');
-  assert.doesNotMatch(html, /not permitted yet/, 'the card knows the role is permitted now');
-  // The role is permitted from here on, so the next identity is a plain grant.
-  h.grant('bob', 'architect', true);
-  await new Promise(r => setImmediate(r));
-  assert.equal(calls[1].url, '/api/config/governor/hub');
-  // Unticking removes this identity's grant only; the role list is not sent.
-  h.grant('alice', 'architect', false);
-  await new Promise(r => setImmediate(r));
-  assert.deepEqual(JSON.parse(calls[2].opts.body), {
-    clanker_agent_grants: [{ login: 'bob', role: 'architect' }, { login: 'bob', role: 'scanner' }],
-  });
+test('once the role is permitted the row is an ordinary checkbox', () => {
+  const { h } = load('owner');
+  h.setState({ ...AGENT, roles_permitted: ['scanner', 'reviewer', 'architect'] }, {});
+  const architect = row(h.section({ trust_tier: 'trusted' }, 'alice'), 'architect');
+  assert.doesNotMatch(architect, /disabled|locked|config-tooltip|Not permitted|title=/);
+  assert.match(architect, /data-change-action="setContributorClankerGrant" data-arg0="alice" data-arg1="architect"/);
 });
 
-test('a refused save puts the checkbox back and says why', async () => {
-  const { h, boxes, alerts } = load('owner', { ok: false, status: 403, json: async () => ({ error: 'owner access required' }) });
-  h.setState({ ...AGENT }, {});
-  boxes['contrib-clanker-alice-architect'] = { checked: true };
-  h.grant('alice', 'architect', true);
-  await new Promise(r => setImmediate(r));
-  assert.equal(boxes['contrib-clanker-alice-architect'].checked, false);
-  assert.match(alerts[0], /owner access required/);
-  assert.deepEqual(JSON.parse(JSON.stringify(h.grantsSnapshot())), {});
+test('a leftover grant for an unpermitted role is not told to tick again', () => {
+  const { h } = load('owner');
+  h.setState(AGENT, { alice: ['architect'] });
+  const architect = row(h.section({ trust_tier: 'trusted' }, 'alice'), 'architect');
+  assert.match(architect, /checked disabled aria-disabled="true"/);
+  assert.match(architect, /and save\. The grant is already here\./);
+  assert.doesNotMatch(architect, /then tick it here/);
+});
+
+test('the link, the wording and the tooltip hook match Settings and the shared tooltip', () => {
+  const read = f => fs.readFileSync(path.join(__dirname, 'static-src', f), 'utf8');
+  assert.match(read('js/config-hub.js'), /data-setting-key="hub\.clanker_agent_roles">\s*<label>ClankeR-run hive agent roles /);
+  const tips = read('js/tooltips-dialogs.js');
+  for (const name of ['configTooltipPointerOver', 'configTooltipPointerOut', 'configTooltipFocusIn']) {
+    const body = tips.slice(tips.indexOf('function ' + name + '('));
+    assert.ok(body.slice(0, body.indexOf('\n    }')).includes('.config-tip-host'), name + ' opens for a tip host');
+  }
+  const css = read('css/config-dialog.css');
+  assert.match(css, /\.contrib-clanker-locked \{ cursor: not-allowed; \}/);
+  assert.match(css, /\.config-tip-host \.config-tooltip \{ display: none; \}/);
 });
 
 test('below-floor identity is told the grant still fails at admission', () => {

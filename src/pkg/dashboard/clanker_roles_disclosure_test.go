@@ -44,6 +44,8 @@ func TestContributorClankerRolesDisclosureJS(t *testing.T) {
 	script := strings.Join([]string{
 		jsFunc(t, html, "esc"),
 		jsConstLine(t, html, "CONTRIB_CLANKER_TIER_RANK"),
+		jsConstLine(t, html, "CLANKER_ROLES_SETTING_PATH"),
+		jsConstLine(t, html, "CLANKER_ROLES_SETTING_HREF"),
 		jsFunc(t, html, "contributorClankerInputID"),
 		jsFunc(t, html, "contributorClankerRolesBodyID"),
 		"const _clankerRolesOpen = new Set();",
@@ -75,7 +77,7 @@ assert.ok(out.includes('aria-controls="contrib-clanker-roles-alice"'), out);
 assert.ok(out.includes('<span class="contrib-clanker-summary">2 granted of 3 · 1 not permitted yet</span>'),
   'the summary counts the grants AND the saved-but-unpermitted one: ' + out);
 // The guidance stays in the markup (inside the collapsed body).
-assert.ok(out.includes('granted, but not permitted yet on this hive: untick and tick again to permit it'), out);
+assert.ok(out.includes('Not permitted on this hive yet. Turn it on in <a href="#settings/hub.clanker_agent_roles">'), out);
 assert.ok(out.includes('may run this role in a ClankeR'), out);
 
 // --- a role that is available but not permitted is still described ---------

@@ -71,9 +71,10 @@ agents this hive has configured at the moment the settings are opened
   An agent named after its function, such as `adjudicator` (whose `role` is
   `reviewer`), is therefore offered as `adjudicator`.
 - Adding an agent makes it available on the next read, with no restart. It is
-  **not** permitted and **not** granted: an operator still ticks the role for
-  each contributor, for every agent including new ones. On a contributor's card
-  one tick does both, permitting the role if needed and granting it to them.
+  **not** permitted and **not** granted: an operator still ticks the role and
+  grants it to each contributor, for every agent including new ones. Until the
+  role is ticked in Settings, its checkbox on a contributor's card is locked;
+  the tooltip says where to turn it on, and the hint links to the setting.
 - Removing an agent takes it off the list. Its entry in
   `hub.clanker_agent_roles` and its grants are kept, not silently deleted, and
   are reported as orphans in `hub.clanker_agent_orphans` (`roles` and
