@@ -117,7 +117,7 @@ func hiveReworkSkipSweeps(s *Server) {
 func hiveReworkLane(t *testing.T, s *Server) (map[int]clankerRoleWorkItem, map[int]clankerRoleWorkWithheld, []int) {
 	t.Helper()
 	s.laneSnapshots().invalidate()
-	items, withheld := s.clankerUnclaimedLane(context.Background(), "scanner")
+	items, withheld, _ := s.clankerUnclaimedLane(context.Background(), "scanner")
 	byNumber, held, order := map[int]clankerRoleWorkItem{}, map[int]clankerRoleWorkWithheld{}, []int{}
 	for _, it := range items {
 		byNumber[it.Number] = it
@@ -444,7 +444,7 @@ func TestHiveAuthoredReworkCannotPushIsNotOfferedAndSaysWhy(t *testing.T) {
 	hub.fixPushLevels[strings.ToLower(oneFixerRepo)+"\x00"+strings.ToLower(oneFixerFarm)] = fixPushLevelEntry{canPush: false, level: "read", at: time.Now()}
 	hub.fixPushLevelsMu.Unlock()
 	s.laneSnapshots().invalidate()
-	lane, _ := s.clankerUnclaimedLane(context.Background(), "scanner")
+	lane, _, _ := s.clankerUnclaimedLane(context.Background(), "scanner")
 	kept, withheld := s.withoutUnpushableHiveRework(oneFixerFarm, lane, nil)
 	for _, it := range kept {
 		if it.Number == hiveReworkRedCheck {
