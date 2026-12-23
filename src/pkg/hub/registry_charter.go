@@ -68,7 +68,10 @@ func (s *HubServer) handleDeleteHiveCharter(w http.ResponseWriter, r *http.Reque
 
 func (s *HubServer) handleCharterOverride(w http.ResponseWriter, r *http.Request, set bool) {
 	id := strings.TrimSpace(r.PathValue("id"))
-	username := s.getAuthUser(r)
+	// The real (never impersonated) admin, so an admin impersonating someone
+	// is recorded as themselves in UpdatedBy and on the timeline, matching
+	// the admin audits (hub_admins.go).
+	username := s.getRealAuthUser(r)
 	// Hub operator edit right. The route is registered behind requireAdmin,
 	// which gates on the REAL (never impersonated) user; the re-check here
 	// keeps the same rule if the handler is ever mounted elsewhere.

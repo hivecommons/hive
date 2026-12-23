@@ -4153,6 +4153,16 @@ func (s *HubServer) publicRegistryHivesLocked(livePrivate map[string]bool) []Reg
 		// The Betty improvement summary carries theme keys derived from
 		// attendee questions: same admin-only rule as Compliance.
 		h.Improve = nil
+		// The charter override's updated_by names the admin who set it: same
+		// admin-only rule as Compliance. The value itself is public (the
+		// fleet view renders it); only the provenance is withheld. h is a
+		// copy, so the stored entry keeps the full override for the admin
+		// views and saveRegistryNow.
+		if h.CharterOverride != nil {
+			o := *h.CharterOverride
+			o.UpdatedBy = ""
+			h.CharterOverride = &o
+		}
 		out = append(out, h)
 	}
 	return out

@@ -112,12 +112,23 @@ func TestRegistryCharterOverride(t *testing.T) {
 
 	// Admin sets an override; the fleet view shows it with hub provenance.
 	rec = httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, charterOverrideReq(http.MethodPut, "/api/saas/hives/charter-hive/charter", `{"charter":"Packaging and release engineering"`))
+	srv.mux.ServeHTTP(rec, charterOverrideReq(http.MethodPut, "/api/saas/hives/charter-hive/charter", `{"charter":"Packaging and release engineering"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("override status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
 	if charter, source, _ := registryCharter(t, srv, "charter-hive"); charter != "Packaging and release engineering" || source != CharterSourceHub {
 		t.Fatalf("after override: charter=%q source=%q, want hub override", charter, source)
+	}
+
+	// The public registry never names the admin who set the override: the
+	// unauthenticated payload must not carry updated_by at all.
+	rec = httptest.NewRecorder()
+	srv.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/registry", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("public registry status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "updated_by") {
+		t.Fatalf("public registry leaks override provenance: body = %s", rec.Body.String())
 	}
 
 	// A later heartbeat carries the spoke's own charter; the override wins.
