@@ -48,7 +48,7 @@ func TestPlanReviewDispatch_SpareCIPendingSetting(t *testing.T) {
 			actionable.PRs.Items[0].CIStatus = "pending"
 			actionable.PRs.Items[0].CIChecksRunning = true
 
-			plan := planReviewDispatchWith(context.Background(), cfg, actionable, nil, nil, &fakeChangedFilesLister{}, restoreTestLogger())
+			plan := planReviewDispatchWith(context.Background(), cfg, actionable, nil, nil, &fakeChangedFilesLister{}, nil, restoreTestLogger())
 
 			if tc.wantReason != "" {
 				if len(plan.ReviewKicks) != 0 || len(plan.SpareCIPendingHeld) != 1 || plan.SpareCIPendingHeld[0].Reason != tc.wantReason {

@@ -131,8 +131,10 @@ func TestFixDispatchBeingSentIsNotReleasedAsOrphaned(t *testing.T) {
 	}
 }
 
-// orphanReleaseLevels records the level of every "fix-pr dispatch orphaned by
-// a dropped connection" log line.
+// orphanReleaseLevels records the level of every "fix-pr dispatch had no live
+// holder" log line — the stale-in-flight sweep's release of a dispatch whose
+// holder's socket or presence lapsed, the reworked shape of the release this
+// test covered when it only knew a dropped connection (#25724).
 type orphanReleaseLevels struct {
 	mu     sync.Mutex
 	levels []slog.Level
@@ -142,7 +144,7 @@ func (r *orphanReleaseLevels) Enabled(context.Context, slog.Level) bool { return
 func (r *orphanReleaseLevels) WithAttrs([]slog.Attr) slog.Handler       { return r }
 func (r *orphanReleaseLevels) WithGroup(string) slog.Handler            { return r }
 func (r *orphanReleaseLevels) Handle(_ context.Context, rec slog.Record) error {
-	if rec.Message == "[contribute-ws] fix-pr dispatch orphaned by a dropped connection; requeued" {
+	if rec.Message == "[contribute-ws] fix-pr dispatch had no live holder; released to the global queue" {
 		r.mu.Lock()
 		r.levels = append(r.levels, rec.Level)
 		r.mu.Unlock()

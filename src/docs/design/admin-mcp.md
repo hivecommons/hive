@@ -514,7 +514,10 @@ start-up script, its process launch, PIDs, signal handling and exit codes are un
   `{"time","stream","text"}`, so each line keeps the time it was printed and its `stream`
   (`stdout` or `stderr`); `level` is taken from the text when it is itself a slog JSON
   record. `requests` lines are slog JSON with `method`, `path` (query values removed, keys
-  kept), `status`, `duration_ms` and `auth`.
+  kept), `status`, `duration_ms` and `auth`; when `otel.enabled` is on and the request's
+  `dashboard.request` span was sampled, also `trace_id` and `span_id`, so a logged request
+  joins the trace timeline (hivecommons/hive#26076). Unsampled and tracing-disabled
+  requests carry no IDs and log exactly as before.
 - **Auth outcome.** `auth` is `public` (a route that needs no sign-in), `ok` (admitted on a
   route that needs it), `failed` (credentials presented and refused) or `none` (no
   credentials on a route that needs them). Terminal traffic handled by the auth proxy itself, and requests the

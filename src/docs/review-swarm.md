@@ -762,7 +762,7 @@ scanner:
 **Demand.** Each governor cycle the unclaimed `stage/010-actionable` issues are the backlog, aged across cycles by repo and number. The demand set excludes, by construction:
 
 - issues already claimed by **any** holder, including another scanner replica (`claimed_by` in the enumeration snapshot);
-- issues with **PR evidence** — a linked PR, claim context, the `stage/040-covered-by-pr` label, or `hive/likely-done` — because the dispatcher's PR-claim guard suppresses them at claim time, so no replica can pick them up ([#21427](https://github.com/hivecommons/hive/issues/21427)). The demand path calls the same `github.IssueHasPREvidence` predicate as the in-progress path, so the two cannot drift;
+- issues with **PR evidence** — a linked PR, claim context, the `stage/040-covered-by-pr` label, or `hive/likely-done` — because the dispatcher's PR-claim guard suppresses them at claim time, so no replica can pick them up (except a never-merge draft or `do-not-merge` PR's claim context, which the dispatcher no longer suppresses on — the issue is still handed out, but the demand path counts that context as evidence and so under-counts it; [#25907](https://github.com/hivecommons/hive/issues/25907)) ([#21427](https://github.com/hivecommons/hive/issues/21427)). The demand path calls the same `github.IssueHasPREvidence` predicate as the in-progress path, so the two cannot drift;
 - issues wearing a `hold`/`do-not-merge/hold` family label, or a hard-suppress park (`needs-human`, a `needs-*decision`, `needs-spec`, `stage/017`, close-verify);
 - trackers (`[Tracker]`, `kind/tracker`, a task-list body), which are decomposed rather than worked; and
 - issues assigned to a different lane.

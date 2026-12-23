@@ -299,6 +299,16 @@ type IssueClaim struct {
 	// the issue but is not Closing, and no closing link or keyword is ever
 	// added for it: the hive marks the issue covered, it does not close it.
 	UpstreamRef string `json:"upstream_ref,omitempty"`
+	// NeverMerges marks a claim whose PR can never deliver the work: a
+	// draft, or one carrying a never-merge marker (a do-not-merge label,
+	// hivecommons/hive#25907). However strongly such a PR references the
+	// issue, it is not a cover: the issue keeps/stages its unclaimed stage
+	// and stays workable. Recorded from the PR listing at scan time, so it
+	// clears itself the moment the PR is marked ready or the label comes
+	// off and the next scan re-observes it. Omitempty-false, so ledgers
+	// written before #25907 unmarshal as ordinary claims and keep their
+	// existing semantics until the next scan re-grades them.
+	NeverMerges bool `json:"never_merges,omitempty"`
 }
 
 // ReopenedAfterMerge reports whether a person reopened the claimed issue
@@ -348,6 +358,9 @@ func ClosesOnNextRunWaits(closesOnNextRun bool, authorCommentedAt time.Time, cla
 const ClaimDecisionReopenedAfterMerge = "reopened_after_merge"
 
 // ClaimDecisionCoveredByOpenPR marks a live claim, including non-closing Refs.
+// A claim whose PR can never merge (NeverMerges, hivecommons/hive#25907) also
+// carries it: the decision records that a PR references the issue, and the
+// NeverMerges flag says it is not a cover.
 const ClaimDecisionCoveredByOpenPR = "covered_by_open_pr"
 
 // ClaimDecisionReleasedRedStalePR releases coverage for a red, stale PR.
@@ -376,11 +389,14 @@ func (c IssueClaim) Settled() bool {
 	return c.MergedPR && !c.Reference && !c.ExternalAuthor
 }
 
-// CoversOpenIssue reports whether the claim is one FilterClaimedIssues
-// suppresses the issue for: an OPEN pull request that either closes the
+// CoversOpenIssue reports whether the claim is structurally one that covers an
+// issue: an OPEN pull request that either closes the
 // issue or was opened by someone other than this hive. A merged claim is a
 // verification matter, a hive-authored non-closing reference only annotates.
-// The red+stale release valve is not part of this predicate.
+// The red+stale release valve is not part of this predicate, and neither is
+// the never-merge exception: a NeverMerges claim still reports true here, and
+// every caller that decides "an open PR holds this issue" must also check
+// NeverMerges (hivecommons/hive#25907).
 func (c IssueClaim) CoversOpenIssue() bool {
 	if c.PRNumber <= 0 || c.MergedPR {
 		return false
@@ -1001,6 +1017,39 @@ func (h HiveIdentity) IsZero() bool {
 	return h.AIAuthor == "" && h.AppLogin == ""
 }
 
+// prNeverMerges reports whether the pull request can never deliver the work
+// it claims: it is a draft, or it carries a never-merge marker — a
+// `do-not-merge` label or one of its spellings (`do-not-merge/hold`,
+// `do-not-merge/work-in-progress`, …), the same vocabulary the ownership and
+// band rules read (hivecommons/hive#25907). Such a PR references issues
+// without being able to land, so its claims never cover: the issues stay
+// workable.
+func prNeverMerges(pr *gh.PullRequest) bool {
+	if pr == nil {
+		return false
+	}
+	if pr.GetDraft() {
+		return true
+	}
+	for _, l := range pr.Labels {
+		if l == nil {
+			continue
+		}
+		if IsNeverMergeLabel(l.GetName()) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsNeverMergeLabel reports whether a label name is a never-merge marker:
+// `do-not-merge` or any `do-not-merge/*` spelling. The forge lane reads the
+// same vocabulary as the GitHub claim scan (hivecommons/hive#25907).
+func IsNeverMergeLabel(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	return lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/")
+}
+
 // claimsFromPR parses the issue claims a single PR makes, applying the three
 // evidence tiers in strength order: closing keyword in title/body, issue
 // number in the branch name, then a non-closing reference in title/body
@@ -1106,6 +1155,7 @@ func claimsFromPR(pr *gh.PullRequest, repo string, identity HiveIdentity, now ti
 	}
 
 	claims := make([]IssueClaim, 0, len(refs)+len(referenced))
+	neverMerges := prNeverMerges(pr)
 	add := func(ref ClaimedRef, reference bool, closing bool) {
 		claims = append(claims, IssueClaim{
 			Repo:            ref.Repo,
@@ -1122,6 +1172,7 @@ func claimsFromPR(pr *gh.PullRequest, repo string, identity HiveIdentity, now ti
 			ExternalAuthor:  external,
 			Closing:         closing,
 			Reference:       reference,
+			NeverMerges:     neverMerges,
 		})
 	}
 	for _, ref := range strongRefs {
@@ -1485,6 +1536,12 @@ type ClaimLedger struct {
 	saveMu sync.Mutex
 	// claims is keyed by "repo#issue".
 	claims map[string]IssueClaim
+	// displaced is keyed like claims. It holds the open-PR claims that do
+	// not hold an issue's one claims slot because another PR's claim does,
+	// so the best of them can take the slot when the holder's claim is
+	// dropped (ApplyPRDelivery). In memory only: an authoritative reconcile
+	// rebuilds it.
+	displaced map[string][]IssueClaim
 	// history is the churn record (hivecommons/hive#7995): "repo#issue" → PR
 	// number → the last state that PR was observed in. Unlike claims it
 	// ACCUMULATES — a merged or closed PR leaves the claim map immediately but
@@ -1675,10 +1732,91 @@ func (l *ClaimLedger) weakDeferExpired(c IssueClaim) bool {
 func (l *ClaimLedger) insertLocked(c IssueClaim) {
 	c.Repo = l.repoLocked(c.Repo)
 	key := c.Key()
-	if existing, ok := l.claims[key]; ok && claimRank(c) < claimRank(existing) {
+	existing, ok := l.claims[key]
+	if ok {
+		// Between two OPEN claims, one from a PR that can never merge (a
+		// draft or a never-merge marker, hivecommons/hive#25907) never
+		// displaces one from a PR that can: the ready PR is the cover, and
+		// listing order must not let an older draft hide it.
+		if !c.MergedPR && !existing.MergedPR && c.NeverMerges != existing.NeverMerges {
+			if c.NeverMerges {
+				return
+			}
+			l.forgetDisplacedLocked(key, c.PRRepo, c.PRNumber)
+			l.claims[key] = c
+			return
+		}
+		if claimRank(c) < claimRank(existing) {
+			l.rememberDisplacedLocked(key, c, existing)
+			return
+		}
+		l.rememberDisplacedLocked(key, existing, c)
+	}
+	l.forgetDisplacedLocked(key, c.PRRepo, c.PRNumber)
+	l.claims[key] = c
+}
+
+// rememberDisplacedLocked records loser, an open PR's claim that does not
+// hold key's slot because winner does. A claim whose PR can never merge
+// (NeverMerges, hivecommons/hive#25907) is not a cover, so it never waits
+// for the slot. Callers must hold l.mu.
+func (l *ClaimLedger) rememberDisplacedLocked(key string, loser, winner IssueClaim) {
+	if loser.PRNumber <= 0 || loser.MergedPR || loser.NeverMerges || loser.PRState == PRStateClosed || loser.PRState == PRStateMerged {
 		return
 	}
+	if loser.PRNumber == winner.PRNumber && loser.PRRepo == winner.PRRepo {
+		return
+	}
+	l.forgetDisplacedLocked(key, loser.PRRepo, loser.PRNumber)
+	if l.displaced == nil {
+		l.displaced = map[string][]IssueClaim{}
+	}
+	l.displaced[key] = append(l.displaced[key], loser)
+}
+
+// forgetDisplacedLocked removes the claim that PR (prRepo, prNumber) has
+// waiting on key. Callers must hold l.mu.
+func (l *ClaimLedger) forgetDisplacedLocked(key, prRepo string, prNumber int) {
+	waiting := l.displaced[key]
+	if len(waiting) == 0 {
+		return
+	}
+	kept := make([]IssueClaim, 0, len(waiting))
+	for _, w := range waiting {
+		if w.PRNumber == prNumber && w.PRRepo == prRepo {
+			continue
+		}
+		kept = append(kept, w)
+	}
+	if len(kept) == 0 {
+		delete(l.displaced, key)
+		return
+	}
+	l.displaced[key] = kept
+}
+
+// promoteDisplacedLocked gives key's empty slot to the best claim waiting on
+// it: the highest claimRank, then the lowest PR number. It reports whether a
+// claim was promoted. Callers must hold l.mu.
+func (l *ClaimLedger) promoteDisplacedLocked(key string) bool {
+	waiting := l.displaced[key]
+	if len(waiting) == 0 {
+		return false
+	}
+	if _, held := l.claims[key]; held {
+		return false
+	}
+	best := 0
+	for i := 1; i < len(waiting); i++ {
+		ri, rb := claimRank(waiting[i]), claimRank(waiting[best])
+		if ri > rb || (ri == rb && waiting[i].PRNumber < waiting[best].PRNumber) {
+			best = i
+		}
+	}
+	c := waiting[best]
+	l.forgetDisplacedLocked(key, c.PRRepo, c.PRNumber)
 	l.claims[key] = c
+	return true
 }
 
 // repoLocked is repo in the configured spelling when a canonicalizer is set.
@@ -1719,6 +1857,7 @@ func (l *ClaimLedger) SetRepoCanonicalizer(canon func(string) string) {
 	l.canon = canon
 	claims := l.claims
 	l.claims = make(map[string]IssueClaim, len(claims))
+	l.displaced = nil
 	for _, c := range claims {
 		l.insertLocked(c)
 	}
@@ -2166,6 +2305,7 @@ func (l *ClaimLedger) reconcileOpen(live []IssueClaim, authoritative bool, open 
 		// which is what drops claims whose PR closed.
 		prev := l.claims
 		l.claims = make(map[string]IssueClaim, len(live))
+		l.displaced = nil
 		for _, c := range live {
 			if c.Issue <= 0 || c.Repo == "" {
 				continue
@@ -2377,6 +2517,7 @@ func claimContext(c IssueClaim, decision string) *IssueClaimContext {
 		MergedAt:       c.MergedAt,
 		EvidenceAt:     c.EvidenceAt(),
 		UpstreamRef:    c.UpstreamRef,
+		NeverMerges:    c.NeverMerges,
 		Decision:       decision,
 	}
 }
@@ -2465,6 +2606,17 @@ func annotateIssueWithClaim(issue *Issue, claim IssueClaim) {
 	// payload that already "has" 040 and never writes it — which left
 	// hivecommons/hive#14372 and #14371 at 010 under an open `Fixes` PR
 	// (hivecommons/hive#14397).
+	//
+	// A never-merge claim is not a cover (hivecommons/hive#25907): no
+	// covered-by-PR label is synthesised, and a stale one a previous cycle
+	// wrote comes off, so the payload reads as the workable row the stage
+	// sweep is about to derive. The claim itself stays as context, linked
+	// above, so the kick and the dashboard can still name the draft PR.
+	if claim.NeverMerges {
+		issue.Labels = removeCoveredByPRLabel(issue.Labels)
+		issue.ClaimContext = claimContext(claim, ClaimDecisionCoveredByOpenPR)
+		return
+	}
 	synthesized := !issueHasLabel(issue.Labels, CoveredByPRLabel) ||
 		(issue.ClaimContext != nil && issue.ClaimContext.CoveredLabelSynthesized)
 	issue.Labels = addIssueLabel(issue.Labels, CoveredByPRLabel)
@@ -2658,6 +2810,27 @@ func filterClaimedIssues(result *ActionableResult, ledger *ClaimLedger, redStale
 			}
 			continue
 		}
+		// A never-merge claim — a draft PR, or one carrying a never-merge
+		// marker — can never deliver the work (hivecommons/hive#25907). It
+		// is kept visible with its claim context, exactly like a weak
+		// claim, instead of suppressing the issue under a pull request that
+		// can never merge: the row stays actionable and the stage sweep
+		// derives its unclaimed stage, so a scanner can be offered it.
+		if claim.NeverMerges {
+			annotated = true
+			kept = append(kept, issue)
+			if logger != nil {
+				logger.Info("keeping never-merge PR claim visible: issue stays actionable",
+					"repo", issue.Repo,
+					"issue", issue.Number,
+					"issue_title", issue.Title,
+					"claimed_by_pr", claim.PRNumber,
+					"pr_repo", claim.PRRepo,
+					"pr_url", claim.PRURL,
+				)
+			}
+			continue
+		}
 		// A WEAK claim is one that does not assert a trusted closing relationship:
 		// an EXTERNAL PR the hive did not author (#3768), or a non-closing
 		// "Refs #N" reference (#3980). #8876 makes that evidence visible instead
@@ -2780,7 +2953,10 @@ func SyncIssuePRClaimLabels(ctx context.Context, client *Client, result *Actiona
 		if client == nil || client.client == nil {
 			continue
 		}
-		coveredWanted := ok && claim.PRNumber > 0 && !claim.MergedPR
+		// A never-merge claim earns neither the covered-by-PR label nor its
+		// Development-sidebar link (hivecommons/hive#25907): the PR can
+		// never deliver the work, so the issue is not covered by it.
+		coveredWanted := ok && claim.PRNumber > 0 && !claim.MergedPR && !claim.NeverMerges
 		if !linksDeferred && coveredWanted && (claim.PRRepo == "" || strings.EqualFold(claim.PRRepo, issue.Repo)) {
 			// Every claim that earns the covered-by-PR label also gets its
 			// Development-sidebar link (hivecommons/hive#11888), whether the

@@ -14,6 +14,9 @@ func TestReasonCoveringPR(t *testing.T) {
 		{"open PR #7 covers it (PR at 085-needs-decision)", 7},
 		{"open PR #99 addresses part of it (references it without a closing keyword; PR at 050-review-pending)", 99},
 		{"open PR covers it", 0},
+		// hivecommons/hive#25907: the never-merge reason names its PR but is
+		// not a cover, so no row may ride it as a blocker.
+		{"never-merge PR #197 references it (a draft or a never-merge marker); the issue is still workable", 0},
 		{"parked on a person: stage/045-needs-decision", 0},
 		{"", 0},
 		{"open PR #0 covers it", 0},

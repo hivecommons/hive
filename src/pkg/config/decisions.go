@@ -165,6 +165,13 @@ type DelegateDecisionConfig struct {
 	// on the branch ends the wait immediately. A Go duration string;
 	// default 6h.
 	AuthorSilenceTimeout string `yaml:"author_silence_timeout,omitempty" json:"author_silence_timeout,omitempty"`
+	// PreviewBudget (`decisions.delegate.preview_budget`) bounds how long the
+	// "Let hive decide" preview (POST .../decide-delegated/plan) holds a
+	// request open while the hive reads the item from the forge. Past it the
+	// preview answers "still reading" and the dashboard asks again, joining
+	// the read already in flight, so the dialog never sits on a silent
+	// spinner. A Go duration string; default 3s.
+	PreviewBudget string `yaml:"preview_budget,omitempty" json:"preview_budget,omitempty"`
 	// RequiresHumanDefaultApprove (`decisions.delegate.requires_human_default_approve`)
 	// extends the delegate's default-approve to a PR the review swarm parked
 	// on `requires_human` with nothing left to answer: zero findings and no
@@ -250,6 +257,22 @@ func (c DelegateDecisionConfig) AuthorSilenceTimeoutDuration() time.Duration {
 	d, err := time.ParseDuration(strings.TrimSpace(c.AuthorSilenceTimeout))
 	if err != nil || d <= 0 {
 		return DefaultDelegateDecisionAuthorSilenceTimeout
+	}
+	return d
+}
+
+// DefaultDelegateDecisionPreviewBudget is the preview_budget default: how
+// long the "Let hive decide" preview waits for the forge before it answers
+// "still reading".
+const DefaultDelegateDecisionPreviewBudget = 3 * time.Second
+
+// PreviewBudgetDuration parses PreviewBudget, falling back to the default
+// when unset or unparsable (a bad value must not make every preview read as
+// slow, or hold the dialog open without bound).
+func (c DelegateDecisionConfig) PreviewBudgetDuration() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(c.PreviewBudget))
+	if err != nil || d <= 0 {
+		return DefaultDelegateDecisionPreviewBudget
 	}
 	return d
 }

@@ -83,7 +83,7 @@ Gates, in order; the first failure is the `gfi skip reason=…` logged:
 |---|---|
 | Pull request wearing the issue shape | `pull-request` |
 | Live claimant (`hive:claim`, assignee) | `claimed`, `assigned` |
-| An open PR already references the issue, or the enumeration set it aside because a pull request covers it (a `claimed_by_pr` row that still wears the label) | `linked-pr` |
+| An open PR already references the issue, or the enumeration set it aside because a pull request covers it (a `claimed_by_pr` row that still wears the label); a draft or `do-not-merge` PR does not count ([#25907](https://github.com/hivecommons/hive/issues/25907)) | `linked-pr` |
 | Hard-suppress label (`needs-human`, `stage/045-needs-decision`, a pre-045 `stage/085-needs-decision`, `needs-spec`, or the retired `needs-direction` / `needs-decision`) — always excluded, whatever `exclude_labels` says; `needs-human` next to `approved-direction` still excludes ([#12680](https://github.com/hivecommons/hive/issues/12680)) | `hard-suppress:<label>` |
 | Any `hive/claimed-by-*` label (always excluded) | `excluded-label:<label>` |
 | Excluded label (`kind/epic`, `epic`, `meta`, `meta-tracker`, `tracker`, `roadmap`, `security`, `blocked`, `hold`, `wontfix`, `duplicate`, `hive/in-progress`, `hive/claimed-by-*`, the hive's own `hive/advisory` / `hive/selfreport` / `hive/sentinel` / `hive/fleet` reports, …) | `excluded-label:<label>` |
