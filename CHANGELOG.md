@@ -11,6 +11,47 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.374.2)
+
+### Fixed
+
+- The clanker autoscaler, which sizes a fleet's ClankeR worker Deployments, now lives in the repository (`src/deploy/clanker-autoscaler/`, with tests and an operator guide) instead of only as an unreviewed ConfigMap on a cluster, and no longer makes the five mistakes measured on a live fleet: it refuses to manage a Deployment a KEDA `ScaledObject` or HPA also targets, holds roles on unreadable or stale reads instead of scaling on raw board counts, bounds lane depths relative to the board, adds at most one bounded step per decision, and waits for a pool to be at least 85 percent busy before adding workers. Operators already running it must re-apply its Role (it now reads `scaledobjects.keda.sh` and `horizontalpodautoscalers.autoscaling`) and delete or pause any `ScaledObject` on a managed role (#26122).
+- The role-work issue lane (`GET /api/contribute/role-work`) no longer discards the operator's queue pin: the lane re-sorted its listing with a total order after applying the pin, so an issue dragged to the front of the ready-work queue on the Operations tab was listed wherever its rank put it. The pin is now the top key of the listing, as it already was for the websocket task selector, so a pinned issue leads the lane in the operator's order while everything behind it keeps the shared end-user/priority/age order; a pinned item the lane withholds still stays withheld ([hivecommons/hive#26235](https://github.com/hivecommons/hive/issues/26235)).
+- The verify-close sweep no longer reports a GitHub API critical-reserve refusal as "issue unreadable, not closing" ([#26290](https://github.com/hivecommons/hive/issues/26290)). Below the critical floor the transport refuses every candidate's read the same way, and the resulting warning fired once per issue — 18 self-reports in ten minutes on one hive — whenever the hour's budget ran low; the sweep now logs the deferral at Debug and retries on the next cycle, the same stand-down the legacy decision-label retirement already uses.
+- **A failed advisory-digest scan no longer creates a fresh digest comment** ([#26304](https://github.com/hivecommons/hive/issues/26304)). When the search for the hive's existing digest comment failed — on the reporting hive, the GitHub API critical reserve refused the comment-list read with a reset seconds away — the digest post fell through to *creating a new comment* and warned "could not search for existing digest comment, creating new" on every cycle (7 times in 10 minutes there), risking the duplicate-comment runaway this path already guards against. The cycle now fails with the scan error and retries on the next cycle, and a transport pacing refusal (critical reserve, caution-window shed, or discretionary-read budget) is classified as a rate limit rather than an App auth failure, so it no longer fires permission-classification round-trips while the API budget is already spent.
+- Claim escalation now counts the replicas of one agent lane (`scanner`, `scanner-2`, `scanner-3`) as one holder, so an issue that several replicas each claimed with nothing moving is labelled `needs-human` after `escalate_after_claims` claims in total, not after that many claims by every single replica (#26334).
+
+### Security
+
+- `create-lxc.sh` no longer echoes the new LXC container's root SSH password to the operator's terminal, and no longer prints a ready-to-paste `sshpass -p <password>` line for the bootstrap follow-up ([#26048](https://github.com/hivecommons/hive/issues/26048)). The password previously landed in terminal scrollback, session capture and shell history long after bootstrap, and the suggested command carried it in the Proxmox host's process list (`ps`) for the length of the call, where any other local user on the hypervisor could read it. The summary line now names the auth mode without the value, the suggested command reads the password at a hidden `read -rs` prompt into a `0600` file under `umask 077` — so it is never typed on a command line — invokes `sshpass -f` on that file and removes it after use, and the printed warning points at the key-only `--no-password --ssh-key` mode the script already implements.
+
+## 2026-12-23 (v6.374.1)
+
+### Changed
+
+- docs: correct stale v5 release-line status in ROADMAP and CONTRIBUTING (#26088)
+
+## 2026-12-23 (v6.374.0)
+
+### Added
+
+- An owner can now accept Copilot Fusion relays in the Model Filter without accepting every backend's `auto` model: a `copilot` relay that reports the model `auto` is also checked against `hub.contribute_allow_models` (and the contributor's model exception) as `copilot-fusion-<tier>`, for example `copilot-fusion-high`, or `copilot-fusion-unknown` when it declares no tier. The launcher preview `GET /api/contribute/check` takes the tier as the new optional `fusion_tier` parameter. Hives that already list `auto` accept what they accepted before ([#26313](https://github.com/hivecommons/hive/issues/26313)).
+
+### Fixed
+
+- The dashboard's issue-activity rollup losing its GitHub connection (connection reset, unexpected EOF or a timeout) is now reported as a transient GitHub fetch instead of filing an `unclassified_error_repeated` self-report; the rollup already keeps its last snapshot and retries next refresh ([#26231](https://github.com/hivecommons/hive/issues/26231)).
+- The Activity monitor's "Waiting on you" count, badge and `waiting_on_you` flag now include a pull request whose recorded approval already took effect but which the merge gate then holds on a failed or cancelled workflow run, so an approved PR no longer sits unseen behind "Queued for merge" (#26335).
+
+## 2026-12-23 (v6.373.0)
+
+### Added
+
+- **Merge trains drain: the front yields** ([#26258](https://github.com/hivecommons/hive/issues/26258)). On a base under the current-base rule one pull request at a time brings its branch up to date, and that slot was sticky: its holder kept it while parked for a person's decision or after its author pushed again, and every ready pull request waited behind it (38 of them for up to 127 minutes, and 18 for up to 216, on the hive that reported it). The slot is now held only by a pull request that can use it. A front that is parked at a repair or decision stage, red, a person's to merge, pushed to by anyone but the hive's own refresh, or not merged within `auto_merge.merge_train.front_green_within` (default `45m`) gives it up on the next evaluation, one INFO line `merge train front yielded` says who yielded, why and who took over, and the pull request rejoins behind the ready members without losing its age. A pull request that is not ready is never chosen, and a waiting one that stopped being ready is passed over. Ready members are ordered by one comparator (priority class, oldest, arrival). Fronts of trains with disjoint files may refresh side by side up to `auto_merge.merge_train.max_concurrent_refreshes` per base (default `1`, unchanged behaviour; always 1 where GitHub requires up-to-date branches). The 30-minute bound on a seat that follows the hive's own refresh is now `auto_merge.merge_train.refreshed_seat_window`, and `auto_merge.merge_train.skip_disjoint_refresh` (default off) lets a head merge as tested when the base moved only in files it does not touch. A pull request that overlaps no other is in no train: it merges on its own when it is current, and when it waits for a refresh slot its row names the limit (`base-refresh:refresh-slots-in-use`, or `base-refresh:github-requires-current-branch` where GitHub requires up-to-date branches) instead of a pull request it has nothing to do with. With `skip_disjoint_refresh` off a base under the hive's own current-base rule still merges one pull request per CI cycle, and raising `max_concurrent_refreshes` does not change that. A ready pull request outside a train also merges past that train's front when the front is green on its refresh; the front keeps its slot and goes first after `auto_merge.merge_train.front_max_passes` such merges in a row (default `3`).
+
+### Fixed
+
+- Stopping the Discord bot while a poll is in flight no longer counts as a failed poll. The cancelled request was recorded as an ordinary poll failure, which cleared a held authorization rejection from the `notification_delivery` health check and `hive_notification_auth_rejected`, and logged a misleading `discord poll failed` warning ([#26339](https://github.com/hivecommons/hive/issues/26339)).
+
 ## 2026-12-23 (v6.372.0)
 
 ### Added

@@ -180,7 +180,7 @@ func TestHiveAuthoredReworkIsOfferedOnTheLane(t *testing.T) {
 	}
 	// The claim-time re-check agrees with the listing.
 	for n, want := range map[int]bool{hiveReworkConflict: true, hiveReworkHealthy: false, hiveReworkForged: false} {
-		if _, got := s.claimInAuthorOwnedReworkLane(context.Background(), "scanner", oneFixerRepo, n); got != want {
+		if _, got, _ := s.claimInAuthorOwnedReworkLane(context.Background(), "scanner", oneFixerRepo, n); got != want {
 			t.Fatalf("claim-time admission of #%d = %v, want %v", n, got, want)
 		}
 	}
