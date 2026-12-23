@@ -276,8 +276,8 @@ type clankerRoleWorkWithheld struct {
 	// disabled_repo, ...), the same vocabulary the Withheld panel and
 	// withheldReasonLabel carry. For a stage-070 fixing PR it is the fixing
 	// lane's own `fixing_*` code (fixing_shared_ci_incident,
-	// fixing_fork_not_pushable, fixing_author_engaged, fixing_already_taken,
-	// fixing_no_fixable_signal, ...), which describes a PR's remediation, not
+	// fixing_fork_not_pushable, fixing_author_engaged, fixing_human_author,
+	// fixing_already_taken, fixing_no_fixable_signal, ...), which describes a PR's remediation, not
 	// an issue claim; those rows carry their own Short/Detail, so a client
 	// must not assume one vocabulary across every source.
 	Reason string `json:"reason"`

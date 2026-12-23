@@ -282,6 +282,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		fixingWithheldInfraGate:                     cardBandNotWork,
 		fixingWithheldForkUnpushable:                cardBandNotWork,
 		fixingWithheldAuthorEngaged:                 cardBandNotWork,
+		fixingWithheldHumanAuthor:                   cardBandNotWork,
 		fixingWithheldBotAuthor:                     cardBandNotWork,
 		fixingWithheldNoFixableSignal:               cardBandNotWork,
 		withheldReasonPRSuperseded:                  cardBandDecide,

@@ -364,8 +364,8 @@ func withheldFilteredKey(reason string) string {
 		// A stage-070 pull request somebody is fixing right now.
 		return filterInFlight
 	case fixingWithheldSharedCI, fixingWithheldBaseRed, fixingWithheldInfraGate, fixingWithheldCINotReady,
-		fixingWithheldForkUnpushable, fixingWithheldAuthorEngaged, fixingWithheldBotAuthor, fixingWithheldHeld,
-		fixingWithheldNoFixableSignal:
+		fixingWithheldForkUnpushable, fixingWithheldAuthorEngaged, fixingWithheldHumanAuthor, fixingWithheldBotAuthor,
+		fixingWithheldHeld, fixingWithheldNoFixableSignal:
 		// A stage-070 pull request no fixer may take: not the hive's to
 		// repair, or nothing on it to repair yet.
 		return filterExcluded

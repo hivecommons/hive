@@ -947,7 +947,7 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandHumanHold, code, "A maintainer put a hold label on it; it moves when the hold is released.")
 	case fixingWithheldSharedCI, fixingWithheldBaseRed, fixingWithheldCINotReady:
 		return cardBand(cardBandQueued, code, "No push can repair its red right now; it comes back to the fixing lane on its own.")
-	case fixingWithheldInfraGate, fixingWithheldForkUnpushable, fixingWithheldAuthorEngaged, fixingWithheldBotAuthor, fixingWithheldNoFixableSignal:
+	case fixingWithheldInfraGate, fixingWithheldForkUnpushable, fixingWithheldAuthorEngaged, fixingWithheldHumanAuthor, fixingWithheldBotAuthor, fixingWithheldNoFixableSignal:
 		return cardBand(cardBandNotWork, code, "It is not a fix the hive's workers can make, so the fixing lane does not offer it.")
 	case withheldReasonPRSuperseded:
 		return cardBand(cardBandDecide, code, "A fixer reported it as superseded by a merged pull request; close it or say what is left.")

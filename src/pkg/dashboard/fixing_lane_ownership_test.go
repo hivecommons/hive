@@ -702,6 +702,9 @@ func TestFixingWithheldReasonsAreRegistered(t *testing.T) {
 		it.AuthorKind = authorKindHuman
 		it.Claimant = &StageTrackerClaimant{Kind: claimantKindPerson, Login: it.Author}
 	})
+	add(fixingWithheldHumanAuthor, func(it *StageTrackerItem) {
+		it.AuthorKind = authorKindHuman
+	})
 	add(fixingWithheldBotAuthor, func(it *StageTrackerItem) { it.Author, it.AuthorKind = "dependabot[bot]", "" })
 	add(fixingWithheldHeld, func(it *StageTrackerItem) { it.OnHold = true })
 	add(fixingWithheldTaken, func(it *StageTrackerItem) { it.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2} })

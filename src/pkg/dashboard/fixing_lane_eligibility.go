@@ -119,8 +119,8 @@ const (
 // fixingWithheldReasons is every withheld code the fixing lane can emit.
 var fixingWithheldReasons = []string{
 	fixingWithheldSharedCI, fixingWithheldBaseRed, fixingWithheldInfraGate, fixingWithheldCINotReady,
-	fixingWithheldForkUnpushable, fixingWithheldAuthorEngaged, fixingWithheldBotAuthor, fixingWithheldHeld,
-	fixingWithheldTaken, fixingWithheldNoFixableSignal,
+	fixingWithheldForkUnpushable, fixingWithheldAuthorEngaged, fixingWithheldHumanAuthor, fixingWithheldBotAuthor,
+	fixingWithheldHeld, fixingWithheldTaken, fixingWithheldNoFixableSignal,
 }
 
 // Length caps for the contributor-influenced text the lane hands a worker.
@@ -273,6 +273,19 @@ func fixingLaneVerdictFor(it StageTrackerItem) fixingLaneVerdict {
 	if stageTrackerFixingAuthorEngaged(it) {
 		v.Withheld, v.WithheldShort = fixingWithheldAuthorEngaged, "author is working on it"
 		v.WithheldDetail = "the PR's author is a person who pushed the current head or holds it, so the lane does not race them"
+		return v
+	}
+	// A person opened this PR and the hive has not adopted it: the hive does
+	// not push to PRs it did not author (the scanner policy's rule 8 — a
+	// follow-up commit's sign-off does not survive a squash attributed to
+	// the PR author), so the row waits for the adoption path (stage/074),
+	// the approved route onto these PRs, instead of a lane worker. An
+	// engaged author is named above with the more specific code; the hive's
+	// own copy of an adopted original never reaches here (it is skipped as
+	// superseded upstream in clankerFixingLaneItems).
+	if it.AuthorKind == authorKindHuman {
+		v.Withheld, v.WithheldShort = fixingWithheldHumanAuthor, "human-authored"
+		v.WithheldDetail = "a person opened this PR; the hive does not push to PRs it did not author unless an operator adopts it (stage/074)"
 		return v
 	}
 	if owner := stageTrackerFixingOtherOwner(it); owner != "" {

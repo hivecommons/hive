@@ -242,8 +242,9 @@ offers, in ONE order:
   `conflicting`, `not-mergeable`, `label:needs-rebase` and any reason that
   says "conflict" are a conflict; `reviewer-verdict:changes_requested` is a
   review ask. A 070 row the lane cannot hand a fixer (a shared-CI incident,
-  external CI, a red base, a fork without maintainer edits, an engaged human
-  author, a foreign bot, an operator hold, or one somebody holds right now)
+  external CI, a red base, a fork without maintainer edits, a human author —
+  engaged or not, until an operator adopts the PR, `fixing_human_author` — a
+  foreign bot, an operator hold, or one somebody holds right now)
   is reported in `withheld` with its `fixing_*` reason, never silently
   dropped. The `fixing_*` codes are part of the same registered withheld
   vocabulary as the issue ladder's and the reviewer lane's codes.
@@ -276,8 +277,10 @@ offers, in ONE order:
   counts as in flight: the rework is owed again and the item is offered.
   A head the hive's own rebase loop still has in hand stays withheld; a loop
   that gave up does not withhold it.
-  External contributors' PRs are never carried here: they stay on the nudge
-  path's comment-only route and behind an explicit operator Adopt;
+  External contributors' PRs are never offered here: they stay on the nudge
+  path's comment-only route and behind an explicit operator Adopt, and the
+  lane reports them withheld (`fixing_human_author`) rather than handing a
+  worker the PR;
 - for the scanner only, claimed-stage issues (`stage/020-claimed`,
   `stage/030-pr-in-progress`) whose claim is no longer live
   (`source: stale_claim`), taken back through the claim registry's own TTL and
