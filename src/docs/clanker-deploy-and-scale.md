@@ -61,16 +61,19 @@ review:
 git clone --branch v6 https://github.com/hivecommons/hive.git
 cd hive
 mkdir -p ~/.config/hive
-(umask 077; printf '%s\n' '<github-token>' > ~/.config/hive/reviewer-token)
-(umask 077; printf '%s\n' '<github-token>' > ~/.config/hive/scanner-token)
+read -rs token   # paste the GitHub token for <login>, then press Enter
+(umask 077; printf '%s\n' "$token" > ~/.config/hive/reviewer-token)
+(umask 077; printf '%s\n' "$token" > ~/.config/hive/scanner-token)
+unset token
 echo 'HIVE_URL=https://<your-hive-url>' > ~/.config/hive/reviewer-farm.env
 printf '%s\n' 'HIVE_URL=https://<your-hive-url>' 'HIVE_SCANNER_REST_SOURCES=*' \
   > ~/.config/hive/scanner-worker.env
 ```
 
-`HIVE_SCANNER_REST_SOURCES=*` lets the scanner worker take every kind of
-scanner work. Leave it out if you also run scanner relays (see
-[Relays](#relays-instead-of-farm-workers)).
+`read -rs` takes the token from the keyboard, not the command line, so it never
+lands in the shell history. `HIVE_SCANNER_REST_SOURCES=*` lets the scanner
+worker take every kind of scanner work. Leave it out if you also run scanner
+relays (see [Relays](#relays-instead-of-farm-workers)).
 
 **4. Check that the hive admits you, then start one worker of each.**
 
@@ -144,9 +147,8 @@ HIVE_AGENT_ROLE=reviewer hivectl relay start <review-relay>
 
 A relay that asks for `reviewer` needs the `reviewer` grant from step 1 of the
 quick start. The full steps for the owner and the contributor, the Kubernetes
-form, and the refusals a relay can print are in the section "Run two or more
-ClankeRs with different roles under one login" of
-[Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md).
+form, and the refusals a relay can print are in
+[Run two or more ClankeRs with different roles under one login](clanker-hive-agent-roles.md#run-two-or-more-clankers-with-different-roles-under-one-login).
 
 ## Scale up
 
@@ -157,24 +159,28 @@ this order.
 | --- | --- | --- |
 | Replicas per role | `--workers N`, `--count N`, or the replica count of your Deployment | One worker holds one item at a time. |
 | `max_runners` | on the grant in `hub.clanker_agent_grants` | The most relays of that role the login may have connected, and the most items its farm workers may hold claimed together. A claim over the cap is refused with `429 at_cap`. `0` or omitted means no cap. |
-| Tier limits (relays only) | `hub.tier_limits.<tier>` with `max_concurrent`, `max_per_hour`, `max_per_day` | How many tasks one account may hold at once, per hour and per day. Defaults for `trusted`: 5, 30, 200. `0` means unlimited. |
+| Tier limits (ordinary relays only) | `hub.tier_limits.<tier>` with `max_concurrent`, `max_per_hour`, `max_per_day` | How many tasks one account's ordinary relay sessions may hold at once, per hour and per day. Defaults for `trusted`: 5, 30, 200. `0` means unlimited. Not metered for a ClankeR agent holding a granted role: it is bounded by `max_runners` alone. |
 | Verdict grant repositories | `review.external_verdicts.grants[].repos` | A reviewer is offered only pull requests in repositories its grant covers. |
 | Verdict rate limit | `review.external_verdicts.reviews_per_runner_per_hour` (default 6) and `reviewer_limit_per_hour` (default 30) | Verdicts per hour for the login: `max_runners` x perspectives x `reviews_per_runner_per_hour`. With no `max_runners` on the reviewer grant the login gets only the base 30 an hour, about 6 full reviews. |
 | Per pull request limit | `review.external_verdicts.pr_reviews_per_hour` (default 3) | Full reviews of one pull request per hour, across all reviewers. |
 | Poll interval | `HIVE_REVIEWER_FARM_POLL_SEC`, `HIVE_SCANNER_POLL_SEC` (default 60) | How long an idle worker waits before it asks again. |
 
-**All relays under one login share one account's tier limits.** Twenty scanner
-relays under a `trusted` login still hold 5 tasks between them: the other 15
-stay connected and idle. Raise `hub.tier_limits.<tier>.max_concurrent` (and the
-hourly and daily values) for that tier before adding relays. Farm workers are
-not metered by tier limits; they are bounded by `max_runners`.
+**A granted ClankeR fleet is sized by its grants, not by tier limits.** A relay
+admitted through a `hub.clanker_agent_grants` grant (the quick start's reviewer
+and scanner) is neither refused by nor counted against `hub.tier_limits`, so
+its bound is `max_runners` alone
+([#26134](https://github.com/hivecommons/hive/pull/26134) made it so). Tier
+limits still meter the login's ordinary relay sessions — general work, or a
+delegated role run without a Clanker agent grant — and all of those under one
+login share one account's row: twenty ordinary scanner relays under a
+`trusted` login still hold 5 tasks between them, and the other 15 stay
+connected and idle. Raise `hub.tier_limits.<tier>.max_concurrent` (and the
+hourly and daily values) for that tier before adding ordinary relays. Farm
+workers are bounded by `max_runners`.
 
-Changing soon: [#26134](https://github.com/hivecommons/hive/pull/26134) stops
-counting granted ClankeR relays against the tier limits, which leaves
-`max_runners` as their bound.
-[#26100](https://github.com/hivecommons/hive/pull/26100) makes a verdict grant
-with no `repos` cover every managed repository; today an empty list covers
-nothing.
+Changing soon: [#26100](https://github.com/hivecommons/hive/pull/26100) makes
+a verdict grant with no `repos` cover every managed repository; today an empty
+list covers nothing.
 
 ### On Kubernetes
 
@@ -296,12 +302,12 @@ seconds by default).
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| Relays sit idle and log `already at this hive's concurrent task limit for your level` | The tier limit is per account, and every relay under the login shares it. | Raise `hub.tier_limits.<tier>.max_concurrent` (and `max_per_hour`, `max_per_day`) for the login's tier. Adding relays does not help. [#26134](https://github.com/hivecommons/hive/pull/26134) removes this limit for granted ClankeR relays. |
+| Ordinary relays sit idle and log `already at this hive's concurrent task limit for your level` | The tier limit is per account, and every ordinary relay session under the login shares it. A ClankeR agent holding a granted role does not log this: since [#26134](https://github.com/hivecommons/hive/pull/26134) it is bounded by `max_runners` alone. | Raise `hub.tier_limits.<tier>.max_concurrent` (and `max_per_hour`, `max_per_day`) for the login's tier, or grant the role so its relays run as ClankeR agents. Adding relays does not help. |
 | Reviewers log `skipped owner/name#N: another holder has it in the hive` over and over, and several wait on the same pull request | Workers are running an old copy of the worker scripts that does not skip rows another worker holds or spread workers across the lane. | Update the checkout and restart the workers, or replace the pods (see [Operate](#operate)). An occasional line is normal: it is a lost race, and the worker takes the next row. |
 | Pull requests are listed under `withheld` with reason `review_not_granted` | The login's verdict grant does not cover that repository. | Add the repository, `owner/*` or `@managed` to `repos` in `review.external_verdicts.grants`. |
 | A scale-up is undone a few minutes later, or never takes effect | Two scalers own the same Deployment. | Keep one. To keep a KEDA ScaledObject but stop it acting: `kubectl annotate scaledobject <name> -n <namespace> autoscaling.keda.sh/paused=true --overwrite`. |
 | The autoscaler logs `lane unavailable` or `implausible offerable_total=N (> M)` | The lane really offers more than `LANE_OFFERABLE_SANE_MAX`, so the reading is thrown away. | Set `LANE_OFFERABLE_SANE_MAX` above your largest real backlog. [#26129](https://github.com/hivecommons/hive/pull/26129) replaces the fixed bound with one relative to the board. |
-| Workers log `could not claim ...` with HTTP `000` or `500` | The hive is not answering in time. `000` is no answer at all. | Check `curl -sS https://<your-hive-url>/api/health`. Do not add workers: they add load, and the ones you have back off and retry by themselves. See [When a worker route fails](clanker-hive-agent-roles.md#when-a-worker-route-fails). [#26102](https://github.com/hivecommons/hive/pull/26102) shortens one cause, long file-lock waits. |
+| Workers log `could not claim ...` with HTTP `000` or `500` | The hive is not answering in time. `000` is no answer at all. | Check `curl -sS https://<your-hive-url>/api/health`. Do not add workers: they add load, and the ones you have back off and retry by themselves. See [When a worker route fails](clanker-hive-agent-roles.md#when-a-worker-route-fails). One cause, a long wait on the hive's integration-journal file lock, has been bounded to 2 seconds since [#26102](https://github.com/hivecommons/hive/pull/26102). |
 | Claims are refused with `429` and `status: "at_cap"` | The login already holds `max_runners` claims for that role. | Raise `max_runners` on the grant, or run fewer workers. |
 | Verdicts are refused with `429` and `status: "rate_limited"` | The login's hourly verdict limit is used up. | Set `max_runners` on the reviewer grant to the real fleet size, or raise `reviews_per_runner_per_hour`. |
 | Two pull requests are opened for one issue | Known gap: assigning an issue to the hive owner does not keep agents that run under the owner's login off it. | Tracked in [#25983](https://github.com/hivecommons/hive/issues/25983). |
