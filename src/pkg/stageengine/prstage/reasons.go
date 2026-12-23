@@ -274,6 +274,11 @@ const (
 	// repository, which GitHub would close on merge (hivecommons/hive#15025).
 	// The rest is `#N`.
 	ClosingKeywordTargetsPRReasonPrefix = "closing-keyword-targets-pr:"
+	// ClosingContradictionCommitReasonPrefix: a commit message on the head
+	// closes #N and the PR body says #N stays open or is partial, so GitHub
+	// would close #N on merge (hivecommons/hive#26452). The rest is `#N`;
+	// a reworded commit message or a body edit clears it.
+	ClosingContradictionCommitReasonPrefix = "closing-contradiction-commit:"
 )
 
 // HumanMergeReason codes: why a PR parked at 090 ready-for-human-merge
@@ -397,11 +402,18 @@ func ClosingKeywordTargetsPRReason(number int) string {
 	return ClosingKeywordTargetsPRReasonPrefix + "#" + strconv.Itoa(number)
 }
 
-// ParseClosingLinkReason splits a ClosingContradictionReason or a
-// ClosingKeywordTargetsPRReason into its prefix and number. ok is false for
-// any other reason.
+// ClosingContradictionCommitReason formats the refusal for a commit message
+// that closes issue while the PR body says it stays open:
+// `closing-contradiction-commit:#195`.
+func ClosingContradictionCommitReason(issue int) string {
+	return ClosingContradictionCommitReasonPrefix + "#" + strconv.Itoa(issue)
+}
+
+// ParseClosingLinkReason splits a ClosingContradictionReason, a
+// ClosingContradictionCommitReason or a ClosingKeywordTargetsPRReason into
+// its prefix and number. ok is false for any other reason.
 func ParseClosingLinkReason(reason string) (prefix string, number int, ok bool) {
-	for _, p := range []string{ClosingContradictionReasonPrefix, ClosingKeywordTargetsPRReasonPrefix} {
+	for _, p := range []string{ClosingContradictionReasonPrefix, ClosingContradictionCommitReasonPrefix, ClosingKeywordTargetsPRReasonPrefix} {
 		rest, found := strings.CutPrefix(reason, p+"#")
 		if !found {
 			continue
