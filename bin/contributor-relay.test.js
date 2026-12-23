@@ -25986,9 +25986,12 @@ test('#26397 a git credential helper with an empty password declares no credenti
       '    echo "password="\n' +
       '    ;;\n' +
       'esac\n');
-    const relay = loadRelay({ backend: 'copilot', env: { HIVE_GIT_CREDENTIAL_HELPER: helper } });
+    // loadRelay restores process.env after the load, so the probe is handed
+    // the same environment the relay loaded with.
+    const env = { HIVE_GIT_CREDENTIAL_HELPER: helper };
+    const relay = loadRelay({ backend: 'copilot', env });
     try {
-      assert.strictEqual(relay.ownsGitHubCredential(), false);
+      assert.strictEqual(relay.ownsGitHubCredential(env), false);
       assert.ok(relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'),
         `the relay must declare it holds no credential: ${JSON.stringify(relay.RELAY_CAPABILITIES)}`);
       assert.ok(relay.detectCapabilities().relay_capabilities.includes('no_own_github_credential_v1'),
@@ -26002,9 +26005,12 @@ test('#26397 a helper holding a token declares nothing', () => {
   try {
     const helper = path.join(dir, 'git-credential-hive');
     fs.writeFileSync(helper, '#!/bin/sh\necho "password=ghp_exampletoken"\n');
-    const relay = loadRelay({ backend: 'copilot', env: { HIVE_GIT_CREDENTIAL_HELPER: helper } });
+    // loadRelay restores process.env after the load, so the probe is handed
+    // the same environment the relay loaded with.
+    const env = { HIVE_GIT_CREDENTIAL_HELPER: helper };
+    const relay = loadRelay({ backend: 'copilot', env });
     try {
-      assert.strictEqual(relay.ownsGitHubCredential(), true);
+      assert.strictEqual(relay.ownsGitHubCredential(env), true);
       assert.ok(!relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'),
         `a relay with a credential must not declare otherwise: ${JSON.stringify(relay.RELAY_CAPABILITIES)}`);
     } finally { teardown(relay); }
@@ -26012,9 +26018,10 @@ test('#26397 a helper holding a token declares nothing', () => {
 });
 
 test('#26397 a token in the environment counts as a credential even without a helper', () => {
-  const relay = loadRelay({ backend: 'copilot', env: { GH_TOKEN: 'ghp_exampletoken' } });
+  const env = { GH_TOKEN: 'ghp_exampletoken' };
+  const relay = loadRelay({ backend: 'copilot', env });
   try {
-    assert.strictEqual(relay.ownsGitHubCredential(), true);
+    assert.strictEqual(relay.ownsGitHubCredential(env), true);
     assert.ok(!relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'));
   } finally { teardown(relay); }
 });
@@ -26025,7 +26032,7 @@ test('#26397 no helper and no token env is cannot-tell, never a declaration', ()
   // "cannot tell" — this pins that that silence is not a declaration.
   const relay = loadRelay({ backend: 'copilot' });
   try {
-    assert.strictEqual(relay.ownsGitHubCredential(), null);
+    assert.strictEqual(relay.ownsGitHubCredential({ HIVE_GIT_CREDENTIAL_HELPER: path.join(relay.__tmpDir, 'no-git-credential-helper') }), null);
     assert.ok(!relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'),
       `a relay that cannot tell must not declare: ${JSON.stringify(relay.RELAY_CAPABILITIES)}`);
   } finally { teardown(relay); }

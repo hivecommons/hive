@@ -23,7 +23,7 @@ import (
 //
 // Since hivecommons/hive#26397 the same lending covers a relay that holds no
 // GitHub credential of its own even when its login may push: such a relay
-// declares so (capNoOwnGitHubCredential), is never handed a non-lent fix-pr
+// declares so (capNoOwnGitHubPush), is never handed a non-lent fix-pr
 // it could not deliver, and in fallback mode does not wait out the hour for
 // a pusher it can never be.
 
@@ -31,11 +31,11 @@ const (
 	// capFixLentPush: the relay keeps a lent key apart from its primary
 	// task's key and pushes with it ($HIVE_FIX_PUSH).
 	capFixLentPush = "fix_lent_push_v1"
-	// capNoOwnGitHubCredential: the relay holds no GitHub credential of its
+	// capNoOwnGitHubPush: the relay holds no GitHub credential of its
 	// own — its git credential helper answers an empty password, so a push
 	// the hub expects the contributor's own login to make is refused
 	// (hivecommons/hive#26397).
-	capNoOwnGitHubCredential = "no_own_github_credential_v1"
+	capNoOwnGitHubPush = "no_own_github_credential_v1"
 	// fixLentPushWait is how long a PR waits for a relay that can push with
 	// its own login before fallback mode lends it.
 	fixLentPushWait = time.Hour
@@ -97,7 +97,7 @@ func relaySupportsFixLentPush(c *ContributorConnection) bool {
 // to hold one. Like every capability this is a self-report that gates
 // routing, never a trust signal.
 func relayLacksOwnGitHubCredential(c *ContributorConnection) bool {
-	return c != nil && c.capabilities != nil && c.capabilities.DeclaresCapability(capNoOwnGitHubCredential)
+	return c != nil && c.capabilities != nil && c.capabilities.DeclaresCapability(capNoOwnGitHubPush)
 }
 
 // fixRepoOnGitHub reports whether repo is served by GitHub, so a GitHub push
@@ -267,7 +267,10 @@ func (h *ContributeWSHub) fixTakeFor(ctx context.Context, c *ContributorConnecti
 		}
 		return fixTakeNo
 	}
-	if noCredential {
+	// A PR that is gone still reads as takeable, so that dropClosedFixes
+	// takes it out of the queue before anything is handed out. Refusing it
+	// here would keep it queued on a hive whose relays all lack a credential.
+	if noCredential && !h.fixPRGone(repo, number) {
 		return lent()
 	}
 	return fixTakeOwn // allowed, or unchecked

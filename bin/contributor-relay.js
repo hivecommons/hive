@@ -2225,10 +2225,10 @@ function detectRelayVersion() {
 // actionable (hivecommons/hive#26397): it is declared as the
 // no_own_github_credential_v1 capability so the hub never hands this relay a
 // non-lent fix-pr it could never push.
-function ownsGitHubCredential() {
-  if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) return true;
-  const helper = process.env.HIVE_GIT_CREDENTIAL_HELPER ||
-    path.join(process.env.HOME || require('os').homedir() || '', '.git-credential-hive');
+function ownsGitHubCredential(env = process.env) {
+  if (env.GH_TOKEN || env.GITHUB_TOKEN) return true;
+  const helper = env.HIVE_GIT_CREDENTIAL_HELPER ||
+    path.join(env.HOME || require('os').homedir() || '', '.git-credential-hive');
   let raw;
   try {
     raw = fs.readFileSync(helper, 'utf8');

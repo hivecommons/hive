@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -32,7 +33,7 @@ func newNoCredHub(t *testing.T, mode string) *lentPushHub {
 	lp.hub.mu.Lock()
 	delete(lp.hub.connections, lp.reader.connID)
 	lp.hub.mu.Unlock()
-	lp.reader = fixConn(lp.hub, "writer", fixCaps(capFixPRInterrupt, capFixLentPush, capNoOwnGitHubCredential), time.Now())
+	lp.reader = fixConn(lp.hub, "writer", fixCaps(capFixPRInterrupt, capFixLentPush, capNoOwnGitHubPush), time.Now())
 	return lp
 }
 
@@ -139,7 +140,7 @@ func TestFixNoOwnCredentialTakeRules(t *testing.T) {
 			}
 			caps := []string{capFixPRInterrupt, capFixLentPush}
 			if tc.declares {
-				caps = append(caps, capNoOwnGitHubCredential)
+				caps = append(caps, capNoOwnGitHubPush)
 			}
 			c := fixConn(lp.hub, "writer", fixCaps(caps...), now)
 			if got := lp.hub.fixTakeFor(context.Background(), c, "writer", "org/r", 7, tc.author); got != tc.want {
@@ -174,5 +175,52 @@ func TestFixNoOwnCredentialFallbackSkipsWaitOnlyWhenLoginCanPush(t *testing.T) {
 	// And after the hour it is lendable, as before.
 	if got := lp.hub.fixLentPushRefusal(lp.reader, "org/r", 7, rec.EnteredAt.Add(fixLentPushWait)); got != "" {
 		t.Fatalf("denied login after the wait: refusal = %q, want lendable", got)
+	}
+}
+
+// A queued PR that has since closed is still cleared when every relay lacks a
+// credential: the take stays open so the dispatch pass drops it, and nothing
+// is handed out.
+func TestFixNoOwnCredentialClearsClosedPR(t *testing.T) {
+	for _, mode := range []string{"", config.FixLentPushFallback} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			lp := newNoCredHub(t, mode)
+			lp.seedFacts(fixPushFactsEntry{gone: true})
+			fixPRStates(lp.hub, map[string]fixPRState{"org/r#7": fixPRStateGone})
+			lp.enqueue()
+			if msg := lp.hub.selectFixTask(lp.reader); msg != nil {
+				t.Fatalf("ready = %+v, want nothing handed out for a closed PR", msg)
+			}
+			if queued := lp.hub.fixQueue().Queued(""); len(queued) != 0 {
+				t.Fatalf("queued = %+v, want the closed PR dropped", queued)
+			}
+		})
+	}
+}
+
+// A rerouted PR is no exception: a relay with no credential takes it with a
+// lent key or not at all, while a relay that declared nothing still takes it
+// as its own.
+func TestFixNoOwnCredentialReroutedPR(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		declares   bool
+		want       fixTake
+	}{
+		{"declared, lending on", config.FixLentPushFallback, true, fixTakeLent},
+		{"declared, lending off", "", true, fixTakeNo},
+		{"not declared", "", false, fixTakeOwn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lp := newNoCredHub(t, tc.mode)
+			c := lp.reader
+			if !tc.declares {
+				c = fixConn(lp.hub, "writer", fixCaps(capFixPRInterrupt, capFixLentPush), time.Now())
+			}
+			it := fixqueue.Item{Repo: "org/r", Number: 7, HeadSHA: "abc", RerouteFrom: "alice", RerouteBy: "owner"}
+			if got := lp.hub.takeableFixes(c, []fixqueue.Item{it})[it.Key()]; got != tc.want {
+				t.Fatalf("take = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
