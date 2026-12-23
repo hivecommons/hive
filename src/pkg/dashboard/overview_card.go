@@ -950,6 +950,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandToClose, code, "A fixer found nothing to change at this head; close it or say what is left.")
 	case withheldReasonMergeTrainWaits:
 		return cardBand(cardBandQueued, code, "It is a waiting member of a merge train; the hive rebases it when it reaches the front.")
+	case withheldReasonInPodAdjudicator:
+		return cardBand(cardBandWorking, code, "The hive's own adjudicator was handed it and has not ruled yet.")
 	case contributorAdmissionReasonIssueChurn:
 		prs := cardChurnPRs(item, row.repoFull, in.stash)
 		issueRepo := cardChurnIssueRepo(item, row.repoFull)
