@@ -71,6 +71,13 @@
 #                                   hub claim unique across the fleet.
 #   HIVE_REVIEWER_FARM_AGENT_CMD    executable that receives the review prompt as $1.
 #                                   Default: agent-launch.sh --exec claude -p
+#   HIVE_CLANKER_BROKER_URL         opt-in credential broker mode: the base URL
+#                                   of bin/clanker-broker.js (http://host:port).
+#                                   The worker then holds no token (the token
+#                                   settings above must be absent), every hive
+#                                   call goes through the broker, and the agent
+#                                   is pointed at it for model and GitHub reads.
+#                                   See src/docs/clanker-isolation.md.
 #   HIVE_REVIEWER_FARM_FANOUT       1 makes each worker fan out one read-only
 #                                   sub-agent per configured perspective and
 #                                   submit the collected array once (default 0:
@@ -111,6 +118,21 @@ fi
 # race the knob exists to prevent.
 if [[ -n "${HIVE_REVIEWER_FARM_INSTANCE_HOST:-}" ]]; then
   export HIVE_LANE_CLAIM_INSTANCE_HOST="$HIVE_REVIEWER_FARM_INSTANCE_HOST"
+fi
+
+# Opt-in credential broker mode (src/docs/clanker-isolation.md). With
+# HIVE_CLANKER_BROKER_URL set this worker is the sandboxed half of a split
+# worker: it holds no hive, GitHub or model credential and reaches all three
+# through bin/clanker-broker.js, which runs outside the sandbox. A credential
+# found here is a refusal to start, never a fallback. Unset (the default),
+# nothing below changes.
+# The library is only loaded when the mode is on, so a deployment that ships
+# this script without it keeps working exactly as before.
+clanker_broker_enabled() { return 1; }
+if [[ -n "${HIVE_CLANKER_BROKER_URL:-}" ]]; then
+  # shellcheck source=bin/lib/clanker-broker.sh
+  source "$ROOT_DIR/bin/lib/clanker-broker.sh" || exit 78
+  clanker_broker_enter "reviewer-farm" || exit "$CLANKER_BROKER_EX_CONFIG"
 fi
 
 HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
@@ -255,6 +277,12 @@ TURN_NOT_DELIVERED=75
 log() { printf '%s [reviewer-farm] %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*"; }
 
 load_token() {
+  if clanker_broker_enabled; then
+    # The broker holds the token. Nothing is read from the environment or a
+    # file, so there is no direct path to fall back to.
+    TOKEN="$CLANKER_BROKER_PLACEHOLDER"
+    return 0
+  fi
   if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
     TOKEN="$HIVE_REVIEWER_TOKEN"
   else
@@ -758,6 +786,9 @@ review_delivery_log() {
 run_review() {
   local repo="$1" number="$2" sha="$3" id="${4:-${WORKER_ID:-}}" prompt
   prompt="$(build_prompt "$repo" "$number" "$sha")"
+  if clanker_broker_enabled; then
+    prompt+=$'\n\n'"$(clanker_broker_prompt_note)"
+  fi
   # There is no spool on this path (hivecommons/hive#25925). The off-pod
   # reviewer delivers over HTTP and the verdict API's answer is the completion
   # signal, so the farm hard-disables the spool shim for the agent
