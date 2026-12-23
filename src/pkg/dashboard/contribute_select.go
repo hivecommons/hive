@@ -603,7 +603,7 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 }
 
 // selectTaskInTurn is the selection itself: fix queue, issues, lane rework.
-func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) *WSMessage {
+func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) (handed *WSMessage) {
 	// hivecommons/hive#12805: an invalid or not-yet-acknowledged contributor
 	// repository scope fails closed — nothing is leased or minted at all.
 	if reason := repoScopeGateReason(c); reason != "" {
@@ -623,6 +623,18 @@ func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) *WSMessage 
 	if c != nil && c.selectionCancelled.Load() {
 		return nil
 	}
+	// hivecommons/hive#26131: Drain mode holds producers. A relay whose role
+	// is `produces` is handed nothing, issue or rework, until it ends.
+	if msg := h.producerDrainGate(c); msg != nil {
+		return msg
+	}
+	// hivecommons/hive#26195: the governor's cadence paces a Clanker-run
+	// role as it paces the hive agent of that role. A role that is not due
+	// is handed nothing; a task that does go out is the role's turn.
+	if msg := h.roleCadenceGate(c); msg != nil {
+		return msg
+	}
+	defer func() { h.noteRoleTurnHandedOut(c, handed) }()
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
 	// before any new issue at every task boundary. The one exception is the
@@ -953,7 +965,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// selector. Refuse here with a reason that names the route, so
 			// a relay authenticating with the role is not handed CI-labelled
 			// issues by keyword (the issue match refuses the lane kind too).
-			if lane.Kind == clankerLaneCIQueue {
+			if lane.Kind == clankerLaneCIQueue || lane.Kind == clankerLaneAdjudication {
 				lane = clankerLane{Kind: clankerLaneNone, Reason: "its work is pull requests on GET /api/contribute/role-work?role=" + requestedRole + ", not issues"}
 			}
 			if lane.Kind == clankerLaneNone {

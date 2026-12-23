@@ -313,6 +313,13 @@ func buildOpenPRLinkIndex(prs []*gh.PullRequest, repo string, identity HiveIdent
 		if pr == nil || pr.GetNumber() <= 0 || (pr.GetState() != "" && !strings.EqualFold(pr.GetState(), PRStateOpen)) {
 			continue
 		}
+		// A never-merge PR — a draft, or one carrying a do-not-merge marker
+		// — can never deliver the work (hivecommons/hive#25907), so it does
+		// not block a dispatch either: refusing the claim under it would
+		// strand the issue exactly the way a 040 under it does.
+		if prNeverMerges(pr) {
+			continue
+		}
 		for _, claim := range claimsFromPR(pr, repo, identity, now) {
 			if !claim.Closing {
 				continue

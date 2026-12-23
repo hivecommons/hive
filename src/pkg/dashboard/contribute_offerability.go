@@ -332,7 +332,7 @@ func withheldFilteredKey(reason string) string {
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight, withheldReasonOwnerWorking:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonInPodAdjudicator:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
@@ -353,6 +353,10 @@ func withheldFilteredKey(reason string) string {
 	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		// Not offered to this reviewer at all: the head is out of the review
 		// lane, or a verdict on it would be refused. Same class as above.
+		return filterExcluded
+	case withheldReasonMergeTrainWaits:
+		// A train member waiting for its front is not offered to any worker
+		// until its turn: the same class as the other exclusions.
 		return filterExcluded
 	}
 	if filteredMapKeys[reason] {
@@ -432,6 +436,10 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "reported superseded"
 	case withheldReasonPRNoWorkNeeded:
 		return "nothing to push at this head"
+	case withheldReasonMergeTrainWaits:
+		return "waiting member of a merge train"
+	case withheldReasonInPodAdjudicator:
+		return "in-pod adjudicator"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:

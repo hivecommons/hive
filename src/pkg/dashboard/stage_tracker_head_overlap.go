@@ -77,6 +77,9 @@ type StageTrackerHeadOverlap struct {
 	Truncated bool `json:"truncated,omitempty"`
 	// Note is the one line a row shows.
 	Note string `json:"note"`
+	// Handout says, on a train member, how the hand-out treats it
+	// (merge_train_handout.go); absent on a row in no train.
+	Handout *StageTrackerHeadOverlapHandout `json:"handout,omitempty"`
 }
 
 // StageTrackerHeadOverlapPair is one related pull request.
@@ -175,6 +178,9 @@ type StageTrackerHeadOverlapConsolidation struct {
 type headOverlapState struct {
 	headOverlapMu     sync.RWMutex
 	headOverlapSource HeadOverlapSource
+	// mergeTrainHandoutState is what the build leaves for the hand-out
+	// points (merge_train_handout.go), under headOverlapMu.
+	mergeTrainHandoutState
 }
 
 // SetHeadOverlapSource installs the comparison; nil removes it.

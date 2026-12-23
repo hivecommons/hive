@@ -203,6 +203,35 @@ func TestOpenPRGuard_UnlinkedIssueIsAdmitted(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#25907: a PR that can never merge — a draft, or one
+// carrying a do-not-merge marker — does not refuse a dispatch, exactly as
+// it does not cover the issue: blocking the claim under it would strand
+// the issue forever, the same way a 040 under it does.
+func TestOpenPRGuard_NeverMergePRDoesNotRefuse(t *testing.T) {
+	t0 := time.Now()
+	draft := openPRFixture(7, "Fixes #42", "someone", t0)
+	draft["draft"] = true
+	labelled := openPRFixture(8, "Fixes #42", "someone", t0.Add(time.Minute))
+	labelled["labels"] = []map[string]any{{"name": "do-not-merge/work-in-progress"}}
+	for name, prs := range map[string][]map[string]any{
+		"draft PR":           {draft},
+		"do-not-merge label": {labelled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, obs := newOpenPRGuardServer(t, prs, nil)
+			defer srv.Close()
+			c := newTestClient(t, srv, "o", []string{"r"})
+			got, err := c.IssueDispatchBlockReason(context.Background(), "o/r", 42)
+			if err != nil || got != "" {
+				t.Fatalf("reason = %q, %v; want admitted", got, err)
+			}
+			if len(obs.addedLabels) != 0 {
+				t.Fatalf("labels added = %v, want none", obs.addedLabels)
+			}
+		})
+	}
+}
+
 func TestOpenPRGuard_ConfigOffAdmitsWithoutListing(t *testing.T) {
 	srv, obs := newOpenPRGuardServer(t, []map[string]any{
 		openPRFixture(7, "Fixes #42", "someone", time.Now()),

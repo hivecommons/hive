@@ -37,7 +37,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 ### Core concepts
 
 - [Manual provisioning](manual-provisioning.md) — heartbeat-only cluster provisioning, hub access roles, and common gotchas.
-- [Hosted Hive Hub onboarding](hosted-hub.md) — signing in at `https://hive.hivecommons.dev`, requesting a hosted hive, installing the GitHub App, configuring model gateways and Copilot login, reading `/fleet`, and fixing common setup problems.
+- [Hosted Hive Hub onboarding](hosted-hub.md) — signing in at `https://hive.hivecommons.dev`, requesting a hosted hive, installing the GitHub App, configuring model gateways and Copilot login, reading `/fleet`, fixing common setup problems, and graduating to a self-hosted hive.
 - [Hub login token](hub-login-token.md) — who consumes the stored GitHub user token from the Hub's browser sign-in, its lifetime, and the empty-scope caveat.
 - [Self-hosted hub deployment](hub-deployment.md) — `HIVE_MODE=hub`, hub storage, heartbeat secrets, and SaaS spoke registration.
 - [`CAP_NET_ADMIN` and self-hosted spokes](net-admin-requirement.md) — the container runs with or without `NET_ADMIN`; granting it (`--cap-add NET_ADMIN` / `securityContext.capabilities.add`) enables the full forced-proxy-egress gate, and what the degraded best-effort mode means without it.
@@ -124,6 +124,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - **[Hub](hosted-hub.md):** the service that registers hives, receives their periodic status reports (heartbeats), and shows the fleet.
 - **[Contributors and ClankeR relay](contributor-relay.md):** a way for trusted contributors to donate compute and run delegated work with permissions checked by the hub.
 - **[Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md):** the default-deny grant model, `role-trust` and `role-work`, the role-to-lane table and claims, `bin/reviewer-farm.sh`, external review verdicts, the `ci-maintainer` lane, and the `hive-doctor` role with its filing caps.
+- **[Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md):** quick start for one reviewer and one scanner, the knobs that bound throughput, how to operate and stop a fleet, and a troubleshooting table.
 - **[Clanker autoscaler](clanker-autoscaler.md):** the process that sizes a fleet of ClankeR worker Deployments on Kubernetes: the single-owner rule (no KEDA `ScaledObject` or HPA on a Deployment it manages), hold on a bad read, the utilisation gate, bounded scale-up steps, and every knob with its default.
 - **[Contributor MCP trust tiers](contributor-mcp-trust.md):** the trust tiers, claim and filing caps, kill switch, rate limits and audit log the contributor MCP will enforce on external agents once its claim/submit tools (#25286) wire the policy in; nothing calls it yet.
 

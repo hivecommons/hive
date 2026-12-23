@@ -1205,6 +1205,18 @@ func TestGitHubRateLimitStormLogsWithoutFleetReport(t *testing.T) {
 		{16784, "issue activity fetch skipped", []any{"repo", "xfce-linux", "error", "github REST budget below reserve 500; skipping issue activity for xfce-linux"}},
 		{16784, "CI trail fetch skipped", []any{"error", "github REST budget below reserve 500; skipping CI trail for org/repo#1"}},
 		{21714, "skipping MTTR issue fetch; GitHub REST budget below reserve", []any{"issue", 1639, "reserve", 500}},
+		// hivecommons/hive#26218: below github.api_critical the transport
+		// refuses the stage pass's commit read without reaching GitHub; the
+		// DCO check WARNs once per pass until the reset and self-reported as
+		// unclassified_error_repeated.
+		{26218, "stage labels: dco commit check failed", []any{"repo", "quorum", "pr", 297, "error", `listing commits for hivecommons/quorum#297: Get "https://api.github.com/repos/hivecommons/quorum/pulls/297/commits?per_page=100": github pacing: request refused below the GitHub API critical reserve (caller hive:stage_labels, 248 core calls left, critical 250, reset in 8m59s)`}},
+		// hivecommons/hive#26461: the same reserve refusal reached the
+		// fork-pr automation sweep's PR listing on a hive built before
+		// #26240 (the sweep's reads are PacingNormal, so below
+		// github.api_critical the transport refuses them); the sweep
+		// WARNed once per tick until the reset and self-reported as
+		// unclassified_error_repeated.
+		{26461, "fork-pr automation sweep failed", []any{"error", `listing open PRs for hivecommons/spektacular: Get "https://api.github.com/repos/hivecommons/spektacular/pulls?per_page=100&state=open": github pacing: request refused below the GitHub API critical reserve (caller hive, 249 core calls left, critical 250, reset in 4s)`, "cause", "tick"}},
 	}
 	for _, tc := range cases {
 		logger, seen, out := newFeed(t)

@@ -24,7 +24,7 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Work | Status | Reader-facing outcome | Primary record |
 |---|---|---|---|
 | Prompt-injection controls | Foundations available; hardening continues | Check untrusted agent input and limit unsafe output. | [Security threat model](security-threat-model.md) |
-| Intent verification | Partial | Check change authority; extend review of whether work matches the requested intent. | [Intent verification](intent-verification.md) |
+| Intent verification | Foundations available; enforcement opt-in by recorded policy | Check change authority and whether work matches the requested intent; tiers, alignment review, shadow measurement, and opt-in enforcement are all available. | [Intent verification](intent-verification.md), [#26052](https://github.com/hivecommons/hive/issues/26052) |
 | Review evidence and fan-out | Foundations available; follow-on work | Make reviews structured and combine perspectives into a usable verdict. | [Review swarm](review-swarm.md) |
 | Credential-free execution | Foundations shipped opt-in on v6; graduation tracked | Keep credentials and network effects outside agent sandboxes: Substrate actors run with no credential in them and hive brokers every GitHub write. | [Substrate epic #26155](https://github.com/hivecommons/hive/issues/26155), [sandbox isolation](sandbox-isolation.md) |
 | Kubernetes-native sandboxes | Phases 1–3 shipped opt-in on v6; graduation tracked | Run agent kicks as Substrate actors — gVisor or microVM isolation, `EgressPolicy`-governed egress, credential-free with an opt-in actor-JWT write broker — where cluster policy is justified. | [Substrate epic #26155](https://github.com/hivecommons/hive/issues/26155), [ADR-0026](adr/0026-sandbox-runtime-selection.md) |
@@ -32,7 +32,6 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Multi-spoke operation | Accepted direction; foundations available | See overlapping repository claims, shared capacity, and provider limits. | [#5691](https://github.com/hivecommons/hive/issues/5691) |
 | Backend capacity and placement | Accepted direction | Make scheduling respect model availability, quota, and policy. | [#5698](https://github.com/hivecommons/hive/issues/5698) |
 | Hosted onboarding | Available service; improvements continue | Try Hive without operating a cluster, subject to approval and capacity. | [Hosted onboarding](hosted-hub.md) |
-| Retrospective learning | Deterministic foundation; further work | Learn from completed tasks through reviewable findings and knowledge. | [Retro lane](retro-lane.md) |
 | Large-spoke reliability | Fixes and reference available; measurement continues | Handle a growing backlog without hiding or stranding the work. | [Scale envelope](scale-envelope.md) |
 
 ## Next
@@ -42,6 +41,7 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Token-metering sourcing | Accepted and scheduled — implementation tracked in [#26111](https://github.com/hivecommons/hive/issues/26111) (`tokens.Source` seam first, then a parallel-run diff before cutover) | Reuse backend parsers while retaining Hive attribution, budgets, and price labels. | [#26111](https://github.com/hivecommons/hive/issues/26111), [ccusage design](design/token-metering-ccusage.md) |
 | Non-GitHub forge integration | Adapters available; complete hive operation not supported | Separate tracker/forge policy from GitHub-specific enumeration before widening deployment support. | [ADR-0005](adr/0005-forge-abstraction.md) |
 | Contributor distribution | Homebrew route shipped; later phases separate | Make installing and connecting contributor compute easier. | [Distribution roadmap](https://github.com/hivecommons/hive/blob/v5/docs/contribute-distribution-roadmap.md) |
+| hive-lite fork relationship | Positioning recorded 2026-12-22 | Know how the lightweight community fork (running at tunaos.org since 2026-12-17) relates to Hive — on-ramp peer while contract parity holds — and where proven fork candidates are tracked. | [Fork positioning](../../ROADMAP.md#community-forks-hive-lite), [#24964](https://github.com/hivecommons/hive/issues/24964), [#26175](https://github.com/hivecommons/hive/issues/26175) |
 
 ## Later
 
@@ -51,7 +51,30 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Memory and learning | Direction | Keep reusable knowledge durable, testable, and auditable. | [Knowledge design](design/knowledge-system.md) |
 | v6 dashboard-optional operation | Development branch available; stable promotion gated | Let people act through GitHub threads, chat, and escalation surfaces with the same permission checks. | [#7563](https://github.com/hivecommons/hive/issues/7563) |
 | v7 Hive for teams | RFC held for discussion | Shared, persistent sessions across every surface; org, project, and repo policy; multi-forge solutions; budgets and audit for more than one human at once. | [#17091](https://github.com/hivecommons/hive/issues/17091) |
-| v7 containment guardrails | RFC closed 2026-10-17; not pursued for now | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815) |
+| v7 containment guardrails | Declined for now (RFC closed 2026-10-17); reopen conditions below | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815), [#26094](https://github.com/hivecommons/hive/issues/26094) |
+
+**Containment guardrails disposition.** The runtime-guardrails RFC
+[#12815](https://github.com/hivecommons/hive/issues/12815) (deterministic
+ALLOW/ASK/DENY verdicts on agent host tool calls, with a hard floor over host
+credentials, other agents' state and runtime sockets) was closed on its filing
+day with "No need for now". That is a **decline for now, not a held
+discussion**: no engineering is scheduled for it. The gap it targets stays
+open, as the [security threat model](security-threat-model.md#residual-risks)
+records: agents share a container and are separated by Unix user ID, and the
+credential-free sandbox is not the default. Repository-side actions are
+governed separately by ACMM and the
+[authorization decision point](design/authorization-decision-point.md#relationship-to-12815-and-17091),
+which keeps a shared decision record for a later host-tool surface.
+Reopen the direction, starting with a narrow monitor-mode slice (audit
+hard-floor violations on one backend, no blocking), when any of these holds:
+
+- an incident or credible report shows an agent acting on the host outside its
+  user-ID boundary: reading another agent's state, host credentials, or a
+  runtime socket;
+- a supported backend's tool-call hooks make monitor-mode enforcement cheap to
+  add and maintain;
+- an operator or adopter needs a host-level audit trail of agent tool calls
+  that the repository-side records do not provide.
 
 ## Recently completed and available foundations
 
@@ -65,6 +88,7 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Repo-scoped controls | Pause/custom-agent decisions recorded 2026-09-09; current code also supports narrower ACMM overrides | A repository override cannot raise authority above the hive-wide ACMM ceiling. | [Per-repo agents](per-repo-agents.md) |
 | Lite enrollment | Available entry path | `hivectl enroll OWNER/REPO` enrolls with a spoke; the hub tracks spokes, not a second repo registry. | [Lite enrollment](lite-enrollment.md) |
 | Workflow models | Implemented on v5 and v6; RFC closed 2026-11-16, follow-ups [#18354](https://github.com/hivecommons/hive/issues/18354)–[#18357](https://github.com/hivecommons/hive/issues/18357) merged by 2026-11-17 | A repository can bind an ingested lifecycle model — from GitHub Actions or Tekton pipelines, issue templates, branch rules, or a written spec — that drives the stage engine and Activity Monitor columns behind `workflow.enabled` (default off); repositories with no binding keep the built-in lifecycle. Signed bundles and the hub marketplace catalogue shipped with it, and the reserved adoption/ratings/benchmarks metadata remains future work without a separate tracker. | [#17620](https://github.com/hivecommons/hive/issues/17620), [design record](design/workflow-models.md) |
+| Retrospective learning | Deterministic foundation delivered 2026-08-08 (#2809); advisor comparison read 2026-12-22, no verdict | The retro lane (`retro.enabled`, default off) reconstructs per-bead records and files deterministic findings. The knowledge-advisor arm comparison — the docs' own gate for further work — was read from the hosted hive where the advisor is enabled in rank mode (50% holdout): 17,297 decisions since 2026-12-12, but 0 of 46 closed work beads joined any arm, so the deliver-vs-holdout comparison is empty. Delivered-and-dormant as a Now item; the memory/learning graduation stays in Later, and reopening it is a new decision once armed closed beads exist. | [Retro lane](retro-lane.md), [#26068](https://github.com/hivecommons/hive/issues/26068) |
 
 ## Detailed decision record and historical evidence
 
@@ -107,7 +131,7 @@ and linked current guides for operator decisions.
 | Multi-spoke constellation foundations | Accepted for v5 phase 1 after production evidence from tunaos.org (self-hosted hub, two ACMM L5/L6 spokes, 43 repos). The first slice, repo-claim overlap detection, shipped in #5705; remaining slices add spoke charters, fleet headroom, GitHub App budget visibility, shared-credential guidance, and route recommendations without turning the hub into a hard control plane. | [#5691](https://github.com/hivecommons/hive/issues/5691), [RFC #5691](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5691-constellation.md), [#5705](https://github.com/hivecommons/hive/pull/5705), [#5796](https://github.com/hivecommons/hive/pull/5796) |
 | Backend capacity, model inventory, and placement | Accepted for v5 phase 1 because multi-spoke fleets are constrained by shared provider quota, model availability, and policy, not only by repo ownership. The work standardizes capacity readings, inventory authority, tier floors, scoped limits, and opt-in placement / pacing before scheduler behaviour depends on them. | [#5698](https://github.com/hivecommons/hive/issues/5698), [RFC #5698](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5698-backend-capacity-model-inventory-placement.md), [#5784](https://github.com/hivecommons/hive/pull/5784) |
 | Hosted Hive Hub positioning | Anchor the hosted hub (hive.hivecommons.dev) as the evaluation-grade, best-effort on-ramp: OAuth/OIDC accounts, admin-granted hosted quota, per-user and per-cluster capacity controls, `/data/saas` records, bounded usage/timeline history, hosted-vs-self-hosted guidance, and early exercise of the v5 constellation/capacity workstreams. | [#6017](https://github.com/hivecommons/hive/issues/6017), [ROADMAP.md](../../ROADMAP.md#hosted-hive-hub), [hosted-hub](hosted-hub.md) |
-| Retrospective learning lane | Build from deterministic post-completion advisory beads toward LLM-assisted retro summaries and knowledge extraction. | [#2809](https://github.com/hivecommons/hive/issues/2809), [retro lane](retro-lane.md) |
+| Retrospective learning lane | Deterministic foundation: per-bead `RetroRecord` reconstruction, rule-based pattern detection, opt-in LLM analysis, and knowledge-advisor arm attribution behind `GET /api/knowledge/advisor/summary`. The comparison the retro-lane docs define as the gate for further work was read on 2026-12-22 ([#26068](https://github.com/hivecommons/hive/issues/26068)): on the hosted hive where the advisor runs in rank mode (17,297 decisions since 2026-12-12, 50% holdout), zero of 46 closed work beads joined any arm, so it produced no verdict. The row is delivered-and-dormant and the Later "Memory and learning" direction is unchanged. | [#2809](https://github.com/hivecommons/hive/issues/2809), [retro lane](retro-lane.md), [#26068](https://github.com/hivecommons/hive/issues/26068) |
 | Large-spoke scale envelope | State how a **single** spoke behaves as its backlog grows, rather than discovering it one bug at a time. The [scale envelope](scale-envelope.md) page now records the design rule (overflow must paginate, prioritize, or shed load — never fail closed on the work that would drain the backlog), the fact that caps are render-side while issue/PR enumeration is uncapped, and an inventory of every cap with its overflow behaviour and tunability. Evidence base: the 2026-09-17 projectbluefin cluster (~304 open PRs across 16 repos) — uncapped kick PR list (#7368, fixed by #7379/#7395), restart/kick loop on a long delivery (#7363, fixed by #7378), stand-down on render-cap overflow (#7385, scoped per repo by #7391), fork-unaware repair queue (#7386). Remaining: decide one policy for which caps are operator-tunable vs hardcoded-and-narrowly-scoped, and measure enumeration cost against API rate limits at this shape. | [#7392](https://github.com/hivecommons/hive/issues/7392), [scale envelope](scale-envelope.md), [#7385](https://github.com/hivecommons/hive/issues/7385) |
 | ADR back-fill for remaining subsystems | **Done.** Back-filled accepted ADRs capture the knowledge system, skill registry, CEL/channel triggers, and hub/spoke mechanics, so architecture decisions stay auditable. | [ADR-0011](adr/0011-knowledge-system.md), [ADR-0012](adr/0012-skill-registry.md), [ADR-0013](adr/0013-cel-triggers.md), [ADR-0014](adr/0014-hub-spoke.md) |
 | HiveCommons org migration | **Tracker closed 2026-09-03 (#5686).** The kubestellar→hivecommons move is auditable in the [migration tracker](hivecommons-migration.md): repo transfer, Go module rename, GHCR namespace and the `hive.hivecommons.dev` hub cutover are done; the `hive.kubestellar.io` redirect remains, while the `ghcr.io/kubestellar/*` mirror stopped updating on 2026-12-01 ([#20944](https://github.com/hivecommons/hive/issues/20944)). | [migration tracker](hivecommons-migration.md), [#5686](https://github.com/hivecommons/hive/issues/5686) |

@@ -1217,9 +1217,9 @@ Every agent has a **queue category** (`queue_effect`) describing what it does to
 
 | Category | Built-in agents |
 | --- | --- |
-| `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, telemetry |
-| `resolves` — drains existing work | scanner, adjudicator, dedupe, ci-maintainer, operations |
-| `gates` — reviews or checks work | reviewer, final-review, supervisor, guide |
+| `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, telemetry, guide, operations |
+| `resolves` — drains existing work | scanner, adjudicator, dedupe, ci-maintainer |
+| `gates` — reviews or checks work | reviewer, final-review, supervisor |
 
 These are the same classes as in [Queue-effect classes, Drain mode and the auto-balancer](#queue-effect-classes-drain-mode-and-the-auto-balancer). The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `effect` (`unknown` when uncategorised), and Drain mode and the auto-balancer act on that same value.
 
@@ -1357,23 +1357,97 @@ Every agent belongs to one of three queue-effect classes ([#22459](https://githu
 
 | Class | Agents | What it does to the queue |
 | --- | --- | --- |
-| `produces` | strategist, outreach, architect, quality, sec-check, redteam, telemetry | Adds work: proposals, findings, reports |
-| `resolves` | scanner, adjudicator, dedupe, ci-maintainer, operations | Removes or advances work: decisions, dedupe, CI fixes, verification and closure |
-| `gates` | reviewer, final-review, supervisor, guide | Judges work without changing the queue: reviews, watchdogs |
+| `produces` | strategist, outreach, architect, quality, sec-check, redteam, telemetry, guide, operations | Adds work: proposals, findings, reports |
+| `resolves` | scanner, adjudicator, dedupe, ci-maintainer | Removes or advances work: decisions, dedupe, CI fixes, verification and closure |
+| `gates` | reviewer, final-review, supervisor | Judges work without changing the queue: reviews, watchdogs |
+
+`guide` and `operations` were `gates` and `resolves` before [#26131](https://github.com/hivecommons/hive/issues/26131). Their turns file issues, so they are producers now. Besides Drain mode, three things follow from the class on a hive that does not override it: a mode `policies.produces` line now sets their cadence (and `policies.gates` / `policies.resolves` no longer do), the auto-balancer may suggest pausing them in surge and restoring them in quiet, and they show the `P` badge and count under the Producers chip. To keep the old class on a hive, set `agents.guide.queue_effect: gates` or `agents.operations.queue_effect: resolves`. `brainstorm` has no built-in class.
 
 The left-menu agent list shows each agent's class as a one-letter badge (`P`/`R`/`G`), and `/api/status` carries the class as `agents[].effect`. The classes exist so the single "pause everything that produces" control has a definition to act on.
 
 ### Drain mode (producer hold)
 
-**Drain mode** is the producer kill switch. It pauses every `produces` agent, **in every governor mode**, in one click. It lives at the top of the **Agents** list in the left menu: a toggle with a `2h` / `8h` / `until off` duration selector and an optional reason. While engaged the untimed producers render dimmed with their class badge, the until-time shows inline, and a system alert carries one **Resume** button. Settings → Agents shows the same state in the header.
+**Drain mode** is the producer kill switch. It pauses every producer in one click so the backlog can empty: the hive's own `produces` agents, **in every governor mode**, and every Clanker producer ([#26131](https://github.com/hivecommons/hive/issues/26131)). Agents that resolve or gate work keep running; draining is what they are for. It lives at the top of the **Agents** list in the left menu: a toggle with a `2h` / `8h` / `until off` duration selector and an optional reason. While engaged the until-time shows inline, and a system alert carries one **Resume** button. Settings → Agents shows the same state in the header.
 
-- **Exact restore.** The first engage saves the cadence every `(mode, agent)` producer had in `governor.producer_hold.saved`; Resume (or the automatic expiry) writes each one back byte-for-byte and clears the snapshot. It is a recorded cadence edit, not a process stop: the dashboard, heartbeats and polling keep running.
+What it holds, and how:
+
+| Producer | How Drain mode holds it |
+| --- | --- |
+| A hive agent whose queue effect is `produces` | Its cadence is set to `pause` in every governor mode, so it is not kicked. A turn already running is not stopped, but it can no longer file: the issue relay (`hive-open-issue`) refuses a new issue from a producing agent with `producer_drain` and the deadline. Comments, closes, labels and claims still go through. |
+| A Clanker relay whose role is `produces` | The hive hands it no task. A request for work is answered `task_unavailable` with reason `producer_drain` and a message naming Drain mode and its deadline (the operator's free-text reason is owner-only and never part of it); a fix is not pushed to it either. `GET /api/contribute/role-work` for that role answers 200 with no items, `offerable_total: 0`, `refusal: "producer_drain"` and a `drain` block, and a new claim is refused with status `drained`. A task the relay already holds is not revoked, and renew and release keep working. |
+| A one-shot Clanker turn of a producer role (`bin/producer-entrypoint.sh`, typically one scheduled job per role) | The hive cannot stop a scheduled job, and the turn files on GitHub with the contributor's own token, so no hive route sees the write. The entry point is therefore the control point: before it stages a credential it asks `GET /api/contribute/producer-allowed?role=<role>`, and when the answer is `refusal: "producer_drain"` it exits 0 without running a turn and logs `PRODUCER_RESULT role=<role> status=drained until=<deadline>`. See [Producer turns and Drain mode](clanker-hive-agent-roles.md#producer-turns-and-drain-mode). |
+
+**What Drain mode holds.** Every agent and role whose queue effect is `produces`, including an `agents.<name>.queue_effect` override, minus the exempt list. With the built-in classes that is `strategist`, `outreach`, `architect`, `quality`, `sec-check`, `redteam`, `telemetry`, `guide` and `operations`. `architect` is held like every other producer: an architect relay is handed nothing during Drain mode, fix-PR rework included, whether it asks or the hive would have pushed it. That rework stays queued for the contributor's relays that resolve work (a scanner relay, for example) and is offered to the architect relay again when Drain mode ends.
+
+**What Drain mode never holds.** Roles that resolve or gate work, and the roles in `governor.drain_exempt_roles`. The list defaults to `brainstorm`, which is therefore never paused by Drain mode on any path (its in-pod cadence, a relay, a one-shot turn, the issue relay) and never shows the drain marker, even if it is configured `queue_effect: produces`. An exemption is matched on the agent's name, its base agent for a replica, and its role. A configured list replaces the default, so `drain_exempt_roles: []` exempts nothing:
+
+```yaml
+governor:
+  drain_exempt_roles:
+    - brainstorm
+```
+
+The list is edited in `hive.yaml`; `GET /api/producers/hold` reports the list in force as `exempt`.
+
+A scheduled one-shot turn is decided by the same rule: the role's class, not the script or job that launched it. A turn of a held role is refused; a turn of a role that resolves or gates work is allowed, so the duplicate consolidation sweep (`dedupe`) and an `adjudicator` turn run through Drain mode with nothing to configure; and a turn of an exempt role is allowed and answered with `exemption: "drain_exempt"`.
+
+`dedupe` and `adjudicator` are drain class (`resolves`): Drain mode never holds them on any path, they count under the Drainers chip, and they never show the drain marker.
+
+**In "All agents"**, every producer Drain mode is holding, hive agent or Clanker, is dimmed and carries a pause marker with "paused by drain until HH:MM" and, for the owner, the reason. The **Producers** chip shows how many are paused, and the **Paused** chip counts them apart from manual pauses, for example `Paused 6 + 9 by drain`. The marks come from the status payload, so they clear on the next status frame when Drain mode ends, without a reload. A producer the operator paused by hand, or whose cadence was already `pause` before the hold, is not marked: that pause is not Drain mode's, and it is still in place after Drain mode ends.
+
+In `/api/status`, `governor.producer_hold` is `{engaged, until, saved_count}` for everyone and additionally `{reason, set_by}` for a verified owner. A held hive agent carries `agents[].pauseSource: "drain"` and `agents[].pauseUntil` (RFC 3339, absent for a hold with no deadline), and a held Clanker row carries the same two fields under `clankerAgents[]`. `pausedBy` is a different field: it names the person behind a manual pause.
+
+- **Exact restore.** The first engage saves the cadence every `(mode, agent)` producer had in `governor.producer_hold.saved`; Resume (or the automatic expiry) writes each one back byte-for-byte and clears the snapshot. It is a recorded cadence edit, not a process stop: the dashboard, heartbeats and polling keep running. The engage scan runs only on the first engage, so a producer that appears later — a hold already engaged across an upgrade that newly classes `guide` and `operations` as producers, or an operator changing a `queue_effect` or the exempt list while the hold is on — is caught by the status reconcile: it pauses any held producer whose cadence still runs, saves that cadence the same way and reports it `via reconcile`, so the roster marks it and a release restores it.
 - **Idempotent and concurrency-safe.** A second engage while already engaged is a no-op that returns the current state and never overwrites the saved originals, so two clicks or two tabs converge instead of fighting. Passing `"extend": true` updates an engaged hold's supplied fields without overwriting the saved originals: omitting both `for_s` and `until` preserves the current deadline (`for_s: 0` clears it to unbounded), and omitting `reason` preserves the existing reason. Release while not engaged is likewise a no-op.
-- **Bounded or unbounded.** `for_s` sets a duration, `until` sets an explicit RFC 3339 deadline, and neither means "until released". An expired `until` releases automatically on the next status reconcile and is audited as `expired`.
+- **Bounded or unbounded.** `for_s` sets a duration, `until` sets an explicit RFC 3339 deadline, and neither means "until released". Producers resume by themselves at the deadline: every gate above compares the clock with `until`, so relays are handed work and producer turns are admitted from that instant, and the saved cadences are restored on the next status reconcile, audited as `expired`.
+- **Survives a restart unchanged.** The state, including the absolute `until`, is in `governor.producer_hold` in `hive.yaml`. A restarted hive reads the same deadline back: the window is neither lost nor extended.
 - **Audited.** `producer_hold` / `producer_release` record the span paused/restored, `via` (`dashboard`, `admin-mcp`, or `expired`), and any conflict: a cadence a person or the balancer changed while the hold was engaged is still restored to its saved value, and the conflict is logged and counted.
 - **Never automatic.** The auto-balancer below never engages Drain mode; at most it suggests a pause.
 
-Owner-only API: `GET /api/producers/hold` reports `{engaged, until, reason, saved_count, set_by, set_at, producers}`; `POST /api/producers/hold` takes `{"action":"hold"|"release","for_s":7200,"until":"<RFC3339>","reason":"...","extend":false}` and returns the current state either way. The admin MCP reads the full Drain mode state through the owner-only `settings_read` section `producer_hold` (while `hive_status` and `fleet_status` carry only the reduced `{engaged, until, saved_count}` summary under `governor.producer_hold` when engaged), and engages, extends, or releases it through the `governor.producer_hold` write operation (`via=admin-mcp`).
+Owner-only API: `GET /api/producers/hold` reports `{engaged, until, reason, saved_count, set_by, set_at, producers, exempt}`; `POST /api/producers/hold` takes `{"action":"hold"|"release","for_s":7200,"until":"<RFC3339>","reason":"...","extend":false}` and returns the current state either way. The admin MCP reads the full Drain mode state through the owner-only `settings_read` section `producer_hold` (while `hive_status` and `fleet_status` carry only the reduced `{engaged, until, saved_count}` summary under `governor.producer_hold` when engaged), and engages, extends, or releases it through the `governor.producer_hold` write operation (`via=admin-mcp`).
+
+### Governor cadence for Clanker-run roles
+
+The governor paces the hive's own agents by cadence per mode. A role run outside the pod by a Clanker follows the same cadence ([#26195](https://github.com/hivecommons/hive/issues/26195)): a scheduled one-shot turn (`bin/producer-entrypoint.sh`) and a relay holding the role both start a turn only when the cadence the governor gives that role in its **current mode** has elapsed since the role's last turn. Drain mode is the on/off hold; this is the graded control.
+
+**One source of truth.** The cadence of a role is resolved with the same chain the governor's own timer uses for the hive agent of that role (`config.ResolveModeCadence`), from the same config:
+
+1. the current mode's cadence for the role (`governor.modes.<mode>.<role>`), which includes a cadence the mode's `policies` line compiled for a configured agent;
+2. for a role with no `agents` entry (one that only Clankers run), the current mode's `policies` line for the role's class, for example `policies: {produces: pause}`;
+3. the idle mode's cadence for the role, then the idle mode's `policies` line, as the fallback when the current mode names nothing.
+
+On top of that, a hive agent of that role an operator paused by hand pauses its Clanker turns too, and Drain mode is decided first and wins. A mode change takes effect on the next ask: nothing is cached.
+
+| Cadence in the current mode | What a Clanker-run producer role does |
+| --- | --- |
+| An interval such as `30m` | One turn per interval, counted from the start of the role's last turn. Until then: `governor_cadence`, with `next_allowed_at`. |
+| `pause` or `off` | No turn in this mode: `governor_paused`. It resumes when the mode or the cadence changes. |
+| `continuous` | A turn whenever one is asked for. |
+| A `times` or `cron` cadence | A turn when a scheduled slot has passed since the last turn, with the same catch-up window the governor uses. |
+| A value the governor cannot run | No turn (`governor_cadence_invalid`): the governor gives the hive agent no timer kicks for it either. |
+| No cadence in any mode | The governor does not pace the role: every ask is allowed, as before this feature. |
+
+A role whose hive agent is `on_demand` is not paced either: the governor sets it no cadence to follow.
+
+**Which classes are enforced.** The cadence is resolved, recorded and shown for every role; it is enforced only on the classes in `governor.clanker_cadence_classes`. The default is producers only:
+
+```yaml
+governor:
+  clanker_cadence_classes:
+    - produces
+```
+
+A configured list replaces the default, and `clanker_cadence_classes: []` turns the gate off. Drainers and checkers (`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`, `reviewer`) are not held to a cadence by default, because their work is bounded by the queue and not by a timer. Adding `resolves` to the list holds them to it with no other change; before doing that, read what it means for relay selection and lane claims in [Producer turns and the governor's cadence](clanker-hive-agent-roles.md#producer-turns-and-the-governors-cadence). The list is edited in `hive.yaml`.
+
+**The cadence is per role, for the whole hive.** The hive keeps one turn record per role, so two contributors scheduling the same role share one cadence, and a relay and a scheduled job of the same role do too. That is what the governor's cadence means for the hive agent: one turn of that role per interval.
+
+**Turns are recorded durably.** The hive keeps each role's last turn (started, finished, status, issues filed, who ran it) in `role-turns.json` in the contributors data directory, next to the other Clanker ledgers, so the answer is the same after a restart. An unreadable ledger starts empty: the cost is one early turn per role, never a refused one.
+
+**Issues per turn.** The governor has no per-mode cap on issues per turn. It paces how often a turn runs; `HIVE_PRODUCER_MAX_ISSUES` on the job stays the cap on how much one turn files.
+
+**In "All agents"**, a Clanker row shows its role's cadence the way a hive agent row does: the cadence and mode with the next allowed time (`30m in busy · next 15:30`), `paused by governor in surge`, or `due now`, and the hover names the last turn, the next allowed time and the hive's reason for waiting. A role run as scheduled turns holds no connection between turns; once the hive has heard from it, its row reads `scheduled turns` with the same cadence line instead of `no runner registered`. In `/api/status`, `clankerRoleCadences[]` carries one decision per role (`role`, `mode`, `queue_effect`, `enforced`, `cadence`, `source`, `interval_seconds`, `paused`, `due`, `refusal`, `reason`, `next_allowed_at`, `last_turn`, `last_asked_at`), and each `clankerAgents[]` row repeats the essentials as `cadenceMode`, `cadence`, `cadenceSource`, `cadenceEnforced`, `cadenceWait`, `nextAllowedAt` and `lastTurnAt`.
+
+Not applied to a Clanker-run role, unlike the hive agent: a governor boost, the weekly budget gate, and per-repository modes (`cadence_scope: per_repo`). A Clanker-run role is paced by the hive-wide mode.
 
 ### The deterministic auto-balancer
 

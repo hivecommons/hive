@@ -218,6 +218,14 @@ type clankerRoleWorkItem struct {
 	// an item up the list and never makes a withheld item offerable.
 	Priority        bool     `json:"priority,omitempty"`
 	PriorityReasons []string `json:"priority_reasons,omitempty"`
+	// MergeTrainNoRebase is true on a pull request that is a member of a
+	// merge train, not its front, and has a defect of its own: it may be
+	// fixed, but its branch must not be rebased or updated before its turn.
+	// A member offered with only its base to fix (a priority item, or one
+	// past the longest wait) is not marked. MergeTrainNote says where
+	// it stands (merge_train_handout.go, hivecommons/hive#26263).
+	MergeTrainNoRebase bool   `json:"merge_train_no_rebase,omitempty"`
+	MergeTrainNote     string `json:"merge_train_note,omitempty"`
 	// priorityLabels are the item's forge labels as the lane build knew
 	// them, kept only to classify the item; they are not served.
 	priorityLabels []string
@@ -328,6 +336,12 @@ type clankerRoleWorkResponse struct {
 	// instances together, on the claim endpoint.
 	Capacity int                   `json:"capacity"`
 	Items    []clankerRoleWorkItem `json:"items"`
+	// Refusal is "producer_drain" and Drain carries the hold while Drain
+	// mode is holding this role (its queue effect is `produces`): the lane
+	// then offers nothing, whatever it contains, and Reason says until when
+	// (hivecommons/hive#26131).
+	Refusal string             `json:"refusal,omitempty"`
+	Drain   *producerDrainInfo `json:"drain,omitempty"`
 	// Snapshot staleness, set on the CI lane, which is served from the last
 	// stored enumeration rather than a live forge read.
 	clankerLaneSnapshotMeta
@@ -368,6 +382,9 @@ type clankerRoleClaimRequest struct {
 	// finished without one, or any short free-form note. It is recorded, and
 	// it is what makes a no-push release visible on the board.
 	Reason string `json:"reason,omitempty"`
+	// NextStep is the one action a maintainer must take, required with the
+	// adjudication outcome hand-off (clanker_adjudication_lane.go).
+	NextStep string `json:"next_step,omitempty"`
 	// HeadSHA is the head the agent pushed, on a release. It is the identity
 	// the settlement compares against: a different head on the item (a real
 	// new CI failure) clears the settlement and re-offers it.
@@ -398,6 +415,10 @@ type clankerLaneClaimStore struct {
 	// (fixer_exclusivity.go carries the whole lock order,
 	// hivecommons/hive#25978).
 	fixerExclusionMu sync.Mutex
+	// adjudicationDeliveries holds the claim key of every adjudication
+	// verdict being written to the forge right now
+	// (beginAdjudicationDelivery, clanker_adjudication_lane.go).
+	adjudicationDeliveries sync.Map
 
 	mu        sync.Mutex
 	claims    map[string]clankerLaneClaim
@@ -1575,6 +1596,16 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusConflict, resp)
 		return
 	}
+	// hivecommons/hive#26131: Drain mode holds producers. The lane is not
+	// read: it offers nothing until the hold ends, and a 200 with zero
+	// offerable items is what a queue-depth autoscaler should scale on.
+	if hold, held := producerDrainHoldsRole(s.laneConfig(), role, resp.GeneratedAt); held {
+		resp.Refusal = taskUnavailableProducerDrain
+		resp.Reason = producerDrainMessage("producer role "+role, hold)
+		resp.Drain = producerDrainInfoOf(hold)
+		jsonResponse(w, resp)
+		return
+	}
 	switch lane.Kind {
 	case clankerLaneReviewQueue:
 		snapshot, err := s.sharedReviewQueueSnapshot()
@@ -1638,6 +1669,9 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// the ordering, so a starred head past the first page of the review
 		// queue is still on the first page of the lane.
 		offerable = s.arrangeLanePriority(offerable)
+		// Heads outside merge trains are reviewed before train members
+		// (hivecommons/hive#26263); order only, nothing is withheld here.
+		offerable, withheldRows = s.arrangeLaneTrains(offerable, withheldRows, false, time.Now())
 		if len(offerable) > limit {
 			offerable = offerable[:limit]
 		}
@@ -1661,6 +1695,20 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.Withheld = withheldRows
 		resp.OfferableTotal = offerableTotal
 		resp.LaneTotal = offerableTotal + withheldTotal
+		resp.Total = resp.LaneTotal
+	case clankerLaneAdjudication:
+		// A dormant lane answers 200 with nothing and says why: the role is
+		// real and granted, the hive's level is what keeps it idle.
+		resp.Reason = s.adjudicationLaneDormantReason()
+		items, withheld, offerable, ok := s.adjudicationLaneItems(role, limit, time.Now())
+		if !ok {
+			writeWorkerRouteFailure(w, r, http.StatusInternalServerError, workerRouteReasonReviewStateUnreadable,
+				"the adjudication work list could not be read, so the lane is neither empty nor listed; the cause is in the hive's log", "adjudication work list unreadable", 0)
+			return
+		}
+		resp.Items, resp.Withheld = items, withheld
+		resp.OfferableTotal = offerable
+		resp.LaneTotal = offerable + len(withheld)
 		resp.Total = resp.LaneTotal
 	case clankerLaneCIQueue:
 		resp.Items, resp.Total, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
@@ -1743,8 +1791,14 @@ func (s *Server) clankerUnclaimedLane(ctx context.Context, role string) (items [
 	// (hivecommons/hive#26224). Only offerable items are here: a withheld
 	// item is never moved into the offer by its star.
 	items = s.arrangeLanePriority(items)
-	// The pin re-sort runs after the priority arrangement too, so the
-	// operator's pin stays the top key over a starred or end-user item.
+	// Pull requests outside merge trains before train members, and a waiting
+	// member is not offered for rework that is only its base
+	// (hivecommons/hive#26263).
+	items, withheld = s.arrangeLaneTrains(items, withheld, true, time.Now())
+	// The pin re-sort runs after the priority and merge-train arrangements
+	// too, so the operator's pin stays the top key over a starred or end-user
+	// item and over a pull request outside trains. It is order only: a train
+	// member withheld above stays withheld.
 	s.sortUnclaimedByOperatorPin(items)
 	if items == nil {
 		items = []clankerRoleWorkItem{}
@@ -2055,11 +2109,16 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 	return req, true
 }
 
+// claimStatusDrained is the claim status for a role Drain mode is holding
+// (hivecommons/hive#26131). Only a NEW claim is refused with it: renew and
+// release still work, so a worker finishes the item it already holds.
+const claimStatusDrained = "drained"
+
 // writeClaimResult writes the shared claim answer and the HTTP status that goes
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld && status != clankerLaneStatusItemGone && status != clankerLaneStatusBackingOff,
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld && status != claimStatusDrained && status != clankerLaneStatusItemGone && status != clankerLaneStatusBackingOff,
 		"status": status,
 	}
 	if claim.ClaimKey != "" {
@@ -2107,6 +2166,10 @@ func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneCla
 		code = http.StatusConflict
 		out["reason"] = "item is backing off: its previous holders vanished while working it; it is claimable again at not_before"
 	case "no_lane":
+		code = http.StatusConflict
+	case claimStatusDrained:
+		// Drain mode holds the role: nothing is wrong with the item, and the
+		// caller's reason says when the hold ends.
 		code = http.StatusConflict
 	}
 	for k, v := range extra {
@@ -2167,6 +2230,8 @@ func (s *Server) claimInLane(ctx context.Context, login, role, repo string, numb
 		// empty answer here is a positive one.
 		canonicalRepo, inLane = s.claimInCIQueueLane(repo, number)
 		return canonicalRepo, "", inLane, true, nil
+	case clankerLaneAdjudication:
+		return s.claimInAdjudicationLane(repo, number, time.Now())
 	}
 	canonicalRepo, inLane, known = s.claimInIssueLane(ctx, role, repo, number)
 	return canonicalRepo, "", inLane, known, nil
@@ -2445,6 +2510,15 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	if hold, held := producerDrainHoldsRole(s.laneConfig(), role, time.Now().UTC()); held {
+		writeClaimResult(w, claimStatusDrained, clankerLaneClaim{}, nil, map[string]any{
+			"role":    role,
+			"refusal": taskUnavailableProducerDrain,
+			"reason":  producerDrainMessage("producer role "+role, hold),
+			"drain":   producerDrainInfoOf(hold),
+		})
+		return
+	}
 	username := s.resolveVerifiedContributorIdentity(r)
 	lane := resolveClankerLane(s.laneConfig(), role)
 	// A reviewer item another worker holds right now is answered from the
@@ -2565,6 +2639,19 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			heldExtra["reason"] = relayIssueHeldReason(*fixer)
 		}
 		writeClaimResult(w, "held", clankerLaneClaim{}, fixer, heldExtra)
+		return
+	}
+	// A pull request is never under review and under adjudication at once.
+	// lockLaneFixClaim takes no lock for the review queue, so that side takes
+	// the same mutex here; both checks then run under it through the claim.
+	if lane.Kind == clankerLaneReviewQueue {
+		claims.fixerExclusionMu.Lock()
+		defer claims.fixerExclusionMu.Unlock()
+	}
+	if blocker, why := s.reviewAdjudicationConflict(lane.Kind, canonicalRepo, req.Number); blocker != nil {
+		writeClaimResult(w, "held", clankerLaneClaim{}, blocker, map[string]any{
+			"role": role, "repo": canonicalRepo, "number": req.Number, "reason": why,
+		})
 		return
 	}
 	// Capacity is the relay's fan-out when it advertised one, still bounded
@@ -2696,6 +2783,23 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 	}
 	repo := s.canonicalLaneRepo(req.Repo)
 	holder := laneClaimHolder(username, req.Instance)
+	releaseLane := resolveClankerLane(s.laneConfig(), role)
+	// An adjudication verdict is delivered before the claim is let go, so a
+	// verdict that could not be recorded leaves the worker holding the item.
+	var adjudicated map[string]any
+	if releaseLane.Kind == clankerLaneAdjudication && isAdjudicationOutcome(req.Outcome) {
+		done, alone := claims.beginAdjudicationDelivery(role, repo, req.Number)
+		if !alone {
+			jsonError(w, "a verdict on this pull request is already being recorded by another release of this claim; this one wrote nothing", http.StatusConflict)
+			return
+		}
+		defer done()
+		delivered, handled := s.deliverAdjudicationOnRelease(w, r, role, repo, holder, req)
+		if handled {
+			return
+		}
+		adjudicated = delivered
+	}
 	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
 	extra := map[string]any{
 		"role": role, "repo": repo, "number": req.Number,
@@ -2712,7 +2816,12 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 			extra["no_work"] = noWork
 		}
 	}
-	switch lane := resolveClankerLane(s.laneConfig(), role); lane.Kind {
+	for k, v := range adjudicated {
+		extra[k] = v
+	}
+	switch lane := releaseLane; lane.Kind {
+	case clankerLaneAdjudication:
+		extra["result_path"] = "this release: outcome repair, de-escalate, recommend-close or hand-off, with the evidence in reason (and next_step for hand-off)"
 	case clankerLaneReviewQueue:
 		extra["result_path"] = "/api/contribute/review-verdict"
 	case clankerLaneCIQueue:
@@ -2817,6 +2926,8 @@ func (s *Server) clankerRoleLaneDemand(role string) int {
 			return 0
 		}
 		return len(snapshot.Queue)
+	case clankerLaneAdjudication:
+		return s.adjudicationLaneDemand(time.Now())
 	case clankerLaneCIQueue:
 		_, total, _ := s.clankerCIQueueItems(role, 1)
 		return total

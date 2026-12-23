@@ -560,7 +560,11 @@ func observeExternalDependencies(candidate contributorAdmissionCandidate) conver
 // deliberately left the issue open for the rest, so the issue goes back to
 // the queue, as it already does for agents (#7061). Before this it was held as
 // "already claimed by a PR" for the whole merged-claim scan window, and the
-// remainder sat unoffered.
+// remainder sat unoffered. A never-merge claim — a draft PR, or one carrying
+// a do-not-merge marker — does not count either (hivecommons/hive#25907): the
+// PR can never deliver the work, so withholding the issue under it strands it
+// forever; the stage engine reads the same verdict and keeps the issue at its
+// unclaimed stage.
 func (h *ContributeWSHub) issueClaimedByOpenPR(repoFull, repoName string, number int) (ghpkg.IssueClaim, bool) {
 	return h.issueClaimedByOpenPRWithDisproof(repoFull, repoName, number, nil)
 }
@@ -575,11 +579,11 @@ func (h *ContributeWSHub) issueClaimedByOpenPRWithDisproof(repoFull, repoName st
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.IssueClaimed == nil {
 		return ghpkg.IssueClaim{}, false
 	}
-	if claim, ok := h.server.deps.IssueClaimed(repoFull, number); ok && !mergedReferenceClaim(claim) && !claimDisproved(discard, claim) {
+	if claim, ok := h.server.deps.IssueClaimed(repoFull, number); ok && !claimReleasesIssue(claim) && !claimDisproved(discard, claim) {
 		return claim, true
 	}
 	if repoName != "" && repoName != repoFull {
-		if claim, ok := h.server.deps.IssueClaimed(repoName, number); ok && !mergedReferenceClaim(claim) && !claimDisproved(discard, claim) {
+		if claim, ok := h.server.deps.IssueClaimed(repoName, number); ok && !claimReleasesIssue(claim) && !claimDisproved(discard, claim) {
 			return claim, true
 		}
 	}
@@ -684,6 +688,15 @@ func (m *verdictDisproofMemo) put(key string, disproved bool, now time.Time) {
 		m.entries = map[string]verdictDisproofEntry{}
 	}
 	m.entries[key] = verdictDisproofEntry{disproved: disproved, at: now}
+}
+
+// claimReleasesIssue reports whether a ledger claim does NOT keep an issue
+// out of the contribute queue: a merged reference released its remainder
+// (#7061), and an open never-merge claim can never deliver the work at all
+// (hivecommons/hive#25907). A PR that merged while still labelled
+// do-not-merge did deliver, so it keeps the merged-claim hold.
+func claimReleasesIssue(c ghpkg.IssueClaim) bool {
+	return mergedReferenceClaim(c) || (c.NeverMerges && !c.MergedPR)
 }
 
 // mergedReferenceClaim reports whether a claim comes from a merged PR that

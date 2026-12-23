@@ -167,9 +167,11 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonReviewStage:                   "Not in a review stage: the pull request is being fixed, was returned to its author or is parked on a decision, so it does not wait on a reviewer",
 	withheldReasonReviewRedCI:                   "A required check failed on this head: a verdict on it would be refused (red_ci), so review waits for a green head",
 	withheldReasonReviewOwnPR:                   "The reviewer authored this pull request: a verdict on its own work would be refused (author_self_review)",
-	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts)",
+	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts). Add the repository to the grant's repos, or set repos to [\"@managed\"] so the grant follows every repository this hive manages",
 	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
 	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
+	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
+	withheldReasonInPodAdjudicator:              "The hive's own adjudicator was handed this pull request on its last kick; it is offered to a farm adjudicator if it is not ruled on within the hold window",
 }
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -230,6 +232,8 @@ var withheldReasonTags = map[string]string{
 	withheldReasonReviewNotGranted:              "Repo not granted",
 	withheldReasonPRSuperseded:                  "Reported superseded",
 	withheldReasonPRNoWorkNeeded:                "Nothing to push",
+	withheldReasonMergeTrainWaits:               "Merge train, not the front",
+	withheldReasonInPodAdjudicator:              "In-pod adjudicator has it",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",

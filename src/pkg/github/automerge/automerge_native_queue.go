@@ -220,6 +220,12 @@ func (c *Engine) nativeQueueEnabled(ctx context.Context, repo string, pr *gh.Pul
 // regression (stagelabels.NativeQueueHandBack).
 const nativeQueueReasonAlreadyQueued = stagelabels.LaneReasonNativeQueueAlreadyQueued
 
+// nativeQueueReasonOwnQueued starts the reason of a PR the lane found in
+// GitHub's merge queue on the hive's own entry. mergeTrainNativeQueued
+// matches on it to admit the train's next member, so the producer and the
+// matcher share this one spelling.
+const nativeQueueReasonOwnQueued = nativeQueueReason + ": queued"
+
 // nativeQueueEntryWhileUnknown is the lane's reason for a PR whose
 // mergeable_state reads "unknown" because it sits in GitHub's merge queue,
 // or "" when it does not. GitHub does not compute mergeability while a PR is
@@ -280,7 +286,7 @@ func (c *Engine) nativeQueueEntryWhileUnknown(ctx context.Context, repo string, 
 		if reason, err := c.contributorDCOGate(ctx, owner, name, pr); err == nil && reason != "" {
 			return reason
 		}
-		return fmt.Sprintf("%s: queued (position %d, %s)", nativeQueueReason, e.Position, e.State)
+		return fmt.Sprintf("%s (position %d, %s)", nativeQueueReasonOwnQueued, e.Position, e.State)
 	}
 	return fmt.Sprintf("%s (position %d, %s)", nativeQueueReasonAlreadyQueued, e.Position, e.State)
 }
@@ -768,7 +774,7 @@ func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequ
 	}
 	if e := state.MergeQueueEntry; e != nil {
 		c.info("automerge queued", "repo", claim.Repo, "pr", pr.GetNumber(), "position", e.Position, "state", e.State)
-		return fmt.Sprintf("%s: queued (position %d, %s)", nativeQueueReason, e.Position, e.State), nil
+		return fmt.Sprintf("%s (position %d, %s)", nativeQueueReasonOwnQueued, e.Position, e.State), nil
 	}
 	return nativeQueueReason, nil
 }
