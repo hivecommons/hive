@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -253,6 +254,35 @@ func TestClearInProgressForPR_FactsBecomeLabels(t *testing.T) {
 	}
 	if got := writer.LabelsOf(ref43); strings.Join(got, ",") != "bug,"+CoveredByPRLabel {
 		t.Fatalf("#43 labels = %v, want bug + stage/040 (claim-side and retired labels gone)", got)
+	}
+}
+
+// hivecommons/hive#26189: below the GitHub API critical reserve the transport
+// refuses the post-PR-open stage move's fresh issue read without reaching
+// GitHub. The move is off the request path and the stage sweep converges the
+// labels on its next cycle, so the refusal is a deferral at Debug — the Warn
+// self-reported 51 times in ten minutes as unclassified_error_repeated.
+func TestClearInProgressForPR_ReserveRefusalIsQuietDeferral(t *testing.T) {
+	now := time.Now()
+	resetRESTAccountingForTest(t, now)
+	armAPIBudgetFloorsForTest(t, 800, 250)
+	RecordRESTRequest("hive:eval_cycle", http.MethodGet, "/repos/o/r/issues", http.StatusOK,
+		coreRateLimitHeader(249, 7200, now.Add(3*time.Minute)))
+	fake := newInProgressRelayServer(t)
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	c := NewClientForTest(fake.srv.URL, "o", []string{"r"}, logger)
+	enableInProgress(c, "hive-a", time.Hour)
+	// The label ensure is memoised per repo per process; mark it so the
+	// refusal hits the fact submission, as it does on a long-lived hive.
+	c.coveredByPRLabel.mark("o/r")
+	c.clearInProgressForPR(context.Background(), "o/r", 99, []int{42})
+	out := buf.String()
+	if strings.Contains(out, "level=WARN") {
+		t.Fatalf("reserve refusal logged at Warn:\n%s", out)
+	}
+	if !strings.Contains(out, "moving issue to covered-by-pr deferred by api pacing") {
+		t.Fatalf("reserve refusal not logged as a deferral:\n%s", out)
 	}
 }
 

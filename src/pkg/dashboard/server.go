@@ -302,7 +302,12 @@ type Server struct {
 	webhookPatches map[string]webhookPatchEntry
 	// closedSweep is the tracker's closed-item backstop
 	// (stage_tracker_closed_sweep.go).
-	closedSweep            closedSweepState
+	closedSweep closedSweepState
+	// residentHolds are the resident fixer's kicks being sent or running
+	// (resident_fix_hold.go, hivecommons/hive#26253). residentProcessHook
+	// replaces the runtime's view of an agent in tests.
+	residentHolds          residentFixHolds
+	residentProcessHook    func(agent string) *crux.Process
 	sidebar                interface{}
 	sidebarMu              sync.RWMutex
 	actionsJWKSMu          sync.Mutex
@@ -327,6 +332,10 @@ type Server struct {
 	// the durable lane claim ledger; built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
+	// rotation is the contributor round-robin's turn-keeper, built on first
+	// use (contributor_rotation.go, hivecommons/hive#26265).
+	rotation     *contributorRotation
+	rotationOnce sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.
@@ -1002,6 +1011,11 @@ type StatusPayload struct {
 	// quiet (it can be starved by full-broadcast suppression; see
 	// BroadcastAgentStatus).
 	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// ContributorRotation is the contributor round-robin as the "All agents"
+	// section reads it: per role lane, each contributor's hand-out counts,
+	// runners in flight, idle workers waiting and whose turn it is
+	// (hivecommons/hive#26265). Stamped at serve time like ClankerAgents.
+	ContributorRotation *FrontendContributorRotation `json:"contributorRotation,omitempty"`
 	// UnregisteredClankerRoles names granted Clanker roles with no live relay
 	// and no fresh presence heartbeat (see Server.unregisteredClankerRoles).
 	// Stamped at serve time like ClankerAgents; display only.
@@ -5112,6 +5126,23 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		checks[healthCheckWebhooks] = wh
 	}
 
+	// Chat and notification delivery (#26056): a dead bot token or a run of
+	// dropped sends degrades the verdict instead of hiding in deduped logs.
+	if st, detail, ok := notificationDeliveryCheck(); ok {
+		checks[healthCheckNotificationDelivery] = map[string]any{"status": st, "detail": detail}
+		switch st {
+		case "fail":
+			failCount++
+			if overall == "ok" {
+				overall = "degraded"
+			}
+		case "warn":
+			if overall == "ok" {
+				overall = "degraded"
+			}
+		}
+	}
+
 	// 12. Queue trend (is work being processed?)
 	s.statusMu.RLock()
 	if s.status != nil {
@@ -6567,6 +6598,17 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 	// the header pill and DeepHealth — the hive works on polling.
 	if st, detail, _ := s.webhookHealthCheck(); st != "" {
 		checks = append(checks, check{Name: healthCheckWebhooks, Status: st, Detail: detail})
+	}
+
+	// Chat and notification delivery (#26056); see health_notification_delivery.go.
+	if st, detail, ok := notificationDeliveryCheck(); ok {
+		checks = append(checks, check{Name: healthCheckNotificationDelivery, Status: st, Detail: detail})
+		switch st {
+		case "fail":
+			fails++
+		case "warn":
+			warns++
+		}
 	}
 
 	// 8. Queue

@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -76,7 +77,11 @@ func (c *Engine) standingTrustedHumanReviewsRead(ctx context.Context, owner, rep
 	for {
 		reviews, resp, err := c.gh.PullRequests.ListReviews(ctx, owner, repo, number, opts)
 		if err != nil {
-			c.warn("automerge self lane could not read PR reviews for human changes_requested", "owner", owner, "repo", repo, "pr", number, "error", err)
+			if reviewReadDeferred(err) {
+				c.debug("automerge self lane: PR review read deferred by api pacing, retrying next sweep", "owner", owner, "repo", repo, "pr", number, "error", err)
+			} else {
+				c.warn("automerge self lane could not read PR reviews for human changes_requested", "owner", owner, "repo", repo, "pr", number, "error", err)
+			}
 			return nil, false
 		}
 		seen = append(seen, reviews...)
@@ -98,6 +103,31 @@ func (c *Engine) standingTrustedHumanReviewsRead(ctx context.Context, owner, rep
 		out = append(out, rv)
 	}
 	return out, true
+}
+
+// reviewReadDeferred reports whether a self-lane PR review read failed only
+// for want of time or GitHub API budget: the caller's context ran out, the
+// pacing transport shed the request, it was refused below the GitHub API
+// critical reserve (ErrAPIBudgetReserve, whose runtime error also matches
+// ErrPacingShed), or GitHub answered with a rate limit. Below the critical
+// floor every PR's review read fails the same way, so a warning per PR fed
+// the repeated-error self-reporter 14 times in ten minutes
+// (hivecommons/hive#26377) — the same stand-down the verify-close sweep
+// (hivecommons/hive#26290) and the legacy decision-label retirement
+// (hivecommons/hive#24079) already log at Debug.
+func reviewReadDeferred(err error) bool {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		return true
+	case errors.Is(err, hgithub.ErrPacingShed), errors.Is(err, hgithub.ErrAPIBudgetReserve):
+		return true
+	}
+	var rateLimit *gh.RateLimitError
+	if errors.As(err, &rateLimit) {
+		return true
+	}
+	var abuse *gh.AbuseRateLimitError
+	return errors.As(err, &abuse)
 }
 
 // standingGitHubReviews applies reviewgate.Standing, the one definition of

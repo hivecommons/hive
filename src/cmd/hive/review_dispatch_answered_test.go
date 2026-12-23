@@ -84,7 +84,7 @@ func TestPlanReviewDispatchAnsweredOnlyReadsNothingForOtherPRs(t *testing.T) {
 		t.Fatal(err)
 	}
 	differ := &fakeDeltaDiffer{diff: review.DeltaDiff{Known: true}}
-	plan := planReviewDispatchWith(context.Background(), cfg, actionable, nil, nil, differ, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), cfg, actionable, nil, nil, differ, nil, restoreTestLogger())
 	if len(plan.FixKicks) != 1 || plan.FixKicks[0].Number != 4322 {
 		t.Fatalf("fix kicks = %+v, want one for #4322", plan.FixKicks)
 	}

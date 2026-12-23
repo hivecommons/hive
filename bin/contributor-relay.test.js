@@ -20791,6 +20791,31 @@ test('#22785 relay: a fix-only relay asks a fix_only_ready_v1 hub for rework onl
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#26265 relay: a fix_only_no_fix answer honours the hive retry hint over the batch poll interval', () => {
+  const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const lines = [];
+  const log = console.log; console.log = l => lines.push(String(l));
+  const origSetTimeout = global.setTimeout;
+  const delays = [];
+  global.setTimeout = (fn, ms) => { delays.push(ms); return 0; };
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCliReady(true);
+    // The hive kept the rework for another contributor whose turn it is and
+    // asks the relay back inside the turn bound: the hint wins over the batch
+    // poll interval, or the reserved item lapses before the next ask.
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'fix_only_no_fix', retry_after_s: 30, message: "another contributor's turn: this item is reserved for bob" }), hub);
+    assert.strictEqual(delays[delays.length - 1], 30000, 'the retry hint outranks the batch poll interval');
+    assert.ok(lines.some(l => /No fix-pr rework waiting/.test(l)), lines.join('\n'));
+    assert.ok(lines.some(l => /another contributor's turn/.test(l)), 'the hive\'s reason is printed');
+    // Without a hint the batch poll interval stands, as before.
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'fix_only_no_fix' }), hub);
+    assert.strictEqual(delays[delays.length - 1], relay.__batchConfig().pollMs, 'no hint keeps the batch poll interval');
+    // Only the delay changes on a repeat: the wording is still said once.
+    assert.strictEqual(lines.filter(l => /No fix-pr rework waiting/.test(l)).length, 1, 'said once, not every retry');
+  } finally { global.setTimeout = origSetTimeout; console.log = log; teardown(relay); }
+});
+
 test('#22785 relay: an idle fix-only relay exits when its PRs clear, not before', async () => {
   const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_BATCH_IDLE_TIMEOUT: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   const log = console.log; console.log = () => {};
@@ -24845,6 +24870,11 @@ test('#19049 no-work wording selection (table)', () => {
     assert.strictEqual(relay.describeNoWork('something_new', target, 30000, true), null,
       'an unknown reason keeps the raw-reason line');
     assert.deepStrictEqual([1, 2, 3, 4, 5, 9].map(relay.noWorkRetryDelayMs), [30000, 60000, 120000, 240000, 300000, 300000]);
+    // hivecommons/hive#26265: the hive's retry_after_s replaces the backoff,
+    // bounded both ways; absent or malformed, the relay keeps its own cadence.
+    assert.deepStrictEqual(
+      [{ retry_after_s: 30 }, { retry_after_s: 1 }, { retry_after_s: 9999 }, {}, { retry_after_s: 'soon' }, { retry_after_s: -5 }, null].map(relay.hubRetryHintMs),
+      [30000, 5000, 300000, 0, 0, 0, 0]);
   } finally { teardown(relay); }
 });
 

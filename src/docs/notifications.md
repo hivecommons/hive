@@ -368,6 +368,15 @@ curl -s -X POST -H 'Content-type: application/json' \
 
 After editing `hive.yaml`, restart or reload Hive through your normal deployment path. Dashboard saves for hive notifications persist ntfy, Discord, Slack, and event selections; hub factory-feed saves hot-reload without a hub restart.
 
+### Delivery health
+
+Once a channel is in use, its delivery health is visible without reading logs (hivecommons/hive#26056). The chat bots' outbound queue and the Discord bot's poll loop, and the ntfy, Slack and Discord webhooks, record every final outcome:
+
+- `/api/health/deep` and the dashboard health summary carry a `notification_delivery` check. It **fails** while a bot's poll is answered 401/403 (revoked token or removed channel permissions), and **warns** after 3 undelivered messages in a row (dropped after retries, or dropped because the outbound queue was full) or 5 failed polls in a row. It is omitted until some channel has sent or polled.
+- `/metrics` exports `hive_notification_delivery_total{path,backend,outcome}` (`sent`, `dropped`, `queue_full`, `rate_limited`, `poll_failed`, `poll_auth_rejected`), `hive_notification_last_success_timestamp_seconds{path,backend,direction}` and `hive_notification_auth_rejected{path,backend}`. `path` is `chat` or `notify`; labels never name a user or channel.
+
+The log stays quiet on purpose: a rejected bot token is logged once at Error and then at Debug, so alert on the metric or the health check rather than on log lines.
+
 ## Discord webhook vs Discord bot
 
 Webhook notifications are the `notifications.discord.webhook` field above.
@@ -756,7 +765,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).relayNotAgentWorkNote` | `attention` | scanner not-agent-work verdict: posted once with its marker and parks the issue on `needs-human`; an identical repeat records a suppressed comment (#18675) |
 | `github.(*Client).relayScannerNote` | `attention` | scanner PR note: an unchanged or edited note records a suppressed comment (#18451) |
 | `github.(*Client).remindAttention` | `attention` | attention-pilot reminder: at most one per unresolved episode per `reminder_interval`; write-back gate consulted first |
-| `github.(*Client).resolveDuplicateFixGroup` | `attention` |  |
+| `github.(*Client).resolveDuplicateFixPair` | `attention` |  |
 | `github.(*Client).parkFixerSupersededClaim` | `attention` | a fixer's superseded report the hive did not close on: one owner question per PR under its marker, then the `needs-human` park (#25979) |
 | `github.(*Client).upsertScannerNote` | `attention` | one scanner note per PR; a new comment only for the first note or when the author must act on a new head (#18451) |
 | `github.(*Client).warnProwLgtmUnbound` | `attention` | once per PR when the `prow/lgtm` status cannot be set (statuses write missing or failed) |
