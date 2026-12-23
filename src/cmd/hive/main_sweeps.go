@@ -1244,13 +1244,6 @@ const duplicateFixSweepInterval = 15 * time.Minute
 // while keeping the per-repo checklist search cheap.
 const dedupeActionSweepInterval = 30 * time.Minute
 
-// overlapLabelSweepInterval is the minimum spacing between sweeps that clear
-// a stale conflicts-with-open-pr label (hivecommons/hive#21222). It reads only
-// PRs already carrying the label, so it is cheap enough to run on the
-// supersession cadence and close the gap the workflow's events leave when a
-// sibling turns DIRTY.
-const overlapLabelSweepInterval = 15 * time.Minute
-
 // sharedCIRerunInterval is the minimum spacing between shared-CI rerun
 // sweeps. Each pass lists recently closed issues per repo and only walks open
 // PRs when a [shared-ci] incident closed inside the lookback window, so it
@@ -1534,6 +1527,9 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 	}
 	applyStageDriverOptions(&opts, cfg, live, logger)
 	opts.ScanCommitClosingKeywords = true
+	// hub.priority_items: the same classifier the engine loop's merge train
+	// reads (TestStageDriversWirePriorityItems). Safe on a nil server.
+	opts.PriorityItems = dashSrv.PriorityItemClassifier
 	// hivecommons/hive#12436: the contribute hub is the stage-072 nudge sink
 	// (relay fix-pr tasks). Guarded so a nil hub never becomes a typed-nil
 	// interface.
@@ -1798,41 +1794,6 @@ func runDedupeActionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 	}
 	if result.Rows > 0 {
 		logger.Info("dedupe-action sweep complete", "checklists", result.Checklists, "rows", result.Rows, "closed", result.Closed, "commented", result.Commented, "escalated", result.Escalated, "suppressed", result.Suppressed, "skipped", result.Skipped)
-	}
-}
-
-// runOverlapLabelSweepIfDue clears a stale conflicts-with-open-pr label when
-// every sibling the overlap comment names is closed, merged or unmergeable
-// (hivecommons/hive#21222): a green PR must not stay parked behind a sibling
-// that cannot land. The label itself is informational; removing it lets the
-// normal approval path proceed.
-func runOverlapLabelSweepIfDue(ctx context.Context, ghClient *github.Client, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
-	if ghClient == nil {
-		return
-	}
-	now := time.Now()
-	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < overlapLabelSweepInterval {
-		return
-	}
-	if lastRun != nil {
-		*lastRun = now
-	}
-	result, err := ghClient.SweepOverlapLabels(ctx, github.OverlapLabelSweepOptions{
-		MaxActions: github.DefaultOverlapLabelSweepMaxActions,
-		Audit: func(event github.OverlapLabelEvent) {
-			if dashSrv == nil {
-				return
-			}
-			detail := fmt.Sprintf("repo=%s, pr=%d, action=%s, reason=%s", event.Repo, event.Number, event.Action, event.Reason)
-			dashSrv.AuditLogRecord("system", github.OverlapLabelSweepAuditPrefix+event.Action, detail, "", event.Repo, event.Number)
-		},
-	})
-	if err != nil {
-		logger.Warn("overlap-label sweep failed", "error", err)
-		return
-	}
-	if result.Scanned > 0 {
-		logger.Info("overlap-label sweep complete", "scanned", result.Scanned, "cleared", len(result.Cleared), "kept", result.Kept)
 	}
 }
 
@@ -3517,13 +3478,22 @@ func anyAnsweredReviewHead(cfg *config.Config, actionable *github.ActionableResu
 	return false
 }
 
-// planReviewDispatchWith plans the cycle's review and fix kicks. fixerHeld,
-// when set, is the one-fixer rule's live read of who else is fixing a PR (a
-// lane worker's claim or a relay's fix dispatch, dashboard
+// planReviewDispatchWith is planReviewDispatchForCycle without the governor's
+// mode-pause read: no fix candidate counts as paused by the current mode.
+func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), logger *slog.Logger) review.DispatchPlan {
+	return planReviewDispatchForCycle(ctx, cfg, actionable, agentMgr, beadStores, ghr, fixerHeld, nil, logger)
+}
+
+// planReviewDispatchForCycle plans the cycle's review and fix kicks.
+// fixerHeld, when set, is the one-fixer rule's live read of who else is
+// fixing a PR (a lane worker's claim or a relay's fix dispatch, dashboard
 // Server.ReviewFixerHeld): the resident fixer yields to whoever it names
 // rather than pushing to one branch twice (hivecommons/hive#26253). Nil
-// keeps the old behaviour.
-func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), logger *slog.Logger) review.DispatchPlan {
+// keeps the old behaviour. fixerModePaused, when set, is the governor's read
+// of the agents its current mode pauses (governor.Governor.AgentPausedByMode):
+// a fix is planned for the next candidate, not for a paused one
+// (hivecommons/hive#26536). Nil pauses nobody.
+func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), fixerModePaused func(agent string) bool, logger *slog.Logger) review.DispatchPlan {
 	if cfg == nil || actionable == nil {
 		return review.DispatchPlan{}
 	}
@@ -3804,6 +3774,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		// workers (hivecommons/hive#26253): the fix kick yields to a PR a
 		// lane worker or a relay is fixing right now, read live.
 		FixerHeld: fixerHeld,
+		// A candidate the governor pauses in its current mode is skipped and
+		// the next one is tried: the governor gate in runEvalCycle never
+		// kicks a paused agent (hivecommons/hive#26536).
+		FixerModePaused: fixerModePaused,
 		// A fix for a PR that edits .github/workflows/** goes to a candidate
 		// whose token can push it and that serves the PR's repo, the repo's
 		// workflows lanes last; the PR's files are read only for a fix being

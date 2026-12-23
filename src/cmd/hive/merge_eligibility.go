@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -2410,7 +2411,12 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 		logger.Warn("failed to marshal ci-failing", "error", err)
 		return verdicts
 	}
-	atomicWrite(ciFailingPath, failData)
+	if err := atomicfile.WriteFile(ciFailingPath, failData, 0o644); err != nil {
+		// The kick builders and the adjudication lane read this file; without
+		// it they see no work, so a failed write must not be silent
+		// (hivecommons/hive#26530).
+		logger.Error("failed to write ci-failing work file", "path", ciFailingPath, "error", err)
+	}
 	return verdicts
 }
 

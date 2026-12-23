@@ -158,8 +158,9 @@
     }
 
     // The action row's buttons. A gated row offers the first verb its
-    // reasons determine (Approve, Decide…, Confirm safe, Release hold) plus
-    // Let hive decide, both with the gate's enable/disable reason. A row
+    // reasons determine (Approve, Confirm safe, Release hold, …) plus Let hive
+    // decide, or the next verb where delegation is the first or cannot act,
+    // both with the gate's enable/disable reason. A row
     // with no gate falls back to the inline lead the desktop row draws.
     function stageTrackerPhoneActionsHtml(item, ctx, nowMs, subRows, fallbackHtml) {
       const reasons = typeof stageTrackerHumanGateReasons === 'function' ? stageTrackerHumanGateReasons(item) : [];
@@ -167,7 +168,7 @@
         const verbs = stageTrackerHumanGateVerbs(reasons, item, []).filter(v => v.model || typeof stageTrackerGateAccepts !== 'function' || stageTrackerGateAccepts(item, v.id));
         const primary = verbs[0] || null;
         const delegate = verbs.find(v => v.id === 'decide:delegate') || null;
-        const chosen = [primary, delegate && (!primary || delegate.id !== primary.id) ? delegate : null].filter(Boolean);
+        const chosen = [primary, delegate && delegate !== primary ? delegate : verbs[1] || null].filter(Boolean);
         if (chosen.length) {
           const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(item) : '';
           return chosen.map((v, idx) => {
@@ -217,6 +218,7 @@
       // The same end-user mark the desktop strip shows; the phone card has no
       // badges row, so it rides the state line.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
+      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
@@ -254,7 +256,7 @@
           ${titleTag}${title}
         </div>
         <div class="ham-phone-state">
-          ${person}${endUser}
+          ${person}${endUser}${priorityChip}
           <span class="ham-strip-row ham-phone-strip">${strip}${pill}${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}</span>
           ${age}${claim}
         </div>

@@ -941,7 +941,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// selector. Refuse here with a reason that names the route, so
 			// a relay authenticating with the role is not handed CI-labelled
 			// issues by keyword (the issue match refuses the lane kind too).
-			if lane.Kind == clankerLaneCIQueue {
+			if lane.Kind == clankerLaneCIQueue || lane.Kind == clankerLaneAdjudication {
 				lane = clankerLane{Kind: clankerLaneNone, Reason: "its work is pull requests on GET /api/contribute/role-work?role=" + requestedRole + ", not issues"}
 			}
 			if lane.Kind == clankerLaneNone {
@@ -2053,9 +2053,28 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		integrationKeys = append(integrationKeys, c.ref.Key())
 	}
 	integrationRanks := h.server.integrationAgingRanks(integrationKeys)
+	// Priority issues first, right after the operator's pin
+	// (hivecommons/hive#26453): the lanes' order (arrangeLanePriority),
+	// read from the hive's one classifier. When ordinary_after priority
+	// issues in a row were handed out for this role, ordinaryDue turns the
+	// two classes round for this ask so ordinary issues are not starved.
+	// With hub.priority_items off priorityIssue stays empty and ordinaryDue
+	// false: every candidate is in one class and the order is unchanged.
+	relayPrio, ordinaryDue := h.relayPriorityState(requestedRole)
+	priorityIssue := make(map[string]bool, len(candidates))
+	if relayPrio.Active() {
+		for _, cand := range candidates {
+			if h.server.rotationPriorityItem(relayPrio, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser) {
+				priorityIssue[cand.ref.Key()] = true
+			}
+		}
+	}
 	sort.SliceStable(ownFirst, func(i, j int) bool {
 		if ri, rj := orderRank(ownFirst[i]), orderRank(ownFirst[j]); ri != rj {
 			return ri < rj // operator-pinned (lower rank) sorts ahead
+		}
+		if ci, cj := relayPriorityClass(priorityIssue[ownFirst[i].ref.Key()], ordinaryDue), relayPriorityClass(priorityIssue[ownFirst[j].ref.Key()], ordinaryDue); ci != cj {
+			return ci < cj // priority issues ahead, or ordinary ones when one is due
 		}
 		// The repository's ONE issue order: end-user first, then priority tier
 		// and label, then oldest first. The lane endpoint sorts by the same key
@@ -2093,6 +2112,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	gateCtx, gateCancel := context.WithTimeout(context.Background(), assignGatePassBudget)
 	defer gateCancel()
 	chosenIdx := -1
+	// chosenDraft is the ended hive task's draft that covers the chosen
+	// issue, when there is one (hivecommons/hive#26549).
+	var chosenDraft *unfinishedDraft
 	noGitHubClient := false
 	// The hive's one priority-items classifier, for the round-robin: a
 	// priority item is never kept for another contributor's turn.
@@ -2119,8 +2141,29 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		reason, err := h.assignGateRefusal(gateCtx, cand.repoFull, cand.number, cand.ref)
 		if err == nil && reason == "" {
-			chosenIdx = i
-			break
+			// An ended hive task's draft is unfinished work, not fresh work
+			// (hivecommons/hive#26549): tell the worker to finish it, or
+			// do not hand the issue out. Nothing is committed yet, so a
+			// refusal needs no rollback.
+			draft, draftVerdict, draftErr := h.unfinishedDraftFor(gateCtx, cand.repoFull, cand.number, cand.forge, ownUsername, time.Now())
+			if draftErr == nil && draftVerdict == unfinishedDraftCannotPush {
+				// This relay only: other relays are still offered the issue.
+				h.bookReclaimCooldown(identityOf(c), cand.ref.Key())
+				filtered[filterReclaimCooldown]++
+				h.logger.Info("[contribute-ws] skip: the issue's unfinished draft is on a branch this relay cannot push to",
+					"repo", cand.repoFull, "number", cand.number, "pr", draft.Number)
+				continue
+			}
+			if draftErr == nil && draftVerdict != unfinishedDraftFresh {
+				chosenIdx = i
+				chosenDraft = draft
+				break
+			}
+			if draftErr != nil {
+				err = draftErr
+			} else {
+				reason = unfinishedDraftFreshReason(*draft)
+			}
 		}
 		if errors.Is(err, ghpkg.ErrNoGitHubClient) {
 			noGitHubClient = true
@@ -2369,6 +2412,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 	}
 
+	// The hand-out is committed: count it for the ordinary-item guard
+	// (hivecommons/hive#26453). Still under selectMu, so the next
+	// selection reads the new count.
+	h.noteRelayHandOut(requestedRole, priorityIssue[chosen.ref.Key()])
+
 	// The claim is committed and visible to every other selection; nothing below
 	// touches the shared selection state, so the fleet-wide lock is released
 	// BEFORE the GitHub round-trips (#7775).
@@ -2535,6 +2583,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	hints.UnparkDecision = chosen.unparkDecision
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, canPush, guide, hints)
+	if chosenDraft != nil {
+		prompt += unfinishedDraftPromptSection(chosen.repoFull, *chosenDraft)
+	}
 	if chosen.bundle != nil {
 		prompt += bundleTaskPromptSection(chosen.repoFull, chosen.number, *chosen.bundle)
 	}

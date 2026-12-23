@@ -218,6 +218,10 @@ project:
 #   # stay while paused; past this the task is released with no failure
 #   # booked. 0 refuses pauses. Default 3600, capped at 14400 (4 hours).
 #   pause_max_hold_s: 3600
+#   # Most contributor relay WebSockets the hub holds at once, authenticated
+#   # or still authenticating (hivecommons/hive#26297). A dial past it gets
+#   # 503. Default 50, capped at 1000.
+#   max_relay_connections: 50
 
 # GitHub App / PR policy. The #5117 self-authorization hold defaults on through
 # ACMM L5 and off at ACMM L6 (Autonomous). App-authored PRs whose only
@@ -1744,6 +1748,23 @@ knowledge:
 #   # HIVE_WIRE_USAGE_LEDGER. See docs/operator-reference/runtime-and-quota.md.
 #   wire_ledger:
 #     enabled: false
+#   # Where token usage is read from (#26111). current (the default) keeps
+#   # Hive's own scanners. ccusage and hybrid read the listed backends through
+#   # a pinned, bundled ccusage binary, always run with --offline. This release
+#   # validates the block only: no mode changes totals until per-backend
+#   # cutover lands (the parallel-run diff reports deltas without changing
+#   # them). Bob has no ccusage adapter. The design doc's example block
+#   # predates this release: `agy` has no focused ccusage command in 20.0.20
+#   # (it stays out of `backends` until one exists) and there is no `offline`
+#   # knob — Hive always runs ccusage with `--offline`. See
+#   # docs/design/token-metering-ccusage.md.
+#   source:
+#     mode: current            # current | ccusage | hybrid
+#     ccusage:
+#       path: /usr/local/bin/ccusage
+#       version: "20.0.20"     # the binary must report exactly this version
+#       backends: [claude, copilot, codex, goose, pi, gemini, opencode, kilo]
+#       parallel_diff: [claude, copilot]
 
 # Data directories — all persistent state
 data:

@@ -3108,10 +3108,10 @@ type HeartbeatResponse struct {
 	UpgradeInterrupt bool `json:"upgrade_interrupt,omitempty"`
 	// UpgradeChannelTag rides with UpgradeTo when the spoke follows a release
 	// channel whose tag already carries the target (or a newer build), naming
-	// that channel (#17978). The spoke then rolls once on the channel tag
-	// instead of pinning to the target's SHA tag, which the hub would switch
-	// straight back. Empty (an older hub, or a channel that lags the target)
-	// keeps the #10719 behaviour: pin to the immutable SHA tag.
+	// that channel (#17978). The spoke no longer rolls on the channel tag: it
+	// pins the roll to the target's immutable per-SHA image whether or not the
+	// hint is present, so kubelet retries cannot re-resolve a moving tag
+	// (#26212). The hub keeps classifying the follower by its tracked channel.
 	UpgradeChannelTag string `json:"upgrade_channel_tag,omitempty"`
 	HubGitHash        string `json:"hub_git_hash,omitempty"`
 	LatestSHA         string `json:"latest_sha,omitempty"`

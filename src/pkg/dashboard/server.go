@@ -1420,6 +1420,25 @@ type FrontendClankerAgent struct {
 	CadenceWait     string `json:"cadenceWait,omitempty"`
 	NextAllowedAt   string `json:"nextAllowedAt,omitempty"`
 	LastTurnAt      string `json:"lastTurnAt,omitempty"`
+	// State is the one word for what the instance is doing now: working,
+	// remediating, reviewing, delivering, claiming, idle or connecting (see
+	// clanker_roster.go). Derived by the server from the dispatch record, the
+	// heartbeat and the claim ledger; the menu prints it instead of guessing.
+	State string `json:"state,omitempty"`
+	// Phase is an external worker's own word for where it is in its turn
+	// (claiming, reviewing, delivering, idle), verbatim from its heartbeat.
+	Phase string `json:"phase,omitempty"`
+	// LastSeen is when the instance was last heard from: the newest heartbeat
+	// frame of a relay socket, or the newest presence heartbeat.
+	LastSeen string `json:"lastSeen,omitempty"`
+	// ClaimInstance is the instance an external worker sends on its lane
+	// claims, when its heartbeat names one. The claim holder is
+	// login#claimInstance.
+	ClaimInstance string `json:"claimInstance,omitempty"`
+	// Mismatch is set when the worker's heartbeat and the claim ledger
+	// disagree about what the instance holds; it says how. The items shown
+	// are then the ledger's. Empty when they agree.
+	Mismatch string `json:"mismatch,omitempty"`
 }
 
 // FrontendUnregisteredClankerRole names a role the hive has granted to a
@@ -2413,6 +2432,7 @@ func (s *Server) registerCoreRoutes() {
 		}
 	}
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)
+	s.mux.HandleFunc("GET /api/clankers/roster", s.handleClankerRoster)
 	s.mux.HandleFunc("GET /api/status/summary", s.handleStatusSummary)
 	s.mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
 	s.mux.HandleFunc("GET /api/experience/layers", s.handleExperienceLayers)
@@ -3984,6 +4004,10 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	s.reconcileKnowledgeGitSyncAlerts()
 	s.reconcileDataJanitorAlert()
 	s.reconcileWebhookAlerts()
+	// Reviewer-lane saturation (hivecommons/hive#26493): reads the cached
+	// dispatch state (cardFixDispatch may read the file, so it stays before
+	// statusMu like every other reconcile here).
+	s.reconcileReviewerLaneAlert()
 	// Drain mode (producer hold) and the deterministic auto-balancer
 	// (hivecommons/hive#22459): both are alerted from the same assembled
 	// snapshot, and both only reassert/clear their alert on a steady state.
@@ -4612,7 +4636,7 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	// in-hive (see ClankerAgentRoles).
 	if payload != nil {
 		now := time.Now()
-		payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
+		payload.ClankerAgents = s.clankerRosterAgents(now)
 		payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
 		payload.ClankerRoleCadences = s.clankerRoleCadences(payload.ClankerAgents, now)
 		payload.Doctors = s.contributeHub.ClankerDoctors(now)
@@ -4652,7 +4676,7 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	}
 	// Same server-derived Clanker runs and doctor list as BroadcastAgentStatus.
 	now := time.Now()
-	payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
+	payload.ClankerAgents = s.clankerRosterAgents(now)
 	payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
 	payload.ClankerRoleCadences = s.clankerRoleCadences(payload.ClankerAgents, now)
 	payload.Doctors = s.contributeHub.ClankerDoctors(now)

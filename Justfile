@@ -3851,11 +3851,26 @@ contribute-standby backend="" mode="docker":
     just contribute-hive "{{backend}}" "{{mode}}"
 
 
+# Print manifests for a reviewer ClankeR whose credentials stay outside the pod
+# that runs model-written code (opt-in; src/docs/clanker-isolation.md): a
+# broker pod holding the Secret, a task pod holding none, and a NetworkPolicy
+# that makes the broker the task's only destination. Reads HIVE_URL,
+# HIVE_BROKER_MODEL_URL and HIVE_BROKER_REPOS; see bin/clanker-brokered-k8s.sh.
+# Usage: just contribute-k8s-brokered                 (default namespace: hive-clanker)
+#        just contribute-k8s-brokered my-namespace >manifests.yaml
+contribute-k8s-brokered namespace="hive-clanker":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec bash "{{justfile_directory()}}/bin/clanker-brokered-k8s.sh" "{{namespace}}"
+
 # Generate a runnable K8s contributor workload (Namespace + ConfigMap + Secret + Deployment)
 # Usage: just contribute-k8s                          (default namespace: hive-contributor)
 #        just contribute-k8s my-namespace              (custom namespace)
 #        just contribute-k8s my-namespace out.yaml     (write to file instead of stdout)
 #        just contribute-k8s my-namespace "" v4        (pin a specific image tag, #2549)
+#        HIVE_K8S_ISOLATION=hardened just contribute-k8s   (opt-in locked-down pod and
+#                                                       default-deny NetworkPolicy;
+#                                                       src/docs/clanker-isolation.md)
 #
 # Unlike the earlier config-only generator, this now ALSO emits a Deployment that
 # actually RUNS the contributor relay in HEADLESS mode (kubestellar/hive#2660,
@@ -3938,6 +3953,51 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
         echo "  Use a DNS-1123 subdomain: lowercase letters, digits, '-' and '.', starting and" >&2
         echo "  ending with a letter or digit, at most 253 characters (e.g. kata-qemu, gvisor)." >&2
         exit 1
+      fi
+    fi
+
+    # ── Isolation option (opt-in; src/docs/clanker-isolation.md) ──
+    # HIVE_K8S_ISOLATION=hardened adds, to the SAME workload: a non-root pod
+    # with no service-account token, all capabilities dropped, no privilege
+    # escalation, the runtime's default seccomp profile, a read-only root
+    # filesystem with scratch volumes, and a default-deny NetworkPolicy. Unset
+    # (the default) the manifest is byte for byte what it was. It does NOT move
+    # the credentials out of the pod: that is the brokered worker
+    # (`just contribute-k8s-brokered`).
+    ISOLATION="${HIVE_K8S_ISOLATION:-}"
+    case "$ISOLATION" in
+      ""|hardened) ;;
+      *)
+        echo "ERROR: HIVE_K8S_ISOLATION='${ISOLATION}' is not supported. Leave it unset, or set it to: hardened" >&2
+        exit 1
+        ;;
+    esac
+    if [[ "$ISOLATION" == "hardened" ]]; then
+      # shellcheck source=bin/lib/k8s-isolation.sh
+      source "{{justfile_directory()}}/bin/lib/k8s-isolation.sh"
+      ISO_DNS_NS="${HIVE_K8S_DNS_NAMESPACE:-$K8S_ISO_DEFAULT_DNS_NAMESPACE}"
+      if ! k8s_iso_valid_name "$ISO_DNS_NS"; then
+        echo "ERROR: HIVE_K8S_DNS_NAMESPACE='${ISO_DNS_NS}' is not a valid namespace name." >&2
+        exit 1
+      fi
+      if ! k8s_iso_valid_cidrs "${HIVE_K8S_EGRESS_CIDRS:-}"; then
+        echo "ERROR: HIVE_K8S_EGRESS_CIDRS must be a comma-separated list of CIDR blocks (e.g. 140.82.112.0/20,203.0.113.7/32)." >&2
+        exit 1
+      fi
+      case "${HIVE_K8S_READONLY_ROOT:-1}" in
+        1|0) ISO_READONLY_ROOT="${HIVE_K8S_READONLY_ROOT:-1}" ;;
+        *) echo "ERROR: HIVE_K8S_READONLY_ROOT must be 1 (default) or 0." >&2; exit 1 ;;
+      esac
+      if [[ -z "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
+        echo "NOTE: HIVE_K8S_ISOLATION=hardened without HIVE_K8S_RUNTIME_CLASS: the pod is locked down but" >&2
+        echo "      still shares the node's kernel. Set HIVE_K8S_RUNTIME_CLASS (e.g. gvisor, kata-qemu) for a" >&2
+        echo "      sandboxed runtime." >&2
+      fi
+      if [[ -z "${HIVE_K8S_EGRESS_CIDRS:-}" ]]; then
+        echo "NOTE: HIVE_K8S_EGRESS_CIDRS is unset. A NetworkPolicy cannot name hosts, so the generated policy" >&2
+        echo "      allows public addresses on the worker's ports and blocks every private, node and metadata" >&2
+        echo "      address. Set HIVE_K8S_EGRESS_CIDRS to the blocks of your hive, GitHub and model endpoint" >&2
+        echo "      for an exact list (required when any of them has a private address)." >&2
       fi
     fi
 
@@ -4193,6 +4253,13 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
     if [[ -n "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
       YAML+="      runtimeClassName: ${HIVE_K8S_RUNTIME_CLASS}"$'\n'
     fi
+    if [[ "$ISOLATION" == "hardened" ]]; then
+      YAML+="$(k8s_iso_pod_security "      ")"$'\n'
+      if [[ "$ISO_READONLY_ROOT" == "1" ]]; then
+        YAML+="      volumes:"$'\n'
+        YAML+="$(k8s_iso_volume_items "        ")"$'\n'
+      fi
+    fi
     YAML+="      containers:"$'\n'
     YAML+="        - name: contributor"$'\n'
     YAML+="          image: ${IMAGE}"$'\n'
@@ -4213,6 +4280,12 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
     YAML+="            limits:"$'\n'
     YAML+="              memory: \"${MEM_LIMIT}\""$'\n'
     YAML+="              cpu: \"${CPU_LIMIT}\""$'\n'
+    if [[ "$ISOLATION" == "hardened" ]]; then
+      YAML+="$(k8s_iso_container_security "          " "$ISO_READONLY_ROOT")"$'\n'
+      if [[ "$ISO_READONLY_ROOT" == "1" ]]; then
+        YAML+="$(k8s_iso_volume_mounts "          ")"$'\n'
+      fi
+    fi
     # Readiness: gates the pod Ready only once the relay has authenticated and
     # written a non-failed state. A wedged/failed relay drops out of Ready.
     # emit_probe <indent> — appends an exec: command block sequence with the two
@@ -4242,6 +4315,39 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
     YAML+="            initialDelaySeconds: 60"$'\n'
     YAML+="            periodSeconds: 30"$'\n'
     YAML+="            failureThreshold: 3"
+
+    # ── NetworkPolicy (isolation option only) ──
+    # Default deny in both directions for the contributor pod. Egress is
+    # cluster DNS plus the ports of the hive, GitHub and the model endpoint.
+    if [[ "$ISOLATION" == "hardened" ]]; then
+      ISO_PORTS=()
+      while IFS= read -r p; do ISO_PORTS+=("$p"); done < <(k8s_iso_ports "${HIVE_HUB:-}" "${HIVE_LITELLM_ENDPOINT:-}" "${ANTHROPIC_BASE_URL:-}")
+      YAML+=$'\n'"---"$'\n'
+      YAML+="# Default-deny NetworkPolicy for the contributor pod (HIVE_K8S_ISOLATION=hardened)."$'\n'
+      YAML+="# No inbound connections. Outbound: cluster DNS, and the hive, GitHub and the"$'\n'
+      YAML+="# model endpoint on their ports. It takes effect only where the cluster's"$'\n'
+      YAML+="# network plugin enforces NetworkPolicy."$'\n'
+      YAML+="apiVersion: networking.k8s.io/v1"$'\n'
+      YAML+="kind: NetworkPolicy"$'\n'
+      YAML+="metadata:"$'\n'
+      YAML+="  name: ${DEPLOYMENT_NAME}-isolation"$'\n'
+      YAML+="  namespace: ${NS}"$'\n'
+      YAML+="  labels:"$'\n'
+      YAML+="    app.kubernetes.io/name: hive-contributor"$'\n'
+      YAML+="    app.kubernetes.io/component: isolation"$'\n'
+      YAML+="spec:"$'\n'
+      YAML+="  podSelector:"$'\n'
+      YAML+="    matchLabels:"$'\n'
+      YAML+="      app.kubernetes.io/name: hive-contributor"$'\n'
+      YAML+="      app.kubernetes.io/component: relay"$'\n'
+      YAML+="  policyTypes:"$'\n'
+      YAML+="    - Ingress"$'\n'
+      YAML+="    - Egress"$'\n'
+      YAML+="  ingress: []"$'\n'
+      YAML+="  egress:"$'\n'
+      YAML+="$(k8s_iso_dns_rule "    " "$ISO_DNS_NS")"$'\n'
+      YAML+="$(k8s_iso_external_rule "    " "${HIVE_K8S_EGRESS_CIDRS:-}" "${ISO_PORTS[@]}")"
+    fi
 
     # ── Output ──
     OUTFILE="{{outfile}}"

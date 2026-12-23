@@ -1423,9 +1423,10 @@ type Issue struct {
 	// maintainer commented after it.
 	WaitForRunDecidedAt time.Time `json:"wait_for_run_decided_at,omitzero"`
 	// UnparkDecision is the decision text from the newest accepted un-park
-	// reply (unparkAcceptedMarker, hivecommons/hive#23238) when no maintainer
-	// commented after it. Empty when there is no standing accepted un-park or
-	// when a maintainer commented after it.
+	// reply (unparkAcceptedMarker, hivecommons/hive#23238) while it stands. Empty
+	// when there is no standing accepted un-park or when a maintainer changed
+	// the direction after it (a newer decision command or an explicit
+	// withdrawal, hivecommons/hive#26503); other maintainer comments leave it.
 	UnparkDecision string `json:"unpark_decision,omitempty"`
 	// UnparkDecisionAt is when the hive posted that accepted reply: the
 	// instant the owner direction dates from (hivecommons/hive#25980). The
@@ -3740,8 +3741,9 @@ func (c *Client) EnrichCIStatus(ctx context.Context, prs []PullRequest) {
 		// approve-workflows gate (dependabot, forks); only a head that may
 		// be held pays for the extra listing (hivecommons/hive#16599).
 		if workflowApprovalProbeWanted(prs[i]) {
-			approval, startup := c.headWorkflowRunsProbe(ctx, prs[i].Repo, prs[i].HeadSHA)
+			approval, startup, ok := c.headWorkflowRunsProbeChecked(ctx, prs[i].Repo, prs[i].HeadSHA)
 			prs[i].CIActivity.WorkflowApproval = c.workflowApprovalWithLedger(prs[i].Repo, prs[i].Number, prs[i].HeadSHA, approval)
+			prs[i].CIActivity.WorkflowApprovalUnknown = !ok
 			// A workflow that failed to load (startup_failure) never reports its
 			// required check: the PR is red, not running (hivecommons/hive#22916).
 			prs[i].CIActivity.WorkflowStartupFailures = startup
@@ -7035,7 +7037,7 @@ func actionableIssuePriorityRank(issue Issue, order []string) int {
 // remaining hive-filed backlog last. Inside tier 0 issues are ordered by
 // governor.labels.priority_order (#21461) or, when governor.labels.priority
 // is set, by mapped priority (#22215). Counts are unchanged; oldest-first
-// order is preserved otherwise.
+// order is preserved otherwise. Priority items then lead (priority_items.go).
 //
 // An end-user issue leads every other row, whatever its labels: a person
 // outside the project reporting a problem is the case the priority chain
@@ -7047,6 +7049,7 @@ func RankActionableIssues(issues []Issue) {
 	sort.SliceStable(issues, func(i, j int) bool {
 		return ActionableIssueRankOf(issues[i]).Less(ActionableIssueRankOf(issues[j]))
 	})
+	arrangeActionablePriorityItems(issues)
 }
 
 // ActionableIssueRank is one issue's position in the operator's claim order:

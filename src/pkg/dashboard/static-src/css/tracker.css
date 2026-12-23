@@ -235,11 +235,11 @@
     .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
     .ham-producer-human .ham-producer-ico { color: var(--cyan); }
     .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
-    .ham-producer-unknown { opacity: 0.55; }
     .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
-    .ham-since { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
+    .ham-since, .ham-simple-age { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
+    .ham-simple-more { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; padding: 0 var(--sp-2); border: 0; background: none; color: inherit; cursor: pointer; }
     .ham-kind-ico { flex: 0 0 auto; width: 12px; height: 12px; color: var(--text-faint); }
     .ham-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-ref { flex: 0 0 auto; color: var(--muted); text-decoration: none; white-space: nowrap; }
@@ -448,10 +448,12 @@
     .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
     /* "supersedes N": the closed original a live PR replaced (hive PR 15135 follow-up). Muted — a trace, not a call to act. */
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
-    /* "held back · covered by #152": an issue the admission ladder withholds
-       while its stage still reads as workable. Info tone — a fact
-       about the queue, not a call to act on the row. */
+    /* What holds an issue the admission ladder withholds while its stage
+       still reads as workable. Info tone: a fact about the queue, not a call
+       to act on the row. */
     .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
+    /* Why a fully reviewed PR is not in the merge queue, and what clears it. */
+    .ham-badge-merge-blocker { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }
     .ham-badge-overlap { color: var(--text-faint); border-color: var(--line-subtle); }
     /* Waiting-on pill without an adoption clock (071, 072 before the nudge, a human's PR): muted, hive PR 15051. */
@@ -470,6 +472,7 @@
        ordinary work. Non-interactive, so the phone tap-target rules leave it
        alone; the words carry the meaning, the tint only reinforces it. */
     .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-badge.ham-badge-priority { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-push { text-decoration: none; }
     .ham-badge-push:hover { color: var(--text-muted); }
     /* Presence indicator on a waiting-on pill (hive PR 15051): who the row
@@ -1276,7 +1279,7 @@
       .ham-head-cols .ham-human-gate .ham-gate-more-wrap { flex: 0 0 auto; }
       .ham-row .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
       .ham-row .ham-seg.cap { flex-basis: 2em; }
-      .ham-since { width: 3em; }
+      .ham-since, .ham-simple-age { width: 3em; }
       .ham-cols .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
       .ham-cols .ham-seg.cap { flex-basis: 2em; }
     }
@@ -1293,6 +1296,9 @@
       .ham-row > .ham-strip-row > .ham-since, .ham-sub > .ham-strip-row > .ham-since,
       .ham-row > .ham-strip-row > .ham-anim-layer, .ham-sub > .ham-strip-row > .ham-anim-layer { display: none; }
       .ham-row > .ham-strip-row, .ham-sub > .ham-strip-row { overflow: hidden; min-width: 0; }
+      .ham-simple.ham-row > .ham-strip-row > .ham-strip { display: flex; }
+      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg:not(.active):not(.cap) { flex: 0 1 1.5em; min-width: 0; padding: 0; }
+      .ham-simple-more { min-width: var(--tap-target); min-height: var(--tap-target); justify-content: center; }
       .ham-pill { display: inline-flex; position: relative; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--control-compact-min-h); padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: 1.2; text-align: left; cursor: pointer; background: var(--amber); color: var(--surface-0); -webkit-tap-highlight-color: transparent; }
       /* The box stays at the compact control height so a nested-PR row fits a 667px phone; the hit
          area is padded out to the tap target. */
@@ -1637,6 +1643,7 @@
       /* The end-user mark rides the state line, at the phone pill scale and
          never wider than the line; non-interactive, so it adds no target. */
       .ham-phone-state .ham-badge-customer { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
+      .ham-phone-state .ham-badge-priority { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
       .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
       .ham-phone-strip > .ham-strip { display: none; }
       .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
@@ -1795,3 +1802,15 @@
     .ham-filter-sheet-extra { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: var(--line-width) solid var(--line); }
     .ham-filter-sheet-title { color: var(--text-muted); font-size: var(--fs-sm); }
     .ham-filter-sheet-extra .ham-chip { min-height: var(--tap-target-touch); }
+    /* Simple view (tracker-row-simple.js): the Detailed row's own parts, one
+       lit chevron, at most one marker. */
+    .ham-simple .ham-seg.active { animation: none; }
+    .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
+    .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
+    .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
+    .ham-simple-act::after { content: none; }
+    .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
+    .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+    .ham-simple-toast-more { font-size: var(--fs-xs); }
+    .ham-simple-toast-more > summary { cursor: pointer; }

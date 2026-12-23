@@ -863,13 +863,18 @@ func TestRoundRobinPriorityItemIsNeverReserved(t *testing.T) {
 		for _, c := range []*ContributorConnection{alice1, alice2, bob} {
 			hub.selectTask(c)
 		}
+		// Alice is served first, so bob, who is waiting, is next. She is
+		// handed the ordinary #1 before the marked issue is listed: relay
+		// selection offers a priority issue first (hivecommons/hive#26453),
+		// so with all three listed she would take #2 here and leave the
+		// subtests nothing to ask for.
+		setStatusIssues(s, oneWorkerIssue(1))
+		if msg := hub.selectTask(alice1); msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
+			t.Fatalf("alice's first relay was handed %+v, want the ordinary issue #1", msg)
+		}
 		marked := oneWorkerIssue(2)
 		marked["labels"] = []any{"stage/010-actionable", "urgent-fix"}
 		setStatusIssues(s, oneWorkerIssue(1), marked, oneWorkerIssue(3))
-		// Alice is served first, so bob, who is waiting, is next.
-		if msg := hub.selectTask(alice1); msg == nil || msg.Type != "task_assign" {
-			t.Fatalf("alice's first relay was handed %+v, want an issue", msg)
-		}
 		return s, hub, alice2
 	}
 	t.Run("relay", func(t *testing.T) {

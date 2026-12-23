@@ -157,6 +157,7 @@ func dashboardSettingsResponse(cfg *config.Config) dashboardSettingsPayload {
 	}
 	toastInfo := int(cfg.StageTrackerToastInfo() / time.Second)
 	toastError := int(cfg.StageTrackerToastError() / time.Second)
+	view := cfg.StageTrackerView()
 	return dashboardSettingsPayload{
 		Port:                    d.Port,
 		AgentPollIntervalS:      d.AgentPollIntervalS,
@@ -174,7 +175,7 @@ func dashboardSettingsResponse(cfg *config.Config) dashboardSettingsPayload {
 			DoneLabels:    append([]string{}, d.IssueBands.DoneLabels...),
 			StaleDays:     d.IssueBands.StaleDays,
 		},
-		StageTracker:    dashboardStageTrackerPayload{ToastInfoS: &toastInfo, ToastErrorS: &toastError},
+		StageTracker:    dashboardStageTrackerPayload{ToastInfoS: &toastInfo, ToastErrorS: &toastError, View: &view},
 		Sessions:        dashboardSessionsResponse(cfg),
 		SkinsPolicy:     dashboardSkinsPolicyResponse(cfg),
 		EffectiveModels: dashboardEffectiveModelsResponse(cfg),

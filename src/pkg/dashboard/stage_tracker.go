@@ -87,6 +87,9 @@ type StageTrackerResponse struct {
 	// human gate. That PR is counted once, on its own row, so these issues
 	// are in this bucket and not in NeedsHuman or on_hold.
 	WaitingOnPR int `json:"waiting_on_pr"`
+	// Consistency counts the contradicting signals resolved while building
+	// this payload (stage_tracker_consistency.go).
+	Consistency StageTrackerConsistency `json:"consistency"`
 	// WaitingOnHuman lists the items parked on the operator / maintainers
 	// (stage_tracker_waiting.go): the sidebar badge, topbar pill and
 	// toast read it so a human wait is never silent.
@@ -165,6 +168,9 @@ type StageTrackerSettings struct {
 	ToastInfoS  int `json:"toast_info_s"`
 	ToastErrorS int `json:"toast_error_s"`
 	SoakMinutes int `json:"soak_minutes"`
+	// View is dashboard.stage_tracker.view, the row view a browser with no
+	// choice of its own opens in ("simple" or "detailed").
+	View string `json:"view"`
 }
 
 // StageTrackerMerged is one recently merged pull request.
@@ -402,8 +408,14 @@ type StageTrackerItem struct {
 	// as the ownership pass does (stageReasonFor). Not serialized: it is a
 	// property of this build's read, not of the row.
 	reasonOnOtherHead bool
-	ClaimReference    bool `json:"claim_reference,omitempty"`
-	IsTracker         bool `json:"is_tracker,omitempty"`
+	// ReasonHead is the commit the stage pass read Reason on
+	// (Record.ActivityHead), "" when unrecorded. Unlike reasonOnOtherHead
+	// it survives the payload's JSON round-trip, so the rework lanes that
+	// read the memoised payload can tell a change request on a commit the
+	// PR has since replaced from one on its head (hivecommons/hive#26470).
+	ReasonHead     string `json:"reason_head,omitempty"`
+	ClaimReference bool   `json:"claim_reference,omitempty"`
+	IsTracker      bool   `json:"is_tracker,omitempty"`
 
 	ReviewConversationBlocker string `json:"review_conversation_blocker,omitempty"`
 
@@ -437,8 +449,8 @@ type StageTrackerItem struct {
 	// a live claim, an open covering PR, a tracker, a cooldown — while the
 	// row's stage still reads as workable (labels lag the ledger;
 	// measured live 2026-12-20). The board must not claim an item is workable
-	// when the hive withholds it: the row wears a "held back · …" chip and
-	// its tooltip names the reason. Absent on rows that already say why they
+	// when the hive withholds it: the row's pill says what holds it and what
+	// releases it, unless the row already draws its covering PR. Absent on rows that already say why they
 	// are parked (a hold pill, a needs-human gate, an enumeration bucket, a
 	// dependency refusal whose caption names its blockers).
 	Withheld *StageTrackerWithheld `json:"withheld,omitempty"`
@@ -603,6 +615,12 @@ type StageTrackerItem struct {
 	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
 	// issue the contributor queue withholds for issue_churn.
 	issueChurnReason string
+	// likelyDone is set by applyStageTrackerLikelyDone on the one row it
+	// captions: an issue the hive marked likely done that would otherwise
+	// read 000-new (hivecommons/hive#26579). The decision dispatch reads it
+	// (decisionForLikelyDoneIssue) so the row the caption calls the
+	// maintainer's move carries the maintainer's lead action.
+	likelyDone bool
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>
@@ -677,6 +695,9 @@ type StageTrackerItem struct {
 	// owed something now, the verbs that would act, and what the item
 	// waits on when nothing is owed (stage_tracker_gate.go).
 	HumanGate *StageTrackerHumanGate `json:"human_gate,omitempty"`
+	// MergeBlocker is what keeps a PR whose review is complete out of the
+	// merge queue, and what clears it (stage_tracker_merge_blocker.go).
+	MergeBlocker *StageTrackerMergeBlocker `json:"merge_blocker,omitempty"`
 	// MidFlight is what a PR's CURRENT head still waits on (CI running,
 	// review queued or in progress, or activity on file for an earlier
 	// head): while set, no decision is offered on the row and the server's
@@ -789,6 +810,19 @@ type StageTrackerItem struct {
 	// repository (stageTrackerChangesRequestedBy), on any commit. At 090 the
 	// decision card says that review is what GitHub will not merge past.
 	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
+	// changesRequestedOnOlderCommit records that the newest trusted human
+	// change request standing on the PR was submitted against an older
+	// commit than the head (prChangeRequestOnOlderCommit): GitHub keeps it
+	// blocking after the push, so the merge-queue wait names it as the
+	// blocker it is (hivecommons/hive#26394). Unexported: the sentence, not
+	// the fact, is the payload.
+	changesRequestedOnOlderCommit bool
+	// mergePoolBlockedNote is the clause naming the labelled PRs in this
+	// repository's merge pool a standing change request blocks, for the
+	// rows queued behind them (stageTrackerResolveHumanGates fills it):
+	// "waits behind #N, which a change request from @x blocks". Empty when
+	// no pool member is blocked (hivecommons/hive#26394).
+	mergePoolBlockedNote string
 	// HumanMergeReason is, at 090, the compact code naming why a person
 	// and not the hive merges this PR (prstage.HumanMergeReason*:
 	// "workflow-files", "untrusted-author", "branch-protection", …;
@@ -811,6 +845,12 @@ type StageTrackerItem struct {
 	// re-authoring as a separate choice (hivecommons/hive#15136).
 	DCOUnsigned int `json:"dco_unsigned,omitempty"`
 	DCOTotal    int `json:"dco_total,omitempty"`
+	// FirstCommitAt is, on a PR, when its earliest commit was authored, from
+	// the stage pass's own commit read; absent until a head has been read.
+	FirstCommitAt *time.Time `json:"first_commit_at,omitempty"`
+	// Simple is the row's one resolved answer to which column it is in and
+	// whether a person must decide it (stage_tracker_consistency.go).
+	Simple *StageTrackerSimple `json:"simple,omitempty"`
 	// UnauthorizedStep is set when the item wears hive:unauthorized: the
 	// step the hive's GitHub App is not permitted to take, in words
 	// ("approve workflow runs"), from the `unauthorized:<step>` stage
@@ -1131,13 +1171,18 @@ type StageTrackerLinkedPR struct {
 	MergeTrain           *StageTrackerMergeTrain `json:"merge_train,omitempty"`
 	// HumanGate mirrors the nested PR's own row gate (stage_tracker_gate.go).
 	HumanGate *StageTrackerHumanGate `json:"human_gate,omitempty"`
+	// MergeBlocker mirrors the nested PR's own row field.
+	MergeBlocker *StageTrackerMergeBlocker `json:"merge_blocker,omitempty"`
 	// MidFlight mirrors the nested PR's own row field (stage_tracker_midflight.go).
 	MidFlight *StageTrackerMidFlight `json:"mid_flight,omitempty"`
 	// LeftTrain mirrors the nested PR's own row field so the sub-row's
 	// hover can say it left its train while under repair.
 	LeftTrain *StageTrackerLeftTrain `json:"left_train,omitempty"`
 	Overlap   *StageTrackerOverlap   `json:"overlap,omitempty"`
-	Soak      *StageTrackerSoak      `json:"soak,omitempty"`
+	// HeadOverlap mirrors the nested PR's own early head comparison
+	// (stage_tracker_head_overlap.go) so its sub-row wears the same chip.
+	HeadOverlap *StageTrackerHeadOverlap `json:"head_overlap,omitempty"`
+	Soak        *StageTrackerSoak        `json:"soak,omitempty"`
 	// Adoption mirrors the nested PR's own row field (hivecommons/hive#14524).
 	Adoption *StageTrackerAdoption `json:"adoption,omitempty"`
 	// LastOperatorAction / OperatorActionCount mirror the nested PR's own

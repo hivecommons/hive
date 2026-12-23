@@ -2207,6 +2207,42 @@ function detectRelayVersion() {
   }
 }
 
+// ownsGitHubCredential() — does this relay hold a GitHub credential of its
+// own, one a `git push` outside any task would actually authenticate with?
+//
+// In a hive contributor container the launcher (bin/contributor-agent.sh)
+// bakes the launch-time GH_TOKEN into the git credential helper it configures
+// globally; GH_TOKEN empty at launch is a supported state and leaves that
+// helper answering an EMPTY password, which GitHub refuses ("Invalid username
+// or token"). Task-delivered tokens (the GH_TOKEN_CACHE a task_assign or
+// token_refresh writes) are lent per task and revoked with it, so they are
+// NOT the relay's own.
+//
+// Returns true when a credential is present, false when the hive credential
+// helper exists and provably holds no token, and null when the relay cannot
+// tell (no helper and no token env — a local-mode relay whose host git
+// configuration is not the relay's to inspect). Only the false answer is
+// actionable (hivecommons/hive#26397): it is declared as the
+// no_own_github_credential_v1 capability so the hub never hands this relay a
+// non-lent fix-pr it could never push.
+function ownsGitHubCredential(env = process.env) {
+  if (env.GH_TOKEN || env.GITHUB_TOKEN) return true;
+  const helper = env.HIVE_GIT_CREDENTIAL_HELPER ||
+    path.join(env.HOME || require('os').homedir() || '', '.git-credential-hive');
+  let raw;
+  try {
+    raw = fs.readFileSync(helper, 'utf8');
+  } catch (_) {
+    return null; // No hive helper: not ours to judge (local mode).
+  }
+  // The launcher's helper is a shell script that prints the credential with
+  // `echo "password=<token>"`, so match that line (and a bare `password=`
+  // line, the protocol's own form), not only a line starting with `password=`.
+  const m = /^[ \t]*(?:echo[ \t]+)?["']?password=([^"'\r\n]*)["']?[ \t]*$/m.exec(raw);
+  if (!m) return null; // No password line at all: cannot tell.
+  return !!m[1].trim();
+}
+
 // RELAY_CAPABILITIES is this relay's OUTBOUND capability set — the mirror of the
 // hub's server_capabilities (kubestellar/hive#6954). It is DECLARED to the hub in
 // auth_response so the hub gates on what the relay ADVERTISES, not on a
@@ -2222,9 +2258,14 @@ function detectRelayVersion() {
 // contributorProtocolVersion), so RELAY_PROTOCOL_VERSION is deliberately NOT
 // bumped here and stays in step with the hub, keeping
 // TestRelayProtocolVersionMatchesHub honest. Lent push is advertised only
-// outside admission checks and when Git is at least 2.31.
+// outside admission checks and when Git is at least 2.31. A relay that
+// provably holds no GitHub credential of its own says so
+// (hivecommons/hive#26397): an old hub ignores the token, a new one lends the
+// rework a push key or leaves it queued instead of handing out work the relay
+// could never push.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1'];
 if (!CHECK_ADMISSION && fixPush.supportsGit()) RELAY_CAPABILITIES.push('fix_lent_push_v1');
+if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.push('no_own_github_credential_v1');
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
 // When one of this contributor's earlier PRs goes red the hub pushes a
@@ -10267,21 +10308,69 @@ function receiveFixPushCredential(hub, msg) {
   }
   const old = fixPushOwners.get(msg.task_id);
   if (old && old.hub !== hub) return;
-  try {
-    if (fixPush.writeRecord(FIX_PUSH_DIR, {
-      task_id: msg.task_id, task_gen: msg.task_gen, host: assignment.task.host,
-      repo: pr.repo, number: pr.number,
-      head_repo: pr.head_repo, head_ref: pr.head_ref, head_sha: pr.head_sha,
-      token: msg.github_token, expires_at: msg.token_expires_at,
-    })) {
-      fixPushOwners.set(msg.task_id, assignment);
-      noteAuditTokenEvent(auditFactsForTask(assignment.task), old ? 'token_renewed' : 'token_received');
-    } else {
-      console.warn('Ignoring invalid lent push credential');
-    }
-  } catch (_) {
-    console.warn('Could not store lent push credential');
+  const record = {
+    task_id: msg.task_id, task_gen: msg.task_gen, host: assignment.task.host,
+    repo: pr.repo, number: pr.number,
+    head_repo: pr.head_repo, head_ref: pr.head_ref, head_sha: pr.head_sha,
+    token: msg.github_token, expires_at: msg.token_expires_at,
+  };
+  // What went wrong, by name only: a rejected value may be the key itself.
+  let problem = fixPush.rejectedField(record);
+  if (!problem) {
+    try { if (!fixPush.writeRecord(FIX_PUSH_DIR, record)) problem = 'task_gen'; }
+    catch (_) { problem = 'storage'; }
   }
+  if (!problem) {
+    fixPushOwners.set(msg.task_id, assignment);
+    noteAuditTokenEvent(auditFactsForTask(assignment.task), old ? 'token_renewed' : 'token_received');
+    return;
+  }
+  console.warn(`Rejected the lent push credential for ${sanitizeHubText(msg.task_id)}: unusable ${problem}`);
+  // A failed renewal leaves the key already stored in place; the hub renews
+  // it again. Without any key the run could only end at a refused push.
+  if (!old) returnUnpushableFix(assignment, problem);
+}
+
+// returnUnpushableFix hands a lent fix-pr task back when its push key cannot
+// be used, instead of running work that could never be pushed. The hub reads
+// lent_push_result 'unusable' and counts no attempt on the PR.
+function returnUnpushableFix(assignment, problem) {
+  const { task, hub } = assignment;
+  const reason = `the relay could not use the lent push key (${problem})`;
+  const result = { lent_push_result: 'unusable', lent_push_detail: problem };
+  if (task === currentTask) {
+    failCurrentTask(reason, { kind: 'environment', outputTail: [], wireFields: result });
+    return;
+  }
+  sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason, failure_kind: 'environment', ...result });
+  stopLentFixBesidePrimary(assignment, 'The lent rework task has no usable push key and was handed back. Stop working on it; do not push.');
+}
+
+// stopLentFixBesidePrimary stops a lent fix that is not the primary task: the
+// fix preempting the pane, a parallel session, or one still waiting. It
+// reports whether the fix was one of those.
+function stopLentFixBesidePrimary(assignment, notice) {
+  const { task, hub } = assignment;
+  if (task === preemptingFix) {
+    tmuxSendKeys(notice);
+    settlePreemptingFix(false, 'revoked', true);
+    return true;
+  }
+  const parallel = parallelFixes.get(task.task_id);
+  if (parallel) {
+    thawParallelFix(parallel);
+    parallel.released = true;
+    parallel.timer?.clear();
+    parallelFixes.delete(task.task_id);
+    parallel.child?.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
+    return true;
+  }
+  const queue = deferredFixes.includes(assignment) ? deferredFixes : heldFixes;
+  const i = queue.indexOf(assignment);
+  if (i === -1) return false;
+  queue.splice(i, 1);
+  return true;
 }
 
 function dropFixPush(taskID) {
@@ -16061,6 +16150,7 @@ function failCurrentTask(reason, opts) {
     permanent,
     failure_kind: kind,
     failure_reason: failureReason,
+    ...(opts && opts.wireFields),
     tmux_output: tmuxLines,
     ...effectiveSelectionFields(),
     // #23795: the router's resolved_model rides the terminal report too.
@@ -18461,27 +18551,7 @@ function handleMessage(data, hub) {
       if (lentFixPR(assignment?.task)) {
         if (assignment.hub !== hub || (msg.task_gen && msg.task_gen !== assignment.task.task_gen)) break;
         dropFixPush(msg.task_id);
-        if (assignment.task === preemptingFix) {
-          tmuxSendKeys('The hive revoked the lent rework task. Stop working on it; do not push.');
-          settlePreemptingFix(false, 'revoked', true);
-          break;
-        }
-        const parallel = parallelFixes.get(msg.task_id);
-        if (parallel) {
-          thawParallelFix(parallel);
-          parallel.released = true;
-          parallel.timer?.clear();
-          parallelFixes.delete(msg.task_id);
-          parallel.child?.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
-          if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
-          break;
-        }
-        const queue = deferredFixes.includes(assignment) ? deferredFixes : heldFixes;
-        const i = queue.indexOf(assignment);
-        if (i !== -1) {
-          queue.splice(i, 1);
-          break;
-        }
+        if (stopLentFixBesidePrimary(assignment, 'The hive revoked the lent rework task. Stop working on it; do not push.')) break;
       }
       if (parkedTasks.has(msg.task_id) && parkedTasks.get(msg.task_id).hub === hub) {
         dropParkedTask(msg.task_id, `the hive revoked it (${sanitizeHubText(msg.reason)})`);
@@ -19498,6 +19568,11 @@ if (CHECK_ADMISSION) {
     // test can assert the relay advertises quota_preflight_v1 rather than the hub
     // inferring it from the protocol version.
     RELAY_CAPABILITIES,
+    // Whether this relay holds a GitHub credential of its own
+    // (hivecommons/hive#26397): true, false, or null when it cannot tell.
+    // Exported so the no_own_github_credential_v1 declaration is tested
+    // behaviourally here, not just asserted from the Go side.
+    ownsGitHubCredential,
     parseProtocolVersion,
     classifyPeerProtocol,
     warnOnProtocolDrift,

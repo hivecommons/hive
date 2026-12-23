@@ -127,7 +127,7 @@ func TestStartSearchIndexerWiresDashboardBackend(t *testing.T) {
 	defer cancel()
 	b := &boot{cfg: cfg, ctx: ctx, logger: slog.Default(), dashSrv: dashboard.NewServer(0, slog.Default())}
 	b.startSearchIndexer()
-	defer b.preShutdownHooks.run()
+	defer b.preShutdownHooks.run(nil)
 	if b.dashSrv.SearchBackend() == nil {
 		t.Fatal("startSearchIndexer did not wire the dashboard search backend")
 	}

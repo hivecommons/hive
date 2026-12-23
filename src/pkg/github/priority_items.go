@@ -16,8 +16,10 @@ package github
 // the same PriorityItemClassifier.
 
 import (
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The reasons an item is a priority item, as they appear on the wire
@@ -57,6 +59,9 @@ type PriorityItemClassifier struct {
 	policy  PriorityItemPolicy
 	starred map[string]struct{}
 	labels  map[string]struct{}
+	// inherited holds, per pull request (PriorityItemKey), the reasons the
+	// pull request takes from the open issues it closes. Set by WithInherited.
+	inherited map[string][]string
 }
 
 // PriorityItemKey is the identity a star is stored under: the lower-cased
@@ -101,6 +106,33 @@ func (c *PriorityItemClassifier) OrdinaryAfter() int {
 	return c.policy.OrdinaryAfter
 }
 
+// WithInherited returns a copy of c that also gives a pull request the reasons
+// inherited lists for it, keyed by PriorityItemKey: the reasons of the open
+// issues the pull request closes (hivecommons/hive#26447). The caller
+// works the index out; this package makes no call to find it. A nil or
+// inactive classifier is returned as it is. The index is read, never changed.
+func (c *PriorityItemClassifier) WithInherited(inherited map[string][]string) *PriorityItemClassifier {
+	if !c.Active() {
+		return c
+	}
+	out := *c
+	out.inherited = inherited
+	return &out
+}
+
+// MergePriorityReasons returns every reason found in a or b, once each, in the
+// wire order (starred, end_user, high_priority). It returns nil when neither
+// holds a reason.
+func MergePriorityReasons(a, b []string) []string {
+	var out []string
+	for _, reason := range []string{PriorityReasonStarred, PriorityReasonEndUser, PriorityReasonHighPriority} {
+		if slices.Contains(a, reason) || slices.Contains(b, reason) {
+			out = append(out, reason)
+		}
+	}
+	return out
+}
+
 // Reasons lists why the item is a priority item, or nil when it is not one.
 // repo may be given in more than one spelling (the short and the qualified
 // name): a star on any of them counts. endUserIssue is the enumeration's
@@ -126,6 +158,13 @@ func (c *PriorityItemClassifier) Reasons(number int, labels []string, endUserIss
 			if _, ok := c.labels[strings.ToLower(strings.TrimSpace(label))]; ok {
 				reasons = append(reasons, PriorityReasonHighPriority)
 				break
+			}
+		}
+	}
+	if len(c.inherited) > 0 {
+		for _, name := range repo {
+			if taken := c.inherited[PriorityItemKey(name, number)]; len(taken) > 0 {
+				return MergePriorityReasons(reasons, taken)
 			}
 		}
 	}
@@ -168,4 +207,55 @@ func ArrangePriorityItems[T any](items []T, isPriority func(T) bool, ordinaryAft
 		run++
 	}
 	return append(out, ordinary...)
+}
+
+// priorityItemSource is where RankActionableIssues reads the hive's priority
+// items from. The classifier needs the dashboard's star store, which this
+// package does not import, so the hive installs a source at boot
+// (SetPriorityItemSource), the way it installs SetEndUserResolver.
+var priorityItemSource = struct {
+	sync.RWMutex
+	fn func() (classifier *PriorityItemClassifier, org string)
+}{}
+
+// SetPriorityItemSource installs the source of the live classifier for the
+// hive's own issue order (RankActionableIssues). fn returns the classifier
+// the lanes read and the hive's organisation; the organisation qualifies an
+// issue listed under a bare repository name, so a star stored as
+// "owner/repo#number" matches it. nil removes the source, and the issue
+// order is then exactly ActionableIssueRank's.
+func SetPriorityItemSource(fn func() (classifier *PriorityItemClassifier, org string)) {
+	priorityItemSource.Lock()
+	defer priorityItemSource.Unlock()
+	priorityItemSource.fn = fn
+}
+
+// PriorityItemSourceInstalledForTest reports whether a source is installed.
+func PriorityItemSourceInstalledForTest() bool {
+	priorityItemSource.RLock()
+	defer priorityItemSource.RUnlock()
+	return priorityItemSource.fn != nil
+}
+
+// arrangeActionablePriorityItems moves the hive's priority items ahead in an
+// issue list RankActionableIssues has just ranked, in place. Both groups
+// keep the order the rank gave them and one ordinary issue follows every
+// ordinary_after priority issues (ArrangePriorityItems). With no source
+// installed, or the rule off, the list is left as it is. It decides order
+// only: every issue in the list was already admitted by the enumeration.
+func arrangeActionablePriorityItems(issues []Issue) {
+	priorityItemSource.RLock()
+	fn := priorityItemSource.fn
+	priorityItemSource.RUnlock()
+	if fn == nil || len(issues) < 2 {
+		return
+	}
+	classifier, org := fn()
+	if !classifier.Active() {
+		return
+	}
+	arranged := ArrangePriorityItems(issues, func(issue Issue) bool {
+		return len(classifier.Reasons(issue.Number, issue.Labels, issue.EndUser, issue.Repo, fullRepoName(org, issue.Repo))) > 0
+	}, classifier.OrdinaryAfter())
+	copy(issues, arranged)
 }

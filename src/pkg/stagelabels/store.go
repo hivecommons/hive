@@ -230,6 +230,9 @@ type Record struct {
 	DCOUnsignedOther     int    `json:"dco_unsigned_other,omitempty"`
 	DCOSquashUnsafeHive  int    `json:"dco_squash_unsafe_hive,omitempty"`
 	DCOSquashUnsafeKnown bool   `json:"dco_squash_unsafe_known,omitempty"`
+	// FirstCommitAt is when the PR's earliest commit was authored, from the
+	// same commits GET; it outlives the head, which it does not depend on.
+	FirstCommitAt time.Time `json:"first_commit_at,omitzero"`
 	// DCOSplitHiveIdentity marks a split computed with the hive's own
 	// identities (project.ai_author) counted as the hive's; records cached
 	// before that (hivecommons/hive#16701) lack it and are read again once.
@@ -1417,7 +1420,9 @@ func (r Record) ReworkPushed() (head string, at time.Time, ok bool) {
 // store already knows (the enumerate's ActivityHead, or the last push) is
 // not one, and nothing is booked for a record whose head was never seen
 // — a first read cannot tell a push from the initial head. A zero or
-// future instant reads as now.
+// future instant reads as now. Booking is monotonic: a read whose instant is
+// not after the last booked push is an older read landing late, and is
+// refused so it cannot move the record's head backward.
 func (s *Store) NotePush(key, sha string, at time.Time) bool {
 	sha = strings.TrimSpace(sha)
 	if sha == "" {
@@ -1439,6 +1444,9 @@ func (s *Store) NotePush(key, sha string, at time.Time) bool {
 	now := s.now()
 	if at.IsZero() || at.After(now) {
 		at = now
+	}
+	if r.LastPushSha != "" && !r.LastPushAt.IsZero() && !at.After(r.LastPushAt) {
+		return false
 	}
 	r.LastPushAt, r.LastPushSha = at, sha
 	s.items[key] = r
@@ -2796,6 +2804,20 @@ const AdoptBlockedOperatorAdmission = "operator-admission"
 // offline, so the hive asks the author instead (hivecommons/hive#15202).
 const AdoptBlockedAuthorPerson = "author-is-person"
 
+// AdoptBlockedReleasedToWorkers is the AdoptBlockedBy reason for a due
+// adoption of a hive owner's pull request that the owner's own worker opened
+// (author kind clanker). Nobody pushed it by hand, so it is not a person's; the
+// hive still opens no copy of it, because the shared worker lane carries the
+// rework on the pull request itself (hivecommons/hive#26488).
+const AdoptBlockedReleasedToWorkers = "released-to-workers"
+
+// AdoptBlockedOwnersPR reports a refusal recorded for a hive owner's or a
+// person's pull request: terminal for the request that asked, whichever of the
+// two reasons it carries.
+func AdoptBlockedOwnersPR(reason string) bool {
+	return reason == AdoptBlockedAuthorPerson || reason == AdoptBlockedReleasedToWorkers
+}
+
 // AdmittedByOperatorApprovalPrefix prefixes AdmittedBy when the admission
 // came from a person's Approve: "operator-approval:octocat".
 const AdmittedByOperatorApprovalPrefix = "operator-approval:"
@@ -4028,6 +4050,23 @@ func (s *Store) NoteDCOSignoff(key, head string, squashUnsafeOther, mismatched i
 		return
 	}
 	r.DCOSignoffHead, r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff = head, squashUnsafeOther, mismatched
+	s.items[key] = r
+	s.dirty = true
+}
+
+// NoteFirstCommit caches when the PR's earliest commit was authored on an
+// existing record; a zero time (nothing was read this pass) changes nothing.
+func (s *Store) NoteFirstCommit(key string, at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.FirstCommitAt.Equal(at) {
+		return
+	}
+	r.FirstCommitAt = at
 	s.items[key] = r
 	s.dirty = true
 }

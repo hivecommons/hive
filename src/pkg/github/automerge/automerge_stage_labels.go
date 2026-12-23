@@ -1716,8 +1716,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		// the workflows and record the wait as `check-cancelled:rerun`
 		// (CI pending), so the PR stays at 060 progressing instead of going
 		// to 07x for a check no one failed (hivecommons/forager#145).
-		// The same for a head a worker found nothing to change on, and for an
-		// optional run that timed out, where
+		// The same for a head a worker found nothing to change on, for an
+		// optional run that timed out, and for an optional run that ended
+		// `failure` only because GitHub never gave its jobs a runner, where
 		// auto_merge.ci_rerun is on; and a required check no run on the
 		// head produces is named (automerge_unattended_ci_rerun.go).
 		rewritten, ciRerunParked := c.rerunCancelledRequiredCheck(ctx, &obs, verdict), ""
@@ -1909,6 +1910,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			var evidence stagelabels.Evidence
 			route, evidence = c.routeHuman(ctx, tracker, key, obs, verdict.Stage, now)
 			pass.Route = &evidence
+			if keepStageWhileChecksUnreadable(prevRec, hadPrev, obs.HeadSHA, route, evidence) {
+				c.debug("stage labels: stage kept while the head's checks are unreadable", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "stage", prevRec.Stage.String())
+				result.Skipped++
+				continue
+			}
 			if approver := evidence.HumanApprover; approver != "" && obs.HeadSHA != "" && obs.Detail.HumanApprovalHead != obs.HeadSHA {
 				// The route read the approval no lane noted this pass
 				// (headTrustedApproval): the steps below see it too.
@@ -1952,6 +1958,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			}
 			obs.Detail.DCO = dcoState(stats.total, stats.unsigned)
 			obs.Detail.DCOTotal = stats.total
+			obs.Detail.FirstCommitAt = stats.firstCommitAt
 			obs.Detail.DCOUnsigned = stats.unsigned
 			obs.Detail.DCOUnsignedHive = stats.unsignedHive
 			obs.Detail.DCOUnsignedOther = stats.unsignedOther
@@ -2420,6 +2427,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			noteSoak(store, key, obs.Reason, obs.HeadSHA, pass.Route, c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA), soakFirstGreen, now)
 			if dcoRead {
 				store.NoteDCO(key, obs.HeadSHA, obs.Detail.DCOTotal, obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedHive, obs.Detail.DCOSquashUnsafeHive, policy.HiveAuthor != nil)
+				store.NoteFirstCommit(key, obs.Detail.FirstCommitAt)
 				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
 			}
 			if verdict.Stage != stagelabels.ReturnedToContributor && verdict.Stage != stagelabels.NeedsAuthor {
