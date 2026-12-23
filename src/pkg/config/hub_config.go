@@ -88,6 +88,85 @@ type ContributeConfig struct {
 	// Unset = DefaultPauseMaxHold; 0 refuses pauses (the hub then does not
 	// advertise task_pause_v1); values above MaxPauseMaxHold are clamped.
 	PauseMaxHoldS *int `yaml:"pause_max_hold_s,omitempty" json:"pause_max_hold_s,omitempty"`
+	// RelayLaneRework decides whether an idle relay that holds a role lane is
+	// handed the PR rework that lane offers (the rework_author_owned rows of
+	// GET /api/contribute/role-work) before it is told there is no work
+	// (hivecommons/hive#26249). Unset = on. Resolved by RelayLaneReworkEnabled.
+	RelayLaneRework *bool `yaml:"relay_lane_rework,omitempty" json:"relay_lane_rework,omitempty"`
+	// ReworkTakeover decides whether that rework may go to a relay of a
+	// login other than the PR author's. Unset = on: any contributor's relay
+	// that holds the role and can deliver the fix may take it. Off: only the
+	// author's own relays are handed it. Resolved by ReworkTakeoverEnabled.
+	ReworkTakeover *bool `yaml:"rework_takeover,omitempty" json:"rework_takeover,omitempty"`
+	// ReworkAuthorFirstWindow is how long, from the moment a PR was returned,
+	// its rework is kept for the author's own relays while one of them is
+	// online; after it any relay that may take it is handed it. Go duration,
+	// default DefaultReworkAuthorFirstWindow; a value that does not parse or
+	// is not positive reads as the default. Only used when ReworkTakeover is on.
+	ReworkAuthorFirstWindow string `yaml:"rework_author_first_window,omitempty" json:"rework_author_first_window,omitempty"`
+	// ReworkRequeueMax is how many times one PR head is put back in the fix
+	// queue after its delivery was lost (0/unset = DefaultReworkRequeueMax).
+	ReworkRequeueMax int `yaml:"rework_requeue_max,omitempty" json:"rework_requeue_max,omitempty"`
+	// ReworkRequeueInterval is the least time between two hand-outs of one
+	// PR head, lost-delivery requeues and lane hand-outs alike. Go duration,
+	// default DefaultReworkRequeueInterval.
+	ReworkRequeueInterval string `yaml:"rework_requeue_interval,omitempty" json:"rework_requeue_interval,omitempty"`
+	// RelayReworkMaxHandouts is how many hand-outs one PR head gets in all
+	// (lost-delivery requeues plus lane hand-outs to relays) before relays
+	// leave it to the stage engine and the lane's own workers
+	// (0/unset = DefaultRelayReworkMaxHandouts). Never below ReworkRequeueMax.
+	RelayReworkMaxHandouts int `yaml:"relay_rework_max_handouts,omitempty" json:"relay_rework_max_handouts,omitempty"`
+}
+
+// Defaults of the rework hand-out settings (hivecommons/hive#26249).
+const (
+	// DefaultReworkRequeueMax is contribute.rework_requeue_max's default.
+	DefaultReworkRequeueMax = 3
+	// DefaultReworkRequeueInterval is contribute.rework_requeue_interval's default.
+	DefaultReworkRequeueInterval = 15 * time.Minute
+	// DefaultRelayReworkMaxHandouts is contribute.relay_rework_max_handouts's default.
+	DefaultRelayReworkMaxHandouts = 6
+	// DefaultReworkAuthorFirstWindow is contribute.rework_author_first_window's default.
+	DefaultReworkAuthorFirstWindow = 10 * time.Minute
+)
+
+// RelayLaneReworkEnabled resolves contribute.relay_lane_rework (default on).
+func (c ContributeConfig) RelayLaneReworkEnabled() bool {
+	return c.RelayLaneRework == nil || *c.RelayLaneRework
+}
+
+// ReworkTakeoverEnabled resolves contribute.rework_takeover (default on).
+func (c ContributeConfig) ReworkTakeoverEnabled() bool {
+	return c.ReworkTakeover == nil || *c.ReworkTakeover
+}
+
+// EffectiveReworkAuthorFirstWindow parses contribute.rework_author_first_window.
+func (c ContributeConfig) EffectiveReworkAuthorFirstWindow() time.Duration {
+	return parseDurationOr(c.ReworkAuthorFirstWindow, DefaultReworkAuthorFirstWindow)
+}
+
+// EffectiveReworkRequeueMax resolves contribute.rework_requeue_max.
+func (c ContributeConfig) EffectiveReworkRequeueMax() int {
+	if c.ReworkRequeueMax <= 0 {
+		return DefaultReworkRequeueMax
+	}
+	return c.ReworkRequeueMax
+}
+
+// EffectiveReworkRequeueInterval parses contribute.rework_requeue_interval.
+func (c ContributeConfig) EffectiveReworkRequeueInterval() time.Duration {
+	return parseDurationOr(c.ReworkRequeueInterval, DefaultReworkRequeueInterval)
+}
+
+// EffectiveRelayReworkMaxHandouts resolves contribute.relay_rework_max_handouts.
+// It is never below the lost-delivery budget, so a lane hand-out is never
+// refused for a head the requeue path would still put back.
+func (c ContributeConfig) EffectiveRelayReworkMaxHandouts() int {
+	n := c.RelayReworkMaxHandouts
+	if n <= 0 {
+		n = DefaultRelayReworkMaxHandouts
+	}
+	return max(n, c.EffectiveReworkRequeueMax())
 }
 
 // DefaultPauseMaxHold is contribute.pause_max_hold_s's default.
@@ -485,6 +564,13 @@ type HubConfig struct {
 	// MinClankerLaneClaimTTLS to that floor. Hot reload applies a new value to
 	// the next claim or renew without a restart.
 	ClankerLaneClaimTTLS int `yaml:"clanker_lane_claim_ttl_s,omitempty" json:"clanker_lane_claim_ttl_s,omitempty"`
+	// PriorityItems is hub.priority_items (hivecommons/hive#26224): which
+	// items every hand-out surface offers first - a counted star, an end-user
+	// customer's issue, a high-priority label - and the starvation guard for
+	// the rest. It changes order only, never eligibility. nil means the
+	// defaults in hub_priority_items.go; resolve through the PriorityItems*
+	// accessors, and it is validated by ValidatePriorityItems.
+	PriorityItems *PriorityItemsConfig `yaml:"priority_items,omitempty" json:"priority_items,omitempty"`
 	// StandbyContributors is the hive-wide approved list for standby
 	// (RFC #7629): the GitHub logins whose relays may be offered work from a
 	// lane paused for budget. Approval is durable and lives here; a relay

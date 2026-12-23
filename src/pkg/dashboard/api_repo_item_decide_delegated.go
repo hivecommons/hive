@@ -845,12 +845,22 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 	return delegatedOutcome{Decision: &d, Notes: notes, Result: &result, Err: execErr}
 }
 
-// gatherDelegatedInput reads what the decider needs from GitHub.
+// gatherDelegatedInput reads what the decider needs from GitHub. The reads
+// that do not depend on one another run side by side
+// (delegated_gather_parallel.go).
 func (s *Server) gatherDelegatedInput(ctx context.Context, repoFull string, number int, itemType string, req delegatedDecisionRequest) (delegatedecision.Input, error) {
+	in, _, err := s.gatherDelegatedInputWith(ctx, repoFull, number, itemType, req, delegatedGatherOpts{})
+	return in, err
+}
+
+// gatherDelegatedInputWith is gatherDelegatedInput with the preview's read
+// bounds; the report names any optional signal it gave up on.
+func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, number int, itemType string, req delegatedDecisionRequest, opts delegatedGatherOpts) (delegatedecision.Input, delegatedGatherReport, error) {
 	client := s.deps.GHClient
 	api := client.GoGitHub()
 	owner, repoName, _ := strings.Cut(repoFull, "/")
 	in := delegatedecision.Input{Repo: repoFull, Number: number, Kind: delegatedecision.KindIssue, ContributorOnline: true}
+	var report delegatedGatherReport
 	var push adoptedPushFacts
 	reason := strings.TrimSpace(req.Reason)
 	if reason != "" {
@@ -859,12 +869,17 @@ func (s *Server) gatherDelegatedInput(ctx context.Context, repoFull string, numb
 	if c := strings.TrimSpace(req.Caption); c != "" && c != reason {
 		in.Reasons = append(in.Reasons, c)
 	}
+	// A row the board lists as a PR is read as issue and PR at once: the
+	// two reads do not depend on each other.
+	pull := delegatedPullAhead(ctx, api, owner, repoName, number, itemType == "pr")
 	issue, _, err := api.Issues.Get(ctx, owner, repoName, number)
 	if err != nil {
-		return in, fmt.Errorf("reading %s#%d: %w", repoFull, number, err)
+		pull.discard()
+		return in, report, fmt.Errorf("reading %s#%d: %w", repoFull, number, err)
 	}
 	if issue.GetState() != "" && !strings.EqualFold(issue.GetState(), "open") {
-		return in, &delegatedItemNotOpenError{Ref: fmt.Sprintf("%s#%d", repoFull, number), State: strings.ToLower(issue.GetState())}
+		pull.discard()
+		return in, report, &delegatedItemNotOpenError{Ref: fmt.Sprintf("%s#%d", repoFull, number), State: strings.ToLower(issue.GetState())}
 	}
 	in.Title = issue.GetTitle()
 	in.Body = issue.GetBody()
@@ -880,88 +895,18 @@ func (s *Server) gatherDelegatedInput(ctx context.Context, repoFull string, numb
 	}
 	if issue.IsPullRequest() || itemType == "pr" {
 		in.Kind = delegatedecision.KindPR
-		pr, _, err := api.PullRequests.Get(ctx, owner, repoName, number)
+		pr, err := pull.get()
 		if err != nil {
-			return in, fmt.Errorf("reading PR %s#%d: %w", repoFull, number, err)
+			return in, report, fmt.Errorf("reading PR %s#%d: %w", repoFull, number, err)
 		}
-		in.HeadSHA = strings.TrimSpace(pr.GetHead().GetSHA())
-		in.Title, in.Body = pr.GetTitle(), pr.GetBody()
-		headRepo := pr.GetHead().GetRepo().GetFullName()
-		push.Fork = headRepo == "" || !strings.EqualFold(headRepo, repoFull)
-		push.MaintainerCanModify = pr.GetMaintainerCanModify()
-		for _, l := range pr.Labels {
-			if name := l.GetName(); name != "" && !slices.Contains(in.Labels, name) {
-				in.Labels = append(in.Labels, name)
-			}
-		}
-		author = strings.TrimSpace(pr.GetUser().GetLogin())
-		in.Author = author
-		in.HiveAuthored = client.IsHiveAuthorLogin(author)
-		in.TrustedAuthor = in.HiveAuthored
-		if err := s.gatherDelegatedPRContext(ctx, repoFull, pr, &in); err != nil {
-			return in, err
-		}
-		if err := s.gatherDelegatedLadderInput(ctx, repoFull, pr, &in); err != nil {
-			return in, err
-		}
-		in.DiffEmpty = ghpkg.PRChangedFilesClaimsEmpty(pr)
-		state := strings.ToLower(pr.GetMergeableState())
-		in.Conflicting = state == "dirty" || (pr.Mergeable != nil && !pr.GetMergeable())
-		ci, err := delegatedHeadCI(ctx, api, owner, repoName, pr, state)
-		if err != nil {
-			return in, fmt.Errorf("reading checks for %s#%d: %w", repoFull, number, err)
-		}
-		in.CIGreen, in.CIPending, in.RedChecks = ci.green, ci.pending, ci.red
-		if in.ChangesRequestedBy, err = s.delegatedChangesRequestedBy(ctx, api, owner, repoName, number); err != nil {
-			return in, fmt.Errorf("reading reviews for %s#%d: %w", repoFull, number, err)
-		}
-		s.gatherDelegatedRecordedPark(repoFull, number, pr.GetHead().GetSHA(), &in)
-		in.ForkGuardChecks = s.delegatedForkGuard(repoFull, number, in.HeadSHA, push.Fork, ci.red)
-		in.SentinelReason = s.delegatedSentinelReason(repoFull, number, pr.GetHead().GetSHA(), req.SentinelReason)
-		var questionFiles []review.DecisionQuestionFile
-		opt := &gh.ListOptions{PerPage: delegatedDecisionGatherLimit}
-		for {
-			files, resp, err := api.PullRequests.ListFiles(ctx, owner, repoName, number, opt)
-			if err != nil {
-				if in.Question != "" {
-					return in, fmt.Errorf("reading files to classify reviewer question for %s#%d: %w", repoFull, number, err)
-				}
-				break
-			}
-			if opt.Page == 0 && len(files) > 0 {
-				in.LowRiskPaths = true
-			}
-			for _, f := range files {
-				if !delegatedLowRiskPath(f.GetFilename()) {
-					in.LowRiskPaths = false
-				}
-				if delegatedWorkflowPath(f.GetFilename()) {
-					in.WorkflowPath = true
-				}
-				questionFiles = append(questionFiles, review.DecisionQuestionFile{Path: f.GetFilename(), Patch: f.GetPatch()})
-				if prev := f.GetPreviousFilename(); prev != "" && prev != f.GetFilename() {
-					questionFiles = append(questionFiles, review.DecisionQuestionFile{Path: prev})
-				}
-			}
-			if resp == nil || resp.NextPage == 0 {
-				break
-			}
-			opt.Page = resp.NextPage
-		}
-		class, _ := review.ClassifyDecisionQuestion(review.DecisionQuestionInput{
-			Question: in.Question, HiveAuthored: in.HiveAuthored || in.AdoptedByHive,
-			CIGreen: in.CIGreen, Files: questionFiles,
-		})
-		in.SignOffQuestion = class == review.DecisionQuestionPolicySignOff
-		if !in.TrustedAuthor && author != "" {
-			if perm, _, err := api.Repositories.GetPermissionLevel(ctx, owner, repoName, author); err == nil {
-				switch strings.ToLower(perm.GetPermission()) {
-				case "admin", "write", "maintain":
-					in.TrustedAuthor = true
-				}
-			}
+		if report, err = s.gatherDelegatedPRFacts(ctx, repoFull, number, pr, &in, &push, req, opts); err != nil {
+			return in, report, err
 		}
 	} else {
+		// A plain issue never reads the PR: release the ahead read's
+		// context registration now, or it leaks on the parent (which can
+		// be the server-lifetime deps.Ctx) once per issue decision.
+		pull.discard()
 		in.Options, in.RecommendedOption = client.IssueDecisionOptions(in.Body, issue.GetUser(), delegatedIssueComments(ctx, api, owner, repoName, number))
 	}
 	sentinel := s.sentinelLabel()
@@ -1004,7 +949,7 @@ func (s *Server) gatherDelegatedInput(ctx context.Context, repoFull string, numb
 		recordedAdoptedPush(s.stageStoreOrShared(), repoFull, number, in.HeadSHA, &push)
 		in.AdoptedPushRefused = push.Refusal()
 	}
-	return in, nil
+	return in, report, nil
 }
 
 // delegatedWorkflowsPushable reports whether the hive can land a

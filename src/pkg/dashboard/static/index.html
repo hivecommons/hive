@@ -29480,7 +29480,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       lines.push(who + ' chose ' + label + ' · ' + agentNowClockTime(atMs, nowMs) + ' (' + ago + ') · ' + stageTrackerActedOutcomeWords(a) + '.');
       if (a.progress && state !== 'executing' && state !== 'blocked' && state !== 'failed') lines.push('Hive now: ' + stageTrackerActedPlain(a.progress) + '.');
       if (a.human) lines.push('You can: ' + a.human);
-      else if (state === 'executing') lines.push('Nothing for you to do — the badge updates when the adoption lands.');
+      else if (state === 'executing') lines.push(a.action === 'release-queue' ? 'Nothing for you to do: the badge updates when the relay\'s run ends.' : 'Nothing for you to do — the badge updates when the adoption lands.');
       if (a.note) lines.push('Your note: ' + a.note);
       const options = stageTrackerActedOptions(src.item, a, state);
       if (options) lines.push('Options: ' + options + '.');
@@ -29528,11 +29528,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return '';
       nowMs = Number(nowMs) || Date.now();
       const a = src.action;
-      const atMs = Date.parse(a.at || '');
-      if (!atMs || nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
+      // The window runs from the newest fact: the click, or what the hive
+      // reports happened to it later (progress_at, hivecommons/hive#26254).
+      const atMs = Math.max(Date.parse(a.at || '') || 0, Date.parse(a.progress_at || '') || 0);
+      if (!atMs) return '';
       let state = stageTrackerActedState(a, nowMs);
       const dec = src.item.decided || item.decided;
       if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
+      // A release that produced nothing stays on the row until something
+      // changes: it names what to press, and a line that expired left the
+      // row offering the same button with no reason (hivecommons/hive#26254).
+      const standing = stageTrackerRowResultStanding(a, state);
+      if (!standing && nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
       const kind = (a.outcome === 'no-op' || a.outcome === 'no-effect') && state !== 'addressed' ? 'nochange' : state;
       const label = stageTrackerActedLabel(a.action).replace(/…$/, '');
       const stageNow = stageTrackerActedStageName(src.item.stage);
@@ -29541,6 +29548,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let text;
       if (kind === 'addressed') text = '✓ ' + label + ' · done — now at ' + stageNow;
       else if (kind === 'nochange') text = label + ' changed nothing' + (inTheWay ? ' — still in the way: ' + inTheWay : '');
+      else if (kind === 'stuck' && a.progress) text = label + ' · ' + stageTrackerActedPlain(a.progress) + '.' + (a.human ? ' ' + a.human : '');
       else if (kind === 'stuck') text = label + ' · still at ' + stageNow + (inTheWay ? ' — still in the way: ' + inTheWay : '');
       else if (kind === 'failed') text = label + ' failed — ' + (a.detail ? stageTrackerActedPlain(a.detail) : 'try again, or act on GitHub');
       else if (kind === 'blocked') text = label + ' blocked — ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive lacks a permission it needs');
@@ -29549,7 +29557,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else text = '✓ ' + label + (words ? ' · ' + words : '') + ' · waiting for the hive to pick it up' + (a.progress ? ' · hive now: ' + stageTrackerActedPlain(a.progress) : '');
       const me = !a.actor || (window._hiveUser && String(a.actor).toLowerCase() === String(window._hiveUser).toLowerCase());
       if (!me) text += ' (by @' + a.actor + ')';
-      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}" data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}">${esc(text)}</p>`;
+      const until = standing ? '' : ` data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}"`;
+      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}"${until}>${esc(text)}</p>`;
+    }
+    // Pure: does this result stay on the row past the ten-minute window? Only
+    // a release to the fix queue that is stuck with something for the owner
+    // to press (hivecommons/hive#26254).
+    function stageTrackerRowResultStanding(action, state) {
+      return !!action && action.action === 'release-queue' && state === 'stuck' && !!action.progress && !!action.human;
     }
     // Drop row results whose window has passed: a quiet hive sends no new
     // payload, so the 10 s tracker clock (stageTrackerTickClock) removes
@@ -37362,12 +37377,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       for (const pl of plans || []) for (const a of pl.alternatives || []) if (a.action === action && a.enabled === false && a.reason_if_disabled) return a.reason_if_disabled;
       return '';
     }
-    // The plan gathers the PR live from GitHub (seconds). Revealing a
-    // row's decision options (the decision popover, the ⋯ menu, hovering or
-    // focusing its Let hive decide button) prefetches it; the click takes
-    // the prefetched answer when it is younger than the server's plan cache
-    // TTL (api_repo_item_decide_delegated_plan.go), else asks again — which
-    // the server's cache then answers at once (hivecommons/hive#15773).
+    // The plan gathers the PR live from GitHub. Revealing a row's decision
+    // options (the decision popover, the ⋯ menu, hovering or focusing its
+    // Let hive decide button) prefetches it; the click takes the prefetched
+    // answer when it is fresh, else asks again, which the server answers
+    // from its own cache for as long as the board still shows the row
+    // unchanged (hivecommons/hive#15773,
+    // api_repo_item_decide_delegated_plan_cache.go).
     const STAGE_TRACKER_PLAN_PREFETCH_MS = 30000;
     const _stageTrackerPlanPrefetch = new Map();
     function stageTrackerPlanRequestKey(req) { return req.url + '/plan ' + JSON.stringify(req.body); }
@@ -37451,7 +37467,37 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const pl = await hit.promise;
         if (pl && !pl.error) return pl;
       }
-      return stageTrackerPostDelegatePlan(item, req, false);
+      // "Still reading" (reason slow) is the server's budget running out
+      // with its gather still going: ask again, which joins that gather,
+      // and say so in the open skeleton instead of failing the preview.
+      let pl = await stageTrackerPostDelegatePlan(item, req, false);
+      for (let i = 0; i < STAGE_TRACKER_PLAN_SLOW_RETRIES && pl && pl.reason === 'slow'; i++) {
+        stageTrackerDelegatePlanSlowNotice();
+        pl = await stageTrackerPostDelegatePlan(item, req, false);
+      }
+      return pl;
+    }
+    // The preview's server answers inside a budget (decisions.delegate.
+    // preview_budget, 3s by default). When GitHub is slower than that the
+    // answer is reason "slow" and the hive keeps reading: the dialog stays
+    // on its skeleton, the caption changes to say what is going on, and the
+    // request is repeated up to STAGE_TRACKER_PLAN_SLOW_RETRIES times before
+    // the inline error with Retry takes over.
+    const STAGE_TRACKER_PLAN_SLOW_RETRIES = 4;
+    const STAGE_TRACKER_PLAN_SLOW_CAPTION = 'GitHub is answering slowly. The hive is still reading…';
+    // Pure: the loading line once the preview is known to be slow.
+    function stageTrackerDelegatePlanSlowHtml() {
+      return '<span class="toast-spinner cue-acting-spin" aria-hidden="true"></span> ' + hiveDialogEscape(STAGE_TRACKER_PLAN_SLOW_CAPTION);
+    }
+    // Rewrites the loading line of every open preview skeleton; returns how
+    // many it changed (0 when no preview is open, as for a prefetch).
+    function stageTrackerDelegatePlanSlowNotice(root) {
+      root = root || (typeof document !== 'undefined' ? document : null);
+      if (!root || typeof root.querySelectorAll !== 'function') return 0;
+      const lines = root.querySelectorAll('.ham-plan-skeleton .ham-plan-loading');
+      let n = 0;
+      for (const el of lines || []) { el.innerHTML = stageTrackerDelegatePlanSlowHtml(); n++; }
+      return n;
     }
     // The preview opens at once as a skeleton (hivecommons/hive#15773):
     // the title, the subject the row already knows, "Asking the hive…" and
@@ -37517,6 +37563,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return ['Could not preview ' + ref + ': ' + hive + ' did not answer (HTTP ' + pl.status + ' from the gateway in front of it).', 'The hive is restarting or its API was briefly unreachable; the gateway replaced its reply with a generic page. Retry in a few seconds.'];
         case 'not-open':
           return ['Could not preview ' + ref + ': ' + hive + ' reports it is no longer open.', pl.hint || (ref + ' was merged or closed after this row loaded, so there is nothing left to decide. Refresh the activity monitor.')];
+        case 'slow':
+          return ['Could not preview ' + ref + ' yet: ' + hive + ' is still reading it from GitHub.', pl.hint || 'GitHub is answering slowly. The hive keeps the answer once it has it; Retry shows it.'];
         case 'github':
           return ['Could not preview ' + ref + ': ' + hive + ' could not read it from GitHub' + tries + '.', (pl.hint || err) + (pl.hint ? ' (' + err + ')' : '')];
         case 'config':
