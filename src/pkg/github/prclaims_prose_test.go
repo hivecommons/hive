@@ -236,3 +236,39 @@ func TestClaimsFromPRProseClosingKeywordIsStrong(t *testing.T) {
 		t.Error("Reference = true; a merged PR that says it resolves the issue is the strongest evidence hive gets, and a weak claim is released for re-verification every cycle")
 	}
 }
+
+// hivecommons/hive#26435: a closing keyword inside a parenthetical belongs
+// to that parenthetical. The body of hivecommons/hive#26176 read "(homebrew-hive#1,
+// closed 2026-09-25); Phase 1 points at #26172", the prose gap ran across the
+// closing parenthesis, and the hive linked the still-open tracker #26172 as
+// closed by the PR.
+func TestParseClaimedIssuesProseGapStopsAtClosingParen(t *testing.T) {
+	issues := func(text string) []int {
+		var out []int
+		for _, ref := range ParseClaimedIssues(text, "hivecommons/hive") {
+			out = append(out, ref.Issue)
+		}
+		return out
+	}
+	body := "Phase 2 marked shipped with the tap-side record (homebrew-hive#1, closed 2026-09-25); " +
+		"Phase 1 points at #26172; Phase 3 records the decline.\n\nCloses #26086"
+	if got := issues(body); len(got) != 1 || got[0] != 26086 {
+		t.Errorf("ParseClaimedIssues claimed issues %v, want [26086]: a keyword inside a parenthetical must not claim an issue named after the closing parenthesis", got)
+	}
+	if got := issues("The old tracker (closed last week) is replaced by #77"); len(got) != 0 {
+		t.Errorf("ParseClaimedIssues claimed issues %v, want none: the keyword is inside a parenthetical that closes before #77", got)
+	}
+	// The prose forms that must keep working.
+	for _, tc := range []struct {
+		text string
+		want int
+	}{
+		{"Resolves architect issue #1232 (first incremental step)", 1232},
+		{"Fixes the bug in #12", 12},
+		{"fix: the thing (closes #60)", 60},
+	} {
+		if got := issues(tc.text); len(got) != 1 || got[0] != tc.want {
+			t.Errorf("ParseClaimedIssues(%q) claimed issues %v, want [%d]", tc.text, got, tc.want)
+		}
+	}
+}
