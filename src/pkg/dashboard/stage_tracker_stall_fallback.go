@@ -100,6 +100,14 @@ func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrack
 		if ctx.Err() != nil || acted >= stallFallbackMaxPerSweep {
 			break
 		}
+		if s.simpleWorkflow() {
+			// No stall budget: a slow item keeps its stage, and its cycle count
+			// stays on the row. Only the loop guard asks a person.
+			if s.simpleParkUnmoved(ctx, it, store, now) {
+				acted++
+			}
+			continue
+		}
 		if it.Kind != "pr" || it.OnHold || it.Adopted || it.AdoptionQueued || it.Number <= 0 {
 			continue
 		}

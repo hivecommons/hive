@@ -51,7 +51,7 @@ func (h *ContributeWSHub) cooldownEnabled() bool {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return true
 	}
-	return h.server.deps.Config.Hub.IsContributeCooldownEnabled()
+	return !h.simpleWorkflow() && h.server.deps.Config.Hub.IsContributeCooldownEnabled()
 }
 
 func (h *ContributeWSHub) configuredNeedsDecisionLabel() string {
@@ -357,6 +357,11 @@ func (h *ContributeWSHub) isTaskInFailureCooldownKey(key string) bool {
 	if key == "" {
 		return false
 	}
+	if h.simpleWorkflow() {
+		// No wait after a failed turn. Only an issue whose worker turns are
+		// spent is kept back, until the sweep sends it to Needs decision.
+		return h.simpleIssueSpent(key, time.Now())
+	}
 	h.completedMu.Lock()
 	defer h.completedMu.Unlock()
 	t, ok := h.failedTasks[key]
@@ -424,6 +429,11 @@ func (h *ContributeWSHub) bookReclaimCooldownAt(identity, itemKey string, at tim
 	if identity == "" || itemKey == "" {
 		return
 	}
+	if h.simpleWorkflow() {
+		// No wait for the contributor either: the turn is counted instead.
+		h.simpleBookIssueTurn(itemKey, at)
+		return
+	}
 	h.completedMu.Lock()
 	if h.reclaimCooldowns == nil {
 		h.reclaimCooldowns = make(map[string]time.Time)
@@ -439,7 +449,7 @@ func (h *ContributeWSHub) inReclaimCooldown(identity, itemKey string) bool {
 }
 
 func (h *ContributeWSHub) inReclaimCooldownAt(identity, itemKey string, now time.Time) bool {
-	if identity == "" || itemKey == "" {
+	if identity == "" || itemKey == "" || h.simpleWorkflow() {
 		return false
 	}
 	window := h.configuredReclaimCooldown()
