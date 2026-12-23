@@ -224,6 +224,17 @@ test('hive: other routes, other roles and other repositories are refused before 
   assert.equal(f.hive.seen.length, 0, 'the hive must not see a refused request');
 });
 
+test('hive: a body field name the hive would fold to "items" is refused', async () => {
+  const f = await fixture();
+  // The hive matches JSON field names with strings.EqualFold, which folds
+  // U+017F (long s) to "s". The key below lands in its "items" field.
+  const body = '{"role":"reviewer","instance":"x","item\\u017f":[{"repo":"other/repo","number":1}]}';
+  const got = await call(f.broker.url, 'POST', '/hive/api/contribute/worker-presence',
+    { headers: { 'content-type': 'application/json' }, body });
+  assert.equal(got.status, 400, `long-s items answered ${got.status}`);
+  assert.equal(f.hive.seen.length, 0, 'the hive must not see a refused request');
+});
+
 test('github: reads of an allowed repository only; every write, GraphQL and other path is refused', async () => {
   const f = await fixture();
   const ok = await call(f.broker.url, 'GET', '/github/repos/acme/widget/pulls/7/files?per_page=100',
