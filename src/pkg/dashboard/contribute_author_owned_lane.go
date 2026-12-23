@@ -124,7 +124,6 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 		// rework with a defect of its own.
 		item.HiveAuthored = s.hiveAuthoredLaneRow(it)
 		item.BaseOnly = baseOnlyLast && stageTrackerReworkDefects(it).baseOnly()
-		item.OverlapsOpenPR = stageTrackerRowOverlapsOpenPR(it)
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
 				item.ClaimedBy = claim.Holder
@@ -218,17 +217,6 @@ func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, 
 		// and refused at claim time by the same verdict.
 		return authorOwnedLaneVerdict{withheldReason: row.Reason, detail: row.Detail}
 	}
-	if s.mergeTrainWithholdEnabled() && stageTrackerBaseOnlyRework(it) {
-		if wait, waiting := stageTrackerTrainWait(it); waiting {
-			// Base-only rework of a merge-train member waiting its turn
-			// (hivecommons/hive#26263): the train rebases it when it
-			// reaches the front, so the row is named as withheld instead
-			// of offered — and refused at claim time by this same verdict.
-			// A row with a problem of its own (a red check, a reviewer's
-			// change request) carries a different reason and is offered.
-			return authorOwnedLaneVerdict{withheldReason: withheldReasonMergeTrain, detail: wait.Sentence()}
-		}
-	}
 	if hold := stageTrackerAuthorOwnedLaneHold(it); hold != "" {
 		// The head's own work is in flight (a pushed head or a head whose
 		// checks still run, a rework its lane already holds, or an operator's
@@ -280,13 +268,6 @@ func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
 	}
 	if _, held := s.laneNoWorkWithheld(s.clankerLaneClaims(), it.Repo, it.Number, it.Head, "", ""); held {
 		return false
-	}
-	if s.mergeTrainWithholdEnabled() && stageTrackerBaseOnlyRework(it) {
-		if _, waiting := stageTrackerTrainWait(it); waiting {
-			// The lane withholds this row (hivecommons/hive#26263); the
-			// board must not promise a pickup a claim would refuse.
-			return false
-		}
 	}
 	return stageTrackerAuthorOwnedLaneOfferable(it, s.stageTrackerPresence())
 }

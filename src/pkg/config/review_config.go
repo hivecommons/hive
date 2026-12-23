@@ -1070,15 +1070,6 @@ type MergeTrainAutoMergeConfig struct {
 	// Stack tests a merge train's ready members as a stack on throwaway
 	// refs (hivecommons/hive#26315). Off until a repository is listed.
 	Stack MergeTrainStackConfig `yaml:"stack,omitempty" json:"stack,omitzero"`
-	// WithholdRework keeps base-only rework of a waiting merge-train member
-	// (behind, or in conflict with the members ahead of it) out of every
-	// rework hand-out — the role-work lanes, the fix queue and the hive's
-	// own fixer (hivecommons/hive#26263): the train rebases the member when
-	// it reaches the front, so a worker's rebase would only go stale on the
-	// next sibling merge. A member with a problem of its own (a failing
-	// check, reviewer changes requested) is still offered. nil/unset means
-	// ON; `withhold_rework: false` restores the pre-train hand-outs.
-	WithholdRework *bool `yaml:"withhold_rework,omitempty" json:"withhold_rework,omitempty"`
 }
 
 const (
@@ -1105,12 +1096,6 @@ const (
 
 func (m MergeTrainAutoMergeConfig) IsEnabled() bool {
 	return m.Enabled == nil || *m.Enabled
-}
-
-// WithholdsRework applies the auto_merge.merge_train.withhold_rework
-// default: on unless the operator switched it off.
-func (m MergeTrainAutoMergeConfig) WithholdsRework() bool {
-	return m.WithholdRework == nil || *m.WithholdRework
 }
 
 // EffectiveMaxRebaseAttempts applies the default rebase loop guard.

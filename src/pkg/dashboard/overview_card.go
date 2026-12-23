@@ -942,11 +942,6 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandDecide, code, "It is already reviewed: the aggregate verdict is recorded and it waits on the merge decision.")
 	case withheldReasonReviewStage, withheldReasonReviewRedCI:
 		return cardBand(cardBandQueued, code, "It is not waiting on a reviewer right now; it comes back to the review lane on its own.")
-	case withheldReasonMergeTrain:
-		// The pull request rides a merge train behind a front: its base-only
-		// rework is the train's, which rebases it when it reaches the front
-		// (hivecommons/hive#26263), so it comes back to the queue on its own.
-		return cardBand(cardBandWaitingOnItem, code, "Its pull request waits in a merge train; the train rebases it when it reaches the front.")
 	case withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		return cardBand(cardBandNotWork, code, "This reviewer cannot record a verdict on it, so it is not offered to them.")
 	case withheldReasonPRSuperseded:

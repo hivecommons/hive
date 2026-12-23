@@ -1702,18 +1702,35 @@ func conflictMergeState(pr github.PullRequest) bool {
 	return state == "dirty" || state == "conflicting"
 }
 
-// withholdTrainMemberRebaseEnabled reads auto_merge.merge_train.withhold_rework
-// (hivecommons/hive#26263). A nil config keeps the default: on.
-func withholdTrainMemberRebaseEnabled(cfg *config.Config) bool {
-	return cfg == nil || cfg.AutoMerge.MergeTrain.WithholdsRework()
+// mergeTrainHandoutPolicy is the live auto_merge.pr_overlap hand-out mode
+// (hivecommons/hive#26263): the same resolved policy the dashboard's lanes
+// and relay read (#26363). A nil config, like the dashboard's nil lane
+// config, keeps it off.
+func mergeTrainHandoutPolicy(cfg *config.Config) github.MergeTrainHandoutPolicy {
+	if cfg == nil {
+		return github.MergeTrainHandoutPolicy{}
+	}
+	p := cfg.AutoMerge.PROverlap
+	return github.MergeTrainHandoutPolicy{
+		Enabled:          p.OutsideTrainsFirstEnabled(),
+		OutsideThreshold: p.EffectiveOutsideTrainsThreshold(),
+		MaxWait:          p.EffectiveTrainMemberMaxWait(),
+	}
 }
 
-// waitingTrainMemberRebase reports whether repo#number at head is a
-// merge-train member waiting its turn behind a front: seated as
-// queued-behind (or admitted to join at the back), or ejected on this head
-// because it conflicted with the base. The front the train is rebasing does
-// not wait, and neither does a pull request no train ever seated.
-func waitingTrainMemberRebase(store *stagelabels.Store, repo string, number int, head string) bool {
+// waitingTrainMemberRebase reports whether repo#number is a merge-train
+// member whose rebase the hand-out rule withholds from the fixer
+// (hivecommons/hive#26263): seated behind a front (queued-behind, or
+// admitted to join at the back) and not the front itself. The rule is
+// github.DecideMergeTrainHandout (#26363), the one the lanes and the relay
+// follow, read here from the stage record's seat rather than the tracker's
+// facts: a waiting member's base rework is the train's, which rebases the
+// member when it reaches the front, so an independent dispatch would only
+// go stale on the next sibling merge. A seat that waited past
+// auto_merge.pr_overlap.train_member_max_wait_minutes is released, and a
+// pull request no train seats (an ejection, a dissolved train) is the
+// fixer's exactly as today.
+func waitingTrainMemberRebase(cfg *config.Config, store *stagelabels.Store, repo string, number int, now time.Time) bool {
 	if store == nil {
 		return false
 	}
@@ -1721,12 +1738,28 @@ func waitingTrainMemberRebase(store *stagelabels.Store, repo string, number int,
 	if !ok {
 		return false
 	}
-	ejectedWhy, ejectedHead, _, ejected := rec.TrainEjected()
-	if !ejected {
-		ejectedWhy, ejectedHead = "", ""
+	mt, seated := prstage.ParseMergeTrain(rec.Reason)
+	if !seated {
+		return false
 	}
-	_, waiting := prstage.WaitingTrainMember(rec.Reason, head, ejectedWhy, ejectedHead)
-	return waiting
+	switch mt.State {
+	case prstage.MergeTrainStateQueuedBehind, prstage.MergeTrainStateAdmitted:
+	default:
+		return false
+	}
+	// BaseOnly is true because this is the conflict bucket: a pull request
+	// with a failing check of its own classifies into the failing bucket
+	// before the conflict one (classifyMergeEligibility), so a member that
+	// reaches this gate has no failing check of its own.
+	d := github.DecideMergeTrainHandout(github.MergeTrainHandoutFacts{
+		InTrain:      true,
+		Front:        mt.Position == 1,
+		Position:     mt.Position,
+		Size:         mt.Size,
+		BaseOnly:     true,
+		WaitingSince: rec.EnteredAt,
+	}, mergeTrainHandoutPolicy(cfg), now)
+	return d.Withhold || d.NoRebase
 }
 
 func prFixAgent(pr github.PullRequest, audited string) string {
@@ -2260,12 +2293,19 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 			// rebase (hivecommons/hive#26263): its base rework is the
 			// train's, which rebases the member when it reaches the front,
 			// so an independent dispatch would only go stale on the next
-			// sibling merge. The train's own request (a sibling or front it
-			// asked the fixer to rebase through the shared attempts
-			// ledger, or an operator's) is `requested` above and still
-			// dispatches; so does a conflicting PR in no train.
-			if !requested && withholdTrainMemberRebaseEnabled(cfg) &&
-				waitingTrainMemberRebase(stagelabels.Shared(), fullRepo, pr.Number, pr.HeadSHA) {
+			// sibling merge. The rule is github.DecideMergeTrainHandout
+			// (#26363), read from the stage record's seat. A rebase the
+			// train itself requested through the shared attempts ledger
+			// (RequestedBy "merge-train", e.g. a sibling right after a
+			// front merged) or an operator's still dispatches, for every
+			// authorship class: the `requested` flag above is structurally
+			// false for hive-authored and adopted PRs, so this gate reads
+			// the ledger, not the flag.
+			ledgerRequested := false
+			if prior, ok := rebaseAttempts().Get(fullRepo, pr.Number); ok && prior.RequestedBy != "" {
+				ledgerRequested = github.ReachableAction(pr) == github.ReachableActionPush && !github.DependencyBotBranch(pr.HeadRef, pr.Author)
+			}
+			if !ledgerRequested && waitingTrainMemberRebase(cfg, stagelabels.Shared(), fullRepo, pr.Number, rebaseAttemptNow()) {
 				if noPusherConflictLog.first(fmt.Sprintf("train-withhold:%s#%d@%s", fullRepo, pr.Number, pr.HeadSHA)) {
 					logger.Info("conflict is a waiting merge-train member's base; the train rebases it when it reaches the front",
 						"repo", fullRepo, "number", pr.Number, "head", pr.HeadSHA, "mergeable_state", pr.MergeableState)

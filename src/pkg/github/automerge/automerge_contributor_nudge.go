@@ -13,6 +13,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/config"
+	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prstatus"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -751,18 +752,21 @@ const baseConflictAsk = "the branch conflicts with the base and needs a rebase"
 
 // withholdsTrainMemberRework reports whether this nudge is base-only rework
 // of a merge-train member waiting its turn (hivecommons/hive#26263) and the
-// policy keeps such rework out of the hand-outs. The member is read from the
-// stage record: a seat behind a front (queued-behind, admitted), or an
-// ejection on this head for a conflict with the base — the member's problem
-// is its base, not its own head, and the train rebases it when it reaches
-// the front. checks / asks / human are the nudge's diagnosis: anything
+// hand-out rule keeps it back: the train rebases the member when it reaches
+// the front, so no nudge, no fix task, no queue entry — a worker's rebase
+// would only go stale on the next sibling merge. The rule is the one #26363
+// landed, hgithub.DecideMergeTrainHandout, read here from the stage
+// record's seat. checks / asks / human are the nudge's diagnosis: anything
 // beyond the base-conflict ask means the member has a problem of its own
-// and is nudged as today (the issue's rule 2).
+// and is nudged as today (the issue's rule 2) — the asks filter is the
+// base-only reading, because nudgeDiagnosis maps exactly the base-only
+// reasons onto baseConflictAsk and nothing else. A seat that waited past
+// auto_merge.pr_overlap.train_member_max_wait_minutes is released the same
+// way the lanes release it, and a pull request no train seats is nudged as
+// today.
 func (c *Engine) withholdsTrainMemberRework(rec stagelabels.Record, obs stageObservation, checks, asks []string, human bool) bool {
-	if c == nil || !c.mergeTrainPolicyNow().WithholdRework {
-		return false
-	}
-	if !prstage.BaseOnlyReworkReason(obs.Reason) {
+	policy := c.mergeTrainPolicyNow().Handout
+	if !policy.Enabled {
 		return false
 	}
 	if len(checks) > 0 || human {
@@ -773,19 +777,31 @@ func (c *Engine) withholdsTrainMemberRework(rec stagelabels.Record, obs stageObs
 			return false
 		}
 	}
-	ejectedWhy, ejectedHead, _, ejected := rec.TrainEjected()
-	if !ejected {
-		ejectedWhy, ejectedHead = "", ""
-	}
-	wait, waiting := prstage.WaitingTrainMember(rec.Reason, obs.HeadSHA, ejectedWhy, ejectedHead)
-	if !waiting {
+	mt, seated := prstage.ParseMergeTrain(rec.Reason)
+	if !seated {
 		return false
 	}
-	sig := fmt.Sprintf("withhold-train-rework:%s:%d:%s:%v", obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA, wait)
+	switch mt.State {
+	case prstage.MergeTrainStateQueuedBehind, prstage.MergeTrainStateAdmitted:
+	default:
+		return false
+	}
+	d := hgithub.DecideMergeTrainHandout(hgithub.MergeTrainHandoutFacts{
+		InTrain:      true,
+		Front:        mt.Position == 1,
+		Position:     mt.Position,
+		Size:         mt.Size,
+		BaseOnly:     true,
+		WaitingSince: rec.EnteredAt,
+	}, policy, c.clock())
+	if !d.Withhold {
+		return false
+	}
+	sig := fmt.Sprintf("withhold-train-rework:%s:%d:%s:%d/%d", obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA, mt.Position, mt.Size)
 	if !c.mergeTrainLoggedOnce("nudge/"+obs.Owner+"/"+obs.Repo, sig) {
 		c.info("stage labels: contributor nudge withheld, a merge-train member waiting its turn is rebased when it reaches the front",
 			"repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "reason", obs.Reason,
-			"front", wait.Front, "position", wait.Position, "size", wait.Size, "ejected", wait.Ejected)
+			"front", mt.Front, "position", mt.Position, "size", mt.Size)
 	}
 	return true
 }

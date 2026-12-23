@@ -203,12 +203,6 @@ type clankerRoleWorkItem struct {
 	// EndUser marks an actionable issue an end user opened. It is the first
 	// key of the lane's offer order (unclaimed_order.go).
 	EndUser bool `json:"end_user,omitempty"`
-	// OverlapsOpenPR marks a rework item whose pull request shares its files
-	// with a pull request already in flight (a merge-train seat or the
-	// tracker's overlap hint). The offer order demotes it below independent
-	// work in the same priority tier, so a worker is handed file-disjoint
-	// work while any exists (hivecommons/hive#26263, rule 3).
-	OverlapsOpenPR bool `json:"overlaps_open_pr,omitempty"`
 	// AgeMinutes is the item's age for the offer order: the issue's
 	// enumerated age, or a PR's creation age.
 	AgeMinutes int `json:"age_minutes,omitempty"`
@@ -1875,11 +1869,6 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	}
 	now := time.Now()
 	claims := s.clankerLaneClaims()
-	// Tracker rows by lane item key, for the merge-train withhold and the
-	// in-flight-files mark below (hivecommons/hive#26263). Absent rows keep
-	// today's behaviour: nothing is withheld on a guess.
-	trainRows := s.clankerLaneTrackerRows(ctx)
-	withholdTrains := s.mergeTrainWithholdEnabled()
 	items = []clankerRoleWorkItem{}
 	withheld = []clankerRoleWorkWithheld{}
 	queued := map[string]bool{}
@@ -1897,24 +1886,12 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 			// Released after a push and no new head since: CI/review own it.
 			continue
 		}
-		itemKey := authorOwnedLaneItemKey(s.canonicalLaneRepo(it.Repo), it.Number)
-		queued[itemKey] = true
+		queued[authorOwnedLaneItemKey(s.canonicalLaneRepo(it.Repo), it.Number)] = true
 		if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.HeadSHA, it.Title, it.URL); held {
 			// A fixer already found nothing to push on this head
 			// (hivecommons/hive#25979): named, not offered again.
 			withheld = append(withheld, row)
 			continue
-		}
-		row := trainRows[itemKey]
-		if withholdTrains && fixItemBaseOnlyRework(it) {
-			if wait, waiting := stageTrackerTrainWait(row); waiting {
-				// Base-only rework of a merge-train member waiting its
-				// turn (hivecommons/hive#26263): the train rebases it when
-				// it reaches the front, so the lane names it instead of
-				// offering a rebase the next sibling merge makes stale.
-				withheld = append(withheld, mergeTrainWithheldRow(it.Repo, it.Number, it.Title, it.URL, wait))
-				continue
-			}
 		}
 		item := clankerRoleWorkItem{
 			Source:       source,
@@ -1930,7 +1907,6 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 
 			priorityLabels: prLabels[authorOwnedLaneItemKey(s.canonicalLaneRepo(it.Repo), it.Number)],
 		}
-		item.OverlapsOpenPR = stageTrackerRowOverlapsOpenPR(row)
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
 				item.ClaimedBy = claim.Holder
