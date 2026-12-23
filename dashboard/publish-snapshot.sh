@@ -31,6 +31,10 @@ notify_failure() {
   fi
 }
 trap 'notify_failure $?' EXIT
+# systemd sends SIGTERM at TimeoutStartSec or on stop; exit non-zero so the
+# EXIT trap above sends the alert (#26070).
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DASHBOARD_URL="${HIVE_DASHBOARD_URL:-http://localhost:3001}"
