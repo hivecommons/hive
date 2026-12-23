@@ -402,8 +402,14 @@ type StageTrackerItem struct {
 	// as the ownership pass does (stageReasonFor). Not serialized: it is a
 	// property of this build's read, not of the row.
 	reasonOnOtherHead bool
-	ClaimReference    bool `json:"claim_reference,omitempty"`
-	IsTracker         bool `json:"is_tracker,omitempty"`
+	// ReasonHead is the commit the stage pass read Reason on
+	// (Record.ActivityHead), "" when unrecorded. Unlike reasonOnOtherHead
+	// it survives the payload's JSON round-trip, so the rework lanes that
+	// read the memoised payload can tell a change request on a commit the
+	// PR has since replaced from one on its head (hivecommons/hive#26470).
+	ReasonHead     string `json:"reason_head,omitempty"`
+	ClaimReference bool   `json:"claim_reference,omitempty"`
+	IsTracker      bool   `json:"is_tracker,omitempty"`
 
 	ReviewConversationBlocker string `json:"review_conversation_blocker,omitempty"`
 

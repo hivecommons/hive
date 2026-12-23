@@ -143,7 +143,10 @@ var reworkReasonsConflicting = []string{stagelabels.LaneReasonConflicting, rewor
 // stageTrackerReworkDefects reads a row's defects. Activity is evidence only
 // for the head it was read on, so a verdict on an older head is not an ask on
 // this one; the recorded reason speaks for a row whose activity has not been
-// read yet.
+// read yet. A changes-requested reason the stage pass recorded on a commit
+// the PR has since replaced (ReasonHead) is no ask on this head either: the
+// author pushed past it, and until the pass reads the new head it is the
+// reviewer's to look at again, not a worker's (hivecommons/hive#26470).
 func stageTrackerReworkDefects(it StageTrackerItem) reworkDefects {
 	var d reworkDefects
 	onHead := func(a *StageTrackerActivity) bool {
@@ -173,7 +176,9 @@ func stageTrackerReworkDefects(it StageTrackerItem) reworkDefects {
 		d.CheckFailing = true
 	case reason == reworkReasonChangesRequested, reason == stagelabels.LaneReasonChangesRequested,
 		reason == stagelabels.LaneReasonHumanChangesRequested, reason == reworkReasonLaneChanges:
-		d.ChangesRequested = true
+		if it.ReasonHead == "" || it.Head == "" || strings.EqualFold(it.ReasonHead, it.Head) {
+			d.ChangesRequested = true
+		}
 	}
 	return d
 }
