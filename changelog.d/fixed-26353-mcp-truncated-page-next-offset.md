@@ -1,1 +1,0 @@
-- A paged MCP read that is cut to fit the size limit now returns a `next_offset` that points at the first entry it dropped, so reading on from it no longer skips entries ([#26353](https://github.com/hivecommons/hive/issues/26353)).

@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.375.0)
+
+### Added
+
+- The admin MCP endpoint now leaves a server-side trace of every `tools/call` it answers: one log record per call (Warn with the tool name, RPC error code and scrubbed reason on failure, Info on success) and a bounded `hive_admin_mcp_tool_calls_total{tool,outcome}` counter on `/metrics`, so a failing admin tool call is no longer indistinguishable from a working one — the endpoint answers JSON-RPC errors with HTTP 200, which kept the dashboard request log recording both as Info-level successes. The stdio `hive-admin-mcp` binary logs its tool calls the same way. Tool arguments are never logged and never become labels ([hivecommons/hive#26057](https://github.com/hivecommons/hive/issues/26057)).
+- On a base with GitHub's merge queue opted in through `auto_merge.native_merge_queue`, a merge train's ready members now enter the queue in the train's order, each once every member ahead of it is queued on the hive's entry, so GitHub tests them together in merge groups instead of the hive enqueuing one PR only after the previous one merged; the hive never jumps the queue ([#26268](https://github.com/hivecommons/hive/issues/26268)).
+- New opt-in setting `scanner.act_on_dedupe_findings` (default off) lets the hive act on the dedupe agent's verified duplicate findings: a sweep reads each open `hive:dedupe-checklist` the hive's App wrote and, for the two fixed "close as superseded by" row formats, re-verifies the pair itself before closing — pull-request rows through the duplicate-fix sweep's own close-or-hold path with the same author rules, issue rows only on App-filed issues with no claim, open pull request, hold label or newer person comment ([#26376](https://github.com/hivecommons/hive/issues/26376)).
+
+### Changed
+
+- The Activity Monitor and its docs now use one term for the base-refresh queue — merge train: the header chip, row places ("merge train · 1st of 4 · refreshing on the new base", "merge train · k of n"), popover, captions and help no longer say "preparation train", "base preparation" or "preparing base", while stored lane reasons, the `base_preparation` payload field and Go identifiers keep their names (hivecommons/hive#26259).
+
+### Fixed
+
+- The stream kiosk's content is now watched, not just its encoder: `authproxy` answers `/-/authproxy/readyz` with a cached verdict from live traffic (503 `upstream-unreachable` / `token-rejected` when the last proxied request failed at the dashboard or bounced to the hub login) and logs through `log/slog` with levels, and `stream-watchdog.sh` polls that verdict every tick, records it in `health.json` and withholds its heartbeat while the page is broken — so a live stream showing a 502 or login page fails the container liveness probe (restart, reason in the logs) after `HEARTBEAT_MAX_AGE_SECONDS` instead of broadcasting the broken page with every probe green ([#26046](https://github.com/hivecommons/hive/issues/26046)).
+- A reviewer verdict grant no longer falls behind the repositories the hive manages ([#26099](https://github.com/hivecommons/hive/issues/26099)). On a hive managing 16 repositories, a `review.external_verdicts` grant that listed 8 of them left up to 32 pull requests in the other 8 withheld from the reviewer lane as `review_not_granted` until the list was edited by hand, and nothing reported the gap. A grant with no `repos` (omitted or empty, which used to be refused with "repos is required") now means `@managed`: every repository this hive manages, resolved each time the grant is used, so a repository added later is covered with no grant edit. The default is bounded to the hive's own managed set and never implies `*`; a grant must still name a login and the `reviewer` role, and a malformed scope or a list of only blank entries is still refused. `PUT /api/config/review` stores such a grant as `repos: ["@managed"]`. A grant that does list repositories means exactly that list and is never widened: instead `GET /api/config/review` now reports `external_verdicts.grant_coverage` (per grant: `effective_repos`, `covers_all_managed`, `uncovered_managed_repos`), Settings, Features, Review Gate shows "Not covered: ..." under a grant that misses managed repositories, and the `review_not_granted` text and the verdict route's refusal say how to fix the grant. **Operator note:** an existing grant that enumerates repositories keeps its list after upgrade; to follow the managed set, replace the list with `@managed` (or remove it). `hub.clanker_agent_grants` entries carry no repository list and already cover every managed repository.
+- A paged MCP read that is cut to fit the size limit now returns a `next_offset` that points at the first entry it dropped, so reading on from it no longer skips entries ([#26353](https://github.com/hivecommons/hive/issues/26353)).
+
 ## 2026-12-23 (v6.374.8)
 
 ### Fixed
