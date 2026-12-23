@@ -2184,6 +2184,13 @@ type ContributeWSHub struct {
 	standbyDispatches map[string][]time.Time
 	standbyMu         sync.Mutex
 	selectMu          sync.Mutex
+	// relayPriorityRun counts, per role, the priority items handed out in a
+	// row on the relay path; it backs the ordinary-item guard of
+	// hub.priority_items.ordinary_after (hivecommons/hive#26453,
+	// contribute_select_priority.go). In memory only: a restart starts the
+	// count again. relayPriorityMu guards it and is a leaf lock.
+	relayPriorityMu  sync.Mutex
+	relayPriorityRun map[string]int
 	// assignmentTimes records, per contributor account (accountOf), the wall-clock
 	// times of the task_assign messages that account has been handed. It backs the
 	// #2436/#2566 per-tier rate gate: tier_limits.max_per_hour / max_per_day were

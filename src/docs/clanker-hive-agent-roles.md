@@ -639,6 +639,13 @@ What it changes, and what it does not:
 - **Reviewer lane**: the offerable heads keep review-queue order inside each
   class, priority heads first. The page is cut after the ordering, so a
   starred head is on the first page however deep it sits in the review queue.
+- **Relay issue selection** (a relay's `ready` on the websocket): the
+  admissible issues keep their order inside each class, priority issues
+  first, right after the operator's queue pin. A relay is handed one issue
+  per ask, so the guard below is a count here: after `ordinary_after`
+  priority issues in a row were handed out for a role, the next ask is
+  offered an ordinary issue first. The count is kept in memory and starts
+  again when the hive restarts. The fix queue does not read the mark yet.
 - **The row says why.** Each row of the issue lanes and the `reviewer` lane
   carries `priority: true` and `priority_reasons`, and each
   `GET /api/stage-tracker` row carries `priority_reasons`, so the board can
@@ -680,10 +687,10 @@ hub:
 A change takes effect on the next lane build (an issue lane is rebuilt at most
 every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 
-Not covered yet: the websocket relay's task selection and the hive's own
-agents still order issues by the earlier ranking (end-user issue, priority
-tier and label, age) and do not read stars, and the merge and branch-update
-order does not read the mark (hivecommons/hive#26234).
+Not covered yet: the websocket relay's fix queue does not read the mark, the
+hive's own agents still order issues by the earlier ranking (end-user issue,
+priority tier and label, age) and do not read stars, and the merge and
+branch-update order does not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
 
