@@ -15,10 +15,12 @@ metadata:
     clanker-role: autoscaler
 rules:
   # Read and resize the clanker-<role> Deployments; create clanker-adjudicator
-  # from the reviewer template the first time it is needed.
+  # from the reviewer template the first time it is needed. Exactly the verbs
+  # the script calls (#26220): get by name, create, patch replicas — it never
+  # lists the collection or replaces a whole Deployment.
   - apiGroups: ["apps"]
     resources: ["deployments"]
-    verbs: ["get", "list", "patch", "update", "create"]
+    verbs: ["get", "create", "patch"]
   # Republish the producer cap in clanker-producer-config. Scoped to that one
   # ConfigMap (the script only gets and patches it, never lists): overriding
   # PRODUCER_CONFIGMAP requires widening this rule to the other name.

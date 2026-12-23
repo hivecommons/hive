@@ -99,6 +99,19 @@
 #                                   submit the collected array once (default 0:
 #                                   one agent turn reviews every perspective
 #                                   serially, exactly as before)
+#   HIVE_REVIEWER_FARM_SOURCES      optional comma-separated allowlist of lane
+#                                   `source` values (issue_lane, fix_ci,
+#                                   fix_review, rework_author_owned,
+#                                   review_queue). Empty (default) or `*`
+#                                   means every source.
+#   HIVE_REVIEWER_FARM_SOURCES_EXCLUDE  optional comma-separated denylist of
+#                                   lane `source` values; it wins over the
+#                                   allowlist. Empty (default) drops nothing.
+#   HIVE_REVIEWER_FARM_PREFER_SOURCES   optional comma-separated lane `source`
+#                                   values, in priority order: their rows are
+#                                   tried before every other row, and nothing
+#                                   is dropped. Empty (default) keeps the
+#                                   hive's order.
 #
 # The token is sent to curl through --config on stdin, never on the command
 # line, and is unset for the reviewer agent process. Nothing in this script
@@ -490,6 +503,123 @@ gate_check() {
   SELF_LOGIN="$(printf '%s' "$body" | jq -r '.github_username // ""' 2>/dev/null || true)"
   SELF_IS_OWNER="$(printf '%s' "$body" | jq -r 'if .is_owner == true then "true" else "false" end' 2>/dev/null || printf 'false')"
   [[ "$allowed" == "true" ]]
+}
+
+# ── lane source filter ──────────────────────────────────────────────────────
+#
+# A lane row names where it came from in `source`. The scanner lane lists new
+# work on issues (issue_lane) beside pull requests that need finishing (fix_ci,
+# fix_review, rework_author_owned), and until now the farm took whichever came
+# first, so an operator could not point a farm at the waiting pull requests.
+# Three optional knobs, all empty by default (today's behaviour, the listing
+# is passed through byte for byte):
+#
+#   HIVE_REVIEWER_FARM_SOURCES          allowlist: only rows whose source is
+#                                       listed stay. `*` lists every source.
+#   HIVE_REVIEWER_FARM_SOURCES_EXCLUDE  denylist: rows whose source is listed
+#                                       are dropped. It wins over the allowlist.
+#   HIVE_REVIEWER_FARM_PREFER_SOURCES   order only, nothing dropped: rows whose
+#                                       source is listed come first, in the
+#                                       order the sources are listed here.
+#
+# The lists are parsed exactly as bin/scanner-worker.sh parses
+# HIVE_SCANNER_REST_SOURCES: split on commas, each entry trimmed, empty
+# entries ignored, matched exactly (case matters), `*` meaning every source.
+# Two differences, both deliberate. An empty allowlist here means every source
+# (the scanner worker's default is rework_author_owned, because it shares a
+# pod with the websocket relay). And a row with NO source is not dropped
+# outright: it counts as the role's default source, review_queue for the
+# reviewer role (the review-queue row shape carries no source) and issue_lane
+# for every other role, so a farm told to take only pull-request rework never
+# takes an untagged row as rework.
+#
+# A value the farm does not know is accepted, so a source a newer hive adds
+# can be named before the farm learns it; farm_source_log names it once when
+# the worker starts, which is where a typo shows.
+FARM_SOURCES="${HIVE_REVIEWER_FARM_SOURCES:-}"
+FARM_SOURCES_EXCLUDE="${HIVE_REVIEWER_FARM_SOURCES_EXCLUDE:-}"
+FARM_PREFER_SOURCES="${HIVE_REVIEWER_FARM_PREFER_SOURCES:-}"
+# The entry that stands for every source, as in HIVE_SCANNER_REST_SOURCES.
+FARM_SOURCE_ANY="*"
+# The lane sources the hive sends today (api_clanker_role_work.go and the
+# lane kinds in clanker_role_lanes.go).
+FARM_KNOWN_SOURCES="review_queue issue_lane ci_queue fix_ci fix_review rework_author_owned"
+FARM_DEFAULT_SOURCE_REVIEWER="review_queue"
+FARM_DEFAULT_SOURCE_OTHER="issue_lane"
+
+# farm_default_source prints the source a row with no `source` counts as.
+# Read at call time: `start --role` and `gate --role` set ROLE after startup.
+farm_default_source() {
+  if [[ "$ROLE" == "reviewer" ]]; then
+    printf '%s' "$FARM_DEFAULT_SOURCE_REVIEWER"
+  else
+    printf '%s' "$FARM_DEFAULT_SOURCE_OTHER"
+  fi
+}
+
+# farm_source_log says once, at worker start, what the source knobs select and
+# which of their entries are not a source this farm knows. Silent when no knob
+# is set.
+farm_source_log() {
+  [[ -n "$FARM_SOURCES$FARM_SOURCES_EXCLUDE$FARM_PREFER_SOURCES" ]] || return 0
+  local wid="$1" pair name entry unknown known
+  local -a entries
+  log "$wid lane sources: only=${FARM_SOURCES:-<all>} exclude=${FARM_SOURCES_EXCLUDE:-<none>} prefer=${FARM_PREFER_SOURCES:-<none>}; a row with no source counts as $(farm_default_source)"
+  for pair in "HIVE_REVIEWER_FARM_SOURCES=$FARM_SOURCES" \
+    "HIVE_REVIEWER_FARM_SOURCES_EXCLUDE=$FARM_SOURCES_EXCLUDE" \
+    "HIVE_REVIEWER_FARM_PREFER_SOURCES=$FARM_PREFER_SOURCES"; do
+    name="${pair%%=*}"
+    unknown=""
+    IFS=',' read -ra entries <<<"${pair#*=}"
+    for entry in ${entries[@]+"${entries[@]}"}; do
+      entry="${entry#"${entry%%[![:space:]]*}"}"
+      entry="${entry%"${entry##*[![:space:]]}"}"
+      [[ -n "$entry" && "$entry" != "$FARM_SOURCE_ANY" ]] || continue
+      for known in $FARM_KNOWN_SOURCES; do
+        [[ "$entry" == "$known" ]] && continue 2
+      done
+      unknown="${unknown:+$unknown, }$entry"
+    done
+    if [[ -n "$unknown" ]]; then
+      log "$wid $name names lane source(s) this farm does not know: $unknown; accepted and matched exactly against each row's source (known: $FARM_KNOWN_SOURCES)"
+    fi
+  done
+}
+
+# farm_source_rows: a filter. The lane listing on stdin, the same listing on
+# stdout with .items narrowed by the allowlist and denylist and, when a
+# preference is set, stably re-ordered: rows of the first preferred source,
+# then the second, and so on, then every other row. The sort is stable and
+# runs AFTER lane_claims_order, so inside each group the rows keep the order
+# they arrived in: the hive's priority tiers, and this worker's own walk
+# inside a tier. A row this worker's own instance still holds stays first
+# whatever its source, as lane_claims_order put it, so a restarted worker
+# resumes its item. Which rows are claimable stays reviewable_rows' rule. A
+# listing jq cannot read, or one without .items, passes through untouched.
+farm_source_rows() {
+  if [[ -z "$FARM_SOURCES$FARM_SOURCES_EXCLUDE$FARM_PREFER_SOURCES" ]]; then
+    cat
+    return 0
+  fi
+  local lane
+  lane="$(cat)"
+  printf '%s' "$lane" | jq -c --arg allow "$FARM_SOURCES" --arg deny "$FARM_SOURCES_EXCLUDE" \
+    --arg prefer "$FARM_PREFER_SOURCES" --arg fallback "$(farm_default_source)" \
+    --arg any "$FARM_SOURCE_ANY" --arg me "${LANE_CLAIMS_INSTANCE:-}" '
+    def source_list: split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0));
+    def row_source: (.source // "") | if . == "" then $fallback else . end;
+    def listed($list): row_source as $s | ($list | index($any)) != null or ($list | index($s)) != null;
+    def mine: ($me != "") and ((.claimed_by // "") | endswith("#" + $me));
+    ($allow | source_list) as $allowed
+    | ($deny | source_list) as $denied
+    | ($prefer | source_list) as $preferred
+    | if (.items | type) == "array" then
+        .items |= (
+          map(select((($allowed | length) == 0 or listed($allowed)) and (listed($denied) | not)))
+          | if ($preferred | length) == 0 then .
+            else sort_by(if mine then -1 else (row_source as $s | $preferred | index($s)) // ($preferred | length) end)
+            end)
+      else . end' 2>/dev/null || printf '%s\n' "$lane"
 }
 
 # queue_json prints the rows this cycle may pick from. A reviewer reads its
@@ -1259,7 +1389,7 @@ worker_once() {
     chosen_repo="$repo"; chosen_number="$number"; chosen_sha="$sha"
     chosen_title="$item_title"; chosen_url="$item_url"; chosen_source="$item_source"
     break
-  done < <(printf '%s' "$queue" | lane_claims_order | reviewable_rows)
+  done < <(printf '%s' "$queue" | lane_claims_order | farm_source_rows | reviewable_rows)
 
   if [[ -z "$chosen_repo" ]]; then
     if (( pass_unconfirmed > 0 )); then
@@ -1611,6 +1741,7 @@ run_worker() {
   trap cleanup_worker EXIT
   trap on_worker_signal INT TERM
   log "worker $id starting (role=$ROLE, once=${once:-no})"
+  farm_source_log "worker-$id"
   # The worker is visible to the hive for its whole life, not only while it
   # holds a claim: hive-review-verdict.sh refreshes this same instance after a
   # verdict (HIVE_WORKER_INSTANCE), and an idle farm still lists its runners.

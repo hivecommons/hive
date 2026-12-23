@@ -122,6 +122,13 @@ pinned:
   # Renders every kustomize overlay, plus the monitoring component (#15503).
   # Same v6-only reasoning as prometheusrule-check.yml.
   kustomize-render.yml: [ -v5]
+  # Path-filtered validation of the macOS launchd example plists (#26119):
+  # every launchd/*.plist.example must parse as an XML plist and every
+  # repository-relative path it references must exist, so a rename like
+  # bin/agent-supervisor.sh -> bin/supervisor.sh cannot leave the examples
+  # pointing at a file install.sh deletes. Like the other path-filtered
+  # check lanes, it covers every release line that takes feature PRs.
+  launchd-plist-check.yml: []
   podman-arm64-lane.yml: []
   podman-contract.yml: []
   podman-rootful-lane.yml: []

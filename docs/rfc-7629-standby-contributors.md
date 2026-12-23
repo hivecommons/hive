@@ -104,7 +104,7 @@ Each step is a small PR.
 ## Relation to existing work
 
 - RFC #5698 (accepted): the hub knows it is out of capacity. This is what happens next.
-- RFC #6825 (under discussion): contributors offer configurations with a capability estimate. This is one consumer of that, and probably the simplest, because the floor is a human setting per lane rather than something inferred per task. It only needs the tier vocabulary and the offered-configuration inventory, which I think are the least disputed parts.
+- RFC #6825 (parked proposal, [#26067](https://github.com/hivecommons/hive/issues/26067)): contributors offer configurations with a capability estimate. This is one consumer of that, and probably the simplest, because the floor is a human setting per lane rather than something inferred per task. It only needs the tier vocabulary and the offered-configuration inventory, which I think are the least disputed parts.
 - The relay and the `hive-contributor` image run work the same way; they gain a standby mode.
 
 ## Open questions

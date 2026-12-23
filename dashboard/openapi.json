@@ -26034,6 +26034,371 @@
         }
       }
     },
+    "/api/contribute/role-turn": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Report the start or finish of a Clanker-run role turn",
+        "description": "A worker running a hive agent role outside the pod (bin/producer-entrypoint.sh, for example) reports that a turn of its role started or finished and how many issues it filed. The hive keeps one durable record per role and decides the governor's cadence from it (GET /api/contribute/producer-allowed), and the dashboard shows it. The report is accounting only: it never grants a turn, and a hive that never receives one still paces the role from the moment it allowed the turn. Resolves the caller using a dashboard session or a validated GitHub token and applies the same role and grant gate as producer-allowed. A started report that quotes the turn_id producer-allowed returned confirms that turn in place; any other turn_id is recorded as a turn starting now. A finished report closes the role's current turn, and is answered ok with recorded false, changing nothing, when turn_id names an earlier turn.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "role",
+                  "phase"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "description": "Hive agent role the turn ran as."
+                  },
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "started",
+                      "finished"
+                    ]
+                  },
+                  "turn_id": {
+                    "type": "string",
+                    "description": "The turn_id producer-allowed returned. Optional: a finished report without one closes the role's current turn."
+                  },
+                  "status": {
+                    "type": "string",
+                    "description": "Outcome of a finished turn, for example ok, turn_failed or turn_timeout. At most 64 characters."
+                  },
+                  "issues_filed": {
+                    "type": "integer",
+                    "description": "Issues the turn reported filing. Clamped to 0-1000."
+                  },
+                  "issues_verified": {
+                    "type": "integer",
+                    "description": "Issues the worker confirmed exist. Clamped to 0-1000."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Report accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "recorded",
+                    "role",
+                    "phase"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "recorded": {
+                      "type": "boolean",
+                      "description": "False when a finished report named a turn that is not the role's current one; nothing was changed."
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "phase": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "turn": {
+                      "type": "object",
+                      "description": "A turn of the role as the hive recorded it.",
+                      "properties": {
+                        "turn_id": {
+                          "type": "string"
+                        },
+                        "transport": {
+                          "type": "string",
+                          "description": "How the hive learned of the turn: one_shot (a scheduled turn that asked producer-allowed or reported itself) or relay (a task handed to a relay)."
+                        },
+                        "by": {
+                          "type": "string",
+                          "description": "GitHub login that ran the turn."
+                        },
+                        "started_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "finished_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "Absent while the turn is running, and for a turn whose end was never reported."
+                        },
+                        "status": {
+                          "type": "string",
+                          "description": "running until a finish is reported, then the status the worker reported (for example ok, turn_failed, turn_timeout)."
+                        },
+                        "issues_filed": {
+                          "type": "integer"
+                        },
+                        "issues_verified": {
+                          "type": "integer"
+                        },
+                        "reported": {
+                          "type": "boolean",
+                          "description": "False when the hive only knows it allowed the turn: the worker never confirmed it."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON, or a phase other than started or finished"
+          },
+          "401": {
+            "description": "Caller identity unknown (refusal identity_unknown)"
+          },
+          "403": {
+            "description": "Unknown role, or the caller is not granted the role (refusal agent_role_not_permitted)"
+          }
+        }
+      }
+    },
+    "/api/contribute/producer-allowed": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Ask whether a one-shot scheduled turn of a role may start",
+        "description": "The question a one-shot Clanker turn (bin/producer-entrypoint.sh) asks before it starts. Resolves the caller using a dashboard session or a validated GitHub token and re-applies the role-trust gate. The answer comes from the role's queue effect, not from the launcher: while Drain mode is engaged and not past its deadline, a turn of a role classed produces is refused with refusal producer_drain; a turn of a role that resolves or gates work (dedupe, adjudicator) is allowed; and a role on governor.drain_exempt_roles (brainstorm by default) is allowed with exemption drain_exempt. After Drain mode, the governor's cadence decides: for a role whose class is on governor.clanker_cadence_classes (produces by default) the turn is allowed only when the cadence the governor gives the role in its current mode has elapsed since the role's last recorded turn, and is refused with governor_cadence (next_allowed_at says when) or governor_paused otherwise. An allowed answer starts the turn: the hive records it and returns turn_id, so the next ask inside the interval is refused even if the worker never reports. Pass peek=true to read the answer without starting a turn. Always answers 200: the caller must not start a turn unless allowed is true.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Hive agent role the turn runs as, for example quality or sec-check."
+          },
+          {
+            "name": "peek",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "true (or 1) computes the same answer and records nothing: an allowed peek does not start a turn. For dashboards and autoscalers that only read."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Producer turn decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "allowed"
+                  ],
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    },
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "refusal": {
+                      "type": "string",
+                      "description": "Machine-readable code when allowed is false: producer_drain, governor_cadence, governor_paused, governor_cadence_invalid, agent_role_not_permitted or identity_unknown."
+                    },
+                    "exemption": {
+                      "type": "string",
+                      "description": "drain_exempt when Drain mode is engaged and the turn is allowed because the role is on governor.drain_exempt_roles (brainstorm by default)."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Sentence for the refusal when allowed is false, or for the exemption."
+                    },
+                    "github_username": {
+                      "type": "string",
+                      "description": "Present when the caller's GitHub identity is verified."
+                    },
+                    "queue_effect": {
+                      "type": "string",
+                      "description": "The role's queue effect on this hive: produces, resolves, gates or unknown."
+                    },
+                    "drain": {
+                      "type": "object",
+                      "description": "Present for an admitted caller whenever Drain mode is engaged, whether or not this turn is allowed. The operator's free-text reason is owner-only and never appears here.",
+                      "required": [
+                        "engaged"
+                      ],
+                      "properties": {
+                        "engaged": {
+                          "type": "boolean"
+                        },
+                        "until": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When Drain mode ends by itself. Absent when it has no deadline."
+                        }
+                      }
+                    },
+                    "mode": {
+                      "type": "string",
+                      "description": "Governor mode the answer was decided in: surge, busy, quiet or idle."
+                    },
+                    "cadence": {
+                      "type": "object",
+                      "description": "The governor's cadence decision for the role in the current mode. Present on every answer that passed the identity and grant gate. The same object is an entry of clankerRoleCadences in GET /api/status.",
+                      "required": [
+                        "role",
+                        "mode",
+                        "enforced",
+                        "cadence",
+                        "source",
+                        "paused",
+                        "due"
+                      ],
+                      "properties": {
+                        "role": {
+                          "type": "string"
+                        },
+                        "mode": {
+                          "type": "string",
+                          "description": "Governor mode the cadence was resolved in: surge, busy, quiet or idle."
+                        },
+                        "queue_effect": {
+                          "type": "string",
+                          "description": "The role's class: produces, resolves or gates. Absent for an unclassified role."
+                        },
+                        "enforced": {
+                          "type": "boolean",
+                          "description": "Whether the hive holds this role to the cadence: its class is on governor.clanker_cadence_classes (produces by default). When false the block is information only and due is always true."
+                        },
+                        "cadence": {
+                          "type": "string",
+                          "description": "Effective cadence: an interval such as 30m, pause, continuous, a times or cron summary, or empty when no mode sets one."
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "mode_cadence",
+                            "mode_policy",
+                            "idle_cadence",
+                            "idle_policy",
+                            "agent_paused",
+                            "on_demand",
+                            "unset"
+                          ],
+                          "description": "Where the cadence came from: the current mode's entry for the role, the current mode's policies line for its class, the idle mode's entry or policy (the fallback), a manual pause of the hive agent, an on-demand hive agent, or no mode at all."
+                        },
+                        "interval_seconds": {
+                          "type": "integer",
+                          "description": "Interval of an interval cadence, in seconds. Absent otherwise."
+                        },
+                        "paused": {
+                          "type": "boolean"
+                        },
+                        "due": {
+                          "type": "boolean",
+                          "description": "Whether a turn may start now as far as the cadence goes. Drain mode is decided separately and wins."
+                        },
+                        "refusal": {
+                          "type": "string",
+                          "enum": [
+                            "governor_cadence",
+                            "governor_paused",
+                            "governor_cadence_invalid"
+                          ],
+                          "description": "Why due is false."
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "next_allowed_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the next turn is due. Absent when a turn is due now and when the role is paused."
+                        },
+                        "last_turn": {
+                          "type": "object",
+                          "description": "A turn of the role as the hive recorded it.",
+                          "properties": {
+                            "turn_id": {
+                              "type": "string"
+                            },
+                            "transport": {
+                              "type": "string",
+                              "description": "How the hive learned of the turn: one_shot (a scheduled turn that asked producer-allowed or reported itself) or relay (a task handed to a relay)."
+                            },
+                            "by": {
+                              "type": "string",
+                              "description": "GitHub login that ran the turn."
+                            },
+                            "started_at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "finished_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "description": "Absent while the turn is running, and for a turn whose end was never reported."
+                            },
+                            "status": {
+                              "type": "string",
+                              "description": "running until a finish is reported, then the status the worker reported (for example ok, turn_failed, turn_timeout)."
+                            },
+                            "issues_filed": {
+                              "type": "integer"
+                            },
+                            "issues_verified": {
+                              "type": "integer"
+                            },
+                            "reported": {
+                              "type": "boolean",
+                              "description": "False when the hive only knows it allowed the turn: the worker never confirmed it."
+                            }
+                          }
+                        },
+                        "last_asked_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the role last asked whether it may run."
+                        }
+                      }
+                    },
+                    "next_allowed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the next turn is due, for a governor_cadence refusal. Repeats cadence.next_allowed_at."
+                    },
+                    "turn_id": {
+                      "type": "string",
+                      "description": "The turn an allowed answer started. Quote it on POST /api/contribute/role-turn. Absent for a refusal and for a peek."
+                    },
+                    "peek": {
+                      "type": "boolean",
+                      "description": "true when the caller passed peek=true: nothing was recorded."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/review-queue": {
       "get": {
         "tags": [
@@ -27611,7 +27976,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap. On the issue lanes and the reviewer lane, priority items (hub.priority_items: a star from a user whose role counts, an end-user customer's issue, or a high-priority label) are listed first, each row carrying priority and priority_reasons, with one ordinary row after every ordinary_after priority rows; the page is cut after that ordering.",
+            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap. On the issue lanes and the reviewer lane, priority items (hub.priority_items: a star from a user whose role counts, an end-user customer's issue, or a high-priority label) are listed first, each row carrying priority and priority_reasons, with one ordinary row after every ordinary_after priority rows; the page is cut after that ordering. While Drain mode holds the role (its queue effect is produces and the role is not on governor.drain_exempt_roles) the lane is not read: the page is a 200 with no offerable items, refusal producer_drain, reason saying until when, and drain {engaged, until}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27654,6 +28019,27 @@
                     "offerable_total": {
                       "type": "integer",
                       "description": "How many items the dispatcher would actually hand out; a queue-depth autoscaler scales on this number."
+                    },
+                    "refusal": {
+                      "type": "string",
+                      "enum": [
+                        "producer_drain"
+                      ],
+                      "description": "Present only while Drain mode holds this role: the lane offers nothing until the hold ends, whatever it contains, and reason says until when."
+                    },
+                    "drain": {
+                      "type": "object",
+                      "description": "Present with refusal producer_drain. The operator's free-text reason is owner-only and never appears here.",
+                      "properties": {
+                        "engaged": {
+                          "type": "boolean"
+                        },
+                        "until": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "The hold's deadline, absent for an open-ended hold."
+                        }
+                      }
                     },
                     "withheld": {
                       "type": "array",
@@ -27908,7 +28294,7 @@
             "description": "Role is unknown or not permitted for this caller."
           },
           "409": {
-            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work."
+            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work. While Drain mode holds the role a new claim is refused with status drained, refusal producer_drain, reason saying until when and drain {engaged, until}; renew and release are not refused, so a worker finishes the item it already holds."
           },
           "429": {
             "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again. The claim's own cap refusal is also a 429 but keeps the claim-result shape with status at_cap and no reason_code: read status or reason_code, not the status code alone."

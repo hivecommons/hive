@@ -185,6 +185,8 @@ github.com/hivecommons/hive/pkg/taskworkflow
 github.com/hivecommons/hive/pkg/terminalassert
 github.com/hivecommons/hive/pkg/timeline
 github.com/hivecommons/hive/pkg/tokens
+# tracing: the request-log middleware runs each request under one dashboard.request span and stamps its trace_id/span_id on the record, so the request log joins the OTel trace timeline; pkg/tracing is the shared span helper and a no-op unless tracing.Init installed a provider (hivecommons/hive#26076).
+github.com/hivecommons/hive/pkg/tracing
 github.com/hivecommons/hive/pkg/turn
 github.com/hivecommons/hive/pkg/upstreamwatch
 github.com/hivecommons/hive/pkg/webassets

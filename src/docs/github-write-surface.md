@@ -34,7 +34,11 @@ See [Outbound text: no em-dashes](outbound-prose.md).
 
 Each relay authorizes a request in this order. It stops at the first refusal.
 
-1. File-UID forge check and ACMM mode gate (the authorizer).
+1. File-UID forge check and ACMM mode gate (the authorizer). On the issue
+   relay the authorizer then applies [Drain mode](agent-configuration.md#drain-mode-producer-hold):
+   while it is engaged, a new issue (`create_issue`) from an agent whose queue
+   effect is `produces` and that is not on `governor.drain_exempt_roles` is
+   refused `producer_drain`, with a reason naming when Drain mode ends.
 2. Lane write allowlist (`write_surface.allowlist`, below).
 3. Repo pause, then repo scope.
 4. The relay's own content gates.
@@ -43,7 +47,7 @@ Each relay authorizes a request in this order. It stops at the first refusal.
 | Operation (`op`) | Entry point | Agent script | Audit action on success | Audited? | Typed `repo` / `target`? |
 | --- | --- | --- | --- | :---: | :---: |
 | `open_pr` | `pr_request_watcher.go` (`/var/run/hive-metrics/pr-requests`) | `hive-open-pr` | `agent_pr_created` | yes | yes / PR number |
-| `create_issue` | `issue_request_watcher.go` kind `issue` (`.../issue-requests`) | `hive-open-issue` | `agent_issue_created` (or `agent_issue_rejected_duplicate` / `agent_issue_prior_art_refused`); a finding folded into an open twin as a comment also records `agent_issue_folded` (target the twin, `folded_title`, `reason`); a new work item filed with the `issues.write_for_floor_tier` missing-parts note also records `agent_issue_floor_tier_incomplete`. With `--claim` the create is followed by a `claim` of the new issue, gated separately on `claim` (lane allowlist, `refuseWrite`), audited as `agent_issue_claimed`, and removing `help wanted`; the create stands when the claim is refused and the result reports `claim_error` | yes | yes / issue number |
+| `create_issue` | `issue_request_watcher.go` kind `issue` (`.../issue-requests`) | `hive-open-issue` | `agent_issue_created` (or `agent_issue_rejected_duplicate` / `agent_issue_prior_art_refused`); a finding folded into an open twin as a comment also records `agent_issue_folded` (target the twin, `folded_title`, `reason`); a new work item filed with the `issues.write_for_floor_tier` missing-parts note also records `agent_issue_floor_tier_incomplete`. With `--claim` the create is followed by a `claim` of the new issue, gated separately on `claim` (lane allowlist, `refuseWrite`), audited as `agent_issue_claimed`, and removing `help wanted`; the create stands when the claim is refused and the result reports `claim_error`. While Drain mode is engaged a new issue from a producing, non-exempt agent is refused `producer_drain` before any write; comments, claims, closes and labels are not gated by Drain mode | yes | yes / issue number |
 | `comment` | `issue_request_watcher.go` kind `comment` | `hive-open-issue comment` | `agent_comment_created`; a comment that defers an open PR is also audited as `agent_pr_deferred` with the PR head, successors and reason (no extra write) | yes | yes / issue or PR number |
 | `claim` | `issue_request_watcher.go` kind `claim` | `hive-open-issue claim` | `agent_issue_claimed` (adds `hive/claimed-by-<agent>` + `hive/in-progress` and one timestamped `hive:claim` marker comment; the pr-request watcher and enumeration sweep remove `hive/in-progress`) | yes | yes / issue number |
 | `close_issue` | `issue_request_watcher.go` kind `close` | `hive-open-issue close` | `agent_issue_closed` (`pr_closed` when the number is a PR); an issue close also strips stale `has-open-pr`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`, `stage/stalled` and other `stage/*` labels, keeping provenance labels (`agent/*`, `kind/*`), so a verified-complete close never leaves contradictory state (hivecommons/crux#175) | yes | yes / issue or PR number |
