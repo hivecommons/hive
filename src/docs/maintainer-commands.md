@@ -183,8 +183,8 @@ waiting for a run, approving) and leave no new direction behind. A comment
 whose first line states the withdrawal in one of these forms ends the
 direction without a replacement: "withdraw the direction", "withdraw the
 decision", "cancel the direction", "revoke the decision", "direction
-withdrawn", "the direction no longer stands" (and the same with "decision";
-"that" for "the" also works). Hive reads the first line only, ignores quotes
+withdrawn", "direction is withdrawn", "the direction no longer stands" (and
+the same with "decision"; "that" for "the" also works). Hive reads the first line only, ignores quotes
 and fences, and ignores a line that is a question or carries a negation or
 hedge before the phrase ("do not withdraw the direction", "should we cancel
 the decision?"). Only a maintainer's comment counts. Any other maintainer
