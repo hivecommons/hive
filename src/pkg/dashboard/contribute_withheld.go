@@ -215,6 +215,7 @@ var withheldReasonLabels = withLaneReasons(map[string]string{
 	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
 	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
 	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
+	withheldReasonAdjudicated:                   "An adjudicator already ruled on this head, so no other adjudicator is offered it until the head changes or the hive escalates it afresh",
 	withheldReasonInPodAdjudicator:              "The hive's own adjudicator was handed this pull request on its last kick; it is offered to a farm adjudicator if it is not ruled on within the hold window",
 }, func(r laneWithheldReason) string { return r.label })
 
@@ -277,6 +278,7 @@ var withheldReasonTags = withLaneReasons(map[string]string{
 	withheldReasonPRSuperseded:                  "Reported superseded",
 	withheldReasonPRNoWorkNeeded:                "Nothing to push",
 	withheldReasonMergeTrainWaits:               "Merge train, not the front",
+	withheldReasonAdjudicated:                   "Already adjudicated",
 	withheldReasonInPodAdjudicator:              "In-pod adjudicator has it",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.

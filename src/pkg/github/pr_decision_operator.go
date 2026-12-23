@@ -621,7 +621,7 @@ const defaultApprovalReportingTimeout = 15 * time.Second
 func (c *Client) reportOperatorPullRequestApproval(ctx context.Context, owner, name string, number int, actor, head string, selfAuthored bool, labels []string, opts PullRequestApprovalOptions, event *PullRequestApprovalEvent) error {
 	full := owner + "/" + name
 	if opts.LiftNeedsHuman {
-		lifted, failed := c.liftPRDecisionParkLabels(ctx, full, number, head, labels)
+		lifted, failed, _ := c.liftPRDecisionParkLabels(ctx, full, number, head, labels)
 		event.NeedsHumanLifted = slices.Contains(lifted, issueNeedsHumanLabel)
 		event.ParkLabelsOpen = failed
 	}
@@ -810,7 +810,7 @@ func (c *Client) RecordOperatorPullRequestDecisionWith(ctx context.Context, repo
 	// The decision answers the park: the labels that asked for it come off
 	// in the same write, or the next label-derived pass re-parks the row
 	// the person just un-parked.
-	lifted, _ := c.liftPRDecisionParkLabels(ctx, event.Repo, number, head, labels)
+	lifted, _, _ := c.liftPRDecisionParkLabels(ctx, event.Repo, number, head, labels)
 	event.ParkLabelsLifted = len(lifted)
 	stage := c.applyPRDecisionStage(ctx, owner, name, number, head, actor, mode, selfAuthored, target.adoptedInPlace)
 	reply := renderPRDecisionReply(actor, head, mode)
@@ -836,21 +836,26 @@ var prDecisionParkLabels = []string{issueNeedsHumanLabel, stagelabels.NeedsDecis
 // liftPRDecisionParkLabels removes every prDecisionParkLabels entry present
 // in labels from repo#number, retrying each removal a bounded number of
 // times, and returns the ones it removed and the ones it could not. A failed
-// removal is logged; the decision record stands, and the caller surfaces the
-// still-worn labels instead of reporting the PR as released.
-func (c *Client) liftPRDecisionParkLabels(ctx context.Context, repo string, number int, head string, labels []string) (lifted, failed []string) {
+// removal is logged and joined into err, and the caller surfaces the
+// still-worn labels instead of reporting the PR as released. When needs-human
+// will not come off the PR is still parked, so the stage labels that say so
+// are left on.
+func (c *Client) liftPRDecisionParkLabels(ctx context.Context, repo string, number int, head string, labels []string) (lifted, failed []string, err error) {
 	for _, label := range prDecisionParkLabels {
 		if !labelPresent(labels, label) {
 			continue
 		}
-		if err := retryApprovalWrite(ctx, func() error { return c.RemoveLabel(ctx, repo, number, label) }); err != nil {
-			c.warnOperatorApproval(label+" not lifted", repo, number, head, err)
-			failed = append(failed, label)
+		if liftErr := retryApprovalWrite(ctx, func() error { return c.RemoveLabel(ctx, repo, number, label) }); liftErr != nil {
+			c.warnOperatorApproval(label+" not lifted", repo, number, head, liftErr)
+			failed, err = append(failed, label), errors.Join(err, liftErr)
+			if label == issueNeedsHumanLabel {
+				break
+			}
 			continue
 		}
 		lifted = append(lifted, label)
 	}
-	return lifted, failed
+	return lifted, failed, err
 }
 
 // approvalWriteAttempts bounds how often one GitHub write of an approval
