@@ -185,7 +185,7 @@ func TestChannelFollowerUpgradeSequenceRollsOnce(t *testing.T) {
 	cases := []struct {
 		name       string
 		channelSHA string
-		landedTag  string // the tag the spoke's single roll leaves it on
+		landedTag  string // the tag a legacy (pre-#26212) spoke's single roll leaves it on; current spokes land on the per-SHA tag
 	}{
 		{"channel carries target", singleRollNew, ReleaseChannelEdge},
 		{"channel lags target", singleRollOld, singleRollNew},

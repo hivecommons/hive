@@ -365,8 +365,10 @@ type upgradeReachability struct {
 	Channel string
 	// ChannelSHA is the commit the channel tag itself carries right now, ""
 	// for a branch tag or a pin. SHA may be newer (an edge build published
-	// before the tag moved); comparing the two tells whether the spoke can
-	// roll on its channel tag or must pin to SHA's tag (#17978).
+	// before the tag moved). A current spoke pins to SHA's per-SHA tag either
+	// way (#26212); comparing the two only gates the advisory UpgradeChannelTag
+	// hint that older spokes use to decide between the channel tag and the pin
+	// (#17978).
 	ChannelSHA string
 	// Resolved is false ONLY when the spoke tracks a channel that would not
 	// resolve. The caller must instruct nothing in that case: it knows the

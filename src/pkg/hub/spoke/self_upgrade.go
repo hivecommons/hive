@@ -290,8 +290,9 @@ func UpgradeSelfToSHA(logger *slog.Logger, targetSHA string) (needsRestart bool,
 		// follower even while the Deployment is temporarily on a SHA tag. When
 		// the channel already carries the target the hub says so
 		// (UpgradeChannelTag) and upgradeSelfOnChannelTag above pins to the same
-		// per-SHA image; reaching here means the hub is too old to say anything
-		// about the channel (#17978, #26212).
+		// per-SHA image. Reaching here means no hint arrived: the channel lags
+		// the target (#10719), or the hub is too old to say anything about the
+		// channel (#17978, #26212).
 		if ImageReleaseChannel(current) != "" && imageTagSHAPattern.MatchString(targetSHA) {
 			idx := strings.LastIndex(current, ":")
 			if idx >= 0 {

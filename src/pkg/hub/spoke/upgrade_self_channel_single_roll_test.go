@@ -146,6 +146,29 @@ func TestUpgradeSelfToSHA_PinnedFollowerChannelLags_StaysPinned(t *testing.T) {
 	}
 }
 
+// The hub re-sends the same UpgradeTo on every heartbeat while the old pod is
+// still reporting through an in-flight rollout. A follower already on the
+// target's SHA tag must not be re-stamped with a fresh restart-at (a new pod
+// template each time is the 18-ReplicaSet livelock) nor moved back to the
+// channel tag.
+func TestUpgradeSelfToSHA_AlreadyPinnedToTarget_ResendIsNoop(t *testing.T) {
+	patches := fakeSelfDeployment(t, "ghcr.io/hivecommons/hive:e242050")
+	withUpgradeChannelHint(t, "e242050", "edge")
+
+	for i := 0; i < 2; i++ {
+		if _, err := UpgradeSelfToSHA(slog.Default(), "e242050"); err != nil {
+			t.Fatalf("send %d: unexpected error: %v", i, err)
+		}
+	}
+	joined := strings.Join(*patches, "\n")
+	if strings.Contains(joined, "restart-at") {
+		t.Errorf("patches = %s, a re-send must not re-stamp restart-at", joined)
+	}
+	if strings.Contains(joined, "hive:edge") {
+		t.Errorf("patches = %s, a re-send must not return to the channel tag", joined)
+	}
+}
+
 // A hint naming something that is not a release channel is ignored.
 func TestUpgradeChannelTagFor_RejectsNonChannel(t *testing.T) {
 	withUpgradeChannelHint(t, "bf3c61a", "v4-latest")
