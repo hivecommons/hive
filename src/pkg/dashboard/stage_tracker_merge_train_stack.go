@@ -2,8 +2,6 @@ package dashboard
 
 import (
 	"time"
-
-	"github.com/hivecommons/hive/pkg/github/automerge"
 )
 
 // The merge train tested as a stack on the Activity Monitor
