@@ -291,6 +291,9 @@ func (e *commandEnv) runHivesList(cmd *cobra.Command, check bool) error {
 			Hub:           p.Hub,
 			ContributorID: p.ContributorID,
 			Session:       p.Session,
+			Backend:       p.Backend,
+			Model:         p.Model,
+			Effort:        p.Effort,
 			Active:        active != nil && strings.EqualFold(active.Name, p.Name),
 			Relays:        make([]hivesListRelay, 0, len(p.Relays)),
 		}
