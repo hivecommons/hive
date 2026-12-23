@@ -41,13 +41,13 @@ const DEFAULT_UNREACHABLE = [
 const DEFAULT_TIMEOUT_MS = 5000;
 
 function usage(out) {
-  out('usage: clanker-egress-probe.js [--broker URL] [--timeout-ms N] [--no-default-targets] [host:port ...]');
-  out('  --broker URL            the broker base URL (default: $HIVE_CLANKER_BROKER_URL)');
-  out('  --timeout-ms N          per-attempt timeout (default 5000)');
-  out('  --no-default-targets    probe only the host:port targets given, not GitHub');
-  out('                          and the metadata address (test plumbing)');
-  out('  host:port ...           extra targets that must NOT be reachable from this');
-  out('                          pod: the hive and the model endpoint');
+  out.write('usage: clanker-egress-probe.js [--broker URL] [--timeout-ms N] [--no-default-targets] [host:port ...]\n');
+  out.write('  --broker URL            the broker base URL (default: $HIVE_CLANKER_BROKER_URL)\n');
+  out.write('  --timeout-ms N          per-attempt timeout (default 5000)\n');
+  out.write('  --no-default-targets    probe only the host:port targets given, not GitHub\n');
+  out.write('                          and the metadata address (test plumbing)\n');
+  out.write('  host:port ...           extra targets that must NOT be reachable from this\n');
+  out.write('                          pod: the hive and the model endpoint\n');
 }
 
 function parseArgs(argv) {
