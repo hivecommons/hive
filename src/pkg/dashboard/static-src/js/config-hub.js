@@ -188,6 +188,7 @@
               const lane = clankerLanes[r] || {};
               const laneLabel = lane.lane === 'review_queue' ? 'review queue'
                 : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
+                : lane.lane === 'adjudication_queue' ? 'adjudication queue (escalated hive pull requests; lifting needs-human is the separate switch below)'
                 : lane.lane === 'issue_lane' ? 'issue lane' : '';
               const hasLane = laneLabel !== '';
               const note = hasLane
@@ -204,6 +205,12 @@
             }).join('')}
             ${clankerNeverNames.length === 0 ? '' : '<div class="config-help clanker-help" id="hub-clanker-never-runnable">Never runnable by a ClankeR, whatever is ticked: ' + clankerNeverNames.map(function(r) { return esc(r) + ' (' + esc(String(clankerNever[r] || '')) + ')'; }).join('; ') + '. Every other role follows the agents this hive has configured.</div>'}
           </div>
+        </div>
+
+        <div class="config-toggle">
+          <div class="config-toggle-switch ${hub.clanker_adjudicator_lifts_needs_human ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="hub" data-key="clanker_adjudicator_lifts_needs_human"></div>
+          <span class="config-toggle-label">ClankeR adjudicator may lift needs-human ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR adjudicator may lift needs-human', `Off by default, and separate from the adjudicator role tick and its grant. Off: a ClankeR adjudicator's REPAIR or DE-ESCALATE verdict is recorded and handed to a maintainer, and needs-human stays until a trusted merger replies /hive approve. On: the hive lifts a needs-human it applied itself as soon as the verdict is delivered, so the pull request can merge on green with no person involved. A needs-human a person applied is never lifted by a ClankeR verdict.`)}</span>
+          <span hidden data-setting-keys="hub.clanker_adjudicator_lifts_needs_human"></span>
         </div>
 
         <div class="config-field">

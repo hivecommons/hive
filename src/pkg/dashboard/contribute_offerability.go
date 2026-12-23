@@ -332,7 +332,7 @@ func withheldFilteredKey(reason string) string {
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight, withheldReasonOwnerWorking:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonInPodAdjudicator:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
@@ -438,6 +438,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "nothing to push at this head"
 	case withheldReasonMergeTrainWaits:
 		return "waiting member of a merge train"
+	case withheldReasonInPodAdjudicator:
+		return "in-pod adjudicator"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:
