@@ -73,6 +73,10 @@ const (
 // no question of its own.
 const simpleSignOffQuestion = "The review asks for your sign-off"
 
+// simpleOfflineQuestion is the ask on a PR returned to a contributor who is
+// no longer there.
+const simpleOfflineQuestion = "The contributor is offline and nobody else will fix it"
+
 // unparkedIssueApproval is the direction an Approve records on an issue that
 // needs a person but wears no parking label.
 const unparkedIssueApproval = "go with the recommendation"
@@ -240,7 +244,8 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 // contradicted each other. When they disagree the first of these wins: on
 // hold; a conflict, a red check or a fix owed (PR in progress); CI running;
 // a review running or owed; and then the review has passed, so either a
-// person is asked or the item is in the merge queue.
+// person is asked or the item is in the merge queue. A red check or a fix
+// that no worker will ever pick up is a person's to decide, not a worker's.
 func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) {
 	pr := it.Kind == "pr"
 	stage := it.Stage
@@ -277,7 +282,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	worked := it.LiveHolder != nil || slices.Contains(simpleCodeWorked, code.State)
 	question := stageTrackerRowQuestion(it, review, conflict || ci.State == "failing" || worked)
 	fixStage := slices.Contains([]int{trackerNumberFixing, trackerNumberNeedsAuthor, trackerNumberReturned, trackerNumberAdopted}, stage)
-	fixOwed := pr && question == "" && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
+	// A fix nobody is coming to make is not a worker's: the hive gave up on
+	// it, or its contributor went offline past the grace.
+	stranded := pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline))
+	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
 
 	terminal := stage >= stageTrackerHumanGateTerminal || slices.Contains(it.Modifiers, "merged")
 	out := StageTrackerSimple{Stage: simpleStageFor(stage, pr)}
@@ -287,7 +295,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	case terminal:
 	case pr && conflict:
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
-	case pr && ci.State == "failing":
+	case pr && ci.State == "failing" && !stranded:
 		out.Stage, out.Fact = simpleStagePR, simpleFactRed
 	case fixOwed:
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
@@ -429,7 +437,7 @@ func stageTrackerRowQuestion(it StageTrackerItem, review StageTrackerActivity, w
 // stageTrackerRowAsks reports whether a person's answer is what the row waits
 // for. An advisory, an answer already given and an outside blocker are not.
 func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocked string) bool {
-	if it.Advisory != nil || stageTrackerHumanGateInert(it) {
+	if it.Advisory != nil || stageTrackerHumanGateInert(it) || stageTrackerWaitStandingMeta(it) {
 		return false
 	}
 	if it.Stage == stagelabels.ReadyForHumanMerge.Number() && it.AdmittedBy != "" && it.HumanMergeReason != stageengineprstage.HumanMergeReasonBreakingChange {
@@ -451,7 +459,7 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 	if blocked != "" {
 		return false
 	}
-	return it.NeedsHuman || (it.WaitingOnYou && it.WaitKind != waitKindReturned && it.WaitKind != waitKindReturnedOffline)
+	return it.NeedsHuman || (it.WaitingOnYou && it.WaitKind != waitKindReturned)
 }
 
 // stageTrackerRowBlocked is what a row waits for outside the hive, "" when
@@ -518,6 +526,9 @@ func stageTrackerRowWhy(it StageTrackerItem, question string) string {
 		if c = strings.TrimSpace(c); c != "" {
 			return c
 		}
+	}
+	if it.WaitKind == waitKindReturnedOffline {
+		return simpleOfflineQuestion
 	}
 	return "The hive asks for your decision"
 }

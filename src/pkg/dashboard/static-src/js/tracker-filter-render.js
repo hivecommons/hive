@@ -185,7 +185,7 @@
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       ctx.starred = _hamStars;
       const visible = stageTrackerVisible(d.items, f, ctx);
-      const sorted = stageTrackerTrainContiguous(simple && f.sort === 'furthest' ? stageTrackerSimpleSort(visible, d.items, f.dir) : stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
+      const sorted = simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
       // Starred rows lead the list without narrowing filters or grouping.
       // Shared-PR contiguity still keeps secondary rows with their primary.
@@ -279,7 +279,7 @@
       // A filter / sort / paging / grouping change is a view change: the rows
       // it swaps are not arrivals and departures, so the first paint and every
       // view change suppress the row flash (the reconcile still runs).
-      const viewSig = stageTrackerViewSignature(f, simple ? _stageTrackerGroup + '|simple' : _stageTrackerGroup);
+      const viewSig = stageTrackerViewSignature(f, _stageTrackerGroup);
       const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig;
       _stageTrackerViewSig = viewSig;
       const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };

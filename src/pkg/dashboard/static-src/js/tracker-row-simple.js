@@ -41,6 +41,8 @@
       const v = view === STAGE_TRACKER_VIEW_DETAILED ? STAGE_TRACKER_VIEW_DETAILED : STAGE_TRACKER_VIEW_SIMPLE;
       try { localStorage.setItem(STAGE_TRACKER_VIEW_KEY, v); } catch { /* private mode */ }
       _stageTrackerFilter.page = 1;
+      // A view change, not rows arriving and leaving: nothing flashes.
+      _stageTrackerViewSig = 'view:' + v;
       renderStageTracker();
     }
     // The toggle's pressed state, and the default sort under its real name:
@@ -58,7 +60,7 @@
       return `<section class="overview-settings-section" id="sts-view" aria-labelledby="sts-view-title">
           <div class="overview-settings-card-title" id="sts-view-title">Rows</div>
           <p class="sts-hint">Simple shows the column an item is in, whether it needs a decision, and its age. Detailed shows everything. The Simple / Detailed buttons above the list choose for this browser; this is the default for everyone else (dashboard.stage_tracker.view).</p>
-          <div class="sts-row"><label class="overview-settings-field">Default view <select class="ham-select" id="sts-view-default" data-change-action="stageTrackerSimpleDefaultChange" data-arg-types="v">${option(STAGE_TRACKER_VIEW_SIMPLE, 'Simple')}${option(STAGE_TRACKER_VIEW_DETAILED, 'Detailed')}</select></label></div>
+          <div class="sts-row"><label class="overview-settings-field">Default view <select class="ham-select" id="sts-view-default" data-ux-tier="intermediate" data-change-action="stageTrackerSimpleDefaultChange" data-arg-types="v">${option(STAGE_TRACKER_VIEW_SIMPLE, 'Simple')}${option(STAGE_TRACKER_VIEW_DETAILED, 'Detailed')}</select></label></div>
         </section>`;
     }
     async function stageTrackerSimpleDefaultChange(view) {
@@ -152,7 +154,7 @@
         return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step">${icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span></li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
-      return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
+      return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
     }
     // Line 1: the issue on the left, its PR on the right. Line 2: the title.
     function stageTrackerSimpleHeadHtml(item, subject, ctx, chips) {

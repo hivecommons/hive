@@ -3584,7 +3584,7 @@
         // parent and its sub-rows run each PR once, with every PR named in
         // the shared confirmation. A parent with one parked PR keeps
         // deciding just that PR ("Decide PR #N › Let hive decide").
-        items = [].concat(...items.map(it => simpleItems ? [it] : stageTrackerGateTargets(it, id)))
+        items = [].concat(...(simpleItems ? [items] : items.map(it => stageTrackerGateTargets(it, id))))
           .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
         if (!items.length) { stageTrackerNothingToActOn(id, rows); return { toasts: [], pending: [] }; }
         // A decision on a head whose CI or review is still running is not

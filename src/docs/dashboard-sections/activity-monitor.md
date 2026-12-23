@@ -126,7 +126,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
 
 Toasts are one line (*crux#299: approved*) with the rest behind **details**.
 
-The server settles each row once, in `simple` (`stage`, `needs_decision`, `fact`, `marker`, `why`, `approve`, and on an issue the `pr` it speaks for). `waiting_on_you` and the *Your turn* list follow it, so a pull request that waits on a fix is not listed there. The payload's `consistency` block counts the contradicting signals that were settled (`rows`, `resolved`, `by_rule`), and one INFO line per rebuild logs the same numbers.
+The server settles each row once, in `simple` (`stage`, `needs_decision`, `fact`, `marker`, `why`, `approve`, and on an issue the `pr` it speaks for). `waiting_on_you` and the *Your turn* list follow it, so a pull request that waits on a fix is not listed there, unless the hive gave up on the fix or its contributor went offline. The payload's `consistency` block counts the contradicting signals that were settled (`rows`, `resolved`, `by_rule`), and one INFO line per rebuild logs the same numbers.
 
 ### How you'll know it is your turn
 

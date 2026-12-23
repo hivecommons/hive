@@ -122,6 +122,20 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.ReviewActivity.Perspectives = []StageTrackerPerspective{{Verdict: "requires_human"}, {Verdict: "changes_requested"}}
 				return it
 			}(), stage: simpleStagePR, fact: simpleFactFixOwed},
+		{name: "a fix the hive gave up on is a person's, not a worker's",
+			item: func() StageTrackerItem {
+				it := consistencyPR(70, "failing", "changes_requested")
+				it.hiveFixStalled, it.hiveFixStalledHead, it.NeedsHuman, it.Ownership = "The fixer ran out of attempts", consistencyHead, true, person
+				return it
+			}(), stage: simpleStageReview, decision: true, rule: conflictRuleHumanAndWorker},
+		{name: "returned to a contributor who went offline",
+			item: func() StageTrackerItem {
+				it := consistencyPR(72, "passing", "changes_requested")
+				it.WaitingOnYou, it.WaitKind = true, waitKindReturnedOffline
+				return it
+			}(), stage: simpleStageReview, decision: true},
+		{name: "a bot's dependency dashboard waits on nobody",
+			item: StageTrackerItem{Repo: "acme/api", Number: 50, Kind: "issue", Bucket: repoWorkBucketDependencyDashboard, NeedsHuman: true}, stage: simpleStageOpen, rule: conflictRuleNoDecisionControl},
 		{name: "CI running outranks a review", item: consistencyPR(50, "running", "reviewing"), stage: simpleStageCI},
 		{name: "a hold outranks the decision",
 			item: func() StageTrackerItem {
