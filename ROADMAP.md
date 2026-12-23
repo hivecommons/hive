@@ -14,7 +14,7 @@ near-term work plan (Now / Next / Later, item by item), see the
 
 | Line | Branch | Status | Publishes channels |
 | --- | --- | --- | --- |
-| v4 | `v4` | Historical: retired from CI by [#23260](https://github.com/hivecommons/hive/pull/23260); no longer in `release_lines` | none (it published `v4-latest` and short-SHA tags only, [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
+| v4 | `v4` | Historical: retired from CI on 2026-12-11 by [#23260](https://github.com/hivecommons/hive/pull/23260); EOL reached 2026-12-21 and the line is closed (see [v4 section](#v4--maintenance-line)) | none (it published `v4-latest` and short-SHA tags only, [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
 | v5 | `v5` | Release line (cuts `v5.x.y` tags) | `v5-latest`; its `docker.yml` still writes `latest` (and may retag `candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges) until a v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)) |
 | v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `latest` (moved with `stable`), plus `v6-latest` |
 | v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml`; edge-only by design (see [v7 section](#v7--crux-integration-line-edge-only)) | `edge` (plus `v7-latest`); its `docker.yml` case gives `v7` the `edge` channel |
@@ -24,7 +24,7 @@ Operators select a line by pointing a hive at a
 
 ## v4 — Maintenance Line
 
-> v4 was retired from CI on 2026-12-11 by [#23260](https://github.com/hivecommons/hive/pull/23260): it is no longer in `release_lines`. The section below is kept as a record of the policy while it ran; the end-of-life date it gives is superseded.
+> v4 was retired from CI on 2026-12-11 by [#23260](https://github.com/hivecommons/hive/pull/23260): it is no longer in `release_lines`. The section below is kept as a record of the policy while it ran; the end-of-life date it gives is superseded. The line reached its end of life on 2026-12-21 and the closure is recorded in the support-window bullet below.
 
 v4 was the default branch and supported stable line until 2026-09-21, when
 the channels were re-based onto v5 and `v5` became the default branch
@@ -59,8 +59,8 @@ tags only.
   the first stable v5 release (v5.0.0, 2026-09-21), the conventional
   security/critical support window. Until that date v4 receives security and
   critical fixes only (see the freeze rules above); after it, no further v4
-  releases or image retags are produced, the `v4` branch is archived
-  read-only, and operators still on v4 should follow the
+  releases or image retags are produced, and operators still on v4 should
+  follow the
   [v4→v5 migration guide](https://github.com/hivecommons/hive/blob/v5/src/docs/migration-v4-v5.md).
   The date was set on 2026-09-22
   ([#8168](https://github.com/hivecommons/hive/issues/8168)) once the
@@ -70,6 +70,14 @@ tags only.
   ([#6346](https://github.com/hivecommons/hive/issues/6346),
   [#6140](https://github.com/hivecommons/hive/issues/6140)); the operator
   notice thread is [#8105](https://github.com/hivecommons/hive/pull/8105).
+  **Closed 2026-12-22** ([#26084](https://github.com/hivecommons/hive/issues/26084)):
+  the EOL date passed with no releases, retags, or commits after 2026-12-09,
+  and the accepted end state is the #23260 CI retirement plus the branch's
+  surviving protection — `v4` still requires the `gate` and `freeze-gate`
+  checks, which retired CI no longer reports, so no further commit can merge
+  and the branch is read-only in effect. An explicit branch-protection lock
+  remains available to a maintainer as optional hardening; it is not required
+  for the line to be considered closed.
 
 ## v5 — Current Stable Line
 
@@ -313,11 +321,17 @@ discipline):
   ([#7629](https://github.com/hivecommons/hive/issues/7629),
   [design doc](https://github.com/hivecommons/hive/blob/v6/src/docs/design/standby-contributors.md),
   [RFC doc](https://github.com/hivecommons/hive/blob/v6/docs/rfc-7629-standby-contributors.md)).
-  **S0–S7 merged on `v6`** (design
+  **S0–S8 merged on `v6`** (design
   [#8038](https://github.com/hivecommons/hive/pull/8038); config floor,
   matcher, manual dispatch, outcome ledger and suspend rule, item-tier
-  matching: [#8083](https://github.com/hivecommons/hive/pull/8083)–[#8163](https://github.com/hivecommons/hive/pull/8163)).
-  S8 waits on live-hive runbook evidence.
+  matching: [#8083](https://github.com/hivecommons/hive/pull/8083)–[#8163](https://github.com/hivecommons/hive/pull/8163);
+  automatic dispatch: [#8633](https://github.com/hivecommons/hive/pull/8633)).
+  The RFC closed on 2026-09-24 with the live-hive runbook evidence S8 was
+  gated on: an isolated LKE v6 hive proved opt-in auto dispatch end to end
+  and restored `auto_dispatch` to `false` after capture, and a second
+  self-hosted S5/S6 run followed
+  ([#7563](https://github.com/hivecommons/hive/issues/7563)). Automatic
+  dispatch stays opt-in per lane and off by default, per the design.
 - **Long-running runs** — a spec, plan or implement stage, or an audit
   campaign, modelled as one task lease whose stage advances by generation,
   with admission, verification and publication as three separate gates and
@@ -634,7 +648,36 @@ Candidate themes, deliberately not committed — see the
 - Memory and learning maturation: durable, auditable priming from retro
   findings and curated knowledge.
 - Kubernetes-native, policy-isolated agent sandboxes where that
-  complexity is justified.
+  complexity is justified: shipped opt-in on the `v6` line as the
+  [Substrate runtime](src/docs/sandbox-isolation.md#running-sandboxed-kicks-in-a-substrate-actor)
+  ([ADR-0026](src/docs/adr/0026-sandbox-runtime-selection.md)); remaining
+  scope and graduation from opt-in are tracked in
+  [#26155](https://github.com/hivecommons/hive/issues/26155).
+
+## Documentation publication
+
+[docs.hivecommons.dev](https://docs.hivecommons.dev) is published by syncing
+`src/docs/` out of this repository at site build time
+([hivecommons/docs](https://github.com/hivecommons/docs),
+`scripts/sync-hive-docs.ts`). Publication policy
+([#26042](https://github.com/hivecommons/hive/issues/26042)):
+
+- **The sync ref follows the release line that owns `stable`.** The
+  published site exists to document what an operator pulling `stable`
+  actually runs, so the sync default moves with every stable cutover rather
+  than by a fresh decision each time: `v4` → `v5` at the 2026-09-21
+  cutover ([#7814](https://github.com/hivecommons/hive/issues/7814),
+  hivecommons/docs#13), and `v5` → `v6` now that the
+  [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut has `v6`
+  publishing `candidate` and owning the `stable`/`latest` promotion. The
+  move itself is a one-line default change in the docs repository plus a
+  pass over pages that exist only on the old line.
+- **One unversioned site.** There is deliberately no `/v5/` + `/v6/` path
+  split: each additionally synced line doubles the drift surface the
+  single-ref sync already fights, and this repo carries no site generator
+  of its own (see Non-goals below). Versioned paths are a deferred option,
+  to be built only if operators pinned to the v5 line ask for matching
+  docs.
 
 ## Non-goals (current)
 

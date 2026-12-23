@@ -124,7 +124,7 @@ func (h *Handler) feed(r slog.Record) {
 	if classifierBudgetExhausted(r) {
 		return
 	}
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -779,6 +779,31 @@ func sentinelPacingSkip(r slog.Record) bool {
 		return true
 	})
 	return limited
+}
+
+// workerRouteTransientFailure handles the worker-route guard's 5xx log
+// (src/pkg/dashboard/worker_route_guard.go), whose underlying error is logged
+// as detail rather than error, so the shared rate-limit and GitHub 502/503/504
+// filters (which read error) miss it. A GitHub pacing refusal or gateway-class
+// answer behind a route's 502 is self-limiting — the verdict client holds its
+// finished verdict across 5xx and redelivers with backoff, and the caution
+// window ends — so one window overlapping a reviewer farm's deliveries (every
+// attempt answered 502) must not file unclassified_error_repeated
+// (hivecommons/hive#26236). A panic, a missing reader or any other 5xx cause
+// stays reportable.
+func workerRouteTransientFailure(r slog.Record) bool {
+	if r.Message != "worker route answered 5xx" {
+		return false
+	}
+	transient := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "detail" && (fleetreport.IsGitHubRateLimited(a.Value.String()) || fleetreport.IsGitHubUpstreamUnavailable(a.Value.String())) {
+			transient = true
+			return false
+		}
+		return true
+	})
+	return transient
 }
 
 // upstreamUnavailableError reports whether the record's error attribute is a

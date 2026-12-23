@@ -866,6 +866,11 @@ type StageTrackerOperatorAction struct {
 	Blocker string `json:"blocker,omitempty"`
 	// Human is what, if anything, a person can do now — "" when nothing.
 	Human string `json:"human,omitempty"`
+	// ProgressAt is when the fact Progress reports happened, when that is
+	// later than the action itself (a released item's run ending): the row
+	// shows its one-line result from this time, not only from the click
+	// (hivecommons/hive#26254).
+	ProgressAt *time.Time `json:"progress_at,omitempty"`
 }
 
 // operatorActionExecution is what the stage record says about the worker
@@ -998,6 +1003,13 @@ func stageTrackerOperatorAction(actions []OperatorAction, stage int, modifiers [
 // stageTrackerOperatorActionExec is stageTrackerOperatorAction with the
 // worker-side execution state for an `executing` decision.
 func stageTrackerOperatorActionExec(actions []OperatorAction, stage int, modifiers []string, history []StageTrackerHop, now time.Time, stuckAfter time.Duration, exec operatorActionExecution) *StageTrackerOperatorAction {
+	return stageTrackerOperatorActionFull(actions, stage, modifiers, history, now, stuckAfter, exec, nil)
+}
+
+// stageTrackerOperatorActionFull is stageTrackerOperatorActionExec with what
+// became of an applied "Release to the fix queue" (release is nil for every
+// other action, and for a caller that has no queue to read).
+func stageTrackerOperatorActionFull(actions []OperatorAction, stage int, modifiers []string, history []StageTrackerHop, now time.Time, stuckAfter time.Duration, exec operatorActionExecution, release *operatorActionReleaseFacts) *StageTrackerOperatorAction {
 	if len(actions) == 0 {
 		return nil
 	}
@@ -1033,6 +1045,12 @@ func stageTrackerOperatorActionExec(actions []OperatorAction, stage int, modifie
 		out.State = operatorActionStateStuck
 		out.Progress = a.Detail
 		out.Human = "Re-run the decision, or act on GitHub."
+	case !addressed && release != nil && a.Action == operatorActionReleaseQueue && a.Outcome == operatorActionOutcomeApplied:
+		// The queue and the release's own record decide, not the clock: a
+		// released PR stays at its stage until somebody pushes, so "same
+		// stage, recently" said nothing about whether anybody took it
+		// (hivecommons/hive#26254).
+		operatorActionReleaseView(out, *release, now, stuckAfter)
 	case addressed:
 		out.State = operatorActionStateAddressed
 		if a.Outcome == operatorActionOutcomeFailed || a.Outcome == operatorActionOutcomeNoOp || a.Outcome == operatorActionOutcomeNoEffect {
@@ -1132,7 +1150,11 @@ func (s *Server) applyOperatorActions(items []StageTrackerItem, now time.Time) {
 			rec, hasRec := store.Get(stagelabels.Key(it.Repo, it.Number))
 			exec = operatorActionExecutionFor(*it, rec, hasRec)
 		}
-		it.LastOperatorAction = stageTrackerOperatorActionExec(actions, it.Stage, it.Modifiers, it.History, now, stuckAfter, exec)
+		var release *operatorActionReleaseFacts
+		if f, ok := s.operatorActionReleaseFactsFor(*it, actions); ok {
+			release = &f
+		}
+		it.LastOperatorAction = stageTrackerOperatorActionFull(actions, it.Stage, it.Modifiers, it.History, now, stuckAfter, exec, release)
 	}
 }
 
@@ -1169,13 +1191,17 @@ func (s *Server) handleRepoItemDetail(w http.ResponseWriter, r *http.Request) {
 		resp.StageSlug = rec.Stage.Slug()
 		history = stageTrackerHistory(rec)
 	}
+	var release *operatorActionReleaseFacts
 	if it, ok := s.stageTrackerItemFor(repoFull, number); ok {
 		resp.Stage, resp.StageSlug, modifiers, history = it.Stage, it.StageSlug, it.Modifiers, it.History
 		exec = operatorActionExecutionFor(it, rec, hasRec)
+		if f, ok := s.operatorActionReleaseFactsFor(it, actions); ok {
+			release = &f
+		}
 	} else {
 		exec = operatorActionExecutionFor(StageTrackerItem{Repo: repoFull, Number: number}, rec, hasRec)
 	}
-	resp.LastOperatorAction = stageTrackerOperatorActionExec(actions, resp.Stage, modifiers, history, time.Now().UTC(), operatorActionStuckAfter(), exec)
+	resp.LastOperatorAction = stageTrackerOperatorActionFull(actions, resp.Stage, modifiers, history, time.Now().UTC(), operatorActionStuckAfter(), exec, release)
 	jsonResponse(w, resp)
 }
 

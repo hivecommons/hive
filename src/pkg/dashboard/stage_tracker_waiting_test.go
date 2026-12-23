@@ -240,3 +240,34 @@ func TestStageTrackerWaitingOnHuman_FollowsYourTurnFinisher(t *testing.T) {
 		t.Fatalf("waiting = %+v", got)
 	}
 }
+
+// TestStageTrackerWaitingOnHuman_LandedApprovalHeldByMergeGate pins
+// Danathar/goodreads-mcp#557 (2026-12-22): the owner's approval landed, the
+// merge gate then held the PR at 080 on a cancelled workflow run, ownership
+// said "your turn", and the row stayed off Waiting on you for 26 hours
+// because any recorded decision hid the wait.
+func TestStageTrackerWaitingOnHuman_LandedApprovalHeldByMergeGate(t *testing.T) {
+	stage := stagelabels.AwaitingMergeAdmission.Number()
+	gate := &Ownership{YourTurn: true, ReasonCode: OwnershipReasonMergeGateFailedRun}
+	items := []StageTrackerItem{
+		// The live row: approval landed, merge gate holds it on a failed run.
+		{Repo: "o/r", Number: 557, Kind: "pr", Stage: stage, Finisher: finisherPerson, Ownership: gate, Decided: &StageTrackerDecided{Action: "approve", Verdict: "approve", Effect: decidedEffectLanded}},
+		// Same landed approval with nothing holding it: the hive merges it.
+		{Repo: "o/r", Number: 558, Kind: "pr", Stage: stage, Finisher: finisherHive, Decided: &StageTrackerDecided{Action: "approve", Verdict: "approve", Effect: decidedEffectLanded}},
+		// Approval not landed yet: still the hive's to act on.
+		{Repo: "o/r", Number: 559, Kind: "pr", Stage: stage, Finisher: finisherPerson, Ownership: gate, Decided: &StageTrackerDecided{Action: "approve", Verdict: "approve", Effect: decidedEffectPending}},
+	}
+	got := stageTrackerWaitingOnHuman(items)
+	if got.Count != 1 || len(got.Items) != 1 || got.Items[0].Number != 557 {
+		t.Fatalf("waiting_on_human = %+v, want only #557: a landed approval the merge gate holds on a failed run waits on a person", got.Items)
+	}
+	if got.Items[0].Kind != waitKindOther || got.Items[0].Who != waitWhoOperator {
+		t.Errorf("#557: kind/who = %s/%s, want %s/%s", got.Items[0].Kind, got.Items[0].Who, waitKindOther, waitWhoOperator)
+	}
+	if !items[0].WaitingOnYou || items[0].WaitKind != waitKindOther {
+		t.Errorf("#557: waiting_on_you = %v, wait_kind = %q, want true and %q", items[0].WaitingOnYou, items[0].WaitKind, waitKindOther)
+	}
+	if items[1].WaitingOnYou || items[2].WaitingOnYou {
+		t.Errorf("#558 / #559: waiting_on_you = %v / %v, want false for both", items[1].WaitingOnYou, items[2].WaitingOnYou)
+	}
+}

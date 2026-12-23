@@ -48,7 +48,10 @@ func TestPreparationReadyOwnerMergesOnAnotherLanesPass(t *testing.T) {
 	var logs bytes.Buffer
 	c.logger = slog.New(slog.NewTextHandler(&logs, nil))
 
-	// The trusted-author lane reaches the successor first and holds it.
+	// The trusted-author lane reaches the successor first and holds it: it
+	// is in the owner's merge train (they change the same file). A pull
+	// request outside the train is no longer held (hivecommons/hive#26258).
+	setPreparationChangedFiles(api, 2, "file1.go")
 	if _, reason, stop, err := preparationGate(c, 2, "main", "head2"); err != nil || !stop || reason != preparationQueued(1) {
 		t.Fatalf("successor not held behind the ready owner: %q stop=%v err=%v", reason, stop, err)
 	}

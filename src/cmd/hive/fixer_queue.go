@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +51,39 @@ func fixerQueueKey(org string, k review.DispatchKick) string {
 		}
 	}
 	return github.ReviewQueueKey(github.ReviewQueueFullRepo(repo, org), number)
+}
+
+// errFixKickYielded is the send result of a fix kick that was not sent
+// because a scanner worker (or another hive agent) took the PR after the plan
+// was made. Nothing reached the agent and nothing is wrong with it: its lane
+// goes on to the next message, and the next cycle plans the PR again.
+var errFixKickYielded = errors.New("fix kick yielded: another worker holds the pull request")
+
+// reserveFixFunc is dashboard.Server.ReserveResidentFix.
+type reserveFixFunc func(repo string, number int, head, agent string) (done func(sent bool), holder string, ok bool)
+
+// fixKickReservingSender wraps send so a fix kick goes out only while the
+// hive's fixer holds its PR (hivecommons/hive#26253). The hold is taken here,
+// at the send, because the plan's own look at who holds the PR is minutes old
+// by now. Every other message passes straight through.
+func fixKickReservingSender(kicks map[string]review.DispatchKick, reserve reserveFixFunc, send func(agent, message string) error, logger *slog.Logger) func(agent, message string) error {
+	return func(agent, message string) error {
+		k, ok := kicks[reviewKickKey(scheduler.KickMessage{Agent: agent, Message: message})]
+		if !ok || k.Kind != "fix" || reserve == nil {
+			return send(agent, message)
+		}
+		done, holder, ok := reserve(k.Repo, k.Number, k.HeadSHA, agent)
+		if !ok {
+			logger.Info("review fix kick not sent: another worker took the PR since the plan",
+				"agent", agent, "repo", k.Repo, "pr", k.Number, "head", k.HeadSHA, "held_by", holder)
+			return errFixKickYielded
+		}
+		sent := false
+		defer func() { done(sent) }()
+		err := send(agent, message)
+		sent = err == nil
+		return err
+	}
 }
 
 func reconcileDeferredFixQueue(gov *governor.Governor, org string, actionable *github.ActionableResult) {

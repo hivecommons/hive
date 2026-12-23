@@ -1,0 +1,1 @@
+- The Activity monitor's "Waiting on you" count, badge and `waiting_on_you` flag now include a pull request whose recorded approval already took effect but which the merge gate then holds on a failed or cancelled workflow run, so an approved PR no longer sits unseen behind "Queued for merge" (#26335).

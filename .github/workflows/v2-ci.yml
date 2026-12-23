@@ -351,6 +351,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: go vet ./... ./crux/...
 
+      # #26082: every file of the inception e2e suite (./test, the
+      # runs_e2e*/e2e_helpers tests) carries //go:build integration, so the
+      # Vet step above type-checks none of it and no CI lane ever passed
+      # -tags integration for this package — the suite could stop compiling
+      # (a helper rename, a broken import, API drift in a package it uses)
+      # with every check green, surfacing only when someone next ran the
+      # manual `just e2e-runs` targets against a live hive. go vet compiles
+      # the tagged test files without running a single test, so this stays
+      # hermetic — no network, no HIVE_URL, no live endpoint — and the #4402
+      # rationale (a plain `go test ./...` never blocks on an unreachable
+      # endpoint) is untouched. extwork/* needs a second tag the flue/omp
+      # smoke lanes own, and mock_vllm is untagged, so `integration` alone
+      # compiles exactly the suite the Vet step cannot see.
+      - name: Vet the integration-tagged e2e suite (#26082)
+        if: steps.select.outputs.run == 'true'
+        run: go vet -tags integration ./test/...
+
       # The model list-price table behind /api/cost is refreshed weekly by
       # price-table-refresh.yml (which also re-dates it after 30 quiet days).
       # If that stops happening the Cost panel silently drifts from reality,
@@ -1132,19 +1149,34 @@ jobs:
           exit 1
 
       - name: Proxy Tests
-        run: cd proxy && npm ci && npm test
+        # test:coverage runs the same suites through `node --test
+        # --experimental-test-coverage` (Node 22's built-in runner coverage,
+        # report-only — no floors yet, #26063); the plain `npm test` chain
+        # stays the local entry point. node --test runs test files
+        # CONCURRENTLY by default (one per available core), and several
+        # suites bind the same fixed ports (health_probe and
+        # csp_script_src_elem both listen on 19062), so the script pins
+        # --test-concurrency 1 to keep the sequential semantics of the
+        # npm test chain.
+        run: |
+          set -o pipefail
+          cd proxy && npm ci && npm run test:coverage 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-proxy.log"
 
       # src/pkg/dashboard/*.test.js are node:test helper suites that the
       # dashboard/ npm test does not cover (#13566).
       - name: Dashboard helper tests
         working-directory: .
-        run: node --test src/pkg/dashboard/*.test.js
+        run: |
+          set -o pipefail
+          node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
 
       # The Commons web page script (src/pkg/hivectl/commands/hives_web_tree.js)
       # runs in a vm against a fake DOM; keyboard-focus regressions live here.
       - name: Commons web page tests
         working-directory: .
-        run: node --test src/pkg/hivectl/commands/*.test.js
+        run: |
+          set -o pipefail
+          node --test --experimental-test-coverage src/pkg/hivectl/commands/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
 
       - name: Integration candidate materializer contracts
         working-directory: .
@@ -1193,7 +1225,56 @@ jobs:
       # executes them, so run the whole glob here.
       - name: Dashboard inline JS helper tests
         working-directory: .
-        run: node --test src/pkg/dashboard/*.test.js
+        run: |
+          set -o pipefail
+          node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+
+      # node:test's built-in coverage for the JavaScript suites above
+      # (#26063): the Go tree answers "which paths do the tests execute" per
+      # package, per PR and hourly, while these suites ran green with no
+      # coverage signal at all — including src/proxy, the authentication and
+      # session boundary. The flags above only add reporting: the coverage
+      # tables land in the run summary here and the full logs ship as an
+      # artifact, mirroring how the Go side ships coverage.out and
+      # race-run.log. Deliberately no thresholds — floors need a few runs of
+      # baseline first and belong to a later ratchet, so this cannot turn CI
+      # red on coverage.
+      - name: JavaScript test coverage summary
+        working-directory: .
+        if: ${{ !cancelled() }}
+        run: |
+          cover_section() {
+            title="$1" log="$2"
+            [ -f "$log" ] || return 0
+            {
+              echo "### $title"
+              echo '```'
+              awk '/start of coverage report/,/end of coverage report/' "$log" | sed '1d;$d'
+              echo '```'
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          {
+            echo "## JavaScript test coverage (report-only)"
+            echo
+            echo "node --test --experimental-test-coverage tables from the runtime-tests job (#26063); no floors yet."
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          cover_section "Proxy (src/proxy)" "$GITHUB_WORKSPACE/js-coverage-proxy.log"
+          cover_section "Dashboard helper suites (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
+          cover_section "Commons web page (src/pkg/hivectl/commands)" "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
+          cover_section "Dashboard inline JS helpers (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+      - name: Upload JavaScript test coverage logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-test-coverage-logs
+          path: |
+            js-coverage-proxy.log
+            js-coverage-dashboard-helpers.log
+            js-coverage-hivectl-commands.log
+            js-coverage-dashboard-inline.log
+          if-no-files-found: ignore
 
       # backend-smoke.yml's failure-issue script runs only on a scheduled
       # failure, in production, and its output is an issue somebody acts on —
