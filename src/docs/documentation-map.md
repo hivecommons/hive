@@ -309,6 +309,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [What Hive is](what-is-hive.md) — product fit, hosting choices, concepts, permission levels, related projects, and community entry points.
 - [Architecture](architecture.md) — process model, governor loop, guardrails, hub/spoke, and walkthrough.
 - [Integration orchestration](integration-orchestration.md) - **Developer/design:** authoring admission above coordinated preparation and GitHub's native queue; not a merge engine, and every existing guard stays authoritative.
+- [Lock helper NFS test plan](filelock-nfs-test-plan.md) — **Developer/test plan:** the `pkg/filelock` cases not yet run on a shared NFS volume (a client that disappears while holding a lock, clock skew between machines, the other state stores under contention), with setup, how to run each case with the `locktest` harness, and what must hold for it to pass.
 - [Automatic repo ACMM onboarding reconciler](design/repo-acmm-onboarding.md) — proposed design for per-repo ACMM targets, gap-to-work reconciliation, human hand-off, waivers, and anti-gaming controls (RFC #6235).
 - [Hive federation design](../../docs/federation-design.md) — the multi-hive registry: live `/api/hives` endpoints, project onboarding, contributor flow across hubs, and what remains future design work.
 - [Public roadmap](roadmap.md) — available foundations, current/future direction, release-line status, completed work, and dated decision evidence. Not a delivery promise.
