@@ -1627,9 +1627,10 @@ deciding whether to ship it.
 ### Final base preparation: one refresh owner, no ready-work blockade
 
 For repositories governed by `auto_merge.require_current_base` (including
-the inherited default), automatic base refreshes share **one preparation
-owner per canonical repository and destination branch**, across App,
-trusted-author and contributor lanes. Repository names are case-insensitive;
+the inherited default), automatic base refreshes share **one refresh slot
+per canonical repository and destination branch** (more only when
+`auto_merge.merge_train.max_concurrent_refreshes` is raised, see below),
+across App, trusted-author and contributor lanes. Repository names are case-insensitive;
 branch names remain case-sensitive. Unrelated destinations progress independently.
 
 The same holds for a repository whose base branch **GitHub** requires
@@ -1680,6 +1681,161 @@ Explicit trusted-human merge-forward repair shares the same owner and
 write-ahead identity. Its conflict-repair allowance lasts only through the
 existing mutation-reconciliation TTL; a failed/conflicting result returns to
 the normal repair path, never a ready seat.
+
+**The front yields, so merge trains drain**
+([#26258](https://github.com/hivecommons/hive/issues/26258)). The pull
+request that holds a base's refresh slot is the front of its merge train,
+and the refresh is that front's step, not a second queue. The slot is held
+only by a pull request that can use it now: merge-ready apart from being
+behind. Every evaluation of any pull request on the base first checks the
+front, and the front gives the slot up at once when
+
+- it is parked at a repair or decision stage (`070 fixing`, `071
+  needs-author`, `072 returned-to-contributor`, `085 needs-decision`), by its
+  stage label or the stage store, read from two minutes after it took the
+  slot so a record from the pass before is not mistaken for the present one;
+- a lane found its current head red, or a person's to merge;
+- its head changed by anything other than the hive's own base refresh. The
+  hive's refresh is a merge commit with the refreshed head as a parent; a
+  commit on top of it, or a head no claimed refresh explains, is a push;
+- it has not merged within `auto_merge.merge_train.front_green_within`
+  (default `45m`) of taking the slot or of its latest refresh, whichever is
+  later. A front that is green and current merges on its own evaluation
+  whether or not it holds the slot, so giving it up costs it nothing;
+- it is closed, merged, retargeted, a draft, conflicting, held by a hold
+  label or on a person's merge path, as before; or its own lane answers with
+  a reason that is not a wait on its own refresh (changes requested, a
+  decision owed, a refused update).
+
+Work in flight is not yanked. A front whose refresh the hive has claimed
+and GitHub does not show yet keeps the slot, and so does one whose refresh
+landed and that waits for CI or for the review of the refreshed head, or
+still reads `070 fixing` from before the refresh; the window above bounds
+all of them. When the cap is lowered, or GitHub starts requiring up-to-date
+branches, the latest fronts beyond the cap go back in line in their place.
+
+The hive logs one INFO line per yield, `merge train front yielded`, with
+`pr`, `reason`, `took_over` (the pull request that has the slot after the
+evaluation, `0` when the next ready member takes it on its own evaluation)
+and `waiting`. The yielding pull request's row carries the reason the way an
+ejected train member's does ("left the merge train"). The next ready member
+takes the slot in the same evaluation when the evaluation is its own.
+
+A waiting member in one of those states is passed over: it keeps its ticket
+and blocks nobody. A pull request is chosen for the slot only on its own
+lane's evaluation, after its CI, review and change-request gates passed on
+its current head, so a pull request that is not ready is never the front. A
+head GitHub already refused to refresh for the same base (the base changed
+workflow files the App may not push) does not take the slot at all.
+
+A front that yielded rejoins **behind the other ready members** while its
+yield is younger than `front_green_within` and its head is the one it
+yielded at; a pull request parked for a person therefore does not take the
+slot back from one that can use it, and takes it only when nobody else is
+waiting. A new head clears that. It does not lose its age: the order among
+ready members is one comparator (`preparationTicketLess` in
+`automerge_merge_train_front.go`), the priority class first, then the oldest
+pull request, then arrival, then the lowest number. The priority class is
+one call site, `mergeTrainPriorityClass`, which answers the same for every
+pull request until the shared priority classifier
+([#26237](https://github.com/hivecommons/hive/issues/26237)) is on this
+branch.
+
+**Not every pull request is in a merge train.** A merge train is a set of
+pull requests whose changed files overlap. A pull request that overlaps no
+other is a train of one and is never queued behind another train's front:
+
+- when it is current with its base it merges on its own evaluation, whatever
+  any train is doing;
+- when it is behind it needs a refresh like any other pull request, and
+  takes a free refresh slot without waiting for a train it is not in;
+- when no slot is free its row does not name a pull request it has nothing
+  to do with. It carries `base-refresh:refresh-slots-in-use` ("merge train
+  of one: waiting for a refresh slot, every slot on this base is in use by
+  other merge trains") and, where GitHub itself
+  requires up-to-date branches, `base-refresh:github-requires-current-branch`
+  ("GitHub requires an up-to-date branch on this base, so one pull request
+  refreshes per base tip"). `base-refresh:queued-behind#N` is kept for a
+  pull request that shares a file with #N, or whose files cannot be read.
+
+A front that is already green and reviewed on its refresh holds only the
+members of its own train (the pull requests that share a build-affecting
+file with it) for up to 30 minutes after that refresh, as
+`base-refresh:queued-behind#N`; that is what keeps a train's order. A ready,
+current pull request outside the train merges past it on its own evaluation.
+Each such merge moves the base and sends the front back for another refresh
+and CI run, so three things keep a train from starving:
+
+- the front keeps its slot and its place, and is refreshed again as the
+  front;
+- the time the pass cost does not count against `front_green_within` (the
+  window restarts at the merge that passed it);
+- after `auto_merge.merge_train.front_max_passes` such merges in a row
+  (default `3`; `0` is no limit) the front merges first, and the next
+  unrelated pull request waits for it like a train member.
+
+The count is on the front's row while it refreshes again
+(`base-refresh:preparing:passed#<times>/<limit>`: "merge train front:
+refreshing on the new base again, passed 1 of at most 3 time(s) by pull
+requests outside its train") and in the INFO line `merge train front passed
+by a pull request outside its train`.
+
+**What to expect on a base under the hive's own rule.** With
+`skip_disjoint_refresh` off (the default), every merge makes every other open
+pull request behind, whatever files it touched, and a behind pull request is
+not merged without a CI run on the new base. So the base merges **one pull
+request per CI cycle**, in train order, plus the pull requests that happen to
+be current already. Raising `max_concurrent_refreshes` does not change that:
+two fronts refreshed side by side finish CI together, the first merges, and
+the second is behind again and pays a second refresh and a second CI run. It
+buys no merges and costs heads, so leave it at `1` while
+`skip_disjoint_refresh` is off. More than one merge per CI cycle without
+merging anything untested on its final base needs the merged results to be
+tested as a stack, which is what GitHub's merge queue does
+([native-merge-queue.md](native-merge-queue.md)).
+
+**Several merge trains per base.** Where only the hive's own current-base
+rule applies, the fronts of trains whose files are disjoint may refresh side
+by side, at most `auto_merge.merge_train.max_concurrent_refreshes` per base
+(default `1`, which is one refresh at a time as before). Disjoint is the
+existing independence test: no shared path that can affect a build or test,
+no shared or blocked claimed issue, diverged heads. A pull request that
+overlaps nothing is a train of one: with a slot free it is not queued behind
+another train's front or that train's waiting members, and the oldest such
+train takes a freed slot first. Where GitHub itself requires up-to-date
+branches the cap is 1 whatever the setting says, because only one head can
+merge per tip of such a base. Raising the cap alone does not save CI runs on
+a base that is not strict: a front refreshed beside another is behind again
+once the other merges, unless `skip_disjoint_refresh` below lets it merge as
+tested.
+
+**A disjoint base move can be skipped: an opt-in, off by default.** It is
+the owner's switch and nothing else in the hive turns it on or behaves as if
+it were on. With
+`auto_merge.merge_train.skip_disjoint_refresh: true` a behind head counts as
+current when every commit the base gained since the pull request's merge
+base touches no file the pull request changes, and the INFO line `automerge
+head treated as current` carries `reason="behind only by commits touching no
+file the pull request changes"`. It never applies where GitHub requires
+up-to-date branches or the repository is listed in
+`auto_merge.require_current_base`, never past 10 base commits behind, and
+never when the base delta touches a build or dependency file (`go.mod`,
+`package.json`, a workflow, a Dockerfile, a Makefile and the like). It fails
+closed exactly like the changelog-only rule below. What turning it on
+risks: two pull requests that touch different files can still break each
+other (a renamed function, a changed interface, a package or dependency one
+of them relies on), and comparing file names does not see that coupling. The
+pull request then merges on a base it was never tested against, and the
+break shows only in CI on the base after the merge, for every open pull
+request. It is the risk GitHub accepts on any base that does not require
+up-to-date branches.
+
+What is not merged yet: the ready members of overlapping pull requests (the
+train seats of "Merge train: ready PRs lead" below) and the refresh slot are
+still two stores. They follow the same rules (a member that is not ready
+holds no place, a parked or pushed front gives way, the hive's own refresh
+does not eject, one bound per wait), and a pull request holding the refresh
+slot is not seated in a ready train at the same time.
 
 **A changelog-only base move does not make a head stale.** When the head is
 behind, the current-base gate (`currentBaseGate` in
@@ -1916,8 +2072,10 @@ Every lane groups its candidates on one base whose changed files overlap
 into a **merge train** (`auto_merge.merge_train.*`, [#15117](https://github.com/hivecommons/hive/issues/15117))
 and merges one front at a time; the siblings park at stage/080 with lane
 reason `merge-train:queued-behind#<front>:<pos>/<size>:…` and, the moment
-the front merges, are update-branched (`behind`) or handed to the rebase
-resolver (`dirty`) so the next front is evaluated on a current base. Hive's
+the front merges, the incoming front is update-branched (`behind`) and a
+conflicting sibling is handed to the rebase resolver (`dirty`), so the next
+front is evaluated on a current base and no member further back gets a new
+head before its turn. Hive's
 own repo also runs the current-base gate (`require_current_base`), which
 holds a behind head until the update lands. On current-base-gated repositories
 the separate preparation owner above refreshes the next admitted head, rather
@@ -1989,9 +2147,13 @@ of the PR the sweep is evaluating at that moment.
 ([#26252](https://github.com/hivecommons/hive/issues/26252)). The head move
 that ejects a member is a push by someone else. When the lane itself brings
 a seated head up to date with its base (the front it found `behind`, or the
-members the train updates after the front merges), the seat follows the
-refreshed head and keeps its place while CI runs on it, for at most 30
-minutes after the update. The members behind it keep waiting and are not
+incoming front the train updates after the front merges: only that one,
+since [#26258](https://github.com/hivecommons/hive/issues/26258) a member
+further back is updated when it fronts, not once per merge ahead of it;
+a conflicting member still gets its bounded rebase request), the seat follows the
+refreshed head and keeps its place while CI runs on it, for at most
+`auto_merge.merge_train.refreshed_seat_window` (default `30m`) after the
+update. The members behind it keep waiting and are not
 updated in turn. A red check, a review owed on the refreshed head, another
 push, or CI still running past that window ejects it with that reason, as
 above. Before this, on a base branch that requires up-to-date branches,
