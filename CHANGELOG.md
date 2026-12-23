@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.369.2)
+
+### Fixed
+
+- The standby-configuration comments no longer claim the `standby:` block is unread: `src/pkg/config/standby.go` and `src/crux/config/agent_config.go` still described the S2 state ("NOTHING reads it to make a decision") long after manual dispatch, the qualified-count tile and automatic dispatch (#8633) shipped, so an operator reading the config source after S0–S8 landed got the opposite of the recorded truth. The comments now name where the block is read and where the per-lane `StandbyConfig` type lives ([#26053](https://github.com/hivecommons/hive/issues/26053)).
+
 ## 2026-12-23 (v6.369.1)
 
 ### Fixed
