@@ -2751,7 +2751,7 @@ func TestSweepSelfAuthoredAutoMergesDoesNotUpdateDirtyAppPR(t *testing.T) {
 
 func TestSweepSelfAuthoredAutoMergesCapsBehindUpdatesPerTick(t *testing.T) {
 	var merged []int
-	updateCounts := make([]int, selfAuthoredSweepMaxBranchUpdates+2)
+	updateCounts := make([]int, DefaultBranchUpdatesMaxPerRepoPerSweep+2)
 	prs := make([]selfAuthoredPR, 0, len(updateCounts))
 	for i := range updateCounts {
 		prs = append(prs, selfAuthoredPR{
@@ -2769,12 +2769,12 @@ func TestSweepSelfAuthoredAutoMergesCapsBehindUpdatesPerTick(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SweepSelfAuthoredAutoMerges returned error: %v", err)
 	}
-	if result.UpdatedBranches != selfAuthoredSweepMaxBranchUpdates {
-		t.Fatalf("UpdatedBranches = %d, want %d", result.UpdatedBranches, selfAuthoredSweepMaxBranchUpdates)
+	if result.UpdatedBranches != DefaultBranchUpdatesMaxPerRepoPerSweep {
+		t.Fatalf("UpdatedBranches = %d, want %d", result.UpdatedBranches, DefaultBranchUpdatesMaxPerRepoPerSweep)
 	}
 	for i, got := range updateCounts {
 		want := 1
-		if i >= selfAuthoredSweepMaxBranchUpdates {
+		if i >= DefaultBranchUpdatesMaxPerRepoPerSweep {
 			want = 0
 		}
 		if got != want {
@@ -2785,7 +2785,7 @@ func TestSweepSelfAuthoredAutoMergesCapsBehindUpdatesPerTick(t *testing.T) {
 
 func TestSweepSelfAuthoredAutoMergesCapsFailedBehindUpdateAttempts(t *testing.T) {
 	var merged []int
-	updateCounts := make([]int, selfAuthoredSweepMaxBranchUpdates+2)
+	updateCounts := make([]int, DefaultBranchUpdatesMaxPerRepoPerSweep+2)
 	prs := make([]selfAuthoredPR, 0, len(updateCounts))
 	for i := range updateCounts {
 		prs = append(prs, selfAuthoredPR{
@@ -2809,7 +2809,7 @@ func TestSweepSelfAuthoredAutoMergesCapsFailedBehindUpdateAttempts(t *testing.T)
 	}
 	for i, got := range updateCounts {
 		want := 1
-		if i >= selfAuthoredSweepMaxBranchUpdates {
+		if i >= DefaultBranchUpdatesMaxPerRepoPerSweep {
 			want = 0
 		}
 		if got != want {

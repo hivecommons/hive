@@ -40,9 +40,16 @@ package dashboard
 // DISPLAY-ONLY GUARANTEE: a presence record is never a relay connection. It
 // holds no ContributorConnection, is not in the hub's connections map, and is
 // read only by the display builders (ClankerAgents, unregisteredClankerRoles).
-// It cannot claim a lane item, satisfy contributor-first coverage, keep a task
-// alive, count toward max_runners, or make liveness true. The test
-// TestExternalPresenceIsNeverALiveRelay pins that separation.
+// It cannot claim a lane item, satisfy contributor-first coverage, keep a fix
+// task alive, count toward max_runners, or make a relay's liveness true. The
+// test TestExternalPresenceIsNeverALiveRelay pins that separation.
+//
+// ONE EXCEPTION (hivecommons/hive#25724): laneHolderLive
+// (api_clanker_role_work.go) reads these rows as the liveness of a role-work
+// lane claim's holder once the claim's last renewal is older than the
+// presence window. A row can only keep the announcer's OWN claim in flight
+// (rows are keyed on the verified login), which renewing the claim already
+// does, so no trust boundary moves.
 //
 // GET /api/contribute/worker-presence returns the live workers and the granted
 // roles with no live or presence row, so an operator can see what is running
@@ -549,7 +556,38 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 		"expires_at":   rec.ExpiresAt.UTC().Format(time.RFC3339),
 		"ttl_s":        int(ttl / time.Second),
 		"items":        rec.Items,
+		// The lane claims this heartbeat kept alive (see
+		// renewClaimsFromHeartbeat). Presence still grants nothing.
+		"claims_renewed": s.renewClaimsFromHeartbeat(role, login, instance, items),
 	})
+}
+
+// renewClaimsFromHeartbeat renews the lane claims the heartbeating worker
+// instance already holds on the items it reports working, and returns how
+// many it renewed. A heartbeat is proof the worker is alive on that item, so
+// a claim must not lapse under it because the renew call itself was lost: on
+// a loaded hive a lost renewal handed the head to a second worker and the
+// first worker's finished review was refused as a stale holder
+// (hivecommons/hive#26188). Only a claim whose holder is this exact
+// login#instance is touched, which is the renewal that instance could ask
+// for itself; a heartbeat takes no claim, and one that names an item held by
+// anyone else, or by nobody, changes nothing.
+func (s *Server) renewClaimsFromHeartbeat(role, login, instance string, items []externalWorkerPresenceItem) int {
+	claims := s.clankerLaneClaims()
+	if claims == nil || len(items) == 0 {
+		return 0
+	}
+	holder := laneClaimHolder(login, instance)
+	renewed := 0
+	for _, item := range items {
+		if item.Number <= 0 || strings.TrimSpace(item.Repo) == "" {
+			continue
+		}
+		if _, status, _ := claims.Renew(role, s.canonicalLaneRepo(item.Repo), item.Number, holder); status == "renewed" {
+			renewed++
+		}
+	}
+	return renewed
 }
 
 // unregisteredClankerRoles lists every role some contributor holds a Clanker

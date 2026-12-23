@@ -324,7 +324,9 @@ func Next(rec stagelabels.Record, reason, head string) (Action, Stall, bool) {
 		return "", s, false
 	}
 	if s.Applied {
-		if s.AppliedAction == NeedsHuman {
+		// A lifted needs-human (the adjudicator cleared the head) is as
+		// terminal as the park itself: re-parking the same head would undo it.
+		if s.AppliedAction == NeedsHuman || string(s.AppliedAction) == stagelabels.StallActionNeedsHumanLifted {
 			return "", s, false
 		}
 		return NeedsHuman, s, true

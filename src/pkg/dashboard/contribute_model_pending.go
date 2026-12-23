@@ -88,13 +88,13 @@ func (s *wsSession) settleModelPending(msg WSMessage, now time.Time) (stop bool)
 		return false
 	}
 	c.mu.Lock()
-	since, profile := c.modelPendingSince, c.profile
+	since, profile, backend, tier := c.modelPendingSince, c.profile, c.cliBackend, c.fusionTier
 	c.mu.Unlock()
 	if since.IsZero() {
 		return false
 	}
 	h := s.h
-	allowed, _ := h.checkModelAllowedFor(profile, msg.Model)
+	allowed, _ := h.checkRelayModelAllowed(profile, backend, msg.Model, tier)
 	switch {
 	case allowed:
 		c.mu.Lock()
@@ -117,7 +117,7 @@ func (s *wsSession) settleModelPending(msg WSMessage, now time.Time) (stop bool)
 	if msg.Model == "" {
 		reason = "model_not_reported"
 	}
-	_ = c.send(h.modelRejection(msg.Model))
+	_ = c.send(h.modelRejection(contributeFilterModel(backend, msg.Model, tier)))
 	h.logger.Info("[contribute-ws] model rejected after pending admission",
 		"username", contributorUsername(c), "model", msg.Model, "waited", now.Sub(since).Round(time.Second))
 	if profile != nil {
