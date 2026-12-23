@@ -32,3 +32,23 @@ func TestCIRerunParkOwnsStage(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#26379: a refused re-run's park does not outlive the report
+// that asked for it, though any other missing permission holds the head at 085.
+func TestRefusedCIRerunParkLiftsOnARedHead(t *testing.T) {
+	for _, tc := range []struct {
+		parked, reason string
+		stage          stagelabels.Stage
+		holds          bool
+	}{
+		{"unauthorized:rerun-ci", "check-failure", stagelabels.Fixing, false},
+		{"unauthorized:rerun-ci", "check-pending", stagelabels.ReviewPending, true},
+		{"unauthorized:rerun-shared-ci", "check-failure", stagelabels.Fixing, true},
+	} {
+		v := stageVerdict{Stage: tc.stage, Rank: stageRankOwned}
+		prev := stagelabels.Record{Stage: stagelabels.NeedsDecision, Reason: tc.parked, ActivityHead: "sha"}
+		if _, holds := PreserveNeedsDecisionOnSameHead(prev, true, stageObservation{HeadSHA: "sha", Reason: tc.reason}, v); holds != tc.holds {
+			t.Errorf("%s with %s: holds = %v, want %v", tc.parked, tc.reason, holds, tc.holds)
+		}
+	}
+}

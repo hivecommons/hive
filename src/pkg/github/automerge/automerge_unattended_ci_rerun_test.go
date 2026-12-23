@@ -142,7 +142,7 @@ func TestRefusedCIRerunParksWithThePermission(t *testing.T) {
 }
 
 // The report lifts while CI stays red: the missing permission no longer blocks
-// the pull request, so its mark goes.
+// the pull request, so its mark and the 085 park it caused go.
 func TestLiftedNoChangeReportClearsTheRefusedRerunMark(t *testing.T) {
 	f := newCIRerunFixture(t, 9110, "failure", 1)
 	f.noChange, f.refuse = true, true
@@ -151,9 +151,12 @@ func TestLiftedNoChangeReportClearsTheRefusedRerunMark(t *testing.T) {
 		t.Fatalf("labels = %v, want %s after the refusal", f.labels, unauthorizedLabel)
 	}
 	f.noChange = false
-	f.pass(t, "check-failure", nil)
+	rec := f.pass(t, "check-failure", nil)
 	if hasLabelFold(f.labels, unauthorizedLabel) {
 		t.Fatalf("labels = %v: the mark outlived the report", f.labels)
+	}
+	if rec.Stage == stagelabels.NeedsDecision || rec.Reason != "check-failure" {
+		t.Fatalf("%v %q: the row still names the permission", rec.Stage, rec.Reason)
 	}
 }
 
