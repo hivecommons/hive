@@ -977,6 +977,12 @@ var rateLimitSubstrings = []string{
 	"429 too many requests",
 	"github pacing: request shed",
 	"github pacing: slot would miss request deadline",
+	// The critical-reserve refusal the transport returns to every
+	// non-enumeration caller below github.api_critical
+	// (apibudget_reserve.go): the stage-label DCO check and the other sweeps
+	// log it as their error attribute once per pass until the reset, and it
+	// crossed the repeat threshold unclassified (hivecommons/hive#26218).
+	"github pacing: request refused below the github api critical reserve",
 	// No trailing space: the MTTR skip WARN ends at "reserve" and carries the
 	// floor as an attribute (hivecommons/hive#21714).
 	"github rest budget below reserve",
@@ -1146,6 +1152,18 @@ func IsBenignMessage(msg string) bool {
 	// count under the limit, so it crossed the repeat threshold on its own
 	// (hivecommons/hive#22724). Match only the complete notice.
 	if strings.TrimSpace(m) == "open hive pr backpressure: withholding agent kicks" {
+		return true
+	}
+	// The pr-gate observer dropping a webhook delivery because its bounded
+	// in-flight slots are full is backpressure working as designed: a later
+	// delivery or the gate sweep re-evaluates the same PR, so nothing is lost
+	// (prGateDrops.log, src/pkg/dashboard/api_pr_gate.go). The warning is
+	// already rate-limited to one per minute with the suppressed count
+	// attached (hivecommons/hive#21951), but a sustained burst of deliveries
+	// (a dependabot batch) still crossed the repeat threshold on its own
+	// (hivecommons/hive#26187). Match only the complete notice; gate
+	// status-post and canary failures stay reportable.
+	if strings.TrimSpace(m) == "pr-gate: event dropped, too many in flight; a later event or sweep covers it" {
 		return true
 	}
 	// The pr-request watcher's overlapping-files refusal is the duplicate

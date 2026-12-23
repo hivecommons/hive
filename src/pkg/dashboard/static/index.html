@@ -29480,7 +29480,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       lines.push(who + ' chose ' + label + ' · ' + agentNowClockTime(atMs, nowMs) + ' (' + ago + ') · ' + stageTrackerActedOutcomeWords(a) + '.');
       if (a.progress && state !== 'executing' && state !== 'blocked' && state !== 'failed') lines.push('Hive now: ' + stageTrackerActedPlain(a.progress) + '.');
       if (a.human) lines.push('You can: ' + a.human);
-      else if (state === 'executing') lines.push('Nothing for you to do — the badge updates when the adoption lands.');
+      else if (state === 'executing') lines.push(a.action === 'release-queue' ? 'Nothing for you to do: the badge updates when the relay\'s run ends.' : 'Nothing for you to do — the badge updates when the adoption lands.');
       if (a.note) lines.push('Your note: ' + a.note);
       const options = stageTrackerActedOptions(src.item, a, state);
       if (options) lines.push('Options: ' + options + '.');
@@ -29528,11 +29528,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return '';
       nowMs = Number(nowMs) || Date.now();
       const a = src.action;
-      const atMs = Date.parse(a.at || '');
-      if (!atMs || nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
+      // The window runs from the newest fact: the click, or what the hive
+      // reports happened to it later (progress_at, hivecommons/hive#26254).
+      const atMs = Math.max(Date.parse(a.at || '') || 0, Date.parse(a.progress_at || '') || 0);
+      if (!atMs) return '';
       let state = stageTrackerActedState(a, nowMs);
       const dec = src.item.decided || item.decided;
       if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
+      // A release that produced nothing stays on the row until something
+      // changes: it names what to press, and a line that expired left the
+      // row offering the same button with no reason (hivecommons/hive#26254).
+      const standing = stageTrackerRowResultStanding(a, state);
+      if (!standing && nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
       const kind = (a.outcome === 'no-op' || a.outcome === 'no-effect') && state !== 'addressed' ? 'nochange' : state;
       const label = stageTrackerActedLabel(a.action).replace(/…$/, '');
       const stageNow = stageTrackerActedStageName(src.item.stage);
@@ -29541,6 +29548,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let text;
       if (kind === 'addressed') text = '✓ ' + label + ' · done — now at ' + stageNow;
       else if (kind === 'nochange') text = label + ' changed nothing' + (inTheWay ? ' — still in the way: ' + inTheWay : '');
+      else if (kind === 'stuck' && a.progress) text = label + ' · ' + stageTrackerActedPlain(a.progress) + '.' + (a.human ? ' ' + a.human : '');
       else if (kind === 'stuck') text = label + ' · still at ' + stageNow + (inTheWay ? ' — still in the way: ' + inTheWay : '');
       else if (kind === 'failed') text = label + ' failed — ' + (a.detail ? stageTrackerActedPlain(a.detail) : 'try again, or act on GitHub');
       else if (kind === 'blocked') text = label + ' blocked — ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive lacks a permission it needs');
@@ -29549,7 +29557,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else text = '✓ ' + label + (words ? ' · ' + words : '') + ' · waiting for the hive to pick it up' + (a.progress ? ' · hive now: ' + stageTrackerActedPlain(a.progress) : '');
       const me = !a.actor || (window._hiveUser && String(a.actor).toLowerCase() === String(window._hiveUser).toLowerCase());
       if (!me) text += ' (by @' + a.actor + ')';
-      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}" data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}">${esc(text)}</p>`;
+      const until = standing ? '' : ` data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}"`;
+      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}"${until}>${esc(text)}</p>`;
+    }
+    // Pure: does this result stay on the row past the ten-minute window? Only
+    // a release to the fix queue that is stuck with something for the owner
+    // to press (hivecommons/hive#26254).
+    function stageTrackerRowResultStanding(action, state) {
+      return !!action && action.action === 'release-queue' && state === 'stuck' && !!action.progress && !!action.human;
     }
     // Drop row results whose window has passed: a quiet hive sends no new
     // payload, so the 10 s tracker clock (stageTrackerTickClock) removes
@@ -33760,6 +33775,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             if (entry) out.waiting.push(entry);
           }
         }
+        // One term on the board (hivecommons/hive#26259): every confirmed
+        // member of the destination reads as its place in one merge train
+        // ("merge train · 2nd of 4"), so each entry carries the train's
+        // confirmed size next to its own position.
+        // The front always holds 1st place, so a waiter's ordinal is
+        // position + 1 even when the recorded front is unconfirmed or absent;
+        // the total never reads smaller than the last confirmed place.
+        const total = Math.max(out.members.filter(m => m.state === 'current').length,
+          ...out.members.filter(m => m.state === 'current' && m.role === 'waiting' && m.position > 0).map(m => m.position + 1));
+        out.members.forEach(m => { m.total = total; });
         return out;
       });
     }
@@ -33767,10 +33792,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "unverified"/"preparation" vocabulary stays in the data, not the row
     // (hivecommons/hive#17335: "Recorded preparation owner · unverified ·
     // Head changed; current preparation unverified" read as jargon).
+    // One term only — merge train (hivecommons/hive#26259): the front is a
+    // train member in its first place with the refresh as its step, a
+    // waiter reads "merge train · k of n", never a second queue's name.
     function stageTrackerPreparationPlace(entry) {
       if (entry.state === 'unverified') return entry.role === 'owner' ? 'Recorded first for the base refresh' : 'Recorded base-refresh ticket';
-      if (entry.role === 'owner') return 'Preparing';
-      return entry.position > 0 ? 'Waiting ' + stageTrackerOrdinal(entry.position) + ' for preparation' : 'Waiting for preparation · position not yet confirmed';
+      if (entry.role === 'owner') return 'merge train · 1st' + (entry.total >= 2 ? ' of ' + entry.total : '') + ' · refreshing on the new base';
+      return entry.position > 0 ? 'merge train · ' + stageTrackerOrdinal(entry.position + 1) + (entry.total >= 2 ? ' of ' + entry.total : '') : 'merge train · position not yet confirmed';
     }
     // Why a recorded ticket is not (yet) confirmed, in plain language. The
     // server's Detail strings are the signal; this is their wording.
@@ -33839,8 +33867,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const q = group.queue;
       const details = [`${q.repo || 'Repository unknown'} → ${q.base_ref || 'base unknown'}`,
         q.message || 'FIFO follows first qualifying admission, not PR age or guaranteed merge order.',
-        'The recorded front is first, then waiting tickets in preparation FIFO. Complete issue/PR row units stay together; ticket positions remain explicit when related PRs share one issue.',
-        'Preparation is not CI, review approval, a ready train seat, or native queue membership.'];
+        'The recorded front is first, then waiting tickets in merge-train FIFO. Complete issue/PR row units stay together; ticket positions remain explicit when related PRs share one issue.',
+        'The base refresh is the front\'s step on the merge train, not CI, review approval, readiness, or native queue membership.'];
       if (q.observed_at) details.push('Snapshot ' + q.observed_at);
       for (const e of group.members) {
         details.push('#' + e.ticket.number + ' · ' + stageTrackerPreparationPlace(e)
@@ -33863,10 +33891,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         : shown.length === current.length ? current.length + ' PRs' : shown.length + ' of ' + current.length + ' PRs here';
       const front = q.owner && q.owner.state !== 'inactive'
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number : '';
-      const text = 'Preparation train · ' + (q.state !== 'observed' ? 'unavailable' : count + front)
+      const text = 'Merge train · ' + (q.state !== 'observed' ? 'unavailable' : count + front)
         + (continuation ? ' · continuation' : '');
       const id = 'ham-prep-head-' + encodeURIComponent((q.repo || '') + '|' + (q.base_ref || '') + '|' + suffix);
-      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Preparation train')} ${esc(text)}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
+      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Merge train')} ${esc(text)}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
     }
     // A lone ticket is the base-refresh lock holder, not a train: its row
     // comment already says owner/waiting and verified/unverified. The header
@@ -33936,7 +33964,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!caption) parts.push('Current pipeline blocker unknown');
       const preparation = e.state === 'unverified'
         ? stageTrackerPreparationPlace(e) + ' · ' + stageTrackerPreparationPlainDetail(e)
-        : e.role === 'owner' ? 'preparing base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : ' · owner unknown');
+        : e.role === 'owner' ? 'refreshing on the new base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : ' · owner unknown');
       if (!caption.split(/\s+[·—]\s+/).includes(preparation)) parts.push(preparation);
       parts.push(stageTrackerPreparationIssued(e.ticket));
       if (e.row.nested) parts.push('shown under issue #' + e.row.host.number);
@@ -37362,12 +37390,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       for (const pl of plans || []) for (const a of pl.alternatives || []) if (a.action === action && a.enabled === false && a.reason_if_disabled) return a.reason_if_disabled;
       return '';
     }
-    // The plan gathers the PR live from GitHub (seconds). Revealing a
-    // row's decision options (the decision popover, the ⋯ menu, hovering or
-    // focusing its Let hive decide button) prefetches it; the click takes
-    // the prefetched answer when it is younger than the server's plan cache
-    // TTL (api_repo_item_decide_delegated_plan.go), else asks again — which
-    // the server's cache then answers at once (hivecommons/hive#15773).
+    // The plan gathers the PR live from GitHub. Revealing a row's decision
+    // options (the decision popover, the ⋯ menu, hovering or focusing its
+    // Let hive decide button) prefetches it; the click takes the prefetched
+    // answer when it is fresh, else asks again, which the server answers
+    // from its own cache for as long as the board still shows the row
+    // unchanged (hivecommons/hive#15773,
+    // api_repo_item_decide_delegated_plan_cache.go).
     const STAGE_TRACKER_PLAN_PREFETCH_MS = 30000;
     const _stageTrackerPlanPrefetch = new Map();
     function stageTrackerPlanRequestKey(req) { return req.url + '/plan ' + JSON.stringify(req.body); }
@@ -37451,7 +37480,37 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const pl = await hit.promise;
         if (pl && !pl.error) return pl;
       }
-      return stageTrackerPostDelegatePlan(item, req, false);
+      // "Still reading" (reason slow) is the server's budget running out
+      // with its gather still going: ask again, which joins that gather,
+      // and say so in the open skeleton instead of failing the preview.
+      let pl = await stageTrackerPostDelegatePlan(item, req, false);
+      for (let i = 0; i < STAGE_TRACKER_PLAN_SLOW_RETRIES && pl && pl.reason === 'slow'; i++) {
+        stageTrackerDelegatePlanSlowNotice();
+        pl = await stageTrackerPostDelegatePlan(item, req, false);
+      }
+      return pl;
+    }
+    // The preview's server answers inside a budget (decisions.delegate.
+    // preview_budget, 3s by default). When GitHub is slower than that the
+    // answer is reason "slow" and the hive keeps reading: the dialog stays
+    // on its skeleton, the caption changes to say what is going on, and the
+    // request is repeated up to STAGE_TRACKER_PLAN_SLOW_RETRIES times before
+    // the inline error with Retry takes over.
+    const STAGE_TRACKER_PLAN_SLOW_RETRIES = 4;
+    const STAGE_TRACKER_PLAN_SLOW_CAPTION = 'GitHub is answering slowly. The hive is still reading…';
+    // Pure: the loading line once the preview is known to be slow.
+    function stageTrackerDelegatePlanSlowHtml() {
+      return '<span class="toast-spinner cue-acting-spin" aria-hidden="true"></span> ' + hiveDialogEscape(STAGE_TRACKER_PLAN_SLOW_CAPTION);
+    }
+    // Rewrites the loading line of every open preview skeleton; returns how
+    // many it changed (0 when no preview is open, as for a prefetch).
+    function stageTrackerDelegatePlanSlowNotice(root) {
+      root = root || (typeof document !== 'undefined' ? document : null);
+      if (!root || typeof root.querySelectorAll !== 'function') return 0;
+      const lines = root.querySelectorAll('.ham-plan-skeleton .ham-plan-loading');
+      let n = 0;
+      for (const el of lines || []) { el.innerHTML = stageTrackerDelegatePlanSlowHtml(); n++; }
+      return n;
     }
     // The preview opens at once as a skeleton (hivecommons/hive#15773):
     // the title, the subject the row already knows, "Asking the hive…" and
@@ -37517,6 +37576,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return ['Could not preview ' + ref + ': ' + hive + ' did not answer (HTTP ' + pl.status + ' from the gateway in front of it).', 'The hive is restarting or its API was briefly unreachable; the gateway replaced its reply with a generic page. Retry in a few seconds.'];
         case 'not-open':
           return ['Could not preview ' + ref + ': ' + hive + ' reports it is no longer open.', pl.hint || (ref + ' was merged or closed after this row loaded, so there is nothing left to decide. Refresh the activity monitor.')];
+        case 'slow':
+          return ['Could not preview ' + ref + ' yet: ' + hive + ' is still reading it from GitHub.', pl.hint || 'GitHub is answering slowly. The hive keeps the answer once it has it; Retry shows it.'];
         case 'github':
           return ['Could not preview ' + ref + ': ' + hive + ' could not read it from GitHub' + tries + '.', (pl.hint || err) + (pl.hint ? ' (' + err + ')' : '')];
         case 'config':
@@ -41047,9 +41108,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Pure: the popover body.
     function stageTrackerPreparationWord(p) {
       if (!p) return '';
-      if (p.state === 'inactive') return 'Inactive preparation ticket · ' + (p.detail || 'not currently eligible');
+      if (p.state === 'inactive') return 'Inactive merge-train ticket · ' + (p.detail || 'not currently eligible');
       if (p.state !== 'current') return (p.role === 'owner' ? 'Recorded first for the base refresh' : 'Recorded base-refresh ticket') + ' · ' + (p.detail || 'current state unknown').replace(/\bunverified\b/gi, 'not yet confirmed').replace(/\bpreparation\b/gi, 'base refresh');
-      return p.role === 'owner' ? 'Preparing base' : (Number(p.behind) > 0 ? 'Waiting for preparation behind #' + Number(p.behind) : 'Waiting for preparation; owner not confirmed');
+      return p.role === 'owner' ? 'Merge train · refreshing on the new base' : (Number(p.behind) > 0 ? 'Merge train · waiting behind #' + Number(p.behind) : 'Merge train · waiting; front not confirmed');
     }
     function stageTrackerPreparationAge(p, nowMs) {
       const since = Date.parse(p && p.since || '');
@@ -41063,22 +41124,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerPreparationRepresented === 'function' && stageTrackerPreparationRepresented(item)) return '';
       const word = stageTrackerPreparationWord(p);
       const label = p.state === 'current' ? word : 'Base refresh · not yet confirmed';
-      return `<span class="ham-badge" title="${esc(word + ' · ticket head ' + p.head_sha + ' · ' + stageTrackerPreparationAge(p, Date.now()) + '. Preparation is not CI, review approval, or a ready merge-train seat.')}">${esc(label)}</span>`;
+      return `<span class="ham-badge" title="${esc(word + ' · ticket head ' + p.head_sha + ' · ' + stageTrackerPreparationAge(p, Date.now()) + '. The base refresh is not CI, review approval, or readiness.')}">${esc(label)}</span>`;
     }
     function stageTrackerPreparationPopHtml(queues, nowMs) {
       return (Array.isArray(queues) ? queues : []).map(q => {
         const recorded = (q.owner ? [q.owner] : []).concat(q.waiting || []);
         const members = recorded.filter(p => p.state !== 'inactive');
         const inactive = recorded.length - members.length;
-        const heading = `<div class="ham-queue-train">Base preparation · ${esc(q.repo || '')} → ${esc(q.base_ref || 'unknown base')}</div>`;
-        if (q.state !== 'observed') return heading + `<div class="ham-empty">${esc(q.message || 'Preparation unknown')}</div>`;
+        const heading = `<div class="ham-queue-train">Merge train · ${esc(q.repo || '')} → ${esc(q.base_ref || 'unknown base')}</div>`;
+        if (q.state !== 'observed') return heading + `<div class="ham-empty">${esc(q.message || 'Merge train unknown')}</div>`;
         const rows = members.map(p => {
           const identity = 'Ticket head ' + (p.head_sha || 'unknown') + (p.current_head ? '; snapshot head ' + p.current_head : '');
           const meta = [stageTrackerPreparationWord(p), stageTrackerPreparationAge(p, nowMs), p.pipeline ? 'Pipeline snapshot: ' + p.pipeline : '', identity].filter(Boolean).join(' · ');
           return `<li><span class="ham-merged-num">#${Number(p.number) || 0}</span><span class="ham-merged-meta">${esc(meta)}</span></li>`;
         }).join('');
         const observed = Date.parse(q.observed_at || '');
-        return heading + (rows ? `<ol class="ham-merged-list ham-queue-list ham-preparation-list">${rows}</ol>` : `<div class="ham-empty">${esc(q.message || 'No currently eligible preparation tickets')}</div>`) + `<div class="ham-merged-pop-foot">Persisted FIFO tickets, not ready train seats or GitHub native queue membership; ticket order is not guaranteed merge order. ${inactive ? esc(String(inactive)) + ' inactive tickets excluded. ' : ''}Owner head changes are unverified here. Read ${esc(Number.isFinite(observed) ? new Date(observed).toISOString() : 'time unknown')}; CI / Review stages remain unchanged.</div>`;
+        return heading + (rows ? `<ol class="ham-merged-list ham-queue-list ham-preparation-list">${rows}</ol>` : `<div class="ham-empty">${esc(q.message || 'No currently eligible merge-train tickets')}</div>`) + `<div class="ham-merged-pop-foot">Persisted FIFO tickets of one merge train, not GitHub native queue membership; ticket order is not guaranteed merge order. ${inactive ? esc(String(inactive)) + ' inactive tickets excluded. ' : ''}Front head changes are not yet confirmed here. Read ${esc(Number.isFinite(observed) ? new Date(observed).toISOString() : 'time unknown')}; CI / Review stages remain unchanged.</div>`;
       }).join('');
     }
     function stageTrackerQueuePopHtml(items, nowMs, preparation) {
@@ -41123,14 +41184,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const prepOwners = _stageTrackerPreparationQueues.filter(q => q.owner && q.owner.state !== 'inactive').length;
       const prepWaiting = _stageTrackerPreparationQueues.reduce((n, q) => n + (q.waiting || []).filter(p => p.state === 'current').length, 0);
       const prepUnverified = _stageTrackerPreparationQueues.reduce((n, q) => n + (q.waiting || []).filter(p => p.state === 'unverified').length, 0);
-      const prepSummary = prepOwners + ' owner · ' + prepWaiting + ' waiting' + (prepUnverified ? ' · ' + prepUnverified + ' unverified tickets' : '');
+      const prepSummary = prepOwners + ' front · ' + prepWaiting + ' waiting' + (prepUnverified ? ' · ' + prepUnverified + ' tickets not yet confirmed' : '');
       const prepUnknown = _stageTrackerPreparationQueues.some(q => q.state !== 'observed');
       chip.hidden = !trains.length && !_stageTrackerPreparationQueues.length;
       if (chip.hidden && typeof hamQueueToggle === 'function') hamQueueToggle(false);
       const nEl = chip.querySelector('.ham-queue-n');
-      const count = _stageTrackerPreparationQueues.length ? n + ' train PRs · ' + (prepUnknown ? 'prep unknown' : prepSummary) : String(n);
+      const count = _stageTrackerPreparationQueues.length ? n + ' train PRs · ' + (prepUnknown ? 'merge train unknown' : prepSummary) : String(n);
       if (nEl && nEl.textContent !== count) nEl.textContent = count;
-      const title = (trains.length ? 'Merge queue: ' + n + ' PRs in ' + trains.length + (trains.length === 1 ? ' train' : ' trains') + (stalled ? ' · stalled' : '') : 'Merge queue: no ready train') + (_stageTrackerPreparationQueues.length ? ' · base preparation: ' + (prepUnknown ? 'state unknown' : prepSummary + ' (not readiness; excludes inactive tickets)') : '');
+      const title = (trains.length ? 'Merge queue: ' + n + ' PRs in ' + trains.length + (trains.length === 1 ? ' train' : ' trains') + (stalled ? ' · stalled' : '') : 'Merge queue: no ready train') + (_stageTrackerPreparationQueues.length ? ' · merge train: ' + (prepUnknown ? 'state unknown' : prepSummary + ' (not readiness; excludes inactive tickets)') : '');
       if (chip.title !== title) chip.title = title;
       chip.classList.toggle('ham-queue-stalled', stalled);
       stageTrackerQueuePopDraw(nowMs);
@@ -93111,6 +93172,17 @@ function burnAreaChart() {
       // issue lane) and which have none, with the server's reason. A role with
       // no lane is marked so an operator does not grant a role that sits idle.
       const clankerLanes = (hub.clanker_agent_role_lanes || {});
+      // Permitted roles the choice list no longer offers. An ORPHAN is a role
+      // whose agent was removed after it was permitted: it admits nobody and
+      // stays listed, ticked, so it can be cleared (unticking drops its grants
+      // too). Any other permitted role outside the list (the external
+      // hive-doctor role) needs no resident agent.
+      const clankerOrphans = (hub.clanker_agent_orphans && typeof hub.clanker_agent_orphans === 'object') ? hub.clanker_agent_orphans : {};
+      const clankerOrphanRoles = (Array.isArray(clankerOrphans.roles) ? clankerOrphans.roles : []).map(function(r) { return String(r || '').toLowerCase(); });
+      const clankerAvailableSet = clankerAvailable.map(function(r) { return String(r || '').toLowerCase(); });
+      const clankerUnlisted = clankerRoles.filter(function(r) { return r && clankerAvailableSet.indexOf(r) === -1; });
+      const clankerNever = (hub.clanker_agent_roles_never_runnable && typeof hub.clanker_agent_roles_never_runnable === 'object') ? hub.clanker_agent_roles_never_runnable : {};
+      const clankerNeverNames = Object.keys(clankerNever).sort();
       const helpLinksText = (hub.contribute_help_links || []).map(function(l) { return (l.label || '') + ' | ' + (l.url || ''); }).join('\n');
       const privilegedDelegatableRoles = ['ci-maintainer', 'sec-check', 'architect'];
       // Filter modes: 'allow' = only matching pass; 'deny' (default) = matching skipped.
@@ -93250,6 +93322,14 @@ function burnAreaChart() {
                 : ('no work lane - ' + esc(String(lane.reason || 'a ClankeR holding this role would sit idle')));
               return '<label class="clanker-role-option' + (hasLane ? '' : ' clanker-role-nolane') + '"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
             }).join('')}
+            ${clankerUnlisted.map(function(r) {
+              const orphan = clankerOrphanRoles.indexOf(r) !== -1;
+              const note = orphan
+                ? 'agent no longer configured - admits nobody; untick to remove it and its grants'
+                : 'external role with no resident agent (still needs a grant)';
+              return '<label class="clanker-role-option clanker-role-nolane' + (orphan ? ' clanker-role-orphan' : '') + '"' + (orphan ? ' data-clanker-orphan-role="' + esc(r) + '"' : '') + '><input type="checkbox" data-ux-tier="advanced" checked data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
+            }).join('')}
+            ${clankerNeverNames.length === 0 ? '' : '<div class="config-help clanker-help" id="hub-clanker-never-runnable">Never runnable by a ClankeR, whatever is ticked: ' + clankerNeverNames.map(function(r) { return esc(r) + ' (' + esc(String(clankerNever[r] || '')) + ')'; }).join('; ') + '. Every other role follows the agents this hive has configured.</div>'}
           </div>
         </div>
 
@@ -106889,11 +106969,27 @@ function burnAreaChart() {
       };
     }
 
-    // externalVerdictRepoName returns the trimmed owner/name repository, or ''
-    // when the value is not exactly one slash with a segment on each side.
+    // externalVerdictRepoName returns the trimmed grant scope: an owner/name
+    // repository, or the @managed sentinel for every repository this hive
+    // manages. Anything else returns ''.
     function externalVerdictRepoName(value) {
       const repo = String(value || '').trim();
+      if (repo.toLowerCase() === '@managed') return '@managed';
       return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : '';
+    }
+
+    // externalVerdictUncoveredByLogin maps each saved grant's login to the
+    // managed repositories the server reports it does not reach
+    // (external_verdicts.grant_coverage[].uncovered_managed_repos).
+    function externalVerdictUncoveredByLogin(saved) {
+      const out = {};
+      const coverage = (saved && Array.isArray(saved.grant_coverage)) ? saved.grant_coverage : [];
+      coverage.forEach(c => {
+        const login = String((c && c.login) || '').trim().toLowerCase();
+        const repos = (c && Array.isArray(c.uncovered_managed_repos)) ? c.uncovered_managed_repos.map(r => String(r == null ? '' : r).trim()).filter(Boolean) : [];
+        if (login && repos.length) out[login] = repos;
+      });
+      return out;
     }
 
     function externalVerdictsWithGrant(value, login, repos) {
@@ -106972,14 +107068,21 @@ function burnAreaChart() {
       return `<span class="ev-repo-chip" data-repo="${esc(repo)}"><code>${esc(repo)}</code><button type="button" class="ev-repo-chip-x" data-ux-tier="advanced" data-action="gh109" data-arg0="${esc(String(index))}" data-arg1="${esc(repo)}" data-arg-types="s,s" aria-label="Remove repository ${esc(repo)} from this grant">&times;</button></span>`;
     }
 
-    function externalVerdictGrantRowHtml(grant, index) {
+    // A grant with no repositories covers every repository the hive manages,
+    // so the empty cell says so. uncovered is the managed repositories the
+    // saved grant does not reach: an explicit list is never widened by the
+    // hive, so the gap is shown with the two ways to close it.
+    function externalVerdictGrantRowHtml(grant, index, uncovered) {
       const g = grant || {};
       const repos = Array.isArray(g.repos) ? g.repos : [];
+      const missing = Array.isArray(uncovered) ? uncovered : [];
+      const allManaged = repos.length ? '' : '<span class="text-muted ev-grant-all-managed">Every repository this hive manages</span>';
+      const drift = missing.length ? `<p class="config-help ev-grant-drift" role="note">Not covered: ${missing.map(r => `<code>${esc(r)}</code>`).join(', ')}. This hive manages ${missing.length === 1 ? 'this repository' : 'these repositories'}, but the grant does not name ${missing.length === 1 ? 'it' : 'them'}, so reviews there are withheld. Add ${missing.length === 1 ? 'it' : 'them'}, or add <code>@managed</code> to follow every repository this hive manages.</p>` : '';
       return `<tr class="ev-grant-row" data-index="${esc(String(index))}">
               <td><input type="text" class="ev-grant-login" data-ux-tier="advanced" value="${esc(g.login || '')}" placeholder="lower-case GitHub login" spellcheck="false" autocomplete="off" aria-label="Granted GitHub login, lower-case" data-change-action="gh107"></td>
-              <td><div class="ev-repo-chips">${repos.map(r => externalVerdictRepoChipHtml(r, index)).join('')}</div>
+              <td><div class="ev-repo-chips">${repos.map(r => externalVerdictRepoChipHtml(r, index)).join('')}${allManaged}</div>${drift}
                 <div class="ev-repo-add">
-                  <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
+                  <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name or @managed" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name, or @managed for every repository this hive manages" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
                   <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-ux-tier="advanced" data-action="gh111" data-arg0="${esc(String(index))}" data-arg-types="s">add repo</button>
                 </div></td>
               <td class="ev-grant-role" data-role="${esc(g.role || '')}"><code>${esc(g.role || '(none)')}</code></td>
@@ -106995,9 +107098,12 @@ function burnAreaChart() {
       const saved = (rv && rv.external_verdicts) || {};
       const staged = ((_configState.dirty || {}).review || {}).external_verdicts;
       const ev = externalVerdictsNormalized(staged || saved);
-      const rows = ev.grants.map((g, i) => externalVerdictGrantRowHtml(g, i)).join('');
+      // The coverage report describes the saved grants, so it is shown only
+      // while nothing is staged: a staged edit may already have closed the gap.
+      const uncovered = staged ? {} : externalVerdictUncoveredByLogin(saved);
+      const rows = ev.grants.map((g, i) => externalVerdictGrantRowHtml(g, i, uncovered[String(g.login || '').trim().toLowerCase()])).join('');
       return `<div class="settings-subsection" id="rv-external-verdicts">
-          <div class="settings-subsection-title">External review verdicts ${yamlHint('review.external_verdicts.enabled')} ${settingHelpMark('review-swarm', 'configuration', 'External review verdicts', `Lets a reviewer that runs outside the hive record a review verdict, so the Review n/5 counter can advance for it. Off by default. A granted login may record a verdict only for the repositories named on its grant.`)}</div>
+          <div class="settings-subsection-title">External review verdicts ${yamlHint('review.external_verdicts.enabled')} ${settingHelpMark('review-swarm', 'configuration', 'External review verdicts', `Lets a reviewer that runs outside the hive record a review verdict, so the Review n/5 counter can advance for it. Off by default. A granted login may record a verdict only for the repositories its grant covers. A grant with no repositories covers every repository this hive manages.`)}</div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${ev.enabled ? 'on' : ''}" id="rv-external-verdicts-switch" data-ux-tier="advanced" data-action="gh106" role="switch" aria-checked="${ev.enabled ? 'true' : 'false'}"></div>
             <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
@@ -107018,7 +107124,7 @@ function burnAreaChart() {
             <label for="rv-external-verdicts-pr-reviews">Reviews per PR per hour ${yamlHint('review.external_verdicts.pr_reviews_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviews per PR per hour', `How many complete reviews (one verdict per perspective) one PR may receive in an hour: the first full perspective set plus re-reviews of newer heads. Default 3. The per-PR limit is the perspective count times this, or the per-PR limit above when that is larger. Between 1 and 60.`)}</label>
             <input id="rv-external-verdicts-pr-reviews" type="number" min="1" max="60" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_reviews_per_hour == null ? '' : ev.pr_reviews_per_hour))}" placeholder="3" data-change-action="gh112">
           </div>
-          <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
+          <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict only for the repositories its grant covers. A grant with no repositories covers every repository this hive manages, including one added later, and nothing outside that set. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
           <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">
             <thead><tr><th scope="col">Login ${yamlHint('review.external_verdicts.grants[].login')}</th><th scope="col">Repositories ${yamlHint('review.external_verdicts.grants[].repos[]')}</th><th scope="col">Role ${yamlHint('review.external_verdicts.grants[].role')}</th><th scope="col">Actions</th></tr></thead>
             <tbody>${rows || '<tr><td colspan="4" class="text-muted">No grants. Add one to name a reviewer.</td></tr>'}</tbody>
@@ -112360,7 +112466,7 @@ function burnAreaChart() {
             source: '/api/stage-tracker.base_preparation',
             state: Array.isArray(tracker.base_preparation) ? 'observed' : 'unavailable',
             queues: Array.isArray(tracker.base_preparation) ? tracker.base_preparation : null,
-            meaning: 'Preparation ownership/backlog only; not green or approved train seats, and not native queue membership.'
+            meaning: 'Merge-train ownership/backlog only; not green or approved seats, and not native queue membership.'
           };
         } else {
           data.preparation = { state: 'unavailable', reason: `Tracker HTTP ${preparation.status}` };
@@ -117514,7 +117620,7 @@ function burnAreaChart() {
         const index = parseInt(A[0], 10);
         const input = document.getElementById(`ev-grant-repo-${index}`);
         const next = externalVerdictsWithRepo(externalVerdictsCurrent(), index, input ? input.value : '');
-        if (!next) { showToast('Repositories are owner/name, e.g. hivecommons/hive', 'error'); return; }
+        if (!next) { showToast('Repositories are owner/name, e.g. hivecommons/hive, or @managed for every repository this hive manages', 'error'); return; }
         externalVerdictsStage(next, { focus: `#ev-grant-repo-${index}` });
       },
       gh95: function (event, A) {

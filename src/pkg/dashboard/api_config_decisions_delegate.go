@@ -151,6 +151,7 @@ func decisionsDelegateSectionResponse(cfg *config.Config) map[string]interface{}
 		"llm_model_effective":      effectiveModel,
 		"effect_timeout":           strings.TrimSpace(d.EffectTimeout),
 		"effect_timeout_effective": d.EffectTimeoutDuration().String(),
+		"preview_budget_effective": d.PreviewBudgetDuration().String(),
 		"project_repos":            projectRepos,
 	}
 }

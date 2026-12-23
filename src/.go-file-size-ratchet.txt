@@ -65,7 +65,7 @@
 917 pkg/github/app.go
 2265 pkg/github/automerge/automerge_contributor_adopt.go
 1706 pkg/github/automerge/automerge_contributor_lane.go
-1348 pkg/github/automerge/automerge_merge_train.go
+1319 pkg/github/automerge/automerge_merge_train.go
 870 pkg/github/automerge/automerge_stage_human.go
 1848 pkg/github/automerge/automerge_stage_labels.go
 1059 pkg/github/automerge/automerge_sweep.go

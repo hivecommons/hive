@@ -33,12 +33,34 @@ import (
 
 const (
 	// fixRecoverMaxRequeues bounds how often one PR head is put back in the
-	// fix queue after losing its delivery.
-	fixRecoverMaxRequeues = 3
+	// fix queue after losing its delivery. It is the default of
+	// contribute.rework_requeue_max (reworkRequeueMax reads the setting).
+	fixRecoverMaxRequeues = config.DefaultReworkRequeueMax
 	// fixRecoverInterval spaces those requeues, and keeps a PR whose fix
 	// just finished out of the queue until the stage pass has seen the push.
-	fixRecoverInterval = 15 * time.Minute
+	// It is the default of contribute.rework_requeue_interval
+	// (reworkRequeueInterval reads the setting).
+	fixRecoverInterval = config.DefaultReworkRequeueInterval
 )
+
+// reworkRequeueMax is contribute.rework_requeue_max: how many times one PR
+// head is put back in the fix queue after a lost delivery
+// (hivecommons/hive#26249). A hub with no config keeps the default.
+func (h *ContributeWSHub) reworkRequeueMax() int {
+	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
+		return h.server.deps.Config.Contribute.EffectiveReworkRequeueMax()
+	}
+	return fixRecoverMaxRequeues
+}
+
+// reworkRequeueInterval is contribute.rework_requeue_interval: the least time
+// between two hand-outs of one PR head.
+func (h *ContributeWSHub) reworkRequeueInterval() time.Duration {
+	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
+		return h.server.deps.Config.Contribute.EffectiveReworkRequeueInterval()
+	}
+	return fixRecoverInterval
+}
 
 // takeFixRecovery books one requeue of key for head when the budget allows
 // it: never within fixRecoverInterval of the last one, and at most
@@ -56,13 +78,13 @@ func (h *ContributeWSHub) takeFixRecovery(key, head string, now time.Time) bool 
 		return false
 	}
 	st := rec.ReworkRequeue
-	if !st.At.IsZero() && now.Sub(st.At) < fixRecoverInterval {
+	if !st.At.IsZero() && now.Sub(st.At) < h.reworkRequeueInterval() {
 		return false
 	}
 	if st.Head != head || !st.PushChecked {
 		st = stagelabels.ReworkRequeue{Head: head, PushChecked: true}
 	}
-	if st.Count >= fixRecoverMaxRequeues {
+	if st.Count >= h.reworkRequeueMax() {
 		return false
 	}
 	st.Count++
@@ -75,7 +97,7 @@ func (h *ContributeWSHub) takeFixRecovery(key, head string, now time.Time) bool 
 func (h *ContributeWSHub) exhaustFixRecovery(key, head string, now time.Time) {
 	h.fixQueueMu.Lock()
 	defer h.fixQueueMu.Unlock()
-	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: head, Count: fixRecoverMaxRequeues, At: now, PushChecked: true})
+	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: head, Count: h.reworkRequeueMax(), At: now, PushChecked: true})
 }
 
 // holdFixRecovery restarts key's requeue interval: its fix just finished,
@@ -104,7 +126,13 @@ func (h *ContributeWSHub) forgetFixRecoveryLocked(key string) {
 // count booked before the push-access check (no PushChecked flag) does not
 // hold the PR back (hivecommons/hive#25016).
 func fixRecoveryExhausted(rq stagelabels.ReworkRequeue, head string) bool {
-	return rq.PushChecked && rq.Head == head && rq.Count >= fixRecoverMaxRequeues
+	return fixRecoveryExhaustedAt(rq, head, fixRecoverMaxRequeues)
+}
+
+// fixRecoveryExhaustedAt is fixRecoveryExhausted against a given budget, for
+// callers that read contribute.rework_requeue_max (reworkRequeueMax).
+func fixRecoveryExhaustedAt(rq stagelabels.ReworkRequeue, head string, budget int) bool {
+	return rq.PushChecked && rq.Head == head && rq.Count >= budget
 }
 
 // contributorRenudgeInterval is the stage engine's contributor re-nudge
@@ -146,6 +174,13 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 	}
 	// Get all owed PRs from all authors in stage 072.
 	owed := store.ByStage(stagelabels.ReturnedToContributor)
+	// A release is offered at 071 too: a released 071 PR is owed its place
+	// back in the queue, and nothing else here applies to it.
+	for _, ai := range store.ByStage(stagelabels.NeedsAuthor) {
+		if _, released := ai.Record.QueueReleased(""); released {
+			owed = append(owed, ai)
+		}
+	}
 	if len(owed) == 0 {
 		return 0
 	}
@@ -184,6 +219,27 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			// An archived repository is read-only: no relay can push the
 			// rework (hivecommons/hive#24291).
 			h.logArchivedSkipOnce(repo, "pr", ai.Key)
+			continue
+		}
+		if h.restoreReleasedFix(sched, repo, number, ai.Record) {
+			// An operator's release that left the queue before any relay
+			// took it (a restart): back as the same released item, with no
+			// budget spent and no push check, as a release is offered to
+			// any relay (hivecommons/hive#26254).
+			n++
+			continue
+		}
+		if rel, standing := ai.Record.QueueReleased(ai.Record.NudgeHead); standing && !rel.TakenAt.IsZero() {
+			// A release a relay already took is never handed out twice, to
+			// any relay: this branch once re-offered it as ordinary rework,
+			// which left the row naming the earlier relay from the stale
+			// record while another relay worked the item, and that run's
+			// end never reached the record. The row says how the taken run
+			// ended and what to press (Adopt now, or a second release)
+			// (hivecommons/hive#26254).
+			continue
+		}
+		if ai.Record.Stage != stagelabels.ReturnedToContributor {
 			continue
 		}
 		if login != "" && h.fixTakeFor(ctx, c, login, h.canonicalRepoKey(repo), number, ai.Record.Author) == fixTakeNo {
@@ -233,7 +289,7 @@ func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) (s
 		if store != nil {
 			rec, _ = store.Get(key)
 		}
-		if !fixRecoveryExhausted(rec.ReworkRequeue, rec.NudgeHead) {
+		if !fixRecoveryExhaustedAt(rec.ReworkRequeue, rec.NudgeHead, h.reworkRequeueMax()) {
 			return FleetReworkBlockedLostDelivery, time.Time{}
 		}
 		base := rec.LastNudgeAt

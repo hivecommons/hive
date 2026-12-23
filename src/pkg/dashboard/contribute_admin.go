@@ -189,6 +189,9 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 	}
 	return map[string]any{
 		"roles_available": clankerAgentRoleChoices(cfg),
+		// Permitted roles and grants left behind by a removed agent: they
+		// admit nobody and are listed so an operator can clear them.
+		"orphans":         cfg.ClankerAgentOrphans(),
 		"roles_permitted": permitted,
 		"role_floors":     floors,
 		"grants":          grants,
@@ -433,7 +436,12 @@ func (s *Server) handleContributorAgentRole(w http.ResponseWriter, r *http.Reque
 	if role == "" {
 		role = normalizeAgentRole(req.Role)
 	}
-	if role == "" || role == "none" {
+	if role == "unassigned" {
+		// hivecommons/hive#26279: remove the owner assignment. With nothing
+		// assigned, each relay's own HIVE_AGENT_ROLE applies again at its
+		// next connect. "none" below still forces general work.
+		p.AssignedAgentRole = ""
+	} else if role == "" || role == "none" {
 		p.AssignedAgentRole = "none"
 	} else {
 		// Server-side allowlist: only roles the hive actually exposes as
