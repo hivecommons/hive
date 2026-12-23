@@ -692,7 +692,9 @@ between. Two mechanisms close that gap
   the repo's open PRs (once per repo per sweep, cached for a minute) and
   parses each title/body with the claim ledger's closing-keyword grammar
   (`Fixes|Closes|Resolves #N`; a `Refs #N` is not a fix). When an open PR
-  links the issue, the claim is skipped, the issue is labelled
+  links the issue (a draft or `do-not-merge` PR is not counted, so it
+  neither skips the claim nor keeps the label; hivecommons/hive#25907),
+  the claim is skipped, the issue is labelled
   `has-open-pr` (created on first use; never re-added), the refusal is
   logged as `claim skipped: open PR already linked` with the PR number, URL
   and author, and the tracker's withheld list shows *An open pull request
@@ -700,7 +702,7 @@ between. Two mechanisms close that gap
   (reason `open_pr_linked`). The label comes off once the PR is gone: the
   issue stage-label sweep asks the same listing for every open issue
   wearing it and, when the listing succeeds and no open PR links the issue
-  any more (the PR merged or closed), removes it in the same write as the
+  any more (the PR merged, closed, turned draft or was marked do-not-merge), removes it in the same write as the
   stage, with no comment. A failed listing keeps it, and with the guard off
   the sweep leaves it alone. The hive removes it once per linking PR: if it
   comes back while still no PR links the issue, another writer owns it and
