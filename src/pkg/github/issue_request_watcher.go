@@ -2515,8 +2515,16 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 		fileSetTwin = scan.fileSet
 		componentTwin, componentPath, componentCount = scan.component, scan.componentPath, scan.componentCount
 		openComponent, openComponentOldest = scan.componentCounts, scan.componentOldest
-		if req.SkipSharedPathFold || findingBreaksBuild(title, body) {
+		if req.SkipSharedPathFold {
 			fileSetTwin, componentTwin, openComponent = nil, nil, nil
+		} else if findingBreaksBuild(title, body) {
+			componentTwin, openComponent = nil, nil
+			// Only a repeated decision park keeps its parked twin (#26428):
+			// the new issue would be parked too, so filing it would not make
+			// the breakage claimable.
+			if fileSetTwin != nil && c.foldTargetEligible(fileSetTwin, originLabel) {
+				fileSetTwin = nil
+			}
 		}
 	}
 
@@ -3153,7 +3161,9 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 // issue lands where nobody works it: an outreach issue that asks an admin to
 // edit repo topics cites the files it describes, but no PR closes it. Either
 // would hide a code-change finding, so such issues neither take folds nor
-// count toward a component stream. originLabel is the request's provenance
+// count toward a component stream. The one exception is the exact file-set
+// fold of a request that is itself a decision park (parkedAskTwin, #26428).
+// originLabel is the request's provenance
 // label; only an agent/<lane> origin is compared against the target's lane.
 func (c *Client) foldTargetEligible(is *gh.Issue, originLabel string) bool {
 	park := c.needsDecisionLabel()
