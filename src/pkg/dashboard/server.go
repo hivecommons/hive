@@ -188,6 +188,10 @@ type Server struct {
 	// first estimate (stage_tracker_merge_train.go).
 	mergeTrains mergeTrainMemory
 
+	// stackLedgerRead dedupes the merge-train stack ledger read error to one
+	// line an hour (stage_tracker_merge_train_stack.go).
+	stackLedgerRead stackLedgerReadMemo
+
 	// chatGroundedInflight caps concurrent grounded chat turns
 	// (api_chat_grounded.go); created lazily by chatGroundedSlots.
 	chatGroundedOnce     sync.Once

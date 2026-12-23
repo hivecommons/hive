@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"sync"
 	"time"
 )
 
@@ -65,16 +66,45 @@ type StageTrackerMergeTrainStack struct {
 	HeadsPerMerged float64 `json:"heads_per_merged"`
 }
 
+// stackLedgerReadMemo remembers the last ledger read error between tracker
+// builds, so a state volume that stays unreadable says so once an hour
+// instead of once per poll (the same discipline the hourly "merge train
+// stalled" line keeps, stage_tracker_merge_train_eta.go).
+type stackLedgerReadMemo struct {
+	mu      sync.Mutex
+	lastAt  time.Time
+	lastErr string
+}
+
+// due reports whether this error deserves a log line now: the first time it
+// appears, a different error, or the same one back after an hour.
+func (m *stackLedgerReadMemo) due(err error, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err.Error() == m.lastErr && now.Sub(m.lastAt) < time.Hour {
+		return false
+	}
+	m.lastAt, m.lastErr = now, err.Error()
+	return true
+}
+
 // stageTrackerMergeTrainStacks reads the durable stack ledgers and projects
 // them with the live settings. A reader that is absent or unreadable yields
 // no stacks: the readout is evidence, never a guess, and a hive without a
-// state volume has none.
+// state volume has none. An unreadable one still gets one line an hour
+// naming the error, so an operator sees why the blocks vanished.
 func (s *Server) stageTrackerMergeTrainStacks(now time.Time) []StageTrackerMergeTrainStack {
 	if s == nil || s.deps == nil || s.deps.MergeTrainStacks == nil || s.deps.Config == nil {
 		return nil
 	}
 	ledgers, err := s.deps.MergeTrainStacks()
-	if err != nil || len(ledgers) == 0 {
+	if err != nil {
+		if s.stackLedgerRead.due(err, now) && s.logger != nil {
+			s.logger.Warn("merge train stack readout unavailable: reading the ledgers failed", "error", err)
+		}
+		return nil
+	}
+	if len(ledgers) == 0 {
 		return nil
 	}
 	cfg := s.deps.Config.AutoMerge.MergeTrain.Stack

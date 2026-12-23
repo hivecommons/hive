@@ -140,7 +140,10 @@
       const nEl = chip.querySelector('.ham-queue-n');
       let count = String(n);
       if (_stageTrackerPreparationQueues.length) count = n + ' train PRs · ' + (prepUnknown ? 'merge train unknown' : prepSummary);
-      if (stackCount) count += (count === String(n) ? '' : ' · ') + stackCount + (stackCount === 1 ? ' stack' : ' stacks');
+      // The separator is unconditional: with no train PRs the count is the
+      // bare "0", and dropping the separator there glued the stack count to
+      // it ("01 stack").
+      if (stackCount) count += ' · ' + stackCount + (stackCount === 1 ? ' stack' : ' stacks');
       if (nEl && nEl.textContent !== count) nEl.textContent = count;
       const title = (trains.length ? 'Merge queue: ' + n + ' PRs in ' + trains.length + (trains.length === 1 ? ' train' : ' trains') + (stalled ? ' · stalled' : '') : 'Merge queue: no ready train') + (_stageTrackerPreparationQueues.length ? ' · merge train: ' + (prepUnknown ? 'state unknown' : prepSummary + ' (not readiness; excludes inactive tickets)') : '') + (stackCount ? ' · ' + stackCount + (stackCount === 1 ? ' base tested as a stack' : ' bases tested as a stack') : '');
       if (chip.title !== title) chip.title = title;

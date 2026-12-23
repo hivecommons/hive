@@ -2,7 +2,9 @@ package dashboard
 
 import (
 	"errors"
+	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,5 +106,48 @@ func TestStageTrackerMergeTrainStacksWithoutReader(t *testing.T) {
 	}
 	if got := s.stageTrackerMergeTrainStacks(time.Now()); got != nil {
 		t.Fatalf("readout on unreadable state: %+v", got)
+	}
+}
+
+// TestStageTrackerMergeTrainStacksReadErrorLoggedHourly: an operator whose
+// state volume goes unreadable gets one line an hour naming the error — the
+// blocks vanish either way, but not silently.
+func TestStageTrackerMergeTrainStacksReadErrorLoggedHourly(t *testing.T) {
+	var buf lockedBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	s := covApiServer(t)
+	s.logger = slog.Default()
+	s.deps.MergeTrainStacks = func() ([]automerge.MergeTrainStackLedger, error) {
+		return nil, errors.New("open /data/merge-train-stacks: permission denied")
+	}
+	for i, at := range []time.Time{now, now.Add(10 * time.Second), now.Add(time.Minute)} {
+		if got := s.stageTrackerMergeTrainStacks(at); got != nil {
+			t.Fatalf("readout on unreadable state: %+v", got)
+		}
+		if n := strings.Count(buf.String(), "merge train stack readout unavailable"); n != 1 {
+			t.Fatalf("lines after %d polls = %d, want 1:\n%s", i+1, n, buf.String())
+		}
+	}
+	if !strings.Contains(buf.String(), "permission denied") {
+		t.Fatalf("line names no error: %s", buf.String())
+	}
+	// The hour past, the same error says so again; a different one does at once.
+	s.stageTrackerMergeTrainStacks(now.Add(61 * time.Minute))
+	if n := strings.Count(buf.String(), "merge train stack readout unavailable"); n != 2 {
+		t.Fatalf("lines after the hour = %d, want 2:\n%s", n, buf.String())
+	}
+	s.deps.MergeTrainStacks = func() ([]automerge.MergeTrainStackLedger, error) {
+		return nil, errors.New("read /data/merge-train-stacks/aa: is a directory")
+	}
+	s.stageTrackerMergeTrainStacks(now.Add(62 * time.Minute))
+	if n := strings.Count(buf.String(), "merge train stack readout unavailable"); n != 3 {
+		t.Fatalf("a new error must log at once: %d lines:\n%s", n, buf.String())
+	}
+	if !strings.Contains(buf.String(), "is a directory") {
+		t.Fatalf("line names no error: %s", buf.String())
 	}
 }
