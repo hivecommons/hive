@@ -29,8 +29,10 @@ func TestRebaseInHandOnlyWhileTheLoopHasTheHead(t *testing.T) {
 		want   bool
 	}{
 		"no rebase record":  {nil, false},
-		"attempt under way": {&StageTrackerRebase{Attempt: 1, Max: 2}, true},
-		"last attempt out":  {&StageTrackerRebase{Attempt: 2, Max: 2}, true},
+		"attempt under way": {&StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true}, true},
+		"last attempt out":  {&StageTrackerRebase{Attempt: 2, Max: 2, Delivered: true}, true},
+		// hivecommons/hive#26488: counted, but no worker was handed it.
+		"attempt queued":    {&StageTrackerRebase{Attempt: 1, Max: 2}, false},
 		"loop gave up":      {&StageTrackerRebase{Attempt: 2, Max: 2, Exhausted: true}, false},
 	} {
 		if got := stageTrackerRebaseInHand(StageTrackerItem{Rebase: tc.rebase}); got != tc.want {
@@ -97,14 +99,14 @@ func TestPushedHeadTheAuthorOwesDoesNotHoldTheLane(t *testing.T) {
 func TestExhaustedRebaseHoldsNothing(t *testing.T) {
 	// The loop still has the head: held, whoever owes the next move.
 	rebasing := owedFixture()
-	rebasing.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2}
+	rebasing.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true}
 	stageTrackerApplyReworkOwedBy(&rebasing)
 	if !stageTrackerReworkHeld(rebasing) {
 		t.Fatal("a pushed head the hive is rebasing must stay held")
 	}
 	reasked := owedFixture()
 	reasked.Rework.Reasked = true
-	reasked.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2}
+	reasked.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true}
 	if !stageTrackerReworkHeld(reasked) {
 		t.Fatal("a re-asked head the hive is rebasing must stay held")
 	}
@@ -118,7 +120,7 @@ func TestExhaustedRebaseHoldsNothing(t *testing.T) {
 	conflict := owedFixture()
 	conflict.Reason = "conflicting"
 	conflict.ReviewActivity = &StageTrackerActivity{Head: conflict.Head, State: "unassigned"}
-	conflict.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2}
+	conflict.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true}
 	stageTrackerApplyReworkOwedBy(&conflict)
 	if conflict.Rework.OwedBy != reworkOwedByHiveReviewer {
 		t.Fatalf("conflict the hive is rebasing: owed_by = %q, want %q", conflict.Rework.OwedBy, reworkOwedByHiveReviewer)
@@ -133,7 +135,7 @@ func TestExhaustedRebaseHoldsNothing(t *testing.T) {
 	}
 	// Re-asked conflict: the hive's while rebasing, the author's once it gave up.
 	conflict.Rework.Reasked = true
-	conflict.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2}
+	conflict.Rebase = &StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true}
 	stageTrackerApplyReworkOwedBy(&conflict)
 	if conflict.Rework.OwedBy != reworkOwedByHiveReviewer {
 		t.Fatalf("re-asked conflict the hive is rebasing: owed_by = %q, want %q", conflict.Rework.OwedBy, reworkOwedByHiveReviewer)

@@ -88,7 +88,7 @@ func TestStageTrackerReworkOwedByAuthorOnceReasked(t *testing.T) {
 	// A conflict the hive is rebasing stays the hive's move even after a
 	// re-ask; with nobody rebasing it is the author's.
 	rebasing := reaskedFixture()
-	rebasing.Reason, rebasing.Rebase = "conflicting", &StageTrackerRebase{Attempt: 1, Max: 2}
+	rebasing.Reason, rebasing.Rebase = "conflicting", &StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true}
 	stageTrackerApplyReworkOwedBy(&rebasing)
 	if rebasing.Rework.OwedBy != reworkOwedByHiveReviewer {
 		t.Fatalf("re-asked conflict the hive rebases: owed_by = %q, want %q", rebasing.Rework.OwedBy, reworkOwedByHiveReviewer)
