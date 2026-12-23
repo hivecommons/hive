@@ -1565,6 +1565,13 @@ hive-authored row, since there is no author relay to keep it for.
   Not offered at all: a fork the hive cannot push, a superseded PR, and a row
   that waits on a person or a dependency (`needs-human`, `needs-decision`,
   `blocked`, a draft).
+- **A pushed head follows its CI.** The row's `push` stays `pushed` until the
+  head changes, so it does not mean checks are running. While they run the row
+  is withheld as in CI. Once they have all finished (Prow's `tide` status is a
+  merge gate, not a check) the row is offered when the pushed head is red, has
+  changes requested on it, or was returned to rework after the push; otherwise
+  it is withheld as waiting for the hive's review
+  ([#26558](https://github.com/hivecommons/hive/issues/26558)).
 - **What is withheld, by name.** A row something else has in hand stays in the
   lane's `withheld` list as `in_flight` with the reason in `detail`: checks
   still running on the head, an operator hold, a rebase attempt a delivered
