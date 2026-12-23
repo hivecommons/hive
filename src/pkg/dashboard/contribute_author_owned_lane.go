@@ -127,8 +127,8 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
 				item.ClaimedBy = claim.Holder
-				item.ClaimedSince = claim.ClaimedAt
-				item.ClaimExpiresAt = claim.ExpiresAt
+				item.ClaimedSince = laneClaimWireTime(claim.ClaimedAt)
+				item.ClaimExpiresAt = laneClaimWireTime(claim.ExpiresAt)
 			}
 		}
 		items = append(items, item)
