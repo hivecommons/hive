@@ -543,7 +543,7 @@ func (h *ContributeWSHub) recordCompletionPRClaim(task *WSTaskAssign, prURL, use
 		return
 	}
 	claim := ghpkg.IssueClaim{Repo: task.Repo, Issue: task.Number, PRRepo: ref.FullName(), PRNumber: ref.Number,
-		PRURL: prURL, PRAuthor: username, PRState: ghpkg.PRStateOpen, ExternalAuthor: true}
+		PRURL: prURL, PRAuthor: username, PRState: ghpkg.PRStateOpen, ExternalAuthor: true, NeverMerges: pr.NeverMerges}
 	if err := h.server.deps.RecordIssueClaim(claim); err != nil {
 		h.logger.Warn("[claims] recording completion PR claim failed",
 			"repo", task.Repo, "issue", task.Number, "pr_url", prURL, "error", err.Error())
