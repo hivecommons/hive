@@ -83,7 +83,7 @@ POST /api/saas/hives/{id}/switch-branch
 
 The hive's image is set to `ghcr.io/hivecommons/hive:stable` (via kubectl for reachable hosted spokes, or delivered on the next heartbeat otherwise). The switch is considered complete when the spoke's heartbeat reports an image ref whose tag matches the channel ([#3761](https://github.com/hivecommons/hive/pull/3761)).
 
-Because a channel tag is a moving (mutable) tag, a channel-tracking hive gets the same floating-tag auto-upgrade treatment as a `-latest` branch tag: upgrades roll the pod but keep the `:stable` image string rather than pinning a SHA ([#3757](https://github.com/hivecommons/hive/pull/3757)).
+Because a channel tag is a moving (mutable) tag, a channel-tracking hive gets the same floating-tag auto-upgrade treatment as a `-latest` branch tag: spoke-delivered upgrades pin the roll to the target's immutable per-SHA image rather than rolling on the moving `:stable` tag, so tag churn cannot livelock a rollout ([#26212](https://github.com/hivecommons/hive/issues/26212)); the hub still tracks the hive's channel.
 
 </details>
 
@@ -148,7 +148,7 @@ The hive's tracked channel is stored hub-side in the per-hive metadata record (`
 
 ## Spoke navbar badge
 
-A spoke running a channel image shows both delivery dimensions in its own dashboard version badge: for example, `a1b2c3d · stable (v6) · floating`. The linked short SHA identifies the running build, `stable (v6)` identifies the release channel and built-from branch, and `floating` confirms that the Deployment follows a mutable tag. `candidate` and `edge` are displayed the same way when reported by the backend. A branch tag such as `v6-latest` renders as `a1b2c3d · v6 · floating`, while a SHA tag or digest pin renders as `a1b2c3d · v6 · pinned`.
+A spoke running a channel image shows both delivery dimensions in its own dashboard version badge: for example, `a1b2c3d · stable (v6) · floating`. The linked short SHA identifies the running build, `stable (v6)` identifies the release channel and built-from branch, and `floating` confirms that the Deployment follows a mutable tag (typically only between a channel switch and the first upgrade: after an upgrade a channel follower sits on a per-SHA tag and renders as `a1b2c3d · v6 · pinned`). `candidate` and `edge` are displayed the same way when reported by the backend. A branch tag such as `v6-latest` renders as `a1b2c3d · v6 · floating`, while a SHA tag or digest pin renders as `a1b2c3d · v6 · pinned`.
 
 The tooltip includes the running SHA, channel when present, built-from branch, authoritative Deployment image ref, and tracking mode. The spoke derives both channel and tracking mode server-side from its cached in-cluster Deployment image lookup; browser code does not infer mutability from tag strings. If the Deployment cannot be read (for example, during a plain `docker run`) or its image ref is malformed, the badge says `tracking unknown` and the API does not expose the untrusted ref. This preserves the distinction between unknown provenance and an intentional pin. The channel portion was introduced by [#3762](https://github.com/hivecommons/hive/pull/3762); the tracking detail is specified by [#6321](https://github.com/hivecommons/hive/issues/6321).
 

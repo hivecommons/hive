@@ -157,3 +157,29 @@ func TestUpgradeChannelTagFor_RejectsNonChannel(t *testing.T) {
 		t.Errorf("upgradeChannelTagFor = %q, want edge", got)
 	}
 }
+
+// A target that is not a per-SHA tag cannot be pinned. A follower on the
+// channel tag keeps the historical annotate-on-channel-tag roll; a follower
+// on a SHA tag is left to the caller (handled=false).
+func TestUpgradeSelfOnChannelTag_NonSHATarget(t *testing.T) {
+	t.Run("channel tag annotates", func(t *testing.T) {
+		patches := fakeSelfDeployment(t, "ghcr.io/hivecommons/hive:stable")
+		handled, _, err := upgradeSelfOnChannelTag(slog.Default(), "ghcr.io/hivecommons/hive:stable", "stable", "not-a-sha")
+		if err != nil || !handled {
+			t.Fatalf("handled=%v err=%v, want handled with no error", handled, err)
+		}
+		if joined := strings.Join(*patches, "\n"); !strings.Contains(joined, selfUpgradeTargetAnnotation) {
+			t.Errorf("patches = %s, want the target annotation on the channel-tag roll", joined)
+		}
+	})
+	t.Run("sha tag falls through", func(t *testing.T) {
+		patches := fakeSelfDeployment(t, "ghcr.io/hivecommons/hive:bf3c61a")
+		handled, needsRestart, err := upgradeSelfOnChannelTag(slog.Default(), "ghcr.io/hivecommons/hive:bf3c61a", "stable", "not-a-sha")
+		if err != nil || handled || needsRestart {
+			t.Fatalf("handled=%v needsRestart=%v err=%v, want unhandled", handled, needsRestart, err)
+		}
+		if len(*patches) != 0 {
+			t.Errorf("patches = %v, want none", *patches)
+		}
+	})
+}
