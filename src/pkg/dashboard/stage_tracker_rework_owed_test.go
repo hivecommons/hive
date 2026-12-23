@@ -32,8 +32,8 @@ func TestRebaseInHandOnlyWhileTheLoopHasTheHead(t *testing.T) {
 		"attempt under way": {&StageTrackerRebase{Attempt: 1, Max: 2, Delivered: true}, true},
 		"last attempt out":  {&StageTrackerRebase{Attempt: 2, Max: 2, Delivered: true}, true},
 		// hivecommons/hive#26488: counted, but no worker was handed it.
-		"attempt queued":    {&StageTrackerRebase{Attempt: 1, Max: 2}, false},
-		"loop gave up":      {&StageTrackerRebase{Attempt: 2, Max: 2, Exhausted: true}, false},
+		"attempt queued": {&StageTrackerRebase{Attempt: 1, Max: 2}, false},
+		"loop gave up":   {&StageTrackerRebase{Attempt: 2, Max: 2, Exhausted: true}, false},
 	} {
 		if got := stageTrackerRebaseInHand(StageTrackerItem{Rebase: tc.rebase}); got != tc.want {
 			t.Fatalf("%s: in hand = %v, want %v", name, got, tc.want)
