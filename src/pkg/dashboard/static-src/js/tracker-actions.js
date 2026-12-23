@@ -2072,6 +2072,7 @@
         const keys = stageTrackerPendingKeys(it, rows);
         const pend = stageTrackerSetPending(keys, stageTrackerActingCaption(id, it));
         pending.push(pend);
+        if (typeof stageTrackerDecisionMark === 'function' && stageTrackerDecisionMark(id, keys)) pend.marked = keys;
         stageTrackerClearActionFailure(it);
         try {
           let r = await fetch(req.url, { method: req.method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body) });
@@ -2098,7 +2099,7 @@
             data = await stageTrackerAwaitDelegated(req.url, data);
           }
           if (req.poll) {
-            if (!stageTrackerDelegatedDone(data)) throw new Error('still deciding — check the row shortly');
+            if (!stageTrackerDelegatedDone(data)) throw Object.assign(new Error('still deciding — check the row shortly'), { deciding: true });
             if (data.status === 'failed') throw new Error(data.error || 'the hive could not decide');
           }
           if (req.once) once[req.url] = data;
@@ -2118,6 +2119,7 @@
           // the tracker's to show, so "Approving…" must not linger beside
           // the ✓ waiting for it (#15103).
           if (result.action === 'refused') stageTrackerNoteActionFailure(it, id, result.outcome || 'refused');
+          if (pend.marked && (result.action === 'refused' || result.action === STAGE_TRACKER_ACTION_NO_EFFECT)) stageTrackerDecisionUnmark(keys);
           if (result.action === STAGE_TRACKER_ACTION_NOOP || result.action === STAGE_TRACKER_ACTION_NO_EFFECT || result.action === 'refused' || result.action === 'approved' || result.action === 'watched' || result.action === 'unwatched' || result.action === 'dispatched') stageTrackerClearPending(pend);
           else {
             if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(pend, result, stageTrackerItemByKey(_stageTracker, stageTrackerTargetKey(result.target)));
@@ -2132,12 +2134,14 @@
           // An issue decided per PR: one toast per PR as well, each on its
           // own sub-row (hivecommons/hive#15009).
           for (const sub of stageTrackerDelegatedSubResults(it, data)) {
-            if (sub.result.action !== STAGE_TRACKER_ACTION_NOOP && sub.result.action !== 'error') { const sp = stageTrackerSetPending([stageTrackerItemKey(sub.item)], stageTrackerActingCaption('decide:delegate')); pending.push(sp); if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(sp, sub.result, sub.item); stageTrackerArmPending(sp, sub.result.target); }
+            if (sub.result.action !== STAGE_TRACKER_ACTION_NOOP && sub.result.action !== 'error') { const sp = stageTrackerSetPending([stageTrackerItemKey(sub.item)], stageTrackerActingCaption('decide:delegate')); pending.push(sp); if (typeof stageTrackerDecisionMark === 'function' && stageTrackerDecisionMark('decide:delegate', sp.keys)) sp.marked = sp.keys.slice(); if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(sp, sub.result, sub.item); stageTrackerArmPending(sp, sub.result.target); }
             if (items.length <= STAGE_TRACKER_RESULT_TOAST_MAX) toasts.push(stageTrackerResultToast(sub.result, sub.item, { id: 'decide:delegate', rowRef: stageTrackerRefOf(sub.item) }));
           }
         } catch (e) {
           const error = e && e.message ? e.message : 'network error';
           results.push({ item: it, ok: false, error });
+          // Still deciding is not a failure: the row keeps waiting.
+          if (pend.marked && !(e && e.deciding)) stageTrackerDecisionUnmark(keys);
           stageTrackerClearPending(pend);
           stageTrackerNoteActionFailure(it, id, stageTrackerActionLabel(id) + ' failed: ' + error);
           if (items.length <= STAGE_TRACKER_RESULT_TOAST_MAX) toasts.push(stageTrackerResultToast(stageTrackerErrorResult(id, it, error), it, { id, rowRef: stageTrackerRefOf(it) }));
@@ -2879,7 +2883,7 @@
       }
       if (!picked) return null;
       if (picked.merge) {
-        await stageTrackerRunActions(items, picked.merge, { comment: '', chosen: picked.chosen }, items);
+        await stageTrackerRunActions(items, picked.merge, { comment: '', chosen: picked.chosen }, rows || items);
         return null;
       }
       return { chosen: picked.chosen };
@@ -3302,7 +3306,7 @@
     // Keys that read "acting…": the clicked row(s) and the item acted on.
     function stageTrackerPendingKeys(item, rows) {
       const keys = [stageTrackerItemKey(item)];
-      for (const r of (rows || [])) { const k = stageTrackerItemKey(r); if (keys.indexOf(k) < 0 && (k === keys[0] || stageTrackerDecisionTargetKey(r) === keys[0])) keys.push(k); }
+      for (const r of (rows || [])) { const k = stageTrackerItemKey(r); if (keys.indexOf(k) < 0 && (k === keys[0] || stageTrackerDecisionTargetKey(r) === keys[0] || (typeof stageTrackerSimpleSpeaksFor === 'function' && stageTrackerSimpleSpeaksFor(r, keys[0])))) keys.push(k); }
       return keys;
     }
     function stageTrackerDecisionTargetKey(row) { const t = typeof stageTrackerDecisionTarget === 'function' ? stageTrackerDecisionTarget(row) : null; return t ? stageTrackerItemKey(t) : ''; }
@@ -3376,6 +3380,7 @@
     // keeps its caption and a re-rendered one gets it back.
     function stageTrackerPendingSync(el) {
       if (!el || typeof el.querySelectorAll !== 'function') return;
+      if (typeof stageTrackerDecisionMarkSync === 'function') stageTrackerDecisionMarkSync(el);
       const want = {}, busy = {};
       for (const p of _stageTrackerPending) for (const k of p.keys) { want[k] = p.caption; if (p.busy) busy[k] = p; }
       const nodes = Array.from(el.querySelectorAll('[data-ham-key], [data-ham-sub-key]'));
