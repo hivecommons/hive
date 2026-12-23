@@ -657,7 +657,7 @@ while a lock is busy, `warn` for 24 hours after a replacement or while a
 replacement cannot be done. The same bounded wait (10 seconds) and reporting
 apply to the other state lock files that go through `pkg/filelock`: the lane
 claim ledger (2 seconds), bead stores, merge lane records, review evidence,
-base preparation, the mutation claim ledger, retro lessons, the doctor ledger
+the `base-preparation` store, the mutation claim ledger, retro lessons, the doctor ledger
 and the hivectl profiles file. Those are not replaced automatically.
 
 ## Existing merge train visibility

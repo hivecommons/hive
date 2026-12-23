@@ -1659,7 +1659,7 @@ requests already waiting for an update first, longest-open first). Three
 details differ from a listed repository, all because GitHub itself refuses
 the stale head: a head the App cannot update parks instead of merging as
 tested, a changelog-only base move still refreshes, and a ready successor
-never passes the preparing head.
+never passes the head being refreshed.
 
 Each lane's updates are also bounded per repository and sweep by
 `auto_merge.branch_updates.max_per_repo_per_sweep` (default 5); a pull
@@ -1778,7 +1778,7 @@ keep the front from being refreshed over and over
 - *The owner waits for a busy destination guard.* The guard that serializes
   final admission per destination is a try-lock: a PR evaluated while another
   lane holds it is skipped with `base-refresh:merge-guard`. For the
-  preparation owner that skip cost a whole pass, so the owner alone retries
+  refresh owner that skip cost a whole pass, so the owner alone retries
   every 250 ms for up to 20 seconds; it reads nothing about the PR until it
   holds the guard. Every other PR still fails at once. If the guard stays
   busy the owner is skipped as before and INFO `automerge base preparation
