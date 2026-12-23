@@ -506,6 +506,39 @@ func TestNoProgressIsVisibleOnTheTrackerRow(t *testing.T) {
 	s.stageTrackerApplyLaneNoProgress(nil)
 }
 
+// A hive-authored rework row (stage 070) carries no adoption pill, so the
+// caption is where the give-up is told — the visibility cue the stage-labels
+// doc promises for it. An author-owned row at 070 is not lane work (the
+// author-owned lane carries 072 rows) and stays unmarked.
+func TestNoProgressHiveAuthoredRowTellsItInTheCaption(t *testing.T) {
+	s := noProgressFixtureServer(t)
+	claims := s.clankerLaneClaims()
+
+	hive := noProgressFixtureRow(true)
+	hive.Stage = stagelabels.Fixing.Number()
+	hive.StageLabel = "stage/070-fixing"
+	hive.AuthorKind = authorKindHive
+	s.stageTrackerApplyLaneNoProgress(&hive)
+	if hive.Caption != "" {
+		t.Fatalf("a head the lane still offers must not be marked: %q", hive.Caption)
+	}
+
+	noProgressTurn(t, claims, "clubanderson#farm-1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	noProgressTurn(t, claims, "clubanderson#farm-2", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	s.stageTrackerApplyLaneNoProgress(&hive)
+	if !strings.Contains(hive.Caption, "2 clanker turns ended on this head without a push") || !strings.Contains(hive.Caption, "a person decides") {
+		t.Fatalf("caption = %q, want the give-up told in the caption", hive.Caption)
+	}
+
+	owned := noProgressFixtureRow(true)
+	owned.Stage = stagelabels.Fixing.Number()
+	owned.StageLabel = "stage/070-fixing"
+	s.stageTrackerApplyLaneNoProgress(&owned)
+	if owned.Caption != "" {
+		t.Fatalf("an author-owned 070 row is not lane work and must stay unmarked: %q", owned.Caption)
+	}
+}
+
 // End to end over the HTTP surface a farm worker uses: two claim / release
 // rounds with no head on an author-owned rework row, then the lane withholds
 // it by name and the claim endpoint refuses it.

@@ -258,15 +258,18 @@ func stageTrackerLaneNoProgressText(rec clankerLaneNoProgress) string {
 }
 
 // stageTrackerApplyLaneNoProgress makes the lane's give-up visible on the
-// author-owned rework row it applies to: the adoption pill says the shared
-// lane stopped offering the head and why, instead of only losing its "offered
-// to any free clanker" wording. The lane and the row read the same record, so
-// a withheld no_progress row and a silent board cannot coexist.
+// rework row it applies to: the adoption pill says the shared lane stopped
+// offering the head and why, instead of only losing its "offered to any free
+// clanker" wording. The row is an author-owned 072 row or one of the
+// hive-authored rework rows the same lane carries (a 070 row carries no
+// adoption pill, so its caption tells the give-up — the stage-labels doc
+// promises exactly that). The lane and the row read the same record, so a
+// withheld no_progress row and a silent board cannot coexist.
 func (s *Server) stageTrackerApplyLaneNoProgress(it *StageTrackerItem) {
 	if s == nil || it == nil || it.Kind != "pr" {
 		return
 	}
-	if !stageTrackerAuthorOwnedLaneStage(it.Stage) || !s.authorOwnedReworkItem(*it) {
+	if !(stageTrackerAuthorOwnedLaneStage(it.Stage) && s.authorOwnedReworkItem(*it)) && !s.hiveAuthoredLaneRow(*it) {
 		return
 	}
 	rec, exhausted := s.clankerLaneClaims().noProgressExhaustedAnyRole(it.Repo, it.Number, it.Head)
