@@ -253,3 +253,129 @@
       root.hidden = !html;
       setIfChanged(root, html);
     }
+
+    /* ---- early merge trains rail ------------------------------------------
+       The per-train view of the early head comparison (hivecommons/hive
+       #26250, drawn by #26260): the payload's head_overlap.repos[].trains[],
+       members in merge order with their heads, the rebases a sibling's merge
+       caused and the time since the first head, the consolidation signal,
+       and the merged_in_train / merged_solo comparison behind the two
+       numbers the trains exist to cut — heads per merged PR and minutes
+       from first head to merge. Beside the GitHub merge queues it says what
+       the queue cannot yet: which PRs still at CI or review will force each
+       other to rebase. Pure, like the queue rail above it. */
+    // Pure: one number at one decimal, trailing zero dropped.
+    function stageTrackerHeadTrainsNum(x) {
+      const n = Number(x);
+      if (!Number.isFinite(n)) return '0';
+      return String(Math.round(n * 10) / 10);
+    }
+    // Pure: the repos of the payload's head_overlap the repo filter keeps.
+    // A train's repo is the qualified name; the filter may carry the short
+    // one the rows use.
+    function stageTrackerHeadTrainsRepos(data, repoFilter) {
+      const summary = data && data.head_overlap;
+      const repos = summary && Array.isArray(summary.repos) ? summary.repos.filter(r => r && typeof r === 'object') : [];
+      const want = String(repoFilter || '').toLowerCase();
+      return repos.filter(r => !want || !r.repo || String(r.repo).toLowerCase() === want || String(r.repo).toLowerCase().endsWith('/' + want));
+    }
+    // Pure: one train's member line — "#12 · ready · priority · 2 heads ·
+    // 1 rebase after a sibling merged · first head 3h ago".
+    function stageTrackerHeadTrainsMemberLine(m, url, nowMs) {
+      const parts = [];
+      if (m.ready) parts.push('ready');
+      if (Number(m.priority) > 0) parts.push('priority');
+      parts.push((Number(m.heads) || 0) + (Number(m.heads) === 1 ? ' head' : ' heads'));
+      const rebases = Number(m.sibling_rebases) || 0;
+      if (rebases) parts.push(rebases + (rebases === 1 ? ' rebase' : ' rebases') + ' after a sibling merged');
+      if (m.first_head_at) parts.push('first head ' + stageTrackerNativeAge(m.first_head_at, nowMs) + ' ago');
+      const label = '#' + (Number(m.number) || 0);
+      const name = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : esc(label);
+      return `<li><span class="ham-native-entry">${name}</span><span class="ham-merged-meta">${esc(parts.join(' · '))}</span></li>`;
+    }
+    // Pure: a train's consolidation signal in words — "consolidation
+    // candidate: same issue #45 · same author kind hive · 62% of files
+    // shared (5 of 8) · 2 of 3 pairs change the same lines".
+    function stageTrackerHeadTrainsConsolidation(c) {
+      if (!c || typeof c !== 'object') return '';
+      const parts = [];
+      const issues = (Array.isArray(c.same_issues) ? c.same_issues : []).map(n => '#' + Number(n)).join(', ');
+      if (issues) parts.push('same issue ' + issues);
+      if (c.same_author_kind) parts.push('same author kind ' + String(c.same_author_kind));
+      if (Number(c.files) > 0) parts.push(Number(c.shared_file_share_pct) + '% of files shared (' + Number(c.shared_files) + ' of ' + Number(c.files) + ')');
+      if (Number(c.pairs) > 0) parts.push(Number(c.same_line_pairs) + ' of ' + Number(c.pairs) + ' pairs change the same lines');
+      if (!parts.length) return '';
+      return 'consolidation ' + (c.candidate ? 'candidate: ' : 'signal: ') + parts.join(' · ');
+    }
+    // Pure: one repo's merged_in_train / merged_solo comparison — "merged
+    // from a train: 5 PRs · 2.4 heads/PR · 41m first head→merge — solo:
+    // 9 PRs · 1.2 heads/PR · 18m".
+    function stageTrackerHeadTrainsOutcomes(repo) {
+      const line = (o, lead) => {
+        if (!o || typeof o !== 'object' || !Number(o.merged)) return '';
+        return lead + ': ' + Number(o.merged) + (Number(o.merged) === 1 ? ' PR' : ' PRs') + ' · ' + stageTrackerHeadTrainsNum(o.heads_per_pr) + ' heads/PR'
+          + (Number(o.sibling_rebases) ? ' · ' + Number(o.sibling_rebases) + ' sibling rebases' : '')
+          + ' · ' + stageTrackerHeadTrainsNum(o.minutes_first_head_to_merge) + 'm first head→merge';
+      };
+      const train = line(repo.merged_in_train, 'merged from a train'), solo = line(repo.merged_solo, 'solo');
+      return [train, solo].filter(Boolean).join(' — ');
+    }
+    // Pure: the rail — a header chip and summary, then one block per repo:
+    // its trains with members in order, and the merged comparison. Members
+    // link to their PR when a row of the same payload names one.
+    function stageTrackerHeadTrainsHtml(data, nowMs, repoFilter) {
+      const repos = stageTrackerHeadTrainsRepos(data, repoFilter).filter(r => Array.isArray(r.trains) && r.trains.length);
+      if (!repos.length) return '';
+      // repo#number → PR url, both spellings of the repo name indexed.
+      const urls = {};
+      ((data || {}).items || []).forEach(it => {
+        if (it && it.kind === 'pr' && Number(it.number) > 0 && it.url) {
+          urls[String(it.repo || '').toLowerCase() + '#' + Number(it.number)] = it.url;
+          const slash = String(it.repo || '').lastIndexOf('/');
+          if (slash >= 0) urls[String(it.repo).slice(slash + 1).toLowerCase() + '#' + Number(it.number)] = it.url;
+        }
+      });
+      const url = (repo, number) => urls[String(repo || '').toLowerCase() + '#' + Number(number)] || '';
+      const trainCount = repos.reduce((n, r) => n + r.trains.length, 0);
+      const members = repos.reduce((n, r) => n + r.trains.reduce((m, t) => m + (Array.isArray(t.members) ? t.members.length : 0), 0), 0);
+      const candidates = repos.reduce((n, r) => n + r.trains.filter(t => t.consolidation && t.consolidation.candidate).length, 0);
+      const merged = repos.reduce((n, r) => n + (r.merged_in_train && Number(r.merged_in_train.merged) || 0), 0);
+      const summary = [trainCount + (trainCount === 1 ? ' train' : ' trains') + ' · ' + members + (members === 1 ? ' PR' : ' PRs') + ' overlap',
+        candidates ? candidates + (candidates === 1 ? ' consolidation candidate' : ' consolidation candidates') : '',
+        merged ? merged + ' merged from a train' : ''].filter(Boolean).join(' · ');
+      const head = `<div class="ham-train-head ham-native-head"><span class="ham-train-chip">🚂 Early merge trains</span><span class="ham-native-sum">${esc(summary)}</span></div>`;
+      const blocks = repos.map(repo => {
+        const rows = repo.trains.map(t => {
+          const ms = Array.isArray(t.members) ? t.members.filter(m => m && typeof m === 'object') : [];
+          const front = ms[0];
+          const parts = [(ms.length || 1) + (ms.length === 1 ? ' PR' : ' PRs') + ' to ' + String(t.base || 'the base')];
+          if (front) parts.push('front #' + Number(front.number) + (front.ready ? ' (ready)' : ''));
+          const badges = t.consolidation && t.consolidation.candidate ? '<span class="ham-badge ham-native-badge-notice">consolidation candidate</span>' : '';
+          const totals = [];
+          if (Number(t.heads) > 0) totals.push(Number(t.heads) + ' heads');
+          if (Number(t.sibling_rebases) > 0) totals.push(Number(t.sibling_rebases) + ' rebases after a sibling merged');
+          if (t.first_head_at) totals.push('first head ' + stageTrackerNativeAge(t.first_head_at, nowMs) + ' ago');
+          const consolidation = stageTrackerHeadTrainsConsolidation(t.consolidation);
+          const details = `<details class="ham-native-details"><summary>${esc(String(t.id || 'train'))}</summary>`
+            + `<ol class="ham-merged-list ham-queue-list ham-native-entries">${ms.map((m, i) => `<li value="${i + 1}">${stageTrackerHeadTrainsMemberLine(m, url(repo.repo, m.number), nowMs)}</li>`).join('')}</ol>`
+            + (totals.length ? `<div class="ham-merged-meta">${esc(totals.join(' · '))}</div>` : '')
+            + (consolidation ? `<div class="ham-merged-meta">${esc(consolidation)}</div>` : '')
+            + '</details>';
+          return `<li class="ham-native-row"><span class="ham-native-scope">${esc(String(t.id || 'train'))}</span><span class="ham-native-line">${esc(parts.join(' · '))}</span>${badges}${details}</li>`;
+        }).join('');
+        const outcomes = stageTrackerHeadTrainsOutcomes(repo);
+        const pending = Number(repo.pending) > 0 ? ' · ' + Number(repo.pending) + ' head' + (Number(repo.pending) === 1 ? '' : 's') + ' not compared yet' : '';
+        const outcomesLine = outcomes ? ' — ' + outcomes : '';
+        return `<div class="ham-native-scope">${esc(repo.repo || '')}${esc(pending)}${esc(outcomesLine)}</div>`
+          + `<ol class="ham-merged-list ham-queue-list ham-native-list">${rows}</ol>`;
+      }).join('');
+      return head + blocks;
+    }
+
+    function stageTrackerHeadTrainsSync(data, nowMs, repoFilter) {
+      const root = document.getElementById('activity-monitor-head-trains');
+      if (!root) return;
+      const html = stageTrackerHeadTrainsHtml(data, nowMs, repoFilter);
+      root.hidden = !html;
+      setIfChanged(root, html);
+    }

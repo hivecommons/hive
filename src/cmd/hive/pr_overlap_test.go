@@ -157,7 +157,7 @@ func TestPROverlapDashSourceOrdinaryAfter(t *testing.T) {
 	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
 	store := prOverlapSeed(t, &at)
 	src := prOverlapDashSource{store: store, cfg: func() config.PROverlapAutoMergeConfig { return config.PROverlapAutoMergeConfig{} }}
-	guard := 2
+	guard := 1
 	src.hub = func() config.HubConfig {
 		return config.HubConfig{PriorityItems: &config.PriorityItemsConfig{OrdinaryAfter: &guard}}
 	}
