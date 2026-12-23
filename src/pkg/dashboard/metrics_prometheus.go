@@ -82,6 +82,9 @@ func metricsToken() string {
 //	hive_notification_delivery_total{hive_id,path,backend,outcome} — chat/notify deliveries by outcome (#26056)
 //	hive_notification_last_success_timestamp_seconds{hive_id,path,backend,direction} — last good send/poll
 //	hive_notification_auth_rejected{hive_id,path,backend}  — 1 while the bot token/permissions are rejected
+//	hive_sse_subscribers{hive_id}                          — live contribute SSE subscribers (#26075)
+//	hive_sse_events_dropped_total{hive_id}                 — contribute SSE events discarded for full buffers (#26075)
+//	hive_sse_streams_ended_total{hive_id,reason}           — contribute SSE streams ended, by close reason (#26075)
 //
 // The hive_pr_followup_* series (#9583) appear only once the PR follow-up
 // resume feature has written its counter file.
@@ -199,6 +202,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if s.deps != nil && s.deps.GHClient != nil {
 		writeGitHubNotificationMetrics(&b, hiveID, writeHeader, githubNotificationSnapshotFrom(s.deps.GHClient))
 	}
+	writeSSEMetrics(&b, hiveID, writeHeader, s.contributeHub)
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = w.Write([]byte(b.String()))

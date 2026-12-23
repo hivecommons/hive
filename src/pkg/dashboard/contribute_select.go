@@ -591,6 +591,15 @@ func (h *ContributeWSHub) repoUnmintableUntil(repo string, now time.Time) time.T
 }
 
 func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
+	// The contributor round-robin (hivecommons/hive#26265) follows one
+	// `ready` from here to its answer: who is waiting, what was kept for
+	// another contributor, and the hand-out it booked.
+	turn := h.rotationRelayBegin(c)
+	return h.rotationRelaySettle(c, turn, h.selectTaskInTurn(c), time.Now())
+}
+
+// selectTaskInTurn is the selection itself: fix queue, issues, lane rework.
+func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) *WSMessage {
 	// hivecommons/hive#12805: an invalid or not-yet-acknowledged contributor
 	// repository scope fails closed — nothing is leased or minted at all.
 	if reason := repoScopeGateReason(c); reason != "" {
@@ -1104,6 +1113,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		msg.Message = contributorFailureStreakMessage(streak, until)
 		return msg
 	}
+
+	// Every worker-level gate let this connection through: it is an idle,
+	// eligible worker asking for work, which is what makes its contributor
+	// count in the round-robin (hivecommons/hive#26265).
+	h.rotationRelayAsk(c, time.Now())
 
 	totalAvailable := 0
 	for _, repo := range status.Repos {
@@ -2068,9 +2082,28 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	defer gateCancel()
 	chosenIdx := -1
 	noGitHubClient := false
+	// The hive's one priority-items classifier, for the round-robin: a
+	// priority item is never kept for another contributor's turn.
+	var turnPriority *ghpkg.PriorityItemClassifier
+	if rot, _ := h.rotationOn(c); rot != nil {
+		turnPriority = h.server.priorityClassifier()
+	}
 	for i, cand := range ownFirst {
 		if i >= maxAssignGateCandidates {
 			break
+		}
+		// WHO gets the next item (hivecommons/hive#26265). The order above
+		// decided which item is next; an item that is another contributor's
+		// turn is left for that contributor, before any forge read.
+		// An issue this contributor already holds (its own unexpired lease
+		// or claim: it passed this ready's hold filter, so the hold is its
+		// own) is its work in progress, not new work: it is not rotated.
+		if !h.issueHeldByAnyone(cand.ref.Key(), time.Now()) {
+			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref,
+				h.server.rotationPriorityItem(turnPriority, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser), time.Now()); turn.Withheld {
+				filtered[turn.Reason]++
+				continue
+			}
 		}
 		reason, err := h.assignGateRefusal(gateCtx, cand.repoFull, cand.number, cand.ref)
 		if err == nil && reason == "" {
@@ -2203,6 +2236,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	c.tokenMintedAt = time.Time{}
 	c.mu.Unlock()
 	unlockIssue()
+	// The hand-out is committed: the contributor moves to the back of the
+	// rotation. A claim that does not ship is undone when the ready is
+	// answered (rotationRelaySettle).
+	h.rotationRelayGrant(c, rotationIssueItem(chosen.repoFull, chosen.ref.Key(),
+		h.server.rotationPriorityItem(turnPriority, chosen.repoFull, chosen.number, chosen.labels, chosen.issueRank.EndUser)),
+		h.issueHeldByAnyone(chosen.ref.Key(), assignedAt), assignedAt)
 
 	// C4: record the SERVER-AUTHORITATIVE lease for this assignment so a later
 	// reconnect can be validated against what the hub actually issued — the exact

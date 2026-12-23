@@ -279,6 +279,12 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[filterReworkAuthorFirst]++
 			continue
 		}
+		// Whose turn it is (hivecommons/hive#26265), asked before a hand-out
+		// is spent on the head: the dispatch below asks again and books it.
+		if turn := h.rotationRelayVerdict(c, s.rotationReworkItem(role, repo, row.Number, author, rec.EnteredAt, row.Priority), now); turn.Withheld {
+			filtered[turn.Reason]++
+			continue
+		}
 		head := nonEmpty(strings.TrimSpace(row.HeadSHA), rec.NudgeHead)
 		if why := h.laneReworkHandoutRefusal(rec.ReworkRequeue, head, now); why != "" {
 			filtered[why]++
