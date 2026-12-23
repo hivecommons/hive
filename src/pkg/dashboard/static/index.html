@@ -29215,6 +29215,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const label = 'Filed by an end-user customer' + who + '; listed first for pickup';
       return `<span class="ham-badge ham-badge-customer" title="${esc(label)}" aria-label="${esc(label)}">end user</span>`;
     }
+    function stageTrackerPriorityChipHtml(item) {
+      return '';
+    }
     // The note on the lit Open chevron, beside the stage word.
     function stageTrackerSHAHoldNoteHtml(item) {
       const h = stageTrackerSHAHoldOf(item);
