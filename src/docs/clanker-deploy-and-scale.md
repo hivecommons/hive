@@ -104,7 +104,7 @@ with nothing to do polls again after its poll interval.
 
 ### Relays instead of farm workers
 
-Roles other than `reviewer`, such as `scanner`, can also run as a relay.
+Any role can run as a relay instead of a farm worker, `reviewer` included.
 Register once, then start the relay with the role:
 
 ```bash
@@ -254,10 +254,14 @@ issue filed is work for the scanners and reviewers.
   shows `allowed`, `running` and `max_runners` for your login.
 
 **Pause producers when the backlog is large.** **Drain mode**, at the top of
-the Agents list, pauses the hive's own producer agents
-([details](agent-configuration.md#drain-mode-producer-hold)). It does not pause
-ClankeR producers today
-([#26131](https://github.com/hivecommons/hive/issues/26131)): stop those
+the Agents list, pauses the hive's own producer agents and holds ClankeR
+producers too
+([#26131](https://github.com/hivecommons/hive/issues/26131),
+[details](agent-configuration.md#drain-mode-producer-hold)): a relay in a
+producing role is handed no task, and `bin/producer-entrypoint.sh` asks the
+hive (`GET /api/contribute/producer-allowed`) before every turn and does not
+start it while the hold is engaged. A producer turn started from a custom copy
+of the entry point, without that check, is not held: suspend those CronJobs
 yourself, for example:
 
 ```bash
