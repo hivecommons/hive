@@ -1,0 +1,1 @@
+- A pull request waiting on a person at 085 or 090 no longer drops to 060 and back when the hive fails to read its checks (for example while the GitHub API budget is below the critical reserve): the stage pass leaves it alone until the next good read, so the round trips no longer spend the stall budget and add `needs-human` (#26563).
