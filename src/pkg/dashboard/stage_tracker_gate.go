@@ -82,10 +82,61 @@ func stageTrackerMergeQueueMissingLabels(labels []string) []string {
 	return missing
 }
 
-// stageTrackerMergeQueueWaitText builds the merge-gate wait sentence. Tide's
-// pending status says what the merge still needs; when the row's labels show
-// one of Tide's labels is missing, that label is named first, then Tide's own
-// words. A row nothing can name keeps the historical "the merge queue"
+// stageTrackerChangeRequestBlockerWords renders the logins whose standing
+// change request GitHub counts against the PR as "@a, @b".
+func stageTrackerChangeRequestBlockerWords(logins []string) string {
+	out := make([]string, 0, len(logins))
+	for _, login := range logins {
+		login = strings.TrimPrefix(strings.TrimSpace(login), "@")
+		if login != "" {
+			out = append(out, "@"+login)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// stageTrackerChangeRequestBlockerText names a standing writer change
+// request as the thing the merge queue cannot merge past
+// (hivecommons/hive#26394): a labelled PR GitHub reports as changes
+// requested used to read as plain "merging" while every merge attempt was
+// refused. "" when no change request stands. The "on an older commit"
+// clause is only claimed when the newest human change request was submitted
+// against a commit the PR has since pushed past (prChangeRequestOnOlderCommit).
+func stageTrackerChangeRequestBlockerText(it StageTrackerItem) string {
+	short := stageTrackerChangeRequestBlockerShort(it)
+	if short == "" {
+		return ""
+	}
+	return short + " blocks the merge: GitHub will not merge this head until they re-review or a maintainer dismisses it"
+}
+
+// stageTrackerChangeRequestBlockerShort is the clause form of
+// stageTrackerChangeRequestBlockerText, "a change request from @a, @b" plus
+// the older-commit clause, for the rows queued behind a blocked pool member.
+func stageTrackerChangeRequestBlockerShort(it StageTrackerItem) string {
+	who := stageTrackerChangeRequestBlockerWords(it.ChangesRequestedBy)
+	if who == "" {
+		return ""
+	}
+	if it.changesRequestedOnOlderCommit {
+		who += " on an older commit"
+	}
+	return "a change request from " + who
+}
+
+// stageTrackerAtMergeQueue reports whether a row sits at or beyond the
+// merge queue, the rows whose wait the merge-queue sentence words.
+func stageTrackerAtMergeQueue(it StageTrackerItem) bool {
+	return it.Stage >= trackerNumberAwaitingMerge || it.MergeGate != nil || it.MergeTrain != nil
+}
+
+// stageTrackerMergeQueueWaitText builds the merge-gate wait sentence. A
+// standing change request is named first — GitHub refuses the merge however
+// green and labelled the head is, so Tide's words cannot be the verdict
+// (hivecommons/hive#26394) — then what the pool blocks, then what Tide's
+// pending status says the merge still needs; when the row's labels show one
+// of Tide's labels is missing, that label is named, then Tide's own words. A
+// row nothing can name keeps the historical "the merge queue"
 // (hivecommons/hive#25635).
 func stageTrackerMergeQueueWaitText(it StageTrackerItem) string {
 	text := "the merge queue"
@@ -93,22 +144,26 @@ func stageTrackerMergeQueueWaitText(it StageTrackerItem) string {
 	if it.CIActivity != nil {
 		tide = it.CIActivity.Tide
 	}
-	if !tide.Pending() {
-		if mg := it.MergeGate; mg != nil && strings.TrimSpace(mg.Reason) != "" {
-			text += " (" + strings.TrimSpace(mg.Reason) + ")"
-		}
-		return text
-	}
 	var why []string
-	if missing := stageTrackerMergeQueueMissingLabels(it.Labels); len(missing) > 0 {
-		why = append(why, "missing "+strings.Join(missing, " and ")+" "+pluralVerb(len(missing), "label", "labels"))
+	if cr := stageTrackerChangeRequestBlockerText(it); cr != "" {
+		why = append(why, cr)
 	}
-	if d := strings.TrimSpace(tide.Description); d != "" {
-		why = append(why, "tide, Prow's merge bot, is pending: "+d)
-	} else {
-		why = append(why, "tide, Prow's merge bot, is pending on this head")
+	if note := strings.TrimSpace(it.mergePoolBlockedNote); note != "" {
+		why = append(why, note)
 	}
-	text += " (" + strings.Join(why, "; ") + ")"
+	if tide.Pending() {
+		if missing := stageTrackerMergeQueueMissingLabels(it.Labels); len(missing) > 0 {
+			why = append(why, "missing "+strings.Join(missing, " and ")+" "+pluralVerb(len(missing), "label", "labels"))
+		}
+		if d := strings.TrimSpace(tide.Description); d != "" {
+			why = append(why, "tide, Prow's merge bot, is pending: "+d)
+		} else {
+			why = append(why, "tide, Prow's merge bot, is pending on this head")
+		}
+	}
+	if len(why) > 0 {
+		text += " (" + strings.Join(why, "; ") + ")"
+	}
 	if mg := it.MergeGate; mg != nil && strings.TrimSpace(mg.Reason) != "" {
 		text += " (" + strings.TrimSpace(mg.Reason) + ")"
 	}
@@ -548,7 +603,7 @@ func stageTrackerHumanGateWaitingOn(it StageTrackerItem, now time.Time) *StageTr
 			return &StageTrackerHumanGateWait{Kind: gateWaitReview, Text: "the review re-run on head " + head}
 		}
 	}
-	if it.Stage >= trackerNumberAwaitingMerge || it.MergeGate != nil || it.MergeTrain != nil {
+	if stageTrackerAtMergeQueue(it) {
 		return &StageTrackerHumanGateWait{Kind: gateWaitMergeQueue, Text: stageTrackerMergeQueueWaitText(it)}
 	}
 	return nil
@@ -590,6 +645,7 @@ func stageTrackerHumanGateSpan(d time.Duration) string {
 // human-attention projections so it reads the finished row.
 func stageTrackerResolveHumanGates(items []StageTrackerItem, now time.Time) {
 	stageTrackerResolveMidFlight(items)
+	stageTrackerResolveMergePoolBlockers(items)
 	prs := map[string]*StageTrackerItem{}
 	for i := range items {
 		it := &items[i]
@@ -606,6 +662,50 @@ func stageTrackerResolveHumanGates(items []StageTrackerItem, now time.Time) {
 			if pr := prs[it.Repo+"#"+strconv.Itoa(lp.Number)]; pr != nil && pr.Head == lp.Head && stageTrackerHumanGateOpenLinkedPR(*lp) {
 				lp.HumanGate = pr.HumanGate
 			}
+		}
+	}
+}
+
+// stageTrackerResolveMergePoolBlockers fills each merge-queue row's
+// mergePoolBlockedNote with the labelled PRs in its repository's merge pool
+// a standing change request blocks (hivecommons/hive#26394). A pool GitHub
+// refuses to drain parks every clean member behind the blocked one — Tide
+// retried the whole pool for an hour while the tracker showed the clean PRs
+// as plain "merging" — so the rows behind name the PR at fault. A row with
+// its own standing change request names that instead (its own wait text);
+// the note never names the row itself.
+func stageTrackerResolveMergePoolBlockers(items []StageTrackerItem) {
+	type poolBlocker struct {
+		number int
+		short  string
+	}
+	byRepo := map[string][]poolBlocker{}
+	for i := range items {
+		it := &items[i]
+		if it.Kind != "pr" || !stageTrackerAtMergeQueue(*it) {
+			continue
+		}
+		if short := stageTrackerChangeRequestBlockerShort(*it); short != "" {
+			byRepo[it.Repo] = append(byRepo[it.Repo], poolBlocker{number: it.Number, short: short})
+		}
+	}
+	if len(byRepo) == 0 {
+		return
+	}
+	for i := range items {
+		it := &items[i]
+		if it.Kind != "pr" || !stageTrackerAtMergeQueue(*it) || len(it.ChangesRequestedBy) > 0 {
+			continue
+		}
+		var waits []string
+		for _, b := range byRepo[it.Repo] {
+			if b.number == it.Number {
+				continue
+			}
+			waits = append(waits, "#"+strconv.Itoa(b.number)+", which "+b.short+" blocks")
+		}
+		if len(waits) > 0 {
+			it.mergePoolBlockedNote = "waits behind " + strings.Join(waits, "; ")
 		}
 	}
 }
