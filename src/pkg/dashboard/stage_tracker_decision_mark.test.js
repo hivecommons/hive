@@ -27,6 +27,9 @@ class El {
   getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }
   setAttribute(n, v) { this.attrs[n] = String(v); }
   appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  removeAttribute(n) { delete this.attrs[n]; }
+  get firstChild() { return this.children[0] || null; }
+  insertBefore(c, ref) { c.parentNode = this; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; }
   remove() { this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; }
   matches(one) {
     if (this.nodeValue !== null) return false;
@@ -78,7 +81,7 @@ function load(opts) {
     _stageTracker: null, _stageTrackerFilter: {}, _stageTrackerPreparationInline: [], _statusSeqFloor: 0, STAGE_TRACKER_TERMINAL: 110, STAGE_TRACKER_ADOPT_LABEL: 'Adopt', STAGE_TRACKER_MENU_FAIL_LINES: 3, STAGE_TRACKER_ACTION_REBASE_QUEUED: 'rebase-queued',
     showToast: () => null, dismissToast() {}, render() {}, fetchStageTracker() {}, renderStageTracker() {},
     stageTrackerItemKey: it => it.repo + '/' + it.kind + '#' + it.number,
-    stageTrackerSoakLeft: it => (it.soak ? ' · ' + it.soak + 'm left' : ''), stageTrackerOrdinal: n => n + 'th', stageTrackerShortAgo: () => '1d',
+    stageTrackerSoakLeft: it => (it.soak ? ' · ' + it.soak + 'm left' : ''), stageTrackerOrdinal: n => n + 'th', stageTrackerShortAgo: ms => Math.floor(ms / MINUTE) + 'm',
     stageTrackerIcon: () => '<svg></svg>', stageTrackerRepoChipHtml: () => '', stageTrackerBasePillHtml: () => '', stageTrackerIssueLeadIcon: () => '',
     stageTrackerPRIssueSlot: () => ({ number: 0, text: '' }), stageTrackerPRRef: () => '', stageTrackerTitleHtml: () => '',
     stageTrackerHeadColsHtml: (refs, lead, chips) => '<span>' + chips + '</span>',
@@ -99,7 +102,7 @@ function load(opts) {
     panel.children = [];
     for (const it of items) {
       const html = detailedWords
-        ? `<div class="ham-row"><div class="ham-strip-row"><ol class="ham-strip"><li class="ham-seg done"></li><li class="ham-seg active"><span class="ham-chevron-info"><span class="ham-chevron-copy"><button class="ham-decision-trigger">${esc(detailedWords)}</button></span><span class="config-tooltip">hover ${clock.now}</span></span></li><li class="ham-seg cap"></li></ol></div></div>`
+        ? `<div class="ham-row"><div class="ham-strip-row"><ol class="ham-strip"><li class="ham-seg done"></li><li class="ham-seg active" title="own words"><span class="ham-chevron-info"><span class="ham-chevron-copy"><button class="ham-decision-trigger">${esc(detailedWords)}</button></span><span class="config-tooltip ham-chevron-tip">hover ${clock.now}</span></span></li><li class="ham-seg cap"></li></ol></div></div>`
         : ctx.stageTrackerSimpleRowHtml(it, [], { nowMs: clock.now, items });
       const node = parse(html.trim());
       node.setAttribute('data-ham-key', ctx.stageTrackerItemKey(it));
@@ -108,6 +111,7 @@ function load(opts) {
     ctx.stageTrackerPendingSync(panel);
   };
   ctx.moving = key => { const n = panel.children.find(c => c.getAttribute('data-ham-key') === (key || KEY)); return !!n && (n.classList.contains('cue-awaiting') || n.classList.contains('cue-acting')); };
+  ctx.lit = () => panel.querySelector('.ham-seg.active');
   ctx.decide = (id, item) => ctx.stageTrackerRunActions([item || PR], id || 'decide:delegate', {}, [item || PR]);
   return ctx;
 }
@@ -192,6 +196,12 @@ test('it ends after the limit without another refresh', async () => {
   app.clock.now = START + 30 * MINUTE + 1;
   app.timers.filter(t => t.at <= app.clock.now).forEach(t => t.fn());
   assert.equal(app.moving(), false);
+  assert.equal(app.lit().getAttribute('title'), 'Decision recorded 30m ago; the row has not changed yet');
+  app.draw([PR]);
+  assert.equal(app.moving(), false);
+  assert.match(app.lit().getAttribute('title'), /has not changed yet/, 'a refresh keeps the line');
+  app.draw([pr({ simple: { stage: 'CI' } })]);
+  assert.equal(app.lit().getAttribute('title'), null, 'gone once the row changes');
 });
 
 test('it ends when the server says the decision has not taken effect', async () => {
@@ -205,6 +215,7 @@ test('it ends when the server says the decision has not taken effect', async () 
   assert.equal(app.moving(), true);
   app.draw([pr({ last_operator_action: { action: 'let-hive-decide', at: '2026-12-23T12:00:01Z', state: 'stuck' } })]);
   assert.equal(app.moving(), false);
+  assert.match(app.lit().getAttribute('title'), /has not changed yet/);
 });
 
 test('a reload keeps it, leaving the board drops it, a filter does not', async () => {
@@ -243,11 +254,50 @@ test('Detailed rows: the same rule over the lit chevron and its words', async ()
   assert.equal(app.moving(), false);
 });
 
-test('Hold is not a decision: its row stops with the request', async () => {
+test('Detailed rows: the quiet line leads the hover and leaves with the change', async () => {
+  const app = load({ view: 'detailed' });
+  app.draw([PR], 'Needs a pick');
+  await app.decide();
+  app.clock.now += 31 * MINUTE;
+  app.stageTrackerPendingSync(app.panel);
+  app.stageTrackerPendingSync(app.panel);
+  const line = 'Decision recorded 31m ago; the row has not changed yet';
+  assert.equal(app.lit().getAttribute('title'), line + ' · own words');
+  assert.equal(app.lit().querySelector('.ham-chevron-tip').textContent.split(line).length, 2, 'said once');
+  app.stageTrackerDecisionUnmark([KEY]);
+  assert.equal(app.lit().getAttribute('title'), 'own words');
+});
+
+test('every row control that writes marks its row; a follow and a rescan do not', async () => {
+  for (const id of ['hold', 'release', 'needs-human', 'accept-triage', 'claim:release', 'wf-dispatch', 'decide:adopt', 'decide:close-issue']) {
+    const app = load();
+    app.draw([PR]);
+    app.answer = () => ok({ ok: true, released: true, status: 'closed', result: { action: 'approved', outcome: 'x' } });
+    app.stageTrackerPatchItem = () => {};
+    const run = app.decide(id);
+    assert.equal(app.moving(), true, id + ' from the click');
+    await run;
+    assert.equal(app.moving(), true, id + ' after the answer');
+  }
+  for (const id of ['watch', 'retry']) {
+    const app = load();
+    app.draw([PR]);
+    const run = app.decide(id);
+    assert.equal(app.moving(), true, id + ' while the request runs');
+    await run;
+    assert.deepEqual(Object.keys(vm.runInContext('_stageTrackerDecisionMarks', app)), [], id);
+  }
+});
+
+test('a hold is visible as its marker: that ends its animation', async () => {
   const app = load();
   app.draw([PR]);
+  app.answer = () => decided('held');
   await app.decide('hold');
-  assert.deepEqual(Object.keys(vm.runInContext('_stageTrackerDecisionMarks', app)), []);
+  app.draw([PR]);
+  assert.equal(app.moving(), true);
+  app.draw([pr({ modifiers: ['needs-human', 'hold'], simple: { stage: 'Review', fact: 'passed', marker: 'hold' } })]);
+  assert.equal(app.moving(), false);
 });
 
 test('reduced motion stills the stripes', () => {
