@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.387.0)
+
+### Added
+
+- Settings → Hub → Hub settings has a new Priority items card: an owner can turn the priority items rule on or off and edit whose stars count, the label rules and the starvation guard (`hub.priority_items`) without editing `hive.yaml`, and the change applies without a restart ([#26449](https://github.com/hivecommons/hive/issues/26449)).
+
+### Changed
+
+- Activity Monitor rows now say what holds an item, and only while it is true: a fully reviewed pull request that is not in the merge queue wears one pill naming its blocker and what clears it (for example *held by the needs-human label · remove it to merge*); the `?` producer icon, the *held back* pill on issues that already show their pull request, and *unknown* fragments are gone; *needs rebase* follows GitHub's merge state for the current head; and every *Needs human* control, ready-for-human-merge rows included, lists its actions in one order and leaves out *Let hive decide* while a sentinel alert only a person can clear is open ([#26485](https://github.com/hivecommons/hive/issues/26485)).
+
+### Fixed
+
+- The ClankeR adjudication lane no longer answers HTTP 500 between a hive's restart and its first eval cycle: a work list that is not written yet now reads as an empty lane with a reason, and claims that outlived the restart are kept. A work list that really cannot be read or written now logs the file and the error ([#26530](https://github.com/hivecommons/hive/issues/26530)).
+
 ## 2026-12-23 (v6.386.4)
 
 ### Fixed
