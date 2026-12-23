@@ -83,7 +83,7 @@ The alert rules ship with the monitoring component (`src/deploy/kustomize/compon
 
 ### Alert reference
 
-Conditions are defined in the component's `prometheusrule.yaml` ([#15438](https://github.com/hivecommons/hive/issues/15438)). The four `hive-unattended-jobs` alerts ([#26069](https://github.com/hivecommons/hive/issues/26069)) watch the unattended backup and surgery-watchdog CronJobs through standard kube-state-metrics series (`kube_job_status_failed`, `kube_cronjob_status_last_successful_time`), not Hive's own `/metrics`; they need kube-state-metrics (bundled with kube-prometheus-stack) on the cluster and never fire without it.
+Conditions are defined in the component's `prometheusrule.yaml` ([#15438](https://github.com/hivecommons/hive/issues/15438)). The six `hive-unattended-jobs` alerts ([#26069](https://github.com/hivecommons/hive/issues/26069)) watch the unattended backup, surgery-watchdog and CephFS usage-report CronJobs through standard kube-state-metrics series (`kube_job_status_failed`, `kube_cronjob_status_last_successful_time`), not Hive's own `/metrics`; they need kube-state-metrics (bundled with kube-prometheus-stack) on the cluster and never fire without it. The two `HiveCephUsageReport*` alerts additionally need the `ceph-usage-report` CronJob (applied separately, by default to the storage cluster) on the same cluster as the monitored hive.
 
 #### HiveMetricsDown
 
@@ -112,6 +112,14 @@ A `hive-surgery-watchdog` Job exited non-zero within the last hour. By design th
 #### HiveSurgeryWatchdogStale
 
 The `hive-surgery-watchdog` CronJob has not completed successfully in over 30 minutes (six scheduled passes). While it is not completing, a config-surgery window that outlives its pod leaves the hive at 0 replicas with nothing to restore it. Check whether the CronJob is suspended or its Jobs are failing.
+
+#### HiveCephUsageReportJobFailed
+
+A `ceph-usage-report` Job (the daily CephFS usage report in `hive-ceph-report`) exited non-zero within the last hour, so that run produced no report: the report ConfigMap and the ntfy notification were not updated. The report script is read-only and fails the Job on any Ceph CLI or Kubernetes API error. Check the Job's pod logs (keyring or ConfigMap drift, RBAC changes and Ceph CLI timeouts are the usual causes) and confirm the next scheduled run succeeds. Read from kube-state-metrics, not Hive's own `/metrics`; fires only when the report CronJob runs on the same cluster as the monitored hive.
+
+#### HiveCephUsageReportStale
+
+The `ceph-usage-report` CronJob has not completed successfully in over 26 hours, so at least one daily report has been missed or has failed, and the only visibility into shared-pool fill, per-namespace usage and orphan subvolumes is silently aging. Check whether the CronJob is suspended, its Jobs are failing, or the keyring Secret has drifted; the newest stored report is in the `ceph-usage-report` ConfigMap. Fires only when the report CronJob runs on the same cluster as the monitored hive.
 
 ## Scraping without Prometheus Operator
 

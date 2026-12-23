@@ -174,8 +174,18 @@ var defaultRule = Rule{
 // A stage that flaps while one is in flight is not a loop nobody acts on,
 // so the fallback never fires on them (Danathar/dns-failover#305, where a
 // 50-minute advisory job parked an approved, required-green PR for a person).
+// The merge lane's own waits (a release in progress, no free base-refresh
+// slot) end the same way.
 var waitReasons = []string{
 	prstage.CIAwarenessReasonInFlight,
+	// The merge lane pauses while a release is cut (automerge_sweep.go,
+	// releaseInProgressStatusContext); the reason ends when the release
+	// finishes. hivecommons/hive#26348 was parked on it while approved.
+	"release-in-progress",
+	// Every base-refresh slot on the base branch is in use by other merge
+	// trains (automerge_merge_train_front.go, basePreparationSlotsInUse);
+	// the reason ends when a slot frees.
+	"base-refresh:refresh-slots-in-use",
 }
 
 // isWaitReason reports whether class is one of waitReasons, alone or with
@@ -219,8 +229,13 @@ func RuleFor(reason string) Rule {
 // visited with reason's class on head. The first entry of each stage is not
 // a cycle; every later entry of a stage already seen with the same class is
 // one. Hops recorded on another head are ignored: a new head restarts the
-// count, because a new revision is new work, not the same loop. Hops with no
-// head recorded (older records, issues) join the current head's chain.
+// count, because a new revision is new work, not the same loop.
+//
+// On an item with a head (a pull request) the count starts at the first hop
+// recorded on that head. Hops with no head recorded that come before it
+// (records written before Hop.Head existed) are of an unknown revision and
+// are not counted; a hop with no head after it still is. An item with no
+// head (an issue) counts its whole history.
 func Cycles(history []stagelabels.Hop, reason, head string) int {
 	class := strings.TrimSpace(stagelabels.ReasonClass(reason))
 	if class == "" {
@@ -235,6 +250,14 @@ func Cycles(history []stagelabels.Hop, reason, head string) int {
 				break
 			}
 		}
+		first := len(history)
+		for i := start; i < len(history); i++ {
+			if strings.TrimSpace(history[i].Head) == head {
+				first = i
+				break
+			}
+		}
+		start = first
 	}
 	visited := map[stagelabels.Stage]bool{}
 	cycles := 0

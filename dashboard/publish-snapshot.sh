@@ -14,6 +14,28 @@
 
 set -euo pipefail
 
+# Single failure-signal path (#26070). Every non-zero exit — a missing GitHub
+# App token, a dashboard/docs-clone failure, a failed `gh pr create`, or the
+# Netlify fail/timeout branches below — pushes the same ntfy notification.
+# Before this, only the two Netlify branches at the very end of the script
+# alerted, so an early exit left the public /live/hive pages silently stale
+# with nothing but a journald line. NTFY_TOPIC stays optional and the send is
+# best-effort (`|| true`), exactly as the inline sends were.
+ALERT_STAGE="startup (token, dashboard fetch, docs clone, build)"
+notify_failure() {
+  local exit_code="$1"
+  if [ "$exit_code" -ne 0 ] && [ -n "${NTFY_TOPIC:-}" ]; then
+    curl -s -d "Snapshot publish failed at ${ALERT_STAGE} (exit ${exit_code}). Public /live/hive pages are going stale." \
+      -H "Title: Hive snapshot failed" -H "Priority: high" \
+      "${NTFY_SERVER:-https://ntfy.sh}/${NTFY_TOPIC}" >/dev/null 2>&1 || true
+  fi
+}
+trap 'notify_failure $?' EXIT
+# systemd sends SIGTERM at TimeoutStartSec or on stop; exit non-zero so the
+# EXIT trap above sends the alert (#26070).
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DASHBOARD_URL="${HIVE_DASHBOARD_URL:-http://localhost:3001}"
 DOCS_REPO="${DOCS_REPO_DIR:-/tmp/kubestellar-docs-snapshot}"
@@ -85,6 +107,7 @@ git reset HEAD -- public/live/hive/ >/dev/null 2>&1
 
 TIMESTAMP=$(date -u '+%Y-%m-%d %H:%M UTC')
 SNAPSHOT_BRANCH="chore/hive-snapshot-$(date -u '+%Y%m%d-%H%M%S')"
+ALERT_STAGE="snapshot branch push and PR creation"
 
 git checkout -b "$SNAPSHOT_BRANCH"
 git add public/live/hive/
@@ -100,6 +123,7 @@ PR_URL=$(gh pr create \
 
 PR_NUM=$(echo "$PR_URL" | grep -o '[0-9]*$')
 echo "Created PR #${PR_NUM}: ${PR_URL}"
+ALERT_STAGE="Netlify deploy-preview wait for PR #${PR_NUM}"
 
 # Wait for Netlify deploy-preview before merging
 NETLIFY_CHECK="netlify/kubestellar-docs/deploy-preview"
@@ -142,24 +166,17 @@ if [ "$netlify_status" = "pass" ]; then
 elif [ "$netlify_status" = "fail" ]; then
   echo "ERROR: Netlify deploy-preview FAILED for PR #${PR_NUM}. NOT merging."
   echo "Check: https://github.com/${DOCS_REPO_SLUG}/pull/${PR_NUM}"
-  # Send ntfy alert if available
-  if [ -n "${NTFY_TOPIC:-}" ]; then
-    curl -s -d "Netlify deploy-preview failed for snapshot PR #${PR_NUM} — not merged" \
-      -H "Title: Hive snapshot blocked" -H "Priority: high" \
-      "${NTFY_SERVER:-https://ntfy.sh}/${NTFY_TOPIC}" >/dev/null 2>&1 || true
-  fi
+  # The EXIT trap sends the ntfy alert (#26070) — one path for every failure.
+  ALERT_STAGE="Netlify deploy-preview FAILED for PR #${PR_NUM} — not merged (https://github.com/${DOCS_REPO_SLUG}/pull/${PR_NUM})"
   exit 1
 else
   echo "WARNING: Netlify deploy-preview timed out after ${NETLIFY_TIMEOUT_SECONDS}s for PR #${PR_NUM}. NOT merging."
   echo "Check: https://github.com/${DOCS_REPO_SLUG}/pull/${PR_NUM}"
-  if [ -n "${NTFY_TOPIC:-}" ]; then
-    curl -s -d "Netlify deploy-preview timed out for snapshot PR #${PR_NUM} — not merged" \
-      -H "Title: Hive snapshot timeout" -H "Priority: default" \
-      "${NTFY_SERVER:-https://ntfy.sh}/${NTFY_TOPIC}" >/dev/null 2>&1 || true
-  fi
+  ALERT_STAGE="Netlify deploy-preview timed out after ${NETLIFY_TIMEOUT_SECONDS}s for PR #${PR_NUM} — not merged (https://github.com/${DOCS_REPO_SLUG}/pull/${PR_NUM})"
   exit 1
 fi
 
 # Reset back to main for next run
+ALERT_STAGE="post-merge cleanup"
 git checkout main
 git reset --hard origin/main

@@ -16,6 +16,7 @@ package github
 // the same PriorityItemClassifier.
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,6 +59,9 @@ type PriorityItemClassifier struct {
 	policy  PriorityItemPolicy
 	starred map[string]struct{}
 	labels  map[string]struct{}
+	// inherited holds, per pull request (PriorityItemKey), the reasons the
+	// pull request takes from the open issues it closes. Set by WithInherited.
+	inherited map[string][]string
 }
 
 // PriorityItemKey is the identity a star is stored under: the lower-cased
@@ -102,6 +106,33 @@ func (c *PriorityItemClassifier) OrdinaryAfter() int {
 	return c.policy.OrdinaryAfter
 }
 
+// WithInherited returns a copy of c that also gives a pull request the reasons
+// inherited lists for it, keyed by PriorityItemKey: the reasons of the open
+// issues the pull request closes (hivecommons/hive#26447). The caller
+// works the index out; this package makes no call to find it. A nil or
+// inactive classifier is returned as it is. The index is read, never changed.
+func (c *PriorityItemClassifier) WithInherited(inherited map[string][]string) *PriorityItemClassifier {
+	if !c.Active() {
+		return c
+	}
+	out := *c
+	out.inherited = inherited
+	return &out
+}
+
+// MergePriorityReasons returns every reason found in a or b, once each, in the
+// wire order (starred, end_user, high_priority). It returns nil when neither
+// holds a reason.
+func MergePriorityReasons(a, b []string) []string {
+	var out []string
+	for _, reason := range []string{PriorityReasonStarred, PriorityReasonEndUser, PriorityReasonHighPriority} {
+		if slices.Contains(a, reason) || slices.Contains(b, reason) {
+			out = append(out, reason)
+		}
+	}
+	return out
+}
+
 // Reasons lists why the item is a priority item, or nil when it is not one.
 // repo may be given in more than one spelling (the short and the qualified
 // name): a star on any of them counts. endUserIssue is the enumeration's
@@ -127,6 +158,13 @@ func (c *PriorityItemClassifier) Reasons(number int, labels []string, endUserIss
 			if _, ok := c.labels[strings.ToLower(strings.TrimSpace(label))]; ok {
 				reasons = append(reasons, PriorityReasonHighPriority)
 				break
+			}
+		}
+	}
+	if len(c.inherited) > 0 {
+		for _, name := range repo {
+			if taken := c.inherited[PriorityItemKey(name, number)]; len(taken) > 0 {
+				return MergePriorityReasons(reasons, taken)
 			}
 		}
 	}

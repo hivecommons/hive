@@ -130,10 +130,10 @@ func (s *Server) reviewQueueSnapshotFrom(now time.Time, artifact review.Artifact
 // order (class, then confidence band, then CI, then age) with the reasons for
 // each position (hivecommons/hive#9590). Paged like /api/v1/queue (#6537).
 //
-// It reads only the last enumeration snapshot and the review verdict
-// artifact, so a request never calls GitHub; the rank is recomputed from both
-// on each request so a verdict recorded since the last eval cycle is
-// reflected at once.
+// It reads the last enumeration snapshot, the review verdict artifact and the
+// stage store (stage annotations, and each row's freshest head), so a request
+// never calls GitHub; the rank is recomputed on each request so a verdict
+// recorded since the last eval cycle is reflected at once.
 func (s *Server) handleReviewQueue(w http.ResponseWriter, r *http.Request) {
 	limit, offset, err := reviewQueuePaging(r)
 	if err != nil {

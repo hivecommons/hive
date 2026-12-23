@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/forgesweep"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -107,7 +110,58 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 		Verdict: forgeQueueVerdictFunc(),
 	}
 	s.Gate = forgeSweepGate(cfg, deps.Gate)
+	forgejoQueueAdmissionFor(cfg, deps, s)
 	return s
+}
+
+// forgejoQueueAdmissionFor wires the queue-admission pass
+// (forgesweep.Sweeper.AdmitApproved, hivecommons/hive#25939) into s when
+// forgejo.integration.queue_audience names the queue identity's integration.
+// The pass needs the hive's recorded review verdicts: it admits a change
+// request only on a head the review aggregate approves, so an unreadable
+// review-verdicts.json admits nothing that pass (fail closed, and a missing
+// file simply means nothing was ever reviewed). Without the audience the
+// sweeper is unchanged and an approved PR waits for a person to add the
+// labels, as before.
+func forgejoQueueAdmissionFor(cfg *config.Config, deps forgejoSweepDeps, s *forgesweep.Sweeper) {
+	if cfg == nil || cfg.Forgejo.Integration == nil || strings.TrimSpace(cfg.Forgejo.Integration.QueueAudience) == "" {
+		return
+	}
+	artifact, err := review.LoadArtifact("")
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) && deps.Logger != nil {
+			deps.Logger.Warn("forgejo queue admission: review-verdicts.json unreadable; admitting nothing this pass (fail closed)", "error", err)
+		}
+		return
+	}
+	s.ApprovedVerdict = artifact.HasAggregateApproval
+	s.AdmitClient = func(repo string) (forgesweep.AdmitAPI, error) { return forgejoQueueSweepAPIForRepo(cfg, repo) }
+	s.DCOLabel = stagelabels.DCOLabel
+}
+
+// forgejoQueueSweepAPIForRepo builds the Forgejo client the queue-admission
+// pass applies its labels through: the queue identity's, from the
+// forgejo.integration.queue_audience JWT — a second, non-author write user —
+// never the hive's own REST identity, which authors the PRs the relays open
+// and whose label the sweep's admission would refuse as self-approved.
+func forgejoQueueSweepAPIForRepo(cfg *config.Config, repo string) (forge.SweepAPI, error) {
+	if cfg.ForgeKindForRepo(repo) != config.ForgeForgejo {
+		return nil, fmt.Errorf("repo %q is not on forgejo", repo)
+	}
+	// The queue JWT is a credential of the forgejo block's integration, so it
+	// is held to the same host rule as the access token: a repo policy
+	// pointing at another forge must not receive it.
+	if err := cfg.CheckForgeTokenHost(repo); err != nil {
+		return nil, err
+	}
+	token, _, err := forgejoQueueToken(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return newForgejoSweepAPI(token, forge.Options{
+		BaseURL: cfg.ForgeURLForRepo(repo),
+		Org:     cfg.Project.Org,
+	})
 }
 
 // forgeSweepBlockingLabels are the labels that keep a pull request from
@@ -149,6 +203,19 @@ func runForgejoSweepPass(ctx context.Context, cfg *config.Config, deps forgejoSw
 		return nil, nil
 	}
 	if config.ForgeSweepsFor(config.ForgeForgejo).AutoMerge {
+		// Both queue passes run before the automerge pass so a change
+		// request either of them labels on this tick is merged by the
+		// automerge pass that follows it on the same tick, the way the lab
+		// hive merged PR #66 once the labels were on
+		// (hivecommons/hive#25939). AdmitApproved is this change's queue
+		// identity pass (#25949, kept as the delegate design beside #25946):
+		// it labels through the second, non-author identity named by
+		// forgejo.integration.queue_audience, so it also admits the hive's
+		// own change requests. QueueApproved (#25946) labels through the
+		// hive's own user and never its own. Each is off without its own
+		// config, and each leaves a change request the other already
+		// labelled alone, so only one of them labels a given head.
+		s.AdmitApproved(ctx)
 		s.QueueApproved(ctx)
 		merges = s.AutoMerge(ctx)
 	}

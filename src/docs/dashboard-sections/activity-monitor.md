@@ -343,7 +343,12 @@ carries `head_overlap` once its head has been compared with the other open
 heads (`auto_merge.pr_overlap.*`,
 [#26250](https://github.com/hivecommons/hive/issues/26250)): the pull
 requests it overlaps with, its position in the merge train those relations
-form, and which merge will force it to rebase. The payload's
+form, and which merge will force it to rebase. A train member's row also
+carries `head_overlap.handout`
+([#26263](https://github.com/hivecommons/hive/issues/26263)): whether it is
+the front, whether its base is its only problem (`base_only`), how many pull
+requests outside trains wait (`outside_waiting`), why it is not handed out now
+(`waiting`), `no_rebase`, `starved`, and the line to show (`note`). The payload's
 `head_overlap.repos[]` lists every such train with its members in order,
 their heads, the rebases sibling merges caused and a consolidation signal.
 The monitor does not draw these fields yet; they are in the payload. See
@@ -604,6 +609,8 @@ The relay records a deferral as an `agent_pr_deferred` audit entry bound to the 
 **An approved head never reads as waiting for a verdict.** The stage reason on a row is a record: the merge lane wrote it the last time it evaluated the head, and it stays until the lane's next pass. The Review track is read live. So a 050 row whose reason is still `review-gate:no-review-bundle` or `review-gate:awaiting-review-approval` after the swarm approved the current head used to show `Review approved` 5/5 in the track and *Review swarm requested; waiting for a verdict on the current head, review gate: no review bundle, waiting for a free reviewer for 7 cycles* in the caption ([#26132](https://github.com/hivecommons/hive/issues/26132)). Such a row now reads **Approved 5/5 · the merge lane held this head before the verdict was recorded and re-reads it on its next pass**, with the automerge lane as its actor; `reason` keeps the recorded token. A head still under review, an approval on an earlier head, and the other review-gate outcomes (`changes-requested`, `review-dispatch-disabled`) keep the stage's words.
 
 **Held back from offer (the withheld chip).** An issue the hive's admission ladder refuses for every contributor right now — a live claim by another worker, an open covering PR, a tracker, a cooldown, a repository-level refusal — while its stage still reads as workable wears a small **held back · <why>** badge (`.ham-badge-withheld`, from the row's `withheld` payload field) beside the other header chips: *held back · covered by #152*, *held back · claimed by @Karibhou*, *held back · tracker*. Its hover carries the ladder's full sentence plus the `task_unavailable.filtered` key the relay prints for the same refusal ("as the relay hears it: `claimed_by_pr`"), and the row hover adds a *Held back from offer: <why>* line. The badge answers the 2026-12-20 role-work incident: rows read *waiting for the scanner* beside a non-empty role-work lane while the dispatcher refused every item. A row that already tells its own story — a hold pill, a needs-human gate, an enumeration bucket, an advisory note, a dependency refusal whose caption names its blockers — keeps it and wears no badge; PR rows never do (a red unassigned PR names the issues it covers instead, above).
+
+**Priority item (the priority chip).** A row the hive hands out before others (its `priority_reasons` payload field is not empty, see `hub.priority_items`) wears a small **priority** badge (`.ham-badge-priority`) beside the other header chips, and on the phone card's state line. Its hover and accessible name list the reasons in plain words: *starred by a user whose stars count*, *filed by an end-user customer*, *carries a high-priority label*. An end-user issue whose only reason is `end_user` keeps its **end user** badge and gets no second one. The badge describes the offer order only: a held or held-back row keeps its own chip and its hold.
 
 #### The row's lead action, inline
 
