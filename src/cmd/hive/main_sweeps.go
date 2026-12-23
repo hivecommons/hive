@@ -3517,13 +3517,22 @@ func anyAnsweredReviewHead(cfg *config.Config, actionable *github.ActionableResu
 	return false
 }
 
-// planReviewDispatchWith plans the cycle's review and fix kicks. fixerHeld,
-// when set, is the one-fixer rule's live read of who else is fixing a PR (a
-// lane worker's claim or a relay's fix dispatch, dashboard
+// planReviewDispatchWith is planReviewDispatchForCycle without the governor's
+// mode-pause read: no fix candidate counts as paused by the current mode.
+func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), logger *slog.Logger) review.DispatchPlan {
+	return planReviewDispatchForCycle(ctx, cfg, actionable, agentMgr, beadStores, ghr, fixerHeld, nil, logger)
+}
+
+// planReviewDispatchForCycle plans the cycle's review and fix kicks.
+// fixerHeld, when set, is the one-fixer rule's live read of who else is
+// fixing a PR (a lane worker's claim or a relay's fix dispatch, dashboard
 // Server.ReviewFixerHeld): the resident fixer yields to whoever it names
 // rather than pushing to one branch twice (hivecommons/hive#26253). Nil
-// keeps the old behaviour.
-func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), logger *slog.Logger) review.DispatchPlan {
+// keeps the old behaviour. fixerModePaused, when set, is the governor's read
+// of the agents its current mode pauses (governor.Governor.AgentPausedByMode):
+// a fix is planned for the next candidate, not for a paused one
+// (hivecommons/hive#26536). Nil pauses nobody.
+func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), fixerModePaused func(agent string) bool, logger *slog.Logger) review.DispatchPlan {
 	if cfg == nil || actionable == nil {
 		return review.DispatchPlan{}
 	}

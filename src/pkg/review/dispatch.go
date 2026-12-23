@@ -201,6 +201,13 @@ type DispatchOptions struct {
 	// FixerAvailable optionally filters repair candidates by runtime liveness.
 	// Nil preserves the existing capability-only selection.
 	FixerAvailable func(string) bool
+	// FixerModePaused reports a fix candidate the governor pauses in its
+	// current mode (governor.Governor.AgentPausedByMode). Such an agent is
+	// skipped like a config-paused one and the next candidate is tried: the
+	// eval cycle's governor gate never kicks it, so a fix planned for it was
+	// dropped every cycle (hivecommons/hive#26536). Nil keeps the old
+	// selection.
+	FixerModePaused func(agent string) bool
 	// FixerHeld reports, for a PR the planner is about to fix-kick, that a
 	// lane worker or a relay is fixing it right now, and who holds it. The
 	// resident fixer then yields: the fix is not kicked this cycle (the
