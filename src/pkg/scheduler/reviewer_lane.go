@@ -458,13 +458,21 @@ func reviewerWorkRows(data []byte) []ciFailingRow {
 
 // reviewerLaneAllRows is every row awaiting adjudication, whoever is working
 // it: escalated, hive-authored, and carrying none of the three verdict labels.
+// Data that does not parse holds no rows.
 func reviewerLaneAllRows(data []byte) []ciFailingRow {
+	rows, _ := parseReviewerLaneRows(data)
+	return rows
+}
+
+// parseReviewerLaneRows is reviewerLaneAllRows with the parse error, for a
+// caller that must tell an empty lane from an unreadable one.
+func parseReviewerLaneRows(data []byte) ([]ciFailingRow, error) {
 	var payload struct {
 		Items     []ciFailingRow `json:"ci_failing"`
 		Escalated []ciFailingRow `json:"escalated"`
 	}
-	if json.Unmarshal(data, &payload) != nil {
-		return nil
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, err
 	}
 	var rows []ciFailingRow
 	seen := make(map[string]bool, len(payload.Items)+len(payload.Escalated))
@@ -500,7 +508,7 @@ func reviewerLaneAllRows(data []byte) []ciFailingRow {
 		}
 		rows = append(rows, pr)
 	}
-	return rows
+	return rows, nil
 }
 
 // formatReviewerWorkList renders the reviewer work list from raw

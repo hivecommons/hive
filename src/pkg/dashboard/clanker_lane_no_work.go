@@ -80,6 +80,12 @@ type clankerLaneNoWork struct {
 	// Seen is what the hive had listed for the head when the record was
 	// written; a later difference lifts it (clanker_lane_no_work_lift.go).
 	Seen *clankerLaneHeadSignals `json:"seen,omitempty"`
+	// Reports counts no_work_needed outcomes in a row on this head (0 reads as
+	// one); each doubles the time the head stays withheld. Expired is set once
+	// that time passed while the pull request still needed work: the record then
+	// withholds nothing and only keeps the count (clanker_lane_no_work_expiry.go).
+	Reports int  `json:"reports,omitempty"`
+	Expired bool `json:"expired,omitempty"`
 }
 
 // withheldReason is the lane's named reason for a head under this record.
@@ -144,7 +150,12 @@ func (st *clankerLaneClaimStore) recordNoWork(repo string, number int, rec clank
 		st.noWork = map[string]clankerLaneNoWork{}
 	}
 	rec.At = st.now()
-	st.noWork[clankerLaneNoWorkKey(repo, number)] = rec
+	key := clankerLaneNoWorkKey(repo, number)
+	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) &&
+		prev.Outcome == clankerLaneOutcomeNoWorkNeeded && rec.Outcome == clankerLaneOutcomeNoWorkNeeded {
+		rec.Reports = max(prev.Reports, 1) + 1
+	}
+	st.noWork[key] = rec
 	// The head is withheld from now on: drop the shared lane snapshots, so
 	// the next listing does not offer it from one built before this record.
 	st.laneSnapshots.invalidate()
@@ -193,9 +204,13 @@ func (s *Server) laneNoWorkWithheld(claims *clankerLaneClaimStore, repo string, 
 	if !ok {
 		return clankerRoleWorkWithheld{}, false
 	}
+	detail := rec.detail()
+	if rec.Outcome == clankerLaneOutcomeNoWorkNeeded {
+		detail += " While it still needs work it is offered again after " + stageTrackerShortDuration(s.noWorkWindow(rec)) + " in any case."
+	}
 	return clankerWithheldRow(AdmissionWithheldItem{
 		Repo: repo, Number: number, Title: title, URL: url,
-		Reason: rec.withheldReason(), Detail: rec.detail(),
+		Reason: rec.withheldReason(), Detail: detail,
 	}), true
 }
 

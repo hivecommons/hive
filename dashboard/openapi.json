@@ -16570,6 +16570,37 @@
                     "type": "string",
                     "enum": ["", "contributor", "trusted", "merger"],
                     "description": "Lowest trust tier lent a push key: contributor, trusted (default) or merger. Empty restores the default."
+                  },
+                  "priority_items_enabled": {
+                    "type": "boolean",
+                    "description": "hub.priority_items.enabled: hand out priority items first (default true)."
+                  },
+                  "priority_items_stars": {
+                    "type": "boolean",
+                    "description": "hub.priority_items.stars: a counted star makes an item a priority item (default true)."
+                  },
+                  "priority_items_star_roles": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "hub.priority_items.star_roles: dashboard roles whose stars count (owner, merger, read-write, read). An empty list restores the default (owner)."
+                  },
+                  "priority_items_end_user_issues": {
+                    "type": "boolean",
+                    "description": "hub.priority_items.end_user_issues: an end-user customer's issue is a priority item (default true)."
+                  },
+                  "priority_items_min_label_priority": {
+                    "type": "string",
+                    "enum": ["", "urgent", "high", "medium", "low", "off"],
+                    "description": "hub.priority_items.min_label_priority: lowest governor.labels.priority level whose labels count; off takes none. Empty restores the default (high)."
+                  },
+                  "priority_items_labels": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "hub.priority_items.labels: further labels that count as high priority. An empty list restores the default (priority/high); hold is refused."
+                  },
+                  "priority_items_ordinary_after": {
+                    "type": "integer",
+                    "description": "hub.priority_items.ordinary_after: one ordinary item is offered after this many priority items, 0-1000 (default 3). 0 offers every priority item first."
                   }
                 }
               }
@@ -52129,7 +52160,7 @@
           "Status"
         ],
         "summary": "Preview what *Let hive decide* would do on one parked item (dry run, no side effects)",
-        "description": "Backs the activity monitor's *Let hive decide* confirm popover. Runs the same owner-delegate policy as decide-delegated but writes nothing — no comment, no labels, no ledger entry, no job — and answers the decision the hive WOULD record in plain words (\"Hive would: re-author #15029 as a hive PR with the same commits and merge it; #15029 will be closed as superseded. Why: author @Karibhou is untrusted and their clanker is offline.\"), its consequences and the operator's alternatives (Approve & merge as-is when the requester may merge). The SPA shows Let hive do that / Approve & merge as-is / Cancel and only then posts decide-delegated with `chosen` naming the button. Same authorisation and feature gate as decide-delegated.",
+        "description": "Backs the activity monitor's *Let hive decide* confirm popover. Runs the same owner-delegate policy as decide-delegated but writes nothing — no comment, no labels, no ledger entry, no job — and answers the decision the hive WOULD record in plain words (\"Hive would: re-author #15029 as a hive PR with the same commits and merge it; #15029 will be closed as superseded. Why: author @Karibhou is untrusted and their clanker is offline.\"), its consequences and the operator's alternatives (Approve & merge as-is when the requester may merge). The SPA shows Let hive do that / Approve & merge as-is / Cancel and only then posts decide-delegated with `chosen` naming the button. When GitHub refuses the read or has not answered inside decisions.delegate.preview_budget, an item on the board is previewed from the board: `source` is `board`, `unchecked` says why and what was not read, and no merge alternative is offered. Same authorisation and feature gate as decide-delegated.",
         "parameters": [
           {
             "name": "owner",
@@ -52256,6 +52287,17 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "unchecked": {
+                      "type": "string",
+                      "description": "What the plan did not read before it proposed an approval or a merge; when source is \"board\", the caveat that says why the plan came from the board and what was not read"
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "board"
+                      ],
+                      "description": "\"board\" when GitHub refused or did not answer within decisions.delegate.preview_budget and the plan was built from the hive's own board instead; empty for a plan read live from GitHub"
                     }
                   }
                 }
@@ -52270,6 +52312,15 @@
           },
           "403": {
             "description": "Not permitted, or decisions.delegate disabled for the repository"
+          },
+          "409": {
+            "description": "The item is no longer open on GitHub (merged or closed after the row loaded)"
+          },
+          "424": {
+            "description": "A GitHub read the plan depends on failed or is not configured, or the live read did not finish inside decisions.delegate.preview_budget and the board cannot preview the item; the body is the plan failure (ok, error, reason, retryable, hint)"
+          },
+          "429": {
+            "description": "GitHub is refusing this hive's requests for quota; Retry-After names when the limit resets"
           }
         }
       }
