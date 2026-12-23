@@ -55,6 +55,13 @@ type Outcome struct {
 	// stage. Non-stage labels (role, author kind, stalled, DCO, merge
 	// method, model labels) were still written.
 	Debounced bool
+	// ParkKept is set when the fresh read of an issue carried
+	// stage/045-needs-decision, the caller's hint did not, and the caller
+	// wanted another stage in its place: the issue was parked on a person
+	// after the caller read it, so nothing was written and the label stays
+	// (hivecommons/hive#26577). Stage is then IssueNeedsDecision, the
+	// stage the issue was left wearing; Wanted is the stage asked for.
+	ParkKept bool
 }
 
 // Changed reports whether any label was written.
