@@ -692,7 +692,7 @@ always resolved server-side from the validated token.
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat: `active_contributors`, `active_contributor_names`, `active_agents`, `actionable_items`, `description`. A sent `actionable_items` (the hive's own `/api/contribute/status` value) sets the listing's `open_work` with `as_of` now; a sent `description` replaces the stored one when valid and is ignored otherwise. | `pkg/dashboard/api_contribute.go:499` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:500` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:501` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2387` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2392` |
 ## Hub SaaS
 
 102 routes — see [api-reference/hub-saas.md](api-reference/hub-saas.md).
