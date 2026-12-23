@@ -98,6 +98,11 @@ type StageTrackerResponse struct {
 	// the same Items slice, never a second computation, so the two cannot
 	// diverge.
 	YourTurn *StageTrackerWaitingOnHuman `json:"your_turn,omitempty"`
+	// HeadOverlap summarises the early head comparison per repository: how
+	// many open PRs are compared, the early trains with their metrics and
+	// consolidation signal, and the merged PRs' outcomes
+	// (stage_tracker_head_overlap.go). Absent when the comparison is off.
+	HeadOverlap *StageTrackerHeadOverlapSummary `json:"head_overlap,omitempty"`
 	// Engine is the ADR-0025 central stage engine's mode and counters for
 	// the tracker's status strip; absent when the hive has no engine.
 	Engine *stageengine.Status `json:"engine,omitempty"`
@@ -846,6 +851,10 @@ type StageTrackerItem struct {
 	// not in the queue yet. No train, no ordinal — one hint naming the PR
 	// it will queue behind (stageTrackerOverlapHint).
 	Overlap *StageTrackerOverlap `json:"overlap,omitempty"`
+	// HeadOverlap is the early comparison of this PR's head with every other
+	// open PR's (stage_tracker_head_overlap.go): absent until the head's
+	// file list has been read.
+	HeadOverlap *StageTrackerHeadOverlap `json:"head_overlap,omitempty"`
 	// BlockedOn lists the open GitHub "blocked by" dependencies ("repo#N")
 	// of an issue the scheduler withholds from every kick until they close
 	// (scheduler.partitionBlockedIssues). Without it a sequenced sub-issue

@@ -14,6 +14,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/proverlap"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -545,6 +546,7 @@ func mergeTrainCandidate(prefilterReason string) bool {
 // train, so a failed read never blocks a merge the lane would have made.
 func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, repo string, prs []*gh.PullRequest, prefilter func(*gh.PullRequest) string) *mergeTrainPlan {
 	plan := &mergeTrainPlan{lane: lane, displayRepo: displayRepo, owner: owner, repo: repo, byNumber: map[int]*mergeTrainGroup{}, candidates: map[int]*mergeTrainGroup{}}
+	c.observePROverlap(ctx, displayRepo, owner, repo, prs)
 	if !c.mergeTrainPolicyNow().Enabled || c == nil || c.gh == nil || c.observeOnly {
 		return plan
 	}
@@ -728,47 +730,20 @@ func (c *Engine) mergeTrainSkipLogged(owner, repo, displayRepo string, number in
 	}
 }
 
-// mergeTrainFiles lists a PR's changed paths, cached by head SHA.
+// mergeTrainFiles lists a PR's changed paths, cached by head SHA
+// (mergeTrainHeadFiles, automerge_pr_overlap.go).
 func (c *Engine) mergeTrainFiles(ctx context.Context, owner, repo string, number int, headSHA string) ([]string, error) {
-	key := owner + "/" + repo + "#" + strconv.Itoa(number)
-	c.mergeTrainMu.Lock()
-	if c.mergeTrainFilesCache == nil {
-		c.mergeTrainFilesCache = map[string]mergeTrainFilesEntry{}
-	}
-	if e, ok := c.mergeTrainFilesCache[key]; ok && e.sha == headSHA {
-		c.mergeTrainMu.Unlock()
-		return e.files, nil
-	}
-	c.mergeTrainMu.Unlock()
-	var files []string
-	opts := &gh.ListOptions{PerPage: 100}
-	for page := 0; page < mergeTrainFilesPages; page++ {
-		list, resp, err := c.gh.PullRequests.ListFiles(hgithub.WithRESTCaller(ctx, "hive:automerge_merge_train"), owner, repo, number, opts)
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range list {
-			if name := f.GetFilename(); name != "" {
-				files = append(files, name)
-			}
-			if prev := f.GetPreviousFilename(); prev != "" {
-				files = append(files, prev)
-			}
-		}
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
-	}
-	c.mergeTrainMu.Lock()
-	c.mergeTrainFilesCache[key] = mergeTrainFilesEntry{sha: headSHA, files: files}
-	c.mergeTrainMu.Unlock()
-	return files, nil
+	entry, err := c.mergeTrainHeadFiles(ctx, owner, repo, number, headSHA)
+	return entry.files, err
 }
 
 type mergeTrainFilesEntry struct {
 	sha   string
 	files []string
+	// changes and truncated feed the early head comparison
+	// (automerge_pr_overlap.go).
+	changes   []proverlap.FileChange
+	truncated bool
 }
 
 // logMergeTrainTransition logs one INFO line when a train's order changes
@@ -1049,6 +1024,10 @@ type mergeTrainState struct {
 	mergeTrainIssueWinners map[string]int
 	// mergeTrainNow is the planner's clock (tests inject one).
 	mergeTrainNow func() time.Time
+	// prOverlapPolicy and prOverlap are the early head comparison's policy
+	// and recorder (automerge_pr_overlap.go).
+	prOverlapPolicy func() PROverlapPolicy
+	prOverlap       PROverlapRecorder
 }
 
 // mergeTrainSeat is one PR's train seat: the head seated and since when.

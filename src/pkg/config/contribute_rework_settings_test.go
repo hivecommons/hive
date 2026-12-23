@@ -56,3 +56,22 @@ func TestContributeReworkSettingsOverrides(t *testing.T) {
 		t.Fatalf("relay_rework_max_handouts = %d, want it raised to rework_requeue_max (10)", got)
 	}
 }
+
+// hivecommons/hive#26253: hive-authored rework for scanner workers and the
+// base-only ordering both default to on, and an explicit false switches
+// each off.
+func TestContributeHiveAuthoredReworkSettings(t *testing.T) {
+	var c ContributeConfig
+	if !c.HiveAuthoredReworkEnabled() || !c.ReworkBaseOnlyLastEnabled() {
+		t.Fatal("hive_authored_rework and rework_base_only_last default to on")
+	}
+	off, on := false, true
+	c = ContributeConfig{HiveAuthoredRework: &off, ReworkBaseOnlyLast: &off}
+	if c.HiveAuthoredReworkEnabled() || c.ReworkBaseOnlyLastEnabled() {
+		t.Fatal("an explicit false must switch the setting off")
+	}
+	c = ContributeConfig{HiveAuthoredRework: &on, ReworkBaseOnlyLast: &on}
+	if !c.HiveAuthoredReworkEnabled() || !c.ReworkBaseOnlyLastEnabled() {
+		t.Fatal("an explicit true must switch the setting on")
+	}
+}
