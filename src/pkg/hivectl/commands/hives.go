@@ -211,6 +211,10 @@ func commit(deps *hivesDeps, set *hivectl.ProfileSet) error {
 
 // ── list ────────────────────────────────────────────────────────────────────
 
+// hivesListRow is one hive profile in `hives list`. Backend, Model and Effort
+// are the profile's own saved values, the ones ProjectProfile writes into the
+// instance's contributor.env for the profile's relay launch. A value the
+// profile does not save is left out of the output.
 type hivesListRow struct {
 	Scope         string `json:"scope" yaml:"scope"`
 	ScopeStatus   string `json:"scope_status,omitempty" yaml:"scope_status,omitempty"`
@@ -219,6 +223,9 @@ type hivesListRow struct {
 	Hub           string `json:"hub" yaml:"hub"`
 	ContributorID string `json:"contributor_id,omitempty" yaml:"contributor_id,omitempty"`
 	Session       string `json:"session,omitempty" yaml:"session,omitempty"`
+	Backend       string `json:"backend,omitempty" yaml:"backend,omitempty"`
+	Model         string `json:"model,omitempty" yaml:"model,omitempty"`
+	Effort        string `json:"effort,omitempty" yaml:"effort,omitempty"`
 	Active        bool   `json:"active" yaml:"active"`
 	AddedAt       string `json:"added_at,omitempty" yaml:"added_at,omitempty"`
 	LastSeen      string `json:"last_seen,omitempty" yaml:"last_seen,omitempty"`

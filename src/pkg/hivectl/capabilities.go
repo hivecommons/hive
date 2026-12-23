@@ -132,6 +132,11 @@ const (
 	// `hives list -o json` includes each hive's relays (#24846 H8).
 	FeatureHivesJSON = "hives.json"
 
+	// FeatureHivesListModel means each row of `hives list -o json` carries the
+	// profile's own saved backend, model and effort, each left out when the
+	// profile saves none.
+	FeatureHivesListModel = "hives.list_model"
+
 	// FeatureHivesRelayEdit means `hivectl hives relay edit <relay>` changes
 	// a saved relay's model and effort (#24846 H11).
 	FeatureHivesRelayEdit = "hives.relay_edit"
