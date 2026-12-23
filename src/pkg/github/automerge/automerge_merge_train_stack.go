@@ -595,26 +595,50 @@ func (p *mergeTrainPlan) stacked(base string) bool { return p != nil && p.stacke
 
 // isSibling reports whether number waits behind a front this pass.
 func (p *mergeTrainPlan) isSibling(number int) bool {
+	if p != nil && p.stackWaits[number] != "" {
+		return true
+	}
 	g, ok := p.group(number)
 	return ok && g.Front() != number && !p.stacked(g.Base)
 }
 
 // mergeTrainStackPlan marks the bases of prs the stack serves this pass (a
 // paused base goes back to seats), or cleans up after a stack that is off.
+//
+// A member this lane admitted at its listed head, whose ref is still running
+// or which waits for a place, cannot merge before the stack is read again. It
+// is not evaluated until then (stackWaits): its row keeps its place, and a
+// sweep spends no calls on it.
 func (c *Engine) mergeTrainStackPlan(ctx context.Context, plan *mergeTrainPlan, prs []*gh.PullRequest) {
 	if _, ok := c.mergeTrainStackFor(plan.owner, plan.repo); !ok {
 		c.mergeTrainStackCleanUp(ctx, plan.owner, plan.repo)
 		return
 	}
-	store := c.preparationStore().trainStacks().store
-	plan.stackedBases = map[string]bool{}
+	policy, _ := c.mergeTrainStackFor(plan.owner, plan.repo)
+	stacks, now := c.preparationStore().trainStacks(), c.now()
+	plan.stackedBases, plan.stackWaits = map[string]bool{}, map[int]string{}
+	ledgers := map[string]mergestack.Stack{}
 	for _, pr := range prs {
 		base := pr.GetBase().GetRef()
-		if _, seen := plan.stackedBases[base]; seen {
+		key := preparationKey(plan.owner, plan.repo, base)
+		if _, seen := plan.stackedBases[base]; !seen {
+			st, err := stacks.store.Load(key)
+			ledgers[base], plan.stackedBases[base] = st, err == nil && !now.Before(st.PausedUntil)
+		}
+		if !plan.stackedBases[base] || stacks.dueAt(key, now) {
 			continue
 		}
-		st, err := store.Load(preparationKey(plan.owner, plan.repo, base))
-		plan.stackedBases[base] = err == nil && !c.now().Before(st.PausedUntil)
+		stacks.mu.Lock()
+		t, ok := stacks.tickets[key][pr.GetNumber()]
+		stacks.mu.Unlock()
+		if !ok || t.Lane != plan.lane || t.Head != pr.GetHead().GetSHA() {
+			continue
+		}
+		status := ledgers[base].Statuses([]mergestack.Member{t.Member}, policy.planner(), now)[0]
+		switch status.State {
+		case mergestack.StateTesting, mergestack.StateNoProof, mergestack.StateWaiting:
+			plan.stackWaits[pr.GetNumber()] = c.mergeTrainStackReason(status)
+		}
 	}
 }
 

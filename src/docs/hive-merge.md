@@ -2308,6 +2308,9 @@ members and a 40-minute CI run about 50 to 90 reads a round, 17 to 30 per
 merged pull request. A discarded ref adds one read and one call per run it
 stops.
 
+Between those reads a member whose ref is still running, or which waits for a
+place, is not evaluated by its lane, so a sweep spends no calls on it.
+
 #### Following it
 
 The row reads, for example, `merge train · position 2 of 3 · tested on top of

@@ -805,6 +805,50 @@ func TestMergeTrainStackReplacesTheSeats(t *testing.T) {
 	}
 }
 
+// Between two reads of the stack a member that cannot merge yet is not
+// evaluated; one that can, one with a new head, and everybody once the stack
+// is due, are.
+func TestMergeTrainStackWaitingMembersCostNoEvaluation(t *testing.T) {
+	l := newStackLane(t, 3)
+	plan := func() *mergeTrainPlan {
+		var prs []*gh.PullRequest
+		for n := 1; n <= 3; n++ {
+			prs = append(prs, &gh.PullRequest{Number: gh.Ptr(n), Head: &gh.PullRequestBranch{SHA: gh.Ptr(l.hub.prs[n].head)}, Base: &gh.PullRequestBranch{Ref: gh.Ptr("main")}})
+		}
+		p := &mergeTrainPlan{lane: stageLaneSelf, owner: "acme", repo: "widget"}
+		l.c.mergeTrainStackPlan(context.Background(), p, prs)
+		return p
+	}
+	if p := plan(); p.isSibling(1) || p.isSibling(2) {
+		t.Fatal("a member no lane has evaluated was skipped")
+	}
+	l.build()
+	calls := fmt.Sprint(l.hub.calls)
+	p := plan()
+	if !p.isSibling(1) || !p.isSibling(3) {
+		t.Fatal("a member whose ref is running is evaluated on every sweep")
+	}
+	if got := l.c.mergeTrainSkip(p, 2); got != "base-refresh:stack:no-proof:2/3:1:build" && got != "base-refresh:stack:testing:2/3:1:" {
+		t.Fatalf("row of a skipped member: %q", got)
+	}
+	if fmt.Sprint(l.hub.calls) != calls {
+		t.Fatal("planning called GitHub")
+	}
+	l.hub.push(2)
+	if plan().isSibling(2) {
+		t.Fatal("a pushed member was skipped")
+	}
+	l.tick()
+	if plan().isSibling(1) {
+		t.Fatal("skipped although the stack is due")
+	}
+	l.hub.setRefChecks(l.c, 1, "success")
+	l.evaluate(3) // reads the stack: #1 is proven
+	if p := plan(); p.isSibling(1) || !p.isSibling(3) {
+		t.Fatal("a proven member must be evaluated, a running one not")
+	}
+}
+
 // Property, through the real lane: over random check results, pushes, outside
 // merges, closed pull requests and sweep orders, no merge ever lands a tree
 // the required check did not pass on (stackHub asserts it on every merge

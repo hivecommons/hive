@@ -425,6 +425,7 @@ type mergeTrainPlan struct {
 	issueTurns map[int]mergeTrainIssueTurn
 	// stackedBases are the bases whose ready members the stack orders.
 	stackedBases map[string]bool
+	stackWaits   map[int]string // see mergeTrainStackPlan
 }
 
 // group returns the train number rides in, if any.
@@ -926,8 +927,10 @@ func mergeTrainSharedFiles(g *mergeTrainGroup, number int) []string {
 // tracker (so the row reads "In merge train · 3rd of 4") and logged at
 // debug only — the train's INFO line is the transition, not the wait.
 func (c *Engine) mergeTrainSkip(plan *mergeTrainPlan, number int) string {
-	g, _ := plan.group(number)
-	reason := mergeTrainSiblingReason(g, number)
+	reason := plan.stackWaits[number]
+	if g, _ := plan.group(number); reason == "" {
+		reason = mergeTrainSiblingReason(g, number)
+	}
 	c.debug("automerge skip", "repo", plan.displayRepo, "pr", number, "reason", reason, "lane", plan.lane)
 	return reason
 }
