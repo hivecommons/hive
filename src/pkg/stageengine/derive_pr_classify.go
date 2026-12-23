@@ -116,7 +116,7 @@ func ClassifyCIReason(reason string) CIReasonKind {
 		return CIReasonNone
 	case cistatus.ReasonIsPending(reason), reason == "ci-unverified", reason == "check-pending",
 		strings.HasPrefix(reason, "required-check-pending:"), CiReasonInconclusive(reason),
-		prstage.CIAwarenessReasonPending(reason), reason == StageReasonCheckCancelledRerun:
+		prstage.CIAwarenessReasonPending(reason), reason == StageReasonCheckCancelledRerun, reason == prstage.StageReasonCIRerunRunning:
 		return CIReasonPending
 	case strings.HasPrefix(reason, "required-check-failing:"), strings.HasPrefix(reason, "check-failing:"),
 		strings.HasPrefix(reason, "status-"), strings.HasPrefix(reason, "check-"), reason == "check-runs",
@@ -1128,7 +1128,7 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 		// A maintainer's approval of this head releases it even when the
 		// reviewer verdict never asked for a human.
 		approved := strings.TrimSpace(d.HumanApprover) != "" && strings.EqualFold(strings.TrimSpace(d.HumanApprovalHead), head)
-		if approved || unguardedRedCheck(prev.Reason, obs, verdict) || !unclearableBlockerStands(obs, verdict) {
+		if approved || ciRerunParkLifted(prev.Reason, obs, verdict) || unguardedRedCheck(prev.Reason, obs, verdict) || !unclearableBlockerStands(obs, verdict) {
 			return stageVerdict{}, false
 		}
 		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: prev.Reason}, true

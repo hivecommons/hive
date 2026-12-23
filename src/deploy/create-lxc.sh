@@ -12,8 +12,9 @@ set -euo pipefail
 # --no-password: key-only mode — no root password, SSH password auth disabled;
 #                requires --ssh-key <public-key-file on the Proxmox host>
 #
-# Or from your Mac:
-#   sshpass -p <pw> ssh root@<proxmox-ip> 'bash -s' < create-lxc.sh
+# Or from your Mac (sshpass -f reads the password from a 0600 file, keeping it
+# out of argv, shell history and the process list):
+#   sshpass -f <password-file> ssh root@<proxmox-ip> 'bash -s' < create-lxc.sh
 #
 # After creation, run bootstrap-lxc.sh inside the container (the next-steps
 # output prints the exact command, pinned to BOOTSTRAP_REF):
@@ -148,9 +149,12 @@ echo ""
 if [[ "${KEY_ONLY}" -eq 1 ]]; then
   echo "SSH:  ssh root@${LXC_IP}  (key-based auth only — password auth disabled)"
 else
-  echo "SSH:  ssh root@${LXC_IP}  (password: ${PASSWORD})"
+  # Never echo the password itself: terminal scrollback, session capture and
+  # shell history all outlive the bootstrap (#26048).
+  echo "SSH:  ssh root@${LXC_IP}  (password: the one passed via --password / \$LXC_PASSWORD — not echoed here)"
   echo ""
   echo "⚠️  SECURITY: SSH root password auth is enabled for initial bootstrap only."
+  echo "   Prefer provisioning key-only from the start: --no-password --ssh-key <public-key-file>."
   echo "   After installing your SSH public key, disable password auth:"
   echo "   pct exec ${CTID} -- bash -c 'sed -i s/PasswordAuthentication yes/PasswordAuthentication no/ /etc/ssh/sshd_config && systemctl restart sshd'"
 fi
@@ -164,5 +168,14 @@ echo "Or via SSH:"
 if [[ "${KEY_ONLY}" -eq 1 ]]; then
   echo "  ssh root@${LXC_IP} 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/${BOOTSTRAP_REF}/src/deploy/bootstrap-lxc.sh | bash'"
 else
-  echo "  sshpass -p ${PASSWORD} ssh root@${LXC_IP} 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/${BOOTSTRAP_REF}/src/deploy/bootstrap-lxc.sh | bash'"
+  # Passing the password as an sshpass command-line argument would put it in
+  # the Proxmox host's shell history and in the process list (ps) for the
+  # length of the call. The suggested lines below instead read it at a hidden
+  # read -rs prompt into a 0600 file under umask 077 (all inside a subshell,
+  # so the operator's own shell keeps its umask), invoke sshpass -f, and
+  # remove the file afterwards — the value is never typed on a command line
+  # (#26048).
+  # shellcheck disable=SC2028 # the \\n is a literal for the operator to paste, not an escape echo should expand
+  echo "  (umask 077 && IFS= read -rsp 'root password: ' PW && printf '%s\\n' \"\$PW\" > /root/.hive-ct-${CTID}.pass); echo"
+  echo "  sshpass -f /root/.hive-ct-${CTID}.pass ssh root@${LXC_IP} 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/${BOOTSTRAP_REF}/src/deploy/bootstrap-lxc.sh | bash'; rm -f /root/.hive-ct-${CTID}.pass"
 fi
