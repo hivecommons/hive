@@ -263,7 +263,7 @@ func stageTrackerLaneNoProgressText(rec clankerLaneNoProgress) string {
 // to any free clanker" wording. The lane and the row read the same record, so
 // a withheld no_progress row and a silent board cannot coexist.
 func (s *Server) stageTrackerApplyLaneNoProgress(it *StageTrackerItem) {
-	if s == nil || it == nil || it.Adoption == nil || it.Kind != "pr" {
+	if s == nil || it == nil || it.Kind != "pr" {
 		return
 	}
 	if !stageTrackerAuthorOwnedLaneStage(it.Stage) || !s.authorOwnedReworkItem(*it) {
@@ -274,6 +274,12 @@ func (s *Server) stageTrackerApplyLaneNoProgress(it *StageTrackerItem) {
 		return
 	}
 	text := stageTrackerLaneNoProgressText(rec)
+	if it.Adoption == nil {
+		// A hive-authored rework row (stage 070) carries no adoption pill:
+		// the caption is where the give-up is told.
+		it.Caption = text
+		return
+	}
 	it.Adoption.LaneNoProgress = text
 	if it.Adoption.Text == "" {
 		it.Adoption.Text = text

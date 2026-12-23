@@ -645,7 +645,9 @@ Hard rules:
     branch, or a rule that leaves the branch to its author), push nothing and
     open no pull request. Read the pull request's comments first: if one
     starts with the marker <!-- hive:rework-not-writable head=SHA --> for the
-    pull request's current head SHA, post nothing at all. Otherwise post
+    pull request's current head SHA AND was written by this contributor
+    identity (check the comment's author; a marker from anyone else is not
+    yours and does not count), post nothing at all. Otherwise post
     exactly ONE comment that starts with that marker line (the full head SHA
     in place of SHA) and says in a few sentences what is still owed on this
     head and that this hive could not push it. Never post a second comment on

@@ -264,6 +264,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 				it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
 			}
 		}
+		if it.Adoption == nil && stage == stagelabels.Fixing {
+			s.stageTrackerApplyLaneNoProgress(it)
+		}
 		it.Push = stageTrackerPushFor(*it, stage, rec, hasRec, pushStaleAfter, now)
 		pushed := it.Push != nil && (it.Push.State == pushStatePushed || it.Push.State == pushStateChecking)
 		if pushed {
