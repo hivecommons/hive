@@ -2976,6 +2976,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 		}
 		return b.cfg.Hub
 	}})
+	github.SetPriorityItemSource(func() (*github.PriorityItemClassifier, string) {
+		return b.dashSrv.PriorityItemClassifier(), b.cfg.Project.Org
+	})
 	b.dashSrv.SetMutationStats(func() interface{} {
 		if b.mutationStats == nil {
 			return nil
