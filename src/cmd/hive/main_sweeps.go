@@ -1547,17 +1547,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		opts.RepoOnGitHub = func(repo string) bool { return cfg.RepoOnGitHub(repo) }
 		opts.RequireCurrentBaseStrict = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseStrictFor(repo) }
 		opts.MergeForwardTrustedHuman = func(repo string) bool { return cfg.AutoMerge.MergeForwardTrustedHumanFor(repo) }
-		opts.MergeTrain = func() automerge.MergeTrainPolicy {
-			return automerge.MergeTrainPolicy{
-				Enabled:                cfg.AutoMerge.MergeTrain.IsEnabled(),
-				MaxRebaseAttempts:      cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts(),
-				FrontGreenWithin:       cfg.AutoMerge.MergeTrain.EffectiveFrontGreenWithin(),
-				MaxConcurrentRefreshes: cfg.AutoMerge.MergeTrain.EffectiveMaxConcurrentRefreshes(),
-				RefreshedSeatWindow:    cfg.AutoMerge.MergeTrain.EffectiveRefreshedSeatWindow(),
-				SkipDisjointRefresh:    cfg.AutoMerge.MergeTrain.SkipDisjointRefreshEnabled(),
-				FrontMaxPasses:         cfg.AutoMerge.MergeTrain.EffectiveFrontMaxPasses(),
-			}
-		}
+		opts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(cfg) }
 		opts.TrustedBotSkipReview = func() bool { return cfg.AutoMerge.TrustedBotSkipsReview() }
 		opts.NativeMergeQueue = func() automerge.NativeMergeQueuePolicy {
 			q := cfg.AutoMerge.NativeMergeQueue
@@ -3531,13 +3521,22 @@ func anyAnsweredReviewHead(cfg *config.Config, actionable *github.ActionableResu
 	return false
 }
 
-// planReviewDispatchWith plans the cycle's review and fix kicks. fixerHeld,
-// when set, is the one-fixer rule's live read of who else is fixing a PR (a
-// lane worker's claim or a relay's fix dispatch, dashboard
+// planReviewDispatchWith is planReviewDispatchForCycle without the governor's
+// mode-pause read: no fix candidate counts as paused by the current mode.
+func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), logger *slog.Logger) review.DispatchPlan {
+	return planReviewDispatchForCycle(ctx, cfg, actionable, agentMgr, beadStores, ghr, fixerHeld, nil, logger)
+}
+
+// planReviewDispatchForCycle plans the cycle's review and fix kicks.
+// fixerHeld, when set, is the one-fixer rule's live read of who else is
+// fixing a PR (a lane worker's claim or a relay's fix dispatch, dashboard
 // Server.ReviewFixerHeld): the resident fixer yields to whoever it names
 // rather than pushing to one branch twice (hivecommons/hive#26253). Nil
-// keeps the old behaviour.
-func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), logger *slog.Logger) review.DispatchPlan {
+// keeps the old behaviour. fixerModePaused, when set, is the governor's read
+// of the agents its current mode pauses (governor.Governor.AgentPausedByMode):
+// a fix is planned for the next candidate, not for a paused one
+// (hivecommons/hive#26536). Nil pauses nobody.
+func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), fixerModePaused func(agent string) bool, logger *slog.Logger) review.DispatchPlan {
 	if cfg == nil || actionable == nil {
 		return review.DispatchPlan{}
 	}
@@ -3818,6 +3817,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		// workers (hivecommons/hive#26253): the fix kick yields to a PR a
 		// lane worker or a relay is fixing right now, read live.
 		FixerHeld: fixerHeld,
+		// A candidate the governor pauses in its current mode is skipped and
+		// the next one is tried: the governor gate in runEvalCycle never
+		// kicks a paused agent (hivecommons/hive#26536).
+		FixerModePaused: fixerModePaused,
 		// A fix for a PR that edits .github/workflows/** goes to a candidate
 		// whose token can push it and that serves the PR's repo, the repo's
 		// workflows lanes last; the PR's files are read only for a fix being

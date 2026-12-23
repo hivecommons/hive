@@ -566,7 +566,8 @@ The sections:
 - **Knowledge:** `knowledge_pipeline`, `knowledge_connectors`,
   `knowledge_connectors_status`, `knowledge_agent_scopes`, `knowledge_public`.
 - **Panels the tabs load:** `producer_hold` (Drain mode state: `engaged`,
-  `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`),
+  `until`, `reason`, `saved_count`, `set_by`, `set_at`, `producers`, and
+  `exempt`),
   `upstream_watch`, `linear_agent`,
   `compliance_status`, `classifier_stats`, `watchdog_activity`.
 - **PR notifications:** `pr_notifications` spans the three endpoints the
@@ -2092,7 +2093,7 @@ hive's one-line summary on a hub's listing.
 {"operation": "governor.general_settings", "args": {"plain_text_agent_footer": true}}
 ```
 
-`governor.producer_hold` engages, extends, or releases [Drain mode (producer hold)](agent-configuration.md#drain-mode-producer-hold) through `POST /api/producers/hold`, the same owner-only path the dashboard uses. Read the full Drain mode state at any time with `settings_read` section `producer_hold` (owner only; returns `engaged`, `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`); `hive_status` and `fleet_status` include only the reduced summary `{engaged, until, saved_count}` under `governor.producer_hold` while a hold is engaged so owner-only metadata stays behind the owner gate.
+`governor.producer_hold` engages, extends, or releases [Drain mode (producer hold)](agent-configuration.md#drain-mode-producer-hold) through `POST /api/producers/hold`, the same owner-only path the dashboard uses. Read the full Drain mode state at any time with `settings_read` section `producer_hold` (owner only; returns `engaged`, `until`, `reason`, `saved_count`, `set_by`, `set_at`, `producers`, and `exempt`, the roles Drain mode never holds from `governor.drain_exempt_roles`, `brainstorm` by default); `hive_status` and `fleet_status` include only the reduced summary `{engaged, until, saved_count}` under `governor.producer_hold` while a hold is engaged so owner-only metadata stays behind the owner gate.
 
 - **`action` is required:** `"hold"` or `"release"`.
 - **Duration (`action: "hold"` only):** pass `for_s` (seconds, e.g. `7200` for 2h or `28800` for 8h) or `until` (future RFC 3339 timestamp), never both; on a new hold, omitting both (or passing `for_s: 0`) creates an unbounded hold until released. Optional `reason` sets the note shown in the banner. `for_s`, `until`, and `reason` are refused with `action: "release"`.

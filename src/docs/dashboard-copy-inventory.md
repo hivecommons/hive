@@ -74,6 +74,7 @@ The new hover, verbatim (title line omitted):
 | `stageTrackerLinkedPRProgress` (Go) + `stageTrackerEventText` / `stageTrackerNestedOpenPRs` (`tracker-motion.js`, `tracker-row-layout.js`) on an adoption pair ([#15495](https://github.com/hivecommons/hive/issues/15495)) | issue row caption, feed line, inline lead button | *fell back to Covered by pr — Covered by PR #15537 — Review swarm requested; … ; PR #15508 — Hive adopted this PR … — changes requested* (48) and a *Let hive decide — all 2 PRs* lead on a row with nothing to decide | *Covered by #15537 (adopted from @mendezr's #15508) — in CI / review* (11); the feed says *moved to* when an issue stops mirroring its PR; the pair counts as one open PR so no lead button | `TestStageTrackerLinkedPRProgressCollapsesAdoptionPair`, `TestStageTrackerAdoptionPairIsOneOpenPR`, `TestStageTrackerEventTextUnmirroredCoveredByPR` |
 | `stageTrackerSelectionTriage` (`tracker-actions.js`) | selection bar lead button / bulk ⋯ menu entry, summary toast | — (no bulk Accept triage; one row at a time) | *Accept triage (4 selected)* / *Accept triage (2 of 4)* with the hint *skips the 2 not waiting on triage*; one toast *Accepted 4 issues* | `TestStageTrackerBulkAcceptTriage` |
 | Settings → Features → Auto-merge → "Merge only on current base" help (`renderGovFeatures`, `config-features.js`) and the Repos-tab override row / repo-card `current-base` chip ([#15335](https://github.com/hivecommons/hive/issues/15335)) | settingHelpMark popover, checkbox label, chip hover | — (new) | 56 (help), 5 (row label), 1 (chip) | `TestCurrentBaseSettingsMarkupNodeGuard` |
+| `stageTrackerRowTabHtml` (`tracker-row-render.js`, [#25858](https://github.com/hivecommons/hive/pull/25858)) | the row's left-edge tab: its `aria-label` and `title` hover | — (new; only the small ★ marked a starred row) | 1–7: *Starred*, *End-user priority (filed by an end-user customer)*, *End-user priority and starred* — the glyph (★ / !) and the label never rest on colour alone | `TestStageTrackerRowTabClasses` |
 
 
 ## Merge train settings (hivecommons/hive#16677)
@@ -135,8 +136,8 @@ old name).
 
 ## Base refresh on the board: one term, merge train (hivecommons/hive#26259)
 
-The owner's ruling: one term only — merge train. *Preparation train* and *base
-preparation* are gone from everything a person reads; the base refresh is a step
+The owner's ruling: one term only — merge train. The scheduler's *preparation*
+vocabulary is gone from everything a person reads (`TestOneTermMergeTrain` guards it); the base refresh is a step
 the front of a merge train goes through, not a second queue with its own name.
 Stored lane reasons (`base-refresh:*`), the payload field
 `/api/stage-tracker.base_preparation` and Go identifiers keep their names and are
@@ -144,7 +145,7 @@ mapped at the display layer.
 
 | Builder | Reaches | Before | After | Held by |
 |---|---|---|---|---|
-| `stageTrackerPreparationHeaderHtml` (`tracker-preparation.js`) | train header chip | *Preparation train · 3 PRs · front: #45* | *Merge train · 3 PRs · front: #45* | `stage_tracker_preparation_visual.test.js` |
+| `stageTrackerPreparationHeaderHtml` (`tracker-preparation.js`) | train header chip | the retired name, *· 3 PRs · front: #45* | *Merge train · 3 PRs · front: #45* | `stage_tracker_preparation_visual.test.js` |
 | `stageTrackerPreparationPlace` | header/node help, off-page member lines | *Preparing* / *Waiting 2nd for preparation* / *Waiting for preparation · position not yet confirmed* | *merge train · 1st of 3 · refreshing on the new base* / *merge train · 3rd of 3* / *merge train · position not yet confirmed* | same |
 | `stageTrackerPreparationCommentHtml` | row comment | *… · preparing base* | *… · refreshing on the new base* | same |
 | `stageTrackerPreparationWord` / `stageTrackerPreparationChipHtml` (`tracker-queue.js`) | fallback badge, Merge queue popover | *Preparing base* / *Waiting for preparation behind #7* | *Merge train · refreshing on the new base* / *Merge train · waiting behind #7* | `TestStageTrackerPreparationRendering` |

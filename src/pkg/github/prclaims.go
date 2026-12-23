@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -611,10 +611,15 @@ var closingKeywords = []string{
 // excluded from the gap a match still contains exactly one reference, and
 // referenceListTail remains reference-tier only.
 //
+// The gap holds no ')' either (hivecommons/hive#26435): a keyword inside a
+// parenthetical belongs to it, and what follows its closing parenthesis is
+// another clause. hive#26176's "(homebrew-hive#1, closed 2026-09-25); Phase 1
+// points at #26172" must not read as closing #26172.
+//
 // The prose alternative must end on a character that cannot continue a repo
 // name, so an ownerless qualifier ("closed utah#1857") is never swallowed as
 // prose with its `#N` left to read as a reference in the default repo.
-const claimKeywordGap = `(?:\s*:?\s+|[ \t][^.\n#(]{0,39}?[^\w.\n#(/-])`
+const claimKeywordGap = `(?:\s*:?\s+|[ \t][^.\n#()]{0,39}?[^\w.\n#()/-])`
 
 // claimRefPattern matches a closing keyword followed by an issue reference in
 // either the same-repo (`#123`) or cross-repo (`owner/repo#123`) form.
@@ -1536,6 +1541,12 @@ type ClaimLedger struct {
 	saveMu sync.Mutex
 	// claims is keyed by "repo#issue".
 	claims map[string]IssueClaim
+	// displaced is keyed like claims. It holds the open-PR claims that do
+	// not hold an issue's one claims slot because another PR's claim does,
+	// so the best of them can take the slot when the holder's claim is
+	// dropped (ApplyPRDelivery). In memory only: an authoritative reconcile
+	// rebuilds it.
+	displaced map[string][]IssueClaim
 	// history is the churn record (hivecommons/hive#7995): "repo#issue" → PR
 	// number → the last state that PR was observed in. Unlike claims it
 	// ACCUMULATES — a merged or closed PR leaves the claim map immediately but
@@ -1556,6 +1567,12 @@ type ClaimLedger struct {
 	// canon maps a repo onto its configured spelling (SetRepoCanonicalizer);
 	// nil keys repos exactly as given.
 	canon func(string) string
+	// seen maps each claim key ("repo#issue", as spelled in the file) to the
+	// fingerprint of the claim this process last read from or wrote to the
+	// file (hivecommons/hive#26414). Save's merge uses it to tell a record a
+	// peer pod changed from one this process already knew and deliberately
+	// dropped. Guarded by saveMu (and owned exclusively while loading).
+	seen map[string]string
 }
 
 // ledgerFile is the on-disk shape of the ledger. History is omitempty so a
@@ -1618,29 +1635,12 @@ func loadClaimLedgerAt(path string, logger *slog.Logger, clock func() time.Time)
 		return l, fmt.Errorf("parsing claim ledger %s: %w", l.path, err)
 	}
 	now := l.now()
-	cutoff := now.Add(-l.ttl)
+	l.seen = seenFingerprints(file.Claims)
 	for _, c := range file.Claims {
-		if c.Issue <= 0 || c.Repo == "" {
+		if !l.loadableClaim(c, now) {
 			continue
 		}
-		// Mirror pruneLocked (#8003, #11580): a settled claim's evidence does
-		// not decay with the TTL, only its retention bound retires it, so a
-		// restart must not drop a claim the running hub would have kept.
-		if c.Settled() {
-			if !settledRetained(c, now) {
-				continue
-			}
-		} else if c.ObservedAt.Before(cutoff) {
-			continue
-		}
-		// Ledgers written before FirstObservedAt existed carry a zero anchor.
-		// Normalizing to ObservedAt costs such a claim at most one extra
-		// window and keeps the field's invariant — always anchored once
-		// stored — true for every reader downstream.
-		if c.FirstObservedAt.IsZero() {
-			c.FirstObservedAt = c.ObservedAt
-		}
-		l.insertLocked(c)
+		l.insertLocked(normalizeLoadedClaim(c))
 	}
 	churnCutoff := now.Add(-l.churnTTL)
 	for _, r := range file.History {
@@ -1650,6 +1650,32 @@ func loadClaimLedgerAt(path string, logger *slog.Logger, clock func() time.Time)
 		l.insertHistoryLocked(r)
 	}
 	return l, nil
+}
+
+// loadableClaim reports whether a claim read from the file is still worth
+// holding at now. It mirrors pruneLocked (#8003, #11580): a settled claim's
+// evidence does not decay with the TTL, only its retention bound retires it,
+// so a restart (or a merge of a peer pod's file) must not drop a claim the
+// running hub would have kept.
+func (l *ClaimLedger) loadableClaim(c IssueClaim, now time.Time) bool {
+	if c.Issue <= 0 || c.Repo == "" {
+		return false
+	}
+	if c.Settled() {
+		return settledRetained(c, now)
+	}
+	return !c.ObservedAt.Before(now.Add(-l.ttl))
+}
+
+// normalizeLoadedClaim fills the FirstObservedAt anchor on a claim from a
+// ledger written before the field existed. Normalizing to ObservedAt costs
+// such a claim at most one extra window and keeps the field's invariant —
+// always anchored once stored — true for every reader downstream.
+func normalizeLoadedClaim(c IssueClaim) IssueClaim {
+	if c.FirstObservedAt.IsZero() {
+		c.FirstObservedAt = c.ObservedAt
+	}
+	return c
 }
 
 // anchorFirstObservedLocked stamps c.FirstObservedAt, carrying the anchor
@@ -1726,7 +1752,8 @@ func (l *ClaimLedger) weakDeferExpired(c IssueClaim) bool {
 func (l *ClaimLedger) insertLocked(c IssueClaim) {
 	c.Repo = l.repoLocked(c.Repo)
 	key := c.Key()
-	if existing, ok := l.claims[key]; ok {
+	existing, ok := l.claims[key]
+	if ok {
 		// Between two OPEN claims, one from a PR that can never merge (a
 		// draft or a never-merge marker, hivecommons/hive#25907) never
 		// displaces one from a PR that can: the ready PR is the cover, and
@@ -1735,14 +1762,81 @@ func (l *ClaimLedger) insertLocked(c IssueClaim) {
 			if c.NeverMerges {
 				return
 			}
+			l.forgetDisplacedLocked(key, c.PRRepo, c.PRNumber)
 			l.claims[key] = c
 			return
 		}
 		if claimRank(c) < claimRank(existing) {
+			l.rememberDisplacedLocked(key, c, existing)
 			return
 		}
+		l.rememberDisplacedLocked(key, existing, c)
 	}
+	l.forgetDisplacedLocked(key, c.PRRepo, c.PRNumber)
 	l.claims[key] = c
+}
+
+// rememberDisplacedLocked records loser, an open PR's claim that does not
+// hold key's slot because winner does. A claim whose PR can never merge
+// (NeverMerges, hivecommons/hive#25907) is not a cover, so it never waits
+// for the slot. Callers must hold l.mu.
+func (l *ClaimLedger) rememberDisplacedLocked(key string, loser, winner IssueClaim) {
+	if loser.PRNumber <= 0 || loser.MergedPR || loser.NeverMerges || loser.PRState == PRStateClosed || loser.PRState == PRStateMerged {
+		return
+	}
+	if loser.PRNumber == winner.PRNumber && loser.PRRepo == winner.PRRepo {
+		return
+	}
+	l.forgetDisplacedLocked(key, loser.PRRepo, loser.PRNumber)
+	if l.displaced == nil {
+		l.displaced = map[string][]IssueClaim{}
+	}
+	l.displaced[key] = append(l.displaced[key], loser)
+}
+
+// forgetDisplacedLocked removes the claim that PR (prRepo, prNumber) has
+// waiting on key. Callers must hold l.mu.
+func (l *ClaimLedger) forgetDisplacedLocked(key, prRepo string, prNumber int) {
+	waiting := l.displaced[key]
+	if len(waiting) == 0 {
+		return
+	}
+	kept := make([]IssueClaim, 0, len(waiting))
+	for _, w := range waiting {
+		if w.PRNumber == prNumber && w.PRRepo == prRepo {
+			continue
+		}
+		kept = append(kept, w)
+	}
+	if len(kept) == 0 {
+		delete(l.displaced, key)
+		return
+	}
+	l.displaced[key] = kept
+}
+
+// promoteDisplacedLocked gives key's empty slot to the best claim waiting on
+// it: the highest claimRank, then the lowest PR number. It reports whether a
+// claim was promoted. Callers must hold l.mu.
+func (l *ClaimLedger) promoteDisplacedLocked(key string) bool {
+	waiting := l.displaced[key]
+	if len(waiting) == 0 {
+		return false
+	}
+	if _, held := l.claims[key]; held {
+		return false
+	}
+	best := 0
+	for i := 1; i < len(waiting); i++ {
+		ri, rb := claimRank(waiting[i]), claimRank(waiting[best])
+		if ri > rb || (ri == rb && waiting[i].PRNumber < waiting[best].PRNumber) {
+			best = i
+		}
+	}
+	c := waiting[best]
+	l.forgetDisplacedLocked(key, c.PRRepo, c.PRNumber)
+	l.claims[key] = c
+	return true
 }
 
 // repoLocked is repo in the configured spelling when a canonicalizer is set.
@@ -1783,6 +1877,7 @@ func (l *ClaimLedger) SetRepoCanonicalizer(canon func(string) string) {
 	l.canon = canon
 	claims := l.claims
 	l.claims = make(map[string]IssueClaim, len(claims))
+	l.displaced = nil
 	for _, c := range claims {
 		l.insertLocked(c)
 	}
@@ -2230,6 +2325,7 @@ func (l *ClaimLedger) reconcileOpen(live []IssueClaim, authoritative bool, open 
 		// which is what drops claims whose PR closed.
 		prev := l.claims
 		l.claims = make(map[string]IssueClaim, len(live))
+		l.displaced = nil
 		for _, c := range live {
 			if c.Issue <= 0 || c.Repo == "" {
 				continue
@@ -2375,8 +2471,17 @@ func (l *ClaimLedger) pruneLocked() {
 	l.pruneHistoryLocked()
 }
 
-// Save writes the ledger to disk atomically (write temp, then rename), matching
-// the convention used by the other /data state writers in this repo.
+// Save writes the ledger to disk. It is the one persistence path every
+// writer (the reconcile sweep, Record, the reopen webhook) goes through, so
+// all of them get the same cross-process handling (hivecommons/hive#26414):
+// a hosted spoke rolls with maxSurge=1 on a ReadWriteMany /data, so two pods
+// hold their own ledgers over one file for the length of a rollout. Save
+// takes the file's cross-process lock, folds in whatever the peer pod
+// persisted since this process last read or wrote the file
+// (mergeFromDiskLocked), and replaces the file through pkg/atomicfile
+// (unique temp, fsync, rename, directory sync). Without the merge whichever
+// pod saved last replaced the file with its own snapshot and dropped the
+// other pod's claims, re-offering issues that already had an open PR.
 func (l *ClaimLedger) Save() error {
 	if l == nil {
 		return nil
@@ -2384,35 +2489,25 @@ func (l *ClaimLedger) Save() error {
 	// Snapshot under saveMu so an older snapshot cannot rename after a newer one.
 	l.saveMu.Lock()
 	defer l.saveMu.Unlock()
+	if unlock := atomicfile.Lock(l.path+".lock", claimLedgerLockWait); unlock != nil {
+		defer unlock()
+	} else {
+		l.logger.Warn("claim ledger lock unavailable; writing merged state unserialized", "path", l.path)
+	}
+	l.mergeFromDiskLocked()
+	claims := l.Claims()
 	data, err := json.MarshalIndent(ledgerFile{
 		SavedAt: l.now(),
-		Claims:  l.Claims(),
+		Claims:  claims,
 		History: l.PRHistory(),
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling claim ledger: %w", err)
 	}
-	f, err := os.CreateTemp(filepath.Dir(l.path), filepath.Base(l.path)+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("writing temp claim ledger: %w", err)
+	if err := atomicfile.WriteFile(l.path, data, claimLedgerFileMode); err != nil {
+		return fmt.Errorf("writing claim ledger: %w", err)
 	}
-	tmp := f.Name()
-	_, werr := f.Write(data)
-	cerr := f.Close()
-	if werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Chmod(tmp, claimLedgerFileMode)
-	}
-	if werr != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("writing temp claim ledger: %w", werr)
-	}
-	if err := os.Rename(tmp, l.path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("renaming claim ledger: %w", err)
-	}
+	l.seen = seenFingerprints(claims)
 	return nil
 }
 

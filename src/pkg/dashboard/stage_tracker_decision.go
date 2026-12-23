@@ -267,17 +267,42 @@ const (
 // so the popover quotes the question the lane acted on. nil artifact → a
 // lookup that never matches.
 func stageTrackerVerdictLookup(artifact *review.Artifact) func(repo string, number int, head string) (review.Aggregate, bool) {
+	return stageTrackerVerdictLookupIn(artifact, stageTrackerVerdictIndex(artifact))
+}
+
+// stageTrackerVerdictIndex is the positions of each PR number's aggregates in
+// the artifact. A tracker build asks for a verdict up to three times per PR
+// row, and Aggregate.Normalize scans the review's prose for risk terms:
+// normalizing every aggregate on every lookup made one build of a hosted
+// hive's board (about 8,000 aggregates) take around 30 seconds of CPU, and
+// every "Let hive decide" preview of a PR waited for such a build.
+func stageTrackerVerdictIndex(artifact *review.Artifact) map[int][]int {
+	if artifact == nil {
+		return nil
+	}
+	index := make(map[int][]int, len(artifact.Items))
+	for i := range artifact.Items {
+		n := artifact.Items[i].Number
+		index[n] = append(index[n], i)
+	}
+	return index
+}
+
+// stageTrackerVerdictLookupIn is stageTrackerVerdictLookup over an index the
+// caller already built; only the asked PR's aggregates are normalized.
+func stageTrackerVerdictLookupIn(artifact *review.Artifact, index map[int][]int) func(repo string, number int, head string) (review.Aggregate, bool) {
 	return func(repo string, number int, head string) (review.Aggregate, bool) {
 		if artifact == nil || number == 0 || strings.TrimSpace(head) == "" {
 			return review.Aggregate{}, false
 		}
 		var match review.Aggregate
 		var ok bool
-		for _, item := range artifact.Items {
-			item = item.Normalize()
-			if item.Number != number || !strings.EqualFold(strings.TrimSpace(item.Repo), strings.TrimSpace(repo)) || !review.SameHeadSHA(item.HeadSHA, head) {
+		for _, i := range index[number] {
+			item := artifact.Items[i]
+			if !strings.EqualFold(strings.TrimSpace(item.Repo), strings.TrimSpace(repo)) || !review.SameHeadSHA(item.HeadSHA, head) {
 				continue
 			}
+			item = item.Normalize()
 			if !ok || item.RecordedAt.After(match.RecordedAt) {
 				match, ok = item, true
 			}
@@ -295,7 +320,8 @@ func stageTrackerVerdictLookup(artifact *review.Artifact) func(repo string, numb
 // reviewer handed this PR to a person without a specific question" while
 // the review on the previous head asked a specific one.
 func stageTrackerDecisionVerdictLookup(artifact *review.Artifact) func(repo string, number int, head string, parkedOnDecision bool) (review.Aggregate, bool) {
-	atHead := stageTrackerVerdictLookup(artifact)
+	index := stageTrackerVerdictIndex(artifact)
+	atHead := stageTrackerVerdictLookupIn(artifact, index)
 	return func(repo string, number int, head string, parkedOnDecision bool) (review.Aggregate, bool) {
 		if a, ok := atHead(repo, number, head); ok {
 			return a, true
@@ -305,9 +331,13 @@ func stageTrackerDecisionVerdictLookup(artifact *review.Artifact) func(repo stri
 		}
 		var match review.Aggregate
 		var ok bool
-		for _, item := range artifact.Items {
+		for _, i := range index[number] {
+			item := artifact.Items[i]
+			if !strings.EqualFold(strings.TrimSpace(item.Repo), strings.TrimSpace(repo)) {
+				continue
+			}
 			item = item.Normalize()
-			if item.Number != number || !strings.EqualFold(strings.TrimSpace(item.Repo), strings.TrimSpace(repo)) || !item.DecisionRequested {
+			if !item.DecisionRequested {
 				continue
 			}
 			if !ok || item.RecordedAt.After(match.RecordedAt) {

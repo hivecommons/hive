@@ -542,6 +542,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 			return err
 		}
 	}
+	if err := validateClankerCadenceClasses(c.Governor.ClankerCadenceClasses); err != nil {
+		return err
+	}
 	for agentName, ac := range c.Agents {
 		if !ValidateQueueEffect(ac.QueueEffect) {
 			return fmt.Errorf("agent %s: invalid queue_effect %q (must be %s, or empty for the role default)", agentName, ac.QueueEffect, strings.Join(ValidQueueEffects, ", "))

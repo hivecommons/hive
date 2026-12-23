@@ -105,6 +105,11 @@ type ciHeadRerunCause struct {
 	// others: nothing tells a person's cancel from any other
 	// (ci_head_rerun.go).
 	keepCancelled bool
+	// unassignedRunnerRed makes the cause read no job log: a red run is
+	// re-runnable when its conclusion is eligible, or when it ended `failure`
+	// only because GitHub never gave its jobs a runner
+	// (runRedOnUnassignedRunner, hivecommons/hive#26444).
+	unassignedRunnerRed bool
 }
 
 var (
@@ -268,6 +273,13 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	// still settling with Waiting, and the caller recorded a re-run it never
 	// took (the medium finding on #25815's second review).
 	for _, run := range runs {
+		if cause.unassignedRunnerRed {
+			if !cause.conclusionEligible(run.GetConclusion()) && !c.runRedOnUnassignedRunner(ctx, owner, name, run) {
+				// A real failure is among the red runs: it needs a fix.
+				return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
+			}
+			continue
+		}
 		if !cause.anyRed && !cause.conclusionEligible(run.GetConclusion()) && !c.runRedOnGitTransport(ctx, owner, name, run) {
 			// A real failure is among the red runs: the contributor's to
 			// fix, not a re-run's.

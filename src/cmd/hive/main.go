@@ -2670,20 +2670,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// pass. The adoption lane opens the same episode on the hive's own copy
 	// of a contributor PR whose head would not replay onto the base
 	// (hivecommons/hive#15307), with RequestedBy naming it.
-	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy {
-		if b.cfg == nil {
-			return automerge.DefaultMergeTrainPolicy
-		}
-		return automerge.MergeTrainPolicy{
-			Enabled:                b.cfg.AutoMerge.MergeTrain.IsEnabled(),
-			MaxRebaseAttempts:      b.cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts(),
-			FrontGreenWithin:       b.cfg.AutoMerge.MergeTrain.EffectiveFrontGreenWithin(),
-			MaxConcurrentRefreshes: b.cfg.AutoMerge.MergeTrain.EffectiveMaxConcurrentRefreshes(),
-			RefreshedSeatWindow:    b.cfg.AutoMerge.MergeTrain.EffectiveRefreshedSeatWindow(),
-			SkipDisjointRefresh:    b.cfg.AutoMerge.MergeTrain.SkipDisjointRefreshEnabled(),
-			FrontMaxPasses:         b.cfg.AutoMerge.MergeTrain.EffectiveFrontMaxPasses(),
-		}
-	}
+	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(b.cfg) }
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.
 	autoMergeOpts.HotspotRecorder = hotspotRecorder{store: hotspotStore()}
@@ -2697,7 +2684,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		relaysDone := deps.startRequestRelays(ctx, client, requestRelays{
 			prOpen:    b.agentMgr.AuthorizePROpen,
 			holdLabel: holdLabel,
-			issueOpen: b.agentMgr.AuthorizeIssueOpen,
+			issueOpen: b.drainGatedIssueOpen(),
 			review:    b.agentMgr.AuthorizeReviewRequest,
 			merge:     bindMergeAuthz(b.agentMgr.AuthorizeMerge),
 			// Lane policy on relayed merges: a contributor PR an agent asks
@@ -2709,6 +2696,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// the lanes through GitHub's merge queue, so a relayed direct
 			// merge refused there with 405 raises no banner.
 			nativeQueueOptedIn: relayNativeQueueOptedIn(autoMergeOpts),
+			// The merge train's last tested-tree check on the merges this
+			// client lands outside the lanes (the merge relay, the
+			// dashboard's merge-now), so no hive merge puts on a base a tree
+			// the repository's listed checks never passed there (#26341).
+			mergeTrainLandGate: relayMergeTrainLandGate(autoMergeOpts),
 			// Per-repo forge (#14113): a repo on GitLab/Gitea merges through
 			// its forge.Merger after the same merge-eligible binding; GitHub
 			// repos keep the path above unchanged.
@@ -2746,7 +2738,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// runtime has one, and denied otherwise (#19997).
 	if deps.startForgeRequestRelay != nil {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
-			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
+			b.agentMgr.AuthorizePROpen, b.drainGatedIssueOpen(), b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
 			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict).
 			withMergeRelay(bindMergeAuthz(b.agentMgr.AuthorizeMerge), forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger))
 		relay.pushAppBotIdentity = func() (int64, string) {
@@ -2984,6 +2976,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
 	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }})
+	github.SetPriorityItemSource(func() (*github.PriorityItemClassifier, string) {
+		return b.dashSrv.PriorityItemClassifier(), b.cfg.Project.Org
+	})
 	b.dashSrv.SetMutationStats(func() interface{} {
 		if b.mutationStats == nil {
 			return nil

@@ -54,8 +54,12 @@ const (
 	workerRouteReasonIdentityUnavailable = "identity_unavailable"
 	// workerRouteReasonReviewStateUnreadable: the review verdicts or the
 	// review dispatch state could not be read, so the reviewer lane cannot be
-	// computed. This is a fault on the hive, not a transient one.
+	// computed, or the adjudication lane's work list could not be read. This
+	// is a fault on the hive, not a transient one.
 	workerRouteReasonReviewStateUnreadable = "review_state_unreadable"
+	// workerRouteReasonPullRequestUnreadable: the pull request an adjudicator
+	// claims or rules on could not be read from the forge.
+	workerRouteReasonPullRequestUnreadable = "pull_request_unreadable"
 	// workerRouteReasonInternalError: the handler panicked.
 	workerRouteReasonInternalError = "internal_error"
 	// workerRouteReasonUnnamed is logged for a 5xx whose handler named no

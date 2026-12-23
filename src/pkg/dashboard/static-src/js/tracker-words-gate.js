@@ -113,7 +113,8 @@
         const tip = rb.exhausted
           ? 'hive rebased this PR ' + rb.max + ' times and GitHub still reports conflicts' + (rb.head ? ' on ' + rb.head : '') + '. A person has to resolve it (or Adopt into fresh branch / Close as superseded from the row menu).'
           : "hive's fixer is rebasing this PR onto its base branch and resolving conflicts (attempt " + rb.attempt + ' of ' + rb.max + '). A pushed head that is still conflicting is the next attempt.';
-        return { state: rb.exhausted ? 'rebase-failed' : 'rebasing', word: rb.text, detail: '', tip, cue: rb.exhausted ? 'waiting' : 'running', until: 0 };
+        const queued = !rb.exhausted && String(rb.text).indexOf('Rebase queued') === 0;
+        return { state: rb.exhausted ? 'rebase-failed' : 'rebasing', word: rb.text, detail: '', tip: queued ? 'This PR conflicts with its base branch and no worker has the rebase yet (attempt ' + rb.attempt + ' of ' + rb.max + ').' : tip, cue: rb.exhausted || queued ? 'waiting' : 'running', until: 0 };
       }
       const cover = stageTrackerCoveringPR(item);
       const src = cover && cover.merge_gate && cover.merge_gate.state ? cover : item;

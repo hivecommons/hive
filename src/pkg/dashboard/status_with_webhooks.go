@@ -49,6 +49,10 @@ type statusWithWebhooks struct {
 	// concurrent PRs in the window, how many warrant a split, how many have
 	// a modularize issue filed. Absent when the advisor is not wired.
 	Hotspots *HotspotStatus `json:"hotspots,omitempty"`
+	// MergeTrains counts, per repository, the pull requests in and outside
+	// merge trains and how the hand-out treats the members
+	// (merge_train_handout.go, hivecommons/hive#26263).
+	MergeTrains *MergeTrainStatus `json:"merge_trains,omitempty"`
 	// Config reports boot-time findings about the loaded config itself:
 	// config.gate_regressions is the safety gates a previous runtime
 	// overlay carried that this boot dropped (#16438).

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -69,6 +70,9 @@ type delegatedGatherOpts struct {
 	readTimeout time.Duration
 	// optionalTimeout bounds each optional read; 0 leaves it to ctx.
 	optionalTimeout time.Duration
+	// trackerMaxAge is how old the published tracker rows that name the
+	// competing PRs may be; 0 builds the tracker afresh.
+	trackerMaxAge time.Duration
 }
 
 // bound returns ctx limited to d, or ctx itself when d is 0.
@@ -99,18 +103,33 @@ func (s *Server) delegatedPlanBudget() time.Duration {
 // delegatedPlanSlowFailure is the preview's answer when its budget ran out
 // with the gather still reading. Like every plan failure it is a 4xx the
 // hosted Ingress leaves alone; it is retryable, and asking again joins the
-// gather already in flight.
-func delegatedPlanSlowFailure(repoFull string, number int, budget, elapsed time.Duration, hive string) delegatedPlanFailure {
+// gather already in flight. A click gets it only for an item the board cannot
+// preview meanwhile (serveDelegatedPlanFromBoard). started is when the gather
+// began: the hint says until when it goes on.
+func delegatedPlanSlowFailure(repoFull string, number int, budget, elapsed time.Duration, hive string, started time.Time) delegatedPlanFailure {
 	return delegatedPlanFailure{
 		Error:      fmt.Sprintf("still reading %s#%d from GitHub after %s", repoFull, number, budget),
 		Reason:     delegatedPlanReasonSlow,
 		Retryable:  true,
 		ElapsedMS:  elapsed.Milliseconds(),
 		Hive:       hive,
-		Hint:       "GitHub is answering slowly, or the hive is pacing its requests after a rate limit. The hive is still reading and keeps the answer: Retry shows it as soon as it is in.",
+		Hint:       delegatedPlanSlowHint(ghpkg.PacingQueueETA(), started.Add(delegatedPlanGatherTimeout)),
 		status:     http.StatusFailedDependency,
 		retryAfter: delegatedPlanSlowRetryAfterS * time.Second,
 	}
+}
+
+// delegatedPlanSlowHint says why the preview is not in yet and until when the
+// hive goes on reading. It names a rate limit only while the hive really is
+// spacing its requests (queue is the wait for the next one): the old text
+// offered that as one of two guesses on every slow answer, and sent readers
+// looking for an API budget problem when the hive itself was slow.
+func delegatedPlanSlowHint(queue time.Duration, until time.Time) string {
+	why := "The reads did not finish in time, and the board has no complete state of this item to preview from."
+	if queue > 0 {
+		why = fmt.Sprintf("The hive is spacing out its GitHub requests after a rate limit: the next one goes out in about %ds.", int(math.Ceil(queue.Seconds())))
+	}
+	return why + " The hive goes on reading until " + until.UTC().Format("15:04:05Z") + " and keeps the answer: Retry shows it as soon as it is in."
 }
 
 // delegatedPlanUncheckedWith appends what the gather left unread to the
@@ -253,7 +272,7 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 		}()
 	}
 	branch(opts.readTimeout, func(ctx context.Context) {
-		contextErr = s.gatherDelegatedPRContext(ctx, repoFull, pr, &prContext)
+		contextErr = s.gatherDelegatedPRContext(ctx, repoFull, pr, &prContext, opts.trackerMaxAge)
 	})
 	branch(opts.readTimeout, func(ctx context.Context) {
 		ladderErr = s.gatherDelegatedLadderInput(ctx, repoFull, pr, &ladder)

@@ -122,11 +122,25 @@ pinned:
   # Renders every kustomize overlay, plus the monitoring component (#15503).
   # Same v6-only reasoning as prometheusrule-check.yml.
   kustomize-render.yml: [ -v5]
+  # Path-filtered validation of the macOS launchd example plists (#26119):
+  # every launchd/*.plist.example must parse as an XML plist and every
+  # repository-relative path it references must exist, so a rename like
+  # bin/agent-supervisor.sh -> bin/supervisor.sh cannot leave the examples
+  # pointing at a file install.sh deletes. Like the other path-filtered
+  # check lanes, it covers every release line that takes feature PRs.
+  launchd-plist-check.yml: []
   podman-arm64-lane.yml: []
   podman-contract.yml: []
   podman-rootful-lane.yml: []
   podman-rootless-lane.yml: []
   quadlet-gate.yml: []
+  # shellcheck + systemd-analyze verify over the host-install path (#26016):
+  # install.sh/uninstall.sh and the systemd unit trees they install. The
+  # installers and units exist on every release line, but the gate lane
+  # itself lives on the v6/v7 lines only (v7 carries it through v7-sync):
+  # v5 sits upstream of the v6 top-up, so the workflow file never reaches
+  # it, and the exclusion records that gap rather than claiming v5 cover.
+  host-install-gate.yml: [ -v5]
   # scorecard.yml also runs on `main`, which is not a release line and does not
   # fit a `v*` pattern — this is why the guard asserts a set rather than
   # replacing the pins with a wildcard. It has also never run on `v2`; that is

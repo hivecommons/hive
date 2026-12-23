@@ -333,6 +333,16 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 	if baseBranch == "" || strings.TrimSpace(headSHA) == "" {
 		return AutoMergeSweepEvent{}, autoMergeReasonCurrentBaseCheck, true, nil
 	}
+	stackLane := stageLaneSelf
+	if len(admissionLane) > 0 {
+		stackLane = admissionLane[0]
+	}
+	if reason, handled, err := c.mergeTrainStackGate(ctx, owner, repo, baseBranch, number, headSHA, pr, stackLane, !branchUpdateAllowed); handled {
+		// auto_merge.merge_train.stack (default off): a passed ref whose tree
+		// is what this merge lands stands in for "the head contains the base
+		// tip". Nothing is pushed to the pull request.
+		return AutoMergeSweepEvent{}, reason, reason != "" || err != nil, err
+	}
 	if reason := c.preparationOwnerHoldsSuccessor(ctx, owner, repo, baseBranch, number); reason != "" {
 		// A preparation owner already green and reviewed on its refresh
 		// merges first; overtaking it would make it stale again.

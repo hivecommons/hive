@@ -97,6 +97,7 @@ func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
 		hivectl.FeatureRelayStart:              {"relay", "start"},
 		hivectl.FeatureHivesShares:             {"hives", "strategy"},
 		hivectl.FeatureHivesJSON:               {"hives", "repos"},
+		hivectl.FeatureHivesListModel:          {"hives", "list"},
 		hivectl.FeatureHivesRelayEdit:          {"hives", "relay", "edit"},
 		hivectl.FeatureHivesAuditJSON:          {"hives", "audit"},
 		hivectl.FeatureHivesAuditCost:          {"hives", "audit"},

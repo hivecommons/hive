@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -737,6 +738,24 @@ func relayNativeQueueOptedIn(opts automerge.Options) func(*github.Client) func(r
 			return nil
 		}
 		return automerge.New(c, opts).NativeQueueOptedIn
+	}
+}
+
+// relayMergeTrainLandGate builds the merge train's last tested-tree check for
+// the client the relays run on (hivecommons/hive#26341): the auto-merge
+// engine's MergeTrainLastCheck and MergeTrainLanded over the same options
+// (and so the same live auto_merge.merge_train.stack policy, and the same
+// shared preparation store) the lanes use, so a relayed merge and the
+// dashboard's merge-now on this client are held to the invariant the sweep's
+// executeMergeEffect enforces, and a merge that passes it is recorded as the
+// stack's own.
+func relayMergeTrainLandGate(opts automerge.Options) func(*github.Client) (github.MergeTrainLastCheckFunc, github.MergeTrainLandedFunc) {
+	return func(c *github.Client) (github.MergeTrainLastCheckFunc, github.MergeTrainLandedFunc) {
+		if c == nil {
+			return nil, nil
+		}
+		engine := automerge.New(c, opts)
+		return engine.MergeTrainLastCheck, engine.MergeTrainLanded
 	}
 }
 
@@ -2392,7 +2411,12 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 		logger.Warn("failed to marshal ci-failing", "error", err)
 		return verdicts
 	}
-	atomicWrite(ciFailingPath, failData)
+	if err := atomicfile.WriteFile(ciFailingPath, failData, 0o644); err != nil {
+		// The kick builders and the adjudication lane read this file; without
+		// it they see no work, so a failed write must not be silent
+		// (hivecommons/hive#26530).
+		logger.Error("failed to write ci-failing work file", "path", ciFailingPath, "error", err)
+	}
 	return verdicts
 }
 

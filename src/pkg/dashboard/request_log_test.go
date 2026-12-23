@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -15,10 +16,16 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/hivecommons/hive/crux/logread"
 	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/tracing"
 )
 
 const requestLogTestToken = "request-log-good-dashboard-token"
@@ -98,6 +105,8 @@ type requestRecord struct {
 	Status     int     `json:"status"`
 	DurationMS float64 `json:"duration_ms"`
 	Auth       string  `json:"auth"`
+	TraceID    string  `json:"trace_id"`
+	SpanID     string  `json:"span_id"`
 }
 
 // readRequests reads the requests source back through the log read engine.
@@ -223,6 +232,107 @@ func TestRequestLogKeepsWebsocketAndStreaming(t *testing.T) {
 	records, _ := readRequests(t, dir)
 	if stream, ok := findRequest(records, "/api/rltest/stream"); !ok || stream.Status != http.StatusOK || stream.Auth != authOutcomeOK {
 		t.Fatalf("streamed request record = %+v (found %v)", stream, ok)
+	}
+}
+
+// lastRequest is the newest record for path.
+func lastRequest(records []requestRecord, path string) (requestRecord, bool) {
+	var got requestRecord
+	var found bool
+	for _, r := range records {
+		if r.Path == path {
+			got, found = r, true
+		}
+	}
+	return got, found
+}
+
+// resetGlobalTracerProvider restores OTel's global provider to a no-op when
+// the test ends, so a recording provider installed by a test cannot leak into
+// the rest of this package. It deliberately does not snapshot and restore the
+// previous provider: before any SetTracerProvider call that is otel's
+// internal delegate, which it refuses to reinstall (same shape as
+// pkg/tracing's own tests).
+func resetGlobalTracerProvider(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() { otel.SetTracerProvider(tracenoop.NewTracerProvider()) })
+}
+
+// hivecommons/hive#26076: the request log and the trace timeline must be
+// joinable. With tracing enabled (a real provider installed) the record
+// carries the trace_id and span_id of the request's own "dashboard.request"
+// span; with the global no-op provider — the default — the record logs
+// exactly as before, with no IDs.
+func TestRequestLogCarriesTraceIDsWhenSampled(t *testing.T) {
+	dir := useOutputLogDir(t)
+	_, srv := requestLogServer(t)
+	auth := "Bearer " + requestLogTestToken
+
+	// Tracing disabled: no IDs on the record.
+	resp := getWith(t, srv.URL+"/api/rltest/plain", auth)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	records, _ := readRequests(t, dir)
+	rec, ok := lastRequest(records, "/api/rltest/plain")
+	if !ok {
+		t.Fatal("no record for the plain route with tracing disabled")
+	}
+	if rec.TraceID != "" || rec.SpanID != "" {
+		t.Fatalf("record carries trace IDs with tracing disabled: %+v", rec)
+	}
+
+	// Tracing enabled: an in-memory recording provider stands in for the
+	// OTLP pipeline; no network is used.
+	resetGlobalTracerProvider(t)
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+
+	resp = getWith(t, srv.URL+"/api/rltest/plain?view=full", auth)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+
+	// The record is written just before the span ends, so both may need a
+	// moment to appear.
+	var withIDs requestRecord
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		records, _ = readRequests(t, dir)
+		withIDs, ok = lastRequest(records, "/api/rltest/plain?view=")
+		return ok && withIDs.TraceID != "" && withIDs.SpanID != ""
+	}, "no record carrying trace_id/span_id with tracing enabled")
+
+	var span sdktrace.ReadOnlySpan
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		for _, s := range recorder.Ended() {
+			if s.Name() == "dashboard.request" {
+				span = s
+				return true
+			}
+		}
+		return false
+	}, "no dashboard.request span ended")
+
+	sc := span.SpanContext()
+	if sc.TraceID().String() != withIDs.TraceID || sc.SpanID().String() != withIDs.SpanID {
+		t.Fatalf("record IDs (%s/%s) do not match the span (%s/%s)",
+			withIDs.TraceID, withIDs.SpanID, sc.TraceID(), sc.SpanID())
+	}
+	attrs := map[string]attribute.KeyValue{}
+	for _, kv := range span.Attributes() {
+		attrs[string(kv.Key)] = kv
+	}
+	if got := attrs[tracing.AttrHTTPRequestMethod].Value.AsString(); got != http.MethodGet {
+		t.Errorf("span method attr = %q, want GET", got)
+	}
+	if got := attrs[tracing.AttrURLPath].Value.AsString(); got != "/api/rltest/plain" {
+		t.Errorf("span path attr = %q, want /api/rltest/plain", got)
+	}
+	if got := attrs[tracing.AttrHTTPResponseStatusCode].Value.AsInt64(); got != http.StatusOK {
+		t.Errorf("span status attr = %d, want 200", got)
+	}
+	if got := attrs["hive.component"].Value.AsString(); got != "dashboard" {
+		t.Errorf("span hive.component attr = %q, want dashboard", got)
 	}
 }
 

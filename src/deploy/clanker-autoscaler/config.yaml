@@ -24,10 +24,8 @@ data:
   REVIEWER_FLOOR: "1"
   ADJUDICATOR_MIN: "1"
   ADJUDICATOR_MAX: "6"
-  ADJUDICATOR_ITEMS_PER_REPLICA: "3"
-  # Diverges from the script default "adjudicator": the live fleet's
-  # adjudicator pods pull from the reviewer farm's lane.
-  ADJUDICATOR_FARM_ROLE: "reviewer"
+  ADJUDICATOR_ITEMS_PER_REPLICA: "1"
+  ADJUDICATOR_FARM_ROLE: "adjudicator"
   ARCHITECT_MIN: "0"
   ARCHITECT_MAX: "12"
   ARCHITECT_ITEMS_PER_REPLICA: "4"

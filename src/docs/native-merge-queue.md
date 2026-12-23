@@ -12,9 +12,17 @@
    the accompanying CI/policy integration. It is per-repository opt-in;
    merged code, deployed code, Hive's enabled flag, and GitHub's queue rule
    are four different states. Hive controls admission and repair; GitHub is
-   the sole integration/landing writer.
+   the sole integration/landing writer. Where more than one merge per CI
+   cycle is the goal, this is the only mechanism that keeps every merge
+   tested on the base it lands on; see
+   [ADR-0103](adr/0103-merge-throughput-native-queue.md).
 3. **Integration-aware multi-agent orchestration:** planned coordination
    layered on these capabilities, not implemented or selectable here.
+
+Where a base cannot use the native queue and is governed only by Hive's own
+current-base rule, Hive can test the next few members of a merge train
+together on throwaway refs of its own; see
+[Merge train tested as a stack](hive-merge.md#merge-train-tested-as-a-stack).
 
 The existing Features settings panel shows native-queue configuration and
 links here. Configuration remains in `hive.yaml`; the panel does not change

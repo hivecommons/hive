@@ -48,13 +48,31 @@ function writeJSON(file, value) {
   }
 }
 
+// The token is opaque: GitHub changes its shape (an installation token now
+// carries a JWT, with dots and hyphens). It only has to survive the credential
+// helper's one-line protocol, so whitespace and control characters are out.
+const TOKEN = /^[\x21-\x7e]+$/;
+
+const RECORD_FIELDS = {
+  host: value => typeof value === 'string' && HOST.test(value),
+  repo: value => REPO.test(value),
+  head_repo: value => REPO.test(value) && !/\/\.{1,2}$/.test(value),
+  number: value => Number.isSafeInteger(value) && value > 0,
+  head_sha: value => SHA.test(value),
+  head_ref: value => typeof value === 'string' && value !== '',
+  token: value => typeof value === 'string' && TOKEN.test(value),
+  expires_at: value => Number.isFinite(Date.parse(value)),
+};
+
+// rejectedField names the first field that makes a record unusable, or ''.
+// Only the name: the value may be the key itself.
+function rejectedField(record) {
+  if (!record) return 'record';
+  return Object.keys(RECORD_FIELDS).find(name => !RECORD_FIELDS[name](record[name])) || '';
+}
+
 function validRecord(record) {
-  return record && typeof record.host === 'string' && HOST.test(record.host) &&
-    REPO.test(record.repo) && REPO.test(record.head_repo) &&
-    !/\/\.{1,2}$/.test(record.head_repo) && Number.isSafeInteger(record.number) && record.number > 0 &&
-    SHA.test(record.head_sha) && typeof record.head_ref === 'string' && record.head_ref &&
-    typeof record.token === 'string' && /^[a-z0-9_]+$/i.test(record.token) &&
-    Number.isFinite(Date.parse(record.expires_at));
+  return !rejectedField(record);
 }
 
 function writeRecord(dir, record) {
@@ -215,4 +233,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { writeRecord, deleteRecord, deleteLeftovers, readResult, supportsGit };
+module.exports = { rejectedField, writeRecord, deleteRecord, deleteLeftovers, readResult, supportsGit };

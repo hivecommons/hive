@@ -201,6 +201,13 @@ type DispatchOptions struct {
 	// FixerAvailable optionally filters repair candidates by runtime liveness.
 	// Nil preserves the existing capability-only selection.
 	FixerAvailable func(string) bool
+	// FixerModePaused reports a fix candidate the governor pauses in its
+	// current mode (governor.Governor.AgentPausedByMode). Such an agent is
+	// skipped like a config-paused one and the next candidate is tried: the
+	// eval cycle's governor gate never kicks it, so a fix planned for it was
+	// dropped every cycle (hivecommons/hive#26536). Nil keeps the old
+	// selection.
+	FixerModePaused func(agent string) bool
 	// FixerHeld reports, for a PR the planner is about to fix-kick, that a
 	// lane worker or a relay is fixing it right now, and who holds it. The
 	// resident fixer then yields: the fix is not kicked this cycle (the
@@ -2482,9 +2489,11 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artif
 	if agent == "" {
 		// Temporary runtime backpressure must remain retryable rather than
 		// becoming a maintainer decision. Preserve the configuration hold only
-		// when no candidate is capable even without the liveness filter.
+		// when no candidate is capable even without the liveness filter and
+		// the mode-pause filter (a mode pause ends when the mode changes).
 		capabilityOnly := opts
 		capabilityOnly.FixerAvailable = nil
+		capabilityOnly.FixerModePaused = nil
 		exclusion := FixDispatchExcludedNoEnabledFixer
 		hold := ""
 		if capable, _, _ := planFixer(pr, capabilityOnly, touchesWorkflows); capable == "" {
@@ -2656,10 +2665,14 @@ func fixerCandidates(pr PullRequest, opts DispatchOptions) []string {
 
 // fixerUsable reports whether candidate may take a fix kick: enabled,
 // unpaused, kick-driven and not on demand, available when FixerAvailable is
-// set, and able to push to a PR branch when FixerPushBlocked is set
-// (hivecommons/hive#20677).
+// set, not paused by the governor's current mode when FixerModePaused is set
+// (hivecommons/hive#26536), and able to push to a PR branch when
+// FixerPushBlocked is set (hivecommons/hive#20677).
 func fixerUsable(candidate string, opts DispatchOptions) bool {
 	if candidate == "" || fixerPushBlocked(candidate, opts) || (opts.FixerAvailable != nil && !opts.FixerAvailable(candidate)) {
+		return false
+	}
+	if opts.FixerModePaused != nil && opts.FixerModePaused(candidate) {
 		return false
 	}
 	for _, a := range opts.Agents {
