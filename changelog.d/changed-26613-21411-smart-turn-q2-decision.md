@@ -1,0 +1,1 @@
+- Record the decided smart-turn Q2 placement (companion, off by default) (#26613)
