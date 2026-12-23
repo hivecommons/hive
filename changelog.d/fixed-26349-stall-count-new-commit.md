@@ -1,1 +1,0 @@
-- The stall fallback no longer counts stage moves recorded before a pull request's current commit was first seen, so a pull request with older history is not marked "Stalled" and labelled `needs-human` minutes after a new commit is pushed ([#26349](https://github.com/hivecommons/hive/issues/26349)). A loop on the new commit itself is still counted and still escalates.
