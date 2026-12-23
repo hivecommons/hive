@@ -136,7 +136,7 @@ func (c *Client) requiredCheckDriftForRepo(ctx context.Context, owner, repo, ful
 	if len(wanted) == 0 {
 		return checkdrift.Finding{Repo: full}
 	}
-	published, err := c.requiredCheckPublishedContexts(ctx, owner, repo, branch, since, maxRuns)
+	published, err := c.requiredCheckPublishedContexts(ctx, owner, repo, branch, since, maxRuns, wanted)
 	if err != nil {
 		return checkdrift.Finding{Repo: full, Unknown: true, Detail: "workflow evidence could not be read: " + err.Error()}
 	}
@@ -165,7 +165,50 @@ func (c *Client) requiredCheckDriftForRepo(ctx context.Context, owner, repo, ful
 // Any read failure is returned as an error, so the repository is recorded as
 // unknown: a partial evidence set would report contexts as unpublished only
 // because their evidence could not be read (rate limit, 5xx, cancellation).
-func (c *Client) requiredCheckPublishedContexts(ctx context.Context, owner, repo, branch string, since time.Time, maxRuns int) ([]checkdrift.PublishedContext, error) {
+//
+// Sources 2-4 cost a fixed handful of reads per repository; source 1 costs
+// one run listing per workflow and one jobs listing per inspected run. So
+// sources 2-4 are read first, and source 1 is skipped when they already
+// publish every wanted context: checkdrift.Evaluate only reports a required
+// name that nothing published, so more evidence cannot change a satisfied
+// finding (#26454).
+func (c *Client) requiredCheckPublishedContexts(ctx context.Context, owner, repo, branch string, since time.Time, maxRuns int, wanted []string) ([]checkdrift.PublishedContext, error) {
+	out, err := c.requiredCheckTipAndPRHeadContexts(ctx, owner, repo, branch)
+	if err != nil {
+		return nil, err
+	}
+	if publishedCoversAll(out, wanted) {
+		return out, nil
+	}
+	fromRuns, err := c.requiredCheckWorkflowRunContexts(ctx, owner, repo, since, maxRuns)
+	if err != nil {
+		return nil, err
+	}
+	return append(fromRuns, out...), nil
+}
+
+// publishedCoversAll reports whether every wanted context is among the
+// published names, compared the way checkdrift.Evaluate compares them
+// (surrounding spaces ignored). An empty wanted list is covered.
+func publishedCoversAll(published []checkdrift.PublishedContext, wanted []string) bool {
+	have := make(map[string]bool, len(published))
+	for _, p := range published {
+		if name := strings.TrimSpace(p.Name); name != "" {
+			have[name] = true
+		}
+	}
+	for _, w := range wanted {
+		if w = strings.TrimSpace(w); w != "" && !have[w] {
+			return false
+		}
+	}
+	return true
+}
+
+// requiredCheckWorkflowRunContexts is source 1 of
+// requiredCheckPublishedContexts: the job names of the recent same-repo runs
+// of every active workflow.
+func (c *Client) requiredCheckWorkflowRunContexts(ctx context.Context, owner, repo string, since time.Time, maxRuns int) ([]checkdrift.PublishedContext, error) {
 	var out []checkdrift.PublishedContext
 	add := func(name, workflow, event string) {
 		if name == "" {
@@ -249,6 +292,22 @@ func (c *Client) requiredCheckPublishedContexts(ctx context.Context, owner, repo
 			grew = added
 		}
 	}
+	return out, nil
+}
+
+// requiredCheckTipAndPRHeadContexts is sources 2-4 of
+// requiredCheckPublishedContexts: check runs and commit statuses on the
+// default-branch tip and on the heads of the most recently updated pull
+// requests.
+func (c *Client) requiredCheckTipAndPRHeadContexts(ctx context.Context, owner, repo, branch string) ([]checkdrift.PublishedContext, error) {
+	var out []checkdrift.PublishedContext
+	add := func(name, workflow, event string) {
+		if name == "" {
+			return
+		}
+		out = append(out, checkdrift.PublishedContext{Name: name, Workflow: workflow, Event: event})
+	}
+	self := owner + "/" + repo
 
 	checks, _, err := c.client.Checks.ListCheckRunsForRef(ctx, owner, repo, branch, &gh.ListCheckRunsOptions{
 		ListOptions: gh.ListOptions{PerPage: requiredCheckDriftJobsPerPage},
