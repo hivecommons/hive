@@ -3750,7 +3750,7 @@ loaded, and **before** backend detection and the tmux/CLI launch. Hooks are
 
 A minimal derived image. The base tag must match the launcher's channel:
 `:stable` (or `:candidate`) for a v6 checkout, `:v5-latest` for v5
-(`:latest` can resolve to either line; see `HIVE_CONTRIBUTOR_IMAGE` in
+(`:latest` is a v6 build, it follows the v6 `stable` digest; see `HIVE_CONTRIBUTOR_IMAGE` in
 [env-vars.md](env-vars.md)). Deriving from the other channel reproduces
 [#13248](https://github.com/hivecommons/hive/issues/13248), since the
 launcher's entrypoint features are missing from the image.

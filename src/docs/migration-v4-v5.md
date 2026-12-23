@@ -53,8 +53,8 @@ Migrate if any of these describe your deployment:
   or a local image built from the `v4` branch.
 - Your Kubernetes, Docker Compose, or Podman assets were copied from the v4
   branch and still point at v4 tags.
-- You were tracking `edge` only to get early v5 builds. `edge` is now v6, and
-  `stable` and `candidate` have followed v6 since the #23260 re-cut, so pin a
+- You were tracking `edge` only to get early v5 builds. `edge` is now v7 (v6
+  plus crux), and `stable` and `candidate` now follow v6, so pin a
   `v5-latest` tag or a v5 digest if you need to stay on v5.
 - You still send feature PRs to `v4`. Post-freeze v4 PRs need one of the
   freeze-gate labels named above and should be security/critical only; ordinary
@@ -241,8 +241,8 @@ Run these checks after the rollout.
    declaring a fleet migration complete.
 
 4. In the dashboard, the version pill should identify the v5 channel or image
-   you selected. The release-channel docs describe pills such as `stable (v5)`
-   and the separate `edge` v6 line.
+   you selected. The release-channel docs describe the pill format (for
+   example `stable (v6)`); `edge` is the separate v7 line.
 
 5. Confirm agents and repository cards still reflect the same configured org,
    repos, and state. A changed setting can take a heartbeat cycle to propagate.

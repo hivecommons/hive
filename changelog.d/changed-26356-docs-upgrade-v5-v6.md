@@ -1,1 +1,1 @@
-- docs: add the v5 → v6 section to UPGRADE.md (#26356)
+- `UPGRADE.md` now has a v5 → v6 section: which release channels moved to v6 builds and when, the v6-era configuration keys and their downgrade behaviour, `/data` compatibility and rollback limits, and an explicit statement that crossing on a floating channel needs no operator action; stale "`edge` follows v6" and "`stable`/`candidate` are v5" claims in the docs it touches are corrected ([#26065](https://github.com/hivecommons/hive/issues/26065)).
