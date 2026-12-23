@@ -41,6 +41,7 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Token-metering sourcing | Accepted and scheduled — implementation tracked in [#26111](https://github.com/hivecommons/hive/issues/26111) (`tokens.Source` seam first, then a parallel-run diff before cutover) | Reuse backend parsers while retaining Hive attribution, budgets, and price labels. | [#26111](https://github.com/hivecommons/hive/issues/26111), [ccusage design](design/token-metering-ccusage.md) |
 | Non-GitHub forge integration | Adapters available; complete hive operation not supported | Separate tracker/forge policy from GitHub-specific enumeration before widening deployment support. | [ADR-0005](adr/0005-forge-abstraction.md) |
 | Contributor distribution | Homebrew route shipped; later phases separate | Make installing and connecting contributor compute easier. | [Distribution roadmap](https://github.com/hivecommons/hive/blob/v5/docs/contribute-distribution-roadmap.md) |
+| hive-lite fork relationship | Positioning recorded 2026-12-22 | Know how the lightweight community fork (running at tunaos.org since 2026-12-17) relates to Hive — on-ramp peer while contract parity holds — and where proven fork candidates are tracked. | [Fork positioning](../../ROADMAP.md#community-forks-hive-lite), [#24964](https://github.com/hivecommons/hive/issues/24964), [#26175](https://github.com/hivecommons/hive/issues/26175) |
 
 ## Later
 

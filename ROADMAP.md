@@ -568,6 +568,49 @@ Direction:
   [spoke-wildcard-tls.md](src/docs/spoke-wildcard-tls.md), and
   [troubleshooting.md](src/docs/troubleshooting.md).
 
+## Community forks (hive-lite)
+
+This records what actually runs at the project's flagship production adopter
+and how the project positions itself toward the fork, so the steering
+documents stop describing the pre-switch constellation. tunaos.org tore
+down its full hive on 2026-12-17 and moved the same fleet to **hive-lite**,
+a lightweight
+community fork maintained in the tuna-os org and reviewed in the open RFC
+[#24964](https://github.com/hivecommons/hive/issues/24964) (that thread also
+carries the lite-era throughput evidence and the member design review).
+[ADOPTERS.md](ADOPTERS.md) describes both eras of that deployment. This is
+a different thing from [lite
+enrollment](src/docs/lite-enrollment.md), Hive's own zero-secret on-ramp,
+which is unchanged.
+
+Positioning, recorded per the #24964 member reviews:
+
+- **A community fork, not a Hive product.** hive-lite is not maintained,
+  tracked, or shipped by this repository, and it is not a Hive release line
+  or tier. Nothing here commits Hive to its roadmap.
+- **On-ramp peer while contract parity holds.** The fork is treated as an
+  on-ramp-tier peer as long as it carries over the crux agent runner, stage
+  labels with matching semantics, and the `human_merge_paths` names, so a
+  fleet can graduate from it to full Hive; it is treated as a competitor if
+  it forks labels and config instead.
+- **One home for proven upstream candidates.** Pieces of the fork that Hive
+  might want back are tracked in one place,
+  [#26175](https://github.com/hivecommons/hive/issues/26175): a candidate
+  enters it only once the fork's own audits show it proven, and then ships
+  as its own small PR — where Hive already has the mechanism (paged check
+  runs, `human_merge_paths`, partial PRs), the contribution is a regression
+  fixture or test, not a second implementation.
+
+The v5 constellation
+([#5691](https://github.com/hivecommons/hive/issues/5691)) and backend
+capacity ([#5698](https://github.com/hivecommons/hive/issues/5698))
+workstreams keep their tunaos.org evidence as pre-switch production
+evidence; adoption evidence remains this project's main steering input, and
+the fork's stated upgrade triggers (a second writer, more than ~5 repos, a
+need for self-generated work, an unexplained bad write, a compliance ask)
+and SQLite-to-stage-labels migration path are recorded in the #24964
+reviews.
+
 ## Recently shipped (September 2026)
 
 Roughly ninety v4 releases (v4.19.0 → v4.51.2) landed between 2026-09-08 and
