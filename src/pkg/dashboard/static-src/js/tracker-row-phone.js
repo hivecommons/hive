@@ -197,7 +197,8 @@
       shown = shown || item;
       const key = typeof stageTrackerItemKey === 'function' ? stageTrackerItemKey(item) : '';
       const cue = typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : '';
-      const classes = 'ham-row ham-row-phone' + cue + (extra.extraClass || '');
+      const tabClass = typeof stageTrackerRowTabClass === 'function' ? stageTrackerRowTabClass(item, ctx) : '';
+      const classes = 'ham-row ham-row-phone' + cue + (extra.extraClass || '') + tabClass;
       const chipCtx = { repoChips: { primary: (ctx && ctx.repoChips && ctx.repoChips.primary) || '', active: (ctx && ctx.repoChips && ctx.repoChips.active) || '' } };
       const repoChip = typeof stageTrackerRepoChipHtml === 'function' ? stageTrackerRepoChipHtml(item.repo, chipCtx) : '';
       const basePill = typeof stageTrackerBasePillHtml === 'function' ? stageTrackerBasePillHtml(item.base_ref || shown.base_ref, item.number) : '';
@@ -247,6 +248,7 @@
       const trainKey = extra.trainKey || '';
       const sharedUnder = Number(extra.sharedUnder) || 0;
       return `<div class="${classes}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
+        ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         <div class="ham-phone-title">
           <div class="ham-phone-line">${kindIco}${repoChip}${basePill}${ref}</div>
           ${titleTag}${title}

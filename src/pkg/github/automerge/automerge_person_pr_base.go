@@ -80,6 +80,9 @@ func (c *Engine) gatePersonPRBase(ctx context.Context, owner, repo string, numbe
 // (the person's-PR base gate, then the open change-request gate) onto the
 // sweep's skip reason. ok is false for any other error.
 func mergeGateSkipReason(err error) (reason string, ok bool) {
+	if wait := preparationWaitReason(err); wait != "" {
+		return wait, true // the merge train's stack no longer proves this merge
+	}
 	switch {
 	case errors.Is(err, errPersonPRBaseUnreadable):
 		return autoMergeReasonPersonPRBaseUnreadable, true

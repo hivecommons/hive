@@ -160,8 +160,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// outcome registry whose Snapshot the notification_delivery health check
 	// and the hive_notification_* /metrics series read so a channel that
 	// silently stopped delivering is red on /api/health and /metrics
-	// (hivecommons/hive#26056).
-	const maxDashboardInternalImports = 100
+	// (hivecommons/hive#26056), plus pkg/tracing, the shared span helper the
+	// request-log middleware uses to run each request under one
+	// dashboard.request span and stamp its trace_id/span_id on the record
+	// (hivecommons/hive#26076).
+	const maxDashboardInternalImports = 101
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

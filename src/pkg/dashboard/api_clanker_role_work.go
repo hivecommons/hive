@@ -358,6 +358,12 @@ type clankerRoleWorkResponse struct {
 	// instances together, on the claim endpoint.
 	Capacity int                   `json:"capacity"`
 	Items    []clankerRoleWorkItem `json:"items"`
+	// Refusal is "producer_drain" and Drain carries the hold while Drain
+	// mode is holding this role (its queue effect is `produces`): the lane
+	// then offers nothing, whatever it contains, and Reason says until when
+	// (hivecommons/hive#26131).
+	Refusal string             `json:"refusal,omitempty"`
+	Drain   *producerDrainInfo `json:"drain,omitempty"`
 	// Snapshot staleness, set on the CI lane, which is served from the last
 	// stored enumeration rather than a live forge read.
 	clankerLaneSnapshotMeta
@@ -1613,6 +1619,16 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusConflict, resp)
 		return
 	}
+	// hivecommons/hive#26131: Drain mode holds producers. The lane is not
+	// read: it offers nothing until the hold ends, and a 200 with zero
+	// offerable items is what a queue-depth autoscaler should scale on.
+	if hold, held := producerDrainHoldsRole(s.laneConfig(), role, resp.GeneratedAt); held {
+		resp.Refusal = taskUnavailableProducerDrain
+		resp.Reason = producerDrainMessage("producer role "+role, hold)
+		resp.Drain = producerDrainInfoOf(hold)
+		jsonResponse(w, resp)
+		return
+	}
 	switch lane.Kind {
 	case clankerLaneReviewQueue:
 		snapshot, err := s.sharedReviewQueueSnapshot()
@@ -2155,11 +2171,16 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 	return req, true
 }
 
+// claimStatusDrained is the claim status for a role Drain mode is holding
+// (hivecommons/hive#26131). Only a NEW claim is refused with it: renew and
+// release still work, so a worker finishes the item it already holds.
+const claimStatusDrained = "drained"
+
 // writeClaimResult writes the shared claim answer and the HTTP status that goes
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld && status != clankerLaneStatusItemGone && status != clankerLaneStatusBackingOff,
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld && status != claimStatusDrained && status != clankerLaneStatusItemGone && status != clankerLaneStatusBackingOff,
 		"status": status,
 	}
 	if claim.ClaimKey != "" {
@@ -2207,6 +2228,10 @@ func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneCla
 		code = http.StatusConflict
 		out["reason"] = "item is backing off: its previous holders vanished while working it; it is claimable again at not_before"
 	case "no_lane":
+		code = http.StatusConflict
+	case claimStatusDrained:
+		// Drain mode holds the role: nothing is wrong with the item, and the
+		// caller's reason says when the hold ends.
 		code = http.StatusConflict
 	}
 	for k, v := range extra {
@@ -2555,6 +2580,15 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	}
 	role, ok := s.gateClaimRole(w, r, req.Role)
 	if !ok {
+		return
+	}
+	if hold, held := producerDrainHoldsRole(s.laneConfig(), role, time.Now().UTC()); held {
+		writeClaimResult(w, claimStatusDrained, clankerLaneClaim{}, nil, map[string]any{
+			"role":    role,
+			"refusal": taskUnavailableProducerDrain,
+			"reason":  producerDrainMessage("producer role "+role, hold),
+			"drain":   producerDrainInfoOf(hold),
+		})
 		return
 	}
 	username := s.resolveVerifiedContributorIdentity(r)

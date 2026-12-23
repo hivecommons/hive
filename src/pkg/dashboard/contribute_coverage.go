@@ -310,6 +310,11 @@ func (h *ContributeWSHub) ClankerAgents(now time.Time) []FrontendClankerAgent {
 		}
 		return out[i].Instance < out[j].Instance
 	})
+	// Drain mode holds producer Clankers too; every reader of these rows
+	// (status poll, SSE frames) sees the same mark (hivecommons/hive#26131).
+	stampClankerProducerDrain(out, h.producerDrainConfig(), now)
+	// The governor's cadence for each row's role (hivecommons/hive#26195).
+	h.roleCadenceServer().stampClankerRoleCadence(out, now)
 	return out
 }
 
