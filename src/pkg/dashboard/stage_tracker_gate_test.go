@@ -89,6 +89,11 @@ func TestStageTrackerHumanGateTable(t *testing.T) {
 			// Offered ⇔ accepted, over every verb any reason could offer.
 			for _, key := range stageTrackerHumanGateOrder {
 				for _, verb := range stageTrackerHumanGateVerbs[key] {
+					if verb == decisionActionQueueMerge {
+						// One slot: the person's own merge where the server
+						// refuses to queue the head.
+						verb = stageTrackerHumanGateMergeVerb(tc.Item)
+					}
 					offered := slices.Contains(g.Actions, verb)
 					if offered && !stageTrackerHumanGateAccepts(tc.Item, verb) {
 						t.Errorf("%s is offered but the action refuses it", verb)

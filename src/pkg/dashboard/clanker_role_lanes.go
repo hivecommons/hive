@@ -20,7 +20,9 @@ import (
 //
 // This file is the one table that answers, for each configured role:
 //
-//   - Kind: review_queue (the reviewer's ranked PR queue), issue_lane
+//   - Kind: review_queue (the reviewer's ranked PR queue), ci_queue (open
+//     PRs with failing checks), adjudication_queue (escalated hive PRs
+//     awaiting a verdict, clanker_adjudication_lane.go), issue_lane
 //     (actionable issues that match the lane's own filters), or none.
 //   - Reason: for none, the sentence an operator and a Clanker see explaining
 //     why the role has no separable work stream. A role is never offered to a
@@ -152,9 +154,12 @@ func clankerLaneFiltersFor(agent config.AgentConfig) []string {
 }
 
 // resolveClankerLane resolves one configured agent NAME (the key a Clanker
-// names in its role claim) to its work lane. The agent's own Role wins over its
-// name when it names one, so a replica or an agent named after its function
-// (e.g. adjudicator, whose role is reviewer) lands on the same lane.
+// names in its role claim) to its work lane. The adjudicator is resolved first:
+// the agent named adjudicator, or a reviewer-role agent whose queue_effect is
+// resolves, gets the adjudication lane (agentAdjudicates), even though its Role
+// is reviewer. Otherwise the agent's own Role wins over its name when it names
+// one, so a replica or an agent named after its function lands on the lane of
+// that role.
 //
 // A role's lane comes from the table when the table names it, from its lane
 // filters when it configures any, and otherwise from its lane LABEL: a
@@ -179,6 +184,13 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 	}
 	if !agent.Enabled {
 		return clankerLane{Kind: clankerLaneNone, Reason: "agent role " + role + " is disabled on this hive, so its lane offers nothing"}
+	}
+	// The adjudicator is asked before the role table: its Role is the
+	// scheduler's reviewer role, which the table maps to the review queue,
+	// but its work is the escalated pull requests, not reviews
+	// (clanker_adjudication_lane.go).
+	if agentAdjudicates(cfg, role, agent) {
+		return clankerLane{Kind: clankerLaneAdjudication, Source: adjudicationLaneSource}
 	}
 	canonical := normalizeAgentRole(agent.Role)
 	if canonical == "" {
@@ -261,7 +273,7 @@ func (h *ContributeWSHub) issueMatchesAgentRole(role, repoFull string, issue map
 		// A real hive answers from the table. A legacy or unit-test hub with
 		// no config keeps the historical keyword behaviour below (its role
 		// name is still only a keyword, never a wildcard).
-		if kind := resolveClankerLane(cfg, role).Kind; kind == clankerLaneNone || kind == clankerLaneCIQueue {
+		if kind := resolveClankerLane(cfg, role).Kind; kind == clankerLaneNone || kind == clankerLaneCIQueue || kind == clankerLaneAdjudication {
 			return false
 		}
 	}

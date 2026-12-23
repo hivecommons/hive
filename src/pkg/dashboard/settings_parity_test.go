@@ -205,3 +205,22 @@ func TestSettingsParityReferenced(t *testing.T) {
 		})
 	}
 }
+
+// integration_orchestration.lock_wait has no Settings control. It has to be on
+// the allowlist with its reason, like lock_stale_after next to it. Its dotted
+// path in a Go comment of this package used to satisfy the parity check
+// instead, so the check reported the dialog as covering a setting it does not
+// show (hivecommons/hive#26448).
+func TestIntegrationLockWaitIsAllowlistedNotMatchedInACodeComment(t *testing.T) {
+	const leaf = "integration_orchestration.lock_wait"
+	allow, err := settingsparity.Allowlist(filepath.Join("settings_parity_allowlist.txt"))
+	if err != nil {
+		t.Fatalf("read settings parity allowlist: %v", err)
+	}
+	if allow[leaf] == "" {
+		t.Errorf("%s has no Settings control and is not on settings_parity_allowlist.txt; add it there with the reason", leaf)
+	}
+	if containsLeaf(dashboardSettingsCorpus(t), leaf) {
+		t.Errorf("%s is named in a Go file of this package or in static/index.html, which the parity check counts as a Settings control; reword that mention so the allowlist entry is what covers it", leaf)
+	}
+}

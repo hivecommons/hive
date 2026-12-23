@@ -144,9 +144,10 @@ const (
 	// KindSelfSatisfyApproval applies Prow's `lgtm` + `approved` to a green,
 	// clean PR the hive authored or a trusted author owns, so Tide merges it
 	// without an operator tab (automerge_self_satisfy.go). The Forgejo queue
-	// pass uses the same kind to apply the `dco` and automerge labels to a
-	// change request whose recorded review verdict approves its head
-	// (pkg/forgesweep's queue pass, hivecommons/hive#25939). It never merges.
+	// pass and the queue-admission pass use the same kind to apply the `dco`
+	// and automerge labels to a change request whose recorded review verdict
+	// approves its head (pkg/forgesweep's QueueApproved and AdmitApproved,
+	// hivecommons/hive#25939). It never merges.
 	KindSelfSatisfyApproval Kind = "self_satisfy_approval"
 	// KindStackRetarget re-targets the next layer of a stack the hive built
 	// (governor.stacked_prs.mode) when the layer below it closed without

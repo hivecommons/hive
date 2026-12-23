@@ -1,6 +1,12 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
 
 func TestMergeTrainAutoMergeConfigDefaults(t *testing.T) {
 	off, on := false, true
@@ -41,5 +47,71 @@ func TestHiveSupersedingAutoMergeEnabledDefaultsOn(t *testing.T) {
 		if got := tc.cfg.AutoMergeEnabled(); got != tc.want {
 			t.Fatalf("%s: AutoMergeEnabled = %v want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// The merge-train front and refresh settings of hivecommons/hive#26258:
+// every one has a default and none changes behaviour until it is set.
+func TestMergeTrainFrontSettings(t *testing.T) {
+	var unset MergeTrainAutoMergeConfig
+	if got := unset.EffectiveFrontGreenWithin(); got != DefaultMergeTrainFrontGreenWithin {
+		t.Fatalf("front_green_within default = %v", got)
+	}
+	if got := unset.EffectiveMaxConcurrentRefreshes(); DefaultMergeTrainMaxConcurrentRefreshes != 1 || got != 1 {
+		t.Fatalf("max_concurrent_refreshes default = %d, want 1", got)
+	}
+	if got := unset.EffectiveRefreshedSeatWindow(); DefaultMergeTrainRefreshedSeatWindow != 30*time.Minute || got != 30*time.Minute {
+		t.Fatalf("refreshed_seat_window default = %v, want the 30m it replaced", got)
+	}
+	if unset.SkipDisjointRefreshEnabled() {
+		t.Fatal("skip_disjoint_refresh must default to off")
+	}
+	if err := unset.Validate(); err != nil {
+		t.Fatalf("unset settings rejected: %v", err)
+	}
+
+	var cfg AutoMergeConfig
+	src := "merge_train:\n  front_green_within: 20m\n  max_concurrent_refreshes: 3\n  refreshed_seat_window: 10m\n  skip_disjoint_refresh: true\n"
+	if err := yaml.Unmarshal([]byte(src), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	mt := cfg.MergeTrain
+	if mt.EffectiveFrontGreenWithin() != 20*time.Minute || mt.EffectiveMaxConcurrentRefreshes() != 3 ||
+		mt.EffectiveRefreshedSeatWindow() != 10*time.Minute || !mt.SkipDisjointRefreshEnabled() {
+		t.Fatalf("yaml keys not read: %+v", mt)
+	}
+	if err := mt.Validate(); err != nil {
+		t.Fatalf("valid settings rejected: %v", err)
+	}
+
+	for name, bad := range map[string]MergeTrainAutoMergeConfig{
+		"auto_merge.merge_train.front_green_within":       {FrontGreenWithin: "soon"},
+		"auto_merge.merge_train.refreshed_seat_window":    {RefreshedSeatWindow: "-5m"},
+		"auto_merge.merge_train.max_concurrent_refreshes": {MaxConcurrentRefreshes: -1},
+	} {
+		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: error %v does not name the setting", name, err)
+		}
+	}
+	if got := (MergeTrainAutoMergeConfig{FrontGreenWithin: "0s"}).Validate(); got == nil {
+		t.Error("a zero front_green_within must be rejected, not read as never")
+	}
+}
+
+func TestMergeTrainFrontMaxPasses(t *testing.T) {
+	var unset MergeTrainAutoMergeConfig
+	if got := unset.EffectiveFrontMaxPasses(); DefaultMergeTrainFrontMaxPasses != 3 || got != 3 {
+		t.Fatalf("default = %d, want 3", got)
+	}
+	var cfg AutoMergeConfig
+	if err := yaml.Unmarshal([]byte("merge_train:\n  front_max_passes: 0\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.MergeTrain.EffectiveFrontMaxPasses(); got != 0 {
+		t.Fatalf("an explicit 0 (no limit) read as %d", got)
+	}
+	negative := -1
+	if err := (MergeTrainAutoMergeConfig{FrontMaxPasses: &negative}).Validate(); err == nil || !strings.Contains(err.Error(), "auto_merge.merge_train.front_max_passes") {
+		t.Fatalf("negative limit: %v", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/review"
@@ -130,6 +131,8 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	// auto_merge.ci_awareness: every lane's merge step waits for every
 	// workflow run on the head, read on every call so a reload applies.
 	opts.CIAwareness = ciAwarenessPolicyFunc(cfg)
+	opts.CIRerun = ciRerunPolicyFunc(cfg)
+	opts.RequeueTurnsPerPass = func() int { return cfg.AutoMerge.MergeTrain.EffectiveRequeueTurnsPerPass() }
 	opts.SentinelLabel = func() string { return cfg.Sentinel.LabelOrDefault() }
 	opts.HiveSupersedingAutoMerge = func() bool { return cfg.AutoMerge.HiveSuperseding.AutoMergeEnabled() }
 	// commitGreen's required-checks gate: the operator-declared
@@ -169,6 +172,15 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	opts.HumanMergeOwnerApproval = func(repo string) bool { return cfg.AutoMerge.HumanMergeOwnerApprovalFor(repo) }
 	opts.HumanMergeRule = func() prstage.HumanMergeRule { return humanMergeRuleFor(cfg) }
 	opts.RequireCurrentBase = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseFor(repo) }
+	// Branch updates (#26219): the per-repository budget, and the
+	// current-base discipline on a base GitHub requires up-to-date branches
+	// for. Read on every evaluation so a reload applies.
+	opts.BranchUpdates = func() automerge.BranchUpdatePolicy {
+		return automerge.BranchUpdatePolicy{
+			MaxPerRepoPerSweep:         cfg.AutoMerge.BranchUpdates.EffectiveMaxPerRepoPerSweep(),
+			MergeReadyOnlyOnStrictBase: cfg.AutoMerge.BranchUpdates.MergeReadyOnlyOnStrictBaseEnabled(),
+		}
+	}
 	opts.ReviewRequestChanges = func(repo string) bool { return cfg.RepoRequestsChanges(repo) }
 }
 
@@ -264,6 +276,23 @@ func selfSatisfyAuditFunc(server func() *dashboard.Server) func(automerge.SelfSa
 			detail += ", perspectives=" + strings.Join(e.Perspectives, ",")
 		}
 		srv.AuditLogRecord("system", "merge-gate-self-satisfied", detail, "", e.Repo, e.Number)
+	}
+}
+
+// ciRerunPolicyFunc reads auto_merge.ci_rerun.* through cfg on every call. The
+// "nothing to change" heads come from the dashboard's lane ledger.
+func ciRerunPolicyFunc(cfg *config.Config) func() automerge.CIRerunPolicy {
+	return func() automerge.CIRerunPolicy {
+		if cfg == nil {
+			return automerge.CIRerunPolicy{}
+		}
+		c := cfg.AutoMerge.CIRerun
+		return automerge.CIRerunPolicy{
+			Enabled:                  c.IsEnabled(),
+			MaxPerHead:               c.EffectiveMaxPerHead(),
+			RequiredCheckReportGrace: c.EffectiveRequiredCheckReportGrace(),
+			NoChangeReported:         github.NoChangeReportedAt,
+		}
 	}
 }
 

@@ -237,6 +237,12 @@ func (b *boot) sweepJobs() []sweepJob {
 		{"duplicate_fix", fixed(duplicateFixSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runDuplicateFixSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
 		}},
+		// Acts on the dedupe agent's verified checklist findings
+		// (hivecommons/hive#26376); off unless
+		// scanner.act_on_dedupe_findings is set.
+		{"dedupe_action", fixed(dedupeActionSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
+			runDedupeActionSweepIfDue(ctx, gh, cfg, b.dashSrv, b.logger)
+		}},
 		{"overlap_label", fixed(overlapLabelSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runOverlapLabelSweepIfDue(ctx, gh, b.dashSrv, nil, b.logger)
 		}},

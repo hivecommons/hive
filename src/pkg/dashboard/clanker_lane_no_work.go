@@ -30,7 +30,9 @@ import (
 //   - no_work_needed: the pull request needs no change at this head.
 //
 // Either one is recorded against the head it was reported on, and the fix
-// lanes withhold the pull request with a named reason until that head moves.
+// lanes withhold the pull request with a named reason until that head moves,
+// or, for no_work_needed, until something new is known about the head
+// (clanker_lane_no_work_lift.go).
 // The record is keyed on the pull request, not on a role: no role's fixer
 // should be handed a head another role's fixer just found nothing to do on.
 
@@ -75,6 +77,15 @@ type clankerLaneNoWork struct {
 	Reason     string    `json:"reason,omitempty"`
 	Holder     string    `json:"holder"`
 	At         time.Time `json:"at"`
+	// Seen is what the hive had listed for the head when the record was
+	// written; a later difference lifts it (clanker_lane_no_work_lift.go).
+	Seen *clankerLaneHeadSignals `json:"seen,omitempty"`
+	// Reports counts no_work_needed outcomes in a row on this head (0 reads as
+	// one); each doubles the time the head stays withheld. Expired is set once
+	// that time passed while the pull request still needed work: the record then
+	// withholds nothing and only keeps the count (clanker_lane_no_work_expiry.go).
+	Reports int  `json:"reports,omitempty"`
+	Expired bool `json:"expired,omitempty"`
 }
 
 // withheldReason is the lane's named reason for a head under this record.
@@ -90,10 +101,11 @@ func (rec clankerLaneNoWork) withheldReason() string {
 func (rec clankerLaneNoWork) detail() string {
 	const lifts = " It is offered again when its head moves."
 	if rec.Outcome != clankerLaneOutcomeSuperseded {
+		const or = " It is also offered again when a reviewer asks for changes, it conflicts with its base, or a check on this head ends differently. If its CI is red, the hive re-runs it where `auto_merge.ci_rerun` is on; otherwise a person does."
 		if rec.Reason != "" {
-			return "A fixer found nothing to change at this head: " + rec.Reason + "." + lifts
+			return "A fixer found nothing to change at this head: " + rec.Reason + "." + lifts + or
 		}
-		return "A fixer found nothing to change at this head." + lifts
+		return "A fixer found nothing to change at this head." + lifts + or
 	}
 	by := rec.SupersededBy
 	if by == "" {
@@ -138,7 +150,12 @@ func (st *clankerLaneClaimStore) recordNoWork(repo string, number int, rec clank
 		st.noWork = map[string]clankerLaneNoWork{}
 	}
 	rec.At = st.now()
-	st.noWork[clankerLaneNoWorkKey(repo, number)] = rec
+	key := clankerLaneNoWorkKey(repo, number)
+	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) &&
+		prev.Outcome == clankerLaneOutcomeNoWorkNeeded && rec.Outcome == clankerLaneOutcomeNoWorkNeeded {
+		rec.Reports = max(prev.Reports, 1) + 1
+	}
+	st.noWork[key] = rec
 	// The head is withheld from now on: drop the shared lane snapshots, so
 	// the next listing does not offer it from one built before this record.
 	st.laneSnapshots.invalidate()
@@ -152,6 +169,7 @@ func (st *clankerLaneClaimStore) recordNoWork(repo string, number int, rec clank
 		delete(st.noWork, oldest)
 	}
 	st.persistLocked()
+	st.publishNoWorkLocked()
 	return true
 }
 
@@ -173,6 +191,7 @@ func (st *clankerLaneClaimStore) noWorkAtHead(repo string, number int, currentHe
 	}
 	if currentHead = strings.TrimSpace(currentHead); currentHead != "" && !strings.EqualFold(rec.HeadSHA, currentHead) {
 		delete(st.noWork, key)
+		st.publishNoWorkLocked()
 		return clankerLaneNoWork{}, false
 	}
 	return rec, true
@@ -181,13 +200,17 @@ func (st *clankerLaneClaimStore) noWorkAtHead(repo string, number int, currentHe
 // laneNoWorkWithheld returns the lane's withheld row for a pull request whose
 // current head carries a recorded nothing-to-push outcome.
 func (s *Server) laneNoWorkWithheld(claims *clankerLaneClaimStore, repo string, number int, head, title, url string) (clankerRoleWorkWithheld, bool) {
-	rec, ok := claims.noWorkAtHead(s.canonicalLaneRepo(repo), number, head)
+	rec, ok := s.standingNoWork(claims, repo, number, head)
 	if !ok {
 		return clankerRoleWorkWithheld{}, false
 	}
+	detail := rec.detail()
+	if rec.Outcome == clankerLaneOutcomeNoWorkNeeded {
+		detail += " While it still needs work it is offered again after " + stageTrackerShortDuration(s.noWorkWindow(rec)) + " in any case."
+	}
 	return clankerWithheldRow(AdmissionWithheldItem{
 		Repo: repo, Number: number, Title: title, URL: url,
-		Reason: rec.withheldReason(), Detail: rec.detail(),
+		Reason: rec.withheldReason(), Detail: detail,
 	}), true
 }
 
@@ -294,6 +317,10 @@ func (s *Server) recordLaneNoWorkOutcome(ctx context.Context, role, repo string,
 	rec := clankerLaneNoWork{
 		Outcome: outcome, Holder: holder, HeadSHA: s.lanePRHead(ctx, repo, req.Number),
 		Reason: strings.TrimSpace(req.Reason),
+	}
+	if pr, ok := s.listedPR(repo, req.Number); ok && strings.EqualFold(pr.HeadSHA, rec.HeadSHA) {
+		seen := clankerLaneHeadSignalsOf(pr)
+		rec.Seen = &seen
 	}
 	out := map[string]any{"outcome": outcome}
 	if outcome == clankerLaneOutcomeSuperseded {

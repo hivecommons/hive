@@ -78,6 +78,9 @@ for (const tc of table.cases) {
     }
     for (const key of tc.want.reasons) {
       for (const id of api.VERBS[key]) {
+        // The merge verb is one slot: the person's own merge takes it when
+        // the server refuses to queue the head.
+        if (id === 'decide:queue-merge' && verbsOf(row).indexOf('decide:merge-now') >= 0) continue;
         if (verbsOf(row).indexOf(id) >= 0 || (item.kind !== 'pr' && (id === 'decide:approve' || id === 'gate:request-changes'))) continue;
         assert.strictEqual(api.accepts(item, id), false, id + ' would act but the pill does not offer it');
       }
@@ -146,8 +149,8 @@ test('hive#18889: mid-flight head — decision verbs disabled with the reason, r
   const ci = Object.assign({}, parked, { mid_flight: { kind: 'ci-running', text: 'CI running 2/5', head: 'aaa1111', park: 'it links no issue' } });
   const row = api.gateHtml(ci, ci, Date.now());
   assert.deepStrictEqual(reasonsOf(row), ['decision'], 'the pill still says what parked it');
-  assert.deepStrictEqual(verbsOf(row), ['gate:decide', 'decide:approve', 'decide:delegate']);
-  assert.deepStrictEqual(disabledOf(row), ['gate:decide', 'decide:approve', 'decide:delegate'], 'Decide…, Approve as-is and Let hive decide are all disabled');
+  assert.deepStrictEqual(verbsOf(row), ['decide:approve', 'decide:delegate', 'gate:decide']);
+  assert.deepStrictEqual(disabledOf(row), ['decide:approve', 'decide:delegate', 'gate:decide'], 'Decide…, Approve as-is and Let hive decide are all disabled');
   assert.ok(row.includes('class="ham-gate-wait"') && row.includes('>waiting on CI running 2/5<'), 'the reason is visible on the pill: ' + row);
   assert.ok(row.includes('parked because it links no issue'), 'the real park reason rides the hover: ' + row);
   assert.ok(row.includes('title="Waiting on CI running 2/5: the decision opens when CI and review finish on the current head'), row);
@@ -156,7 +159,7 @@ test('hive#18889: mid-flight head — decision verbs disabled with the reason, r
   for (const text of ['review queued on aaa1111 (0/5)', 'CI and review not yet run on aaa1111']) {
     const it = Object.assign({}, parked, { mid_flight: { kind: 'x', text, head: 'aaa1111' } });
     const h = api.gateHtml(it, it, Date.now());
-    assert.deepStrictEqual(disabledOf(h), ['gate:decide', 'decide:approve', 'decide:delegate'], text);
+    assert.deepStrictEqual(disabledOf(h), ['decide:approve', 'decide:delegate', 'gate:decide'], text);
     assert.ok(h.includes('>waiting on ' + text + '<'), h);
   }
 
@@ -175,4 +178,27 @@ test('hive#24924: a PR whose server options offer Merge now is a decision target
   assert.strictEqual(api.accepts(pr, 'decide:merge-now'), true);
   const off = Object.assign({}, pr, { decision_needed: { options: [{ action: 'decide:merge-now', enabled: false }] } });
   assert.strictEqual(api.targets(off, 'decide:merge-now').length, 0, 'a disabled option does not make the row a target');
+});
+
+// hivecommons/hive#26485: a 090 PR drawn through its issue wears the same
+// combined control as one drawn on its own. The issue row carries no
+// needs_human (it waits on its PR), which used to leave two loose buttons.
+test('hive#26485: an issue row drawn through a ready-for-human-merge PR gets the combined control', () => {
+  const lp = { number: 26423, stage: 90, head: 'abc1234', modifiers: [], human_merge_reason: 'untrusted-author', human_merge_reason_text: 'Hive will not merge it alone',
+    decision_needed: { question: 'Ready to merge.', options: [{ action: 'decide:queue-merge', label: 'Approve and let hive merge', enabled: true, consequence: 'Hive merges it on its next tick' },
+      { action: 'decide:direction', label: 'Give direction', enabled: false, reason_if_disabled: 'Hive did not open this PR' }] } };
+  const issue = { repo: 'hivecommons/hive', number: 26400, kind: 'issue', stage: 90, mirrored: true, modifiers: [], linked_prs: [lp] };
+  const shown = Object.assign({}, issue, { via_pr: true, head: lp.head, human_merge_reason: lp.human_merge_reason, human_merge_reason_text: lp.human_merge_reason_text, decision_needed: lp.decision_needed });
+  const row = api.gateHtml(issue, shown, Date.now());
+  assert.deepStrictEqual(reasonsOf(row), ['merge']);
+  assert.deepStrictEqual(verbsOf(row), ['decide:queue-merge', 'gate:request-changes', 'decide:delegate', 'gate:decide'], row);
+  assert.ok(row.includes('title="Hive merges it on its next tick"'), 'the server consequence is the hover: ' + row);
+  assert.match(row, /data-ham-act="gate:request-changes" aria-disabled="true" title="Hive did not open this PR"/, 'a direction the server refuses is greyed with its reason');
+});
+
+test('hive#26485: Let hive decide is not offered where only a person can clear the sentinel', () => {
+  const pr = { repo: 'acme/api', number: 21, kind: 'pr', stage: 85, head: 'aaa', modifiers: ['needs-decision'], sentinel_alert: true };
+  assert.strictEqual(api.accepts(pr, 'decide:delegate'), false);
+  assert.strictEqual(api.accepts(Object.assign({}, pr, { sentinel_notice: true }), 'decide:delegate'), true, 'an informational notice holds nothing');
+  assert.strictEqual(api.targets(pr, 'decide:delegate').length, 1, 'the row menu can still record the hive view');
 });

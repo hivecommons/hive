@@ -62,9 +62,13 @@ func laneBenchServer(tb testing.TB, forgeLatency time.Duration) (*Server, *atomi
 	tb.Helper()
 	dir := tb.TempDir()
 	tb.Setenv("HIVE_CONTRIBUTORS_DIR", dir)
-	oldLedger := clankerLaneClaimsPath
-	clankerLaneClaimsPath = filepath.Join(dir, clankerLaneClaimsFileName)
-	tb.Cleanup(func() { clankerLaneClaimsPath = oldLedger })
+	// The override is swapped through the guarded setter: the hub's cleanup
+	// loop of an earlier test's server can still be resolving the ledger path
+	// on a background goroutine, and a bare assignment races it under -race
+	// (hivecommons/hive#25961).
+	oldLedger := clankerLaneClaimsPathOverride()
+	setClankerLaneClaimsPathOverride(filepath.Join(dir, clankerLaneClaimsFileName))
+	tb.Cleanup(func() { setClankerLaneClaimsPathOverride(oldLedger) })
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
 	cfg := &config.Config{
@@ -358,7 +362,7 @@ func BenchmarkRoleWorkScannerListing(b *testing.B) {
 // reads the tracker) followed by its release.
 func BenchmarkRoleWorkScannerClaim(b *testing.B) {
 	s, _ := laneBenchServer(b, 0)
-	items, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	items, _, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
 	var target clankerRoleWorkItem
 	for _, it := range items {
 		if it.Source == clankerLaneSourceRework && it.ClaimedBy == "" {

@@ -82,6 +82,9 @@
 #   HIVE_REVIEWER_TOKEN          GitHub token, sent to curl on stdin only
 #   HIVE_REVIEWER_TOKEN_FILE     file holding that token
 #                                (default ~/.config/hive/reviewer-token)
+#   HIVE_CLANKER_BROKER_URL      opt-in credential broker mode: the verdict
+#                                goes to <broker>/hive with no token of its
+#                                own, and the two token settings are ignored
 #
 #   HIVE_REVIEW_VERDICT_MAX_ATTEMPTS      POSTs per call before giving up on a
 #                                hive that cannot be reached, answers 5xx or
@@ -324,14 +327,25 @@ announce_presence() {
   return 0
 }
 
-TOKEN="${HIVE_REVIEWER_TOKEN:-}"
-if [ -z "$TOKEN" ]; then
-  TOKEN_FILE="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
-  if [ -r "$TOKEN_FILE" ]; then
-    TOKEN="$(tr -d '\r\n' <"$TOKEN_FILE")"
+if [ -n "${HIVE_CLANKER_BROKER_URL:-}" ]; then
+  # Credential broker mode (src/docs/clanker-isolation.md): this process holds
+  # no token and must not look for one. The broker adds the real credential;
+  # if it is down the delivery fails and is retried, it never falls back to a
+  # direct call.
+  # shellcheck source=bin/lib/clanker-broker.sh
+  . "$(cd "$(dirname "$0")" && pwd)/lib/clanker-broker.sh" || die "broker mode is set but lib/clanker-broker.sh is missing"
+  HIVE_URL="$(clanker_broker_url)/hive"
+  TOKEN="$CLANKER_BROKER_PLACEHOLDER"
+else
+  TOKEN="${HIVE_REVIEWER_TOKEN:-}"
+  if [ -z "$TOKEN" ]; then
+    TOKEN_FILE="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
+    if [ -r "$TOKEN_FILE" ]; then
+      TOKEN="$(tr -d '\r\n' <"$TOKEN_FILE")"
+    fi
   fi
+  [ -n "$TOKEN" ] || die "no reviewer token (set HIVE_REVIEWER_TOKEN or HIVE_REVIEWER_TOKEN_FILE)"
 fi
-[ -n "$TOKEN" ] || die "no reviewer token (set HIVE_REVIEWER_TOKEN or HIVE_REVIEWER_TOKEN_FILE)"
 
 # HIVE_LANE_CLAIM_INSTANCE, when set, is the reviewer-farm worker instance
 # that claimed this PR's review lane (the same login#instance the hub's

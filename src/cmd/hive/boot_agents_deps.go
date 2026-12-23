@@ -90,6 +90,12 @@ type requestRelays struct {
 	// NativeQueueOptedIn). nil raises the merge-queue-required banner on
 	// every repo.
 	nativeQueueOptedIn func(*github.Client) func(repo, base string) bool
+	// mergeTrainLandGate builds the merge train's last tested-tree check and
+	// landed note (the auto-merge engine's MergeTrainLastCheck /
+	// MergeTrainLanded) for that client, so MergePRVia asks them around its
+	// merge call (hivecommons/hive#26341). nil installs no gate and every
+	// merge behaves as before.
+	mergeTrainLandGate func(*github.Client) (github.MergeTrainLastCheckFunc, github.MergeTrainLandedFunc)
 	// forgeMerge routes a relayed merge for a repo on GitLab/Gitea through
 	// that forge's merger. nil keeps every repo on the GitHub path.
 	forgeMerge github.ForgeMergeSelector
@@ -121,6 +127,9 @@ func defaultBootAgentsDeps() bootAgentsDeps {
 			}
 			if r.nativeQueueOptedIn != nil {
 				c.SetNativeQueueOptedIn(r.nativeQueueOptedIn(c))
+			}
+			if r.mergeTrainLandGate != nil {
+				c.SetMergeTrainLandGate(r.mergeTrainLandGate(c))
 			}
 			if r.forgeMerge != nil {
 				c.SetForgeMergeSelector(r.forgeMerge)

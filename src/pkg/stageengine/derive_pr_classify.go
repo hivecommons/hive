@@ -116,7 +116,7 @@ func ClassifyCIReason(reason string) CIReasonKind {
 		return CIReasonNone
 	case cistatus.ReasonIsPending(reason), reason == "ci-unverified", reason == "check-pending",
 		strings.HasPrefix(reason, "required-check-pending:"), CiReasonInconclusive(reason),
-		prstage.CIAwarenessReasonPending(reason), reason == StageReasonCheckCancelledRerun:
+		prstage.CIAwarenessReasonPending(reason), reason == StageReasonCheckCancelledRerun, reason == prstage.StageReasonCIRerunRunning:
 		return CIReasonPending
 	case strings.HasPrefix(reason, "required-check-failing:"), strings.HasPrefix(reason, "check-failing:"),
 		strings.HasPrefix(reason, "status-"), strings.HasPrefix(reason, "check-"), reason == "check-runs",
@@ -394,7 +394,9 @@ var stageHeldGateReasons = map[string]bool{
 
 // stageMergeQueueReasons are reasons reached only after every gate passed,
 // soak included: the merge is imminent or waiting on GitHub. The soaking
-// reason itself is 095 pre-merge-soak (ClassifyStage).
+// reason itself is 095 pre-merge-soak (ClassifyStage). The one exception is
+// behind-update-budget-exhausted, which a lane can answer before its gates
+// ran: ClassifyStage consults the head's facts first (BehindBudgetNotReadyStage).
 var stageMergeQueueReasons = map[string]bool{
 	"head-changed-since-eval": true, "merge-failed": true, "merge-not-applied": true,
 	"required-checks-expected": true, "behind": true, "updated-branch": true, "update-branch": true,
@@ -863,6 +865,14 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// 095, not 100 — the merge has not been attempted yet.
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.PreMergeSoak, Rank: stageRankOwned}, humanApprovalReason)
 	}
+	if reason == autoMergeReasonBehindBudgetExhausted {
+		// The lane answers the spent update budget as soon as GitHub reports
+		// the head behind, before it reads CI or the review gate: the
+		// reason alone does not say the head is ready (hivecommons/hive#26262).
+		if v, ok := BehindBudgetNotReadyStage(o, fixing); ok {
+			return v
+		}
+	}
 	if MergeQueueReason(reason) {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.MergeQueue, Rank: stageRankOwned}, humanApprovalReason)
 	}
@@ -902,6 +912,67 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.AwaitingMergeAdmission, Rank: stageRankRole}, humanApprovalReason)
 	}
 	return stageVerdict{}
+}
+
+// BehindBudgetNotReadyStage is the opinion for a head the lane answered
+// with behind-update-budget-exhausted while the record's own review or CI
+// facts say it is not ready. The lanes return that reason as soon as GitHub
+// reports the head behind and the update budget is spent, before CI and the
+// review gate are read, so it is not one of the "every gate passed" reasons
+// unless the head's facts agree (hivecommons/hive#26262). A GitHub change
+// request that binds the head (standingChangeRequestOnHead) is the
+// author's rework stage. A red non-required check on the head is the
+// author's rework stage under that check, except on the hive's own PR,
+// whose lane merges past it (authorRedCheck, hivecommons/hive#23223). A
+// complete changes-requested review bundle is the author's rework stage,
+// and a configured review that has not approved the head (nor a trusted
+// human for it) is 050 review-pending. A head with none of these facts
+// against it keeps the merge queue: approved, green and behind past the
+// budget is still 100. The red-check and bundle steps run in the order
+// ClassifyStage's main flow uses, so the same facts give the same lane
+// reason on either path.
+func BehindBudgetNotReadyStage(o stageObservation, fixing stagelabels.Stage) (stageVerdict, bool) {
+	d := NormalizeStageDetail(o.Detail)
+	if standingChangeRequestOnHead(d.StandingChangeRequests, o.HeadSHA) {
+		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: autoMergeReasonHumanChangesRequested}, true
+	}
+	if name := authorRedCheck(o); name != "" {
+		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}, true
+	}
+	if v, ok := VerifiedChangesRequestedStage(o); ok {
+		return v, true
+	}
+	if !d.VerdictKnown || !d.Verdict.Configured || d.Verdict.ReviewOff || headReviewApproved(o) || TrustedHumanApprovedHead(d, o.HeadSHA) {
+		return stageVerdict{}, false
+	}
+	if strings.EqualFold(strings.TrimSpace(d.Verdict.Verdict), "advisory") {
+		// The trusted-bot lane's advisory review is done; no verdict is owed.
+		return stageVerdict{}, false
+	}
+	v := stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
+	if d.Verdict.ReviewPaused {
+		v.Reason = stagelabels.ReviewersPausedReason
+	}
+	return v, true
+}
+
+// standingChangeRequestOnHead reports whether any standing change request
+// binds head. StandingChangeRequests holds requests standing on any
+// commit. A request left on an older commit the author has pushed past
+// waits on its reviewer's re-review (re-review-requested), never on the
+// author, so it does not count here. A request with no commit, or a head
+// that is not known, binds, which keeps the author's turn. This is the
+// part of the automerge lanes' changeRequestBindsHead that needs no GitHub
+// read: the stage pass cannot walk base merges, so a request on a commit
+// that only base merges follow does not bind here.
+func standingChangeRequestOnHead(reqs []prstage.ChangeRequestRef, head string) bool {
+	head = strings.TrimSpace(head)
+	for _, r := range reqs {
+		if c := strings.TrimSpace(r.CommitID); c == "" || head == "" || c == head {
+			return true
+		}
+	}
+	return false
 }
 
 // ReviewGateStage is the opinion for a trusted-author head the enforcing
@@ -1057,7 +1128,7 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 		// A maintainer's approval of this head releases it even when the
 		// reviewer verdict never asked for a human.
 		approved := strings.TrimSpace(d.HumanApprover) != "" && strings.EqualFold(strings.TrimSpace(d.HumanApprovalHead), head)
-		if approved || unguardedRedCheck(prev.Reason, obs, verdict) || !unclearableBlockerStands(obs, verdict) {
+		if approved || ciRerunParkLifted(prev.Reason, obs, verdict) || unguardedRedCheck(prev.Reason, obs, verdict) || !unclearableBlockerStands(obs, verdict) {
 			return stageVerdict{}, false
 		}
 		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: prev.Reason}, true

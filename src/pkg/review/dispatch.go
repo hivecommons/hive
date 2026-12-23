@@ -201,6 +201,22 @@ type DispatchOptions struct {
 	// FixerAvailable optionally filters repair candidates by runtime liveness.
 	// Nil preserves the existing capability-only selection.
 	FixerAvailable func(string) bool
+	// FixerModePaused reports a fix candidate the governor pauses in its
+	// current mode (governor.Governor.AgentPausedByMode). Such an agent is
+	// skipped like a config-paused one and the next candidate is tried: the
+	// eval cycle's governor gate never kicks it, so a fix planned for it was
+	// dropped every cycle (hivecommons/hive#26536). Nil keeps the old
+	// selection.
+	FixerModePaused func(agent string) bool
+	// FixerHeld reports, for a PR the planner is about to fix-kick, that a
+	// lane worker or a relay is fixing it right now, and who holds it. The
+	// resident fixer then yields: the fix is not kicked this cycle (the
+	// exclusion is retryable backpressure, never a human hold), so one PR
+	// has one worker across hive agents, relays and lane workers
+	// (hivecommons/hive#26253). Fed from the one-fixer rule's own live
+	// reads (a live lane fix claim, a live fix dispatch). Nil keeps the
+	// old behaviour: the planner never asks.
+	FixerHeld func(repo string, number int) (holder string, held bool)
 	// FixerPushBlocked reports a candidate whose mode cannot push to a PR
 	// branch (config.AgentPushBlocked). Such an agent never receives fix
 	// rework: its token cannot push, so the rework could never land
@@ -898,6 +914,10 @@ type FixDispatchExclusion struct {
 	Author   string
 	Reason   string
 	Attempts int
+	// HeldBy names the lane worker or relay a held-by-worker exclusion
+	// yielded to (FixDispatchExcludedHeldByWorker): who is fixing the PR in
+	// the other channel. Empty for every other reason.
+	HeldBy string
 }
 
 const (
@@ -936,6 +956,13 @@ const (
 	// as it is"), so the PR goes back to that person instead of being
 	// re-kicked on the same head (hivecommons/hive#23273).
 	FixDispatchExcludedDecisionNoChange = "decision-no-change"
+	// FixDispatchExcludedHeldByWorker is a PR a lane worker or a relay is
+	// fixing right now (DispatchOptions.FixerHeld, the one-fixer rule's live
+	// reads): the resident fixer yields rather than pushing to one branch
+	// twice (hivecommons/hive#26253). Like a liveness refusal it is
+	// retryable backpressure — never a human hold — so the fix is kicked
+	// once the other channel's claim or dispatch ends.
+	FixDispatchExcludedHeldByWorker = "held-by-lane-worker-or-relay"
 	// DecisionNoChangeHumanDecisionReason prefixes the hold recorded for
 	// that case; the decision's comment id follows the colon, so a newer
 	// decision on the same head is planned again (DecisionNoChangeHoldReason).
@@ -2379,6 +2406,19 @@ func (p *DispatchPlan) withholdFix(pr PullRequest, agg Aggregate, opts DispatchO
 }
 
 func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artifact, opts DispatchOptions, now time.Time) {
+	// The resident fixer yields to the one-fixer rule
+	// (hivecommons/hive#26253): a PR a lane worker or a relay is fixing
+	// right now is not also this kick's to push, or the two channels push
+	// to one branch twice. Checked first, before the pending rows: whoever
+	// holds the PR now keeps it, and this exclusion spends no attempt and
+	// records no hold, so the next cycle re-plans the fix once the other
+	// channel's claim or dispatch ends.
+	if opts.FixerHeld != nil {
+		if holder, held := opts.FixerHeld(pr.Repo, pr.Number); held {
+			p.recordFixExclusionHeld(pr, FixDispatchExcludedHeldByWorker, holder, maxFixAttemptsForPR(p.State.Fixes, pr.Repo, pr.Number))
+			return
+		}
+	}
 	// Read before an expired pending fix comes off the books below: a fix
 	// kicked for a direction spends that direction's grant.
 	lastDispatched := FixDispatchStatusFor(p.State, pr.Repo, pr.Number, pr.HeadSHA).LastDispatched
@@ -2449,9 +2489,11 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artif
 	if agent == "" {
 		// Temporary runtime backpressure must remain retryable rather than
 		// becoming a maintainer decision. Preserve the configuration hold only
-		// when no candidate is capable even without the liveness filter.
+		// when no candidate is capable even without the liveness filter and
+		// the mode-pause filter (a mode pause ends when the mode changes).
 		capabilityOnly := opts
 		capabilityOnly.FixerAvailable = nil
+		capabilityOnly.FixerModePaused = nil
 		exclusion := FixDispatchExcludedNoEnabledFixer
 		hold := ""
 		if capable, _, _ := planFixer(pr, capabilityOnly, touchesWorkflows); capable == "" {
@@ -2596,6 +2638,15 @@ func (p *DispatchPlan) recordFixExclusion(pr PullRequest, reason string, attempt
 	})
 }
 
+// recordFixExclusionHeld records an exclusion that names who holds the PR in
+// the other channel (FixDispatchExclusion.HeldBy).
+func (p *DispatchPlan) recordFixExclusionHeld(pr PullRequest, reason, holder string, attempts int) {
+	p.recordFixExclusion(pr, reason, attempts)
+	if n := len(p.FixExclusions); n > 0 {
+		p.FixExclusions[n-1].HeldBy = holder
+	}
+}
+
 func hasLabelFold(labels []string, want string) bool {
 	for _, label := range labels {
 		if strings.EqualFold(strings.TrimSpace(label), want) {
@@ -2614,10 +2665,14 @@ func fixerCandidates(pr PullRequest, opts DispatchOptions) []string {
 
 // fixerUsable reports whether candidate may take a fix kick: enabled,
 // unpaused, kick-driven and not on demand, available when FixerAvailable is
-// set, and able to push to a PR branch when FixerPushBlocked is set
-// (hivecommons/hive#20677).
+// set, not paused by the governor's current mode when FixerModePaused is set
+// (hivecommons/hive#26536), and able to push to a PR branch when
+// FixerPushBlocked is set (hivecommons/hive#20677).
 func fixerUsable(candidate string, opts DispatchOptions) bool {
 	if candidate == "" || fixerPushBlocked(candidate, opts) || (opts.FixerAvailable != nil && !opts.FixerAvailable(candidate)) {
+		return false
+	}
+	if opts.FixerModePaused != nil && opts.FixerModePaused(candidate) {
 		return false
 	}
 	for _, a := range opts.Agents {
@@ -2910,10 +2965,16 @@ func (a Artifact) AggregateForBody(repo string, number int, headSHA, bodyDigest 
 	var fallback Aggregate
 	var haveFallback bool
 	for _, item := range a.Items {
-		item = item.Normalize()
+		// Match on identity first. Normalize rewrites only the routing
+		// verdict, never the repo, number or head, and it is the expensive
+		// step (a risk-term scan over every reason and finding): running it
+		// on every aggregate in the artifact for every lookup made one review
+		// queue rebuild cost (open PRs x recorded aggregates) scans
+		// (hivecommons/hive#26188).
 		if item.Number != number || strings.TrimSpace(item.Repo) != wantRepo || !SameHeadSHA(item.HeadSHA, wantSHA) {
 			continue
 		}
+		item = item.Normalize()
 		if wantBody != "" && strings.TrimSpace(item.BodyDigest) == wantBody {
 			return item, true
 		}
