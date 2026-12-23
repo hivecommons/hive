@@ -61,7 +61,34 @@ fi
 if grep -q 'echo .*sshpass -f ' "$SCRIPT" && grep -q 'echo .*umask 077' "$SCRIPT"; then
   ok "the suggested sshpass invocation uses -f with a umask 077 file"
 else
-  bad "the password-mode follow-up does not steer to sshpass -f <0600 file>"
+  bad "the password-mode follow-up does not steer to sshpass -f <0600 file> (#26048)"
+fi
+
+# 3a. The password is typed at a hidden read -rs prompt inside a subshell,
+#     never on the command line: a pasted line carrying the value would put
+#     it straight into the Proxmox host's shell history (#26048).
+if grep -q 'echo .*read -rs' "$SCRIPT"; then
+  ok "the suggested follow-up reads the password with read -rs (hidden prompt, not a command line)"
+else
+  bad "the suggested follow-up does not read the password with read -rs (#26048)"
+fi
+
+# 3b. No printed line may carry a literal '<password>' placeholder: whatever
+#     the operator substitutes for it would land in their shell history the
+#     moment they paste the line (#26048).
+placeholder="$(grep -nE "echo .*'<password>'" "$SCRIPT" || true)"
+if [ -z "$placeholder" ]; then
+  ok "no printed line carries a '<password>' placeholder to paste the value into"
+else
+  bad "a printed line carries a '<password>' placeholder (#26048)" "$placeholder"
+fi
+
+# 3c. The password file must not stay on disk after the bootstrap follow-up
+#     runs: the suggested command removes it (#26048).
+if grep -q 'echo .*rm -f /root/.hive-ct-' "$SCRIPT"; then
+  ok "the suggested follow-up removes the password file after use"
+else
+  bad "the suggested follow-up does not remove the password file after use (#26048)"
 fi
 
 # 4. The password-mode summary still tells the operator which auth mode
