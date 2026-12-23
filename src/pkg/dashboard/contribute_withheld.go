@@ -181,6 +181,7 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
 	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
 	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
+	withheldReasonInPodAdjudicator:              "The hive's own adjudicator was handed this pull request on its last kick; it is offered to a farm adjudicator if it is not ruled on within the hold window",
 }
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -243,6 +244,7 @@ var withheldReasonTags = map[string]string{
 	withheldReasonPRSuperseded:                  "Reported superseded",
 	withheldReasonPRNoWorkNeeded:                "Nothing to push",
 	withheldReasonMergeTrainWaits:               "Merge train, not the front",
+	withheldReasonInPodAdjudicator:              "In-pod adjudicator has it",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",
