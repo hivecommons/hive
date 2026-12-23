@@ -214,6 +214,58 @@ absent   "fqdn: no public-address fallback in the standard policy" "$FQDN_OUT" "
 absent   "fqdn: no private-range block list either"         "$FQDN_OUT" "169.254.0.0/16"
 contains "fqdn: says it needs Cilium"                       "$(cat "$FAKE_HOME/fqdn.err")" "Cilium"
 contains "fqdn: says egress fails closed without Cilium"    "$(cat "$FAKE_HOME/fqdn.err")" "fails closed"
+
+# A comma-separated HIVE_HUB (multi-hub, bin/contributor-relay.js) must name
+# EVERY hub's host: with the knob on, the standard policy carries no address
+# rule, so a hub the FQDN policy does not name is a hub the pod cannot reach,
+# silently.
+FQDN_MULTI_HOME="$(mktemp -d)"
+mkdir -p "$FQDN_MULTI_HOME/.config/hive" "$FQDN_MULTI_HOME/.claude"
+sed 's|^HIVE_HUB=.*|HIVE_HUB=wss://hive.example.io:3001/contribute,wss://second.example.org/contribute|' \
+  "$FAKE_HOME/.config/hive/contributor.env" > "$FQDN_MULTI_HOME/.config/hive/contributor.env"
+cp "$FAKE_HOME/.config/hive/gh-auth.env" "$FQDN_MULTI_HOME/.config/hive/"
+printf '%s' '{"claudeAiOauth":{"accessToken":"placeholder-claude-oauth","refreshToken":"placeholder-claude-refresh"}}' \
+  > "$FQDN_MULTI_HOME/.claude/.credentials.json"
+FQDN_MULTI_OUT="$(cd "$REPO_ROOT" && HOME="$FQDN_MULTI_HOME" ANTHROPIC_API_KEY="" HIVE_K8S_ISOLATION=hardened \
+  HIVE_K8S_EGRESS_FQDN_POLICY=cilium just contribute-k8s hive-contributor 2>"$FQDN_MULTI_HOME/err")"
+contains "fqdn: names the first hub of a comma-separated HIVE_HUB"  "$FQDN_MULTI_OUT" 'matchName: "hive.example.io"'
+contains "fqdn: names the second hub of a comma-separated HIVE_HUB" "$FQDN_MULTI_OUT" 'matchName: "second.example.org"'
+rm -rf "$FQDN_MULTI_HOME"
+
+# Without HIVE_HUB the relay dials the default public hive, so that host is
+# what the FQDN policy must name: a policy with no hive host at all blocks
+# the pod's first dial while the manifest looks fine.
+FQDN_NOHUB_HOME="$(mktemp -d)"
+mkdir -p "$FQDN_NOHUB_HOME/.config/hive" "$FQDN_NOHUB_HOME/.claude"
+grep -v '^HIVE_HUB=' "$FAKE_HOME/.config/hive/contributor.env" > "$FQDN_NOHUB_HOME/.config/hive/contributor.env"
+cp "$FAKE_HOME/.config/hive/gh-auth.env" "$FQDN_NOHUB_HOME/.config/hive/"
+printf '%s' '{"claudeAiOauth":{"accessToken":"placeholder-claude-oauth","refreshToken":"placeholder-claude-refresh"}}' \
+  > "$FQDN_NOHUB_HOME/.claude/.credentials.json"
+FQDN_NOHUB_OUT="$(cd "$REPO_ROOT" && HOME="$FQDN_NOHUB_HOME" ANTHROPIC_API_KEY="" HIVE_K8S_ISOLATION=hardened \
+  HIVE_K8S_EGRESS_FQDN_POLICY=cilium just contribute-k8s hive-contributor 2>"$FQDN_NOHUB_HOME/err")"
+contains "fqdn: names the default public hive when HIVE_HUB is unset" "$FQDN_NOHUB_OUT" 'matchName: "hive.hivecommons.dev"'
+rm -rf "$FQDN_NOHUB_HOME"
+
+# A HIVE_HUB the generator cannot read a host from is refused, not silently
+# dropped: the relay would dial a hub the policy does not name.
+FQDN_BADHUB_HOME="$(mktemp -d)"
+mkdir -p "$FQDN_BADHUB_HOME/.config/hive" "$FQDN_BADHUB_HOME/.claude"
+sed 's|^HIVE_HUB=.*|HIVE_HUB=hive.example.io:3001|' \
+  "$FAKE_HOME/.config/hive/contributor.env" > "$FQDN_BADHUB_HOME/.config/hive/contributor.env"
+cp "$FAKE_HOME/.config/hive/gh-auth.env" "$FQDN_BADHUB_HOME/.config/hive/"
+printf '%s' '{"claudeAiOauth":{"accessToken":"placeholder-claude-oauth","refreshToken":"placeholder-claude-refresh"}}' \
+  > "$FQDN_BADHUB_HOME/.claude/.credentials.json"
+if (cd "$REPO_ROOT" && HOME="$FQDN_BADHUB_HOME" ANTHROPIC_API_KEY="" HIVE_K8S_ISOLATION=hardened \
+  HIVE_K8S_EGRESS_FQDN_POLICY=cilium just contribute-k8s hive-contributor >"$FQDN_BADHUB_HOME/out" 2>"$FQDN_BADHUB_HOME/err"); then
+  echo "  FAIL: FQDN policy accepted a HIVE_HUB it cannot name"
+  FAIL=$((FAIL + 1))
+else
+  echo "  PASS: FQDN policy refuses a HIVE_HUB it cannot name"
+  PASS=$((PASS + 1))
+fi
+contains "refusal names HIVE_HUB" "$(cat "$FQDN_BADHUB_HOME/err")" "HIVE_HUB"
+rm -rf "$FQDN_BADHUB_HOME"
+
 # An empty value is indistinguishable from unset.
 FQDN_EMPTY="$(cd "$REPO_ROOT" && HOME="$FAKE_HOME" ANTHROPIC_API_KEY="" HIVE_K8S_ISOLATION=hardened \
   HIVE_K8S_EGRESS_FQDN_POLICY="" just contribute-k8s hive-contributor 2>/dev/null)"

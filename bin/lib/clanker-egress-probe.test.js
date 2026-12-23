@@ -153,6 +153,19 @@ test('a broker that is down fails the probe (the task can reach nothing)', async
   assert.match(run.stdout, /FAIL: broker \/healthz did not answer 200/);
 });
 
+test('a schemeless broker URL fails the probe with its report, not a stack trace', async () => {
+  // http.get throws synchronously for a URL with no scheme
+  // (ERR_INVALID_PROTOCOL), and httpAttempt's promise executor ran it
+  // uncaught: the probe died with a stack trace instead of its PASS/FAIL
+  // report, losing the diagnostic exactly when the tool is needed. It must
+  // resolve 0 like any other dead broker and keep reporting.
+  const dead = await closedPort();
+  const run = await runProbe(['--broker', `127.0.0.1:${dead}`, '--no-default-targets', `127.0.0.1:${dead}`]);
+  assert.equal(run.status, 1, `stdout:\n${run.stdout}\nstderr:\n${run.stderr}`);
+  assert.match(run.stdout, /FAIL: broker \/healthz did not answer 200/);
+  assert.equal(run.stderr, '', `expected no stack trace on stderr:\n${run.stderr}`);
+});
+
 test('the broker URL defaults to HIVE_CLANKER_BROKER_URL and bad usage exits 2', async () => {
   const broker = await realBroker();
   const dead = await closedPort();
