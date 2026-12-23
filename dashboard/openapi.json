@@ -16570,6 +16570,37 @@
                     "type": "string",
                     "enum": ["", "contributor", "trusted", "merger"],
                     "description": "Lowest trust tier lent a push key: contributor, trusted (default) or merger. Empty restores the default."
+                  },
+                  "priority_items_enabled": {
+                    "type": "boolean",
+                    "description": "hub.priority_items.enabled: hand out priority items first (default true)."
+                  },
+                  "priority_items_stars": {
+                    "type": "boolean",
+                    "description": "hub.priority_items.stars: a counted star makes an item a priority item (default true)."
+                  },
+                  "priority_items_star_roles": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "hub.priority_items.star_roles: dashboard roles whose stars count (owner, merger, read-write, read). An empty list restores the default (owner)."
+                  },
+                  "priority_items_end_user_issues": {
+                    "type": "boolean",
+                    "description": "hub.priority_items.end_user_issues: an end-user customer's issue is a priority item (default true)."
+                  },
+                  "priority_items_min_label_priority": {
+                    "type": "string",
+                    "enum": ["", "urgent", "high", "medium", "low", "off"],
+                    "description": "hub.priority_items.min_label_priority: lowest governor.labels.priority level whose labels count; off takes none. Empty restores the default (high)."
+                  },
+                  "priority_items_labels": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "hub.priority_items.labels: further labels that count as high priority. An empty list restores the default (priority/high); hold is refused."
+                  },
+                  "priority_items_ordinary_after": {
+                    "type": "integer",
+                    "description": "hub.priority_items.ordinary_after: one ordinary item is offered after this many priority items, 0-1000 (default 3). 0 offers every priority item first."
                   }
                 }
               }
