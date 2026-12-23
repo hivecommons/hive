@@ -1948,12 +1948,15 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// PR's branch with its own login: the claim lends no credential, so a
 		// claim that could only fail is refused here, with the reason
 		// (hivecommons/hive#26253). Read before the exclusion lock is taken.
-		if reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number); reason != "" {
-			writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
-				"role": role, "repo": canonicalRepo, "number": req.Number,
-				"withheld_reason": filterReworkCannotPush, "reason": reason,
-			})
-			return
+		// An issue is never a rework row, so it pays no tracker read.
+		if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
+			if reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number); reason != "" {
+				writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
+					"role": role, "repo": canonicalRepo, "number": req.Number,
+					"withheld_reason": filterReworkCannotPush, "reason": reason,
+				})
+				return
+			}
 		}
 	}
 	claims := s.clankerLaneClaims()

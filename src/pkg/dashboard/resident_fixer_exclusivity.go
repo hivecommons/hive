@@ -1,7 +1,9 @@
 package dashboard
 
 import (
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
@@ -123,7 +125,41 @@ func (s *Server) residentFixState() review.DispatchState {
 	if !s.residentFixerExclusive() {
 		return review.DispatchState{}
 	}
-	return clankerCIDispatchState()
+	return residentFixStateRead()
+}
+
+// residentFixStateMemo keeps the last parse of the dispatch state file for as
+// long as the file is unchanged (same path, size and modification time). The
+// rule reads the file on every lane page, claim and dispatch pass, a fleet of
+// workers asks several times a second, and the eval cycle rewrites the file
+// once a cycle: parsing it once per change is enough.
+var residentFixStateMemo struct {
+	sync.Mutex
+	path    string
+	size    int64
+	modTime time.Time
+	state   review.DispatchState
+	ok      bool
+}
+
+// residentFixStateRead is clankerCIDispatchState through residentFixStateMemo.
+// A file that cannot be stat'ed (missing, or only the legacy location exists)
+// is read the plain way and never memoised.
+func residentFixStateRead() review.DispatchState {
+	path := review.ReviewDispatchStatePath
+	info, err := os.Stat(path)
+	if err != nil {
+		return clankerCIDispatchState()
+	}
+	m := &residentFixStateMemo
+	m.Lock()
+	defer m.Unlock()
+	if m.ok && m.path == path && m.size == info.Size() && m.modTime.Equal(info.ModTime()) {
+		return m.state
+	}
+	m.state = clankerCIDispatchState()
+	m.path, m.size, m.modTime, m.ok = path, info.Size(), info.ModTime(), true
+	return m.state
 }
 
 // residentFixHolderClaim renders the resident fixer's pending fix in the
