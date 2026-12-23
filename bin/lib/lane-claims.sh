@@ -327,13 +327,18 @@ def lane_claim_expiry:
 #
 #   ORDER  lane_claims_order gives each worker its OWN walk of the lane. The
 #          hive's priority still leads: a run of neighbouring items with the
-#          same end_user / priority_tier keeps its place, and only the order
-#          INSIDE a run differs per worker, ranked by a hash of the worker's
-#          instance and the item. The order is a pure function of the two, so
-#          one worker walks a given lane the same way every pass, and two
-#          workers start on different items. An item this worker's own
-#          instance still holds comes first: the hub answers the holder's own
-#          claim as a renewal, so a restarted worker resumes its item.
+#          same priority / end_user / priority_tier keeps its place, and only
+#          the order INSIDE a run differs per worker, ranked by a hash of the
+#          worker's instance and the item. `priority` is the hive's mark for a
+#          starred, end-user or high-priority item (hub.priority_items,
+#          hivecommons/hive#26224): without it in the key every row of a
+#          reviewer lane, and every PR row of an issue lane, was one run, so
+#          a starred PR was as likely to be walked last as first. The order
+#          is a pure function of the two, so one worker walks a given lane
+#          the same way every pass, and two workers start on different
+#          items. An item this worker's own instance still holds comes
+#          first: the hub answers the holder's own claim as a renewal, so
+#          a restarted worker resumes its item.
 #   TRIES  a claim the hub did not confirm (unreachable, 5xx) is no reason to
 #          wait on that one item while others sit unclaimed: the entrypoint
 #          takes the next candidate, at most lane_claims_pass_tries
@@ -399,7 +404,7 @@ lane_claims_order() {
     --argjson seed "$LANE_CLAIMS_HASH_SEED" --argjson factor "$LANE_CLAIMS_HASH_FACTOR" \
     --argjson mod "$LANE_CLAIMS_HASH_MODULUS" '
     def lane_hash: explode | reduce .[] as $c ($seed; (. * $factor + $c) % $mod);
-    def lane_tier: [(.end_user // false), (.priority_tier // 0)];
+    def lane_tier: [(.priority // false), (.end_user // false), (.priority_tier // 0)];
     def lane_mine: ((.claimed_by // "") | endswith("#" + $me));
     def lane_rank($mine):
       ("\(.repo // "")#\(.number // 0)" | lane_hash) as $item

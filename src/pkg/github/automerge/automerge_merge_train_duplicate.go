@@ -346,6 +346,26 @@ func (c *Engine) claimantsForConflicts(ctx context.Context, owner, repo string, 
 	return all, true
 }
 
+// claimConflictOtherOpen re-reads the other PR of an undecided same-issue
+// claim before the gate holds a candidate behind it. The claimants are a
+// forge-state snapshot or a remembered listing, and one that still carries
+// a PR that closed keeps the hold alive past its cause
+// (hivecommons/hive#26261); the single-PR read the lane makes for a train
+// member is the fresh word. A read that fails changes nothing — the
+// listed state stands, so the hold fails safe — and an engine without a
+// client (a bare Engine in tests) trusts the list as before.
+func (c *Engine) claimConflictOtherOpen(ctx context.Context, owner, repo, displayRepo string, number int) bool {
+	if c == nil || c.gh == nil {
+		return true
+	}
+	live, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:automerge_merge_train"), owner, repo, number)
+	if err != nil {
+		c.debug("merge train: could not re-read the other claimant; its listed state stands", "repo", displayRepo, "pr", number, "error", err)
+		return true
+	}
+	return strings.EqualFold(live.GetState(), "open")
+}
+
 // planClaimConflicts holds every lane candidate whose closing issue another
 // open PR of the repository also claims, unless a human decision is
 // recorded for the candidate's head. Candidates of this lane that claim
@@ -353,7 +373,10 @@ func (c *Engine) claimantsForConflicts(ctx context.Context, owner, repo string, 
 // them both; the gate exists for the pair the lanes split — the hive's
 // own PR in the self lane and a trusted human's PR in the trusted lane
 // both marched toward merge for hivecommons/hive#15773 because each lane
-// saw only its own (hivecommons/hive#15810). Only a head at the merge gate
+// saw only its own (hivecommons/hive#15810). The other PR's open state is
+// confirmed with a fresh single-PR read before the hold, so a claimants
+// list that lags a close does not park the candidate past its cause
+// (hivecommons/hive#26261). Only a head at the merge gate
 // is held for the decision; one whose CI is still running or whose review
 // is outstanding is evaluated on its normal path and meets the same hold
 // at the merge point (hivecommons/hive#17439). Either way it leaves the
@@ -382,6 +405,10 @@ func (c *Engine) planClaimConflicts(ctx context.Context, plan *mergeTrainPlan, l
 				}
 				if _, ok := c.recordedDecisionFor(ctx, owner, repo, n, pr.GetBase().GetRef(), pr.GetHead().GetSHA()); ok {
 					c.info("merge train: same-issue claim conflict decided; admitting", "repo", displayRepo, "pr", n, "other", o, "issue", issue, "lane", plan.lane)
+					continue
+				}
+				if !c.claimConflictOtherOpen(ctx, owner, repo, displayRepo, o) {
+					c.info("merge train: same-issue claim conflict ended; the other PR is no longer open", "repo", displayRepo, "pr", n, "other", o, "issue", issue, "lane", plan.lane)
 					continue
 				}
 				held[n] = mergeTrainClaimConflict{Number: n, Other: o, Issue: issue}

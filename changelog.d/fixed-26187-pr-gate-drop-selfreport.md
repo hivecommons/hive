@@ -1,1 +1,0 @@
-- The pr-gate dropped-event notice (`pr-gate: event dropped, too many in flight; a later event or sweep covers it`) no longer files a repeated selfreport: dropping webhook deliveries during a PR burst is the gate's bounded backpressure and a later delivery or sweep re-evaluates the PR, so the WARN stays in local logs only (#26187).

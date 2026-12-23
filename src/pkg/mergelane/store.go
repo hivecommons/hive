@@ -11,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // DefaultStorePath is where the lane's front records live: the persistent data
@@ -202,7 +204,7 @@ func (s *Store) update(fn func(lanes map[string]*Record) error) error {
 		return fmt.Errorf("opening lane record lock: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := filelock.LockExclusive(f, filelock.DefaultWait); err != nil {
 		return fmt.Errorf("locking lane record: %w", err)
 	}
 	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()

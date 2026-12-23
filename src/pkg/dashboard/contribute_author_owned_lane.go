@@ -61,8 +61,10 @@ func (s *Server) authorOwnedReworkItem(it StageTrackerItem) bool {
 // queued holds the fix queue's keys for this response, so an item is never
 // listed twice. Rows the tracker cannot describe yet are simply absent: an
 // unavailable tracker offers nothing rather than guessing.
-func (s *Server) authorOwnedReworkLaneItems(ctx context.Context, role string, queued map[string]bool, now time.Time) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) {
-	trackerItems, ok := s.contributeTrackerItems(ctx)
+//
+// trackerItems and ok are the caller's one read of the tracker
+// (contributeTrackerItems), which the fix lane also takes its PR labels from.
+func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok bool, role string, queued map[string]bool, now time.Time) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) {
 	if !ok {
 		return nil, nil
 	}
@@ -106,6 +108,8 @@ func (s *Server) authorOwnedReworkLaneItems(ctx context.Context, role string, qu
 			AgeMinutes:   authorOwnedLaneAgeMinutes(it, now),
 			PriorityTier: prPriorityTier,
 			ClaimKey:     clankerLaneClaimKey(role, it.Repo, it.Number),
+
+			priorityLabels: it.Labels,
 		}
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
