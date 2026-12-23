@@ -1,1 +1,0 @@
-- The Settings parity check now lists `integration_orchestration.lock_wait` as a setting with no Settings control, next to `lock_stale_after`, instead of passing it because a code comment spelled its name. A contributor who rewords that comment no longer gets an unrelated parity failure ([#26448](https://github.com/hivecommons/hive/issues/26448)).

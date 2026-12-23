@@ -2971,6 +2971,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
 	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }})
+	github.SetPriorityItemSource(func() (*github.PriorityItemClassifier, string) {
+		return b.dashSrv.PriorityItemClassifier(), b.cfg.Project.Org
+	})
 	b.dashSrv.SetMutationStats(func() interface{} {
 		if b.mutationStats == nil {
 			return nil
