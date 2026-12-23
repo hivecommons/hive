@@ -94,7 +94,11 @@ shipped ConfigMap sets `0`, sizing on the lane alone. Either way the board
 never replaces a lane that could not be read.
 
 The adjudicator is sized on its adjudication lane alone
-(`GET /api/contribute/role-work?role=adjudicator`). That lane lists the
+(`GET /api/contribute/role-work?role=adjudicator`). This needs a hive that
+serves a lane of kind `adjudication_queue`, which
+[#26217](https://github.com/hivecommons/hive/pull/26217) adds. Until such a
+hive is deployed, the pool stays at its floor (`ADJUDICATOR_MIN`) and never
+scales. That lane lists the
 hive-authored pull requests the hive escalated that carry no adjudicator
 verdict yet and that the hive's own in-pod adjudicator is not holding. The
 board's count of rows that mention adjudication is printed on the adjudicator's
@@ -125,8 +129,8 @@ when the autoscaler cannot trust what it read:
 | the lane's `offerable_total` is implausible for the board | that role |
 
 The stage-tracker counts are still logged on a held round, marked
-`seen but not used` — on the role's own line for scanner and reviewer, on the
-round summary for every other role. They are never used to size a role. A
+`seen but not used` — on the role's own line for scanner, reviewer and
+adjudicator, on the round summary for every other role. They are never used to size a role. A
 backlog that the hive cannot serve is not a reason to add workers: the old
 behaviour (fall back to raw board counts and scale) added workers against a
 stalled hive.
