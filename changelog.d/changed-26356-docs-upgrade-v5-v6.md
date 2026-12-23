@@ -1,0 +1,1 @@
+- docs: add the v5  v6 section to UPGRADE.md (#26356)
