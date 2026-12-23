@@ -3,11 +3,15 @@ package github
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/claims"
 )
 
 // PRFiledForHelpTarget finds a work target that the PR's agent filed for
@@ -67,7 +71,95 @@ func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text
 	return "", "", nil
 }
 
-// prFiledForHelpHeldOverlap is a stub. Step 3 of the issue replaces it.
+// prFiledForHelpHeldOverlap finds an open issue that agent's lane filed for
+// outside help, that someone else holds now (the hive/claimed-by-human
+// label), and that cites a file the head branch changes against base
+// (#26434). PRFiledForHelpTarget only sees issues the PR text names, so a
+// filer's PR for the same fix that names no issue went through it
+// (projectbluefin/testsuite#1678). It returns the issue as owner/repo#N, the
+// filer named by the marker and the first shared file, or three empty
+// strings. A failed read lets the PR open and is logged: this is an extra
+// guard on top of the claim gates, and it must not hold up every PR when
+// GitHub cannot be read.
 func (c *Client) prFiledForHelpHeldOverlap(ctx context.Context, owner, repo, base, head, agent string, released func(createdAt time.Time) bool) (target, filer, file string) {
+	agent = strings.TrimSpace(agent)
+	if c == nil || c.client == nil || agent == "" {
+		return "", "", ""
+	}
+	laneLabel := agentLaneLabelPrefix + strings.ToLower(claims.ReplicaBase(agent))
+	issues, _, err := c.client.Issues.ListByRepo(ctx, owner, repo, &gh.IssueListByRepoOptions{
+		State:       "open",
+		Labels:      []string{laneLabel, claims.ClaimedByHumanLabel},
+		ListOptions: gh.ListOptions{PerPage: 50},
+	})
+	if err != nil {
+		c.logger.Warn("filed-for-help overlap check: could not list held issues, letting the PR open",
+			slog.String("repo", owner+"/"+repo), slog.String("error", err.Error()))
+		return "", "", ""
+	}
+	type heldIssue struct {
+		number int
+		filer  string
+		files  map[string]bool
+	}
+	var held []heldIssue
+	for _, is := range issues {
+		if is == nil || is.IsPullRequest() {
+			continue
+		}
+		by := ParseFiledForHelpMarker(is.GetBody())
+		if by == "" || FiledForHelpRefusal(by, agent, false, 0, time.Time{}, time.Time{}) == "" {
+			continue
+		}
+		if released != nil && released(is.GetCreatedAt().Time) {
+			continue
+		}
+		files := issueFileRefSet(is.GetTitle() + "\n" + is.GetBody())
+		if len(files) == 0 {
+			continue
+		}
+		held = append(held, heldIssue{number: is.GetNumber(), filer: by, files: files})
+	}
+	if len(held) == 0 {
+		return "", "", ""
+	}
+	base = strings.TrimSpace(base)
+	if base == "" {
+		resolved, err := c.DefaultBranch(ctx, owner, repo)
+		if err != nil {
+			c.logger.Warn("filed-for-help overlap check: could not resolve the default branch, letting the PR open",
+				slog.String("repo", owner+"/"+repo), slog.String("error", err.Error()))
+			return "", "", ""
+		}
+		base = resolved
+	}
+	cmp, _, err := c.client.Repositories.CompareCommits(ctx, owner, repo, base, strings.TrimSpace(head), &gh.ListOptions{PerPage: githubCompareFileLimit})
+	if err != nil {
+		c.logger.Warn("filed-for-help overlap check: could not compare the branch, letting the PR open",
+			slog.String("repo", owner+"/"+repo), slog.String("head", head), slog.String("error", err.Error()))
+		return "", "", ""
+	}
+	if cmp == nil {
+		return "", "", ""
+	}
+	var names []string
+	for _, f := range cmp.Files {
+		if f != nil {
+			names = append(names, f.GetFilename())
+		}
+	}
+	// The same extractor on both sides, so both use the same path spelling.
+	var changed []string
+	for p := range issueFileRefSet(strings.Join(names, "\n")) {
+		changed = append(changed, p)
+	}
+	sort.Strings(changed)
+	for _, h := range held {
+		for _, p := range changed {
+			if h.files[p] {
+				return fmt.Sprintf("%s/%s#%d", owner, repo, h.number), h.filer, p
+			}
+		}
+	}
 	return "", "", ""
 }
