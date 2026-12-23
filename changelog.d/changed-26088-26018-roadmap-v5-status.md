@@ -1,0 +1,1 @@
+- docs: correct stale v5 release-line status in ROADMAP and CONTRIBUTING (#26088)
