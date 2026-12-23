@@ -111,11 +111,14 @@ test('the rail draws the trains, their members and the merged comparison', () =>
   assert.match(out, /1 train · 3 PRs overlap/);
   assert.match(out, /1 consolidation candidate/);
   assert.match(out, /5 merged from a train/);
-  // Members in merge order, the first linked to its row's PR.
-  assert.match(out, /<a href="https:\/\/github.com\/acme\/widget\/pull\/12">#12<\/a>/);
+  // Members in merge order, the first linked to its row's PR. The rail's
+  // member link opens externally like every other PR link on the board
+  // (target="_blank" rel="noopener", tracker-native-queue.js).
+  assert.match(out, /<a href="https:\/\/github.com\/acme\/widget\/pull\/12" target="_blank" rel="noopener">#12<\/a>/);
   assert.match(out, /ready · priority · 2 heads · 1 rebase after a sibling merged/);
-  assert.match(out, /#16 · priority · 1 head/);
-  assert.match(out, /#15 · 1 head/);
+  // Each member's own facts follow its link in the meta span.
+  assert.match(out, /#16<\/a><\/span><span class="ham-merged-meta">priority · 1 head/);
+  assert.match(out, /#15<\/a><\/span><span class="ham-merged-meta">1 head</);
   // Train totals: heads, sibling rebases, time since the first head.
   assert.match(out, /4 heads · 2 rebases after a sibling merged · first head 180m ago/);
   // The consolidation signal, and the merged comparison behind the buzzsaw
