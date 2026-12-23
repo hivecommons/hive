@@ -123,6 +123,9 @@ type mergeTrainMemory struct {
 	mu   sync.Mutex
 	last map[string]time.Time
 	eta  map[string]mergeTrainEtaMark
+	// headOverlapState is the installed early head comparison
+	// (stage_tracker_head_overlap.go).
+	headOverlapState
 }
 
 // mergeTrainEtaMark is a member's first estimate at a given position.
