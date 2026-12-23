@@ -378,6 +378,9 @@ func humanizeStageReason(reason string) string {
 		}
 		return "merge train front: refreshing on the new base again, passed " + times + " of at most " + limit + " time(s) by pull requests outside its train"
 	}
+	if stack, ok := stageengineprstage.ParseMergeTrainStack(r); ok {
+		return stack.Words()
+	}
 	switch r {
 	case "base-refresh:refresh-slots-in-use":
 		// In no train with the pull request that is refreshing: it waits for
@@ -795,10 +798,9 @@ func adoptedWorkCaption(reason string) string {
 		return owned
 	case lower == "conflicting" || lower == "not-mergeable" || strings.Contains(lower, "rebase"):
 		return owned + "; hive is rebasing it onto the base branch"
-	case strings.HasPrefix(lower, "check-failing:") || strings.HasPrefix(lower, "required-check-failing:") ||
-		strings.HasPrefix(lower, "optional-check-failing:") || lower == "ci-red" || lower == "check-runs":
+	case reasonNamesRedCheck(lower) || lower == "check-runs":
 		return owned + "; hive is fixing CI"
-	case strings.HasPrefix(lower, "reviewer-verdict:") || strings.Contains(lower, "changes-requested") || strings.Contains(lower, "changes_requested"):
+	case stageReasonChangesRequested(lower):
 		return owned + "; hive is addressing the review findings"
 	}
 	return owned

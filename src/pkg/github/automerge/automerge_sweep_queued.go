@@ -195,6 +195,15 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 		return reject(reason)
 	}
 
+	// This lane has no current-base gate of its own. With the merge train
+	// tested as a stack its pull requests take their place in it, or each of
+	// its merges would void the stack.
+	if !serialized {
+		if stackReason, handled, err := c.mergeTrainStackGate(ctx, owner, repo, baseBranch, number, headSHA, pr, mergeTrainStackQueuedLane, false); handled && (stackReason != "" || err != nil) {
+			return AutoMergeSweepEvent{}, stackReason, err
+		}
+	}
+
 	// Approval desk (RFC #4000) for the trusted human merge-queue lane.
 	// Consulted only after the legacy queue approval, trusted-merger,
 	// mergeability, and green-check gates pass, so enabling the desk can record
@@ -680,8 +689,12 @@ func (c *Engine) executeMergeEffect(ctx context.Context, claim effects.Claim, ow
 		return effects.Result{}, err
 	}
 	original := merge
+	mergeMethod, mergeLane := claim.Inputs["method"], claim.Inputs["lane"]
 	merge = func(ctx context.Context) (effects.Result, error) {
 		if err := hgithub.VerifyDestinationMerge(ctx, c.gh, owner, repo, number, head); err != nil {
+			return effects.Result{}, effects.NotApplied(err)
+		}
+		if err := c.mergeTrainStackMayLand(ctx, owner, repo, number, head, mergeMethod, mergeLane); err != nil {
 			return effects.Result{}, effects.NotApplied(err)
 		}
 		return original(ctx)
@@ -696,6 +709,7 @@ func (c *Engine) executeMergeEffect(ctx context.Context, claim effects.Claim, ow
 		hgithub.EndMergeAttempt(slug, number, false, errors.New("merge-not-applied"))
 	default:
 		hgithub.EndMergeAttempt(slug, number, true, nil)
+		c.mergeTrainStackLanded(ctx, owner, repo, number)
 	}
 	return out, err
 }

@@ -276,7 +276,7 @@ func (s *Server) rerouteRepoItem(ctx context.Context, repoFull string, number in
 	out, err := s.contributeHub.Reroute(RerouteRequest{
 		Repo: repoFull, Number: number, HeadSHA: facts.HeadSHA, Title: facts.Title, URL: facts.URL, OpenedAt: facts.OpenedAt,
 		Author: facts.Author, To: to, By: user, Reason: reason, Check: check,
-		HumanChangesRequested: strings.Contains(rec.Reason, "changes_requested") || strings.Contains(rec.Reason, "changes-requested"),
+		HumanChangesRequested: reasonNamesChangesRequested(rec.Reason),
 	})
 	if err != nil {
 		code := http.StatusBadRequest

@@ -48,6 +48,16 @@ func registryCharter(t *testing.T, srv *HubServer, hiveID string) (charter, sour
 	return "", "", false
 }
 
+// serveWithSessionKey serves req with the hub secret the test cookies are
+// signed under. The heartbeat leg of these tests runs with an empty secret
+// (open heartbeats), but a signed session cookie only verifies against the
+// real one, so the override routes need it restored for the call.
+func serveWithSessionKey(srv *HubServer, rec *httptest.ResponseRecorder, req *http.Request) {
+	srv.setHubSecret(testHubSecret)
+	defer srv.setHubSecret("")
+	srv.mux.ServeHTTP(rec, req)
+}
+
 // charterOverrideReq builds an authenticated request for the charter override
 // endpoints. Same-origin Origin so the CSRF gate in requireAdmin sees a
 // first-party mutation, and the hub admin's session cookie for identity.
@@ -113,14 +123,14 @@ func TestRegistryCharterOverride(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := reqWithUser(http.MethodPut, "/api/saas/hives/charter-hive/charter", `{"charter":"nope"}`, "someone-else")
 	req.Header.Set("Origin", "http://localhost")
-	srv.mux.ServeHTTP(rec, req)
+	serveWithSessionKey(srv, rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("non-admin override status = %d, want 403 (body=%s)", rec.Code, rec.Body.String())
 	}
 
 	// Admin sets an override; the fleet view shows it with hub provenance.
 	rec = httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, charterOverrideReq(http.MethodPut, "/api/saas/hives/charter-hive/charter", `{"charter":"Packaging and release engineering"}`))
+	serveWithSessionKey(srv, rec, charterOverrideReq(http.MethodPut, "/api/saas/hives/charter-hive/charter", `{"charter":"Packaging and release engineering"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("override status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -147,7 +157,7 @@ func TestRegistryCharterOverride(t *testing.T) {
 
 	// An empty override value retires the charter rather than falling back.
 	rec = httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, charterOverrideReq(http.MethodPut, "/api/saas/hives/charter-hive/charter", `{"charter":""}`))
+	serveWithSessionKey(srv, rec, charterOverrideReq(http.MethodPut, "/api/saas/hives/charter-hive/charter", `{"charter":""}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("retire status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -157,7 +167,7 @@ func TestRegistryCharterOverride(t *testing.T) {
 
 	// Removing the override restores the spoke-reported charter.
 	rec = httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, charterOverrideReq(http.MethodDelete, "/api/saas/hives/charter-hive/charter", ""))
+	serveWithSessionKey(srv, rec, charterOverrideReq(http.MethodDelete, "/api/saas/hives/charter-hive/charter", ""))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete override status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -167,14 +177,14 @@ func TestRegistryCharterOverride(t *testing.T) {
 
 	// An invalid override value is rejected with the validator's reason.
 	rec = httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, charterOverrideReq(http.MethodPut, "/api/saas/hives/charter-hive/charter", `{"charter":"see https://example.com"}`))
+	serveWithSessionKey(srv, rec, charterOverrideReq(http.MethodPut, "/api/saas/hives/charter-hive/charter", `{"charter":"see https://example.com"}`))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid override status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
 	}
 
 	// Unknown hive IDs are a 404, not a silent ok.
 	rec = httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, charterOverrideReq(http.MethodPut, "/api/saas/hives/nowhere/charter", `{"charter":"x"}`))
+	serveWithSessionKey(srv, rec, charterOverrideReq(http.MethodPut, "/api/saas/hives/nowhere/charter", `{"charter":"x"}`))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown hive status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
 	}

@@ -1143,6 +1143,15 @@ type HubServer struct {
 	saveLoopDone     chan struct{}
 	saveLoopStopOnce sync.Once
 
+	// probeMu guards the readiness state below (probes.go, #26022): the
+	// shutdown flag Shutdown sets, and the registry-save health the save
+	// loop records. A leaf lock — never taken while holding s.mu.
+	probeMu          sync.RWMutex
+	hubShuttingDown  bool
+	saveLoopTickedAt time.Time
+	lastSaveOKAt     time.Time
+	lastSaveErrClass string
+
 	// authProviders is the enabled human-login provider set (GitHub OAuth plus any
 	// configured OIDC providers — Google/IBMid/Red Hat/Microsoft/custom). Built
 	// once in registerOAuth from the environment; nil until then. The login picker
@@ -1904,6 +1913,16 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("PUT /api/shared-agent-pool/leases", handleSharedPoolLeases)
 	s.mux.HandleFunc("DELETE /api/shared-agent-pool/leases", handleSharedPoolLeases)
 	s.mux.HandleFunc("POST /api/heartbeat", s.handleHeartbeat)
+	// Health and readiness probes (#26022), registered unauthenticated on
+	// purpose — like the spoke's public probe paths: a kubelet or load
+	// balancer must not depend on OAuth, a hub secret or a tenant Host
+	// header. /healthz answers whenever the HTTP server answers (liveness);
+	// /readyz gates on the hub's hard dependencies (probes.go). The
+	// Deployment's probes point at these routes, and
+	// src/deploy/check-hub-manifest.py refuses a manifest whose probes do
+	// not.
+	s.mux.HandleFunc("GET "+healthzPath, s.handleHealthz)
+	s.mux.HandleFunc("GET "+readyzPath, s.handleReadyz)
 	// Desired-permissions manifest for hives (#22483): per-hive heartbeat
 	// bearer plus X-Hive-ID, like the ask relay.
 	s.mux.HandleFunc("GET /api/hub/permissions-manifest", s.handlePermissionsManifest)
@@ -2078,6 +2097,11 @@ func (s *HubServer) Start(port int) error {
 }
 
 func (s *HubServer) Shutdown(timeout time.Duration) error {
+	// Close the readiness gate first, so /readyz answers 503 while the
+	// graceful drain below is still running and the pod's endpoint is
+	// withdrawn as early as possible (#26022, the same split as the spoke
+	// dashboard's MarkShuttingDown, #24088).
+	s.markHubShuttingDown()
 	// Join the registry save loop first, flushing any pending debounced write
 	// (#4774) — after this, no background registry I/O remains.
 	s.StopSaveLoop()
@@ -5315,6 +5339,17 @@ func (s *HubServer) requestSave() {
 
 func (s *HubServer) saveLoop() {
 	defer close(s.saveLoopDone)
+	// Liveness ticker for /readyz (#26022): saves are event-driven, so save
+	// timestamps alone cannot tell "nothing to save" from "the loop is
+	// wedged". The tick stamps readiness state and re-attempts a failed save
+	// (retryFailedRegistrySave, so readiness recovers without inbound
+	// traffic); it never flushes a clean state, so an idle hub does no
+	// registry writes. A tick that lands while the debounce delay below is
+	// running waits in the ticker's one-slot channel and is drained by the
+	// next select.
+	tick := time.NewTicker(probeSaveLoopTickInterval)
+	defer tick.Stop()
+	s.stampSaveLoopTick()
 	for {
 		select {
 		case <-s.saveLoopStop:
@@ -5328,7 +5363,12 @@ func (s *HubServer) saveLoop() {
 			}
 			return
 		case <-s.saveCh:
+		case <-tick.C:
+			s.stampSaveLoopTick()
+			s.retryFailedRegistrySave()
+			continue
 		}
+		s.stampSaveLoopTick()
 		// Debounce, but stay cancelable: a stop during the delay flushes the
 		// pending request synchronously instead of abandoning it, so shutdown
 		// keeps the durability the delayed write was promising.
@@ -5344,9 +5384,12 @@ func (s *HubServer) saveLoop() {
 
 // saveLoopFlush is one debounced write, with saveLoop's historical
 // warn-and-continue error handling (a failed periodic save is retried by the
-// next requestSave; it must not kill the loop).
+// next requestSave; it must not kill the loop). The outcome is recorded for
+// /readyz: a failure stays visible there until a later attempt succeeds.
 func (s *HubServer) saveLoopFlush() {
-	if err := s.saveRegistryNow(); err != nil {
+	err := s.saveRegistryNow()
+	s.recordRegistrySaveResult(err)
+	if err != nil {
 		s.logger.Warn("hub registry save failed", "path", s.regPath(), "error", err)
 	}
 }

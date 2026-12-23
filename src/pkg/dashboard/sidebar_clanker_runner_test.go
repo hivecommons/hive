@@ -23,6 +23,8 @@ function statusAttr(s) { return s; }
 function statusBadgeHTML() { return ''; }
 function queueEffectBadgeHTML() { return ''; }
 function agentQueueEffect() { return 'none'; }
+function agentDrainPaused() { return false; }
+function drainPauseMarkerHTML() { return ''; }
 function agentHeldByMode() { return false; }
 function agentSessionDown() { return false; }
 function _agentNeedsLogin() { return false; }
