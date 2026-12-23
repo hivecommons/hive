@@ -1,5 +1,5 @@
 // A row the operator decided ("Let hive decide", Approve) keeps its lit
-// chevron moving until the chevron or its words change
+// chevron animating, with "Hive deciding…" in it, until another chevron lights
 // (tracker-decision-mark.js). Runs the shipped request path
 // (stageTrackerRunActions) and the shipped Simple renderer over a small DOM.
 const test = require('node:test');
@@ -96,13 +96,13 @@ function load(opts) {
     'stageTrackerDecisionTarget = () => null; stageTrackerActionRequest = () => ({ url: "/api/decide", body: {}, poll: true }); stageTrackerProgressToast = () => ({ update() {}, done() {} }); stageTrackerResultToast = () => ({}); stageTrackerLinkedPRItem = (it, lp) => Object.assign({ kind: "pr", repo: it.repo }, lp);',
     'function hasPending() { return _stageTrackerPending.length > 0; }'].join('\n'), ctx);
   // One tracker refresh: new row nodes, then the sync the renderer runs.
-  ctx.draw = (items, detailedWords) => {
+  ctx.draw = (items, detailedWords, moved) => {
     ctx._stageTracker = { items };
     ctx.stageTrackerPendingExpire(ctx._stageTracker);
     panel.children = [];
     for (const it of items) {
       const html = detailedWords
-        ? `<div class="ham-row"><div class="ham-strip-row"><ol class="ham-strip"><li class="ham-seg done"></li><li class="ham-seg active" title="own words"><span class="ham-chevron-info"><span class="ham-chevron-copy"><button class="ham-decision-trigger">${esc(detailedWords)}</button></span><span class="config-tooltip ham-chevron-tip">hover ${clock.now}</span></span></li><li class="ham-seg cap"></li></ol></div></div>`
+        ? `<div class="ham-row"><div class="ham-strip-row"><ol class="ham-strip">${moved ? '<li class="ham-seg done"></li>' : ''}<li class="ham-seg done"></li><li class="ham-seg active" title="own words"><span class="ham-chevron-info"><span class="ham-chevron-copy"><button class="ham-decision-trigger">${esc(detailedWords)}</button></span><span class="config-tooltip ham-chevron-tip">hover ${clock.now}</span></span></li><li class="ham-seg cap"></li></ol></div></div>`
         : ctx.stageTrackerSimpleRowHtml(it, [], { nowMs: clock.now, items });
       const node = parse(html.trim());
       node.setAttribute('data-ham-key', ctx.stageTrackerItemKey(it));
@@ -110,7 +110,8 @@ function load(opts) {
     }
     ctx.stageTrackerPendingSync(panel);
   };
-  ctx.moving = key => { const n = panel.children.find(c => c.getAttribute('data-ham-key') === (key || KEY)); return !!n && (n.classList.contains('cue-awaiting') || n.classList.contains('cue-acting')); };
+  ctx.moving = key => { const n = panel.children.find(c => c.getAttribute('data-ham-key') === (key || KEY)); return !!n && n.classList.contains('cue-acting'); };
+  ctx.caption = () => { const c = panel.querySelector('.cue-acting-cap'); return c ? c.textContent : ''; };
   ctx.lit = () => panel.querySelector('.ham-seg.active');
   ctx.decide = (id, item) => ctx.stageTrackerRunActions([item || PR], id || 'decide:delegate', {}, [item || PR]);
   return ctx;
@@ -137,33 +138,54 @@ test('the animation outlives the request, a refresh and three minutes', async ()
   }
 });
 
-test('it ends when another chevron lights', async () => {
-  const app = load();
-  app.draw([PR]);
-  await app.decide();
-  app.draw([pr({ stage: 80, simple: { stage: 'Merge queue' } })]);
-  assert.equal(app.moving(), false);
-  app.draw([PR]);
-  assert.equal(app.moving(), false, 'cleared for good');
+test('it ends when the chevron moves on, and when it moves back', async () => {
+  for (const [stage, number] of [['Merge queue', 80], ['PR in progress', 70]]) {
+    const app = load();
+    app.draw([PR]);
+    await app.decide();
+    app.draw([pr({ stage: number, simple: { stage } })]);
+    assert.equal(app.moving(), false, stage);
+    app.draw([PR]);
+    assert.equal(app.moving(), false, 'cleared for good');
+  }
 });
 
-test('it ends when the words in the chevron change, and no action caption covers them', async () => {
+test('new words in the same chevron do not end it: it reads Hive deciding until it moves', async () => {
   const app = load();
   app.draw([PR]);
   app.answer = () => decided('adopted');
   await app.decide();
-  app.draw([pr({ simple: { stage: 'Review', fact: '2 of 3' } })]);
-  assert.equal(app.moving(), false);
-  assert.equal(app.hasPending(), false);
+  assert.equal(app.caption(), 'Hive deciding…', 'not the outcome of the request');
+  app.draw([pr({ caption: 'other', simple: { stage: 'Review', fact: '2 of 3' } })]);
+  assert.equal(app.moving(), true);
+  assert.equal(app.caption(), 'Hive deciding…');
 });
 
-test('a countdown in the chevron is not a change', async () => {
+test('Approve names its own state', async () => {
   const app = load();
-  const soaking = left => pr({ stage: 95, soak: left, simple: { stage: 'Merge queue', needs_decision: true } });
-  app.draw([soaking(9)]);
-  await app.decide('decide:delegate', soaking(9));
-  app.draw([soaking(8)]);
-  assert.equal(app.moving(), true);
+  app.draw([PR]);
+  await app.decide('decide:approve');
+  app.draw([PR]);
+  assert.equal(app.caption(), 'Approving…');
+});
+
+test('a choice left to the owner stops it, and the hover says what is owed', async () => {
+  const app = load();
+  app.draw([PR]);
+  app.answer = () => ok({ status: 'done', result: { action: 'recommended', target: { repo: PR.repo, kind: 'pr', number: PR.number }, outcome: 'Recommendation only', next: 'Stays at Review; owner to confirm.' } });
+  await app.decide();
+  assert.equal(app.moving(), false);
+  app.draw([PR]);
+  assert.equal(app.moving(), false);
+  assert.equal(app.lit().getAttribute('title'), 'Your decision is needed: Stays at Review; owner to confirm.');
+
+  // The same answer read from the row, after a reload mid-request.
+  const other = load();
+  other.draw([PR]);
+  other.stageTrackerDecisionMark('decide:delegate', [KEY], 'Hive deciding…');
+  other.draw([pr({ last_operator_action: { action: 'let-hive-decide', at: '2026-12-23T12:00:01Z', state: 'waiting', verdict: 'owner-only', human: 'Release the hold once done.' } })]);
+  assert.equal(other.moving(), false);
+  assert.equal(other.lit().getAttribute('title'), 'Your decision is needed: Release the hold once done.');
 });
 
 test('a failed or refused request stops it at once', async () => {
@@ -196,10 +218,10 @@ test('it ends after the limit without another refresh', async () => {
   app.clock.now = START + 30 * MINUTE + 1;
   app.timers.filter(t => t.at <= app.clock.now).forEach(t => t.fn());
   assert.equal(app.moving(), false);
-  assert.equal(app.lit().getAttribute('title'), 'Decision recorded 30m ago; the row has not changed yet');
+  assert.equal(app.lit().getAttribute('title'), 'Decision recorded 30m ago; the row has not moved yet');
   app.draw([PR]);
   assert.equal(app.moving(), false);
-  assert.match(app.lit().getAttribute('title'), /has not changed yet/, 'a refresh keeps the line');
+  assert.match(app.lit().getAttribute('title'), /has not moved yet/, 'a refresh keeps the line');
   app.draw([pr({ simple: { stage: 'CI' } })]);
   assert.equal(app.lit().getAttribute('title'), null, 'gone once the row changes');
 });
@@ -215,7 +237,7 @@ test('it ends when the server says the decision has not taken effect', async () 
   assert.equal(app.moving(), true);
   app.draw([pr({ last_operator_action: { action: 'let-hive-decide', at: '2026-12-23T12:00:01Z', state: 'stuck' } })]);
   assert.equal(app.moving(), false);
-  assert.match(app.lit().getAttribute('title'), /has not changed yet/);
+  assert.match(app.lit().getAttribute('title'), /has not moved yet/);
 });
 
 test('a reload keeps it, leaving the board drops it, a filter does not', async () => {
@@ -251,6 +273,8 @@ test('Detailed rows: the same rule over the lit chevron and its words', async ()
   app.draw([PR], 'Needs a pick');
   assert.equal(app.moving(), true, 'the hover text is not the status text');
   app.draw([PR], 'Fixing');
+  assert.equal(app.moving(), true, 'words alone do not end it');
+  app.draw([PR], 'Fixing', 'moved');
   assert.equal(app.moving(), false);
 });
 
@@ -261,7 +285,7 @@ test('Detailed rows: the quiet line leads the hover and leaves with the change',
   app.clock.now += 31 * MINUTE;
   app.stageTrackerPendingSync(app.panel);
   app.stageTrackerPendingSync(app.panel);
-  const line = 'Decision recorded 31m ago; the row has not changed yet';
+  const line = 'Decision recorded 31m ago; the row has not moved yet';
   assert.equal(app.lit().getAttribute('title'), line + ' · own words');
   assert.equal(app.lit().querySelector('.ham-chevron-tip').textContent.split(line).length, 2, 'said once');
   app.stageTrackerDecisionUnmark([KEY]);
@@ -289,6 +313,18 @@ test('every row control that writes marks its row; a follow and a rescan do not'
   }
 });
 
+test('a hold also ends on new words in its chevron', async () => {
+  const app = load();
+  const soaking = (left, fact) => pr({ stage: 95, soak: left, simple: { stage: fact || 'Merge queue' } });
+  app.draw([soaking(9)]);
+  app.answer = () => decided('held');
+  await app.decide('hold', soaking(9));
+  app.draw([soaking(8)]);
+  assert.equal(app.moving(), true, 'a countdown is not a change');
+  app.draw([soaking(0)]);
+  assert.equal(app.moving(), false);
+});
+
 test('a hold is visible as its marker: that ends its animation', async () => {
   const app = load();
   app.draw([PR]);
@@ -302,5 +338,5 @@ test('a hold is visible as its marker: that ends its animation', async () => {
 
 test('reduced motion stills the stripes', () => {
   const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
-  assert.ok(css.includes('@media (prefers-reduced-motion: reduce) { .cue-awaiting > .ham-strip-row .ham-seg.active, .cue-acting > .ham-strip-row .ham-seg.active { animation: none; } }'));
+  assert.ok(css.includes('@media (prefers-reduced-motion: reduce) { .cue-acting > .ham-strip-row .ham-seg.active { animation: none; } }'));
 });
