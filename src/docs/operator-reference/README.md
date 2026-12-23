@@ -1184,8 +1184,9 @@ session agent sat `dirty` with nobody kicked to fix it. Now:
   fixer push that is still dirty is attempt 2, a third dirty head is
   exhausted: the router stops listing the PR (Warn log
   `rebase attempts exhausted; leaving the conflict to a person`) and the row's
-  gate pill reads **Rebase failed · 2/2 — needs a person**. While it runs the
-  pill reads **Rebasing · attempt n/2** with the working cue; the episode
+  gate pill reads **Rebase failed · 2/2 — needs a person**. Until a worker is
+  handed the attempt the pill reads **Rebase queued · attempt n/2**; while a
+  worker holds it, it reads **Rebasing · attempt n/2** with the working cue; the episode
   clears as soon as the PR is no longer conflicting. The row payload carries
   `rebase: {attempt, max, exhausted, head, text}`.
 - **Approve on a PR that is behind or conflicting** no longer promises that
