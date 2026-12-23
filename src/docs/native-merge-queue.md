@@ -16,6 +16,11 @@
 3. **Integration-aware multi-agent orchestration:** planned coordination
    layered on these capabilities, not implemented or selectable here.
 
+Where a base cannot use the native queue and is governed only by Hive's own
+current-base rule, Hive can test the next few members of a merge train
+together on throwaway refs of its own; see
+[Merge train tested as a stack](hive-merge.md#merge-train-tested-as-a-stack).
+
 The existing Features settings panel shows native-queue configuration and
 links here. Configuration remains in `hive.yaml`; the panel does not change
 GitHub rules or activate a queue. Hive's visual train is not GitHub's FIFO
