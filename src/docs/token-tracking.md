@@ -70,7 +70,9 @@ and tracked stage by stage in
    16 MiB output bound; it refuses a binary that does not report the pinned
    version, fails the whole report on any shape violation, and maps
    `projectPath` through `AgentFromTmuxEnv`. The collector does not run it
-   yet, so no mode changes totals until stage 3. Bundling the pinned binary in
+   yet, so no mode changes totals: the parallel-run diff (stage 3) reports
+   deltas without changing budget input, and per-backend cutover (stage 4) is
+   the first stage that changes totals. Bundling the pinned binary in
    the image lands with the stage that first runs it.
 3. **Parallel-run diff.** Run existing scanners and ccusage side by side for
    overlapping sources, logging structured deltas without changing budget input.
