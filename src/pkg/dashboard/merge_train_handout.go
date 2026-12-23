@@ -128,25 +128,24 @@ func (s *Server) handoutPolicy() ghpkg.MergeTrainHandoutPolicy {
 	return ghpkg.MergeTrainHandoutPolicy{Enabled: p.OutsideTrainsFirstEnabled(), OutsideThreshold: p.EffectiveOutsideTrainsThreshold(), MaxWait: p.EffectiveTrainMemberMaxWait()}
 }
 
-// mergeTrainConflictReasons are the lane reasons that say a pull request's
-// problem is its base.
-var mergeTrainConflictReasons = []string{stagelabels.LaneReasonConflicting, reworkReasonNotMergeable, reworkReasonNeedsRebaseLabel, "behind"}
-
 // stageTrackerBaseOnly reports whether a row's only problem is its base: it
 // is behind or conflicting, and it has no failing check of its own and no
 // changes requested. A member at a repair stage may still have nothing but
 // its base to fix, so the stage itself says nothing here; only the reason
-// does, through the shared reasonNamesRedCheck and
-// stageReasonChangesRequested vocabularies.
+// does. The conflict side is the lane row's own read
+// (stageTrackerReworkDefects, through reworkReasonsConflicting and the
+// stagelabels.HumanApprovedReason unwrap), so the row's base_only and the
+// tracker's head_overlap.handout.base_only share one vocabulary; the defect
+// side reads the reason in every spelling the hive writes
+// (reasonNamesRedCheck, stageReasonChangesRequested) and the row's CI
+// verdict.
 func stageTrackerBaseOnly(it *StageTrackerItem) bool {
-	reason := strings.ToLower(strings.TrimSpace(it.Reason))
+	reason, _ := stagelabels.HumanApprovedReason(it.Reason)
+	reason = strings.ToLower(strings.TrimSpace(reason))
 	if it.ciRed || stageReasonChangesRequested(reason) || reasonNamesRedCheck(reason) {
 		return false
 	}
-	if slices.Contains(mergeTrainConflictReasons, reason) || slices.Contains(it.Modifiers, modNeedsRebase) {
-		return true
-	}
-	return slices.ContainsFunc(it.Labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), modNeedsRebase) })
+	return stageTrackerReworkDefects(*it).Conflicting
 }
 
 // stageTrackerOutsideWaiting reports whether a row counts as a pull request
@@ -367,7 +366,7 @@ func (s *Server) arrangeLaneTrains(items []clankerRoleWorkItem, withheld []clank
 	for _, it := range held {
 		key := mergeTrainHandoutKey(s.canonicalLaneRepo(it.Repo), it.Number)
 		withheld = append(withheld, clankerRoleWorkWithheld{Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL,
-			Reason: withheldReasonMergeTrainWaits, Filtered: filterExcluded, Short: notes[key], Detail: withheldReasonLabels[withheldReasonMergeTrainWaits]})
+			Reason: withheldReasonMergeTrainWaits, Filtered: withheldFilteredKey(withheldReasonMergeTrainWaits), Short: notes[key], Detail: withheldReasonLabels[withheldReasonMergeTrainWaits]})
 	}
 	for i := range offered {
 		key := mergeTrainHandoutKey(s.canonicalLaneRepo(offered[i].Repo), offered[i].Number)

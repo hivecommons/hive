@@ -132,6 +132,14 @@ const (
 	reworkReasonLaneChanges         = "contributor-lane:changes-requested"
 )
 
+// reworkReasonsConflicting are the lane reasons that say a row's problem is
+// its base: it conflicts with its base or wears needs-rebase. Both base-only
+// readers — stageTrackerReworkDefects below and the merge-train hand-out's
+// stageTrackerBaseOnly (merge_train_handout.go) — match this one list on the
+// reason after stagelabels.HumanApprovedReason, so the two base_only fields
+// cannot drift apart and a reason-vocabulary fix lands in one place.
+var reworkReasonsConflicting = []string{stagelabels.LaneReasonConflicting, reworkReasonNotMergeable, reworkReasonNeedsRebaseLabel}
+
 // stageTrackerReworkDefects reads a row's defects. Activity is evidence only
 // for the head it was read on, so a verdict on an older head is not an ask on
 // this one; the recorded reason speaks for a row whose activity has not been
@@ -158,7 +166,7 @@ func stageTrackerReworkDefects(it StageTrackerItem) reworkDefects {
 	reason, _ := stagelabels.HumanApprovedReason(it.Reason)
 	reason = strings.ToLower(strings.TrimSpace(reason))
 	switch {
-	case reason == stagelabels.LaneReasonConflicting, reason == reworkReasonNotMergeable, reason == reworkReasonNeedsRebaseLabel:
+	case slices.Contains(reworkReasonsConflicting, reason):
 		d.Conflicting = true
 	case strings.HasPrefix(reason, reworkReasonRequiredCheckPrefix), strings.HasPrefix(reason, reworkReasonCheckPrefix),
 		strings.HasPrefix(reason, reworkReasonOptionalCheckPrefix):

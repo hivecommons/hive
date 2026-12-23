@@ -152,7 +152,8 @@ func TestStageTrackerBaseOnlyAndOutsideWaiting(t *testing.T) {
 		want bool
 	}{
 		{"conflicting", StageTrackerItem{Reason: "conflicting"}, true},
-		{"behind", StageTrackerItem{Reason: " Behind "}, true},
+		{"conflicting a human approved", StageTrackerItem{Reason: "conflicting:human-approved@octocat"}, true},
+		{"conflicting a human approved, with red CI", StageTrackerItem{Reason: "conflicting:human-approved@octocat", ciRed: true}, false},
 		{"needs-rebase modifier", StageTrackerItem{Modifiers: []string{modNeedsRebase}}, true},
 		{"needs-rebase label", StageTrackerItem{Labels: []string{"Needs-Rebase"}}, true},
 		{"nothing wrong", StageTrackerItem{Reason: "soaking"}, false},

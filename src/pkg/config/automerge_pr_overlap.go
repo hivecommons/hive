@@ -8,7 +8,9 @@ import (
 
 // PROverlapAutoMergeConfig is auto_merge.pr_overlap: the early comparison of
 // every open pull-request head with every other (hivecommons/hive#26250).
-// It reads and reports; it decides nothing a merge lane does.
+// It reads and reports, and the merge-train hand-out order is built on it
+// (hivecommons/hive#26263: outside_trains_first and its two bounds below);
+// it decides nothing a merge lane does.
 type PROverlapAutoMergeConfig struct {
 	// Enabled turns the comparison on. Unset is on. Off, no head is recorded,
 	// no file list is read for the comparison and the stage tracker carries

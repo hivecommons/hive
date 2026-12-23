@@ -59,7 +59,7 @@ type MergeTrainHandoutPolicy struct {
 	Enabled bool
 	// OutsideThreshold: train members are put after the others only while
 	// more than this many pull requests outside trains are waiting in the
-	// repository. Negative reads as zero.
+	// repository. Negative reads as DefaultMergeTrainHandoutOutsideThreshold.
 	OutsideThreshold int
 	// MaxWait: a train member that has waited this long is treated as a pull
 	// request outside trains. Zero or less means DefaultMergeTrainHandoutMaxWait.
@@ -129,8 +129,8 @@ func DecideMergeTrainHandout(f MergeTrainHandoutFacts, policy MergeTrainHandoutP
 		return MergeTrainHandoutDecision{Withhold: true, Reason: MergeTrainHandoutWaitsForFront}
 	}
 	threshold := policy.OutsideThreshold
-	if threshold < 0 {
-		threshold = 0
+	if threshold < DefaultMergeTrainHandoutOutsideThreshold {
+		threshold = DefaultMergeTrainHandoutOutsideThreshold
 	}
 	if f.OutsideWaiting > threshold {
 		return MergeTrainHandoutDecision{Deferred: true, NoRebase: waiting, Reason: MergeTrainHandoutAfterOutside}

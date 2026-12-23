@@ -354,6 +354,10 @@ func withheldFilteredKey(reason string) string {
 		// Not offered to this reviewer at all: the head is out of the review
 		// lane, or a verdict on it would be refused. Same class as above.
 		return filterExcluded
+	case withheldReasonMergeTrainWaits:
+		// A train member waiting for its front is not offered to any worker
+		// until its turn: the same class as the other exclusions.
+		return filterExcluded
 	}
 	if filteredMapKeys[reason] {
 		return reason
