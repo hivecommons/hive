@@ -264,12 +264,26 @@ func preparationEngine(url string, store *BasePreparationStore) *Engine {
 	return c
 }
 
-// fixtureWaits is the reason a fixture pull request waits for the base's one
-// refresh slot while #ahead holds or precedes it. The fixture pull requests
-// change different files, so none is in another's merge train and the reason
-// names the limit, not the pull request (hivecommons/hive#26258).
-func fixtureWaits(ahead int) string {
-	_ = ahead
+// fixtureWaits is the reason a fixture pull request waits for the one refresh
+// slot of acme/widget's main while #ahead holds or precedes it. The fixture
+// pull requests change different files, so none is in another's merge train
+// and the reason names the limit, not the pull request
+// (hivecommons/hive#26258). Which pull request is ahead is therefore checked
+// in the store: the slot's holder, or with the slot free the first in line.
+func fixtureWaits(t *testing.T, c *Engine, ahead int) string {
+	t.Helper()
+	first := 0
+	if err := c.preparationStore().change(preparationKey("acme", "widget", "main"), func(st *basePreparation) error {
+		if first = st.Owner.Number; first == 0 && len(st.Waiting) > 0 {
+			first = st.Waiting[0].Number
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if first != ahead {
+		t.Fatalf("first for the refresh slot is #%d, want #%d", first, ahead)
+	}
 	return basePreparationSlotsInUse
 }
 
@@ -290,7 +304,7 @@ func TestBasePreparationStickyAcrossLanesSweepsAndRestart(t *testing.T) {
 		c.recordStage(lane, "acme/widget", "acme", "widget", preparationPR(1, "main", "new-refresh-head"), "required-check-pending:Sign-off survives the squash", false, nil)
 		for _, n := range []int{2, 3, 1} {
 			_, reason, stop, err := preparationGate(c, n, "main", fmt.Sprintf("head%d", n))
-			want := fixtureWaits(1)
+			want := fixtureWaits(t, c, 1)
 			if n == 1 {
 				want = basePreparationReady
 			}
@@ -417,7 +431,7 @@ func TestBasePreparationConcurrentDuplicateAndIndependentDestinations(t *testing
 		t.Fatalf("separate base blocked: %+v %v", ev, err)
 	}
 	// Repository case aliases share ownership; ref case remains distinct.
-	if reason, err := c.admitBasePreparation(context.Background(), "ACME", "WIDGET", "main", 3, "head3", stageLaneContributor, false); err != nil || reason != fixtureWaits(1) {
+	if reason, err := c.admitBasePreparation(context.Background(), "ACME", "WIDGET", "main", 3, "head3", stageLaneContributor, false); err != nil || reason != fixtureWaits(t, c, 1) {
 		t.Fatalf("canonical repo gate: %q %v", reason, err)
 	}
 	if reason, err := c.admitBasePreparation(context.Background(), "acme", "other", "main", 3, "head3", stageLaneTrusted, false); err != nil || reason != "" {
@@ -444,10 +458,10 @@ func TestBasePreparationHeadBaseChangesAndFairRelease(t *testing.T) {
 	// stands behind the two that arrived before it came back.
 	api.prs[1].Base.SHA = gh.Ptr("base2")
 	api.behind["pushed1"] = 1
-	if ev, reason, _, err := preparationGate(c, 1, "main", "pushed1"); err != nil || ev.BranchUpdated || reason != fixtureWaits(2) {
+	if ev, reason, _, err := preparationGate(c, 1, "main", "pushed1"); err != nil || ev.BranchUpdated || reason != fixtureWaits(t, c, 2) {
 		t.Fatalf("pushed owner kept the slot: %+v %q %v", ev, reason, err)
 	}
-	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != fixtureWaits(2) {
+	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != fixtureWaits(t, c, 2) {
 		t.Fatalf("arrival order lost after the yield: %q %v", reason, err)
 	}
 	if ev, _, _, err := preparationGate(c, 2, "main", "head2"); err != nil || !ev.BranchUpdated {
@@ -470,11 +484,11 @@ func TestBasePreparationIgnoresOtherLanesNonAdmission(t *testing.T) {
 			}
 		}
 	}
-	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != fixtureWaits(1) {
+	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != fixtureWaits(t, c, 1) {
 		t.Fatalf("another lane revoked the pending owner: %q %v", reason, err)
 	}
 	c.recordStage(stageLaneSelf, "acme/widget", "acme", "widget", api.prs[1], "", true, nil)
-	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != fixtureWaits(2) {
+	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != fixtureWaits(t, c, 2) {
 		t.Fatalf("another lane erased FIFO tickets: %q %v", reason, err)
 	}
 }
@@ -502,7 +516,7 @@ func TestBasePreparationNeverPromotesChangedOrUnqualifiedWaitingHead(t *testing.
 					t.Fatalf("changed waiting head blocked successor: %q", reason)
 				}
 			} else {
-				if reason != fixtureWaits(2) {
+				if reason != fixtureWaits(t, c, 2) {
 					t.Fatalf("lost FIFO: %q", reason)
 				}
 				var owner int

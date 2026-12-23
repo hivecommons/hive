@@ -60,7 +60,7 @@ func TestPreparationCompletedOwnerYieldsAndSurvivesRestart(t *testing.T) {
 	restarted.requiredChecksForRepo = c.requiredChecksForRepo
 	restarted.reviewGate = c.reviewGate
 	for i := 0; i < 3; i++ {
-		if _, reason, _, err := preparationGate(restarted, 1, "main", "refreshed1"); err != nil || reason != fixtureWaits(2) {
+		if _, reason, _, err := preparationGate(restarted, 1, "main", "refreshed1"); err != nil || reason != fixtureWaits(t, restarted, 2) {
 			t.Fatalf("unresolved second refresh: %q %v", reason, err)
 		}
 		restarted.observeBasePreparation(stageLaneSelf, "acme", "widget", api.prs[1], "required-check-pending:build", false, nil)
@@ -75,8 +75,13 @@ func TestPreparationCompletedOwnerYieldsAndSurvivesRestart(t *testing.T) {
 	api.prs[2].Head.SHA = gh.Ptr("refreshed2")
 	api.pending["refreshed2"] = true
 	api.pending["refreshed1"] = false
-	if _, reason, _, err := preparationGate(restarted, 3, "main", "head3"); err != nil || reason != fixtureWaits(1) {
+	if _, reason, _, err := preparationGate(restarted, 3, "main", "head3"); err != nil || reason != basePreparationSlotsInUse {
 		t.Fatalf("ready former owner was overtaken: %q %v", reason, err)
+	}
+	// #2 still holds the slot; the former owner is first in line, ahead of #3.
+	st, err = restarted.preparationStore().ownerSnapshot(preparationKey("acme", "widget", "main"))
+	if err != nil || st.Owner.Number != 2 || len(st.Waiters) != 2 || st.Waiters[0].Number != 1 || st.Waiters[1].Number != 3 {
+		t.Fatalf("ready former owner lost its place in line: %+v %v", st, err)
 	}
 	if ev, reason, _, err := preparationGate(restarted, 1, "main", "refreshed1"); err != nil || !ev.BranchUpdated {
 		t.Fatalf("ready former owner could not regain priority: %+v %q %v", ev, reason, err)
