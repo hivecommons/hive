@@ -186,8 +186,10 @@ func renderDuplicateFixEscalationComment(keeper, issue int, earlierChecks Duplic
 }
 
 // duplicateFixEscalationKeeperRe reads the keeper PR number out of the
-// escalation notice; "#<n> opened first" appears in no other flavour.
-var duplicateFixEscalationKeeperRe = regexp.MustCompile(`#(\d+) opened first`)
+// escalation notice; "#<n> opened first" (the same-issue flavour) and
+// "#<n> is the survivor" (the dedupe-checklist flavour,
+// hivecommons/hive#26376) appear in no other flavour.
+var duplicateFixEscalationKeeperRe = regexp.MustCompile(`#(\d+) (?:opened first|is the survivor)`)
 
 // duplicateFixEscalationKeeper returns the keeper PR the duplicate-fix
 // escalation notice named, 0 for any other comment carrying the marker (the
@@ -312,100 +314,133 @@ func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, link
 		if later == nil {
 			continue
 		}
-		labels := labelNames(later.Labels)
-		// An operator's hold or exemption is an instruction to leave the PR
-		// alone, as every other sweep honours it.
-		if c.isHeld(labels) || c.isExempt(labels) {
-			continue
-		}
-		// A stage-074 adoption pair is not a duplicate: the superseding App
-		// PR carries the original's commits and closes the original when it
-		// merges. Closing the adoptee as "duplicate of" the PR it supersedes
-		// (hivecommons/hive#14977 → #14947) undoes the adoption.
-		if PRSupersedes(later.GetBody(), keeper.GetNumber()) || PRSupersedes(keeper.GetBody(), later.GetNumber()) {
-			c.logger.Info("duplicate-fix sweep: adoption pair left to the stage pass", slog.String("repo", repo), slog.Int("issue", link.Issue), slog.Int("keeper", keeper.GetNumber()), slog.Int("pr", later.GetNumber()))
-			continue
-		}
-		already, err := c.hasDuplicateFixComment(ctx, owner, repoName, later.GetNumber())
+		event, err := c.resolveDuplicateFixPair(ctx, repo, keeper, later, link.Issue, link.Repo, earlierChecks, earlierStale, now, duplicateFixCommentSet{
+			close:    RenderDuplicateFixComment(keeper.GetNumber(), link.Issue, false),
+			human:    RenderDuplicateFixComment(keeper.GetNumber(), link.Issue, true),
+			relay:    RenderDuplicateFixRelayComment(keeper.GetNumber(), link.Issue),
+			escalate: duplicateFixMarker + "\n" + renderDuplicateFixEscalationComment(keeper.GetNumber(), link.Issue, earlierChecks, earlierStale),
+		})
 		if err != nil {
 			return events, err
 		}
-		if already {
-			continue
+		if event != nil {
+			events = append(events, *event)
 		}
-		laterChecks, err := c.duplicateFixCheckState(ctx, owner, repoName, later)
-		if err != nil {
-			return events, err
-		}
-		laterRelay := c.duplicateFixIsRelay(later)
-		facts := DuplicateFixFacts{
-			EarlierChecks: earlierChecks,
-			LaterChecks:   laterChecks,
-			EarlierStale:  earlierStale,
-			LaterHuman:    !laterRelay && c.duplicateFixIsHuman(later),
-			LaterRelay:    laterRelay,
-		}
-		verdict := DecideDuplicateFix(facts)
-		event := DuplicateFixEvent{
-			Repo:      repo,
-			Number:    later.GetNumber(),
-			Author:    later.GetUser().GetLogin(),
-			IssueRepo: link.Repo,
-			Issue:     link.Issue,
-			KeeperPR:  keeper.GetNumber(),
-		}
-		// Write-back gate: the later PR may be a contributor's. Below the
-		// level duplicate_fix_notice needs, or without the opt-in label,
-		// the pair is logged and nothing is written on it.
-		item := c.sentinelWritebackItem(later)
-		item.HiveAuthored = item.HiveAuthored || !facts.LaterHuman
-		if d := c.WritebackAllowed(repo, item, writeback.KindDuplicateFixNotice, RenderDuplicateFixComment(keeper.GetNumber(), link.Issue, true)); !d.Allowed {
-			event.Action = DuplicateFixActionSuppressed
-			event.Reason = "write-back gate: " + d.Reason
-			events = append(events, event)
-			continue
-		}
-		switch verdict {
-		case DuplicateFixVerdictEscalate:
-			event.Action = DuplicateFixActionEscalated
-			event.Reason = "earlier-red-later-green"
-			if earlierChecks != DuplicateFixChecksRed {
-				event.Reason = "earlier-stale-later-green"
-			}
-			body := duplicateFixMarker + "\n" + renderDuplicateFixEscalationComment(keeper.GetNumber(), link.Issue, earlierChecks, earlierStale)
-			if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), body); err != nil { // writeback:gated
-				return events, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
-			}
-			if err := c.parkSupersededPR(ctx, repo, later.GetNumber()); err != nil {
-				return events, err
-			}
-		case DuplicateFixVerdictCommentOnly:
-			event.Action = DuplicateFixActionCommented
-			event.Reason = fmt.Sprintf("duplicate-of:%d", keeper.GetNumber())
-			body := RenderDuplicateFixComment(keeper.GetNumber(), link.Issue, true)
-			if facts.LaterRelay {
-				body = RenderDuplicateFixRelayComment(keeper.GetNumber(), link.Issue)
-			}
-			if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), body); err != nil { // writeback:gated
-				return events, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
-			}
-		default:
-			event.Action = DuplicateFixActionClosed
-			event.Reason = fmt.Sprintf("duplicate-of:%d", keeper.GetNumber())
-			if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), RenderDuplicateFixComment(keeper.GetNumber(), link.Issue, false)); err != nil { // writeback:gated
-				return events, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
-			}
-			if err := c.labelAndCloseSupersededPR(ctx, owner, repoName, later.GetNumber()); err != nil {
-				return events, err
-			}
-		}
-		c.logger.Info("duplicate-fix sweep: resolved same-issue PR pair",
-			slog.String("repo", repo), slog.Int("issue", link.Issue), slog.Int("keeper", keeper.GetNumber()),
-			slog.Int("pr", later.GetNumber()), slog.String("action", event.Action), slog.String("reason", event.Reason),
-			slog.String("earlier_checks", string(earlierChecks)), slog.String("later_checks", string(laterChecks)))
-		events = append(events, event)
 	}
 	return events, nil
+}
+
+// duplicateFixCommentSet carries the four notice bodies one pair resolution
+// may post, pre-rendered for its caller's flavour: the same-issue sweep
+// names the shared issue, the dedupe-action sweep (hivecommons/hive#26376)
+// names the checklist that verified the pair. Everything else about the
+// write — the marker, the filters, the author rules, the verdict — is shared
+// in resolveDuplicateFixPair, so the two callers cannot drift apart.
+type duplicateFixCommentSet struct {
+	close    string
+	human    string
+	relay    string
+	escalate string
+}
+
+// resolveDuplicateFixPair decides and acts on ONE later pull request against
+// one keeper: the same guards, author rules and DecideDuplicateFix verdict
+// for every caller. It returns nil (nothing to do: held, exempt, an adoption
+// pair, or already commented), one event for an action taken or a gate
+// suppression, or an error. The caller renders the four notice bodies for
+// its own flavour and computes the keeper's check state and staleness once.
+func (c *Client) resolveDuplicateFixPair(ctx context.Context, repo string, keeper, later *gh.PullRequest, issue int, issueRepo string, earlierChecks DuplicateFixCheckState, earlierStale bool, now time.Time, comments duplicateFixCommentSet) (*DuplicateFixEvent, error) {
+	owner, repoName := c.splitRepo(repo)
+	labels := labelNames(later.Labels)
+	// An operator's hold or exemption is an instruction to leave the PR
+	// alone, as every other sweep honours it.
+	if c.isHeld(labels) || c.isExempt(labels) {
+		return nil, nil
+	}
+	// A stage-074 adoption pair is not a duplicate: the superseding App
+	// PR carries the original's commits and closes the original when it
+	// merges. Closing the adoptee as "duplicate of" the PR it supersedes
+	// (hivecommons/hive#14977 → #14947) undoes the adoption.
+	if PRSupersedes(later.GetBody(), keeper.GetNumber()) || PRSupersedes(keeper.GetBody(), later.GetNumber()) {
+		c.logger.Info("duplicate-fix sweep: adoption pair left to the stage pass", slog.String("repo", repo), slog.Int("issue", issue), slog.Int("keeper", keeper.GetNumber()), slog.Int("pr", later.GetNumber()))
+		return nil, nil
+	}
+	already, err := c.hasDuplicateFixComment(ctx, owner, repoName, later.GetNumber())
+	if err != nil {
+		return nil, err
+	}
+	if already {
+		return nil, nil
+	}
+	laterChecks, err := c.duplicateFixCheckState(ctx, owner, repoName, later)
+	if err != nil {
+		return nil, err
+	}
+	laterRelay := c.duplicateFixIsRelay(later)
+	facts := DuplicateFixFacts{
+		EarlierChecks: earlierChecks,
+		LaterChecks:   laterChecks,
+		EarlierStale:  earlierStale,
+		LaterHuman:    !laterRelay && c.duplicateFixIsHuman(later),
+		LaterRelay:    laterRelay,
+	}
+	verdict := DecideDuplicateFix(facts)
+	event := &DuplicateFixEvent{
+		Repo:      repo,
+		Number:    later.GetNumber(),
+		Author:    later.GetUser().GetLogin(),
+		IssueRepo: issueRepo,
+		Issue:     issue,
+		KeeperPR:  keeper.GetNumber(),
+	}
+	// Write-back gate: the later PR may be a contributor's. Below the
+	// level duplicate_fix_notice needs, or without the opt-in label,
+	// the pair is logged and nothing is written on it.
+	item := c.sentinelWritebackItem(later)
+	item.HiveAuthored = item.HiveAuthored || !facts.LaterHuman
+	if d := c.WritebackAllowed(repo, item, writeback.KindDuplicateFixNotice, comments.human); !d.Allowed {
+		event.Action = DuplicateFixActionSuppressed
+		event.Reason = "write-back gate: " + d.Reason
+		return event, nil
+	}
+	switch verdict {
+	case DuplicateFixVerdictEscalate:
+		event.Action = DuplicateFixActionEscalated
+		event.Reason = "earlier-red-later-green"
+		if earlierChecks != DuplicateFixChecksRed {
+			event.Reason = "earlier-stale-later-green"
+		}
+		if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), comments.escalate); err != nil { // writeback:gated
+			return nil, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
+		}
+		if err := c.parkSupersededPR(ctx, repo, later.GetNumber()); err != nil {
+			return nil, err
+		}
+	case DuplicateFixVerdictCommentOnly:
+		event.Action = DuplicateFixActionCommented
+		event.Reason = fmt.Sprintf("duplicate-of:%d", keeper.GetNumber())
+		body := comments.human
+		if facts.LaterRelay {
+			body = comments.relay
+		}
+		if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), body); err != nil { // writeback:gated
+			return nil, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
+		}
+	default:
+		event.Action = DuplicateFixActionClosed
+		event.Reason = fmt.Sprintf("duplicate-of:%d", keeper.GetNumber())
+		if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), comments.close); err != nil { // writeback:gated
+			return nil, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
+		}
+		if err := c.labelAndCloseSupersededPR(ctx, owner, repoName, later.GetNumber()); err != nil {
+			return nil, err
+		}
+	}
+	c.logger.Info("duplicate-fix sweep: resolved duplicate PR pair",
+		slog.String("repo", repo), slog.Int("issue", issue), slog.Int("keeper", keeper.GetNumber()),
+		slog.Int("pr", later.GetNumber()), slog.String("action", event.Action), slog.String("reason", event.Reason),
+		slog.String("earlier_checks", string(earlierChecks)), slog.String("later_checks", string(laterChecks)))
+	return event, nil
 }
 
 // prSupersedesRe matches the "Supersedes #N" line the adoption writes into

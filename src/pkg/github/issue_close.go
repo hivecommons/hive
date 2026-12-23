@@ -45,6 +45,11 @@ type IssueCloseOptions struct {
 // because it was resolved.
 const IssueStateReasonCompleted = "completed"
 
+// IssueStateReasonNotPlanned is GitHub's state_reason for an issue closed
+// as not planned: the dedupe-action sweep uses it for an issue closed as a
+// duplicate of its survivor (hivecommons/hive#26376).
+const IssueStateReasonNotPlanned = "not_planned"
+
 // issueStateReasonReopened is GitHub's state_reason for an open issue that
 // was closed before and opened again.
 const issueStateReasonReopened = "reopened"
