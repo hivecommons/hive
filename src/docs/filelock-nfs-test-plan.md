@@ -68,9 +68,13 @@ next to `replay-<id>.txt` and compare by hand.
 
 As 1a, but run `frozen-append` on A instead of `hold`: it stops itself
 inside a write, still holding the lock, and writes its pid to
-`frozen-<id>.pid`. Then drop A's traffic to the server instead of powering A
-off, keep it dropped for `lock_stale_after` plus 30 seconds (so B takes over),
-restore it, and resume A with `kill -CONT` on that pid.
+`frozen-<id>.pid`. Give A and B different `LOCKTEST_ID`s (for example
+`LOCKTEST_ID=1` on A and `LOCKTEST_ID=2` on B): `frozen-append` writes intents
+too, and both roles build their intent keys from the ID, so with the same ID
+the replay could not tell A's resumed write from B's records. Then drop A's
+traffic to the server instead of powering A off, keep it dropped for
+`lock_stale_after` plus 30 seconds (so B takes over), restore it, and resume A
+with `kill -CONT` on that pid.
 
 Passes when: B takes over once, A's resumed write is reported as not recorded
 (or lands in the archive), a `replay` run shows `superseded_records` for it and
@@ -100,7 +104,7 @@ In every case in this section the two machines contend on the journal's lock
 must be one that holds that same lock. `contend` will not do — it locks only
 `contend.lock`, which a `probe` never touches, so the two roles would not
 contend at all and the case would pass vacuously. Where A's role writes
-intents too (2a and 2b), give A and B different `LOCKTEST_ID`s: both roles
+intents too (2a and 2b, as in 1b), give A and B different `LOCKTEST_ID`s: both roles
 build their intent keys from it.
 
 ### 2a. Taker ahead of the holder
