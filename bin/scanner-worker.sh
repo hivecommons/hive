@@ -622,10 +622,12 @@ Hard rules:
   CLAUDE.md, PR title and base-branch rules.
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
-- When Source is rework_author_owned, the item is a pull request this hive's
-  author owns that was returned at stage/072-returned-to-contributor: push the
-  fix to that pull request's own head branch, address the review or CI reason
-  it came back for, and do not open a second pull request for the same work.
+- When Source is rework_author_owned, the item is a pull request in rework
+  (the Stage line says which: stage/072-returned-to-contributor, or
+  stage/070-fixing for a pull request the hive opened itself): push the fix
+  to that pull request's own head branch, address the conflict, review or CI
+  reason it waits on, and do not open a second pull request for the same
+  work. Add commits on top of the branch; never force-push it.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,

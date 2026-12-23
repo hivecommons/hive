@@ -209,6 +209,18 @@ func TestFixPushFromGitHub(t *testing.T) {
 			checked: true,
 		},
 		{
+			// hivecommons/hive#26253: a hive-opened PR a scanner worker was
+			// handed. The branch's earlier commits are the App's; the
+			// worker's commit on top is this run's push all the same, since
+			// the check reads the commit's login and never the PR's opener.
+			name: "hive-opened PR: the App's commits, then the worker's commit",
+			prs: []fixPushFakePR{{number: 7, commits: []fixPushFakeCommit{
+				{sha: "c1", authorLogin: "hive-bot[bot]", committerLogin: "hive-bot[bot]", at: before},
+				{sha: "c2", authorLogin: "bob", committerLogin: "bob", at: after}}}},
+			want:    fixPushPushed,
+			checked: true,
+		},
+		{
 			name: "commit after the hand-out with the login only as committer (a rebase)",
 			prs: []fixPushFakePR{{number: 7, commits: []fixPushFakeCommit{
 				old, {sha: "c2", committerLogin: "bob", at: after}}}},
