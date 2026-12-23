@@ -271,6 +271,8 @@ jobs:
       run: bash deploy/test_entrypoint_reserved_agent_names.sh
     - name: Entrypoint token-access audit log not agent-writable (#6287)
       run: bash deploy/test_entrypoint_token_access_audit.sh
+    - name: create-lxc.sh does not echo the root password (#26048)
+      run: bash deploy/test_create_lxc_secret_hygiene.sh
     - name: arm64 lane probes PR code, not the published image (#5370)
       run: bash deploy/test_arm64_lane_probes_pr_code.sh
     - name: The hive is the only source of the PR-contents gate (#19040)
