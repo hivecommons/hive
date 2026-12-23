@@ -47,6 +47,32 @@ func TestClassifyStageBehindBudgetNeedsReadyHead(t *testing.T) {
 			wantReason: autoMergeReasonHumanChangesRequested,
 		},
 		{
+			// A request on an older commit waits on its reviewer's
+			// re-review, not on the author who pushed past it; it must not
+			// stage or nudge the author (projectbluefin/chairlift#799).
+			name: "change request on an older commit does not send the head to the author",
+			lane: stageLaneTrusted,
+			detail: func() stageDetail {
+				d := approve
+				d.ReviewsKnown = true
+				d.StandingChangeRequests = []prstage.ChangeRequestRef{{Login: "reviewer", CommitID: "0ld0ld0ld0"}}
+				return d
+			}(),
+			wantStage: stagelabels.MergeQueue,
+		},
+		{
+			name: "change request with no recorded commit binds the head",
+			lane: stageLaneTrusted,
+			detail: func() stageDetail {
+				d := approve
+				d.ReviewsKnown = true
+				d.StandingChangeRequests = []prstage.ChangeRequestRef{{Login: "reviewer"}}
+				return d
+			}(),
+			wantStage:  stagelabels.NeedsAuthor,
+			wantReason: autoMergeReasonHumanChangesRequested,
+		},
+		{
 			name: "complete changes-requested review bundle is with the author",
 			lane: stageLaneContributor,
 			detail: stageDetail{VerdictKnown: true, Verdict: prstage.ReviewVerdict{

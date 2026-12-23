@@ -919,23 +919,28 @@ func ClassifyStage(o stageObservation) stageVerdict {
 // facts say it is not ready. The lanes return that reason as soon as GitHub
 // reports the head behind and the update budget is spent, before CI and the
 // review gate are read, so it is not one of the "every gate passed" reasons
-// unless the head's facts agree (hivecommons/hive#26262). A standing GitHub
-// change request or a complete changes-requested review bundle is the
-// author's rework stage, a red check on the head is fixing under that
-// check, and a configured review that has not approved the head (nor a
-// trusted human for it) is 050 review-pending. A head with none of these
-// facts against it keeps the merge queue: approved, green and behind past
-// the budget is still 100.
+// unless the head's facts agree (hivecommons/hive#26262). A GitHub change
+// request that binds the head (standingChangeRequestOnHead) is the
+// author's rework stage. A red non-required check on the head is the
+// author's rework stage under that check, except on the hive's own PR,
+// whose lane merges past it (authorRedCheck, hivecommons/hive#23223). A
+// complete changes-requested review bundle is the author's rework stage,
+// and a configured review that has not approved the head (nor a trusted
+// human for it) is 050 review-pending. A head with none of these facts
+// against it keeps the merge queue: approved, green and behind past the
+// budget is still 100. The red-check and bundle steps run in the order
+// ClassifyStage's main flow uses, so the same facts give the same lane
+// reason on either path.
 func BehindBudgetNotReadyStage(o stageObservation, fixing stagelabels.Stage) (stageVerdict, bool) {
 	d := NormalizeStageDetail(o.Detail)
-	if len(d.StandingChangeRequests) > 0 {
+	if standingChangeRequestOnHead(d.StandingChangeRequests, o.HeadSHA) {
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: autoMergeReasonHumanChangesRequested}, true
-	}
-	if v, ok := VerifiedChangesRequestedStage(o); ok {
-		return v, true
 	}
 	if name := authorRedCheck(o); name != "" {
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}, true
+	}
+	if v, ok := VerifiedChangesRequestedStage(o); ok {
+		return v, true
 	}
 	if !d.VerdictKnown || !d.Verdict.Configured || d.Verdict.ReviewOff || headReviewApproved(o) || TrustedHumanApprovedHead(d, o.HeadSHA) {
 		return stageVerdict{}, false
@@ -949,6 +954,25 @@ func BehindBudgetNotReadyStage(o stageObservation, fixing stagelabels.Stage) (st
 		v.Reason = stagelabels.ReviewersPausedReason
 	}
 	return v, true
+}
+
+// standingChangeRequestOnHead reports whether any standing change request
+// binds head. StandingChangeRequests holds requests standing on any
+// commit. A request left on an older commit the author has pushed past
+// waits on its reviewer's re-review (re-review-requested), never on the
+// author, so it does not count here. A request with no commit, or a head
+// that is not known, binds, which keeps the author's turn. This is the
+// part of the automerge lanes' changeRequestBindsHead that needs no GitHub
+// read: the stage pass cannot walk base merges, so a request on a commit
+// that only base merges follow does not bind here.
+func standingChangeRequestOnHead(reqs []prstage.ChangeRequestRef, head string) bool {
+	head = strings.TrimSpace(head)
+	for _, r := range reqs {
+		if c := strings.TrimSpace(r.CommitID); c == "" || head == "" || c == head {
+			return true
+		}
+	}
+	return false
 }
 
 // ReviewGateStage is the opinion for a trusted-author head the enforcing
