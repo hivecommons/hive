@@ -169,6 +169,10 @@ test('hive: reviewer routes are forwarded with the broker token, never the calle
     { headers: { 'x-http-method-override': 'DELETE' } });
   assert.equal(override.status, 200);
   assert.equal(f.hive.seen[5].headers['x-http-method-override'], undefined);
+  const identity = await call(f.broker.url, 'GET', '/hive/api/contribute/review-queue',
+    { headers: { 'x-hive-user': 'someone-else', 'x-hive-role': 'admin' } });
+  assert.equal(identity.status, 200);
+  assert.ok(!Object.keys(f.hive.seen[6].headers).some((name) => name.startsWith('x-hive-')));
   assert.equal(JSON.parse(f.hive.seen[1].body).number, 7);
 });
 
@@ -199,6 +203,8 @@ test('hive: other routes, other roles and other repositories are refused before 
     ['/hive/api/contribute/role-work/claim', { role: 'reviewer', number: 1 }],
     ['/hive/api/contribute/review-verdict', { repo: 'other/repo', number: 1 }],
     ['/hive/api/contribute/worker-presence', { role: 'fixer', instance: 'x' }],
+    ['/hive/api/contribute/worker-presence', { role: 'reviewer', instance: 'x', items: [{ repo: 'other/repo', number: 1 }] }],
+    ['/hive/api/contribute/worker-presence', { role: 'reviewer', instance: 'x', items: [{ repo: 'acme/widget', Repo: 'other/repo' }] }],
   ];
   for (const [target, body] of bodies) {
     const got = await call(f.broker.url, 'POST', target, json(body));
@@ -346,6 +352,61 @@ test('the broker is not a path to any other host: no CONNECT, no absolute target
     assert.ok(got.status === 403 || got.status === 400, `${family} answered ${got.status}`);
   }
   assert.equal(elsewhere.seen.length, 0, 'a host outside the configuration received a request');
+});
+
+test('a declared but unsent body cannot smuggle a second request to an upstream', async () => {
+  // A raw upstream that answers each request head at once and reports every
+  // request line it parsed: a smuggled request would show up as a second one.
+  const lines = [];
+  const rawUpstream = net.createServer((socket) => {
+    let buf = '';
+    let skip = 0;
+    socket.on('error', () => {});
+    socket.on('data', (chunk) => {
+      buf += chunk.toString('latin1');
+      for (;;) {
+        // Honour a declared body length, as a real server does: those bytes
+        // are body, whatever they look like.
+        const eaten = Math.min(skip, buf.length);
+        buf = buf.slice(eaten);
+        skip -= eaten;
+        const end = buf.indexOf('\r\n\r\n');
+        if (skip > 0 || end === -1) return;
+        const head = buf.slice(0, end);
+        lines.push(head.slice(0, head.indexOf('\r\n')));
+        skip = Number((/\r\ncontent-length: *([0-9]+)/i.exec(head) || [])[1] || 0);
+        buf = buf.slice(end + 4);
+        socket.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}');
+      }
+    });
+  });
+  const upstreamUrl = await listen(rawUpstream);
+  const broker = await brokerWith({
+    HIVE_BROKER_REPOS: 'acme/widget', HIVE_BROKER_MODEL_URL: upstreamUrl, HIVE_BROKER_MODEL_KEY: FAKE_MODEL_KEY,
+  });
+  const smuggled = 'DELETE /v1/admin/keys/1 HTTP/1.1';
+  const prefix = 'GET /v1/models HTTP/1.1\r\nx-a: ';
+  await call(broker.url, 'GET', '/model/v1/models', { headers: { 'content-length': String(prefix.length) } });
+  await call(broker.url, 'GET', '/model/v1/models', { headers: { 'x-a': smuggled } });
+  await call(broker.url, 'GET', '/model/v1/models', { headers: { 'x-a': smuggled } });
+  assert.ok(lines.length >= 1);
+  for (const line of lines) assert.equal(line, 'GET /v1/models HTTP/1.1');
+});
+
+test('a reset during a refused CONNECT does not stop the broker', async () => {
+  const f = await fixture();
+  const u = new URL(f.broker.url);
+  for (let i = 0; i < 50; i += 1) {
+    await new Promise((resolve) => {
+      const socket = net.connect(Number(u.port), u.hostname, () => {
+        socket.write('CONNECT a:1 HTTP/1.1\r\nHost: a:1\r\n\r\n');
+        socket.resetAndDestroy?.() ?? socket.destroy();
+        resolve();
+      });
+      socket.on('error', () => resolve());
+    });
+  }
+  assert.equal((await call(f.broker.url, 'GET', '/healthz')).status, 200);
 });
 
 test('fail closed: a missing credential is a 503, never an unauthenticated forward', async () => {
@@ -547,6 +608,10 @@ test('fail closed: a brokered worker refuses to start with a credential in its e
     ['HIVE_REVIEWER_TOKEN', { HIVE_REVIEWER_TOKEN: leaked }],
     ['ANTHROPIC_API_KEY', { ANTHROPIC_API_KEY: leaked }],
     ['HIVE_LITELLM_API_KEY', { HIVE_LITELLM_API_KEY: leaked }],
+    ['OPENROUTER_API_KEY', { OPENROUTER_API_KEY: leaked }],
+    ['SOME_NEW_BACKEND_TOKEN', { SOME_NEW_BACKEND_TOKEN: leaked }],
+    ['AWS_SECRET_ACCESS_KEY', { AWS_SECRET_ACCESS_KEY: leaked }],
+    ['GIT_CONFIG_COUNT', { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraheader', GIT_CONFIG_VALUE_0: `Authorization: Bearer ${leaked}` }],
     ['HIVE_CLANKER_BROKER_URL', { HIVE_CLANKER_BROKER_URL: `http://user:${leaked}@127.0.0.1:1` }],
   ];
   for (const [name, extra] of cases) {

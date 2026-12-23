@@ -79,7 +79,7 @@ const GIT_BASIC_USER = 'x-access-token';
 const MAX_PORT = 65535;
 const GIT_UPLOAD_PACK = 'git-upload-pack';
 // The body fields the hive routes are checked on.
-const INSPECTED_BODY_FIELDS = ['role', 'repo'];
+const INSPECTED_BODY_FIELDS = ['role', 'repo', 'items'];
 
 const STATUS_BAD_REQUEST = 400;
 const STATUS_FORBIDDEN = 403;
@@ -103,7 +103,7 @@ const HIVE_ROUTES = {
     { method: 'POST', path: '/api/contribute/role-work/claim', role: 'body', repo: 'body' },
     { method: 'POST', path: '/api/contribute/role-work/renew', role: 'body', repo: 'body' },
     { method: 'POST', path: '/api/contribute/role-work/release', role: 'body', repo: 'body' },
-    { method: 'POST', path: '/api/contribute/worker-presence', role: 'body' },
+    { method: 'POST', path: '/api/contribute/worker-presence', role: 'body', items: true },
   ],
 };
 
@@ -127,6 +127,9 @@ const DROPPED_REQUEST_HEADERS = new Set([
   // into a write the allowlist never saw.
   'x-http-method-override', 'x-http-method', 'x-method-override',
 ]);
+// Headers the hive reads as identity when a trusted proxy sends them. The
+// task is not that proxy.
+const DROPPED_REQUEST_HEADER_PREFIX = 'x-hive-';
 const DROPPED_RESPONSE_HEADERS = new Set([
   'set-cookie', 'connection', 'keep-alive', 'transfer-encoding', 'trailer',
   'upgrade', 'proxy-authenticate', 'www-authenticate',
@@ -315,18 +318,29 @@ function forward(cfg, req, res, plan, log) {
 
   const headers = {};
   for (const [name, value] of Object.entries(req.headers)) {
-    if (!DROPPED_REQUEST_HEADERS.has(name.toLowerCase())) headers[name] = value;
+    const lower = name.toLowerCase();
+    if (DROPPED_REQUEST_HEADERS.has(lower) || lower.startsWith(DROPPED_REQUEST_HEADER_PREFIX)) continue;
+    headers[name] = value;
   }
   // Identity encoding keeps the leak guard able to read what comes back.
   headers['accept-encoding'] = 'identity';
   headers.host = target.host;
   Object.assign(headers, plan.auth);
+  // Every upstream request gets its own connection and closes it. A reused
+  // upstream socket would let one request's declared-but-unsent body swallow
+  // the head of the next request, which is a way to smuggle a request line
+  // past the allowlist. For the same reason a body length is only ever
+  // declared for a body that is really sent.
+  headers.connection = 'close';
+  const bodyless = req.method === 'GET' || req.method === 'HEAD';
   if (plan.body) headers['content-length'] = plan.body.length;
-  else if (req.headers['content-length']) headers['content-length'] = req.headers['content-length'];
+  else if (!bodyless && /^[0-9]+$/.test(req.headers['content-length'] || '')) {
+    headers['content-length'] = req.headers['content-length'];
+  }
 
   const guard = leakGuard(plan.secrets);
   const client = target.protocol === 'https:' ? https : http;
-  const upstream = client.request(target, { method: req.method, headers }, (up) => {
+  const upstream = client.request(target, { method: req.method, headers, agent: false }, (up) => {
     const out = {};
     for (const [name, value] of Object.entries(up.headers)) {
       if (DROPPED_RESPONSE_HEADERS.has(name.toLowerCase())) continue;
@@ -334,7 +348,13 @@ function forward(cfg, req, res, plan, log) {
       if (guard.textLeaks(Array.isArray(value) ? value.join(',') : value)) continue;
       out[name] = value;
     }
-    res.writeHead(up.statusCode, out);
+    try {
+      res.writeHead(up.statusCode, out);
+    } catch {
+      up.destroy();
+      res.destroy();
+      return;
+    }
     up.on('data', (chunk) => {
       const safe = guard.push(chunk);
       if (safe === null) {
@@ -343,7 +363,12 @@ function forward(cfg, req, res, plan, log) {
         res.destroy();
         return;
       }
-      if (safe.length > 0) res.write(safe);
+      // Backpressure: a caller that stops reading must stall the upstream,
+      // not fill this process's memory.
+      if (safe.length > 0 && !res.write(safe)) {
+        up.pause();
+        res.once('drain', () => up.resume());
+      }
     });
     up.on('end', () => {
       if (res.destroyed) return;
@@ -360,7 +385,7 @@ function forward(cfg, req, res, plan, log) {
   res.on('close', () => upstream.destroy());
   if (plan.body) {
     upstream.end(plan.body);
-  } else if (req.method === 'GET' || req.method === 'HEAD') {
+  } else if (bodyless) {
     req.resume();
     upstream.end();
   } else {
@@ -416,6 +441,16 @@ async function planHive(cfg, req, target, rest) {
   if (route.repo && cfg.repos.length > 0) {
     const named = route.repo === 'query' ? query.getAll('repo') : [parsed.repo];
     if (named.length !== 1 || !repoStringAllowed(cfg, named[0])) {
+      return { status: STATUS_FORBIDDEN, reason: 'the repository is not on this broker\'s allowlist' };
+    }
+  }
+  if (route.items && cfg.repos.length > 0 && parsed.items !== undefined) {
+    // A presence row lists the items the worker holds; each names a repository.
+    const items = parsed.items;
+    const listed = Array.isArray(items) && items.every((item) => item !== null && typeof item === 'object' &&
+      !Object.keys(item).some((key) => key.toLowerCase() === 'repo' && key !== 'repo') &&
+      (item.repo === undefined || repoStringAllowed(cfg, item.repo)));
+    if (!listed) {
       return { status: STATUS_FORBIDDEN, reason: 'the repository is not on this broker\'s allowlist' };
     }
   }
@@ -527,9 +562,17 @@ function createBroker(cfg, log = () => {}) {
   // No tunnels: a CONNECT or an upgrade would hand the caller a raw socket
   // to a host of its choosing, which is the one thing this process is not.
   const refuse = (req, socket) => {
+    // Node hands the socket over with no error listener; a reset here must
+    // not become an unhandled error that ends the process.
+    socket.on('error', () => {});
     log(`${req.method} refused: tunnels and upgrades are not supported`);
-    socket.end(`HTTP/1.1 ${STATUS_METHOD_NOT_ALLOWED} Method Not Allowed\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    socket.end(`HTTP/1.1 ${STATUS_METHOD_NOT_ALLOWED} Method Not Allowed\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+      () => socket.destroy());
   };
+  server.on('clientError', (err, socket) => {
+    socket.on('error', () => {});
+    socket.destroy();
+  });
   server.on('connect', refuse);
   server.on('upgrade', refuse);
   return server;

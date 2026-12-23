@@ -50,7 +50,15 @@ clanker_broker_credential_files() {
     "$home/.config/gh/hosts.yml" \
     "$home/.git-credentials" \
     "$home/.git-credential-hive" \
-    "$home/.claude/.credentials.json"
+    "$home/.claude/.credentials.json" \
+    "$home/.netrc" \
+    "$home/.codex/auth.json" \
+    "$home/.config/git/credentials" \
+    "$home/.config/github-copilot/hosts.json" \
+    "$home/.config/github-copilot/apps.json" \
+    "$home/.ssh/id_rsa" \
+    "$home/.ssh/id_ed25519" \
+    "$home/.ssh/id_ecdsa"
 }
 
 # clanker_broker_guard refuses a task that holds a credential. It names what
@@ -76,6 +84,36 @@ clanker_broker_guard() {
       bad=1
     fi
   done
+  # Beyond the named list: anything in the environment that is named like a
+  # credential, or that points at a credential file. A worker image grows new
+  # backends faster than a list of names can follow.
+  while IFS= read -r name; do
+    case " $CLANKER_BROKER_FORBIDDEN_VARS $CLANKER_BROKER_PLACEHOLDER_VARS " in *" $name "*) continue ;; esac
+    case "$name" in
+      *_TOKEN|*_API_KEY|*_SECRET|*_PAT|*_PASSWORD|*_ACCESS_KEY|*_SECRET_KEY|*_PRIVATE_KEY)
+        if [[ -n "${!name:-}" && "${!name}" != "$CLANKER_BROKER_PLACEHOLDER" ]]; then
+          echo "clanker-broker: $name is set in a brokered task and is named like a credential; the task must hold none" >&2
+          bad=1
+        fi
+        ;;
+      *_TOKEN_FILE|*_KEY_FILE|*_PAT_FILE|*_CREDENTIALS_FILE)
+        if [[ -n "${!name:-}" && -e "${!name}" ]]; then
+          echo "clanker-broker: $name points at an existing credential file in a brokered task; the task must hold none" >&2
+          bad=1
+        fi
+        ;;
+    esac
+  done < <(compgen -e)
+  # git or gh configuration handed in from outside could carry a credential
+  # (an http.extraheader, a config directory with a login).
+  if [[ -n "${GIT_CONFIG_COUNT:-}" && -z "${CLANKER_BROKER_GIT_CONFIGURED:-}" ]]; then
+    echo "clanker-broker: GIT_CONFIG_COUNT is preset in a brokered task; git configuration must not be injected from outside" >&2
+    bad=1
+  fi
+  if [[ -n "${GH_CONFIG_DIR:-}" && -e "${GH_CONFIG_DIR}/hosts.yml" ]]; then
+    echo "clanker-broker: GH_CONFIG_DIR holds a gh login in a brokered task; the task must hold none" >&2
+    bad=1
+  fi
   while IFS= read -r file; do
     if [[ -e "$file" ]]; then
       echo "clanker-broker: credential file $file exists in a brokered task; remove it (the broker holds credentials)" >&2
