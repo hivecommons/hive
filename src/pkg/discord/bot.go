@@ -624,6 +624,13 @@ func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message))
 
 			messages, err := b.fetchMessages(ctx, lastMessageID)
 			if err != nil {
+				if ctx.Err() != nil {
+					// Listen was stopped while this poll was in flight, so the
+					// error is our own cancellation, not an answer from
+					// Discord. Recording it as a transient failure would clear
+					// a held auth rejection (hivecommons/hive#26339).
+					return
+				}
 				consecutiveFailures++
 				delay := backoffDelay(interval, consecutiveFailures)
 				var retryable *chat.RetryableError
