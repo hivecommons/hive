@@ -1005,7 +1005,7 @@ across the hive's agents, relays and lane workers:
   a PR's rows for as long as the PR is open, and reading every one of them as
   a hold would keep most of the hive's rework from the workers for good. A kick
   that was planned but deferred because the fixer's session is busy holds
-  nothing either: it is not on the books until it is delivered.
+  nothing either.
 - **Lapse returns the PR to both.** A lane claim that expires or is released,
   a relay's dispatch whose lease ends, and a fix kick past its window each stop
   holding at once. Nothing has to be cleared by hand.
@@ -1016,12 +1016,24 @@ across the hive's agents, relays and lane workers:
   also leaves alone a PR whose hand-out was booked less than
   `contribute.rework_requeue_interval` (15m) ago, until the relay reconnects
   and takes its task back.
-- **Granularity.** The fixer's kicks are the eval cycle's persisted record, not
-  a lock a dispatch can join, so a kick planned and a dispatch booked in the
-  same instant can both go out once. Each side re-reads the other on its next
-  pass. A push that loses that race is refused by git as a non-fast-forward,
-  never forced: the lent push refuses any push that does not build on the PR's
-  head, and the worker prompt says to add commits and not to force-push.
+- **The kick decides, not the plan.** A fix is planned early in the eval cycle
+  and its kick goes out later, so the plan's look at who holds the PR can be
+  out of date. Right before the send the hive asks again and records the
+  fixer's hold in one step, under the same lock a lane claim and a relay
+  dispatch are decided under. Whichever comes second is refused: a PR a worker
+  took since the plan gets no kick (`review fix kick not sent` in the log,
+  planned again next cycle), and a claim made while a kick is being sent is
+  answered `held` by the fixer.
+- **When the fixer's hold ends.** The hold lasts as long as the kicked turn,
+  also after the fixer has pushed a new head. It ends when the send fails, when
+  the runtime reports the turn over (even with nothing pushed), or at
+  `review.pending_fix_ttl`.
+- **What this does not cover.** The repair queues give an agent a list of red
+  PRs, not one PR, and record no hold. Such a list says `busy` for a PR a
+  worker holds when the list is written; a worker that claims a listed PR
+  afterwards is not known to that agent. A push that loses such a race is
+  refused by git as a non-fast-forward, and the worker prompt says to add
+  commits and not to force-push.
 
 ## Run a scanner worker
 
@@ -1161,7 +1173,7 @@ hive-authored row, since there is no author relay to keep it for.
   later listings move the row to `withheld` instead of offering it again. A
   relay that cannot push counts the row under `rework_cannot_push`.
 - **Order.** The lane's one order, unchanged: the operator's pin, then
-  [priority items](#priority-items-first) (a counted star, an end-user issue,
+  [priority items](#priority-items-what-is-handed-out-first) (a counted star, an end-user issue,
   a high-priority label), then age. Inside one priority class, rework whose
   only problem is its base (a conflict or `needs-rebase`, no red check, no
   changes requested; `base_only: true` on the row) is offered after rework

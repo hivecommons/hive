@@ -243,7 +243,7 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 		// head must not be the one it merges.
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: hiveReworkHeldRebaseMerge}
 	}
-	if agent, working := hiveAuthoredReworkResidentWorking(it); working {
+	if agent, working := hiveAuthoredReworkResidentWorking(it); working && !(it.Remediation.Source == "fix-dispatch" && s.residentFixTurnEnded(it.Repo, it.Number, it.Remediation.Since)) {
 		detail := hiveReworkHeldResidentFixer
 		if agent != "" {
 			detail += " (agent " + agent + ")"

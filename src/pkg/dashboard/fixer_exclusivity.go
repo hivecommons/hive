@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
-	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -173,9 +172,8 @@ func (h *ContributeWSHub) withoutLaneHeldFixes(takeable map[string]fixTake, queu
 // calls unlock. A hub with no server has no lane and no mutex: unlock is a
 // no-op and free is true. The resident fixer's pending fixes are read from
 // the dispatch state file BEFORE the lock, so no file read runs under it
-// (hivecommons/hive#26253); the state is the eval cycle's persisted record,
-// so a fix planned in the same instant as this booking is caught by the next
-// pass's preview instead.
+// (hivecommons/hive#26253); a fix kicked since that read is seen all the
+// same, through the hold its kick took under this lock (ReserveResidentFix).
 func (h *ContributeWSHub) lockFixersForDispatch(next []fixqueue.Item) (unlock func(), free bool) {
 	if h == nil || h.server == nil {
 		return func() {}, true
@@ -189,7 +187,7 @@ func (h *ContributeWSHub) lockFixersForDispatch(next []fixqueue.Item) (unlock fu
 		if _, held := laneFixClaimOn(claims, it.Repo, it.Number); held {
 			return unlock, false
 		}
-		if _, pending := residentFixOn(residentState, it.Repo, it.Number, it.HeadSHA, residentTTL, now); pending {
+		if _, pending := h.server.residentFixerOn(residentState, it.Repo, it.Number, it.HeadSHA, residentTTL, now); pending {
 			return unlock, false
 		}
 	}
@@ -329,15 +327,11 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 	// (hivecommons/hive#26253).
 	// The head is the one the lanes list for the PR: a pending fix for an
 	// older head is history, not the fixer working it.
-	var resident review.PendingFix
-	residentHeld := false
-	if state := s.residentFixState(); len(state.Fixes) > 0 {
-		ttl, now := s.residentFixTTL(), time.Now()
-		// Any head first: only a PR that has a live row at all pays the
-		// tracker read for its current head.
-		if _, any := residentFixOn(state, repo, number, "", ttl, now); any {
-			resident, residentHeld = residentFixOn(state, repo, number, s.lanePRHead(context.Background(), repo, number), ttl, now)
-		}
+	state, ttl, head := s.residentFixState(), s.residentFixTTL(), ""
+	// Any head first: only a PR that has a live row at all pays the tracker
+	// read for its current head.
+	if _, any := s.residentFixerOn(state, repo, number, "", ttl, time.Now()); any {
+		head = s.lanePRHead(context.Background(), repo, number)
 	}
 	// Never nil for a non-nil server: clankerLaneClaims builds it on first use.
 	claims := s.clankerLaneClaims()
@@ -355,7 +349,10 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 			return &rec, true, unlock
 		}
 	}
-	if residentHeld {
+	// Asked under the lock: a fix kick that took its hold since the reads
+	// above is seen here, and one that comes after this claim sees the claim
+	// (ReserveResidentFix).
+	if resident, held := s.residentFixerOn(state, repo, number, head, ttl, time.Now()); held {
 		rec := s.residentFixHolderClaim(resident, repo, number)
 		return &rec, false, unlock
 	}

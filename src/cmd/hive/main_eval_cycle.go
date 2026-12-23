@@ -1952,12 +1952,12 @@ func runEvalCycle(
 			"since_render_s", time.Since(renderedAt).Round(time.Second).String())
 		dispatchAgentKicks(messages, releaseProviderBudgetProbe, kickDispatchDeps{
 			backoffRemaining: agentMgr.ProviderErrorBackoffRemaining,
-			sendKick: kickOutcomeSender(kickOutcomesFor(cfg, logger), func(agentName, message string) error {
+			sendKick: fixKickReservingSender(reviewKickByMessage, dashSrv.ReserveResidentFix, kickOutcomeSender(kickOutcomesFor(cfg, logger), func(agentName, message string) error {
 				return agentMgr.SendKickWithSource(agentName, message, crux.GovernorCadenceKickSource)
 			}, func(agent, message string) bool {
 				_, ok := workflowKickByMessage[workflowDispatchKickKey(scheduler.KickMessage{Agent: agent, Message: message})]
 				return ok
-			}),
+			}), logger),
 			startStoppedAgent: func(agentName string) error {
 				if !agentMgr.GovernorMayStart(agentName) {
 					return nil

@@ -35,12 +35,11 @@ import (
 //     withheld from the fix queue's dispatch pass and a lane claim on it is
 //     refused as held.
 //
-// Granularity: the pending fixes are the eval cycle's persisted record, not a
-// lock the dispatch pass can join, so a fix planned and a dispatch booked in
-// the same instant can still both go out once. The next pass re-reads the
-// file (the CI lane accepts the same bound), and the planner's own exclusion
-// keeps the resident fixer from re-kicking while the other channel holds the
-// PR.
+// Atomicity: both of those are reads of stored state, and the plan is made
+// long before its kick goes out. What decides is the hold the kick itself
+// takes under fixerExclusionMu right before it is sent (ReserveResidentFix,
+// resident_fix_hold.go): a claim or booking made since the plan refuses the
+// kick, and a kick being sent or running refuses a claim and a booking.
 //
 // Restart. Every side of the rule is read from a store that outlives the
 // process: the lane's claims (the claim ledger), the fixer's pending fixes
@@ -72,7 +71,7 @@ const fixerHolderSourceResidentFixer = "resident_fixer"
 //     a row for an older head is history, not work in progress. head is the
 //     head the caller holds; "" (unknown) matches any head, the conservative
 //     reading;
-//   - it is inside review.pending_fix_ttl (ttl; negative disables expiry). A
+//   - it is inside the pending-fix TTL (ttl; negative disables expiry). A
 //     fix that outlived its window with the head unchanged has lapsed, and
 //     the PR goes back to the workers and to the next kick alike.
 //
@@ -103,8 +102,8 @@ func residentFixOn(state review.DispatchState, repo string, number int, head str
 	return best, found
 }
 
-// residentFixTTL is review.pending_fix_ttl: how long a delivered fix kick
-// holds its PR with no new head.
+// residentFixTTL is the review settings' pending_fix_ttl: how long a delivered
+// fix kick holds its PR with no new head.
 func (s *Server) residentFixTTL() time.Duration {
 	if s != nil && s.deps != nil && s.deps.Config != nil {
 		return s.deps.Config.Review.PendingReviewFixTTL()
@@ -125,6 +124,7 @@ func (s *Server) residentFixState() review.DispatchState {
 	if !s.residentFixerExclusive() {
 		return review.DispatchState{}
 	}
+	s.settleResidentHolds()
 	return residentFixStateRead()
 }
 
@@ -166,7 +166,7 @@ func residentFixStateRead() review.DispatchState {
 // lane's claim record shape, so a refused lane claim answers with the
 // existing `held` fields (held_by, expires_at). The holder is the fix kick's
 // agent lane; the expiry is the pending fix's own window (Dispatched plus
-// review.pending_fix_ttl), after which residentFixOn stops reporting it.
+// the pending-fix TTL), after which residentFixOn stops reporting it.
 func (s *Server) residentFixHolderClaim(f review.PendingFix, repo string, number int) clankerLaneClaim {
 	ttl := s.residentFixTTL()
 	if ttl <= 0 {
@@ -205,23 +205,35 @@ func (s *Server) ReviewFixerHeld(repo string, number int) (string, bool) {
 	// exclusion mutex above the lane store and the hub's dispatch reads, so
 	// a claim being written or a dispatch being booked while this runs is
 	// either seen whole or not yet visible.
-	hub := s.contributeHub
 	now := time.Now()
 	if holder, held := func() (string, bool) {
 		claims.fixerExclusionMu.Lock()
 		defer claims.fixerExclusionMu.Unlock()
-		if claim, held := laneFixClaimOn(claims.liveFixClaims(), repo, number); held {
-			return claim.Holder, true
-		}
-		if hub != nil {
-			if d, ok := hub.liveFixDispatchFor(repo, number, now); ok {
-				return hub.fixDispatchHolderClaim(d, repo, number).Holder, true
-			}
-		}
-		return "", false
+		return s.workerHoldLocked(claims, repo, number, now)
 	}(); held {
 		return holder, true
 	}
+	return s.bookedHandoutHolder(repo, number, now)
+}
+
+// workerHoldLocked names the lane worker or relay fixing repo#number now.
+// Callers hold fixerExclusionMu.
+func (s *Server) workerHoldLocked(claims *clankerLaneClaimStore, repo string, number int, now time.Time) (string, bool) {
+	if claim, held := laneFixClaimOn(claims.liveFixClaims(), repo, number); held {
+		return claim.Holder, true
+	}
+	if hub := s.contributeHub; hub != nil {
+		if d, ok := hub.liveFixDispatchFor(repo, number, now); ok {
+			return hub.fixDispatchHolderClaim(d, repo, number).Holder, true
+		}
+	}
+	return "", false
+}
+
+// bookedHandoutHolder reports a relay hand-out the stage record booked
+// moments ago. Callers do not hold fixerExclusionMu.
+func (s *Server) bookedHandoutHolder(repo string, number int, now time.Time) (string, bool) {
+	hub := s.contributeHub
 	if hub == nil {
 		return "", false
 	}
@@ -258,16 +270,13 @@ func (s *Server) markResidentFixerHolders(items []clankerRoleWorkItem) {
 		return
 	}
 	state := s.residentFixState()
-	if len(state.Fixes) == 0 {
-		return
-	}
 	now := time.Now()
 	ttl := s.residentFixTTL()
 	for i := range items {
 		if items[i].ClaimedBy != "" && items[i].ClaimExpiresAt.After(now) {
 			continue
 		}
-		f, ok := residentFixOn(state, items[i].Repo, items[i].Number, items[i].HeadSHA, ttl, now)
+		f, ok := s.residentFixerOn(state, items[i].Repo, items[i].Number, items[i].HeadSHA, ttl, now)
 		if !ok {
 			continue
 		}
@@ -289,13 +298,7 @@ func (h *ContributeWSHub) withoutResidentHeldFixes(takeable map[string]fixTake, 
 	if h == nil || h.server == nil || len(takeable) == 0 || len(queued) == 0 {
 		return takeable
 	}
-	// No resident fixer on the books (the rule is off, or the file is
-	// unreadable): the claim store alone keeps workers apart, exactly as
-	// before this rule existed.
 	state := h.server.residentFixState()
-	if len(state.Fixes) == 0 {
-		return takeable
-	}
 	now := time.Now()
 	ttl := h.server.residentFixTTL()
 	held := 0
@@ -303,7 +306,7 @@ func (h *ContributeWSHub) withoutResidentHeldFixes(takeable map[string]fixTake, 
 		if _, ok := takeable[it.Key()]; !ok {
 			continue
 		}
-		if _, pending := residentFixOn(state, it.Repo, it.Number, it.HeadSHA, ttl, now); pending {
+		if _, pending := h.server.residentFixerOn(state, it.Repo, it.Number, it.HeadSHA, ttl, now); pending {
 			delete(takeable, it.Key())
 			held++
 		}
