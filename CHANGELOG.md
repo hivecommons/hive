@@ -11,6 +11,96 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.374.7)
+
+### Fixed
+
+- With the new opt-in `auto_merge.ci_rerun.enabled` (off by default) the hive re-runs the CI of a pull request a worker found nothing to change on, and an optional check that timed out, at most twice per head and never a cancelled run, and hands the pull request to a person with the reason when that does not help. A "nothing to change" withhold also lifts on a new change request, a conflict or a changed check. A required check no job reports is named, hive-authored pull requests no longer stay queued behind a front that already merged, and board rows name the real blocker ([#26368](https://github.com/hivecommons/hive/issues/26368), [#26370](https://github.com/hivecommons/hive/issues/26370), [#26371](https://github.com/hivecommons/hive/issues/26371), [#26372](https://github.com/hivecommons/hive/issues/26372)).
+
+## 2026-12-23 (v6.374.6)
+
+### Fixed
+
+- The open-PR guard's listing refused below the GitHub API critical reserve (or shed by the pacing transport, or answered with a GitHub rate limit) now logs a Debug deferral instead of a WARN: the guard still admits the claim on ledger evidence alone, but a sustained API budget crunch no longer files an `open_pr_guard_listing_failed` fleet report once per failure window — the same stand-down the verify-close sweep already applies; other listing failures still report ([#26393](https://github.com/hivecommons/hive/issues/26393)).
+
+## 2026-12-23 (v6.374.5)
+
+### Fixed
+
+- The automerge self lane no longer reports a GitHub API critical-reserve refusal as "could not read PR reviews for human changes_requested" ([#26377](https://github.com/hivecommons/hive/issues/26377)). Below the critical floor the transport refuses every PR's review read the same way, and the resulting warning fired once per PR — 14 self-reports in ten minutes on one hive — whenever the hour's budget ran low; the lane now logs the deferral at Debug and retries on the next sweep, the same stand-down the verify-close sweep already uses.
+
+## 2026-12-23 (v6.374.4)
+
+### Fixed
+
+- A PR-contents gate re-read that times out no longer files an `unclassified_error_repeated` fleet report: the gate posts nothing for that head, the next `pull_request` event retries the read and the backstop sweep covers the head, so a slow GitHub API is a transient fetch that stays in the spoke's logs — the read-side twin of the timed-out status-write handling; other re-read failures (4xx, 5xx, auth) still report ([#26039](https://github.com/hivecommons/hive/issues/26039)).
+
+## 2026-12-23 (v6.374.3)
+
+### Fixed
+
+- A role-work lane claim is now released when the item it holds closes or merges. Before, a claim ended only by its TTL, the registry's size cap or the holder's own release, and renew extended it without looking at the item, so a worker that kept its heartbeat going held a claim on a closed pull request for as long as its turn ran, counted against its capacity and its login's `max_runners` while open work had no worker. `POST /api/contribute/role-work/renew` now answers 409 `item_gone` and releases the claim, and the lane listing and the cleanup tick release such a claim even if the worker never renews; either way the release is recorded with reason `item_gone` in the durable claim ledger. An item counts as gone only when the last enumeration ran after the claim was taken, is not a copy restored at startup or a last-good copy for the item's repository, lists something open and does not list the item, and the role's lane no longer carries it (a lane that could not be read keeps the claim), so a restart or an empty or stale snapshot releases nothing ([#25952](https://github.com/hivecommons/hive/issues/25952)).
+- The dead-holder release of a lane claim can no longer take a claim from a live worker. Renewing is itself proof of life: a holder that keeps renewing is never judged by presence, and the grace is the presence window rather than half the claim TTL, so one missed renewal no longer loses a claim. A hive that has just restarted judges no holder absent for the new `hub.clanker_lane_holder_boot_grace_s` (default 300 seconds), and a process judges a holder only after it has been up for a whole presence window and the claim's last renewal in the shared ledger is older than that window, so restored claims are not released on the first poll after an upgrade and a sibling process cannot release a claim it never saw heartbeat. A `login#instance` holder is live only through that instance's own presence (or a row naming the item as being worked), not through another pod or relay of the same login. An item whose holders keep vanishing is backed off: from the second consecutive `holder_not_live` release a claim answers 409 `backing_off` with `not_before` (1 minute, doubling to 15), and a fix dispatch whose worker took the lease and vanished counts an attempt with the retry backoff and leaves the queue after three ([#25908](https://github.com/hivecommons/hive/pull/25908), [#25724](https://github.com/hivecommons/hive/issues/25724)).
+- The "PR in progress" lane no longer withholds an item for a worker that is not there: a started item must be re-offered unless a live holder is actually working it (a role-work claim with live presence, a worker-presence row for the item, or a contributor claim backed by a live relay). A fix dispatch is in flight only while its holder has live presence and the relay lane that owns it is still connected; the cleanup sweep and a role-work lane listing now release a dispatch whose holder's presence expired mid-item, one that was never leased past the acceptance window, one with no holder, or one routed to a named identity with zero presence (no attempt counted for a dispatch nobody leased), so the item leaves the withheld set and appears as claimable on that same poll without an operator verb. `release-queue` no longer refuses on a dead record, a dispatch a live worker really is working stays withheld, and the rework row names the holder and when it took the item (hivecommons/hive#25724, #25841).
+
+## 2026-12-23 (v6.374.2)
+
+### Fixed
+
+- The clanker autoscaler, which sizes a fleet's ClankeR worker Deployments, now lives in the repository (`src/deploy/clanker-autoscaler/`, with tests and an operator guide) instead of only as an unreviewed ConfigMap on a cluster, and no longer makes the five mistakes measured on a live fleet: it refuses to manage a Deployment a KEDA `ScaledObject` or HPA also targets, holds roles on unreadable or stale reads instead of scaling on raw board counts, bounds lane depths relative to the board, adds at most one bounded step per decision, and waits for a pool to be at least 85 percent busy before adding workers. Operators already running it must re-apply its Role (it now reads `scaledobjects.keda.sh` and `horizontalpodautoscalers.autoscaling`) and delete or pause any `ScaledObject` on a managed role (#26122).
+- The role-work issue lane (`GET /api/contribute/role-work`) no longer discards the operator's queue pin: the lane re-sorted its listing with a total order after applying the pin, so an issue dragged to the front of the ready-work queue on the Operations tab was listed wherever its rank put it. The pin is now the top key of the listing, as it already was for the websocket task selector, so a pinned issue leads the lane in the operator's order while everything behind it keeps the shared end-user/priority/age order; a pinned item the lane withholds still stays withheld ([hivecommons/hive#26235](https://github.com/hivecommons/hive/issues/26235)).
+- The verify-close sweep no longer reports a GitHub API critical-reserve refusal as "issue unreadable, not closing" ([#26290](https://github.com/hivecommons/hive/issues/26290)). Below the critical floor the transport refuses every candidate's read the same way, and the resulting warning fired once per issue — 18 self-reports in ten minutes on one hive — whenever the hour's budget ran low; the sweep now logs the deferral at Debug and retries on the next cycle, the same stand-down the legacy decision-label retirement already uses.
+- **A failed advisory-digest scan no longer creates a fresh digest comment** ([#26304](https://github.com/hivecommons/hive/issues/26304)). When the search for the hive's existing digest comment failed — on the reporting hive, the GitHub API critical reserve refused the comment-list read with a reset seconds away — the digest post fell through to *creating a new comment* and warned "could not search for existing digest comment, creating new" on every cycle (7 times in 10 minutes there), risking the duplicate-comment runaway this path already guards against. The cycle now fails with the scan error and retries on the next cycle, and a transport pacing refusal (critical reserve, caution-window shed, or discretionary-read budget) is classified as a rate limit rather than an App auth failure, so it no longer fires permission-classification round-trips while the API budget is already spent.
+- Claim escalation now counts the replicas of one agent lane (`scanner`, `scanner-2`, `scanner-3`) as one holder, so an issue that several replicas each claimed with nothing moving is labelled `needs-human` after `escalate_after_claims` claims in total, not after that many claims by every single replica (#26334).
+
+### Security
+
+- `create-lxc.sh` no longer echoes the new LXC container's root SSH password to the operator's terminal, and no longer prints a ready-to-paste `sshpass -p <password>` line for the bootstrap follow-up ([#26048](https://github.com/hivecommons/hive/issues/26048)). The password previously landed in terminal scrollback, session capture and shell history long after bootstrap, and the suggested command carried it in the Proxmox host's process list (`ps`) for the length of the call, where any other local user on the hypervisor could read it. The summary line now names the auth mode without the value, the suggested command reads the password at a hidden `read -rs` prompt into a `0600` file under `umask 077` — so it is never typed on a command line — invokes `sshpass -f` on that file and removes it after use, and the printed warning points at the key-only `--no-password --ssh-key` mode the script already implements.
+
+## 2026-12-23 (v6.374.1)
+
+### Changed
+
+- docs: correct stale v5 release-line status in ROADMAP and CONTRIBUTING (#26088)
+
+## 2026-12-23 (v6.374.0)
+
+### Added
+
+- An owner can now accept Copilot Fusion relays in the Model Filter without accepting every backend's `auto` model: a `copilot` relay that reports the model `auto` is also checked against `hub.contribute_allow_models` (and the contributor's model exception) as `copilot-fusion-<tier>`, for example `copilot-fusion-high`, or `copilot-fusion-unknown` when it declares no tier. The launcher preview `GET /api/contribute/check` takes the tier as the new optional `fusion_tier` parameter. Hives that already list `auto` accept what they accepted before ([#26313](https://github.com/hivecommons/hive/issues/26313)).
+
+### Fixed
+
+- The dashboard's issue-activity rollup losing its GitHub connection (connection reset, unexpected EOF or a timeout) is now reported as a transient GitHub fetch instead of filing an `unclassified_error_repeated` self-report; the rollup already keeps its last snapshot and retries next refresh ([#26231](https://github.com/hivecommons/hive/issues/26231)).
+- The Activity monitor's "Waiting on you" count, badge and `waiting_on_you` flag now include a pull request whose recorded approval already took effect but which the merge gate then holds on a failed or cancelled workflow run, so an approved PR no longer sits unseen behind "Queued for merge" (#26335).
+
+## 2026-12-23 (v6.373.0)
+
+### Added
+
+- **Merge trains drain: the front yields** ([#26258](https://github.com/hivecommons/hive/issues/26258)). On a base under the current-base rule one pull request at a time brings its branch up to date, and that slot was sticky: its holder kept it while parked for a person's decision or after its author pushed again, and every ready pull request waited behind it (38 of them for up to 127 minutes, and 18 for up to 216, on the hive that reported it). The slot is now held only by a pull request that can use it. A front that is parked at a repair or decision stage, red, a person's to merge, pushed to by anyone but the hive's own refresh, or not merged within `auto_merge.merge_train.front_green_within` (default `45m`) gives it up on the next evaluation, one INFO line `merge train front yielded` says who yielded, why and who took over, and the pull request rejoins behind the ready members without losing its age. A pull request that is not ready is never chosen, and a waiting one that stopped being ready is passed over. Ready members are ordered by one comparator (priority class, oldest, arrival). Fronts of trains with disjoint files may refresh side by side up to `auto_merge.merge_train.max_concurrent_refreshes` per base (default `1`, unchanged behaviour; always 1 where GitHub requires up-to-date branches). The 30-minute bound on a seat that follows the hive's own refresh is now `auto_merge.merge_train.refreshed_seat_window`, and `auto_merge.merge_train.skip_disjoint_refresh` (default off) lets a head merge as tested when the base moved only in files it does not touch. A pull request that overlaps no other is in no train: it merges on its own when it is current, and when it waits for a refresh slot its row names the limit (`base-refresh:refresh-slots-in-use`, or `base-refresh:github-requires-current-branch` where GitHub requires up-to-date branches) instead of a pull request it has nothing to do with. With `skip_disjoint_refresh` off a base under the hive's own current-base rule still merges one pull request per CI cycle, and raising `max_concurrent_refreshes` does not change that. A ready pull request outside a train also merges past that train's front when the front is green on its refresh; the front keeps its slot and goes first after `auto_merge.merge_train.front_max_passes` such merges in a row (default `3`).
+
+### Fixed
+
+- Stopping the Discord bot while a poll is in flight no longer counts as a failed poll. The cancelled request was recorded as an ordinary poll failure, which cleared a held authorization rejection from the `notification_delivery` health check and `hive_notification_auth_rejected`, and logged a misleading `discord poll failed` warning ([#26339](https://github.com/hivecommons/hive/issues/26339)).
+
+## 2026-12-23 (v6.372.0)
+
+### Added
+
+- **Merge trains are visible before their members are merge-ready** ([#26250](https://github.com/hivecommons/hive/issues/26250)). Until now the hive learned that two pull requests collide only when one of them reached the merge queue, or from the `conflicts-with-open-pr` label a workflow computes with a trial merge per pull-request pair. The hive now compares the head of every open pull request with every other as soon as it is listed: one `GET /pulls/{n}/files` read per head (the read the merge train already made, shared with it and bounded by `auto_merge.pr_overlap.max_file_reads_per_pass`, default 10), no API call per pair. From the changed paths and the line ranges in each patch it relates heads at three levels (`same-lines`, `same-file-unknown-lines`, `same-file`), groups the pull requests expected to force each other to rebase into merge trains, and orders each train merge-ready first, then priority, then oldest. `GET /api/stage-tracker` carries the result per PR row as `head_overlap` ("overlaps #12, #15; position 2 of 3 in merge train v6#12; merging #12 will require this PR to rebase") and per repository as `head_overlap.repos[]`: each train's members with their heads, the rebases a sibling's merge caused, the first head's time, a consolidation signal (same issue, same author kind, share of files and line ranges in common), and heads per merged pull request and minutes from first head to merge for pull requests merged in and out of a train. Reporting only: no merge gate, review gate or hand-out changes. New settings under `auto_merge.pr_overlap`: `enabled` (true), `max_file_reads_per_pass` (10), `adjacent_lines` (3), `group_by` (`lines`), `consolidation_min_file_share_pct` (50).
+- Scanner workers are offered the hive's own pull requests in rework. A hive-authored PR at `stage/070-fixing` or `stage/072-returned-to-contributor` that is conflicting, has a red check or has changes requested is listed on the role-work lane (`rework_author_owned`, `hive_authored: true`) and handed to idle relays, whoever opened it, instead of waiting for the one resident fixer (measured: 111 of 147 PRs in rework were hive-authored while most scanners sat idle). One worker per pull request across lane workers, relays and the hive's own agents: the resident fixer gets no fix kick for a PR a worker holds, the repair queues mark that PR suggest-only, and a PR the fixer is working on its current head (inside `review.pending_fix_ttl`) is withheld by name; the fixer takes its hold at the moment its kick is sent, under the lock worker claims are decided under, so whichever comes second is refused; a claim or kick that lapses returns the PR to both, and the holds survive a restart. No credential is added: a relay pushes with its contributor's own login or a key lent under `hub.contribute_fix_lent_push` (unchanged, default off), a lane worker with its own login, and a worker that cannot push the branch is refused with the reason. Rework whose only problem is its base is offered after rework with a defect of its own (`contribute.rework_base_only_last`, default on), priority items still first. `contribute.hive_authored_rework` (default on) switches it all off ([#26253](https://github.com/hivecommons/hive/issues/26253)).
+
+### Fixed
+
+- A fix-pr task whose headless CLI failed on the provider refusing the contributor's account (a weekly usage limit, a spent budget, a CLI that cannot run) no longer burns the PR's relay-delivery attempts ([#26175](https://github.com/hivecommons/hive/issues/26175)). The hub now books the same provider-quota hold the issue path books, holds the contributor out of fix dispatch until the quota is back, and returns the PRs to the queue without counting an attempt — previously one exhausted plan failed three fix attempts in seconds and pushed the PR to the adoption path, while another relay with quota could have taken it.
+
+## 2026-12-23 (v6.371.0)
+
+### Added
+
+- The vendored Crux module under `src/crux/` now carries the `agent/sessionbackend` seam merged upstream in hivecommons/crux (#214, #219): spawn/capture/send/wait-idle/kill behind the tmux default and the opt-in libghostty-vt backend (`-tags libghostty` plus `CRUX_SESSION_BACKEND=libghostty`, refused cleanly in default builds), with the shared conformance tests and the tmux-vs-libghostty A/B harness. A host such as hive-lite can now select a session backend through the seam instead of forking Crux ([hivecommons/crux#209](https://github.com/hivecommons/crux/issues/209), [hivecommons/crux#216](https://github.com/hivecommons/crux/issues/216)).
+
 ## 2026-12-23 (v6.370.0)
 
 ### Added

@@ -220,6 +220,12 @@ files the fleet report above.
 
 ### Optional shared-CI recovery
 
+The bounded re-run of `auto_merge.ci_rerun` (off by default; optional runs that
+timed out, and red runs on a head a worker found nothing to change on, never a
+cancelled run) needs the same permission.
+Without it the pull request is parked as `unauthorized:rerun-ci` with one note,
+and a person re-runs the jobs.
+
 The shared-CI rerun sweep (`shared_ci_rerun.enabled`, default on) can inspect
 failed runs with Actions read, but `rerun-failed-jobs` requires **Actions: Read
 and write** on the repository's recovery identity. This is optional, not a new

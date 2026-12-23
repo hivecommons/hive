@@ -353,7 +353,8 @@ func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkI
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, c.repo, c.pr.Number); ok {
 				item.ClaimedBy = claim.Holder
-				item.ClaimExpiresAt = claim.ExpiresAt
+				item.ClaimedSince = laneClaimWireTime(claim.ClaimedAt)
+				item.ClaimExpiresAt = laneClaimWireTime(claim.ExpiresAt)
 			} else if claim, held := claims.LiveFixClaim(c.repo, c.pr.Number); held {
 				// A fixing claim is exclusive per PR across roles AND lanes
 				// (takeLaneClaim routes a CI claim on a 070 row through

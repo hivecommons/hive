@@ -365,10 +365,16 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.AutoMerge.ValidateQueueAwareBaseSync(); err != nil {
 		return err
 	}
+	if err := c.AutoMerge.MergeTrain.Validate(); err != nil {
+		return err
+	}
 	if err := c.AutoMerge.ContributorLane.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.CIAwareness.Validate(); err != nil {
+		return err
+	}
+	if err := c.AutoMerge.CIRerun.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.ContributorTier.Validate(); err != nil {

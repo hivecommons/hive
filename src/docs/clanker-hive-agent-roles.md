@@ -384,9 +384,31 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
 `limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
 seconds a claim taken from this lane lasts without renewal; renew at a third
-of it rather than at a compiled-in interval. Each item has `source`, `role`,
-`repo`, `number`, `title`, `url`, `lane`, `claim_key`, and, while another
-worker holds a live claim, `claimed_by` and `claim_expires_at`.
+of it rather than at a compiled-in interval. A claim whose holder stops renewing
+can also end before its TTL (hivecommons/hive#25724): once its last renewal is
+older than the presence window and the holder has no live presence, the lane
+listing and the cleanup tick release it with reason `holder_not_live`.
+Renewing is itself proof of life, so a holder that keeps renewing is never
+released this way, and with the default TTL (shorter than the presence window)
+the TTL alone ends a dead holder's claim. Presence is per worker: a
+`login#instance` holder is live through that instance's own worker-presence
+row, or a row of the same login and role naming the item as being worked - a
+sibling pod's heartbeat or the login's relay does not count - while a bare
+login is live through a relay heartbeat or any row of the login for the role.
+A hive that has just restarted judges no holder absent until the process has
+been up for the longer of `hub.clanker_lane_holder_boot_grace_s` seconds
+(default 300) and a whole presence window (15 minutes at the defaults):
+presence is in memory and empty after a restart, while claims are read back
+from the ledger, and a holder that heartbeats at its normal cadence must have
+had time to be seen here.
+An item whose holders keep vanishing is backed off: the first
+`holder_not_live` release re-offers it at once, and from the second
+consecutive one a claim of it answers `backing_off` until `not_before` (1
+minute, doubling to a 15 minute cap; a holder's own release clears the count).
+Each item has
+`source`, `role`, `repo`, `number`, `title`, `url`, `lane`, `claim_key`, and,
+while another worker holds a live claim, `claimed_by`, `claimed_since` (when
+the holder took it, RFC 3339) and `claim_expires_at`.
 
 An issue lane page (the scanner's and every other issue role's) is cut from a
 shared snapshot of the role's lane, not built for each caller. The hive
@@ -595,7 +617,13 @@ ledger, for every role. Until that head moves the pull request is withheld from
 the fix lanes with reason `pr_superseded` or `pr_no_work_needed` (the relay's
 `no_work_verdict` key) instead of being offered to the next worker, the claim
 endpoint refuses it `not_in_lane` with that `withheld_reason`, and the
-websocket fix dispatcher skips it too (a person's reroute still goes out). The
+websocket fix dispatcher skips it too (a person's reroute still goes out). A
+`no_work_needed` record also lifts on the same head when a review newer than it
+asks for changes, when the pull request starts to conflict with its base, or
+when its checks settle with a different result; a re-run that ends the same way
+is not new. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
+on re-runs the red runs itself, except cancelled ones (see
+[hive-merge](hive-merge.md)); otherwise a person does. The
 release answer reports what happened under `no_work`: `outcome`, `withheld`,
 `withheld_reason`, `head_sha`, and for a superseded report `superseded_by`,
 `resolution` (`closed`, `parked`, `already-parked`, `suppressed`, `kept`,
@@ -777,9 +805,12 @@ The claim has a full lifecycle, not just an acquisition:
 
 - A worker that dies mid-turn stops renewing, and its claim is gone the
   moment the TTL lapses: the next claim of that item succeeds immediately —
-  expiry-based takeover, no operator action and no manual cleanup. The TTL
-  is the only bound on how long a dead holder can keep an item away, which
-  is why it is short by default. Until something prunes it, the lapsed
+  expiry-based takeover, no operator action and no manual cleanup. With the
+  default configuration the TTL is the bound on how long a dead holder can
+  keep an item away, which is why it is short by default; when the TTL is
+  configured longer than the presence window, a holder that has stopped
+  renewing and has no live presence is released sooner, with reason
+  `holder_not_live` (see above). Until something prunes it, the lapsed
   record stays on the row with its past `claim_expires_at` — a stale record,
   visibly takeable. The next claim, renew or release of ANY item prunes every
   lapsed record, so the row may read `claimed_by` `-` for an item that is
@@ -822,6 +853,25 @@ status is one of:
 - `held`: another worker holds it. The answer is `409` and names `held_by` and
   `expires_at`.
 - `not_held`: there was no claim to renew or release.
+- `item_gone`: on a renew, the claimed item is no longer open work - it closed
+  or merged. The answer is `409` and the claim is released by it, with reason
+  `item_gone` in the release audit, so it stops counting against the worker's
+  capacity and the login's `max_runners` at once (hivecommons/hive#25952).
+  The lane listing and the cleanup tick release such a claim the same way
+  even if the worker never renews. An item counts as gone only when the last
+  enumeration ran after the claim was taken, is not a copy restored at startup
+  or a last-good copy for the item's repository, lists something open, does
+  not list the item, and the role's lane no longer carries it either. An item
+  that is still enumerated - a judged head, a pushed head whose checks are
+  running, an issue the hive withholds - keeps renewing until the holder
+  releases it, and so does an item whose lane could not be read (no status
+  snapshot yet, a tracker build failure, a review-queue read error): a claim
+  is released only on a positive answer from both halves, never on a failed
+  read. `bin/lib/lane-claims.sh` keeps beating on a status it does not
+  know, and its next heartbeat answers `not_held`, which stops it.
+- `backing_off`: on a claim, the item's previous holders vanished mid-work
+  more than once. The answer is `409` with `not_before` and `attempts`; pick
+  another item.
 - `not_in_lane`: the item is not in the role's lane now. On the reviewer lane,
   an item that is in the review queue but withheld from the caller also
   answers `not_in_lane`, with `withheld_reason` set to the code its row carries
@@ -831,7 +881,9 @@ status is one of:
   own when its head or stage changes. On an issue lane, a pull request a fixer
   already released as `superseded` or `no_work_needed` answers the same way,
   with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
-  head moves.
+  head moves. A `pr_no_work_needed` withhold also lifts on the same head when a
+  newer review asks for changes, the pull request starts to conflict with its
+  base, or its checks settle with a different result.
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone
@@ -933,13 +985,26 @@ the hive already records results for that role:
 
 ## Run a reviewer farm
 
-`bin/reviewer-farm.sh` runs several reviewer workers on one machine. Each
-worker runs in its own detached tmux session, so closing the terminal does not
-stop it.
+`bin/reviewer-farm.sh` runs several lane workers on one machine. Each worker
+runs in its own detached tmux session, so closing the terminal does not stop
+it. The farm serves two roles: the default `reviewer` works the review queue,
+and `scanner` (chosen with `start --role scanner` or
+`HIVE_REVIEWER_FARM_ROLE=scanner`) works the scanner role-work lane — the same
+ranked `GET /api/contribute/role-work?role=scanner` surface the relay claims
+from, which serves actionable issues (no head on the row) and fix-queue or
+author-owned rework pull requests (a head on the row). The role resolved at
+`start` is embedded in every worker command the farm spawns, so
+`start --role scanner` and the environment variable are equivalent entry
+points; `status` reports the recorded role either way. A running farm cannot
+change role: the sessions already running carry their role in their spawn
+command, so `start --role scanner` over a live reviewer farm refuses and
+names the running role instead of rewriting the recorded one — `stop` first,
+then start the other role.
 
 ```bash
 bin/reviewer-farm.sh gate
 bin/reviewer-farm.sh start --workers 4
+bin/reviewer-farm.sh start --workers 4 --role scanner
 bin/reviewer-farm.sh status
 bin/reviewer-farm.sh stop
 ```
@@ -961,8 +1026,10 @@ only the heads a reviewer can still claim, in the queue's order, and it is the
 same list `offerable_total` counts, so what the autoscaler scales the pool on
 is what a worker will take. A worker reads up to
 `HIVE_REVIEWER_FARM_QUEUE_LIMIT` rows of it (default and maximum 200, the
-hive's page cap). A farm started with another `HIVE_REVIEWER_FARM_ROLE` still
-reads the review queue.
+hive's page cap). A scanner worker reads the scanner role-work lane instead, skips the rows a
+live holder already claims (`claimed_by`), and kicks one scanner turn per
+claimed item against `src/policies/scanner.md` — the policy default follows
+the role, and an explicit `HIVE_REVIEWER_FARM_POLICY` still wins.
 
 The farm's claim is TWO locks. The local `mkdir` ledger under its state
 directory serializes the workers on that machine; the hive's `role-work`
@@ -976,7 +1043,8 @@ The hub claim fails closed. If it cannot be confirmed (the endpoint is
 unreachable, answers 5xx, or answers anything that is not a held claim), the
 worker releases its local lock, starts no turn on that row, logs `could not
 claim owner/name#N: <why>; not starting the review without a confirmed hub
-claim`, and tries the next candidate in the same pass. One pass spends at most
+claim` (a scanner worker says `the scanner turn` in place of `the review`),
+and tries the next candidate in the same pass. One pass spends at most
 `HIVE_LANE_CLAIM_PASS_TRIES` (default 3) unconfirmed claims; only a pass that
 confirmed no claim at all backs off, and the next pass reads the lane again.
 A `409 held` is an answer, not a failure, and never counts toward the
@@ -1016,6 +1084,15 @@ single-machine mode, off by default: set it only when every worker of the
 login runs on one machine and shares one state directory, never on a pod
 fleet.
 
+A scanner worker takes neither escape hatch. A scanner turn's result lands
+on the forge — a pushed PR head, a relay comment — and nothing refuses a
+duplicate there, so `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1` stays a
+reviewer-role opt-in and a scanner turn never starts on a claim the hive did
+not confirm (the instance-unaware exception above still applies to both
+roles: an older hive that answered cannot serialize the login's workers
+whatever the farm does, and the local ledger is still the best serialization
+it offers).
+
 After the turn the farm checks delivery for itself. The verdict client's exit
 status is seen only by the agent, so the farm gives each turn a delivery log
 (`HIVE_REVIEW_DELIVERY_LOG`, under the state directory) that
@@ -1025,7 +1102,21 @@ holds a delivered (or duplicate) verdict for the turn's PR and no perspective
 was left undelivered. An agent that exits 0 after a refused or unreachable
 POST, or without running the client at all, is logged as `NOT DELIVERED`, its
 claims are released, and the hub release carries the outcome `not_delivered`.
-An agent that itself failed is released as `failed`.
+An agent that itself failed is released as `failed`. A scanner turn is exempt
+from the delivery check: it delivers no verdict — its result is the forge
+change itself — so the agent's exit status ends the turn, exactly as
+`bin/scanner-worker.sh` treats it, and a finished scanner turn also releases
+its LOCAL claim with the hub claim instead of holding it for the CLAIM_TTL.
+A scanner turn on a pull request with nothing left to push reports that on
+release instead of exiting as a silent `completed`, which the hub only
+records: the prompt names a per-turn outcome file, the agent writes one line
+to it (`superseded <owner/repo>#<n>` for a change that already landed through
+that merged pull request, `no_work_needed <one-line why>` otherwise — the same
+words `bin/scanner-worker.sh` reports), and the hub release carries that
+outcome. The hive verifies a superseded report against the forge and
+withholds the head from the fix lanes, so the row is not re-offered — to
+another worker, or back to the same one on its next poll — for another full
+turn over work already judged done.
 
 A worker that is stopped signs off. On SIGTERM or SIGINT it stops its
 heartbeat and claim-renewal loops, ends the agent turn it is running
@@ -1089,7 +1180,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_TOKEN` | unset | GitHub token used for the gate and queue reads |
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
-| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | role checked at the gate |
+| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
 | `HIVE_REVIEWER_FARM_QUEUE_LIMIT` | `200` | lane rows read per cycle; a value above the hive's 200-row page cap, below 1, or not a number is clamped to 200 |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
@@ -1103,7 +1194,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_START_JITTER_SEC` | `15` | random 0..N seconds a worker waits before its first poll |
 | `HIVE_LANE_CLAIM_SPREAD` | `1` | `0` walks the lane exactly as the hive listed it instead of in the worker's own order inside each priority tier; shared with `bin/scanner-worker.sh` |
 | `HIVE_LANE_CLAIM_PASS_TRIES` | `3` | unconfirmed hub claims (unreachable, 5xx) one pass may spend on different rows before the worker backs off and reads the lane again; at least 1; shared with `bin/scanner-worker.sh` |
-| `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK` | `0` | `1` runs a turn on the local claim alone when the hub claim cannot be confirmed; single-machine farms only |
+| `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK` | `0` | `1` lets a REVIEWER turn run on the local claim alone when the hub claim cannot be confirmed; single-machine farms only, and the reviewer role only - the scanner role always fails closed (see above) |
 | `HIVE_REVIEWER_FARM_PRESENCE_SEC` | `30` | presence heartbeat interval, at least 5 |
 | `HIVE_REVIEWER_FARM_PRESENCE_MISSED_BEATS` | `3` | missed heartbeats before the hive drops the row; the lifetime sent is this times the interval (90 seconds) |
 | `HIVE_REVIEWER_FARM_PRESENCE_TTL` | unset | explicit presence lifetime in seconds, overriding the product above |
@@ -1117,7 +1208,10 @@ hive granted (the claim answer carries the live `claim_ttl_s`), which can be
 far shorter than the local TTL.
 
 The token is sent to `curl` through a config on stdin, never on the command
-line, and is removed from the reviewer agent process's environment.
+line, and is removed from the lane agent process's environment — both token
+names (`HIVE_REVIEWER_TOKEN` and, on a machine that also runs
+`bin/scanner-worker.sh`, `HIVE_SCANNER_TOKEN`) are stripped before the agent
+command runs.
 
 ## One pull request, one fixer
 
@@ -1505,8 +1599,13 @@ The worker also announces itself through
 `POST /api/contribute/worker-presence` for its whole life
 (`HIVE_SCANNER_PRESENCE=0` disables it), so an idle scanner shows up in
 All agents as a runner with no active items, exactly as a reviewer farm
-worker does. Presence is display only; it is never a claim or a liveness
-signal.
+worker does. Presence is display only and is never a claim, with one
+exception: once a lane claim's last renewal is older than the presence window
+(possible only when `hub.clanker_lane_claim_ttl_s` is configured longer than
+that window), the worker's own unexpired presence row is what keeps the claim
+from being released as `holder_not_live`. A worker that renews its claim is
+never released that way, so disabling presence is safe at the default TTL; on
+a hive with a TTL longer than the presence window, leave presence on.
 
 ## New work is shared round-robin across contributors
 

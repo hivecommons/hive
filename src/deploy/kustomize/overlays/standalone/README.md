@@ -126,13 +126,11 @@ deliberate — there is no hub to auto-upgrade a standalone hive.
   | `v4-latest` | `v4` | every green merge to `v4` (maintenance line; publishes **no** channel) |
 
   `latest` follows the `v6` `stable` digest (promotion moves both together).
-  `v5`'s `docker.yml` still writes `latest` on its own merges until a v5-side
-  change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)), so
-  a v5 merge can re-point it between promotions; v5's `docker.yml` may also
-  still retag `candidate` until
-  [#23194](https://github.com/hivecommons/hive/pull/23194) merges. The channel
-  is in transition while v5 still publishes. `hive-mx:latest` deliberately
-  stays on the v5 line.
+  `v5` publishes only `v5-latest` and short-SHA tags: it stopped retagging
+  `candidate` with [#23194](https://github.com/hivecommons/hive/pull/23194) and
+  writing `latest` with [#25615](https://github.com/hivecommons/hive/pull/25615)
+  ([#25245](https://github.com/hivecommons/hive/issues/25245)).
+  `hive-mx:latest` is no longer written and stays frozen at its last v5 build.
   Prefer naming the channel or a digest anyway.
 
   So `edge` is an **active-development `v6` build, not a newer `stable`** — see

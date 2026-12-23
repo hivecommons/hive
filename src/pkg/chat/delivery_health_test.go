@@ -29,6 +29,8 @@ func findDelivery(name string) (deliveryhealth.Backend, bool) {
 // A dropped chunk used to leave only a Warn line (hivecommons/hive#26056);
 // it must now count as dropped and a later success must reset the streak.
 func TestSendChunk_RecordsDeliveryHealth(t *testing.T) {
+	deliveryhealth.Reset()
+	t.Cleanup(deliveryhealth.Reset)
 	backend := &namedBackend{name: "delivery-health-send", flakyBackend: flakyBackend{script: []error{errors.New("403 forbidden")}}}
 	s := newDrainService(backend, 0)
 	ctx := context.Background()
@@ -47,6 +49,8 @@ func TestSendChunk_RecordsDeliveryHealth(t *testing.T) {
 }
 
 func TestEnqueue_QueueFullRecordsDeliveryHealth(t *testing.T) {
+	deliveryhealth.Reset()
+	t.Cleanup(deliveryhealth.Reset)
 	backend := &namedBackend{name: "delivery-health-queue"}
 	s := newDrainService(backend, 0)
 	// No drain loop: fill the queue, then one more is dropped at enqueue.
