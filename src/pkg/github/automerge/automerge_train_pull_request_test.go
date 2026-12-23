@@ -636,7 +636,7 @@ func TestTrainPRRedBisectsTheBatch(t *testing.T) {
 }
 
 func TestTrainPRSingletonCulpritLeavesTheTrain(t *testing.T) {
-	c, fake, plan, front, _ := trainPRReconcileFixture(t, trainPRRed, 10, 11, 12)
+	c, _, plan, front, _ := trainPRReconcileFixture(t, trainPRRed, 10, 11, 12)
 	// Bisect one: the batch of three halves to 10, 11.
 	if _, err := c.tryTrainPullRequest(trainPRContext(plan, 10), front); err != nil {
 		t.Fatalf("first bisect: %v", err)
@@ -659,8 +659,8 @@ func TestTrainPRSingletonCulpritLeavesTheTrain(t *testing.T) {
 		t.Fatalf("third bisect: %v", err)
 	}
 	v, ok := c.mergeTrainVerdictFor(stageLaneSelf, "acme", "widget", 10, trainPRSHA(10))
-	if !ok || v.readiness != mergeTrainReadinessUnready || !strings.HasPrefix(v.reason, "required-check-failing:") {
-		t.Fatalf("culprit verdict = %+v, want required-check-failing and unready", v)
+	if !ok || !v.blocked || !strings.HasPrefix(v.reason, "required-check-failing:") {
+		t.Fatalf("culprit verdict = %+v, want required-check-failing and blocked", v)
 	}
 	// The train rebuilds without the culprit.
 	s = c.trainPRSessionFor(trainPRSessionKey("acme", "widget", "main"))
@@ -821,6 +821,13 @@ func TestTrainPRSiblingsPassReconcilesAnOpenSession(t *testing.T) {
 	// say); the sibling's evaluation advances the session instead, which
 	// is what keeps an open train pull request from stalling behind it.
 	sibling := trainPRMemberPR(11, trainPRSHA(11))
+	// The session was read when it was built; age that read past the
+	// check interval so the sibling's pass is due to reconcile it.
+	s := c.trainPRSessionFor(trainPRSessionKey("acme", "widget", "main"))
+	if s == nil {
+		t.Fatal("no session after the build")
+	}
+	s.LastRead = s.LastRead.Add(-2 * c.trainPRPolicy().checkEvery())
 
 	if !c.mergeTrainParksSibling(trainPRContext(plan, 11), plan, sibling) {
 		t.Fatal("the sibling must still park")
@@ -834,7 +841,7 @@ func TestTrainPRSiblingsPassReconcilesAnOpenSession(t *testing.T) {
 }
 
 func TestTrainPRNoTrainParksUnderAnOpenSession(t *testing.T) {
-	c, fake, plan, front, _ := trainPRReconcileFixture(t, trainPRPending, 10, 11, 12)
+	c, fake, plan, _, _ := trainPRReconcileFixture(t, trainPRPending, 10, 11, 12)
 	// A pull request in no train reaches the merge point on a base with
 	// an open train pull request: a direct merge would void the proof.
 	outsider := trainPRMemberPR(99, trainPRSHA(99))
