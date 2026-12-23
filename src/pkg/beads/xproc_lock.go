@@ -36,8 +36,9 @@ const lockFileName = "beads.lock"
 // made without the lock, from a snapshot that was not refreshed, drops the
 // beads other processes persisted (hivecommons/hive#26436).
 //
-// Best-effort only where no lock can exist: if the lock file cannot be opened
-// or the filesystem does not support flock, the store degrades to the old
+// Best-effort only where no lock can be taken: if the lock file cannot be opened
+// or flock fails for any reason other than ErrBusy (for example, the
+// filesystem does not support it), the store degrades to the old
 // unserialized behavior rather than refusing to record a finding.
 func (s *Store) lockAndRefresh() (func(), error) {
 	f, err := os.OpenFile(filepath.Join(s.dir, lockFileName), os.O_CREATE|os.O_RDWR, 0660)
@@ -49,7 +50,7 @@ func (s *Store) lockAndRefresh() (func(), error) {
 		if errors.Is(err, filelock.ErrBusy) {
 			return nil, fmt.Errorf("bead store is locked by another process, nothing was written: %w", err)
 		}
-		return func() {}, nil // no flock on this filesystem: unserialized, per the doc comment above
+		return func() {}, nil // any other lock error (e.g. no flock on this filesystem): unserialized, per the doc comment above
 	}
 	s.refreshFromDisk()
 	return func() {
