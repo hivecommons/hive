@@ -103,7 +103,7 @@ function load(overrides) {
 
 const prepItem = { kind: 'issue', repo: 'hivecommons/hive', number: 25131, title: 'Relay test: re-stamp the session', url: 'https://x/25131', stage: 40, stage_since: new Date(0).toISOString() };
 
-test('a preparation-train member row draws the phone form, not desktop markup', () => {
+test('a merge-train member row draws the phone form, not desktop markup', () => {
   const ctx = load();
   const row = ctx.stageTrackerRowHtml(prepItem, [], { nowMs: 1, repoChips: {} });
   assert.match(row, /class="ham-row ham-row-phone/, 'train/connector rows must not fall back to the desktop grid: ' + row.slice(0, 200));

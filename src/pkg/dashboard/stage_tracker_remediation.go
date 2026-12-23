@@ -498,7 +498,7 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 		// can tell the work behind it is not on offer. An issue the ladder
 		// withholds never reaches this caption — remediation runs on PR rows
 		// only (stageTrackerApplyWithheld marks issue rows) — its row wears
-		// the "held back · …" chip instead.
+		// the "not handed out" pill instead.
 		if covers := stageTrackerCoveredIssueWord(it); covers != "" {
 			out.Caption += " · " + covers
 		}
