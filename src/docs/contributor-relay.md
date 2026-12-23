@@ -1856,7 +1856,7 @@ The PRs are grouped four ways:
 
 | Group | What is in it |
 | --- | --- |
-| **Waiting on operator** | 071 and 072 PRs where automatic adoption is blocked and the tracker has a decision for the operator (`author-is-person`, a `maintainer_policy=ask` hold, or a fork the hive cannot push to), with nobody running a fix yet; a person-authored row that a hive owner's own worker opened records `released-to-workers` instead and leaves this group while the worker lane carries it |
+| **Waiting on operator** | 071 and 072 PRs where automatic adoption is blocked and the tracker has a decision for the operator (`author-is-person`, a `maintainer_policy=ask` hold, or a fork the hive cannot push to), with nobody running a fix yet; a row the person rule would have refused but a hive owner's own worker opened (a clanker author kind) records `released-to-workers` instead of `author-is-person` and leaves this group while the worker lane carries it |
 | **Waiting on author** | 071 and 072 PRs with no commit pushed since the return and no fix session running |
 | **Reworking** | 071 and 072 PRs with a commit pushed since the return, or a fix-pr or rework session running on the PR |
 | **Hive fixing** | 070 (a hive PR the hive is fixing) and 074 (a contributor PR the hive adopted) |

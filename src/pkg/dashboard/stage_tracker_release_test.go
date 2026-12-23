@@ -163,6 +163,38 @@ func TestReturnedRowNamesTheFailedCheckNotTheReview(t *testing.T) {
 	}
 }
 
+// The CI-failed wording is not only for a row a worker's report released: a
+// pool-offered row on the nudge clock (no adoption block) carries the same
+// released pill, so its PR column must not still say the fix is owed to the
+// worker whose push failed.
+func TestPoolOfferedRowNamesTheFailedCheckWhateverOfferedIt(t *testing.T) {
+	s := authorOwnedLaneTestServer(t)
+	now := time.Date(2026, 12, 23, 13, 32, 0, 0, time.UTC)
+	pushed := time.Date(2026, 12, 22, 19, 12, 6, 0, time.UTC)
+	settled := pushed.Add(3 * time.Minute)
+	returned := pushed.Add(3*time.Minute + 5*time.Second)
+	const head = "123f739dfd6cfbfa6f48b1301a10a0b90c7dc0e6"
+	it := &StageTrackerItem{
+		Repo: "hivecommons/hive", Number: 26133, Kind: "pr", Author: "clubanderson", AuthorKind: authorKindClanker, Head: head,
+		Stage: trackerNumberReturned, StageSince: &returned, Reason: "check-failure",
+		Caption: "Returned to @clubanderson's clanker — CI failed — old words",
+		CIActivity: &StageTrackerActivity{Head: head, State: "unknown", Since: &settled, Blocker: "coverage",
+			ChecksPassed: 81, ChecksFailed: 3, ChecksTotal: 84, ChecksFailing: []string{"coverage", "test", "test (rest 1/4)"}},
+		ReviewActivity: &StageTrackerActivity{Head: head, State: reviewStateNotStarted, Caption: "Review · not started · hive reviewer next"},
+		Rework:         &StageTrackerRework{State: reworkStatePushed, Actor: "clubanderson", Evidence: reworkEvidenceCommit, Head: head, Since: &pushed, Reasked: true},
+		Adoption:       &StageTrackerAdoption{Author: "clubanderson", Due: true, AuthorOnline: true, AuthorClanker: true, PoolOffered: true, Text: "old words"},
+	}
+	stageTrackerApplyCodeActivity(it, review.DispatchState{}, nil, now)
+	stageTrackerApplyRemediation(it, review.DispatchState{}, nil, "scanner", now)
+	if ca := it.CodeActivity; ca.Caption != "CI failed: coverage · fix owed by clubanderson's worker" {
+		t.Fatalf("caption %q, want the failed check owed to the pusher first", ca.Caption)
+	}
+	s.stageTrackerApplyRelease(it, "hivecommons/hive", now)
+	if it.CodeActivity.Caption != "CI failed: coverage · any worker may take it" || it.Adoption.Pill != stageTrackerReleasedPill {
+		t.Fatalf("offered: activity %q pill %q, want the released pill and the takeable caption together", it.CodeActivity.Caption, it.Adoption.Pill)
+	}
+}
+
 // A base whose protection names no check is not "unknown".
 func TestCIActivityNamesABaseWithNoRequiredChecks(t *testing.T) {
 	now := time.Date(2026, 12, 23, 13, 32, 0, 0, time.UTC)

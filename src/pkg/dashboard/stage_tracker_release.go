@@ -79,12 +79,24 @@ func stageTrackerReleaseWords(it StageTrackerItem, a StageTrackerAdoption, hold 
 	return "not on offer yet", "waiting on " + who + "'s worker; not on offer to other workers yet"
 }
 
+// stageTrackerReleaseCIFailedCaption words the pushed-red CI of a row any
+// worker may take: the fix is not owed to the worker whose push failed. It
+// runs on every pool-offered row, whatever route offered it — a worker's
+// report lifting, the nudge clock, an operator's release — so the PR column
+// cannot say "fix owed" under a pill that says any worker may take it.
+func stageTrackerReleaseCIFailedCaption(it *StageTrackerItem) {
+	if c := it.CodeActivity; c != nil && c.Source == codeSourceCIFailedOnPush {
+		c.Caption = stageTrackerCIFailedWord(it) + " · any worker may take it"
+	}
+}
+
 // stageTrackerApplyRelease words a released row from the lane's verdict, once
 // the row's CI, review and rework are known. repo is the qualified repository.
 func (s *Server) stageTrackerApplyRelease(it *StageTrackerItem, repo string, now time.Time) {
 	a := it.Adoption
 	if a != nil && a.BlockedBy == "" && a.QueuedBy == "" && a.PoolOffered {
 		a.Pill = stageTrackerReleasedPill
+		stageTrackerReleaseCIFailedCaption(it)
 		return
 	}
 	if a == nil || a.BlockedBy != stagelabels.AdoptBlockedReleasedToWorkers {
@@ -110,7 +122,7 @@ func (s *Server) stageTrackerApplyRelease(it *StageTrackerItem, repo string, now
 	if before != "" {
 		it.Caption = strings.Replace(it.Caption, before, a.Text, 1)
 	}
-	if c := it.CodeActivity; a.PoolOffered && c != nil && c.Source == codeSourceCIFailedOnPush {
-		c.Caption = stageTrackerCIFailedWord(it) + " · any worker may take it"
+	if a.PoolOffered {
+		stageTrackerReleaseCIFailedCaption(it)
 	}
 }
