@@ -53,7 +53,8 @@ func TestExternalVerdictsValidate(t *testing.T) {
 		{name: "enabled with no grants", cfg: ExternalVerdictsConfig{Enabled: true}, wantErr: true},
 		{name: "empty login", cfg: ExternalVerdictsConfig{Enabled: true, Grants: []ExternalVerdictGrant{{Login: "", Role: "reviewer", Repos: []string{"o/r"}}}}, wantErr: true},
 		{name: "wrong role", cfg: ExternalVerdictsConfig{Enabled: true, Grants: []ExternalVerdictGrant{{Login: "alice", Role: "scanner", Repos: []string{"o/r"}}}}, wantErr: true},
-		{name: "no repos", cfg: ExternalVerdictsConfig{Enabled: true, Grants: []ExternalVerdictGrant{{Login: "alice", Role: "reviewer"}}}, wantErr: true},
+		{name: "no repos means every managed repo", cfg: ExternalVerdictsConfig{Enabled: true, Grants: []ExternalVerdictGrant{{Login: "alice", Role: "reviewer"}}}},
+		{name: "blank repo entry", cfg: ExternalVerdictsConfig{Enabled: true, Grants: []ExternalVerdictGrant{{Login: "alice", Role: "reviewer", Repos: []string{""}}}}, wantErr: true},
 		{name: "bad repo", cfg: ExternalVerdictsConfig{Enabled: true, Grants: []ExternalVerdictGrant{{Login: "alice", Role: "reviewer", Repos: []string{"r"}}}}, wantErr: true},
 		{name: "duplicate login and repo", cfg: ExternalVerdictsConfig{Enabled: true, Grants: []ExternalVerdictGrant{
 			{Login: "alice", Role: "reviewer", Repos: []string{"o/r"}},

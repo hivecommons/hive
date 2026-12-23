@@ -255,7 +255,10 @@ func (c *Client) prCoveredIssues(repo, body string, declared []int) (covered, pa
 
 // coverIssuesByPR submits one CoveredBy fact per issue naming the open PR,
 // after making sure the repo defines the covered-by-pr label. Best-effort:
-// a failure is logged and the stage sweep converges the labels later.
+// a failure is logged and the stage sweep converges the labels later. A
+// deferral — no time or API budget left (githubDeferral) — is logged at
+// Debug, not Warn: it self-reports as unclassified_error_repeated otherwise
+// (hivecommons/hive#26189).
 func (c *Client) coverIssuesByPR(ctx context.Context, repo string, prNumber int, issues []int) {
 	c.stageIssuesUnderPR(ctx, repo, prNumber, issues, false)
 }
@@ -277,7 +280,16 @@ func (c *Client) stageIssuesUnderPR(ctx context.Context, repo string, prNumber i
 		}
 		if err := c.EnsureCoveredByPRLabel(ctx, repo); err != nil {
 			if c.logger != nil {
-				c.logger.Warn("in-progress: ensuring covered-by-pr label after PR open failed", "repo", repo, "issue", n, "error", err)
+				// A deadline or an API-budget refusal is a stand-down, not a
+				// failure (githubDeferral): the move retries once the budget
+				// recovers, so it logs at Debug — the Warn self-reported as
+				// unclassified_error_repeated under one critical-reserve
+				// window (hivecommons/hive#26189).
+				if reason, ok := githubDeferral(err); ok {
+					c.logger.Debug("in-progress: ensuring covered-by-pr label deferred by "+reason, "repo", repo, "issue", n, "error", err)
+				} else {
+					c.logger.Warn("in-progress: ensuring covered-by-pr label after PR open failed", "repo", repo, "issue", n, "error", err)
+				}
 			}
 			continue
 		}
@@ -288,6 +300,17 @@ func (c *Client) stageIssuesUnderPR(ctx context.Context, repo string, prNumber i
 			err = c.StageFacts().CoveredBy(ctx, c.IssueStageRef(repo, n), pr)
 		}
 		if err != nil && c.logger != nil {
+			// Same stand-down on the fact submission: the move is off the
+			// request path and the stage sweep converges the labels on its
+			// next cycle, so a deferral is Debug. The Warn crossed the
+			// repeat threshold 51 times in ten minutes below the critical
+			// reserve and self-reported (hivecommons/hive#26189); the same
+			// stand-down is Debug in the legacy decision-label retirement
+			// (hivecommons/hive#14171, #24079).
+			if reason, ok := githubDeferral(err); ok {
+				c.logger.Debug("in-progress: moving issue to covered-by-pr deferred by "+reason, "repo", repo, "issue", n, "partial", partial, "error", err)
+				continue
+			}
 			c.logger.Warn("in-progress: moving issue to covered-by-pr after PR open failed", "repo", repo, "issue", n, "partial", partial, "error", err)
 		}
 	}
