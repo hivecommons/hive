@@ -16570,6 +16570,37 @@
                     "type": "string",
                     "enum": ["", "contributor", "trusted", "merger"],
                     "description": "Lowest trust tier lent a push key: contributor, trusted (default) or merger. Empty restores the default."
+                  },
+                  "priority_items_enabled": {
+                    "type": "boolean",
+                    "description": "hub.priority_items.enabled: hand out priority items first (default true)."
+                  },
+                  "priority_items_stars": {
+                    "type": "boolean",
+                    "description": "hub.priority_items.stars: a counted star makes an item a priority item (default true)."
+                  },
+                  "priority_items_star_roles": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "hub.priority_items.star_roles: dashboard roles whose stars count (owner, merger, read-write, read). An empty list restores the default (owner)."
+                  },
+                  "priority_items_end_user_issues": {
+                    "type": "boolean",
+                    "description": "hub.priority_items.end_user_issues: an end-user customer's issue is a priority item (default true)."
+                  },
+                  "priority_items_min_label_priority": {
+                    "type": "string",
+                    "enum": ["", "urgent", "high", "medium", "low", "off"],
+                    "description": "hub.priority_items.min_label_priority: lowest governor.labels.priority level whose labels count; off takes none. Empty restores the default (high)."
+                  },
+                  "priority_items_labels": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "hub.priority_items.labels: further labels that count as high priority. An empty list restores the default (priority/high); hold is refused."
+                  },
+                  "priority_items_ordinary_after": {
+                    "type": "integer",
+                    "description": "hub.priority_items.ordinary_after: one ordinary item is offered after this many priority items, 0-1000 (default 3). 0 offers every priority item first."
                   }
                 }
               }
@@ -27976,7 +28007,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap. On the issue lanes and the reviewer lane, priority items (hub.priority_items: a star from a user whose role counts, an end-user customer's issue, or a high-priority label) are listed first, each row carrying priority and priority_reasons, with one ordinary row after every ordinary_after priority rows; the page is cut after that ordering. While Drain mode holds the role (its queue effect is produces and the role is not on governor.drain_exempt_roles) the lane is not read: the page is a 200 with no offerable items, refusal producer_drain, reason saying until when, and drain {engaged, until}.",
+            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, actionable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every item the lane does not offer, with its reason: an actionable issue on the issue lane, a pull request on the reviewer and ci_queue lanes) and items (what the dispatcher would hand out). On the issue lane every issue the board counts as actionable is in items or withheld, and lane_total counts every withheld item even past the withheld array's 200-row page cap. On the issue lanes and the reviewer lane, priority items (hub.priority_items: a star from a user whose role counts, an end-user customer's issue, or a high-priority label) are listed first, each row carrying priority and priority_reasons, with one ordinary row after every ordinary_after priority rows; the page is cut after that ordering. While Drain mode holds the role (its queue effect is produces and the role is not on governor.drain_exempt_roles) the lane is not read: the page is a 200 with no offerable items, refusal producer_drain, reason saying until when, and drain {engaged, until}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -28041,9 +28072,13 @@
                         }
                       }
                     },
+                    "actionable_total": {
+                      "type": "integer",
+                      "description": "On the issue lane, how many issues the board counts as actionable; each one is in items or withheld. Fix-queue and author-owned rework pull requests offered in items are not board rows, so offerable_total and lane_total count them and this does not. On the other lanes it equals total."
+                    },
                     "withheld": {
                       "type": "array",
-                      "description": "Every lane item the admission ladder refuses, with its reason. Bounded at 200 rows; lane_total counts past the cap, and the one item that appears in neither this array nor items is one released after a push and still settling.",
+                      "description": "Every item the lane does not offer, with its reason: on the issue lane an actionable issue, on the reviewer and ci_queue lanes a pull request. Bounded at 200 rows; lane_total and actionable_total count past the cap. An issue released after a push and still settling is listed here as settled_after_push when nothing else refuses it first.",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -28061,7 +28096,7 @@
                           },
                           "reason": {
                             "type": "string",
-                            "description": "The admission ladder's refusal code (open_pr_claim, tracker, in_flight, cooldown, disabled_repo, ...)."
+                            "description": "Why the issue is not offered: the admission ladder's refusal code (open_pr_claim, tracker, in_flight, cooldown, disabled_repo, ...), a standing label (blocked, needs_human, meta_tracker, partially_addressed), role_mismatch, settled_after_push, or an accounting code for a board row that is not workable (closed_row, unreadable_row, duplicate_row, unclassified)."
                           },
                           "filtered": {
                             "type": "string",
@@ -28073,7 +28108,7 @@
                           },
                           "detail": {
                             "type": "string",
-                            "description": "The ladder's full one-line English for the refusal."
+                            "description": "The one-line English for the refusal: the ladder's for its own codes, the lane vocabulary's for the lane reasons."
                           },
                           "claim_url": {
                             "type": "string",

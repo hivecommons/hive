@@ -778,7 +778,15 @@ between. Two mechanisms close that gap
   ([#25966](https://github.com/hivecommons/hive/issues/25966)). A closed issue is left to the supersession
   sweep, held / `do-not-merge` PRs are skipped, a PR already carrying the
   sweep's `<!-- hive:duplicate-fix -->` marker is never written to again,
-  and at most 10 writes are made per pass. A stage-074 **adoption pair** is
+  and at most 10 writes are made per pass. A later PR that also closes an
+  issue the keeper does not is not a duplicate either: closing it would drop
+  the only fix for that other issue, so the sweep leaves it completely
+  alone — no comment, no label, no close — and logs one line for the pair;
+  two PRs that close exactly the same issues resolve exactly as above
+  ([#26308](https://github.com/hivecommons/hive/issues/26308): on
+  hivecommons/quorum, the later of two same-issue PRs was also the only fix
+  for a second issue, and closing it as a duplicate left that issue with
+  no fix). A stage-074 **adoption pair** is
   not a duplicate: the App PR whose body says `Supersedes #<original>`
   carries the original's commits and closes it when it merges, so neither
   side of the pair is closed as a duplicate of the other

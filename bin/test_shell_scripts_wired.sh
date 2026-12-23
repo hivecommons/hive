@@ -142,6 +142,8 @@ corpus_sources=(
   "${ROOT}"/bin/test_*.sh
   "${ROOT}"/bin/*.test.sh
   "${ROOT}"/bin/*.test.js
+  # bin/lib suites run in CI too (`node --test bin/lib/*.test.js`, #24949).
+  "${ROOT}"/bin/lib/*.test.js
   "${ROOT}/dashboard/test"/*
 )
 shopt -u nullglob
