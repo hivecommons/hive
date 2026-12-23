@@ -2910,10 +2910,16 @@ func (a Artifact) AggregateForBody(repo string, number int, headSHA, bodyDigest 
 	var fallback Aggregate
 	var haveFallback bool
 	for _, item := range a.Items {
-		item = item.Normalize()
+		// Match on identity first. Normalize rewrites only the routing
+		// verdict, never the repo, number or head, and it is the expensive
+		// step (a risk-term scan over every reason and finding): running it
+		// on every aggregate in the artifact for every lookup made one review
+		// queue rebuild cost (open PRs x recorded aggregates) scans
+		// (hivecommons/hive#26188).
 		if item.Number != number || strings.TrimSpace(item.Repo) != wantRepo || !SameHeadSHA(item.HeadSHA, wantSHA) {
 			continue
 		}
+		item = item.Normalize()
 		if wantBody != "" && strings.TrimSpace(item.BodyDigest) == wantBody {
 			return item, true
 		}

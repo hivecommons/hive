@@ -126,11 +126,17 @@ func (s *Store) Decide(raw config.IntegrationOrchestrationConfig, in Input) (Dec
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	unlock, err := s.writerLock()
-	if err != nil {
-		return Decision{Allowed: cfg.Mode != config.IntegrationEnforce, WouldBlock: true, Reason: "durable admission fencing unavailable"}, err
+	// Only a call that can append a reservation takes the journal's file lock
+	// (and with it the replay of other writers' records). Every other call is
+	// a read: it is answered from the state already folded in memory, so an
+	// admission check costs no file I/O however many issues and callers ask.
+	if in.Reserve && cfg.Mode == config.IntegrationEnforce {
+		unlock, err := s.writerLock()
+		if err != nil {
+			return Decision{Allowed: false, WouldBlock: true, Reason: "durable admission fencing unavailable"}, err
+		}
+		defer unlock()
 	}
-	defer unlock()
 	intent, found := s.intents[in.Key]
 	block := func(reason string) {
 		if !out.WouldBlock {
@@ -285,7 +291,7 @@ func (s *Store) Decide(raw config.IntegrationOrchestrationConfig, in Input) (Dec
 	}
 	r := Reservation{Key: in.Key, Claim: in.Claim, ClaimGeneration: in.ClaimGeneration, IntentGeneration: intent.Generation, ExpiresAt: expires,
 		RunnerMinutes: cfg.AdmissionRunnerMinutes, Jobs: cfg.AdmissionJobs}
-	err = s.appendLocked(Event{Version: SchemaVersion, ID: fmt.Sprintf("reserve/%s/%s/%d/%d", in.Key, in.Claim, in.ClaimGeneration, in.Now.UnixNano()), At: in.Now, Reservation: &r})
+	err := s.appendLocked(Event{Version: SchemaVersion, ID: fmt.Sprintf("reserve/%s/%s/%d/%d", in.Key, in.Claim, in.ClaimGeneration, in.Now.UnixNano()), At: in.Now, Reservation: &r})
 	return out, err
 }
 
