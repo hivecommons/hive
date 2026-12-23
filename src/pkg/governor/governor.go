@@ -1295,11 +1295,8 @@ func (g *Governor) AgentEligibleForCELKick(agentName string) bool {
 	defer g.mu.RUnlock()
 
 	// Cadence-pause: an agent paused by the current mode is never kicked.
-	for key, cadence := range g.state.Cadences {
-		cadenceAgent, _ := config.SplitCadenceTargetKey(key)
-		if (cadence.Agent == agentName || cadenceAgent == agentName) && cadence.Paused {
-			return false
-		}
+	if g.agentPausedByModeLocked(agentName) {
+		return false
 	}
 
 	// On-demand and non-kick-channel agents are never governor/event-kicked.
