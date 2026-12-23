@@ -118,7 +118,7 @@ func hiveReworkSkipSweeps(s *Server) {
 func hiveReworkLane(t *testing.T, s *Server) (map[int]clankerRoleWorkItem, map[int]clankerRoleWorkWithheld, []int) {
 	t.Helper()
 	s.laneSnapshots().invalidate()
-	items, withheld := s.clankerUnclaimedLane(context.Background(), "scanner")
+	items, withheld, _ := s.clankerUnclaimedLane(context.Background(), "scanner")
 	byNumber, held, order := map[int]clankerRoleWorkItem{}, map[int]clankerRoleWorkWithheld{}, []int{}
 	for _, it := range items {
 		byNumber[it.Number] = it
@@ -445,7 +445,7 @@ func TestHiveAuthoredReworkCannotPushIsNotOfferedAndSaysWhy(t *testing.T) {
 	hub.fixPushLevels[strings.ToLower(oneFixerRepo)+"\x00"+strings.ToLower(oneFixerFarm)] = fixPushLevelEntry{canPush: false, level: "read", at: time.Now()}
 	hub.fixPushLevelsMu.Unlock()
 	s.laneSnapshots().invalidate()
-	lane, _ := s.clankerUnclaimedLane(context.Background(), "scanner")
+	lane, _, _ := s.clankerUnclaimedLane(context.Background(), "scanner")
 	kept, withheld := s.withoutUnpushableHiveRework(oneFixerFarm, lane, nil)
 	for _, it := range kept {
 		if it.Number == hiveReworkRedCheck {
@@ -801,5 +801,44 @@ func TestHiveAuthoredReworkStaleHumanChangeRequestNotHandedToRelay(t *testing.T)
 				}
 			}
 		})
+	}
+}
+
+// hivecommons/hive#26533 (hivecommons/quorum#333, 2026-12-23): a
+// hive-authored PR at 070 whose pushed head went into conflict read
+// push.state "pushed" for ten hours, and the lane withheld it as "CI is still
+// running on the head". A conflict is not settled by CI or a re-review, so the
+// row is rework a free worker should be offered.
+func TestHiveAuthoredReworkLaneVerdictOffersAPushedHeadThatConflicts(t *testing.T) {
+	s, _ := hiveReworkTestServer(t, nil)
+	pushedAt := time.Now().Add(-10 * time.Hour)
+	base := StageTrackerItem{Kind: "pr", Repo: oneFixerRepo, Number: 27000, Author: hiveReworkBot, AuthorKind: authorKindHive,
+		Head: "abc", Stage: stagelabels.Fixing.Number(), Reason: "label:needs-rebase", Labels: []string{"needs-rebase"},
+		Rebase: &StageTrackerRebase{Attempt: 1, Max: 2},
+		Push:   &StageTrackerPush{State: pushStatePushed, Login: hiveReworkBot, Sha: "abc", Since: &pushedAt, Next: pushNextCI}}
+	verdict := func(mutate func(*StageTrackerItem)) authorOwnedLaneVerdict {
+		it := base
+		mutate(&it)
+		return s.authorOwnedReworkLaneVerdict(it, "scanner", s.stageTrackerPresence(), s.clankerLaneClaims())
+	}
+	// The incident row: conflicting, pushed ten hours ago, no checks running.
+	if v := verdict(func(*StageTrackerItem) {}); !v.admitted {
+		t.Fatalf("a pushed head that conflicts with its base was withheld: %+v, want admitted", v)
+	}
+	// What the lane must keep holding.
+	for name, mutate := range map[string]func(*StageTrackerItem){
+		"pushed head with a red check and no conflict": func(it *StageTrackerItem) {
+			it.Reason, it.Labels, it.Rebase = "check-failing:unit", nil, nil
+		},
+		"conflicting head whose checks still run": func(it *StageTrackerItem) {
+			it.CIActivity = &StageTrackerActivity{Head: "abc", State: "running"}
+		},
+		"conflicting head with same-head checks running again": func(it *StageTrackerItem) {
+			it.Push = &StageTrackerPush{State: pushStateChecking, Sha: "abc", Next: pushNextCI}
+		},
+	} {
+		if v := verdict(mutate); v.admitted || v.withheldReason != withheldReasonInFlight || v.detail != stageTrackerAdoptHeldCI {
+			t.Errorf("%s: verdict %+v, want withheld in_flight with %q", name, v, stageTrackerAdoptHeldCI)
+		}
 	}
 }

@@ -1462,8 +1462,8 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
      an attempt still waiting for that kick is not failed at that deadline;
      one no kick carries ends after 8× the timeout from routing); one
      with no push by then counts as failed and the next attempt is
-     dispatched (the row reads "Rebasing · attempt 1/2 · waiting for
-     scanner 12m" meanwhile). Once both attempts are spent the adoption
+     dispatched (the row reads "Rebase queued · attempt 1/2 · waiting for
+     scanner 12m" meanwhile, until a worker is handed the attempt, then "Rebasing"). Once both attempts are spent the adoption
      supersedes at once instead of waiting out the dwell (#16023).
    - `reason=in-place-stalled` (always `mode=supersede`) — second takeover:
      an in-place-adopted head sat unchanged for the 074 dwell (3h) with CI

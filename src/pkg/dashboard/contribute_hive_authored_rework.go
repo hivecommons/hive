@@ -245,7 +245,7 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 	if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.Head, it.Title, it.URL); held {
 		return authorOwnedLaneVerdict{withheldReason: row.Reason, detail: row.Detail}
 	}
-	if hold := stageTrackerAuthorOwnedLaneHold(it); hold != "" {
+	if hold := hiveAuthoredReworkLaneHold(it); hold != "" {
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: hold}
 	}
 	if it.Deferral != nil {
@@ -279,6 +279,22 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: hold}
 	}
 	return authorOwnedLaneVerdict{admitted: true}
+}
+
+// hiveAuthoredReworkLaneHold is stageTrackerAuthorOwnedLaneHold for the hive's
+// own PR, with one difference: a "pushed" head that conflicts with its base
+// does not hold the row. At 070 the push pill reads "pushed" until the head
+// changes (stageTrackerPushSettling), and no CI run or re-review ends a
+// conflict, so holding on it kept a conflicting PR from every worker for as
+// long as nobody pushed (hivecommons/hive#26533). Checks still running on
+// the head, same-head checks running again (push state "checking"), a rework
+// its lane holds and a maintainer's hold apply as before.
+func hiveAuthoredReworkLaneHold(it StageTrackerItem) string {
+	if it.Push != nil && it.Push.State == pushStatePushed && stageTrackerReworkDefects(it).Conflicting {
+		// it is a copy: the caller's row keeps its push.
+		it.Push = nil
+	}
+	return stageTrackerAuthorOwnedLaneHold(it)
 }
 
 // hiveAuthoredReworkPushRefusal says why login may not be handed a

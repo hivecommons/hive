@@ -68,6 +68,9 @@ type clankerLaneSnapshot struct {
 	builtAt  time.Time
 	items    []clankerRoleWorkItem
 	withheld []clankerRoleWorkWithheld
+	// actionableTotal is the board's own count of actionable rows the lane
+	// accounts for (items + withheld, clankerIssueLaneItems).
+	actionableTotal int
 }
 
 // clankerLaneSnapshotSlot is one role's snapshot and the build replacing it.
@@ -245,8 +248,8 @@ func (s *Server) laneBuildContext() context.Context {
 // issueLaneSnapshot returns the shared snapshot of role's issue lane.
 func (s *Server) issueLaneSnapshot(ctx context.Context, role string) (*clankerLaneSnapshot, bool) {
 	return s.laneSnapshots().get(ctx, role, func() *clankerLaneSnapshot {
-		items, withheld := s.clankerUnclaimedLane(s.laneBuildContext(), role)
-		return &clankerLaneSnapshot{items: items, withheld: withheld}
+		items, withheld, actionable := s.clankerUnclaimedLane(s.laneBuildContext(), role)
+		return &clankerLaneSnapshot{items: items, withheld: withheld, actionableTotal: actionable}
 	})
 }
 
