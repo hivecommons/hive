@@ -3522,7 +3522,11 @@ func TestDelegatedSupersedeRefusesPersonAuthoredPR(t *testing.T) {
 				t.Fatalf("adopted a person's PR: pulls=%v refs=%v added=%v", h.adopt.pulls, h.adopt.refs, h.api.added)
 			}
 			rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7))
-			if rec.AdoptionBlocked("aaa") != stagelabels.AdoptBlockedAuthorPerson {
+			want := stagelabels.AdoptBlockedReleasedToWorkers
+			if tc.human {
+				want = stagelabels.AdoptBlockedAuthorPerson
+			}
+			if rec.AdoptionBlocked("aaa") != want {
 				t.Fatalf("refusal not recorded for the tracker: %+v", rec)
 			}
 			if !slices.Contains(h.api.removed, delegatedecision.LabelAdoptSupersede) {

@@ -26391,7 +26391,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const tip = rb.exhausted
           ? 'hive rebased this PR ' + rb.max + ' times and GitHub still reports conflicts' + (rb.head ? ' on ' + rb.head : '') + '. A person has to resolve it (or Adopt into fresh branch / Close as superseded from the row menu).'
           : "hive's fixer is rebasing this PR onto its base branch and resolving conflicts (attempt " + rb.attempt + ' of ' + rb.max + '). A pushed head that is still conflicting is the next attempt.';
-        return { state: rb.exhausted ? 'rebase-failed' : 'rebasing', word: rb.text, detail: '', tip, cue: rb.exhausted ? 'waiting' : 'running', until: 0 };
+        const queued = !rb.exhausted && String(rb.text).indexOf('Rebase queued') === 0;
+        return { state: rb.exhausted ? 'rebase-failed' : 'rebasing', word: rb.text, detail: '', tip: queued ? 'This PR conflicts with its base branch and no worker has the rebase yet (attempt ' + rb.attempt + ' of ' + rb.max + ').' : tip, cue: rb.exhausted || queued ? 'waiting' : 'running', until: 0 };
       }
       const cover = stageTrackerCoveringPR(item);
       const src = cover && cover.merge_gate && cover.merge_gate.state ? cover : item;
@@ -26865,10 +26866,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!a) return '';
       // Guarded: the test harnesses load helpers by name.
       if (typeof stageTrackerAdoptionQueued === 'function' && stageTrackerAdoptionQueued(item)) return STAGE_TRACKER_ADOPTION_QUEUED_CHIP;
+      // The server says who holds a released PR and until when.
+      if (a.pill) return String(a.pill);
       if (stageTrackerAdoptNowOffered(item)) return STAGE_TRACKER_ADOPT_LABEL;
       if (a.blocked_by) {
         switch (a.blocked_by) {
-          case 'author-is-person': return 'author-owned';
+          case 'author-is-person': return 'waiting on ' + (a.author ? '@' + a.author : 'author');
+          case 'released-to-workers': return 'not on offer yet';
           case 'author-is-maintainer': return 'maintainer-owned';
           case 'operator-admission': return 'contributor-managed';
           // A fork head the hive cannot finish on the fork: not adopted in
@@ -26901,7 +26905,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerAdoptionChipHtml(item) {
       // The offer is the one adopt pill; the words below describe a
       // different fact (why the row waits) and keep the warn tint.
-      if (stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
+      // A released PR needs nobody's click: its pill says who holds it, Adopt
+      // now stays in the row menu, and it steps aside for a real human gate.
+      const released = !!(item && item.adoption && item.adoption.pill);
+      if (released && typeof stageTrackerItemNeedsHuman === 'function' && stageTrackerItemNeedsHuman(item)) return '';
+      if (!released && stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
       const tip = stageTrackerAdoptionTip(item);
       if (!tip) return '';
       const cls = 'ham-badge ham-badge-adoption';

@@ -2801,6 +2801,20 @@ const AdoptBlockedOperatorAdmission = "operator-admission"
 // offline, so the hive asks the author instead (hivecommons/hive#15202).
 const AdoptBlockedAuthorPerson = "author-is-person"
 
+// AdoptBlockedReleasedToWorkers is the AdoptBlockedBy reason for a due
+// adoption of a hive owner's pull request that the owner's own worker opened
+// (author kind clanker). Nobody pushed it by hand, so it is not a person's; the
+// hive still opens no copy of it, because the shared worker lane carries the
+// rework on the pull request itself (hivecommons/hive#26488).
+const AdoptBlockedReleasedToWorkers = "released-to-workers"
+
+// AdoptBlockedOwnersPR reports a refusal recorded for a hive owner's or a
+// person's pull request: terminal for the request that asked, whichever of the
+// two reasons it carries.
+func AdoptBlockedOwnersPR(reason string) bool {
+	return reason == AdoptBlockedAuthorPerson || reason == AdoptBlockedReleasedToWorkers
+}
+
 // AdmittedByOperatorApprovalPrefix prefixes AdmittedBy when the admission
 // came from a person's Approve: "operator-approval:octocat".
 const AdmittedByOperatorApprovalPrefix = "operator-approval:"

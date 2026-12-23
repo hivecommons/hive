@@ -257,7 +257,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// Do not infer a human takeover request from an author wait. A
 		// recorded author-person ownership policy gets neutral ownership
 		// wording; explicit adoption actions and provenance stay separate.
-		personRefused := hasRec && it.Kind == "pr" && rec.AdoptionBlocked(it.Head) == stagelabels.AdoptBlockedAuthorPerson
+		personRefused := hasRec && it.Kind == "pr" && stagelabels.AdoptBlockedOwnersPR(rec.AdoptionBlocked(it.Head))
 		if personRefused || (stage == stagelabels.ReturnedToContributor && it.Kind == "pr" && it.AuthorKind != authorKindHuman) {
 			if it.Adoption = stageTrackerAdoption(*it, rec, hasRec, presence, maintainerPolicy, adoptionClock, now, s.stageTrackerPoolOffered(*it)); it.Adoption != nil {
 				it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
@@ -313,7 +313,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// the operator's offer instead of leaving it saying Adopt now
 			// cannot take the head over (hivecommons/hive#24311).
 			forkBlocked := it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused
-			if it.Adoptable && !pushed && !it.AdoptionQueued && !it.Adopted && (it.Adoption == nil || forkBlocked) {
+			if it.Adoptable && !pushed && !it.AdoptionQueued && !it.Adopted && !personRefused && (it.Adoption == nil || forkBlocked) {
 				if offer := stageTrackerAdoptRowOffer(*it, rec, hasRec, presence, adoptionClock, maintainerPolicy, now); offer != nil {
 					it.Adoption = offer
 					it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
@@ -758,6 +758,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.applyDecidedProjection(resp.Items, now)
 	applyRebaseAttempts(resp.Items, now)
 	s.applyRebaseMergeFollowThrough(resp.Items, now)
+	deferralSuccessors := stageTrackerDeferralSuccessors(resp.Items, qualifyRepo)
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		if it.Kind != "pr" {
@@ -797,11 +798,14 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			stageTrackerApplyReviewClaim(it.ReviewActivity, claim, now)
 		}
 		activityItem.CIActivity, activityItem.ReviewActivity = it.CIActivity, it.ReviewActivity
-		activityItem.Deferral = stageTrackerDeferralFor(&activityItem, deferrals, status.GitHubBaseURL)
+		deferralNote := ""
+		activityItem.Deferral, deferralNote = stageTrackerReviewDeferral(stageTrackerDeferralFor(&activityItem, deferrals, status.GitHubBaseURL), activityItem.Repo, deferralSuccessors, adoptionClock.GraceOnline, now)
 		stageTrackerApplyCodeActivity(&activityItem, dispatchState, status, now)
 		stageTrackerApplyRemediation(&activityItem, dispatchState, status, stageTrackerFixerAgent(cfg), now)
+		stageTrackerNoteDeferral(&activityItem, deferralNote)
 		it.CodeActivity, it.Remediation, it.Deferral, it.ReviewActivity, it.DisplayColumn, it.Caption = activityItem.CodeActivity, activityItem.Remediation, activityItem.Deferral, activityItem.ReviewActivity, activityItem.DisplayColumn, activityItem.Caption
 		stageTrackerApplyReworkOwedBy(it)
+		s.stageTrackerApplyRelease(it, activityItem.Repo, now)
 		stageTrackerApplyTrainQueuedCaption(it)
 		stageTrackerApplyReviewGateCaption(it)
 		s.stageTrackerApplyRealBlocker(it, activityItem.Repo)
