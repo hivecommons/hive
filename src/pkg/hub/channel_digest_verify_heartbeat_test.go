@@ -125,6 +125,35 @@ func TestHeartbeatSwitchNotSettledByDigestMismatch(t *testing.T) {
 	}
 }
 
+// A digest match is completion evidence only for a switch the spoke has
+// been told to make. A pod that already runs the channel's digest under
+// another tag must still be handed switch_to_tag, or its Deployment stays
+// on the old tag while the hub records it as following the channel (#26127).
+func TestHeartbeatSwitchNotSettledByDigestBeforeInstructionSent(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+	s := newHeartbeatHub()
+	seedTrackedChannelHive(t, "chanhive")
+	stableDigest := digestFor("feedbee")
+	stubChannelTargets(t, []ChannelTarget{{Channel: ReleaseChannelStable, Digest: stableDigest}})
+
+	rec := postHeartbeat(t, s, `{
+		"hive_id":"chanhive","primary_repo":"r",
+		"image_ref":"ghcr.io/hivecommons/hive:v4-latest",
+		"image_digest":"`+stableDigest+`",
+		"git_branch":"v4","git_hash":"abc1234","upgrading":false
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"switch_to_tag":"stable"`) {
+		t.Fatalf("the first beat must deliver switch_to_tag even when the digest already matches, got %s", rec.Body.String())
+	}
+	if got := armedSwitchTag(s, "chanhive"); got != ReleaseChannelStable {
+		t.Fatalf("heartbeatSwitchTag = %q, want the switch to stay armed until it has been sent", got)
+	}
+}
+
 // An unresolved channel (cold cache) must leave the tag check fully in
 // charge: the digest path yields, it never blocks a switch on a registry it
 // cannot reach.
