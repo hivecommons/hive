@@ -121,7 +121,8 @@ deliberate — there is no hub to auto-upgrade a standalone hive.
   | Tag | Release line | Moved by |
   |---|---|---|
   | `v5-latest` | `v5` | every green merge to `v5` |
-  | `v6-latest`, `candidate`, `edge` | `v6` | every green merge to `v6` |
+  | `v6-latest`, `candidate` | `v6` | every green merge to `v6` |
+  | `edge` | `v7` | every green merge to `v7` (v6 plus crux) |
   | `stable`, `latest` | `v6` | the stable-promotion workflow (`promote-stable.yml`), by digest, after the soak gate; promotion also re-points `latest` when `stable` already carries the soaked digest |
   | `v4-latest` | `v4` | every green merge to `v4` (maintenance line; publishes **no** channel) |
 
@@ -133,7 +134,7 @@ deliberate — there is no hub to auto-upgrade a standalone hive.
   `hive-mx:latest` is no longer written and stays frozen at its last v5 build.
   Prefer naming the channel or a digest anyway.
 
-  So `edge` is an **active-development `v6` build, not a newer `stable`** — see
+  So `edge` is an **active-development `v7` build, not a newer `stable`** — see
   [release-channels.md](../../../../docs/release-channels.md). A standalone hive
   on the supported line should track `stable` or `candidate` (or better, a
   digest resolved from one of them). `v4` is feature-frozen maintenance; moving

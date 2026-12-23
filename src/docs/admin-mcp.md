@@ -244,8 +244,8 @@ podman cp hive-admin-mcp-extract:/usr/local/share/hive/hive-admin-mcp ~/.local/b
 podman rm hive-admin-mcp-extract
 ```
 
-Use the image tag for the hive's own release line: `:edge` for v6 (today's v6
-publishing channel), `:stable` once v6 is promoted to stable, and so on. The
+Use the image tag for the hive's own release line: `:stable` or `:candidate` for
+v6 (`:edge` is published from v7), `:v5-latest` for v5, and so on. The
 binary warns when its build differs from the hub's, so matching lines keep them
 agreeing on the protocol.
 
