@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -35,7 +36,9 @@ import (
 //     so its bound is the claim itself; the pool's size is the grant's
 //     max_runners. The cap is not applied to the farm listing.
 //   - One pass per pull request: unchanged. A delivered verdict adds its
-//     label, which removes the row from the lane for everyone.
+//     label, which removes the row from the lane for everyone. The work file
+//     shows that label only minutes later, so the ruling is also recorded
+//     against its head (clanker_adjudication_ruling.go).
 //   - Closing: a farm outcome never closes a pull request, at any level.
 //     RECOMMEND-CLOSE records the recommendation and its label; closing stays
 //     with the in-pod adjudicator at level 6 or a person.
@@ -126,27 +129,55 @@ func (s *Server) adjudicationLaneDormantReason() string {
 // work file.
 var adjudicationRowsFunc = scheduler.ReviewerLaneRows
 
+// adjudicationLaneNotWrittenReason is what the listing and a refused claim say
+// between a hive's start and the first eval cycle that writes the work file.
+const adjudicationLaneNotWrittenReason = "the hive has not built the adjudication work list since it started: the first eval cycle writes it, and the lane fills on its own then"
+
 // adjudicationLane splits the lane into the rows a farm worker may claim and
-// the rows withheld from it, oldest first. ok is false when the work file
-// cannot be read. A dormant lane is empty.
-func (s *Server) adjudicationLane(now time.Time) (offerable []scheduler.ReviewerLaneRow, withheld []clankerRoleWorkWithheld, ok bool) {
+// the rows withheld from it, oldest first. A dormant lane is empty. The error
+// is scheduler.ErrReviewerLaneNotWritten while the hive has not written the
+// work file since it started, which callers answer as an empty lane
+// (hivecommons/hive#26530). Any other error is a real failure, logged here so
+// that the callers that only count (the demand, the claim sweep) leave a trace
+// of it too.
+func (s *Server) adjudicationLane(now time.Time) (offerable []scheduler.ReviewerLaneRow, withheld []clankerRoleWorkWithheld, err error) {
 	if s.adjudicationLaneDormantReason() != "" {
-		return nil, nil, true
+		return nil, nil, nil
 	}
-	rows, ok := adjudicationRowsFunc()
-	if !ok {
-		return nil, nil, false
+	rows, err := adjudicationRowsFunc()
+	if err != nil {
+		if !errors.Is(err, scheduler.ErrReviewerLaneNotWritten) && s.logger != nil {
+			s.logger.Error("[clanker-lane] adjudication work list unreadable",
+				"lane", string(clankerLaneAdjudication), "error", err)
+		}
+		return nil, nil, err
 	}
 	offerable, withheld = s.adjudicationLaneSplit(rows, func(repo string, number int) bool {
 		return scheduler.ReviewerLaneInPodOffered(repo, number, now)
 	})
-	return offerable, withheld, true
+	return offerable, withheld, nil
 }
 
 // adjudicationLaneSplit divides the lane's rows by whether the in-pod
 // adjudicator currently has them (inPod), keeping the lane's order.
+//
+// A pull request known to be closed is left out altogether, and one whose
+// listed head already has a verdict is withheld (hivecommons/hive#26540).
 func (s *Server) adjudicationLaneSplit(rows []scheduler.ReviewerLaneRow, inPod func(repo string, number int) bool) (offerable []scheduler.ReviewerLaneRow, withheld []clankerRoleWorkWithheld) {
 	for _, row := range rows {
+		if s.adjudicationPRClosed(row.Repo, row.Number, time.Now()) {
+			continue
+		}
+		if rec, ruled := s.adjudicationRuled(row.Repo, row.Number, row.HeadSHA); ruled {
+			withheld = append(withheld, clankerRoleWorkWithheld{
+				Repo: row.Repo, Number: row.Number, Title: row.Title,
+				Reason:   withheldReasonAdjudicated,
+				Filtered: withheldFilteredKey(withheldReasonAdjudicated),
+				Short:    withheldShortPhrase(AdmissionWithheldItem{Reason: withheldReasonAdjudicated}),
+				Detail:   adjudicationRuledSentence(rec),
+			})
+			continue
+		}
 		if inPod(row.Repo, row.Number) {
 			withheld = append(withheld, clankerRoleWorkWithheld{
 				Repo: row.Repo, Number: row.Number, Title: row.Title,
@@ -162,11 +193,15 @@ func (s *Server) adjudicationLaneSplit(rows []scheduler.ReviewerLaneRow, inPod f
 	return offerable, withheld
 }
 
-// adjudicationLaneItems builds the lane's role-work page.
-func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld, offerableTotal int, ok bool) {
-	offerable, withheld, ok := s.adjudicationLane(now)
-	if !ok {
-		return nil, nil, 0, false
+// adjudicationLaneItems builds the lane's role-work page. pending is true
+// when the page is empty because the work file has not been written yet.
+func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld, offerableTotal int, pending bool, err error) {
+	offerable, withheld, err := s.adjudicationLane(now)
+	if errors.Is(err, scheduler.ErrReviewerLaneNotWritten) {
+		return []clankerRoleWorkItem{}, []clankerRoleWorkWithheld{}, 0, true, nil
+	}
+	if err != nil {
+		return nil, nil, 0, false, err
 	}
 	claimRecords := s.clankerLaneClaims().claimRecords(role)
 	items = []clankerRoleWorkItem{}
@@ -196,7 +231,7 @@ func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (i
 	if withheld == nil {
 		withheld = []clankerRoleWorkWithheld{}
 	}
-	return items, withheld, len(offerable), true
+	return items, withheld, len(offerable), false, nil
 }
 
 // adjudicationLaneDemand is the lane's demand: the number of pull requests
@@ -204,8 +239,8 @@ func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (i
 // (a held item still needs the worker that holds it). It is the count an autoscaler sizes
 // the pool on, and it is what role-work reports as offerable_total.
 func (s *Server) adjudicationLaneDemand(now time.Time) int {
-	offerable, _, ok := s.adjudicationLane(now)
-	if !ok {
+	offerable, _, err := s.adjudicationLane(now)
+	if err != nil {
 		return 0
 	}
 	return len(offerable)
@@ -213,11 +248,16 @@ func (s *Server) adjudicationLaneDemand(now time.Time) int {
 
 // claimInAdjudicationLane resolves a claim's item against the lane. known is
 // false (with err set) when the work list could not be read, so the gone
-// decision never releases a claim on a failed read.
+// decision never releases a claim on a failed read. A list not written yet is
+// known=false with no err: a new claim is refused as not in the lane, and a
+// claim that outlived the restart is kept.
 func (s *Server) claimInAdjudicationLane(repo string, number int, now time.Time) (canonicalRepo, withheld string, inLane, known bool, err error) {
-	offerable, withheldRows, ok := s.adjudicationLane(now)
-	if !ok {
-		return "", "", false, false, fmt.Errorf("the adjudication work list could not be read")
+	offerable, withheldRows, err := s.adjudicationLane(now)
+	if errors.Is(err, scheduler.ErrReviewerLaneNotWritten) {
+		return "", "", false, false, nil
+	}
+	if err != nil {
+		return "", "", false, false, fmt.Errorf("adjudication work list unreadable: %w", err)
 	}
 	want := normalizeClankerLaneRepo(repo)
 	for _, row := range offerable {
@@ -246,14 +286,25 @@ func (st *clankerLaneClaimStore) liveAdjudicationClaimOn(repo string, number int
 }
 
 // adjudicationFarmClaimed is the predicate the scheduler's in-pod lane asks:
-// does a farm adjudicator hold repo#number right now.
+// does a farm adjudicator hold repo#number right now. A pull request a farm
+// verdict already settled, or one that closed, is left out of the in-pod list
+// the same way: that list is read from the same lagging work file.
 func (s *Server) adjudicationFarmClaimed(repo string, number int) bool {
 	claims := s.clankerLaneClaims()
 	if claims == nil {
 		return false
 	}
-	_, held := claims.liveAdjudicationClaimOn(repo, number)
-	return held
+	if _, held := claims.liveAdjudicationClaimOn(repo, number); held {
+		return true
+	}
+	if s.adjudicationPRClosed(repo, number, time.Now()) {
+		return true
+	}
+	if _, recorded := claims.ruling(s.canonicalLaneRepo(repo), number); !recorded {
+		return false
+	}
+	_, ruled := s.adjudicationRuled(repo, number, s.adjudicationListedHead(repo, number))
+	return ruled
 }
 
 // reviewAdjudicationConflict enforces that a pull request is never under
@@ -470,17 +521,21 @@ func (s *Server) deliverAdjudicationVerdict(ctx context.Context, repo string, nu
 	if d := gh.WritebackAllowed(repo, item, writeback.KindVerdictLabel, "adjudication verdict: "+v.Outcome); !d.Allowed {
 		return fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
 	}
-	if err := gh.CreateIssueComment(ctx, repo, number, v.Comment); err != nil {
-		return fmt.Errorf("recording the verdict comment: %w", err)
+	// An empty comment is a verdict whose comment is already posted and whose
+	// labels are being finished.
+	if v.Comment != "" {
+		if err := gh.CreateIssueComment(ctx, repo, number, v.Comment); err != nil {
+			return fmt.Errorf("recording the verdict comment: %w", err)
+		}
 	}
 	if len(v.AddLabels) > 0 {
 		if err := gh.AddLabels(ctx, repo, number, v.AddLabels); err != nil {
-			return fmt.Errorf("adding %s: %w", strings.Join(v.AddLabels, ", "), err)
+			return fmt.Errorf("%w: adding %s: %w", errAdjudicationLabelsFailed, strings.Join(v.AddLabels, ", "), err)
 		}
 	}
 	for _, label := range v.RemoveLabels {
 		if err := gh.RemoveLabel(ctx, repo, number, label); err != nil {
-			return fmt.Errorf("removing %s: %w", label, err)
+			return fmt.Errorf("%w: removing %s: %w", errAdjudicationLabelsFailed, label, err)
 		}
 	}
 	return nil
@@ -512,8 +567,32 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 		return nil, true
 	}
 	claim, held := s.clankerLaneClaims().liveClaim(role, repo, req.Number)
+	if !held {
+		// A worker whose claim lapsed learns that the head is settled, not
+		// that it should claim it again.
+		if rec, ruled := s.adjudicationRuled(repo, req.Number, s.adjudicationListedHead(repo, req.Number)); ruled {
+			s.refuseAdjudicationVerdict(w, r, role, repo, holder, req, adjudicationStatusRuled, withheldReasonAdjudicated, adjudicationRuledSentence(rec))
+			return nil, true
+		}
+	}
 	if !held || !strings.EqualFold(claim.Holder, holder) || claim.Source != string(clankerLaneAdjudication) {
 		jsonError(w, "an adjudication outcome is accepted only from the worker holding the live adjudication claim on this pull request; claim it first", http.StatusConflict)
+		return nil, true
+	}
+	// The pull request as it is now, before anything is written: a closed one
+	// gets no verdict, and a head gets exactly one (hivecommons/hive#26540).
+	open, head, err := s.adjudicationPullState(r.Context(), repo, req.Number)
+	if err != nil {
+		writeWorkerRouteFailure(w, r, http.StatusBadGateway, workerRouteReasonPullRequestUnreadable,
+			"the pull request could not be read from the forge, so no verdict was recorded and the claim is kept", err.Error(), 0)
+		return nil, true
+	}
+	if !open {
+		s.refuseAdjudicationVerdict(w, r, role, repo, holder, req, clankerLaneStatusItemGone, adjudicationRefusalClosed, adjudicationClosedSentence)
+		return nil, true
+	}
+	if rec, ruled := s.adjudicationRuled(repo, req.Number, head); ruled {
+		s.refuseAdjudicationVerdict(w, r, role, repo, holder, req, adjudicationStatusRuled, withheldReasonAdjudicated, adjudicationRuledSentence(rec))
 		return nil, true
 	}
 	// Whether this verdict may lift needs-human is decided here, at delivery,
@@ -528,17 +607,31 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return nil, true
 	}
+	ruling := clankerLaneRuling{HeadSHA: head, ListedHead: s.adjudicationListedHead(repo, req.Number), Outcome: verdict.Outcome, Holder: holder}
+	pending, unfinished, resumed := s.pendingAdjudicationVerdict(repo, req.Number, head)
+	if resumed {
+		// An earlier verdict on this head has its comment on the pull request
+		// and lacks its labels. That verdict stands; only the labels are left.
+		ruling, verdict = pending, unfinished
+	}
 	if err := s.deliverAdjudicationVerdict(r.Context(), repo, req.Number, verdict); err != nil {
+		if errors.Is(err, errAdjudicationLabelsFailed) {
+			s.recordAdjudicationRuling(repo, req.Number, ruling, verdict, true)
+		}
 		s.logger.Warn("[clanker-lane] adjudication verdict not delivered; claim kept",
 			"repo", repo, "number", req.Number, "holder", holder, "outcome", verdict.Outcome, "error", err)
 		jsonError(w, "the verdict was not fully recorded, so the claim is kept; when only the labels failed its comment is already on the pull request: "+err.Error(), http.StatusBadGateway)
 		return nil, true
 	}
+	s.recordAdjudicationRuling(repo, req.Number, ruling, verdict, false)
 	lifted := false
 	for _, label := range verdict.RemoveLabels {
 		if label == escalation.NeedsHumanLabel {
 			lifted = true
 		}
+	}
+	if lifted {
+		s.holdAdjudicatedStall(repo, req.Number, head, time.Now())
 	}
 	s.logger.Info("[clanker-lane] adjudication verdict delivered",
 		"repo", repo, "number", req.Number, "holder", holder, "outcome", verdict.Outcome,
@@ -549,6 +642,10 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 		"labels_removed":     verdict.RemoveLabels,
 		"closed":             false,
 		"needs_human_lifted": lifted,
+		"head_sha":           head,
+	}
+	if resumed {
+		answer["finished_earlier_verdict"] = true
 	}
 	if verdict.NeedsHumanKept != "" {
 		// Why the hold stayed, and what lifts it: a maintainer's

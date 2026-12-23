@@ -158,8 +158,9 @@
     }
 
     // The action row's buttons. A gated row offers the first verb its
-    // reasons determine (Approve, Decide…, Confirm safe, Release hold) plus
-    // Let hive decide, both with the gate's enable/disable reason. A row
+    // reasons determine (Approve, Confirm safe, Release hold, …) plus Let hive
+    // decide, or the next verb where delegation is the first or cannot act,
+    // both with the gate's enable/disable reason. A row
     // with no gate falls back to the inline lead the desktop row draws.
     function stageTrackerPhoneActionsHtml(item, ctx, nowMs, subRows, fallbackHtml) {
       const reasons = typeof stageTrackerHumanGateReasons === 'function' ? stageTrackerHumanGateReasons(item) : [];
@@ -167,7 +168,7 @@
         const verbs = stageTrackerHumanGateVerbs(reasons, item, []).filter(v => v.model || typeof stageTrackerGateAccepts !== 'function' || stageTrackerGateAccepts(item, v.id));
         const primary = verbs[0] || null;
         const delegate = verbs.find(v => v.id === 'decide:delegate') || null;
-        const chosen = [primary, delegate && (!primary || delegate.id !== primary.id) ? delegate : null].filter(Boolean);
+        const chosen = [primary, delegate && delegate !== primary ? delegate : verbs[1] || null].filter(Boolean);
         if (chosen.length) {
           const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(item) : '';
           return chosen.map((v, idx) => {

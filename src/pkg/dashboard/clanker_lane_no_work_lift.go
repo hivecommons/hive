@@ -64,6 +64,11 @@ func (rec clankerLaneNoWork) newSignal(now clankerLaneHeadSignals) string {
 			return "a reviewer asked for changes"
 		}
 	}
+	if len(was.Checks) == 0 && len(now.Checks) > 0 && now.Checks[0] == "failure" {
+		// The worker looked while CI still ran, so it never saw this red
+		// (hivecommons/hive#26488).
+		return "CI finished red after the worker looked"
+	}
 	if len(now.Checks) > 0 && len(was.Checks) > 0 && !slices.Equal(now.Checks, was.Checks) {
 		return "a check result changed"
 	}
@@ -137,10 +142,18 @@ func bundleAsksForChangesSince(bundle *evidence.Bundle, at time.Time) bool {
 // information about the head lifted it. A superseded report lifts only when
 // the head moves: its pull request is the hive's or the owner's to close.
 func (s *Server) standingNoWork(claims *clankerLaneClaimStore, repo string, number int, head string) (clankerLaneNoWork, bool) {
+	if s.simpleWorkflow() {
+		// A worker's "nothing to push" is one turn that moved nothing, not a
+		// hold: the loop guard counts it (workflow_simple.go).
+		return clankerLaneNoWork{}, false
+	}
 	repo = s.canonicalLaneRepo(repo)
 	rec, ok := claims.noWorkAtHead(repo, number, head)
 	if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded {
 		return rec, ok
+	}
+	if rec.Expired {
+		return clankerLaneNoWork{}, false
 	}
 	why := ""
 	pr, listed := s.listedPR(repo, number)
@@ -156,6 +169,12 @@ func (s *Server) standingNoWork(claims *clankerLaneClaimStore, repo string, numb
 		why = "a reviewer asked for changes"
 	}
 	if why == "" {
+		if at, owed := s.noWorkReleaseAt(repo, number, rec); owed && !claims.now().Before(at) {
+			if claims.expireNoWork(repo, number, rec) {
+				slog.Info("lane: nothing-to-change record expired, the pull request still needs work", "repo", repo, "pr", number, "head", rec.HeadSHA, "reports", max(rec.Reports, 1), "after", s.noWorkWindow(rec).String())
+			}
+			return clankerLaneNoWork{}, false
+		}
 		return rec, true
 	}
 	if claims.liftNoWork(repo, number, rec) {
@@ -203,7 +222,7 @@ func (st *clankerLaneClaimStore) noteNoWorkSeen(repo string, number int, rec cla
 func (st *clankerLaneClaimStore) publishNoWorkLocked() {
 	heads := make(map[string]string, len(st.noWork))
 	for key, rec := range st.noWork {
-		if rec.Outcome == clankerLaneOutcomeNoWorkNeeded {
+		if rec.Outcome == clankerLaneOutcomeNoWorkNeeded && !rec.Expired {
 			heads[key] = rec.HeadSHA
 		}
 	}

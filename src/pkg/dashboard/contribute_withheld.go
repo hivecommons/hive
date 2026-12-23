@@ -131,14 +131,58 @@ const (
 	// withheldReasonPRNoWorkNeeded: a fixer reported that the pull request
 	// needs no change at this head.
 	withheldReasonPRNoWorkNeeded = "pr_no_work_needed"
+
+	// The four standing-label refusals below were the silent half of the
+	// 2026-12-21 "board says actionable, lane says nothing" disagreement: an
+	// actionable issue wearing one of these labels is not work a contributor
+	// may take, but the lane's role-band matcher dropped it before the
+	// admission ladder ran, so it appeared in neither `items` nor `withheld`.
+	// They are named codes rather than one generic bucket so the operator (and
+	// the dashboard) can read the actual reason on the row.
+	//
+	// withheldReasonRoleMismatch: the issue is actionable but outside the asking
+	// role's band. The value is the filtered-map key the dispatcher counts the
+	// same refusal under.
+	withheldReasonRoleMismatch = filterRoleMismatch
+	// withheldReasonBlocked: the issue wears the `blocked` workflow label.
+	withheldReasonBlocked = "blocked"
+	// withheldReasonNeedsHuman: the issue waits on a person (`needs-human`).
+	withheldReasonNeedsHuman = "needs_human"
+	// withheldReasonMetaTracker: the issue is a standing tracker
+	// (`meta-tracker`); its children carry the work.
+	withheldReasonMetaTracker = "meta_tracker"
+	// withheldReasonPartiallyAddressed: the hive marked the issue
+	// partially-addressed, so the remainder is a person's decision.
+	withheldReasonPartiallyAddressed = "partially_addressed"
+	// withheldReasonSettledAfterPush: the item was released after a push and
+	// its head has not moved, so CI/review own it until the settle window
+	// lapses. It is named rather than dropped so the lane stays exhaustive.
+	withheldReasonSettledAfterPush = "settled_after_push"
+	// The four accounting codes below never describe a real refusal. They
+	// exist so a raw actionable row that cannot become an item still lands in
+	// `withheld` instead of vanishing: the lane is exhaustive over the board's
+	// actionable set by construction.
+	//
+	// withheldReasonClosedRow: the board counted a row whose state is closed.
+	withheldReasonClosedRow = "closed_row"
+	// withheldReasonUnreadableRow: the row could not be decoded or carries no
+	// usable identity.
+	withheldReasonUnreadableRow = "unreadable_row"
+	// withheldReasonDuplicateRow: the same item was enumerated twice.
+	withheldReasonDuplicateRow = "duplicate_row"
+	// withheldReasonUnclassified: the ladder neither offered nor refused the
+	// candidate (an undecodable shape a future gate introduced). Counted, not
+	// dropped, so the totals still add up.
+	withheldReasonUnclassified = "unclassified"
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
 // reads in the Withheld section. Kept beside the constants so a new reason
 // cannot ship without its prose, and exported through the API so the UI never
 // has to carry a second copy of this vocabulary (the #6902 "one admission path"
-// rule applies to the WORDS as much as to the decisions).
-var withheldReasonLabels = map[string]string{
+// rule applies to the WORDS as much as to the decisions). The role-work lane's
+// own reasons come from laneWithheldReasons.
+var withheldReasonLabels = withLaneReasons(map[string]string{
 	contributorAdmissionReasonOpenPRClaim:       "An open pull request already claims this issue",
 	contributorAdmissionReasonOpenPRLinked:      "An open pull request already links this issue (claim skipped)",
 	contributorAdmissionReasonIssueClaim:        "Someone has claimed this issue; the claim expires on its own",
@@ -178,8 +222,9 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
 	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
 	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
+	withheldReasonAdjudicated:                   "An adjudicator already ruled on this head, so no other adjudicator is offered it until the head changes or the hive escalates it afresh",
 	withheldReasonInPodAdjudicator:              "The hive's own adjudicator was handed this pull request on its last kick; it is offered to a farm adjudicator if it is not ruled on within the hold window",
-}
+}, func(r laneWithheldReason) string { return r.label })
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
 // falling back to the raw code so an unlabelled future reason still renders as
@@ -201,7 +246,7 @@ func withheldReasonLabel(reason string) string {
 // label_skipped and workflow_blocked are named by the label itself instead
 // (withheldLabelTag); the entries here are their fallback for a row that did
 // not record which label matched.
-var withheldReasonTags = map[string]string{
+var withheldReasonTags = withLaneReasons(map[string]string{
 	contributorAdmissionReasonOpenPRClaim:       "Open PR covers it",
 	contributorAdmissionReasonOpenPRLinked:      "Open PR covers it",
 	contributorAdmissionReasonIssueClaim:        "Claimed by someone",
@@ -241,13 +286,14 @@ var withheldReasonTags = map[string]string{
 	withheldReasonPRSuperseded:                  "Reported superseded",
 	withheldReasonPRNoWorkNeeded:                "Nothing to push",
 	withheldReasonMergeTrainWaits:               "Merge train, not the front",
+	withheldReasonAdjudicated:                   "Already adjudicated",
 	withheldReasonInPodAdjudicator:              "In-pod adjudicator has it",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",
 	convergence.ReasonDependencyUnknown:    "Dependency unclear",
 	convergence.ReasonObserverUnavailable:  "Dependency unclear",
-}
+}, func(r laneWithheldReason) string { return r.tag })
 
 // withheldOtherTagPrefix starts the tag for a reason code this vocabulary does
 // not know ("Other: <code>"), so a future gate still renders a tag that can be
@@ -336,6 +382,9 @@ func withheldLabelTag(label string, hub config.HubConfig) string {
 // shadow-mode payload is filtered back down to exactly its historical
 // membership rather than inheriting the broader vocabulary above.
 func isConvergenceWithheldReason(reason string) bool {
+	if _, ok := laneWithheldReasons[reason]; ok {
+		return false
+	}
 	switch reason {
 	case contributorAdmissionReasonOpenPRClaim,
 		contributorAdmissionReasonOpenPRLinked,

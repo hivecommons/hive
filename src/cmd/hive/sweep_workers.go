@@ -243,8 +243,10 @@ func (b *boot) sweepJobs() []sweepJob {
 		{"dedupe_action", fixed(dedupeActionSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runDedupeActionSweepIfDue(ctx, gh, cfg, b.dashSrv, b.logger)
 		}},
-		{"overlap_label", fixed(overlapLabelSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
-			runOverlapLabelSweepIfDue(ctx, gh, b.dashSrv, nil, b.logger)
+		// Trial merges for the early head comparison (#26264): local git on
+		// a read-only mirror, no REST calls.
+		{"pr_overlap_trials", fixed(prOverlapTrialsInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
+			runPROverlapTrialsSweep(ctx, gh, cfg, b.logger)
 		}},
 		{"shared_ci_rerun", fixed(sharedCIRerunInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runSharedCIRerunSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
@@ -402,7 +404,7 @@ func (b *boot) startSweepWorkers() func() {
 	for i, job := range jobs {
 		wg.Add(1)
 		job.interval = apiBudgetPacedSweepInterval(job.interval)
-		go func() {
+		spawnBackgroundLoop(b.logger, "sweep-"+job.name, func() {
 			defer wg.Done()
 			var skipLog sweepBudgetSkipLog
 			runSweepWorker(ctx, job, firstDelays[i], b.sweepConfig.Load, func(d time.Duration) loopTicker { return realTicker{time.NewTicker(d)} }, time.Now, func(cfg *config.Config, attempt uint64) {
@@ -429,7 +431,7 @@ func (b *boot) startSweepWorkers() func() {
 				}
 				b.logger.Info("governor sweep complete", "sweep", job.name, "wall_s", time.Since(started).Seconds())
 			})
-		}()
+		})
 	}
 	return func() { cancel(); wg.Wait() }
 }

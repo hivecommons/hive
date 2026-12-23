@@ -37,7 +37,7 @@ func noWorkLaneTestServer(t *testing.T) *Server {
 // noWorkLane reads the scanner lane and indexes it by number.
 func noWorkLane(t *testing.T, s *Server) (offered map[int]clankerRoleWorkItem, withheld map[int]clankerRoleWorkWithheld) {
 	t.Helper()
-	items, rows, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	items, rows, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
 	offered, withheld = map[int]clankerRoleWorkItem{}, map[int]clankerRoleWorkWithheld{}
 	for _, it := range items {
 		offered[it.Number] = it
@@ -395,7 +395,7 @@ func TestNoWorkOutcomeWithholdsFixQueueItem(t *testing.T) {
 	if row := withheld[25813]; row.Reason != withheldReasonPRNoWorkNeeded || row.Title != "conflicting" {
 		t.Fatalf("withheld row = %+v, want pr_no_work_needed", row)
 	}
-	items, rows, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	items, rows, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
 	seen := 0
 	for _, it := range items {
 		if it.Number == 25813 {

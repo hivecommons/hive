@@ -126,8 +126,8 @@ func TestReviewerLaneOffersOnlyClaimableHeads(t *testing.T) {
 		t.Errorf("lane_total = %d, want len(items)+len(withheld) = %d",
 			resp.LaneTotal, len(resp.Items)+len(resp.Withheld))
 	}
-	if resp.LaneTotal != 4 || resp.Total != 4 {
-		t.Errorf("lane_total/total = %d/%d, want 4/4", resp.LaneTotal, resp.Total)
+	if resp.LaneTotal != 4 || resp.Total != 4 || resp.ActionableTotal != 4 {
+		t.Errorf("lane_total/total/actionable_total = %d/%d/%d, want 4/4/4", resp.LaneTotal, resp.Total, resp.ActionableTotal)
 	}
 
 	// (a) a judged head appears in withheld with a truthful reason.

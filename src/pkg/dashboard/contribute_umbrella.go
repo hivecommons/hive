@@ -43,7 +43,9 @@ func (h *ContributeWSHub) contributorExclusion(repoFull string, issue map[string
 	title, _ := issue["title"].(string)
 	body, _ := issue["body"].(string)
 	labels := stringSliceFromAny(issue["labels"])
-	if w, ok := pol.UmbrellaReason(title, labels, body, 0); ok {
+	// Simple workflow: an umbrella with no open child is work like any other.
+	// One with open children is in progress through them, and they are on offer.
+	if w, ok := pol.UmbrellaReason(title, labels, body, 0); ok && (!h.simpleWorkflow() || childrenFromIssueMap(issue).Open() > 0) {
 		return withheldReasonUmbrella, w
 	}
 	if !pol.Disabled && childrenFromIssueMap(issue).Open() > 0 {

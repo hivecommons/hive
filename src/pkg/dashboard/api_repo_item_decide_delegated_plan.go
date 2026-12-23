@@ -89,6 +89,10 @@ type delegatedDecisionPlan struct {
 	// Unchecked names what the plan did not read before it proposed an
 	// approval or a merge, so "as it is" is not read as a clean bill.
 	Unchecked string `json:"unchecked,omitempty"`
+	// Source is "board" when GitHub could not be read in time and the plan
+	// was built from the hive's own board instead; empty for a plan read
+	// live. Unchecked then says why and what was not read.
+	Source string `json:"source,omitempty"`
 	// Clankers is every contributor the hive can prove touched this item,
 	// newest first and one entry per contributor, so the dialog can show whose
 	// relays have already been on it (2026-12). It is computed per request and
@@ -179,13 +183,17 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 		case <-timer.C:
 			// The forge is slow or the pacer is holding the reads back: say
 			// so inside the budget instead of holding the dialog on a
-			// spinner. The gather goes on and fills the cache; the SPA asks
-			// again and joins it.
-			w.Header().Add("Server-Timing", delegatedPlanServerTiming(delegatedPlanCacheSlow, time.Since(start)))
+			// spinner. The gather goes on and fills the cache; a click is
+			// answered from the board meanwhile, and a prefetch (or a click
+			// on an item the board cannot preview) asks again and joins it.
 			if s.logger != nil {
 				s.logger.Info("decide-delegated plan: still reading past the preview budget", "repo", repoFull, "number", number, "type", itemType, "budget_ms", budget.Milliseconds(), "joined", joined)
 			}
-			writeDelegatedPlanFailure(w, delegatedPlanSlowFailure(repoFull, number, budget, time.Since(start), s.publicHiveName()))
+			if s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, fmt.Sprintf("the live read had not finished within %s", budget), start) {
+				return
+			}
+			w.Header().Add("Server-Timing", delegatedPlanServerTiming(delegatedPlanCacheSlow, time.Since(start)))
+			writeDelegatedPlanFailure(w, delegatedPlanSlowFailure(repoFull, number, budget, time.Since(start), s.publicHiveName(), flight.started))
 			return
 		case <-r.Context().Done():
 			return
@@ -194,6 +202,9 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 			failure := delegatedPlanFailureFor(err, repoFull, number, flight.attempts, time.Since(start), s.publicHiveName())
 			if s.logger != nil {
 				s.logger.Warn("decide-delegated plan failed", "repo", repoFull, "number", number, "type", itemType, "reason", failure.Reason, "attempts", flight.attempts, "retryable", failure.Retryable, "status", failure.status, "duration_ms", time.Since(start).Milliseconds(), "error", err)
+			}
+			if delegatedPlanBoardStandsIn(err) && s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, delegatedPlanBoardCause(err, failure), start) {
+				return
 			}
 			writeDelegatedPlanFailure(w, failure)
 			return
@@ -228,6 +239,9 @@ const (
 	delegatedPlanCacheMiss = "miss"
 	delegatedPlanCacheJoin = "join"
 	delegatedPlanCacheSlow = "slow"
+	// delegatedPlanCacheBoard: the live read was refused or too slow and the
+	// board answered (serveDelegatedPlanFromBoard).
+	delegatedPlanCacheBoard = "board"
 	// delegatedPlanPrefetchHeader marks the SPA's prefetch (log only).
 	delegatedPlanPrefetchHeader = "X-Hive-Prefetch"
 	// delegatedPlanRetries is how many more times the plan re-reads the
@@ -410,18 +424,28 @@ func delegatedPlanServerTiming(cache string, d time.Duration) string {
 	return fmt.Sprintf("decide_plan;desc=%q;dur=%.1f", cache, float64(d.Microseconds())/1000)
 }
 
+// delegatedDecideFn decides on a gathered input; the notes say how.
+type delegatedDecideFn func(ctx context.Context, in delegatedecision.Input) (delegatedecision.Decision, []string)
+
 // planDelegatedDecision runs the same gather + decide as
 // decideDelegatedOne and stops there: nothing is executed, commented,
 // audited or recorded.
 func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, number int, itemType string, mergerRole bool, req delegatedDecisionRequest) (*delegatedDecisionPlan, error) {
-	in, report, err := s.gatherDelegatedInputWith(ctx, repoFull, number, itemType, req, delegatedGatherOpts{readTimeout: delegatedPlanReadTimeout, optionalTimeout: delegatedPlanOptionalReadTimeout})
+	in, report, err := s.gatherDelegatedInputWith(ctx, repoFull, number, itemType, req, delegatedGatherOpts{readTimeout: delegatedPlanReadTimeout, optionalTimeout: delegatedPlanOptionalReadTimeout, trackerMaxAge: delegatedPlanBoardTTL})
 	if err != nil {
 		return nil, err
 	}
-	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: report.Unread}
 	// The blocker ledger, the orphaned-adoption check and the prior
 	// decision each read the item's comments: one listing serves all three.
-	comments := s.delegatedCommentsOnce(ctx, repoFull, number)
+	return s.delegatedPlanFromInput(ctx, in, report.Unread, s.delegatedCommentsOnce(ctx, repoFull, number), s.decideDelegated, itemType, mergerRole, req), nil
+}
+
+// delegatedPlanFromInput is the preview of the decision decide makes on in.
+// comments lists the item's comments; a lister that fails reads as an item
+// with none. It writes nothing.
+func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision.Input, unread []string, comments delegatedCommentsFn, decide delegatedDecideFn, itemType string, mergerRole bool, req delegatedDecisionRequest) *delegatedDecisionPlan {
+	repoFull, number := in.Repo, in.Number
+	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: unread}
 	if in.Kind == delegatedecision.KindIssue {
 		if b := s.delegatedBlocker(ctx, repoFull, number, delegatedCommentTextsFrom(comments())); b != nil && blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
 			held := len(holdLabels(in.Labels, s.delegateHiveID())) > 0
@@ -432,7 +456,7 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 					plan.Summary = "Hand the workflow change to `" + lane + "`."
 					plan.Why = "That lane can push workflow files in this repository."
 					plan.Consequences = []string{"Record the decision and unpark the issue.", "Route it to `" + lane + "` on the next scheduler pass."}
-					return plan, nil
+					return plan
 				}
 			}
 		}
@@ -448,7 +472,7 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 		}
 	} else {
 		var notes []string
-		d, notes = s.decideDelegated(ctx, in)
+		d, notes = decide(ctx, in)
 		plan.Notes = notes
 		if o, ok := s.delegatedOrphanedAdoptionFrom(ctx, repoFull, number, in, time.Now(), comments); ok {
 			d = o.decision("#" + strconv.Itoa(number))
@@ -486,7 +510,7 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 		kept = append(kept, alt)
 	}
 	plan.Alternatives = kept
-	return plan, nil
+	return plan
 }
 
 // delegatedPlanOptionName names the chosen option for the plan sentence.

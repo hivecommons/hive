@@ -35,25 +35,33 @@
     const STAGE_TRACKER_GATE_FOLD_QUERY = '(max-width: 1100px)';
     // The phone sheet's title for the folded verbs, before the row's ref.
     const STAGE_TRACKER_GATE_SHEET_TITLE = 'More ways to settle';
-    // Reason → verbs, in the order they stand on the pill. The same reason
+    // Reason → verbs (their order on the pill is the labels table below). The same reason
     // always offers the same verbs (the maintainer's "consistent way").
     const STAGE_TRACKER_GATE_VERBS = {
+      merge: ['decide:queue-merge', 'gate:request-changes', 'decide:delegate', 'gate:decide'],
       review: ['decide:approve', 'gate:request-changes', 'decide:delegate'],
       decision: ['gate:decide', 'decide:approve', 'decide:delegate'],
       sentinel: ['gate:confirm-sentinel', 'decide:delegate'],
       hold: ['release', 'decide:delegate'],
     };
-    const STAGE_TRACKER_GATE_ORDER = ['review', 'decision', 'sentinel', 'hold'];
+    const STAGE_TRACKER_GATE_ORDER = ['merge', 'review', 'decision', 'sentinel', 'hold'];
     const STAGE_TRACKER_GATE_PR_ONLY = ['decide:approve', 'gate:request-changes'];
     // The verb's label on the pill; "Approve" reads "Approve as-is" when the
     // gate is a decision (a GitHub approval of the head as it stands).
+    // The table's order is the one order the verbs stand in on every row,
+    // whatever reasons put them there (hivecommons/hive#26485): what lets the
+    // item go on, what sends it back, then who else answers. The server's
+    // stageTrackerHumanGateVerbOrder lists them the same way.
     const STAGE_TRACKER_GATE_LABELS = {
-      'decide:approve': 'Approve', 'gate:request-changes': 'Request changes…', 'decide:delegate': 'Let hive decide',
-      'gate:decide': 'Decide…', 'gate:confirm-sentinel': 'Confirm safe', release: 'Release hold',
+      'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…', 'decide:approve': 'Approve',
+      'gate:confirm-sentinel': 'Confirm safe', release: 'Release hold',
+      'gate:request-changes': 'Request changes…', 'decide:delegate': 'Let hive decide', 'gate:decide': 'Decide…',
     };
     const STAGE_TRACKER_GATE_APPROVE_AS_IS = 'Approve as-is';
     // What each verb posts, for the pill hover and the docs table.
     const STAGE_TRACKER_GATE_POSTS = {
+      'decide:queue-merge': 'Records your approval; the hive merges it on its next pass once CI is green.',
+      'decide:merge-now': 'Merges it now through the hive, credited to you.',
       'decide:approve': 'Posts a GitHub approval (/lgtm + /approve) on the current head.',
       'gate:request-changes': 'Posts your text as "/hive decision …" — the hive pushes a new head.',
       'decide:delegate': 'The hive decides for you under its policy and rails; recorded as your decision.',
@@ -67,8 +75,24 @@
     function stageTrackerGateIsPR(item) {
       return !!item && (item.via_pr ? 'pr' : item.kind) === 'pr';
     }
+    // Pure: the merge answer of a ready-for-human-merge row: approve and let
+    // the hive merge, or the person's own merge when the server refuses the
+    // first and offers the second (a breaking change, a branch to rebase).
+    // The server's own label and consequence win.
+    function stageTrackerGateMergeVerb(item) {
+      const d = item && item.decision_needed;
+      const opts = d && Array.isArray(d.options) ? d.options : [];
+      const of = id => opts.find(o => o && o.action === id) || null;
+      const queue = of('decide:queue-merge');
+      const now = of('decide:merge-now');
+      const own = !!queue && queue.enabled === false && !!now && now.enabled !== false;
+      const o = own ? now : queue;
+      return { id: own ? 'decide:merge-now' : 'decide:queue-merge', label: String((o && o.label) || ''), posts: String((o && o.consequence) || '') };
+    }
     // Pure: the reasons a person is owed on the row, each with the text the
     // status segment explains itself with. [] when nobody is owed anything.
+    //   merge    = ready for human merge (090, a manual-merge rule), with no
+    //              alert, hold or question in front of it; tip = why a person
     //   review   — the reviewer's verdict requires a human (review_activity
     //              human_decision on this head); tip = the reviewer's question
     //   decision — stage/085 (PR) or 045 (issue), or a needs-decision /
@@ -104,11 +128,20 @@
       // needs_human alone (triage needed, a human author's turn) is a
       // decision only where one can be recorded; elsewhere the row's lead
       // (Accept triage, Adopt) is the control.
-      const flagged = decisionStage || mods.indexOf('needs-decision') >= 0 || mods.indexOf('needs-human') >= 0 || (item.needs_human === true && !authorDCO && parked);
+      const labelled = decisionStage || mods.indexOf('needs-decision') >= 0 || mods.indexOf('needs-human') >= 0;
+      const flagged = labelled || (item.needs_human === true && !authorDCO && parked);
+      const sentinelOpen = !!item.sentinel_alert && !item.sentinel_notice;
+      const held = !!item.hold || mods.indexOf('hold') >= 0;
+      // An issue row drawn through its PR carries no needs_human of its own,
+      // so the PR's own human-merge fields decide.
+      const merge = pr && parked && !labelled && !asked && !sentinelOpen && !held && !!(item.manual_merge || item.human_merge_reason);
       // An unauthorized step and a structured blocker name the person owed
       // in their own pills (hive-bot-lacks-permission, Blocked · …); they
       // are not a decision anyone is asked for.
-      if (flagged && !String(item.unauthorized_step || '').trim() && !(item.blocker && String(item.blocker.short || '').trim())) {
+      if (merge && !String(item.unauthorized_step || '').trim() && !(item.blocker && String(item.blocker.short || '').trim())) {
+        const d = item.decision_needed || {};
+        out.push({ key: 'merge', tip: String(item.human_merge_reason_text || d.question || '').trim() || 'A person merges this one.' });
+      } else if (flagged && !String(item.unauthorized_step || '').trim() && !(item.blocker && String(item.blocker.short || '').trim())) {
         const d = item.decision_needed || {};
         const attention = typeof stageTrackerHumanAttentionOf === 'function' ? stageTrackerHumanAttentionOf(item) : null;
         const ask = typeof stageTrackerNeedsHumanAsk === 'function' ? stageTrackerNeedsHumanAsk(item) : null;
@@ -118,21 +151,45 @@
         // question is not a second reason.
         if (!(asked && out.length && (!tip || out[0].tip === tip))) out.push({ key: 'decision', tip: tip || 'A person\'s decision is owed.' });
       }
-      if (item.sentinel_alert && !item.sentinel_notice) {
+      if (sentinelOpen) {
         out.push({ key: 'sentinel', tip: typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : (typeof stageTrackerSentinelTip === 'function' ? stageTrackerSentinelTip(item) : 'Sentinel alert') });
       }
-      if (item.hold || mods.indexOf('hold') >= 0) {
+      if (held) {
         const tip = typeof stageTrackerHoldTip === 'function' ? stageTrackerHoldTip(item, Date.now()) : '';
         out.push({ key: 'hold', tip: tip || 'A hold label keeps the hive off this item until a person releases it.' });
+      }
+      // The ownership fallback (hivecommons/hive#26500): the row's ownership
+      // decision and its decision_needed are two more rule ladders that can
+      // say a person is owed something. A row the ownership pass marks your
+      // turn, or one whose decision has an enabled option, keeps at least
+      // the Decide control even when no stage rule above matched, so the
+      // pill and the server's human_gate cannot disagree. A row whose ask
+      // has its own pill (an unauthorized step, a structured blocker) keeps
+      // that pill instead.
+      if (!out.length && !String(item.unauthorized_step || '').trim() && !(item.blocker && String(item.blocker.short || '').trim())) {
+        // A row the server's gate already names a wait for — a nothing to
+        // change withhold names the hive's CI re-run (its wait is the ask's
+        // own pill; the server carves those rows out of its fallback too,
+        // stage_tracker_gate_ownership.go) — keeps that wait instead of a
+        // Decide control that would contradict the row's wording.
+        const server = typeof stageTrackerServerGate === 'function' ? stageTrackerServerGate(item) : null;
+        const waitedOn = !!(server && server.waiting_on && String(server.waiting_on.text || '').trim());
+        const own = item && item.ownership;
+        const dec = item && item.decision_needed;
+        const enabled = !!(dec && Array.isArray(dec.options) && dec.options.some(o => o && o.enabled));
+        if (!waitedOn && ((own && own.your_turn) || enabled)) {
+          const tip = String((own && own.your_turn && own.reason) || (dec && dec.question) || '').trim() || 'Hive says this is your turn.';
+          out.push({ key: 'decision', tip: tip });
+        }
       }
       out.sort((x, y) => STAGE_TRACKER_GATE_ORDER.indexOf(x.key) - STAGE_TRACKER_GATE_ORDER.indexOf(y.key));
       return out;
     }
     // A model reply's action id: `wf:` + the verb as the model declares it.
     const STAGE_TRACKER_GATE_MODEL_PREFIX = 'wf:';
-    // Pure: the verbs for a set of reasons — the union in reason order,
-    // de-duplicated, first label wins (so "Approve" on review + decision
-    // reads "Approve", and "Approve as-is" when the decision stands alone).
+    // Pure: the verbs for a set of reasons: their union, de-duplicated, in
+    // the one order of STAGE_TRACKER_GATE_LABELS ("Approve" on review +
+    // decision, "Approve as-is" when the decision stands alone).
     // modelVerbs are the bound workflow model's replies for the row's
     // state (hivecommons/hive#17620, RFC phase 4): they follow the built-in
     // verbs as `wf:<verb>`, each posting "/hive <verb>", skipping any whose
@@ -142,7 +199,10 @@
       // A row with no PR has no head to approve or send back; those verbs
       // belong to PR rows (or an issue drawn through its covering PR).
       const onPR = item == null || stageTrackerGateIsPR(item);
-      (reasons || []).forEach(r => (STAGE_TRACKER_GATE_VERBS[r.key] || []).forEach(id => { if (ids.indexOf(id) < 0 && (onPR || STAGE_TRACKER_GATE_PR_ONLY.indexOf(id) < 0)) ids.push(id); }));
+      const mergeVerb = (reasons || []).some(r => r.key === 'merge') ? stageTrackerGateMergeVerb(item) : null;
+      (reasons || []).forEach(r => (STAGE_TRACKER_GATE_VERBS[r.key] || []).map(id => id === 'decide:queue-merge' && mergeVerb ? mergeVerb.id : id).forEach(id => { if (ids.indexOf(id) < 0 && (onPR || STAGE_TRACKER_GATE_PR_ONLY.indexOf(id) < 0)) ids.push(id); }));
+      const order = Object.keys(STAGE_TRACKER_GATE_LABELS);
+      ids.sort((x, y) => order.indexOf(x) - order.indexOf(y));
       const onlyDecision = (reasons || []).length && reasons.every(r => r.key === 'decision');
       // A red or inconclusive head offers no approval or merge. Only a
       // failing blocking check turns the delegate verb into the author
@@ -163,7 +223,7 @@
       // no table, no narrowing (the shipped bundle always has them).
       const ciBlockedVerbs = typeof STAGE_TRACKER_CI_BLOCKED_VERBS !== 'undefined' ? STAGE_TRACKER_CI_BLOCKED_VERBS : [];
       const ciNudgeLabel = typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
-      const out = ids.map(id => ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }))
+      const out = ids.map(id => mergeVerb && id === mergeVerb.id ? { id, label: mergeVerb.label || STAGE_TRACKER_GATE_LABELS[id], posts: mergeVerb.posts || STAGE_TRACKER_GATE_POSTS[id] } : ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }))
         .filter(v => !(ciBlocked && ciBlockedVerbs.indexOf(v.id) >= 0))
         .map(v => {
           if (v.id !== 'decide:delegate') return v;
@@ -294,7 +354,10 @@
       // own lead actions, which only judge the viewer's write access.
       const dec = typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : (item && item.decision_needed ? { item } : null);
       const dn = dec && dec.item && dec.item.decision_needed;
-      const off = dn && Array.isArray(dn.options) ? dn.options.find(o => o && o.action === id && o.enabled === false) : null;
+      // Request changes… and Decide… post a direction, so on a merge row
+      // the server's word on Give direction is theirs too.
+      const acts = item && (item.manual_merge || item.human_merge_reason) && (id === 'gate:request-changes' || id === 'gate:decide') ? [id, 'decide:direction'] : [id];
+      const off = dn && Array.isArray(dn.options) ? dn.options.find(o => o && acts.indexOf(o.action) >= 0 && o.enabled === false) : null;
       if (off) return { enabled: false, why: String(off.reason_if_disabled || 'Not available on this row') };
       const lead = (leads || []).find(a => a && a.id === id);
       if (lead) return { enabled: lead.enabled !== false, why: lead.enabled === false ? String(lead.why || '') : '' };

@@ -173,8 +173,8 @@ func TestStageTrackerNoLiveHolderKeepsAuthorOwnedWording(t *testing.T) {
 	if it.Adoption == nil || it.Adoption.BlockedBy != stagelabels.AdoptBlockedAuthorPerson {
 		t.Fatalf("author-owned adoption line lost: %+v", it.Adoption)
 	}
-	if !strings.Contains(it.Caption, "author-owned") {
-		t.Fatalf("caption = %q, want the author-owned wording", it.Caption)
+	if !strings.Contains(it.Caption, "waiting on @clubanderson to push") {
+		t.Fatalf("caption = %q, want the waiting wording", it.Caption)
 	}
 	if it.CodeActivity == nil || strings.HasPrefix(it.CodeActivity.Caption, stageTrackerRemediatingWord) {
 		t.Fatalf("unheld 072 row reads remediating: %+v", it.CodeActivity)
