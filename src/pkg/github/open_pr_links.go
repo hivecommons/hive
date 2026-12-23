@@ -291,6 +291,19 @@ func openPRListingQuotaRefused(err error) bool {
 	return limited
 }
 
+// openPRListingDeferred reports whether the guard's listing failed only for
+// want of time or GitHub API budget: the pacing transport shed the request,
+// the critical reserve refused it (ErrAPIBudgetReserve matches ErrPacingShed),
+// or GitHub answered with a rate limit. The guard fails open either way — the
+// ledger-backed guards downstream stand — and below the critical floor every
+// repo's listing fails the same way, so a WARN per failure window fed the
+// repeated-error self-reporter 16 times in ten minutes on bluefin
+// (hivecommons/hive#26393). The same stand-down verifyCloseReadDeferred
+// already logs at Debug (hivecommons/hive#26290).
+func openPRListingDeferred(err error) bool {
+	return errors.Is(err, ErrPacingShed) || strings.Contains(err.Error(), pacingErrPrefix) || isRateLimitErr(err)
+}
+
 // buildOpenPRLinkIndex indexes prs by the issues their title/body close.
 // Only closing-keyword claims count: a `Refs #N` reference or a branch-name
 // heuristic is work-in-the-area, not "this PR is the fix".
@@ -361,8 +374,11 @@ func (c *Client) OpenPRLinkingIssue(ctx context.Context, repo string, number int
 // PR links the issue, or the listing failed — a transient listing failure
 // is retried first (listOpenPRsForGuard), and what still fails fails OPEN
 // with a warning: the ledger-backed guards downstream still stand, and a
-// flaky listing must not stall every claim in the hive. labels are the
-// issue's current labels as the caller read them (nil when unknown).
+// flaky listing must not stall every claim in the hive. A pacing or budget
+// refusal is the one failure that logs at Debug instead
+// (openPRListingDeferred, hivecommons/hive#26393): the hive is short of
+// budget, not broken. labels are the issue's current labels as the caller
+// read them (nil when unknown).
 func (c *Client) OpenPRLinkGuard(ctx context.Context, repo string, number int, labels []string) (OpenPRLink, bool) {
 	if c == nil || !c.SkipIssuesWithOpenPR() {
 		return OpenPRLink{}, false
@@ -371,13 +387,18 @@ func (c *Client) OpenPRLinkGuard(ctx context.Context, repo string, number int, l
 	if err != nil {
 		// A replayed failure was already warned about when it happened.
 		if c.logger != nil && !errors.Is(err, errOpenPRListingBackedOff) {
-			reason := "open-pr-listing-failed"
-			if errors.Is(err, context.DeadlineExceeded) {
-				reason = "open-pr-listing-timeout"
+			if openPRListingDeferred(err) {
+				c.logger.Debug("open-PR guard: listing deferred by api pacing, admitting the claim on ledger evidence alone",
+					slog.String("repo", repo), slog.Int("issue", number), slog.String("error", err.Error()))
+			} else {
+				reason := "open-pr-listing-failed"
+				if errors.Is(err, context.DeadlineExceeded) {
+					reason = "open-pr-listing-timeout"
+				}
+				c.logger.Warn("open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone",
+					slog.String("repo", repo), slog.Int("issue", number),
+					slog.String("reason", reason), slog.String("error", err.Error()))
 			}
-			c.logger.Warn("open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone",
-				slog.String("repo", repo), slog.Int("issue", number),
-				slog.String("reason", reason), slog.String("error", err.Error()))
 		}
 		return OpenPRLink{}, false
 	}
