@@ -150,6 +150,14 @@ func (c *Engine) mergeTrainMaxConcurrentRefreshes(repo string) int {
 	return DefaultMergeTrainMaxConcurrentRefreshes
 }
 
+// The classes of the one train order; lower leads. Ordinary is zero, so a
+// ticket saved before the classes existed, and an engine with no classifier,
+// read as ordinary.
+const (
+	mergeTrainClassPriority = -1
+	mergeTrainClassOrdinary = 0
+)
+
 // mergeTrainPriorityClass is a pull request's class in the one train order:
 // lower leads. Every pull request is class 0 for now.
 //
