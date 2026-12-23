@@ -108,7 +108,7 @@ func (b *boot) startMatrixIngest() {
 	}
 	b.matrixIngestStarted = true
 	st := b.matrixIngest()
-	go runBackgroundLoop(b.logger, "matrix-ingest", func() { b.matrixIngestLoop(st) })
+	spawnBackgroundLoop(b.logger, "matrix-ingest", func() { b.matrixIngestLoop(st) })
 }
 
 // matrixIngestBootRetry is the ticker spacing until the first pass finds the

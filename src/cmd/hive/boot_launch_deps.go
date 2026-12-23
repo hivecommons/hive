@@ -46,7 +46,7 @@ type bootLaunchDeps struct {
 // the stack before the process dies as it always did.
 func defaultBootLaunchDeps(logger *slog.Logger) bootLaunchDeps {
 	return bootLaunchDeps{
-		spawn: func(name string, fn func()) { go runBackgroundLoop(logger, name, fn) },
+		spawn: func(name string, fn func()) { spawnBackgroundLoop(logger, name, fn) },
 		startDashChat: func(ctx context.Context, cfg dashchat.Config, agentNames []string, logger *slog.Logger) (*dashchat.Bot, error) {
 			bot := dashchat.NewBot(cfg, logger)
 			bot.SetAgentNames(agentNames)

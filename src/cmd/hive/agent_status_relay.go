@@ -122,7 +122,7 @@ func startAgentStatusRelay(ctx context.Context, logger *slog.Logger, dir string,
 		close(done)
 		return done
 	}
-	go runBackgroundLoop(logger, "agent-status-relay", func() {
+	spawnBackgroundLoop(logger, "agent-status-relay", func() {
 		defer close(done)
 		t := time.NewTicker(agentStatusPollInterval)
 		defer t.Stop()

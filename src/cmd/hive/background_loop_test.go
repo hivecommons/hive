@@ -7,17 +7,20 @@ import (
 	"time"
 )
 
-// TestRunBackgroundLoopRunsFnAndLogsName pins the observability half of
-// hivecommons/hive#26055: a loop started through runBackgroundLoop (or the
-// production spawn built on it) logs its name, so a hung or dead loop is
-// attributable from the daemon's structured log.
-func TestRunBackgroundLoopRunsFnAndLogsName(t *testing.T) {
+// TestSpawnBackgroundLoopRunsFnAndLogsName pins the observability half of
+// hivecommons/hive#26055: a loop started through spawnBackgroundLoop logs its
+// name, so a hung or dead loop is attributable from the daemon's structured
+// log. The start line is written synchronously before the goroutine starts,
+// so it is already in the log when the spawned fn first runs.
+func TestSpawnBackgroundLoopRunsFnAndLogsName(t *testing.T) {
 	var sb strings.Builder
-	ran := false
-	runBackgroundLoop(slog.New(slog.NewTextHandler(&sb, nil)), "test-loop", func() { ran = true })
+	done := make(chan struct{})
+	spawnBackgroundLoop(slog.New(slog.NewTextHandler(&sb, nil)), "test-loop", func() { close(done) })
 
-	if !ran {
-		t.Fatal("fn did not run")
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("spawned loop did not run")
 	}
 	if out := sb.String(); !strings.Contains(out, "background loop started") || !strings.Contains(out, "test-loop") {
 		t.Fatalf("missing start log naming the loop:\n%s", out)

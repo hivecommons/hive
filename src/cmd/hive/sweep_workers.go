@@ -396,7 +396,7 @@ func (b *boot) startSweepWorkers() func() {
 	for i, job := range jobs {
 		wg.Add(1)
 		job.interval = apiBudgetPacedSweepInterval(job.interval)
-		go runBackgroundLoop(b.logger, "sweep-"+job.name, func() {
+		spawnBackgroundLoop(b.logger, "sweep-"+job.name, func() {
 			defer wg.Done()
 			var skipLog sweepBudgetSkipLog
 			runSweepWorker(ctx, job, firstDelays[i], b.sweepConfig.Load, func(d time.Duration) loopTicker { return realTicker{time.NewTicker(d)} }, time.Now, func(cfg *config.Config, attempt uint64) {

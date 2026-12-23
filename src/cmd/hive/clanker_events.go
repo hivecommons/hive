@@ -107,7 +107,7 @@ func (b *boot) installClankerEvents() {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go runBackgroundLoop(b.logger, "clanker-events", func() { b.clankerEvents.Run(ctx) })
+	spawnBackgroundLoop(b.logger, "clanker-events", func() { b.clankerEvents.Run(ctx) })
 }
 
 // clankerPREventFunc is the dashboard.Dependencies.ClankerPREvent hook.
