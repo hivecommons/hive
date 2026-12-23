@@ -41,7 +41,7 @@ func mergeTrainNativeQueued(reason string) bool {
 	if strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
 		return false
 	}
-	return reason == nativeQueueReason || strings.HasPrefix(reason, nativeQueueReason+": queued")
+	return reason == nativeQueueReason || strings.HasPrefix(reason, nativeQueueReasonOwnQueued)
 }
 
 // mergeTrainNativeAdmits reports whether a seated sibling may leave its

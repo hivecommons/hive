@@ -20,7 +20,10 @@ The existing Features settings panel shows native-queue configuration and
 links here. Configuration remains in `hive.yaml`; the panel does not change
 GitHub rules or activate a queue. Hive's visual train is not GitHub's FIFO
 queue. A pending native group can still block later landings, and a queue's
-merge limits do **not** combine CI builds or eliminate head-of-line blocking.
+merge limits combine CI builds only for PRs that are in the queue at the same
+time; they do **not** eliminate head-of-line blocking. See
+[Merge trains on a queue base](#merge-trains-on-a-queue-base) for how a
+train's members enter the queue together.
 
 ## Opting in
 

@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func nativeTrainFixture(t *testing.T, queueEnabled bool) (*Engine, *mergeTrainPl
 	return c, plan
 }
 
-func nativeTrainSHA(n int) string { return "sha" + string(rune('a'+n)) }
+func nativeTrainSHA(n int) string { return "sha" + strconv.Itoa(n) }
 
 func nativeTrainPR(n int, state string) *gh.PullRequest {
 	return &gh.PullRequest{
