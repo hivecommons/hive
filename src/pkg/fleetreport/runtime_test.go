@@ -1116,6 +1116,10 @@ func TestIsGitHubRateLimited(t *testing.T) {
 		`Get "https://api.github.com/repos/o/r": github pacing: request shed while rate-limit caution window is engaged (class low, queue 8.209s ahead, limit 5s)`,
 		"github pacing: low-priority work shed while rate-limit caution window is engaged",
 		`Get "https://api.github.com/repos/o/r/contents/a.sh?ref=abc": github pacing: slot would miss request deadline: context deadline exceeded`,
+		// hivecommons/hive#26218: the transport's critical-reserve refusal,
+		// as the stage-label DCO check logged it (one WARN per pass until the
+		// reset) when it crossed the repeat threshold unclassified.
+		`listing commits for hivecommons/quorum#297: Get "https://api.github.com/repos/hivecommons/quorum/pulls/297/commits?per_page=100": github pacing: request refused below the GitHub API critical reserve (caller hive:stage_labels, 248 core calls left, critical 250, reset in 8m59s)`,
 	} {
 		if !IsGitHubRateLimited(m) {
 			t.Errorf("%q not recognised as rate limited", m)

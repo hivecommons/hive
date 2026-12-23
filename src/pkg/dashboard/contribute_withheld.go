@@ -168,7 +168,7 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonReviewStage:                   "Not in a review stage: the pull request is being fixed, was returned to its author or is parked on a decision, so it does not wait on a reviewer",
 	withheldReasonReviewRedCI:                   "A required check failed on this head: a verdict on it would be refused (red_ci), so review waits for a green head",
 	withheldReasonReviewOwnPR:                   "The reviewer authored this pull request: a verdict on its own work would be refused (author_self_review)",
-	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts)",
+	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts). Add the repository to the grant's repos, or set repos to [\"@managed\"] so the grant follows every repository this hive manages",
 	fixingWithheldSharedCI:                      "Fixing: the red is an open shared-CI incident, which no push to this pull request can repair",
 	fixingWithheldBaseRed:                       "Fixing: the base branch's own CI is red, which no push to this pull request can repair",
 	fixingWithheldInfraGate:                     "Fixing: the red is external CI or a fork-guard check, which a maintainer answers, not a fixer",
