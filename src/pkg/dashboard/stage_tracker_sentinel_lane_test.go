@@ -389,6 +389,10 @@ const flagged = { sentinel_alert: true, sentinel_reason: 'touches OWNERS (+1 mor
 const TIP = 'Sentinel flagged security-relevant changes at feedfac: touches OWNERS (+1 more)';
 
 // Pure helpers.
+// The row tooltip rides the issue's #N link on an issue row and the PR link
+// on a PR row (the issue slot of a PR row carries none), as in the rows
+// prelude fixture.
+const tooltip = (row) => (/<a class="ham-ref"[^>]*title="([^"]*)"/.exec(row) || /<a class="ham-pr-ref"[^>]*title="([^"]*)"/.exec(row))[1];
 assert.strictEqual(stageTrackerSentinelTip(P('o/r', 1, 85, flagged)), TIP);
 assert.strictEqual(stageTrackerSentinelTip(P('o/r', 1, 85, { sentinel_alert: true, head: HEAD })), 'Sentinel flagged security-relevant changes at feedfac: ' + STAGE_TRACKER_SENTINEL_TIP_FALLBACK, 'no reason → generic');
 assert.strictEqual(stageTrackerSentinelTip(P('o/r', 1, 85, { sentinel_alert: true })), 'Sentinel flagged security-relevant changes: ' + STAGE_TRACKER_SENTINEL_TIP_FALLBACK, 'no head → no sha');
