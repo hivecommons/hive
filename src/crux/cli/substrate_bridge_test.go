@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux/internal/testutil"
 	"github.com/hivecommons/hive/crux/sandbox/substratebridge"
 )
 
@@ -71,19 +72,17 @@ func freeLoopbackPort(t *testing.T) int {
 	return port
 }
 
-// waitForBridge polls the bridge's health endpoint until it answers.
+// waitForBridge waits for the bridge's health endpoint to answer.
 func waitForBridge(t *testing.T, base string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	testutil.Eventually(t, 5*time.Second, func() bool {
 		resp, err := http.Get(base + substratebridge.PathHealth)
-		if err == nil {
-			resp.Body.Close()
-			return
+		if err != nil {
+			return false
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("bridge at %s never answered /healthz", base)
+		resp.Body.Close()
+		return true
+	}, "bridge at %s never answered /healthz", base)
 }
 
 // TestSubstrateBridgeServesAKick: with the port arriving through
