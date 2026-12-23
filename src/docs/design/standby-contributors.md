@@ -91,15 +91,16 @@ phase map stays small.
   configuration standby matches on. Nothing new needs to be invented to report
   it.
 - **Additive protocol negotiation.** `relay_capabilities` (declared by the
-  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:1167`) and
+  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2266`) and
   `serverCapabilities()` (`src/pkg/dashboard/contribute_protocol.go:85`) let a
   new feature be gated on an advertised token rather than a version proxy. Both
   peers already ignore message types they do not know: the hub's
   `switch msg.Type` in `wsSession.dispatch` — run by the connection's
   per-connection worker (`ws_inbox.go`), not the read goroutine, since
-  [#26207](https://github.com/hivecommons/hive/issues/26207) — has no default
-  case (`src/pkg/dashboard/contribute_ws.go:3897-3979`) and the relay's logs and
-  continues (`bin/contributor-relay.js:7424`).
+  [#26207](https://github.com/hivecommons/hive/issues/26207) — passes unknown
+  types through its `default` case
+  (`src/pkg/dashboard/contribute_ws.go:3937-4018`) and the relay logs and
+  continues (`bin/contributor-relay.js:18709`).
 - **A consecutive-streak ledger with a reset.** `advanceNoPRStreakLocked`
   (`src/pkg/dashboard/contribute_ledgers.go:173`) over `noPRStreakRecord`
   (`src/pkg/dashboard/contribute_ledgers.go:91`) is the exact shape the suspend
