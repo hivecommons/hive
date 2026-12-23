@@ -2226,6 +2226,15 @@ holds, change requests, DCO, soak, human-merge paths, release holds) is asked
 on the pull request's own head exactly as before; only "does the branch
 contain the base tip" is answered by the ref instead.
 
+**The front that prepared the base still merges first.** The [base refresh's
+front order](#base-refresh-on-the-merge-train-one-refresh-owner-no-ready-work-blockade)
+is unchanged: a green, reviewed front holding the base's refresh slot — a
+pull request the stack cannot serve, such as a fork's — merges before the
+stack's members, and `auto_merge.merge_train.front_max_passes` still bounds
+how many may pass it. A member proven in the stack waits for that front with
+the ordinary `base-refresh:queued-behind#<front>` reason, so merging it does
+not send the front back for another refresh and CI run.
+
 **One stack per base.** Pull requests that share no files stand in the same
 stack. Two stacks side by side on one base would void each other: the first
 merge of either changes the tree the other was built on. Order is the priority
@@ -2241,6 +2250,7 @@ that are ready.
 | GitHub requires branches to be up to date | No. GitHub judges the pull request's head, and a result on another ref does not change that. One refresh at a time, as before |
 | GitHub's native merge queue handles the base | No. Use the [native queue](native-merge-queue.md); it does this itself |
 | The hive's serialized lane, or rebase merges | No |
+| A pull request a trusted merger queued for auto-merge (the queued lane) | Yes, when the lane is not the serialized one. It takes its place in the stack like any other member, because each of its merges would otherwise void the stack; the queue's own gates (the merger's approval of the exact head, the self-merge ban, holds) are still asked on the pull request's own head |
 | A pull request from a fork | No, that pull request is refreshed on its own turn. A push to a branch of the repository runs its workflows with the repository's secrets, which a fork's code must not get |
 | A pull request that changes workflow files the App may not push | No, that pull request is refreshed on its own turn |
 | No current-base rule at all | No. There is nothing to replace |

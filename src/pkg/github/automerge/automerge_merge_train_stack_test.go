@@ -40,6 +40,9 @@ type stackHub struct {
 	branches map[string]string
 	checks   map[string]string // commit -> success, failure, skipped, "" (not reported)
 	prs      map[int]*stackPR
+	// files is a pull request's changed paths by number; one shared path
+	// when a number is not listed, so every fixture is one merge train.
+	files    map[int][]string
 	conflict map[string]bool
 	seq      int
 	calls    map[string]int
@@ -63,7 +66,8 @@ type stackPR struct {
 
 func newStackHub(t *testing.T, prs int) (*stackHub, *httptest.Server) {
 	h := &stackHub{t: t, trees: map[string]string{"c0": "T0"}, parents: map[string][]string{}, messages: map[string]string{},
-		branches: map[string]string{"main": "c0"}, checks: map[string]string{}, prs: map[int]*stackPR{}, conflict: map[string]bool{}, calls: map[string]int{}}
+		branches: map[string]string{"main": "c0"}, checks: map[string]string{}, prs: map[int]*stackPR{}, files: map[int][]string{},
+		conflict: map[string]bool{}, calls: map[string]int{}}
 	opened := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	for n := 1; n <= prs; n++ {
 		h.prs[n] = &stackPR{number: n, open: true, created: opened.Add(time.Duration(n) * time.Minute)}
@@ -214,7 +218,16 @@ func (h *stackHub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(200, reviews)
 	case r.Method == http.MethodGet && seg[0] == "pulls" && seg[2] == "files":
-		reply(200, []map[string]string{{"filename": "pkg/shared.go"}})
+		n, _ := strconv.Atoi(seg[1])
+		names := h.files[n]
+		if len(names) == 0 {
+			names = []string{"pkg/shared.go"}
+		}
+		list := []map[string]string{}
+		for _, name := range names {
+			list = append(list, map[string]string{"filename": name})
+		}
+		reply(200, list)
 	case r.Method == http.MethodPut && seg[0] == "pulls" && seg[2] == "merge":
 		n, _ := strconv.Atoi(seg[1])
 		p := h.prs[n]
@@ -249,11 +262,22 @@ func (h *stackHub) serve(w http.ResponseWriter, r *http.Request) {
 		reply(200, []any{})
 	case r.Method == http.MethodGet && seg[0] == "compare":
 		base, head, _ := strings.Cut(seg[1], "...")
-		behind := 0
-		if tip, ok := h.branches[base]; ok && !h.contains(head, tip) {
-			behind = 1
+		from := base
+		if tip, ok := h.branches[base]; ok {
+			from = tip
 		}
-		reply(200, map[string]any{"behind_by": behind, "ahead_by": 1})
+		status, behind := "diverged", 1
+		switch {
+		case h.contains(head, from):
+			// head has from's whole history: ahead of it, or the same commit.
+			status, behind = "ahead", 0
+			if head == from {
+				status = "identical"
+			}
+		case h.contains(from, head):
+			status = "behind"
+		}
+		reply(200, map[string]any{"status": status, "behind_by": behind, "ahead_by": 1})
 	case r.Method == http.MethodGet && seg[0] == "commits" && seg[2] == "status":
 		reply(200, map[string]any{"state": "success", "total_count": 0, "statuses": []any{}})
 	case r.Method == http.MethodGet && seg[0] == "commits" && seg[2] == "check-runs":
@@ -827,6 +851,83 @@ func TestMergeTrainStackQueuedLaneTakesItsPlace(t *testing.T) {
 	if got := l.evaluate(2); got != "merged" {
 		t.Fatalf("#2 behind it: %q", got)
 	}
+}
+
+// greenFront seats #1 as the base's refresh owner: its head contains the
+// base tip and is green on its own, its refresh landed, and passed pull
+// requests have merged past it — the front a fork or rebase-merge pull
+// request is on the moment its refresh lands, which the stack cannot serve
+// and must not merge past.
+func greenFront(l *stackLane, passed int) {
+	t := l.t
+	t.Helper()
+	head := l.hub.newCommit("T-front", "front head", l.hub.branches["main"])
+	l.hub.checks[head] = "success"
+	l.hub.prs[1].head = head
+	if err := l.c.preparationStore().change(preparationKey("acme", "widget", "main"), func(st *basePreparation) error {
+		st.Owner = preparationCandidate{Number: 1, Head: head, Lane: stageLaneSelf, Since: l.now, Passed: passed}
+		st.Attempts = map[int]preparationAttempt{1: {Head: "c0", Base: "c0", At: l.now, AuthoritativeBase: true}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A member proven in the stack does not merge past the green, reviewed front
+// that prepared the base: it waits with the ordinary queued-behind reason,
+// the front merges first, and the stack drains after it. The front-merge
+// order and front_max_passes hold on the stacked path as off it
+// (hivecommons/hive#26315).
+func TestMergeTrainStackMemberWaitsForTheFrontThatPreparedTheBase(t *testing.T) {
+	t.Run("a proven member waits, the front merges first, the stack drains", func(t *testing.T) {
+		l := newStackLane(t, 2)
+		l.hub.prs[1].fork = true // refreshed on its own turn, never in the stack
+		l.build(2)               // #2 gathers and its ref is built
+		l.hub.setRefChecks(l.c, 2, "success")
+		l.tick()
+		greenFront(l, 0)
+		if got := l.evaluate(2); got != preparationQueued(1) {
+			t.Fatalf("a proven member merged past the green front: %q\n%s", got, l.logs)
+		}
+		if got := l.evaluate(1); got != "merged" {
+			t.Fatalf("the front did not merge first: %q\n%s", got, l.logs)
+		}
+		if got := l.evaluate(2); got == "merged" {
+			t.Fatal("a member merged on the proof the front's merge voided")
+		}
+		l.hub.setRefChecks(l.c, 0, "success")
+		l.tick()
+		if got := l.evaluate(2); got != "merged" {
+			t.Fatalf("the member did not merge after the front: %q\n%s", got, l.logs)
+		}
+	})
+	t.Run("inside front_max_passes an unrelated member still passes the front", func(t *testing.T) {
+		l := newStackLane(t, 2)
+		l.hub.prs[1].fork = true
+		l.hub.files[2] = []string{"pkg/other.go"} // shares no file with #1
+		l.build(2)
+		l.hub.setRefChecks(l.c, 2, "success")
+		l.tick()
+		greenFront(l, 0)
+		if got := l.evaluate(2); got != "merged" {
+			t.Fatalf("inside the limit an unrelated member was held: %q\n%s", got, l.logs)
+		}
+	})
+	t.Run("past front_max_passes the front merges first", func(t *testing.T) {
+		l := newStackLane(t, 2)
+		l.hub.prs[1].fork = true
+		l.hub.files[2] = []string{"pkg/other.go"} // relatedness is not what holds it
+		l.build(2)
+		l.hub.setRefChecks(l.c, 2, "success")
+		l.tick()
+		greenFront(l, DefaultMergeTrainPolicy.FrontMaxPasses)
+		if got := l.evaluate(2); got != preparationQueued(1) {
+			t.Fatalf("past the limit a stacked member merged past the front: %q\n%s", got, l.logs)
+		}
+		if got := l.evaluate(1); got != "merged" {
+			t.Fatalf("the front did not merge first: %q\n%s", got, l.logs)
+		}
+	})
 }
 
 // A read-only evaluation (the merge relay, a probe) builds and records
