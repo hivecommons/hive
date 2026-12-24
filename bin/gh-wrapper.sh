@@ -1671,11 +1671,13 @@ _blocker_kind() {
   if [[ "$body" =~ $cannot\ (set|add|create|read|rotate|update|configure)[^.]{0,60}(secrets?|credentials?) ]]; then
     echo "capability:secret"; return 0
   fi
-  if [[ "$body" =~ $cannot\ (push|write|commit)[^.]{0,60}(repository|repo|branch|fork) ]] \
+  if [[ "$body" =~ $cannot\ (push|write|commit)[^.]{0,60}(repository|repo) ]] \
      || [[ "$body" =~ (no|lacks?|missing|without)\ (the\ )?\`?(contents|write|push)\`?(:\ ?write)?\ (permission|access) ]]; then
     echo "capability:repo-write"; return 0
   fi
-  if [[ "$body" =~ (sign|signing|signed)[^.]{0,30}(cla|contributor\ license\ agreement) ]]; then
+  # Whole words only: "signal … clanker" and "Signed-off-by: Claude" are not a
+  # CLA (hivecommons/hive#26684). Bash patterns have no portable \b.
+  if [[ "$body" =~ (^|[^a-z0-9_])(sign|signing|signed)([^.a-z0-9_]|[^.a-z0-9_][^.]{0,28}[^.a-z0-9_])(cla|contributor\ license\ agreement)([^a-z0-9_]|$) ]]; then
     echo "human-only:cla"; return 0
   fi
   return 1

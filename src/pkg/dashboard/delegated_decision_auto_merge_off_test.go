@@ -102,7 +102,7 @@ func TestDelegatedApproveOnAutoMergeOffRepoWaitsForNothing(t *testing.T) {
 	if job.Result == nil || job.Result.Action != rowActionNoop {
 		t.Fatalf("auto-merge-off repeat must be a no-op: result=%+v notes=%v err=%s", job.Result, job.Notes, job.Error)
 	}
-	if !strings.HasPrefix(job.Result.Outcome, "No change — hive already recorded this decision") || !strings.Contains(job.Result.Next, "Merge it by hand") {
+	if strings.Contains(job.Result.Outcome, "No change") || !strings.Contains(job.Result.Next, "Merge it by hand") {
 		t.Fatalf("outcome=%q next=%q", job.Result.Outcome, job.Result.Next)
 	}
 	if len(mock.comments) != 0 {

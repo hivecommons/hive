@@ -47,7 +47,7 @@ https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md
 
 A person's claim outranks the contributor lane. Any of these on an open issue, made by an owner or maintainer (a person with `write`, `maintain` or `admin` repository permission, never a bot or the hive's own App), counts as a human claim ([#18899](https://github.com/hivecommons/hive/issues/18899), child of [#18890](https://github.com/hivecommons/hive/issues/18890)):
 
-- **Assigning the issue.** This is what an operator's dispatcher does: `gh issue edit --add-assignee` plus a plain "Claimed; fix in progress." comment. The assignment is the claim; the comment is courtesy. The assignee holds the claim. An assignee who is the contributor holding the lease is not a claim against that contributor (a maintainer handing the issue to them). An author's self-assignment made within a minute of filing the issue is not a claim either — filing is not claiming ([#26654](https://github.com/hivecommons/hive/issues/26654)) — and because the assignment stays on the issue it never counts later either; a self-assignment made after that first minute does count.
+- **Assigning the issue.** This is what an operator's dispatcher does: `gh issue edit --add-assignee` plus a plain "Claimed; fix in progress." comment. The assignment is the claim; the comment is courtesy. The assignee holds the claim. An assignee who is the contributor holding the lease is not a claim against that contributor when someone else assigned them (a maintainer handing the issue to them); an assignee who assigned themself is that person claiming, and because the owner's sessions and the owner's relays share one login, it holds a relay working under that login too — for 24 hours, after which the issue is work for a relay under that login again; every other worker is still held by the assignment until the person unassigns ([#26367](https://github.com/hivecommons/hive/issues/26367)). The one exception: an author's self-assignment made within a minute of filing the issue is not a claim — filing is not claiming ([#26654](https://github.com/hivecommons/hive/issues/26654)) — and because the assignment stays on the issue it never counts later either; a self-assignment made after that first minute does count.
 - **A `/claim` comment** (or a plain comment opening with "Claimed") from an `OWNER`, `MEMBER` or `COLLABORATOR`, until the same person comments `/unclaim`. The commenter holds the claim.
 - **Applying `hive/claimed-by-human` by hand.** On a hive with `governor.claims.enabled` off, the person who applied the label holds the claim. On a hive with claims on, the label is a mirror of the claim ledger: the stage sweep removes it from an issue the ledger holds no live claim on (and that carries no live `hive:claim` marker), so claim by assigning the issue or commenting `/claim`, which the claim gate records in the ledger, rather than by the label alone. The same label applied by the hive is the ledger speaking and is not a claim.
 
@@ -213,7 +213,20 @@ otherwise rest ([#25980](https://github.com/hivecommons/hive/issues/25980)):
   `no_work_needed` verdict recorded before the direction, a merged pull
   request (or a verified verdict citing one) older than the direction no
   longer withhold it, and the "too many pull requests on one issue" hold
-  counts only the pull requests opened after the direction.
+  counts only the pull requests opened after the direction;
+- `hive/partially-addressed` no longer keeps it off the issue lane: the
+  direction says what to do with the remainder.
+
+**Approve** and **Let hive decide** (when the hive approves) on a row that
+asks for a decision without a parking label are recorded as a direction in the
+same way, so both release the issue. The row stops asking as soon as the
+decision is recorded, and asks again only when something newer raises the
+question: a pull request opened after it, a later park, or a later verdict.
+When the pending question is whether to close an issue the hive verified as
+done, both close it as completed. The lit step on the row says what came of
+the click — one of "released to agents", "decided, still held: \<the hold\>",
+"hive is deciding", "decision not applied", "owner must decide", or "owner
+must choose an option".
 
 The direction is spent once something newer than it covers the issue: a pull
 request opened after the direction (open or merged), or a `no_work_needed`

@@ -187,7 +187,9 @@ func TestFixerSupersededClaimFalseReportDoesNotClose(t *testing.T) {
 		{name: "branch has a change not on base", setup: func(s *fixerSupersededServer, _ *Client) { s.baseBlob = "blob-2" },
 			by: 25857, reason: hiveEmptyDiffReasonHasDiff, says: "still carries a change that is not on `v6`", namedRead: true},
 		{name: "a person authored it", setup: func(s *fixerSupersededServer, _ *Client) { s.author = "karibhou" },
-			by: 25857, reason: hiveSupersededReasonNotHive, says: "a person authored this pull request", namedRead: true},
+			by: 25857, reason: hiveSupersededReasonNotHive, verified: true, says: "a person authored this pull request", namedRead: true},
+		{name: "a person authored it and one change is not on base", setup: func(s *fixerSupersededServer, _ *Client) { s.author, s.baseBlob = "karibhou", "blob-2" },
+			by: 25857, reason: hiveSupersededReasonNotHive, says: "could not confirm that every change on this branch is on `v6`", namedRead: true},
 		{name: "below the autonomy level", setup: func(_ *fixerSupersededServer, c *Client) {
 			c.SetSupersededAutoClosePolicy(func(string) (bool, int) { return true, acmmLevelAutonomous - 1 })
 		}, by: 25857, reason: hiveSupersededReasonLevel, verified: true, says: "below the autonomy level", namedRead: true},

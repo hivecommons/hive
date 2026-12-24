@@ -100,7 +100,10 @@ serves a lane of kind `adjudication_queue`, which
 hive is deployed, the pool stays at its floor (`ADJUDICATOR_MIN`) and never
 scales. That lane lists the
 hive-authored pull requests the hive escalated that carry no adjudicator
-verdict yet and that the hive's own in-pod adjudicator is not holding. The
+verdict yet and that the hive's own in-pod adjudicator is not holding; a pull
+request a fixing lane, a relay, the hive's own fixer or a reviewer holds is
+withheld from the offer and the count, so the pool does not size on work
+another worker already has. The
 board's count of rows that mention adjudication is printed on the adjudicator's
 line, marked `seen but not used`, and never sizes the pool, not even with
 `LANE_STAGE_TAKE_MAX=1`: it is a substring match on board text, so it also

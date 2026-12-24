@@ -307,7 +307,9 @@ func (s *Server) laneItemIsActionableIssue(repo string, number int) bool {
 // hivecommons/hive#26157). blocked is nil when the caller
 // may go on to claim; the caller MUST keep the mutex until its own claim is
 // written and then call unlock (safe to call more than once), so no dispatch
-// can be booked in between.
+// can be booked in between. One caller only reads: adjudicationHeldElsewhere
+// (clanker_adjudication_held.go) probes with an empty role and holder, never
+// writes a claim, and unlocks at once.
 //
 // What it leaves alone:
 //   - a review-lane claim: a different kind of work, neither blocked by a fix

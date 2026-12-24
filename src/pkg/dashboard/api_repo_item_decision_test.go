@@ -278,7 +278,7 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 			prior := make([]map[string]any, 0, len(m.priorComments))
 			for i, body := range m.priorComments {
 				item := map[string]any{"id": i + 1, "body": body, "created_at": "2026-10-28T12:01:00Z"}
-				if i == 0 {
+				if i == 0 || github.IsAcceptedDecisionReply(body) {
 					item["user"] = map[string]any{"login": "hive[bot]"}
 				}
 				prior = append(prior, item)
