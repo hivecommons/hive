@@ -49,6 +49,150 @@ k8s_iso_valid_cidrs() {
   return 0
 }
 
+# The only host-name policy this file can generate. A standard NetworkPolicy
+# cannot match a host name; a CiliumNetworkPolicy with toFQDNs can, on a
+# cluster whose network plugin is Cilium. Opt-in: HIVE_K8S_EGRESS_FQDN_POLICY.
+K8S_ISO_FQDN_POLICY="cilium"
+
+# k8s_iso_url_host URL - the host of a http(s)/ws(s) URL, or nothing when the
+# URL is empty or has no scheme this file understands. The value still has to
+# pass k8s_iso_valid_host before it lands in YAML.
+k8s_iso_url_host() {
+  local url="$1" scheme rest host
+  [[ "$url" == *"://"* ]] || return 0
+  scheme="${url%%://*}"
+  case "$scheme" in http|https|ws|wss) ;; *) return 0 ;; esac
+  rest="${url#*://}"
+  host="${rest%%/*}"
+  host="${host%%\?*}"
+  host="${host##*@}"
+  host="${host%%:*}"
+  [[ -n "$host" ]] && printf '%s\n' "$host"
+  return 0
+}
+
+# k8s_iso_url_hosts URL,URL - the hosts of a comma-separated list of URLs
+# (HIVE_HUB may name more than one hub; see bin/contributor-relay.js), one
+# per line, so a caller can build a host list without an unquoted expansion.
+# Empty entries are skipped. An entry that is not an http(s)/ws(s) URL this
+# file can read a host from is refused on stderr with status 1: a caller
+# that names every hub's host must not drop one silently (a hub whose host
+# is not named is a hub the pod cannot reach). Each value still has to pass
+# k8s_iso_valid_host before it lands in YAML.
+k8s_iso_url_hosts() {
+  local rest="$1" url host out=""
+  while [[ -n "$rest" ]]; do
+    url="${rest%%,*}"
+    if [[ "$rest" == *,* ]]; then rest="${rest#*,}"; else rest=""; fi
+    # Trim leading and trailing spaces only (the relay trims its hub list
+    # the same way); a space inside a URL is left for the caller's
+    # k8s_iso_valid_host check to refuse.
+    url="${url#"${url%%[![:space:]]*}"}"
+    url="${url%"${url##*[![:space:]]}"}"
+    [[ -n "$url" ]] || continue
+    host="$(k8s_iso_url_host "$url")"
+    if [[ -z "$host" ]]; then
+      echo "k8s_iso_url_hosts: cannot read a host from '${url}': not an http(s)/ws(s) URL" >&2
+      return 1
+    fi
+    out+="${host}"$'\n'
+  done
+  # Emitted only once every entry has been read: a refusing call must not
+  # leave a partial host list on stdout for a caller that ignores status.
+  [[ -n "$out" ]] && printf '%s' "$out"
+  return 0
+}
+
+# k8s_iso_print_list "a,b,c" - one entry per line, so a caller can loop over
+# or pipe a comma-joined list without an unquoted expansion, whose glob
+# characters would undergo pathname expansion.
+k8s_iso_print_list() {
+  local rest="$1" entry
+  while [[ -n "$rest" ]]; do
+    entry="${rest%%,*}"
+    if [[ "$rest" == *,* ]]; then rest="${rest#*,}"; else rest=""; fi
+    [[ -n "$entry" ]] || continue
+    printf '%s\n' "$entry"
+  done
+  return 0
+}
+
+# k8s_iso_valid_host HOST - a host an FQDN rule can name: a dotted DNS name,
+# not an address literal, not an in-cluster service (a `.svc` name resolves
+# inside the cluster; use HIVE_K8S_EGRESS_CIDRS for those destinations).
+k8s_iso_valid_host() {
+  local host="$1"
+  [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]] || return 1
+  [[ "$host" =~ ^[0-9.]+$ ]] && return 1
+  [[ "$host" == *.svc || "$host" == *.svc.* ]] && return 1
+  return 0
+}
+
+# k8s_iso_cilium_policy IND NS NAME NAME_VAL COMPONENT_VAL DNS_NS "HOSTS" "PORTS"
+# - a CiliumNetworkPolicy whose egress allows cluster DNS (through Cilium's
+# DNS proxy) and the listed HOSTS (comma-separated) on the listed PORTS
+# (comma-separated). Generated NEXT TO the standard NetworkPolicy, which must
+# then carry no address-level external rule of its own: Cilium allows traffic
+# either policy allows, so a public-addresses fallback would make the
+# host-name policy decorative. Off unless the operator asked for it, and only
+# enforceable where Cilium is the network plugin — everywhere else egress
+# fails closed rather than open.
+k8s_iso_cilium_policy() {
+  local ind="$1" ns="$2" name="$3" name_val="$4" component_val="$5" dns_ns="$6" hosts="$7" ports="$8"
+  local entry port IFS
+  printf '%s---\n' "$ind"
+  printf '%s# Host-name egress policy (HIVE_K8S_EGRESS_FQDN_POLICY=%s): a\n' "$ind" "$K8S_ISO_FQDN_POLICY"
+  printf '%s# CiliumNetworkPolicy, enforceable only where Cilium is the network plugin.\n' "$ind"
+  printf '%s# The standard NetworkPolicy above keeps DNS and drops its address rule, so\n' "$ind"
+  printf '%s# these names are the only external destinations. The name list in the DNS\n' "$ind"
+  printf '%s# rule below is not a limit on DNS lookups: the standard policy also allows\n' "$ind"
+  printf '%s# DNS, with no name rule, and Cilium allows what either policy allows.\n' "$ind"
+  printf '%sapiVersion: cilium.io/v2\n' "$ind"
+  printf '%skind: CiliumNetworkPolicy\n' "$ind"
+  printf '%smetadata:\n' "$ind"
+  printf '%s  name: %s\n' "$ind" "$name"
+  printf '%s  namespace: %s\n' "$ind" "$ns"
+  printf '%s  labels:\n' "$ind"
+  printf '%s    app.kubernetes.io/name: %s\n' "$ind" "$name_val"
+  printf '%s    app.kubernetes.io/component: %s\n' "$ind" "$component_val"
+  printf '%sspec:\n' "$ind"
+  printf '%s  endpointSelector:\n' "$ind"
+  printf '%s    matchLabels:\n' "$ind"
+  printf '%s      app.kubernetes.io/name: %s\n' "$ind" "$name_val"
+  printf '%s      app.kubernetes.io/component: %s\n' "$ind" "$component_val"
+  printf '%s  egress:\n' "$ind"
+  printf '%s    # Cluster DNS through the Cilium DNS proxy, so toFQDNs can learn the\n' "$ind"
+  printf '%s    # addresses of the names below. The selector assumes the conventional\n' "$ind"
+  printf '%s    # k8s-app=kube-dns label on the DNS pods.\n' "$ind"
+  printf '%s    - toEndpoints:\n' "$ind"
+  printf '%s        - matchLabels:\n' "$ind"
+  printf '%s            "k8s:io.kubernetes.pod.namespace": %s\n' "$ind" "$dns_ns"
+  printf '%s            "k8s:k8s-app": kube-dns\n' "$ind"
+  printf '%s      toPorts:\n' "$ind"
+  printf '%s        - ports:\n' "$ind"
+  printf '%s            - port: "53"\n' "$ind"
+  printf '%s              protocol: ANY\n' "$ind"
+  printf '%s          rules:\n' "$ind"
+  printf '%s            dns:\n' "$ind"
+  IFS=','
+  for entry in $hosts; do
+    [[ -n "$entry" ]] || continue
+    printf '%s              - matchPattern: "%s"\n' "$ind" "$entry"
+  done
+  printf '%s    - toFQDNs:\n' "$ind"
+  for entry in $hosts; do
+    [[ -n "$entry" ]] || continue
+    printf '%s        - matchName: "%s"\n' "$ind" "$entry"
+  done
+  printf '%s      toPorts:\n' "$ind"
+  printf '%s        - ports:\n' "$ind"
+  for port in $ports; do
+    [[ -n "$port" ]] || continue
+    printf '%s            - port: "%s"\n' "$ind" "$port"
+    printf '%s              protocol: TCP\n' "$ind"
+  done
+}
+
 # k8s_iso_url_port URL - the TCP port a URL connects to, or nothing when the
 # URL is empty or has no scheme this file understands.
 k8s_iso_url_port() {

@@ -45,10 +45,17 @@ described below. The worker still holds its credentials.
   can reach; it does not make the turn correct.
 - The allowlist is per repository, not per pull request. A brokered reviewer
   can read any listed repository and call the reviewer routes for any pull
-  request in one, which is what its hive grant already allows.
+  request in one, which is what its hive grant already allows. Restricting
+  `review-verdict` and `pr-read` to pull requests with a live claim was
+  considered and declined for now: the broker checks requests, never response
+  bodies, so claim tracking would couple it to the hive's response schemas
+  and add broker state; the per-repository granularity already matches what
+  the worker's hive grant allows. It can be revisited as a follow-up if a
+  role's grant ever becomes narrower than a repository.
 - NetworkPolicy is enforced only by a network plugin that implements it. On a
   cluster without one, the policy objects exist and do nothing.
-- The task pod may query cluster DNS. That is a slow channel out of the pod.
+- The task pod may query cluster DNS, and so may a hardened worker pod, with
+  or without the host-name policy. That is a slow channel out of the pod.
 - Without `HIVE_K8S_RUNTIME_CLASS` the pod shares the node's kernel.
 - Only the reviewer and scanner farm workers and the relay in remote-task
   mode are brokered; see [Other worker shapes](#other-worker-shapes).
@@ -91,8 +98,9 @@ hive, GitHub and the model endpoint" cannot be written exactly:
   pods, services or the cloud metadata endpoint, but it can reach any public
   host on those ports. The generator says so on stderr.
 
-If you need the exact property, use the brokered worker: its task pod has one
-peer, selected by label.
+If you need the exact property, use the brokered worker (its task pod has one
+peer, selected by label) or, on a Cilium cluster, the
+[host-name policy](#exact-egress-by-host-name).
 
 Settings:
 
@@ -101,6 +109,7 @@ Settings:
 | `HIVE_K8S_ISOLATION` | unset | `hardened` turns the option on. Any other value is refused |
 | `HIVE_K8S_RUNTIME_CLASS` | unset | Sandbox runtime for the pod |
 | `HIVE_K8S_EGRESS_CIDRS` | unset | Exact destination blocks for the network policy |
+| `HIVE_K8S_EGRESS_FQDN_POLICY` | unset | Name the destinations by host instead; see [Exact egress by host name](#exact-egress-by-host-name) |
 | `HIVE_K8S_DNS_NAMESPACE` | `kube-system` | Namespace of cluster DNS |
 | `HIVE_K8S_READONLY_ROOT` | `1` | `0` leaves the root filesystem writable and keeps everything else |
 
@@ -108,6 +117,65 @@ The read-only root filesystem has been checked against the paths the image and
 its entrypoint write, not yet against every backend on a live cluster. If a
 backend fails to write somewhere, `HIVE_K8S_READONLY_ROOT=0` removes that one
 restriction; please report the path on the tracking issue.
+
+## Exact egress by host name
+
+A standard NetworkPolicy matches addresses, so the sections above offer
+operator-supplied CIDR blocks or a public-addresses-only fallback. Clusters
+whose network plugin is **Cilium** can do better: a `CiliumNetworkPolicy`
+matches host names.
+
+```bash
+HIVE_K8S_ISOLATION=hardened HIVE_K8S_EGRESS_FQDN_POLICY=cilium \
+  just contribute-k8s my-namespace relay.yaml
+```
+
+The generator then emits, **next to** the standard NetworkPolicy, a
+`CiliumNetworkPolicy` whose `toFQDNs` name the worker's destinations exactly:
+the hive, GitHub (`github.com` and `api.github.com`), and the model endpoint.
+A comma-separated `HIVE_HUB` (one registration token per hub) names every
+hub's host; an entry that is not an `http(s)`/`ws(s)` URL the generator can
+read a host from refuses the generation (naming the readable hubs and
+dropping the entry would silence exactly the blocked hub the policy exists
+to reach); with `HIVE_HUB` unset the named hive is the default public hive
+the relay dials. For `just contribute-k8s` the model endpoint is
+`ANTHROPIC_BASE_URL` or a litellm `HIVE_LITELLM_ENDPOINT` when either is set,
+`api.anthropic.com` for a plain claude backend, and whatever
+`HIVE_K8S_EGRESS_FQDN_HOSTS` names for a backend that picks its provider's
+host from its own configuration (goose, cline). For
+`just contribute-k8s-brokered` the named destinations are the hive and the
+model endpoint of the recipe's two configured URLs; the task pod needs no
+host names, its policy names the broker pod.
+
+The standard NetworkPolicy keeps its DNS rule and **drops its address rule
+entirely**: Cilium allows whatever either policy allows, so a
+public-addresses fallback beside the FQDN policy would make the host names
+decorative. The name list in the Cilium policy's DNS rule is not a limit on
+DNS lookups: the standard policy's DNS rule has no name rule, and Cilium
+allows what either policy allows, so the pod can still look up any name. The
+names limit where the pod can connect, not what it can resolve. The
+consequences, stated plainly:
+
+- This is enforced only where Cilium is the network plugin. On any other
+  cluster the objects apply and the worker's egress fails closed (cluster DNS
+  and nothing else), because no policy allows an external address. That is
+  the right direction for an opt-in exactness feature, but it means the knob
+  is wrong for your cluster unless Cilium enforces your policies.
+- The DNS selector assumes the conventional `k8s-app: kube-dns` label on the
+  DNS pods (CoreDNS carries it on the usual clusters). A cluster that labels
+  its DNS differently must fix the selector before applying.
+- A destination that is an address literal, or an in-cluster service, cannot
+  be named by an FQDN rule: the generator refuses and points at
+  `HIVE_K8S_EGRESS_CIDRS`, which is the right tool for those.
+- `HIVE_K8S_EGRESS_FQDN_POLICY` and `HIVE_K8S_EGRESS_CIDRS` are mutually
+  exclusive; setting both is refused.
+
+Settings:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HIVE_K8S_EGRESS_FQDN_POLICY` | unset | `cilium` emits the host-name policy. Any other value is refused |
+| `HIVE_K8S_EGRESS_FQDN_HOSTS` | unset | `just contribute-k8s` only: extra comma-separated hosts the model endpoint may need (a goose or cline provider host), validated like the others |
 
 ## The brokered reviewer worker
 
@@ -167,6 +235,7 @@ contains this feature (it ships the broker and the farm scripts).
 | `HIVE_BROKERED_AGENT_CMD` | unset | `HIVE_REVIEWER_FARM_AGENT_CMD` for the task |
 | `HIVE_K8S_RUNTIME_CLASS` | unset | Sandbox runtime for the task pod |
 | `HIVE_K8S_EGRESS_CIDRS` | unset | Blocks the broker may reach. Unset means public addresses only |
+| `HIVE_K8S_EGRESS_FQDN_POLICY` | unset | `cilium` names the broker's destinations exactly instead; see [Exact egress by host name](#exact-egress-by-host-name) |
 
 The generated task ConfigMap also sets `HIVE_REVIEWER_FARM_REPOS` to the same
 list as `HIVE_BROKER_REPOS`, so the farm only offers review work the broker
@@ -248,7 +317,14 @@ as well as the scanner's; an upstream never sees the header.
 - A coding CLI's telemetry and update checks cannot leave the pod.
 - Package registries are unreachable from the task pod, so a review that
   wants to install dependencies and run a build cannot. Reviews that read
-  code are unaffected.
+  code are unaffected. A read-only registry route in the broker was
+  considered and declined for now: the broker forwards bytes to ONE fixed
+  upstream per route family and never interprets what comes back, and a
+  registry route would stream executable code through the one component
+  whose value is that it is the only trusted hop — a supply-chain channel
+  the boundary was not built to vouch for. If reviews that need to build
+  become common, the honest shape is a separately-scoped route with its own
+  decision, not a quiet addition to this allowlist.
 - It has been tested against fake upstreams and by inspecting the generated
   manifests. It has not yet been run on a live cluster against a live hive.
 
@@ -512,6 +588,43 @@ the hand-off for the broker to forward.
   inspecting the generated manifests. It has not yet been run on a live
   cluster against a live hive.
 
+## Checking the boundary by attempt
+
+Manifest inspection cannot tell you whether the cluster enforces the
+policies. The image ships a probe that tries each side of the claim from
+inside the task pod and reports what happened (`bin/lib/clanker-egress-probe.js`):
+
+```bash
+kubectl -n my-clankers exec deploy/clanker-reviewer-task -- \
+  node /usr/local/bin/lib/clanker-egress-probe.js hive.example.org:443 models.example.org:443
+```
+
+It attempts, with a five-second timeout each:
+
+- a **direct** TCP connection to the hive and the model endpoint (the
+  `host:port` arguments), to GitHub and to the cloud metadata address — every
+  one of these must FAIL; one success means the task pod's NetworkPolicy is
+  not enforced (wrong network plugin, policy not applied);
+- the broker's `/healthz` — this must answer 200;
+- two routes off the broker's allowlist (a GitHub read of an unlisted
+  repository, a hive route that is not the reviewer's) — both must be
+  refused with 403.
+
+It exits 0 only when every check passed, so it can run as a one-shot Job or
+in CI against a throwaway cluster. It holds no credential and writes
+nothing; it only opens the connections the isolation is supposed to refuse.
+
+What the probe does not cover, and remains open on the tracking issue
+([#26332](https://github.com/hivecommons/hive/issues/26332)):
+
+- an end-to-end review against a live hive, with the default agent command
+  and with a custom `HIVE_BROKERED_AGENT_CMD`;
+- a real `git clone` and a streamed model turn through the broker against
+  the real services;
+- the task pod under gVisor and under Kata, and `HIVE_K8S_ISOLATION=hardened`
+  with each headless backend on a live cluster (any path the read-only root
+  filesystem blocks becomes a scratch volume or a report on the issue).
+
 ## Other worker shapes
 
 | Shape | Status | What it needs |
@@ -538,6 +651,66 @@ desktop app gets neither setting.
   No token isolation is claimed there, and `HIVE_CLANKER_BROKER_URL` is not
   documented as a laptop feature for that reason.
 
+### The two-container layout, evaluated
+
+The Kubernetes shape — a broker container with the credentials, a task
+container whose only peer is the broker — was evaluated for `just
+contribute-hive` on docker and podman ([#26332](https://github.com/hivecommons/hive/issues/26332)).
+The network half is enforceable on both runtimes, with the same two-network
+pattern:
+
+```bash
+# One network with no route off it, one with a route out. The task joins
+# only the first; the broker joins both.
+docker network create --internal clanker-task-net     # podman: same flags
+docker network create clanker-egress-net
+docker run -d --network clanker-egress-net --network clanker-task-net \
+  --name clanker-broker ...                             # holds the credentials
+docker run -it --network clanker-task-net ...           # runs the model's code
+```
+
+(An older Docker that refuses two `--network` options attaches the second
+with `docker network connect clanker-task-net clanker-broker`.)
+
+On an `--internal` network the runtime installs no default route and no
+address translation for the container, so the task container's only routable
+peer is another container on that network — here, the broker. Docker (rootful
+and rootless) and podman (netavark, rootless included) both implement
+`--internal` this way, and on macOS both run it inside their VM, which is
+where the enforcement lives. Neither runtime needs the pattern's second
+network to be dedicated, but the internal one must be: any other container
+attached to it is a peer of the task.
+
+What each runtime cannot enforce, plainly:
+
+- **Docker and podman alike** have no per-container egress allowlist on an
+  ordinary bridge network. `--internal` is all-or-nothing per network; there
+  is no "this container may reach these hosts only" short of the two-network
+  pattern or out-of-band firewall rules the runtimes do not manage.
+- The task container on the internal network cannot resolve external names
+  (by design — no route out). That is fine here: the broker resolves, and
+  the task reaches the broker by container name through the runtime's
+  embedded DNS.
+- Rootless podman and rootless Docker enforce the pattern inside their own
+  network namespaces, which is still a boundary against the *container*, not
+  against the *host user*: nothing in this layout stops the person at the
+  keyboard. That was never the claim.
+
+The credential half is the same as in Kubernetes: separate container
+filesystems, no shared mounts for the credential files, no runtime socket
+inside the task container, so model-written code in the task cannot read the
+broker's files.
+
+What is missing before `just contribute-hive` can offer this as a mode is
+not the network: it is that the **relay is not brokered**. The broker has to
+hold the relay's websocket end to end (the registration token travels in a
+message body and the task token arrives in-band), which is the open relay
+work tracked in [#26330](https://github.com/hivecommons/hive/issues/26330) (the scanner worker is
+[#26329](https://github.com/hivecommons/hive/issues/26329)). Until that lands, a laptop
+layout would have a task container with no broker to talk to, so none is
+wired into the recipe; the evaluation and the pattern above are the design
+it will use.
+
 ## Tests
 
 - `bin/lib/clanker-broker.test.js`: the allowlist per route family (for the
@@ -551,6 +724,10 @@ desktop app gets neither setting.
   broker that is down. The relay role has its own section: the hand-off
   routes, the loopback-only task declaration, the fixer write allowlist, the
   push ref parsing, and that the task token never reaches a task pod.
+- `bin/lib/clanker-egress-probe.test.js`: the probe passes against the real
+  broker when the direct targets are unreachable, and reports broken
+  isolation when a direct target answers, when a broker answers
+  off-allowlist routes, and when the broker is down.
 - `bin/lib/clanker-relay-task.test.js`: the task-pod runner claims a task,
   runs the relay's command, enforces the deadlines and reports the exit; a
   cancelled task stops its CLI; and the boundary itself — the wrapper refuses
@@ -561,6 +738,8 @@ desktop app gets neither setting.
   claim/result round trip with no token in the bundle, the tokenless failure,
   and the revoke that cancels a running hand-off.
 - `src/deploy/test_contribute_k8s_workload.sh`: the default manifest is
-  unchanged; the hardened fields and policy; and, by parsing the brokered
-  manifests (reviewer and relay), that the task pod references no Secret and
-  that its only network peers are the broker and cluster DNS.
+  unchanged; the hardened fields and policy; the host-name policy on and off
+  (what it names, that the address rule is gone, that the two egress knobs
+  cannot be combined, that an unnameable host is refused); and, by parsing
+  the brokered manifests (reviewer and relay), that the task pod references
+  no Secret and that its only network peers are the broker and cluster DNS.
