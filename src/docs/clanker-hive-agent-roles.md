@@ -1824,8 +1824,9 @@ a login with one or two farm workers is no longer outrun by a login with many.
 A reviewer login waits only for heads in repositories its verdict grant
 covers, and a review is never kept for the pull request's author (its own PR
 is withheld from it, so a turn reserved for it is released by its next
-listing or by the turn bound). The websocket path (`offerClankerReviewTask`,
-a relay holding the reviewer role) is not rotated yet; see the same issue.
+listing, by a decline from the relay, or by the turn bound). The websocket
+path (`offerClankerReviewTask`, a relay holding the reviewer role) rotates the
+same way, under the same `contribute.contributor_round_robin` setting.
 
 What a worker's row in All agents holds is decided by the lane claim
 ledger, not by its last heartbeat: `GET /api/clankers/roster` pairs each
