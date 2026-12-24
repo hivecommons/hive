@@ -28087,7 +28087,9 @@ test('remote-task mode: a task is declared to the broker, claimed by a task pod,
     assert.strictEqual(bundle.task_id, 'rm-1');
     assert.strictEqual(bundle.task_gen, 4);
     assert.strictEqual(bundle.command.bin, 'fake-claude');
-    assert.ok(bundle.command.args.includes('fix the thing'), 'the prompt the relay built is in the command');
+    // Array.includes is an exact-element match, and the prompt arg now ends
+    // with the appended broker note — match it as a prefix of one argv entry.
+    assert.ok(bundle.command.args.some((a) => String(a).startsWith('fix the thing')), 'the prompt the relay built is in the command');
     // The broker note must reach the CLI the pod actually executes: the
     // runner runs bundle.command and pipes bundle.stdin and never reads
     // bundle.prompt, so the note has to travel in the argv itself
