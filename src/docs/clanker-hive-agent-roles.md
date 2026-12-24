@@ -583,8 +583,12 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
 
 On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
 booked exactly as a relay's completion verdict is. In the
-[simple workflow](simple-workflow.md) any of these reports also asks the owner
-at once, and no clock puts the item back on offer.
+[simple workflow](simple-workflow.md) any of these reports also asks the owner.
+A pull request report asks at once and no clock puts the pull request back on
+offer. An issue report asks after the 90-second settle window, so the hive can
+verify and close a `no_work_needed` issue itself first, and it stands for the
+verdict's suppress window (168 hours at defaults) unless a person decides
+sooner.
 
 Either one is recorded against the head it was reported on, in the claim
 ledger, for every role. Until that head moves the pull request is withheld from
@@ -1121,8 +1125,11 @@ A scanner turn on a pull request with nothing left to push reports that on
 release instead of exiting as a silent `completed`, which the hub only
 records: the prompt names a per-turn outcome file, the agent writes one line
 to it (`superseded <owner/repo>#<n>` for a change that already landed through
-that merged pull request, `no_work_needed <one-line why>` otherwise — the same
-words `bin/scanner-worker.sh` reports), and the hub release carries that
+that merged pull request, `no_work_needed <one-line why>` when nothing is
+needed at this head, `not_writable <what is owed>` when it still needs a push
+the worker may not make, and on an issue `no_work_needed <why>` or
+`blocked <why>` — the same words `bin/scanner-worker.sh` reports), and the hub
+release carries that
 outcome. The hive verifies a superseded report against the forge and
 withholds the head from the fix lanes, so the row is not re-offered — to
 another worker, or back to the same one on its next poll — for another full
