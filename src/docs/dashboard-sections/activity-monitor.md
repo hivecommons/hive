@@ -144,7 +144,7 @@ On *Review* the dot means somebody is reviewing the pull request's current head 
 
 An issue whose listed items were all answered by merged pull requests, with none open, is not in progress, whatever its `stage/040` label says: it reads *Claimed* while somebody holds it, else *Actionable* with **Needs decision**, because nobody has said what is left.
 
-An issue the scanner lane withholds never reads *Triaged and eligible; waiting for the scanner to pick it up*: it says *Withheld from agents* with what holds it and what releases it (a row that tells its own story, such as a paused or covered one, says *Not on offer to workers* and why). `actionable-says-waiting-but-withheld` in the `consistency` block counts rows that break this. When a worker says nothing is left of a [partly done issue](../simple-workflow.md#the-rest-of-a-partly-done-issue), the row shows that sentence in `answer`, with **Close** and **Say what is left** in `actions`.
+An issue the scanner lane withholds never reads *Triaged and eligible; waiting for the scanner to pick it up*: it says *Withheld from agents* with what holds it and what releases it (a row that tells its own story, such as a paused one, says *Not on offer to workers* and why; a covered row is not withheld — its *An open PR#N covers this issue* caption never promised a worker, so it keeps it). `actionable-says-waiting-but-withheld` in the `consistency` block counts rows that break this. When a worker says nothing is left of a [partly done issue](../simple-workflow.md#the-rest-of-a-partly-done-issue), the row shows that sentence in `answer`, with **Close** and **Say what is left** in `actions`.
 
 ### How you'll know it is your turn
 
