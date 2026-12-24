@@ -27,6 +27,11 @@ import (
 // after the revision has settled still applies; the next cycle re-derives from
 // the item anyway, so a dropped fast fact costs at most one cycle of latency
 // and never leaves a stale stage behind.
+//
+// The one exception is an un-park of an issue the reconciler has just parked at
+// stage/045-needs-decision. That label is itself a park, so the next cycle
+// derives 045 from it again and the decision would never take effect. Such an
+// un-park goes through (allowUnpark, hivecommons/hive#26808).
 
 const (
 	// stageRevisionHoldWindow is how long a reconciler revision outranks an
@@ -135,19 +140,37 @@ type revisionGatedFactSink struct {
 	now func() time.Time
 }
 
+// clock is the time the hold window is read against.
+func (s revisionGatedFactSink) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
 func (s revisionGatedFactSink) allow(ref stageengine.Ref) bool {
 	if s.c == nil || s.inner == nil {
 		return false
 	}
-	at := time.Now()
-	if s.now != nil {
-		at = s.now()
-	}
-	if stage, held := s.c.stageRevisionHeld(ref, at); held {
+	if stage, held := s.c.stageRevisionHeld(ref, s.clock()); held {
 		reportStageRevisionHeld(s.c.logger, ref, stage)
 		return false
 	}
 	return true
+}
+
+// allowUnpark is allow for an un-park. When the stage the reconciler just wrote
+// is the park itself (stage/045-needs-decision), the un-park goes through: no
+// later cycle takes that label off (hivecommons/hive#26808). The engine
+// re-reads the issue before it writes, so the un-park is not derived from the
+// labels the reconciler overtook.
+func (s revisionGatedFactSink) allowUnpark(ref stageengine.Ref) bool {
+	if s.c != nil && s.inner != nil {
+		if stage, held := s.c.stageRevisionHeld(ref, s.clock()); held && stage == stagelabels.IssueNeedsDecision {
+			return true
+		}
+	}
+	return s.allow(ref)
 }
 
 func (s revisionGatedFactSink) Claimed(ctx context.Context, ref stageengine.Ref, c stageengine.ClaimFact) error {
@@ -207,7 +230,7 @@ func (s revisionGatedFactSink) ReparkedOnNewDecision(ctx context.Context, ref st
 }
 
 func (s revisionGatedFactSink) Unparked(ctx context.Context, ref stageengine.Ref, by string) error {
-	if !s.allow(ref) {
+	if !s.allowUnpark(ref) {
 		return nil
 	}
 	return s.inner.Unparked(ctx, ref, by)

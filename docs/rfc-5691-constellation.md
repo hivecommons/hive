@@ -121,6 +121,8 @@ especially when a new spoke comes online with many repos. Full cooperative
 budget negotiation is deferred until there is steady-state evidence that display
 and stagger are insufficient.
 
+Operator guide: [constellation-github-app-budget.md](constellation-github-app-budget.md).
+
 ## Shared credential guidance
 
 A supported deployment may share one credential directory across several spokes

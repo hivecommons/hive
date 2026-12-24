@@ -11,6 +11,101 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.410.1)
+
+### Fixed
+
+- A stage move the flap guard refuses no longer counts against the stall budget: the refused move is taken out of the record instead of being answered with a second one, so a pull request whose label never moved is not given `needs-human` for going in circles (#26769).
+
+## 2026-12-24 (v6.410.0)
+
+### Added
+
+- `hivectl relay logs <name>` and `just contribute-logs <name>` follow the logs of a saved relay and all its running copies as one stream, each line marked with its copy, so a contributor running several copies no longer needs one terminal per container (#26818).
+
+## 2026-12-24 (v6.409.5)
+
+### Fixed
+
+- The login-prompt detector no longer reads a login line the CLI already painted its signed-in input prompt under as a live login prompt. A Claude agent that went idle right after its CLI refreshed an aged-out token kept the boot-time login wording inside the pane-tail window forever, so the poller restart-looped a healed agent to the cap and filed a false `agent_login_restart_gave_up` report; an input-box suggestion (`❯ Try "…"`) below the login line now marks that text as startup flash, while signed-out status panes, login menus and API-error lines still count as needing login ([#26814](https://github.com/hivecommons/hive/issues/26814)).
+
+## 2026-12-24 (v6.409.4)
+
+### Changed
+
+- The note the hive posts when it does not accept a contributor's "already done" report now names each pull request or commit it checked and the reason it refused it (for example "PR #782 explicitly leaves issue #781 open"), so a maintainer can see what to confirm without reading the hive log (#26636).
+
+## 2026-12-24 (v6.409.3)
+
+### Fixed
+
+- A `/hive decision` or `/hive approve` on an issue now takes `stage/045-needs-decision` off even when the hive added that label less than two minutes earlier. Before, the hive answered "Un-parked" but the issue stayed parked and no worker was offered it ([#26808](https://github.com/hivecommons/hive/issues/26808)).
+
+## 2026-12-24 (v6.409.2)
+
+### Fixed
+
+- `hivectl relay stop <name>.2` now deletes the stopped copy's credential files, as stopping all copies already did, and `hivectl hives remove` refuses to remove a relay while one of its copies still runs, so no container is left that `hivectl` cannot stop (#26802).
+
+## 2026-12-24 (v6.409.1)
+
+### Fixed
+
+- `/hive decision` now answers a pull request the simple workflow parked with `needs-human` and "Needs decision: workers could not move this" ([#26795](https://github.com/hivecommons/hive/issues/26795)). Before, a pull request with no stage label got "the hive is not asking a decision", so the question could not be answered with the command. A `needs-human` that a person added is still left alone.
+
+## 2026-12-24 (v6.409.0)
+
+### Added
+
+- `hivectl relay start <name> --count N` and `just contribute-relays <name> N` keep N copies of one saved relay running, each in its own container, so a contributor no longer saves and launches a separate relay for every copy; the same command scales up or down without interrupting a copy that is working, and `hivectl relay stop <name>` now stops the copies too (#26791).
+
+### Fixed
+
+- An issue the hive parked as `blocked` behind a GitHub "blocked by" link goes back to the queue within minutes of that blocker closing, instead of being sent to a maintainer with the wrong question "what is it waiting on?" ([#26779](https://github.com/hivecommons/hive/issues/26779)).
+
+## 2026-12-24 (v6.408.3)
+
+### Fixed
+
+- A contributor relay whose plan answers `429 … Subscription quota exhausted` (the muse CLI) is now held out of work until the reset time the provider states, and its failures no longer count as worker turns that send healthy issues to Needs decision ([#26778](https://github.com/hivecommons/hive/issues/26778)).
+
+## 2026-12-24 (v6.408.2)
+
+### Fixed
+
+- A contributor relay no longer holds work, or reports 0% left, because of a quota limit on a model it does not run ([#26660](https://github.com/hivecommons/hive/issues/26660)): Claude reports a separate weekly limit for the Fable model, and a used-up Fable limit held relays running Opus until the weekly reset. The published reading now names the model each such limit covers, and the relay leaves it out when it runs another model.
+- A maintainer's sentinel clearance now survives a clean merge of the base branch that only moves the flagged change to other line numbers, so the same change is not reviewed twice; any other difference still brings the alert back (#26784).
+
+## 2026-12-24 (v6.408.1)
+
+### Fixed
+
+- In the simple workflow, a pull request whose conflict was already fixed is no longer parked as "workers could not move this": a rework hand-out that is dropped before any worker gets it is not counted as a worker turn ([#26639](https://github.com/hivecommons/hive/issues/26639)).
+
+## 2026-12-24 (v6.408.0)
+
+### Added
+
+- The Claude model dropdowns and price table now include claude-opus-5-6, claude-sonnet-5-6, which the pinned Claude Code 2.1.357 accepts.
+
+### Changed
+
+- v5 feature-freeze mechanics are wired behind the repository variable `V5_FEATURE_FREEZE`: the `freeze-gate` check fails and escalates `needs-human` any post-freeze v5 PR not labelled `security`/`agent/security`/`priority/critical-urgent`/`v5-freeze-exempt`, and `v6-topup` skips its batch forward-merge while frozen (v5→v6 movement becomes cherry-pick-only); the freeze date is 2026-12-23 per the owner decision on v5's lifecycle (#26018, tracker #26399).
+
+## 2026-12-24 (v6.407.0)
+
+### Added
+
+- **ClankeR isolation: host-name egress policy and a boundary probe, opt-in and off by default.** `HIVE_K8S_EGRESS_FQDN_POLICY=cilium` (on `just contribute-k8s` with `HIVE_K8S_ISOLATION=hardened`, and on `just contribute-k8s-brokered`) emits a CiliumNetworkPolicy that names the hive (every hub of a comma-separated `HIVE_HUB`; an entry that is not an `http(s)`/`ws(s)` URL refuses the generation rather than silently leaving that hub unreachable), model and GitHub hosts exactly instead of allowing public addresses, and the standard NetworkPolicy drops its address rule so the names are the only external destinations; enforced only where Cilium is the network plugin, and it fails closed elsewhere. `HIVE_K8S_EGRESS_FQDN_HOSTS` (`just contribute-k8s` only) names a provider host for backends that choose their own (goose, cline). The contributor image also ships `bin/lib/clanker-egress-probe.js`, which confirms by attempt from inside the task pod that direct connections out fail, the broker answers, and off-allowlist routes are refused. See `src/docs/clanker-isolation.md` ([#26332](https://github.com/hivecommons/hive/issues/26332)).
+
+## 2026-12-24 (v6.406.1)
+
+### Fixed
+
+- A pair of same-issue pull requests the duplicate-fix sweep already settled no longer parks at `stage/085-needs-decision` as an undecided `claim-conflict`: the merge train reads the sweep's authorship-verified superseded notice, admits the settled keeper instead of holding the survivor behind its own loser, and holds the settled loser out behind its keeper — parked with its author and out of review and branch refresh, whatever its CI state, so a superseded relay PR stops receiving "fix your CI" nudges and fix sessions that kept pushing heads to it (hivecommons/hive#26367).
+- An issue the hive withholds from agents no longer reads "Triaged and eligible; waiting for the scanner" — its caption, actor and next-move line say what holds it and what releases it, an issue withheld for churn (several PRs already merged or closed) counts as the maintainer's turn, and its row offers "Give it back to agents" (applying `hive: churn-triaged`) next to Close instead of requiring the label by hand on GitHub (hivecommons/hive#26501).
+- The "What to reply" notice and the "Let hive decide" preview no longer follow an outdated recommendation silently: when a person with write access has commented after the park text with different options or a different recommendation, on a lettered or a numbered park alike, both are shown and flagged as differing, "Let hive decide" leaves the choice to a person instead of approving the older option, and a same-repo PR the recommended option names that is closed without merging is called out in the preview and the notice (#26502).
+
 ## 2026-12-24 (v6.406.0)
 
 ### Added

@@ -51,7 +51,9 @@ import (
 //
 // Eligibility is eligibleUnparkCommand's (human, repo write+, recent,
 // unedited) plus the automerge lane's merger trust, so a text decision is
-// never weaker than the review it stands in for. Prose gets no reply.
+// never weaker than the review it stands in for. Prose is never acted on;
+// on a PR with an open question it gets one reply naming the command form
+// the hive reads (replyPRPlainDecisionComment, hivecommons/hive#26482).
 //
 // asked is set for a PR admitted without the 085 or 070 label because the
 // review verdict on a head asks a person to decide (prOpenDecisionQuestion);
@@ -87,6 +89,12 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		return false, err
 	}
 	if candidate == nil || command.Kind == unparkCommandNone {
+		// No command to answer: a plain comment from someone who may answer
+		// the open question still gets one reply naming the exact form the
+		// hive reads (hivecommons/hive#26482), before the restart reconcile.
+		if replied, err := c.replyPRPlainDecisionComment(ctx, owner, repo, issue, comments, answered, cutoff, asked, opts, result); replied || err != nil {
+			return replied, err
+		}
 		return c.reconcileAnsweredPRDecision(ctx, displayRepo, owner, repo, number, comments, opts)
 	}
 	actor := safeGetLogin(candidate.GetUser())
@@ -340,6 +348,106 @@ func prDecisionOpenOn(opts IssueUnparkSweepOptions, owner, repo string, number i
 	}
 	_, answered := review.DecisionAnswerFor(opts.HumanChangeRequests, owner+"/"+repo, number, liveHead)
 	return !answered
+}
+
+// replyPRPlainDecisionComment answers a plain comment left on a PR the sweep
+// reads for an open review question (hivecommons/hive#26482): only a
+// `/hive decision` reply or a GitHub review is recorded as the answer, and a
+// plain comment used to be ignored in silence, so the person who answered in
+// prose never learned the question was still open — the tracker showed the
+// same question for hours. The newest eligible plain comment posted after
+// the question gets ONE marker reply naming the exact form; nothing is
+// recorded, and the marker keeps the reply from repeating.
+//
+// Eligibility is the decision path's own bar: a person other than the hive
+// (isHumanAuthor) who is a trusted merger with write access or above, the
+// person the question was addressed to. Comments carrying a command shape
+// (any first-line slash, quote or fence) are not plain answers and stay
+// silent; cutoff already starts at the question's ask time on the asked
+// path, so an answer to an earlier question never triggers the reply.
+func (c *Client) replyPRPlainDecisionComment(ctx context.Context, owner, repo string, issue *gh.Issue, comments []*gh.IssueComment, answered map[int64]bool, cutoff time.Time, asked prDecisionQuestion, opts IssueUnparkSweepOptions, result *IssueUnparkSweepResult) (bool, error) {
+	if opts.TrustedMerger == nil {
+		return false, nil
+	}
+	// Only a PR with an open question: the asked path (a review verdict
+	// asking a person to decide on the head) or the 085 park label. A PR at
+	// 070 (the general fixing stage: red checks, requested changes, a
+	// conflict) is admitted only when the verdict still asks a question on
+	// it, as on a conflicting head the question was re-staged to; the label
+	// alone says nothing about a question, so a plain fixing PR stays silent.
+	labels := issueLabelNames(issue.Labels)
+	if asked.head == "" && !labelPresent(labels, PRNeedsDecisionStageLabel) && labelPresent(labels, stagelabels.Fixing.Label()) {
+		asked = prOpenDecisionQuestion(opts, owner, repo, issue.GetNumber())
+		if asked.head != "" && asked.at.After(cutoff) {
+			cutoff = asked.at
+		}
+	}
+	if asked.head == "" && !labelPresent(labels, PRNeedsDecisionStageLabel) {
+		return false, nil
+	}
+	selfAuthored := c.isHiveAccount(issue.GetUser()) || labelPresent(labels, authorkind.Hive.Label())
+	checked := 0
+	for i := len(comments) - 1; i >= 0 && checked < unparkCandidateLimit; i-- {
+		cm := comments[i]
+		if cm == nil || cm.GetID() <= 0 || answered[cm.GetID()] {
+			continue
+		}
+		created := cm.GetCreatedAt().Time
+		if created.Before(cutoff) || cm.GetUpdatedAt().Time.After(created) {
+			continue
+		}
+		if line := firstNonEmptyLine(cm.GetBody()); line == "" || strings.HasPrefix(line, ">") || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") || strings.HasPrefix(line, "/") {
+			// A command shape (parsed or not) is not a plain answer.
+			continue
+		}
+		if _, isCommand := parseUnparkCommand(cm.GetBody()); isCommand {
+			continue
+		}
+		if !c.isHumanAuthor(cm.GetUser()) || isHiveSelfDecisionComment(cm.GetBody()) {
+			continue
+		}
+		checked++
+		actor := safeGetLogin(cm.GetUser())
+		if !opts.TrustedMerger(actor) {
+			continue
+		}
+		allowed, err := c.commenterMayUnpark(ctx, owner, repo, actor, false)
+		if err != nil {
+			return false, err
+		}
+		if !allowed {
+			continue
+		}
+		if err := c.postUnparkReply(ctx, owner, repo, issue.GetNumber(), cm.GetID(), renderPRPlainDecisionCommentReply(asked.head, selfAuthored)); err != nil {
+			return false, err
+		}
+		result.Replies++
+		if c.logger != nil {
+			c.logger.Info("pr decision: plain comment answered with the command form", "repo", owner+"/"+repo, "pr", issue.GetNumber(), "actor", actor, "comment_id", cm.GetID())
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+// renderPRPlainDecisionCommentReply is replyPRPlainDecisionComment's reply:
+// the exact forms the hive reads as the answer to the question a PR is
+// parked on. It carries no recorded-decision wording or head marker, so
+// reconcileAnsweredPRDecision never re-records it.
+func renderPRPlainDecisionCommentReply(askedHead string, selfAuthored bool) string {
+	var b strings.Builder
+	if strings.TrimSpace(askedHead) != "" {
+		fmt.Fprintf(&b, "A plain comment is not read as the answer to the review question this PR is parked on (asked on %s).", prHeadRef(askedHead))
+	} else {
+		b.WriteString("A plain comment is not read as the answer to the question this PR is parked on.")
+	}
+	b.WriteString(" To answer, reply `/hive decision approve <why>` to approve the head")
+	if selfAuthored {
+		b.WriteString(", or `/hive decision <your instructions>` to send the work back with your direction")
+	}
+	b.WriteString(". A GitHub **Approve** or **changes requested** review on the head is read as the answer too. If the park came from something else, its own comment on this PR names the remedy.")
+	fmt.Fprintf(&b, " See <%s>.", maintainerCommandsDocURL)
+	return b.String()
 }
 
 // isHiveSelfDecisionComment reports a `/hive decision` the hive itself
