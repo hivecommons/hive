@@ -98,7 +98,7 @@
     // Label families a chip row is built from, in display order; other
     // labels follow when at least two items carry them.
     const STAGE_TRACKER_LABEL_FAMILIES = ['stage/', 'needs-', 'author/', 'role/', 'hold', 'on-hold', 'do-not-merge', 'hive-pause/'];
-    const STAGE_TRACKER_SORTS = ['furthest', 'waiting', 'newest', 'number', 'finisher', 'column'];
+    const STAGE_TRACKER_SORTS = ['furthest', 'progress', 'waiting', 'newest', 'number', 'finisher', 'column'];
     // Attention tiers within a column (stageTrackerAttentionTier; same
     // values as Go): the pills that sink a row, and the direction button's
     // note that the arrow never flips the tier.

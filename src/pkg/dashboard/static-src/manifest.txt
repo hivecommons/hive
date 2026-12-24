@@ -134,6 +134,7 @@ js/tracker-filter.js
 js/tracker-filter-state.js
 js/nav-count-delta.js
 js/tracker-preparation.js
+js/tracker-sort-progress.js
 js/tracker-native-queue.js
 js/tracker-integration-execution.js
 js/tracker-filter-render.js
