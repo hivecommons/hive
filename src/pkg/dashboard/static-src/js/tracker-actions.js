@@ -2300,7 +2300,7 @@
     // A step the hive cannot take: the dialog names it and its button does it.
     const STAGE_TRACKER_PLAN_EYEBROW_CANNOT = 'Hive cannot do this; you need to';
     // Owner steps that run as they are; the click in the dialog confirmed
-    // them. Any other opens its own prompt (a direction needs its words).
+    // them. A direction needs its words, so it and the rest open a dialog.
     const STAGE_TRACKER_PLAN_DIRECT_ACTIONS = ['decide:approve', 'decide:close-wontfix', 'release'];
     const STAGE_TRACKER_PLAN_NEXT_MAX = 2;
     // Rendered size of a Clanker face in the preview, in CSS pixels. Same
