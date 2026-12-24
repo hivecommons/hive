@@ -326,7 +326,6 @@ func TestStageTrackerIssueRidesItsOwnPR(t *testing.T) {
 	}
 }
 
-// A decision the resolver has to add carries both answers the row offers.
 // Issues that share a pull request are drawn as lines under it, so each keeps
 // its own question or blocker; an issue alone on its pull request does not.
 func TestStageTrackerIssueKeepsItsOwnAskInAGroup(t *testing.T) {
@@ -359,6 +358,27 @@ func TestStageTrackerIssueKeepsItsOwnAskInAGroup(t *testing.T) {
 	}
 }
 
+// A question of the issue's own is on the issue's line and in Your turn, though
+// it rides a pull request that asks nothing.
+func TestStageTrackerIssueInAGroupWaitsForItsOwnAnswer(t *testing.T) {
+	issue := func(number int) StageTrackerItem {
+		return StageTrackerItem{Repo: "acme/api", Number: number, Kind: "issue", Stage: 40, Mirrored: true, LinkedPRs: []StageTrackerLinkedPR{{Number: 7, Stage: 80}}}
+	}
+	asking := issue(4)
+	asking.workerFinding = "Which of the two endpoints should go?"
+	resp := consistencyApply(issue(3), asking, consistencyPR(80, "passing", "approved"))
+	if s := resp.Items[1].Simple; !s.Own || !s.NeedsDecision || s.PR != 7 {
+		t.Fatalf("asking issue = %+v, want its own question kept", s)
+	}
+	if resp.Items[0].WaitingOnYou || !resp.Items[1].WaitingOnYou {
+		t.Errorf("waiting = %v, %v; want the asking issue alone", resp.Items[0].WaitingOnYou, resp.Items[1].WaitingOnYou)
+	}
+	if w := resp.WaitingOnHuman; w.Count != 1 || w.Items[0].Number != 4 {
+		t.Errorf("your turn = %+v, want #4", w)
+	}
+}
+
+// A decision the resolver has to add carries both answers the row offers.
 func TestStageTrackerOwedDecisionHasBothAnswers(t *testing.T) {
 	d := decisionForOwed(StageTrackerItem{Kind: "issue"}, "why")
 	for _, action := range []string{decisionActionApprove, decisionActionDelegate} {

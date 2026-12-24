@@ -34832,15 +34832,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // ---- drawing ----
     // Pure: { subject, state } of the group's line: the pull request and its
     // own resolved state. A payload that lists it only on its issues gives the
-    // state of the first issue that adds nothing of its own.
+    // state of the first issue that adds nothing of its own, and only its stage
+    // when each of them does: what an issue asks for itself stays on its line.
     function stageTrackerPRGroupLead(unit, items) {
       const subject = unit.pr || stageTrackerSimpleSubject(unit.issues[0], items);
-      const rider = unit.issues.find(it => !stageTrackerSimpleState(it).own) || unit.issues[0];
-      return { subject, state: subject.kind === 'pr' && subject.simple ? subject.simple : stageTrackerSimpleState(rider) };
+      if (subject.kind === 'pr' && subject.simple) return { subject, state: subject.simple };
+      const rider = unit.issues.find(it => !stageTrackerSimpleState(it).own);
+      return { subject, state: rider ? stageTrackerSimpleState(rider) : { stage: stageTrackerSimpleState(unit.issues[0]).stage, needs_decision: false } };
     }
     // The line's gutter: selection and menu act on the pull request. The star
-    // is a sign that an issue below is starred; starring is done on the issue.
-    function stageTrackerPRGroupToolsHtml(subject, starred) {
+    // is a sign that an issue below is starred; starring is done on the issue. A
+    // pull request that is starred itself keeps its button, to take that off.
+    function stageTrackerPRGroupToolsHtml(subject, starred, own) {
+      if (own) return stageTrackerRowToolsHtml(subject);
       const tools = stageTrackerRowToolsHtml(subject).replace(/<button type="button" class="ham-star".*?<\/button>/, '');
       return starred ? tools.replace('<span class="ham-row-tools">', '<span class="ham-row-tools"><span class="ham-star ham-star-sign" role="img" aria-label="An issue in this group is starred" title="An issue in this group is starred">★</span>') : tools;
     }
@@ -34871,7 +34875,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const notes = stageTrackerNotesButtonHtml(subject, hamNotesCtx(subject));
       const starred = unit.issues.some(it => stageTrackerItemStarred(it, ctx.starred));
       return `<div class="ham-row ham-simple ham-pr-group${ctx.simpleTrain || ''}" role="group" aria-label="${esc('Pull request #' + number + ' ' + says)}" tabindex="0" data-ham-kind="pr" data-ham-repo="${esc(subject.repo || '')}" data-ham-stage="${Number(subject.stage) || 0}" data-ham-prs="${esc(stageTrackerPRKey(subject.repo, number))}">
-        ${stageTrackerPRGroupToolsHtml(subject, starred)}
+        ${stageTrackerPRGroupToolsHtml(subject, starred, stageTrackerItemStarred(subject, ctx.starred))}
         <div class="ham-row-head ham-train-head"><span class="ham-train-chip">Pull request ${link} · ${esc(says)}</span>${stageTrackerTitleHtml(subject.title || '')}<span class="ham-pr-group-marks">${stageTrackerSimpleMarkerHtml(subject, state)}${notes}</span></div>
         ${stageTrackerSimpleStripRowHtml(subject, subject, state, stageTrackerSimpleTrain(lead, stages), unit.group.key, open, nowMs)}
         <ul class="ham-pr-group-list" role="list" aria-label="${esc((here < all ? here + ' of ' + all : all) + ' issues fixed by pull request #' + number)}">${unit.issues.map(it => stageTrackerPRGroupIssueHtml(it, subject, ctx)).join('')}</ul>

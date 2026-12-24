@@ -244,12 +244,24 @@ test('the decision is asked once, on the heading; an issue asks only for itself'
   assert.equal(app.stageTrackerSimpleActionItems([pr], 'decide:delegate')[0], pr);
 });
 
+test('the heading never takes over a question that is an issue\'s own', () => {
+  const ask = { own: true, needs_decision: true, approve: 'decide:approve', why: 'Is it wanted?' };
+  const { app, pr, draw } = groupBoard([3, 4], {}, { 3: ask, 4: ask });
+  pr.simple = undefined; // a payload whose pull request has no resolved state
+  app._stageTracker.items.splice(0, 1, pr);
+  const html = draw()[0].html;
+  assert.ok(!html.slice(0, html.indexOf('<ul')).includes('Needs decision'));
+  assert.equal(linesOf(html).filter(l => l.includes('Needs decision')).length, 2);
+});
+
 test('a starred issue shows on the heading, which has no star of its own', () => {
   const { draw } = groupBoard([3, 4]);
   assert.ok(!draw()[0].html.includes('ham-star-sign'));
   const html = draw(null, new Set([4]))[0].html;
   assert.equal((html.match(/ham-star-sign/g) || []).length, 1);
   assert.deepEqual([...html.matchAll(/class="ham-star" data-n="(\d)"/g)].map(m => m[1]), ['3', '4']);
+  const itself = draw(null, new Set([7]))[0].html;
+  assert.deepEqual([...itself.matchAll(/class="ham-star" data-n="(\d)"/g)].map(m => m[1]), ['7', '3', '4'], 'a starred pull request keeps its button, to unstar it');
 });
 
 test('in a merge train the group is one member', () => {
