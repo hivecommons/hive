@@ -20,7 +20,7 @@ which of those rules a component of the hive enforces, and which are advice.
 
 | Rule in the policy text | Enforced by default | Opt-in |
 |---|---|---|
-| Do not run `gh issue list` / `gh pr list` | `gh` wrapper, for that command | see the next row |
+| Do not run `gh issue list` / `gh pr list` | `gh` wrapper, for that command (contributor agents, and any agent listing its own items with `--author`, are exempt) | see the next row |
 | Do not list open issues any other way (`gh api`, `curl`) | no, advice | `read_surface.block_issue_listing` (proxy) |
 | Do not list open pull requests with `gh api` or `curl` | no, advice | none: `hive-baseline-check.sh` needs that read |
 | Do not use `gh search` to find work | no, advice | `read_surface.block_issue_listing` refuses an issue search without search terms, unless it is confined to pull requests or closed items |
