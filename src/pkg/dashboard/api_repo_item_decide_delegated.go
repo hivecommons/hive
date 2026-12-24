@@ -771,6 +771,9 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 		if repark, ok := s.delegatedReparkedAfter(ctx, repoFull, number, prior.At); ok && !d.KeepsPark {
 			deciderNotes = append(deciderNotes, "parked again at "+repark.At.UTC().Truncate(time.Second).Format(time.RFC3339)+" ("+repark.Label+") after the decision recorded at "+prior.At.UTC().Truncate(time.Second).Format(time.RFC3339)+": a new ask, deciding anew")
 			prior = delegatedPriorState{}
+		} else if !d.KeepsPark && delegatedParkedAgain(in, prior, s.delegatedCommentsOnce(ctx, repoFull, number)) {
+			deciderNotes = append(deciderNotes, "the park was lifted after the decision recorded at "+prior.At.UTC().Truncate(time.Second).Format(time.RFC3339)+" and a park label is on the issue again: a new ask, deciding anew")
+			prior = delegatedPriorState{}
 		}
 	}
 	if prior.Found && !req.Force {

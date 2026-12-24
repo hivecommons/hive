@@ -134,6 +134,21 @@ func reparkFromEvents(events []ghpkg.IssueEvent) (delegatedRepark, bool) {
 	return out, !out.At.IsZero()
 }
 
+// delegatedParkedAgain reports an issue parked again after prior, read from
+// its comments: the reply that lifted a park was posted since, and a park
+// label is on the issue now. It answers when the timeline cannot be read or
+// does not show the label going back on (hivecommons/hive#26271, re-parked
+// after five worker turns, was told its older decision "hasn't taken effect").
+func delegatedParkedAgain(in delegatedecision.Input, prior delegatedPriorState, list delegatedCommentsFn) bool {
+	if in.Kind != delegatedecision.KindIssue || !ghpkg.IssueHasParkingLabel(in.Labels) {
+		return false
+	}
+	comments, err := list()
+	return err == nil && slices.ContainsFunc(comments, func(c *gh.IssueComment) bool {
+		return ghpkg.IsAcceptedDecisionReply(c.GetBody()) && !c.GetCreatedAt().Before(prior.At)
+	})
+}
+
 // delegatedIssueState is what the board says about an issue the hive already
 // decided, past the decision's effect deadline.
 type delegatedIssueState int
