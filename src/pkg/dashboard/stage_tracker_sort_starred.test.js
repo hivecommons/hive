@@ -26,7 +26,7 @@ function load(globals) {
   }, globals));
   for (const name of ['stageTrackerTrain', 'stageTrackerRowTrain', 'stageTrackerTrainKey', 'stageTrackerTrainOrder', 'stageTrackerTrainContiguous', 'stageTrackerOrdinal', 'stageTrackerSharedPRParent', 'stageTrackerSharedPRGroups', 'stageTrackerSharedPRRebind', 'stageTrackerSharedPRContiguous']) vm.runInContext(fn('tracker-words-core', name), ctx);
   for (const name of ['hamNotesKey', 'hamStarKey', 'stageTrackerItemStarred', 'hamStarToggle', 'stageTrackerIsReviewNote', 'stageTrackerIsStandingMeta', 'stageTrackerRowSet', 'stageTrackerPage']) vm.runInContext(fn('tracker-filter', name), ctx);
-  for (const name of ['tracker-row-simple', 'tracker-preparation', 'tracker-sort-progress', 'tracker-sort-starred']) vm.runInContext(source(name), ctx);
+  for (const name of ['tracker-row-simple', 'tracker-preparation', 'tracker-sort-progress', 'tracker-sort-starred', 'tracker-pr-group']) vm.runInContext(source(name), ctx);
   return ctx;
 }
 const row = (kind, number, stage, day, extra) => Object.assign({ kind, repo: REPO, number, head: 'h' + number, base_ref: 'v6', created_at: `2026-12-${day}T00:00:00Z`, simple: { stage, needs_decision: false } }, extra);
@@ -80,6 +80,21 @@ test('issues that share a pull request move together, whichever of them or the p
   // under its unstarred primary.
   const items = [issue(10, 'Open', '01'), issue(20, 'CI', '08', { linked_prs: [{ number: 50 }] }), issue(30, 'CI', '09', { linked_prs: [{ number: 50, drawn_under: 20 }] }), pr(50, 'CI', '10', { nested_under: 20 })];
   for (const star of [20, 30, 50]) assert.equal(numbers(list(app, items, [star])), '20,30,10', '#' + star);
+});
+
+test('one starred issue lifts its whole pull request group, and the group keeps its own order', () => {
+  const app = load();
+  const fixed = (number, day, simple) => issue(number, 'CI', day, { simple: Object.assign({ stage: 'CI', needs_decision: false, pr: 50 }, simple), linked_prs: [{ number: 50, drawn_under: 20 }] });
+  const items = [issue(10, 'Open', '01'), fixed(20, '08'), fixed(30, '09'), fixed(40, '10', { marker: 'hold' }), pr(50, 'CI', '10', { nested_under: 20 }), issue(60, 'Open', '02')];
+  // #20, which the pull request is drawn under, may be filtered away.
+  const groups = (stars, shown) => {
+    const { rows, units } = app.stageTrackerPRGroupFold(shown || items.filter(it => it.kind === 'issue'), app.stageTrackerPRGroups(items));
+    return app.stageTrackerPRGroupStarredFirst(rows, units, { items }, 'all', [], new Set(stars.map(key))).map(it => numbers(app.stageTrackerPRGroupMembers(it, units))).join(' | ');
+  };
+  for (const star of [20, 30, 50]) assert.equal(groups([star]), '20,30,40 | 10 | 60', '#' + star);
+  assert.equal(groups([60, 30]), '20,30,40 | 60 | 10');
+  assert.equal(groups([40]), '10 | 20,30,40 | 60', 'an issue on hold lifts nothing');
+  assert.equal(groups([30], [items[0], items[2], items[3]]), '30,40 | 10');
 });
 
 test('pages cut the list after the stars are applied', () => {

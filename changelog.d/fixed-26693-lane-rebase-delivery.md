@@ -1,1 +1,0 @@
-- A rebase attempt routed to a role that lane workers serve now starts its deadline when a lane worker claims the pull request, instead of waiting out the 2h undelivered backstop per attempt (#26693).
