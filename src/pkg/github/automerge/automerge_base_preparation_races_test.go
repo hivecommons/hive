@@ -20,7 +20,7 @@ func TestBasePreparationProvenanceForEveryAdmittingLane(t *testing.T) {
 					c.recordStage(other, "acme/widget", "acme", "widget", api.prs[1], "untrusted-author-role", false, nil)
 				}
 			}
-			if _, reason, _, err := preparationGate(c, 2, "main", "head2"); err != nil || reason != preparationQueued(1) {
+			if _, reason, _, err := preparationGate(c, 2, "main", "head2"); err != nil || reason != fixtureWaits(t, c, 1) {
 				t.Fatalf("other lane revoked %s owner: %q %v", lane, reason, err)
 			}
 			api.prs[1].Head.SHA = gh.Ptr("observed-refresh")

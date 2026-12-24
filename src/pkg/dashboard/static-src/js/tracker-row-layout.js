@@ -80,8 +80,8 @@
         stage: lp.stage || 0, stage_since: lp.stage_since || '', stage_slug: lp.stage_slug || '', modifiers: lp.modifiers || [], deferred_modifiers: lp.deferred_modifiers || [], caption: lp.caption || '', reason: lp.reason || '', preparation: lp.preparation || null, human_attention: lp.human_attention || null,
         human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', base_ref: lp.base_ref || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '',
         adoption: lp.adoption || null, takeover: lp.takeover || null, superseded: !!lp.superseded, supersedes: lp.supersedes || null, parent: Number(issue.number) || 0, siblings: open.map(x => Number(x.number) || 0),
-        last_operator_action: lp.last_operator_action || null, operator_action_count: lp.operator_action_count || 0, hold: lp.hold || null, stage_actor: lp.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null,
-        decided: lp.decided || null, human_gate: lp.human_gate || null, mid_flight: lp.mid_flight || null, adopted_by: Number(lp.adopted_by) || 0, adopted_by_state: lp.adopted_by_state || '', adopted_from: lp.adopted_from || null, lineage: lp.lineage || null, state: lp.state || '', superseded_by: Number(lp.superseded_by) || 0,
+        last_operator_action: lp.last_operator_action || null, operator_action_count: lp.operator_action_count || 0, hold: lp.hold || null, stage_actor: lp.stage_actor || null, work: lp.work || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, head_overlap: lp.head_overlap || null,
+        decided: lp.decided || null, human_gate: lp.human_gate || null, merge_blocker: lp.merge_blocker || null, mid_flight: lp.mid_flight || null, adopted_by: Number(lp.adopted_by) || 0, adopted_by_state: lp.adopted_by_state || '', adopted_from: lp.adopted_from || null, lineage: lp.lineage || null, state: lp.state || '', superseded_by: Number(lp.superseded_by) || 0,
         finisher: lp.finisher || '', finisher_verb: lp.finisher_verb || '', finisher_reason: lp.finisher_reason || '' };
     }
     // Pure: whether a linked PR is still open (not merged / closed /
@@ -282,7 +282,7 @@
       return `<div class="ham-sub${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(pr, ctx) : ''}${typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(pr, stages, ctx) : ''}" data-ham-kind="pr" data-ham-stage="${pr.stage}" data-ham-sub-key="${esc(stageTrackerItemKey(pr))}">
           ${typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(pr) : ''}
           <div class="ham-row-head">
-            ${stageTrackerHeadColsHtml([ref], '', stageTrackerActedBadgeHtml(pr, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
+            ${stageTrackerHeadColsHtml([ref], '', stageTrackerActedBadgeHtml(pr, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && !pr.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
           </div>
           <div class="ham-strip-row">
             ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(pr, stages, ctx) : ''}
@@ -376,9 +376,26 @@
     }
     // List order: furthest along the strip first — a covered issue counts as
     // far along as its furthest covering PR — then longest-waiting first.
+    // A genuinely New row (000-new: the stage-label pass has not placed it
+    // yet) carries `unplaced` so the 'furthest' comparator can lead with it.
+    // The default sort is 'furthest' DESCENDING, and the row's anchor is the
+    // Open column (0) — the lowest — so it used to sort below every row that
+    // is already moving, several pages in, where neither scrolling nor the
+    // browser's in-page find could reach it (hivecommons/hive#25848). The
+    // anchor stays the Open column: it is the row's COLUMN (the strip, the
+    // group distribution and every stage-0 predicate read it), and ordering
+    // is a separate key. `unplaced` is the New row only — the payload `new`
+    // block (stageTrackerNewState's predicate, stageTrackerIsNew
+    // server-side): a stage-0 row that is held, blocked, a draft, filtered
+    // or advisory carries no `new` block and must not lead the board;
+    // parked work stays parked (it sinks by tier as before).
     function stageTrackerSortKey(item, stages) {
       const l = stageTrackerLead(item, stages);
-      return { anchor: stageTrackerAnchor(l.stage, stages, l.kind, l.lead, false), since: Date.parse(l.since) || Infinity };
+      return {
+        anchor: stageTrackerAnchor(l.stage, stages, l.kind, l.lead, false),
+        since: Date.parse(l.since) || Infinity,
+        unplaced: stageTrackerUnplacedStage(l.stage) && !!(item && item.new && typeof item.new === 'object'),
+      };
     }
 
     /* ---- Repo chip and group-by-repo (pure; run under node by

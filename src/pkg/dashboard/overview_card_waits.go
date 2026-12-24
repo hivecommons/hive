@@ -96,6 +96,7 @@ func cardWorkingWait(row cardPRRow, band OverviewCardBand) string {
 		}
 		return cardWaitReview
 	case code == "flags:no_stage:hive_blocked", code == "wait:adjudicator", code == "wait:answered:"+cardAuthorHive,
+		code == "wait:"+OwnershipReasonForkRehomeTakeover,
 		strings.HasPrefix(code, "stage:") && (strings.HasSuffix(code, ":fixing") || strings.HasSuffix(code, ":dispatch_unread") ||
 			strings.HasSuffix(code, ":adopted") || strings.HasSuffix(code, ":takeover")):
 		return cardWaitFixing

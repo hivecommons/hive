@@ -27,11 +27,10 @@ func clankerStatusServer(t *testing.T, action string, rows []AuditEntry, webhook
 	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	prev := auditLogPath
-	auditLogPath = path
+	restoreAuditLogPath := setAuditLogPathForTest(path)
 	prevHook := clankerWebhookEverReceived
 	clankerWebhookEverReceived = func(*Server) bool { return webhooks }
-	t.Cleanup(func() { auditLogPath = prev; clankerWebhookEverReceived = prevHook })
+	t.Cleanup(func() { restoreAuditLogPath(); clankerWebhookEverReceived = prevHook })
 	on := true
 	cfg := &config.Config{}
 	cfg.Project.Org = "o"

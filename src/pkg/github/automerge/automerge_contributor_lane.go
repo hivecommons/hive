@@ -471,6 +471,8 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 			c.info("contributor-lane automerge sweep skipped repo", "repo", displayRepo, "reason", skipReason)
 			continue
 		}
+		repoCtx := c.contextWithBranchUpdateBudget(ctx)
+		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneContributor, displayRepo, owner, repoName, prs, func(pr *gh.PullRequest) string {
 			return c.prefilterContributorLanePRIn(ctx, owner, repoName, pr, policy)
 		})
@@ -497,7 +499,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 				stage(c.mergeTrainClaimConflictSkip(train, number), false, nil)
 				continue
 			}
-			if train.isSibling(number) {
+			if c.mergeTrainParksSibling(ctx, train, pr) {
 				result.Skipped++
 				stage(c.mergeTrainSkip(train, number), false, nil)
 				continue
@@ -518,7 +520,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 			}
 			result.Candidates++
 			c.sweepClock.evaluating(displayRepo, number)
-			event, reason, err := c.trySweepContributorLanePR(c.mergeTrainEvalContext(mergeDecisionPriority(ctx), train, number), displayRepo, owner, repoName, number, policy)
+			event, reason, err := c.trySweepContributorLanePR(c.mergeTrainEvalContext(mergeDecisionPriority(repoCtx), train, number), displayRepo, owner, repoName, number, policy)
 			c.sweepClock.evaluated()
 			if err == nil {
 				c.noteMergeTrainOutcome(stageLaneContributor, owner, repoName, number, pr.GetHead().GetSHA(), reason)
@@ -544,6 +546,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 				c.mergeTrainAfterFrontMerge(ctx, train, number)
 			}
 		}
+		c.givePreparationOwnersTheirTurn(ctx, stageLaneContributor, opts, result, maxMerges, owner, repoName, prs)
 	}
 	return result, nil
 }
@@ -1745,9 +1748,14 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 	queueSkipsBase := sync.OnceValue(func() bool {
 		return !serialized && !relay && c.nativeQueueSkipsCurrentBase(ctx, owner+"/"+repo, pr)
 	})
-	if (mergeableState == "behind" || c.nativeQueueRejectedHeadBehind(ctx, owner+"/"+repo, pr)) && (!serialized || relay) && !queueSkipsBase() && !c.requireCurrentBaseFor(owner+"/"+repo) && !integrationCombinedBaseProvided(ctx) {
+	// See trySweepSelfAuthoredPR: on a base GitHub requires up-to-date
+	// branches for, the current-base gate below owns the update.
+	if (mergeableState == "behind" || c.nativeQueueRejectedHeadBehind(ctx, owner+"/"+repo, pr)) && (!serialized || relay) && !queueSkipsBase() && !c.requireCurrentBaseFor(owner+"/"+repo) && !integrationCombinedBaseProvided(ctx) && !c.strictBaseBehind(owner, repo, pr) {
 		if relay {
 			return eval, "behind", nil
+		}
+		if !branchUpdateBudgetFrom(ctx).allows() {
+			return eval, autoMergeReasonBehindBudgetExhausted, nil
 		}
 		_, reason, err := c.updateBranchAndSkip(ctx, displayRepo, owner, repo, number, headSHA, pr.GetBase().GetSHA(), "behind", pr)
 		return eval, reason, err
@@ -1969,6 +1977,12 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		return AutoMergeSweepEvent{}, reason, err
 	}
 
+	// A base with no usable native queue may land the train's ready
+	// members as one train pull request instead (hivecommons/hive#26268).
+	if reason, err := c.tryTrainPullRequest(ctx, eval.pr); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
+
 	attempt := mergeAttempt{owner: owner, repo: repo, base: eval.pr.GetBase().GetRef(), number: number, head: headSHA, state: eval.pr.GetMergeableState(), method: method}
 	if refused := c.knownMergeRefusal(attempt); refused != "" {
 		return AutoMergeSweepEvent{}, refused, nil
@@ -1988,7 +2002,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		return effects.Result{Provenance: mergeResult.GetSHA()}, nil
 	})
 	if err != nil {
-		if reason, ok := mergeGateSkipReason(err); ok {
+		if reason, ok := c.mergeGateRefusalReason(ctx, owner, repo, number, headSHA, err); ok {
 			return AutoMergeSweepEvent{}, reason, nil
 		}
 		if c.requiredChecksExpected(attempt, err) {

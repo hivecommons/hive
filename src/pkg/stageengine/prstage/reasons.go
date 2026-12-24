@@ -55,15 +55,21 @@ const (
 	// change (⚠️, or an auto_merge.human_merge_title_prefixes prefix) or it
 	// wears an auto_merge.human_merge_labels label; no lane and no merge
 	// train ever merges it — the owner does (hivecommons/hive#15442).
-	AutoMergeReasonHumanMergeRequired      = "human-merge-required"
-	AutoMergeReasonIntentEvidence          = "intent-evidence"
-	AutoMergeReasonIntentUnauthorized      = "intent-unauthorized"
-	AutoMergeReasonMergeQueueRequired      = "merge-queue-required"
-	AutoMergeReasonMergeRefusedMethod      = "merge-refused:method-not-allowed"
-	AutoMergeReasonMergeRefusedReview      = "merge-refused:review-required"
-	AutoMergeReasonNativeQueuePrefix       = "native-merge-queue"
-	AutoMergeReasonNativeQueueMethod       = "native-merge-queue-method"
-	AutoMergeReasonNativeQueued            = "native-merge-queued"
+	AutoMergeReasonHumanMergeRequired = "human-merge-required"
+	AutoMergeReasonIntentEvidence     = "intent-evidence"
+	AutoMergeReasonIntentUnauthorized = "intent-unauthorized"
+	AutoMergeReasonMergeQueueRequired = "merge-queue-required"
+	AutoMergeReasonMergeRefusedMethod = "merge-refused:method-not-allowed"
+	AutoMergeReasonMergeRefusedReview = "merge-refused:review-required"
+	AutoMergeReasonNativeQueuePrefix  = "native-merge-queue"
+	AutoMergeReasonNativeQueueMethod  = "native-merge-queue-method"
+	AutoMergeReasonNativeQueued       = "native-merge-queued"
+	// AutoMergeReasonTrainPRPrefix is every lane reason the train pull
+	// request parks its members with (hivecommons/hive#26268):
+	// train-pr:open#<n> and train-pr:merged#<n>. Like a native-queue wait,
+	// the head has passed every gate and waits for its landing, so the
+	// reason reads as a merge-queue stage (100).
+	AutoMergeReasonTrainPRPrefix           = "train-pr"
 	AutoMergeReasonNoAppBotLogin           = "no-app-bot-login"
 	AutoMergeReasonReviewGatePrefix        = "review-gate:"
 	AutoMergeReasonWorkflowPermission      = "workflow-permission"
@@ -104,6 +110,10 @@ const (
 	// this pass because a merge to its destination was in flight
 	// (hivecommons/hive#16520); it says nothing about the stage.
 	StageReasonBaseRefreshMergeGuard = "base-refresh:merge-guard"
+	// StageReasonBaseRefreshFrontLeft: the front the PR was queued behind
+	// merged, closed or gave its slot up while no other PR holds one; it
+	// waits for its next evaluation (hivecommons/hive#26371).
+	StageReasonBaseRefreshFrontLeft = "base-refresh:front-left"
 	// StageReasonMergeableUnknown: GitHub reported mergeable_state
 	// "unknown" (it is still computing the merge, as it does after the
 	// base moves), so the contributor lane stopped before it evaluated the
@@ -270,6 +280,11 @@ const (
 	// repository, which GitHub would close on merge (hivecommons/hive#15025).
 	// The rest is `#N`.
 	ClosingKeywordTargetsPRReasonPrefix = "closing-keyword-targets-pr:"
+	// ClosingContradictionCommitReasonPrefix: a commit message on the head
+	// closes #N and the PR body says #N stays open or is partial, so GitHub
+	// would close #N on merge (hivecommons/hive#26452). The rest is `#N`;
+	// a reworded commit message or a body edit clears it.
+	ClosingContradictionCommitReasonPrefix = "closing-contradiction-commit:"
 )
 
 // HumanMergeReason codes: why a PR parked at 090 ready-for-human-merge
@@ -393,11 +408,18 @@ func ClosingKeywordTargetsPRReason(number int) string {
 	return ClosingKeywordTargetsPRReasonPrefix + "#" + strconv.Itoa(number)
 }
 
-// ParseClosingLinkReason splits a ClosingContradictionReason or a
-// ClosingKeywordTargetsPRReason into its prefix and number. ok is false for
-// any other reason.
+// ClosingContradictionCommitReason formats the refusal for a commit message
+// that closes issue while the PR body says it stays open:
+// `closing-contradiction-commit:#195`.
+func ClosingContradictionCommitReason(issue int) string {
+	return ClosingContradictionCommitReasonPrefix + "#" + strconv.Itoa(issue)
+}
+
+// ParseClosingLinkReason splits a ClosingContradictionReason, a
+// ClosingContradictionCommitReason or a ClosingKeywordTargetsPRReason into
+// its prefix and number. ok is false for any other reason.
 func ParseClosingLinkReason(reason string) (prefix string, number int, ok bool) {
-	for _, p := range []string{ClosingContradictionReasonPrefix, ClosingKeywordTargetsPRReasonPrefix} {
+	for _, p := range []string{ClosingContradictionReasonPrefix, ClosingContradictionCommitReasonPrefix, ClosingKeywordTargetsPRReasonPrefix} {
 		rest, found := strings.CutPrefix(reason, p+"#")
 		if !found {
 			continue

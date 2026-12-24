@@ -85,11 +85,14 @@ lane_claims_claim_body() { # <repo> <number>
     '{role:$role,repo:$repo,number:$number,instance:$instance}'
 }
 
-lane_claims_release_body() { # <repo> <number> <outcome>
+lane_claims_release_body() { # <repo> <number> <outcome> [superseded-by] [reason] [next-step]
   jq -cn --arg role "$(lane_claims_role)" --arg repo "$1" --argjson number "$2" \
     --arg instance "${LANE_CLAIMS_INSTANCE:?LANE_CLAIMS_INSTANCE must be set}" \
-    --arg outcome "$3" \
-    '{role:$role,repo:$repo,number:$number,instance:$instance,outcome:$outcome}'
+    --arg outcome "$3" --arg by "${4:-}" --arg reason "${5:-}" --arg step "${6:-}" \
+    '{role:$role,repo:$repo,number:$number,instance:$instance,outcome:$outcome}
+     + (if $by != "" then {superseded_by:$by} else {} end)
+     + (if $reason != "" then {reason:$reason} else {} end)
+     + (if $step != "" then {next_step:$step} else {} end)'
 }
 
 # lane_claims_claim <repo> <number> — acquire the item through the hub's
@@ -169,14 +172,18 @@ lane_claims_claim() {
   LANE_CLAIM_RESULT="ok"
 }
 
-# lane_claims_release <repo> <number> <outcome> — give the lease back
-# (contract property 4). Outcomes are advisory words the hub records:
-# completed, failed, abandoned. Best-effort: never fails a turn.
+# lane_claims_release <repo> <number> <outcome> [superseded-by] [reason] — give
+# the lease back (contract property 4). Outcomes are advisory words the hub
+# records: completed, failed, abandoned. Two more are acted on for a pull
+# request on a fix lane: `superseded` (with the merged pull request that
+# carries the change as superseded-by, which the hub verifies itself) and
+# `no_work_needed` (with a one-line reason); the hub then withholds that head
+# from the fix lanes until it moves. Best-effort: never fails a turn.
 lane_claims_release() {
   local repo="$1" number="$2" outcome="$3" url body
   LANE_CLAIM_STATUS=""
   url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/release"
-  body="$(lane_claims_release_body "$repo" "$number" "$outcome")"
+  body="$(lane_claims_release_body "$repo" "$number" "$outcome" "${4:-}" "${5:-}" "${6:-}")"
   lane_claims_post "$url" "$body" || true
   LANE_CLAIM_STATUS="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.status // ""' 2>/dev/null || printf '')"
 }
@@ -190,25 +197,38 @@ lane_claims_release() {
 # longer recognizes this worker's claim (held by another holder, or gone), so
 # a renewal loop stops instead of fighting the new holder.
 lane_claims_renew() {
-  local repo="$1" number="$2" url body resp status
+  local repo="$1" number="$2" url body resp status attempt=1
+  local tries="${LANE_CLAIMS_RENEW_TRIES:-$LANE_CLAIMS_DEFAULT_RENEW_TRIES}"
+  local gap="${LANE_CLAIMS_RENEW_RETRY_S:-$LANE_CLAIMS_DEFAULT_RENEW_RETRY_S}"
+  [[ "$tries" =~ ^[0-9]+$ ]] && (( tries >= 1 )) || tries="$LANE_CLAIMS_DEFAULT_RENEW_TRIES"
+  [[ "$gap" =~ ^[0-9]+$ ]] || gap="$LANE_CLAIMS_DEFAULT_RENEW_RETRY_S"
   url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/renew"
   body="$(lane_claims_claim_body "$repo" "$number")"
-  if ! lane_claims_post "$url" "$body"; then
-    return 0
-  fi
-  resp="$LANE_CLAIMS_BODY"
-  status="$(printf '%s' "$resp" | jq -r '.status // ""' 2>/dev/null || printf '')"
-  LANE_CLAIM_STATUS="$status"
-  case "$status" in
-    renewed|claimed) return 0 ;;
-    # The hub's own positive refusals: another holder owns the item (held),
-    # or this worker's claim is gone (not_held). Only these stop the
-    # heartbeat.
-    held|not_held) return 1 ;;
-  esac
-  # Anything else — a 500, a 401, a proxy's error page, an unreadable body —
-  # is not the hub refusing the renewal: keep beating. The lease lapses on
-  # its own if the claim really is gone.
+  while :; do
+    status=""
+    if lane_claims_post "$url" "$body"; then
+      resp="$LANE_CLAIMS_BODY"
+      status="$(printf '%s' "$resp" | jq -r '.status // ""' 2>/dev/null || printf '')"
+    fi
+    LANE_CLAIM_STATUS="$status"
+    case "$status" in
+      renewed|claimed) return 0 ;;
+      # The hub's own positive refusals: another holder owns the item (held),
+      # or this worker's claim is gone (not_held). Only these stop the
+      # heartbeat.
+      held|not_held) return 1 ;;
+    esac
+    # Anything else (no answer, a 500, a 429, a 401, a proxy's error page, an
+    # unreadable body) is not the hub refusing the renewal, and the lease is
+    # still running down: ask again after a short pause instead of waiting a
+    # whole heartbeat interval, which let one slow answer plus one refused
+    # one lapse the claim under a live worker (hivecommons/hive#26188).
+    (( attempt >= tries )) && break
+    attempt=$((attempt + 1))
+    sleep "$gap"
+  done
+  # Still unanswered: keep beating. The lease lapses on its own if the claim
+  # really is gone.
   return 0
 }
 
@@ -256,4 +276,147 @@ lane_claims_heartbeat_sec() {
     fi
   fi
   printf '%s\n' "$sec"
+}
+
+# ── reading a listed claim record ───────────────────────────────────────────
+#
+# LANE_CLAIMS_EXPIRY_JQ is a jq prelude (definitions only) every entrypoint
+# puts in front of the program that reads a lane listing. It defines
+# lane_claim_expiry: the epoch seconds of a claim_expires_at string, or null
+# when the value cannot be read.
+#
+# jq's own fromdateiso8601 accepts ONLY the "...Z" form. The hive has
+# serialised this field with a local offset ("2026-12-22T08:30:00-05:00"), and
+# a filter that mapped the failed parse to "expired" read EVERY live claim as
+# lapsed: workers spent their claim calls on rows other workers held. So this
+# reads "Z", "+HH:MM" / "-HH:MM" (and "+HHMM"), with or without fractional
+# seconds, and answers null for anything else. The rule for a caller: a
+# record of ANOTHER holder whose expiry is null is HELD, never lapsed. Only an
+# expiry that was read and has passed makes a row takeable.
+# shellcheck disable=SC2016 # a jq program; nothing here is for the shell
+LANE_CLAIMS_EXPIRY_JQ='
+def lane_claim_expiry:
+  if type != "string" then null
+  else
+    ([capture("^(?<date>[0-9]{4}-[0-9]{2}-[0-9]{2})T(?<time>[0-9]{2}:[0-9]{2}:[0-9]{2})(?:[.][0-9]+)?(?:(?<utc>[Zz])|(?<sign>[+-])(?<oh>[0-9]{2}):?(?<om>[0-9]{2}))$")] | first // null) as $m
+    | if $m == null then null
+      else
+        (try (($m.date + "T" + $m.time + "Z") | fromdateiso8601) catch null) as $wall
+        | if $wall == null then null
+          elif $m.sign == null then $wall
+          else
+            ((($m.oh | tonumber) * 3600) + (($m.om | tonumber) * 60)) as $offset
+            | if $m.sign == "-" then $wall + $offset else $wall - $offset end
+          end
+      end
+  end;
+'
+
+# ── spreading a fleet over one lane ─────────────────────────────────────────
+#
+# Every worker of a role reads the SAME lane listing. Walking it top-down made
+# the whole fleet ask for the first item at once: one worker won, the rest
+# spent a claim call each on a 409, and every one of those calls made the hub
+# rebuild its queue, which is what pushed the claim endpoint past the worker's
+# own curl limit (hivecommons/hive#26024: 15 reviewer workers, 82 "another
+# holder has it" and 42 "HTTP 000" in 30 minutes, 9 workers idle beside 9
+# unclaimed heads). Two rules, shared by every entrypoint:
+#
+#   ORDER  lane_claims_order gives each worker its OWN walk of the lane. The
+#          hive's priority still leads: a run of neighbouring items with the
+#          same priority / end_user / priority_tier keeps its place, and only
+#          the order INSIDE a run differs per worker, ranked by a hash of the
+#          worker's instance and the item. `priority` is the hive's mark for a
+#          starred, end-user or high-priority item (hub.priority_items,
+#          hivecommons/hive#26224): without it in the key every row of a
+#          reviewer lane, and every PR row of an issue lane, was one run, so
+#          a starred PR was as likely to be walked last as first. The order
+#          is a pure function of the two, so one worker walks a given lane
+#          the same way every pass, and two workers start on different
+#          items. An item this worker's own instance still holds comes
+#          first: the hub answers the holder's own claim as a renewal, so
+#          a restarted worker resumes its item.
+#   TRIES  a claim the hub did not confirm (unreachable, 5xx) is no reason to
+#          wait on that one item while others sit unclaimed: the entrypoint
+#          takes the next candidate, at most lane_claims_pass_tries
+#          unconfirmed claims in one pass, so a hub that is down for everyone
+#          is not asked once per lane item before the worker backs off.
+#
+# Optional:
+#   HIVE_LANE_CLAIM_SPREAD      0 walks the lane exactly as the hive listed it
+#                               (one worker, or a test that pins lane order);
+#                               default 1
+#   HIVE_LANE_CLAIM_PASS_TRIES  unconfirmed claims one pass may spend before
+#                               it backs off; default 3, minimum 1
+LANE_CLAIMS_DEFAULT_PASS_TRIES=3
+# A renewal the hub did not answer is asked again this many times in all,
+# this many seconds apart, before the heartbeat waits for its next tick
+# (LANE_CLAIMS_RENEW_TRIES / LANE_CLAIMS_RENEW_RETRY_S override them).
+LANE_CLAIMS_DEFAULT_RENEW_TRIES=3
+LANE_CLAIMS_DEFAULT_RENEW_RETRY_S=2
+# The string hash the order ranks on: h = (h * FACTOR + byte) mod MODULUS from
+# SEED. The modulus is the largest prime below 2^25, so the product of two
+# hashes stays an exact integer in jq's double arithmetic (below 2^53).
+LANE_CLAIMS_HASH_SEED=5381
+LANE_CLAIMS_HASH_FACTOR=33
+LANE_CLAIMS_HASH_MODULUS=33554393
+
+lane_claims_spread_on() {
+  case "${HIVE_LANE_CLAIM_SPREAD:-1}" in
+    0|false|no|off) return 1 ;;
+  esac
+  return 0
+}
+
+# lane_claims_pass_tries: how many unconfirmed claims one pass may spend.
+lane_claims_pass_tries() {
+  local tries="${HIVE_LANE_CLAIM_PASS_TRIES:-}"
+  if [[ "$tries" =~ ^[0-9]+$ ]] && (( tries >= 1 )); then
+    printf '%s\n' "$tries"
+  else
+    printf '%s\n' "$LANE_CLAIMS_DEFAULT_PASS_TRIES"
+  fi
+}
+
+# lane_claims_order: a filter. The lane listing (the role-work answer, an
+# object with .items) on stdin, the same listing on stdout with .items in THIS
+# worker's order (LANE_CLAIMS_INSTANCE). Nothing is added or dropped: which
+# rows are claimable stays the entrypoint's rule. The rank is the item's hash
+# cubed times the instance's hash squared, both mod the modulus: neighbouring
+# issue numbers and pod names that differ in one character hash to
+# neighbouring values, and the powers keep them from ranking as neighbours;
+# the product (rather than a sum) makes two workers' orders different
+# permutations, not one order rotated, so workers that lose the same race do
+# not all fall through to the same second item. A listing jq cannot
+# read, a listing without .items, spreading turned off, or no instance, all
+# pass through untouched.
+lane_claims_order() {
+  local lane me="${LANE_CLAIMS_INSTANCE:-}"
+  lane="$(cat)"
+  if [[ -z "$me" ]] || ! lane_claims_spread_on; then
+    printf '%s\n' "$lane"
+    return 0
+  fi
+  printf '%s' "$lane" | jq -c --arg me "$me" \
+    --argjson seed "$LANE_CLAIMS_HASH_SEED" --argjson factor "$LANE_CLAIMS_HASH_FACTOR" \
+    --argjson mod "$LANE_CLAIMS_HASH_MODULUS" '
+    def lane_hash: explode | reduce .[] as $c ($seed; (. * $factor + $c) % $mod);
+    def lane_tier: [(.priority // false), (.end_user // false), (.priority_tier // 0)];
+    def lane_mine: ((.claimed_by // "") | endswith("#" + $me));
+    def lane_rank($mine):
+      ("\(.repo // "")#\(.number // 0)" | lane_hash) as $item
+      | (((($item * $item) % $mod) * $item) % $mod + 1) * $mine % $mod;
+    if (.items | type) == "array" then
+      ($me | lane_hash | (. * .) % $mod + 1) as $mine
+      | .items |= (
+          [.[] | select(lane_mine)]
+          + ([.[] | select(lane_mine | not)]
+             | reduce .[] as $item ([];
+                 ($item | lane_tier) as $tier
+                 | if length > 0 and .[-1].tier == $tier
+                   then .[:-1] + [.[-1] | .items += [$item]]
+                   else . + [{tier: $tier, items: [$item]}] end)
+             | map(.items | sort_by(lane_rank($mine)))
+             | add // []))
+    else . end' 2>/dev/null || printf '%s\n' "$lane"
 }

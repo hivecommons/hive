@@ -10,6 +10,20 @@ import (
 	"github.com/hivecommons/crux/keystore"
 )
 
+// ValidateTrajectoryReviewer rejects reviewer request settings that cannot be
+// honoured: an unknown governor.trajectory.reasoning_effort or a negative
+// max_tokens.
+func ValidateTrajectoryReviewer(t TrajectoryConfig) error {
+	if effort := t.NormalizedReasoningEffort(); effort != "" && ReasoningEffortRank(effort) < 0 {
+		return fmt.Errorf("governor.trajectory.reasoning_effort: %q is invalid (accepted: %s, or empty for endpoint default)",
+			t.ReasoningEffort, strings.Join(ReasoningEffortLadder, ", "))
+	}
+	if t.MaxTokens < 0 {
+		return fmt.Errorf("governor.trajectory.max_tokens: %d is negative (0 uses the default)", t.MaxTokens)
+	}
+	return nil
+}
+
 // ReplanConfig governs the Phase 3 stall-replan lane: a periodic check that
 // finds approved plans whose sub-tasks have stopped progressing and re-kicks the
 // architect to revise them, bounded by a per-plan replan cap. It runs off the

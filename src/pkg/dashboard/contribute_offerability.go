@@ -151,7 +151,18 @@ func (lc *admissionLadder) withholdRefusal(repo FrontendRepo, issue map[string]a
 // assignment path. It is a pure classification over the snapshot state —
 // nothing is leased, claimed, minted or written.
 //
+// staleClaimAdmission (stalled_claim_lane.go) re-runs this ladder's
+// per-issue gates for a board row that no longer sits in the actionable
+// band, so it has no enumeration envelope to run the whole ladder on: a
+// per-issue gate added here must be mirrored there by hand, or the
+// scanner's stale-claim takeover will offer a row the ladder refuses.
+//
 // Gate order (deliberately unchanged from the queue sweep):
+//
+// A standing owner direction on the issue (standingDirectionAt, #25980)
+// sets aside the flagged-tracker hold of step 1, a no_work_needed verdict of
+// step 3 recorded before it, and in step 5 a merged claim older than it and
+// the churn hold; see contribute_owner_direction.go.
 //
 //  0. operator hold (#queue-hold) — parked, surfaced, never offered;
 //  1. umbrella / owner-only exclusion (#19078), then the tracker hold;
@@ -195,7 +206,11 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		w := newWithheldItem(cand, reason)
 		return admissionOutcome{withheld: &w}
 	}
-	if hold := contributeTrackerHoldFor(issue); hold.held {
+	// A standing owner direction makes a flagged tracker work and sets
+	// aside the verdicts and claims older than it (#25980); the stage
+	// record the board derived from is the one source for it.
+	directionAt := h.standingDirectionAt(repo.Full, ref.Number)
+	if hold := h.trackerHoldFor(repo.Full, ref.Number, issue); hold.held {
 		w := withheldTrackerItem(cand, hold)
 		return admissionOutcome{withheld: &w}
 	}
@@ -216,7 +231,7 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 	}
 	// #3987: a live no_work_needed verdict withholds the issue until it
 	// changes again.
-	if h.isSuppressedByNoWorkVerdictKey(itemKey, issueUpdatedAtFromMap(issue)) {
+	if h.isSuppressedByNoWorkVerdictKey(itemKey, issueUpdatedAtFromMap(issue)) && !h.noWorkVerdictPredatesDirection(itemKey, directionAt) {
 		if rec, ok := h.noWorkVerdictRecordKey(itemKey); ok {
 			w := withheldNoWorkVerdictItem(cand, rec)
 			return admissionOutcome{withheld: &w}
@@ -257,6 +272,7 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		closesOnNextRun:     closesOnNextRun,
 		authorCommentedAt:   authorCommentedAt,
 		waitForRunDecidedAt: waitForRunDecidedAt,
+		directionAt:         directionAt,
 	})
 	if !decision.admitted {
 		w := withheldFromAdmissionDecision(cand, decision)
@@ -319,14 +335,19 @@ var filteredMapKeys = map[string]bool{
 // the string the relay already prints. Ladder codes that ARE filtered keys
 // (the repository gates, the live gate) pass through unchanged.
 func withheldFilteredKey(reason string) string {
+	if spec, ok := laneWithheldReasons[reason]; ok {
+		return spec.filtered
+	}
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonInPodAdjudicator:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
-	case withheldReasonNoWorkNeeded:
+	case withheldReasonNoWorkNeeded, withheldReasonPRSuperseded, withheldReasonPRNoWorkNeeded:
+		// The fix lanes' nothing-to-push withholds are the same class as an
+		// issue's standing verdict: a worker already said there is no work.
 		return filterNoWorkVerdict
 	case withheldReasonFailureCooldown:
 		return filterFailureCooldown
@@ -334,9 +355,26 @@ func withheldFilteredKey(reason string) string {
 		return filterConfigFilter
 	case withheldReasonAssignedToOther:
 		return filterAssignedToOthers
-	case withheldReasonReviewSettled:
+	case withheldReasonReviewSettled, withheldReasonAdjudicated:
 		// Not offered at all: the aggregate verdict already answered this
 		// head. "excluded" is the relay's existing key for that class.
+		return filterExcluded
+	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
+		// Not offered to this reviewer at all: the head is out of the review
+		// lane, or a verdict on it would be refused. Same class as above.
+		return filterExcluded
+	case fixingWithheldTaken:
+		// A stage-070 pull request somebody is fixing right now.
+		return filterInFlight
+	case fixingWithheldSharedCI, fixingWithheldBaseRed, fixingWithheldInfraGate, fixingWithheldCINotReady,
+		fixingWithheldForkUnpushable, fixingWithheldAuthorEngaged, fixingWithheldHumanAuthor, fixingWithheldBotAuthor,
+		fixingWithheldHeld, fixingWithheldNoFixableSignal:
+		// A stage-070 pull request no fixer may take: not the hive's to
+		// repair, or nothing on it to repair yet.
+		return filterExcluded
+	case withheldReasonMergeTrainWaits:
+		// A train member waiting for its front is not offered to any worker
+		// until its turn: the same class as the other exclusions.
 		return filterExcluded
 	}
 	if filteredMapKeys[reason] {
@@ -354,6 +392,9 @@ func withheldFilteredKey(reason string) string {
 // "claimed by @Karibhou". It names the evidence, not just the code, so an
 // operator can act without opening the Withheld panel.
 func withheldShortPhrase(w AdmissionWithheldItem) string {
+	if spec, ok := laneWithheldReasons[w.Reason]; ok {
+		return spec.short
+	}
 	switch w.Reason {
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
 		if n := withheldClaimPRNumber(w.ClaimURL); n > 0 {
@@ -381,6 +422,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "claimed by @" + strings.TrimPrefix(w.ClaimedBy, "@")
 		}
 		return "already in flight"
+	case withheldReasonOwnerWorking:
+		return "owner is working it"
 	case filterOperatorHold:
 		return "operator hold"
 	case withheldReasonCooldown:
@@ -402,6 +445,24 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "assigned to someone else"
 	case withheldReasonReviewSettled:
 		return "already reviewed"
+	case withheldReasonReviewStage:
+		return "not in a review stage"
+	case withheldReasonReviewRedCI:
+		return "checks failing"
+	case withheldReasonReviewOwnPR:
+		return "the reviewer's own pull request"
+	case withheldReasonReviewNotGranted:
+		return "repository not in the review grant"
+	case withheldReasonPRSuperseded:
+		return "reported superseded"
+	case withheldReasonPRNoWorkNeeded:
+		return "nothing to push at this head"
+	case withheldReasonMergeTrainWaits:
+		return "waiting member of a merge train"
+	case withheldReasonAdjudicated:
+		return "already adjudicated"
+	case withheldReasonInPodAdjudicator:
+		return "in-pod adjudicator"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:

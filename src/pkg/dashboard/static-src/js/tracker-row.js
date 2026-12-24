@@ -15,7 +15,9 @@
       // chevron reads the column's own word ("CI / Review"), not "Needs
       // @author" (hivecommons/hive#15784). Guarded: the harnesses load by name.
       const pushedBack = (cur === 71 || cur === 72) && typeof stageTrackerPushedBack === 'function' && stageTrackerPushedBack(item);
-      const detour = (!terminal && !pushedBack && STAGE_TRACKER_PATH.indexOf(cur) < 0 && cur !== STAGE_TRACKER_TRIAGE_NEEDED && cur !== STAGE_TRACKER_POSSIBLY_EXISTS && cur !== STAGE_TRACKER_OPEN_FOR_DISCUSSION && cur !== 40 && cur !== 60 && cur !== STAGE_TRACKER_PRE_MERGE_SOAK && cur !== 100)
+      // 005-excluded is the Open column's own state, not a detour: it must
+      // draw like any other open row, never as a badge on Open.
+      const detour = (!terminal && !pushedBack && STAGE_TRACKER_PATH.indexOf(cur) < 0 && cur !== 5 && cur !== STAGE_TRACKER_TRIAGE_NEEDED && cur !== STAGE_TRACKER_POSSIBLY_EXISTS && cur !== STAGE_TRACKER_OPEN_FOR_DISCUSSION && cur !== 40 && cur !== 60 && cur !== STAGE_TRACKER_PRE_MERGE_SOAK && cur !== 100)
         ? { text: (cur === STAGE_TRACKER_HUMAN_GATED && typeof stageTrackerTrainWord === 'function' && stageTrackerTrainWord(item)) || (cur === STAGE_TRACKER_READY_FOR_HUMAN_MERGE && item.manual_merge ? stageTrackerManualMergeWord(item) : (cur === STAGE_TRACKER_HUMAN_GATED && stageTrackerUnauthorizedWord(item)) || (typeof stageTrackerBlockerWord === 'function' && cur === STAGE_TRACKER_ISSUE_NEEDS_DECISION && stageTrackerBlockerWord(item)) || ((cur === STAGE_TRACKER_ADOPTED_BY_HIVE || (cur === STAGE_TRACKER_HUMAN_GATED && item.adopted_by_state)) && stageTrackerAdoptedWord(item)) || (cur === STAGE_TRACKER_READY_FOR_HUMAN_MERGE && stageTrackerReadyForHumanWord(item, STAGE_TRACKER_ACTIVE_WORD[cur] || curStage.short || curStage.label || String(cur))) || (STAGE_TRACKER_ACTIVE_WORD[cur] || curStage.short || curStage.label || String(cur))) } : null;
       if (detour && cur === 70 && typeof stageTrackerFixingWord === 'function') detour.text = stageTrackerFixingWord(item, detour.text);
       // A human gate (sentinel alert, hold label, a reviewer's question, a
@@ -78,9 +80,17 @@
         // An unclaimed issue at 010 can also be parked on a person. Keep
         // other stages' specific words (triage, decision, PR activity).
         const actionableNeedsHuman = n === 10 && cur === 10 && state === 'active' && !detour && item.kind === 'issue' && item.needs_human === true && typeof stageTrackerNeedsHumanWhyOf === 'function' && !!stageTrackerNeedsHumanWhyOf(item);
-        const openHold = n === 0 && state === 'active' && !openNeedsHuman && mods.indexOf('hold') >= 0;
+        // The Open word names the row's own reason through the shared helper
+        // (stage/005 included): held, blocked, a tracker/umbrella, or the
+        // filter that sidelined it. Without the helper (a harness lifting
+        // this function alone) the modifier checks below are the fallback.
+        let openQualifier = n === 0 && state === 'active' && !detour && !openNeedsHuman && typeof stageTrackerOpenQualifier === 'function' ? stageTrackerOpenQualifier(item) : '';
+        // A stage-0 row keeps its old two qualifiers; the wider vocabulary
+        // (tracker, filtered, RFC) is the excluded bucket's.
+        if (cur !== 5 && openQualifier !== 'hold' && openQualifier !== 'blocked') openQualifier = '';
+        const openHold = n === 0 && state === 'active' && !openNeedsHuman && (openQualifier === 'hold' || mods.indexOf('hold') >= 0);
         // hold is a human instruction, so it wins over blocked when both are present.
-        const openBlocked = n === 0 && state === 'active' && !openNeedsHuman && !openHold && mods.indexOf('blocked') >= 0;
+        const openBlocked = n === 0 && state === 'active' && !openNeedsHuman && !openHold && (openQualifier === 'blocked' || mods.indexOf('blocked') >= 0);
         // A draft PR with no stage is the author's, not the hive's: the
         // Open word says so, muted, and it never tints stale (#14572).
         const openDraft = n === 0 && state === 'active' && !openNeedsHuman && !openHold && !openBlocked && mods.indexOf('draft') >= 0;
@@ -92,6 +102,7 @@
         // (hivecommons/hive#15437 read "New" while the caption held the ask).
         const openTriage = n === 0 && state === 'active' && !openNeedsHuman && !openHold && !openBlocked && !openDraft && !advisory && typeof stageTrackerOpenTriageNeeded === 'function' && stageTrackerOpenTriageNeeded(item);
         if (openNeedsHuman || actionableNeedsHuman) word = STAGE_TRACKER_NEEDS_HUMAN_WORD;
+        else if (openQualifier && typeof stageTrackerOpenWord === 'function') word = stageTrackerOpenWord(item);
         else if (openHold) word = 'Open · hold';
         else if (openBlocked) word = 'Open · blocked';
         else if (advisory) word = advisory.chip || 'Advisory · read & close';
@@ -267,6 +278,21 @@
           String(stageTrackerClaimantIconKind(c)) === String(actorKind)) return String(c.login);
       return '';
     }
+    // The hover / accessible name of the next mover's icon. On a row a live
+    // holder works (the payload's live_holder, set on a held 070/072 PR) the
+    // face is the holder's, so it says who is remediating in the words the
+    // left menu groups by: "Remediating: @alice's scanner clanker"
+    // (hivecommons/hive#25986). The name is used only when the face drawn is
+    // that holder's own login; every other row keeps "Next move: <kind>".
+    const STAGE_TRACKER_LIVE_HOLDER_LEAD = 'Remediating: ';
+    function stageTrackerActorFaceLabel(item, actorKind, actorLogin) {
+      const fallback = 'Next move: ' + actorKind;
+      const h = item && item.live_holder;
+      const login = h && typeof h === 'object' ? String(h.login || '').trim().replace(/^@/, '') : '';
+      if (!login || login.toLowerCase() !== String(actorLogin || '').trim().replace(/^@/, '').toLowerCase()) return fallback;
+      const role = String(h.role || '').trim();
+      return STAGE_TRACKER_LIVE_HOLDER_LEAD + '@' + login + "'s " + (role ? role + ' ' : '') + 'clanker';
+    }
     function stageTrackerActorKind(item) {
       // Guarded: test harnesses lift this function by name without the 000-new helpers.
       const fresh = typeof stageTrackerNewState === 'function' ? stageTrackerNewState(item) : null;
@@ -341,7 +367,9 @@
     // since, source} (hivecommons/hive#15422). The chevron gets one short
     // token after the stage word; the hover gets one "Held by:" line.
     const STAGE_TRACKER_HIVE_PREFIXES = ['hosted-ibm-', 'hosted-'];
-    const STAGE_TRACKER_CLAIMANT_SOURCE = { 'claim-ledger': 'claim ledger', 'claim-comment': 'claim comment', assignee: 'assignee', 'kick-history': 'kick history', author: 'PR author' };
+    // The last three are a live holder's evidence (live_holder.source), which
+    // the server writes as the claimant's source on a held 070/072 PR.
+    const STAGE_TRACKER_CLAIMANT_SOURCE = { 'claim-ledger': 'claim ledger', 'claim-comment': 'claim comment', assignee: 'assignee', 'kick-history': 'kick history', author: 'PR author', 'role-work-claim': 'role-work claim', 'worker-presence': 'worker presence', 'live-roster': 'live roster' };
     function stageTrackerShortHive(hive) {
       const h = String(hive || '');
       const p = STAGE_TRACKER_HIVE_PREFIXES.find(x => h.startsWith(x));
@@ -423,7 +451,7 @@
       const external = sa.kind === STAGE_TRACKER_ACTOR_NONE && typeof stageTrackerExternalPRWork === 'function' ? stageTrackerExternalPRWork(item) : null;
       // The red verdict is the CI / Review chevron's word; this lane says
       // who owes the fix (hivecommons/hive#16643).
-      if (external) return (mods.indexOf('needs-rebase') >= 0 ? 'Conflicting' : 'Fix owed') + (external.owner ? ' · owner recorded' : (external.author ? ' · author-owned' : ' · owner unknown'));
+      if (external) return (mods.indexOf('needs-rebase') >= 0 ? 'Conflicting' : 'Fix owed') + (external.owner ? ' · owner recorded' : (external.author ? ' · author-owned' : ''));
       const state = mods.indexOf('needs-rebase') >= 0 ? 'Conflicting' : 'Fix owed';
       return state + (sa.kind === 'bot' ? ' · bot PR' : ' · nobody on it');
     }

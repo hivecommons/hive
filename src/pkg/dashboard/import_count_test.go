@@ -37,8 +37,9 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// behind the read-only GET /api/evidence/summary aggregate
 	// (hivecommons/hive#12063), plus pkg/hivestate for the state-snapshot time
 	// series behind the nous self-report and fleet report (hivecommons/hive#12339),
-	// plus pkg/fixqueue for the per-contributor red-PR fix budget the contribute
-	// hub schedules stage-072 fix-pr interrupts through (hivecommons/hive#12436),
+	// plus pkg/fixqueue for the red-PR fix budget (per relay connection,
+	// hivecommons/hive#25905) the contribute hub schedules stage-072 fix-pr
+	// interrupts through (hivecommons/hive#12436),
 	// plus pkg/stagelabels so the Operations fleet payload can derive
 	// new-vs-rework from the persisted stage-label store (hivecommons/hive#12502),
 	// plus pkg/nous for the per-campaign experiment store that scopes the
@@ -147,8 +148,23 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// and cycle counter the tracker row's stall_cycles fields and the
 	// stall-budget sweep read so a reason that keeps returning an item
 	// terminates in adopt, reroute or needs-human instead of ping-ponging
-	// (hivecommons/crux#210).
-	const maxDashboardInternalImports = 97
+	// (hivecommons/crux#210), plus pkg/checkdrift, the leaf snapshot of the
+	// last required-check drift sweep whose Findings() the /api/health/deep
+	// and health summary rows render so the board reads the same
+	// required/published pair the sweep recorded (hivecommons/pluk), plus
+	// pkg/filelock, the stdlib-only leaf every state lock file is taken
+	// through: the lane claim ledger uses its bounded wait in place of the
+	// loop it carried, and the health surfaces list the lock files it reports
+	// busy or replaced (hivecommons/hive#26101), plus
+	// pkg/deliveryhealth, the process-wide chat and notification delivery
+	// outcome registry whose Snapshot the notification_delivery health check
+	// and the hive_notification_* /metrics series read so a channel that
+	// silently stopped delivering is red on /api/health and /metrics
+	// (hivecommons/hive#26056), plus pkg/tracing, the shared span helper the
+	// request-log middleware uses to run each request under one
+	// dashboard.request span and stamp its trace_id/span_id on the record
+	// (hivecommons/hive#26076).
+	const maxDashboardInternalImports = 101
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

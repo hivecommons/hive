@@ -342,3 +342,48 @@ func TestForgejoPermissionFallbackErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestForgejoPullCommits pins the commit read the queue pass derives the DCO
+// verdict from (hivecommons/hive#25939): the nested git commit's message and
+// the parent count, paged.
+func TestForgejoPullCommits(t *testing.T) {
+	api, calls := newSweepAPIServer(t, map[string]string{
+		"GET " + repoAPI + "/pulls/66/commits": `[
+			{"sha":"aaa","commit":{"message":"fix the widget\n\nSigned-off-by: Dev <dev@example.com>"},"parents":[{"sha":"000"}]},
+			{"sha":"bbb","commit":{"message":"merge main into feat"},"parents":[{"sha":"aaa"},{"sha":"999"}]}]`,
+	})
+	reader, ok := api.(PullCommitReader)
+	if !ok {
+		t.Fatal("the Forgejo sweep adapter does not implement PullCommitReader")
+	}
+	commits, err := reader.PullCommits(context.Background(), "widgets", 66)
+	if err != nil {
+		t.Fatalf("PullCommits: %v", err)
+	}
+	want := []PullCommit{
+		{Message: "fix the widget\n\nSigned-off-by: Dev <dev@example.com>", Parents: 1},
+		{Message: "merge main into feat", Parents: 2},
+	}
+	if !reflect.DeepEqual(commits, want) {
+		t.Errorf("commits = %+v, want %+v", commits, want)
+	}
+	if len(*calls) != 1 || !strings.HasPrefix((*calls)[0], "GET "+repoAPI+"/pulls/66/commits") {
+		t.Errorf("calls = %v", *calls)
+	}
+}
+
+func TestForgejoPullCommitsErrors(t *testing.T) {
+	api, _ := newSweepAPIServer(t, map[string]string{
+		"GET " + repoAPI + "/pulls/66/commits": `500`,
+	})
+	reader := api.(PullCommitReader)
+	if _, err := reader.PullCommits(context.Background(), "widgets", 66); err == nil || !strings.Contains(err.Error(), "commits") {
+		t.Errorf("PullCommits 500: err = %v, want an error that names the commits read", err)
+	}
+	api2, _ := newSweepAPIServer(t, map[string]string{
+		"GET " + repoAPI + "/pulls/66/commits": `{}`,
+	})
+	if _, err := api2.(PullCommitReader).PullCommits(context.Background(), "widgets", 66); err == nil {
+		t.Error("PullCommits decoding an object: want an error")
+	}
+}

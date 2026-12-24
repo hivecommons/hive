@@ -56,8 +56,10 @@ type StageTrackerRework struct {
 	// the PR since), in_progress (the clanker's relay holds the fix task)
 	// or pushed (a new head is up; re-review pending).
 	State string `json:"state"`
-	// Actor is who the signal is about: the author, or the clanker an
-	// operator rerouted the fix to.
+	// Actor is who the signal is about: the author, the clanker an
+	// operator rerouted the fix to, or - once a relay holds the fix task -
+	// the contributor whose relay is working it, who may be neither
+	// (hivecommons/hive#26249).
 	Actor string `json:"actor"`
 	// RequestedAt is when the request went out: the first nudge / 071 note
 	// when one was posted, else when the row entered the stage.
@@ -84,6 +86,21 @@ type StageTrackerRework struct {
 	// LentPush: the in-progress rework pushes with a key the hive lent the
 	// task (hivecommons/hive#25022).
 	LentPush bool `json:"lent_push,omitempty"`
+	// Reasked marks a pushed state whose head the hive has already answered:
+	// the stage engine took the pushed head, found it wanting and returned
+	// the PR to its author on that same head. The push still reads as the
+	// author's answer to the original ask, but nothing is pending on the
+	// hive's side any more: the rework is owed again, so the row is not held
+	// by its lane and OwedBy names the author (hivecommons/hive#25960).
+	Reasked bool `json:"reasked,omitempty"`
+}
+
+// awaitsHive reports that a pushed head still waits on the hive's answer: the
+// engine has not evaluated it yet, so the push is work in flight. A pushed
+// head the engine already re-asked on (Reasked) waits on nobody but whoever
+// takes the rework up next.
+func (r *StageTrackerRework) awaitsHive() bool {
+	return r != nil && r.State == reworkStatePushed && !r.Reasked
 }
 
 // Who owes the next move on a pushed head.
@@ -116,7 +133,17 @@ func stageTrackerReworkOwedBy(it StageTrackerItem) string {
 	if onHead(it.ReviewActivity) && it.ReviewActivity.State == "changes_requested" {
 		return reworkOwedByAuthor
 	}
-	if strings.Contains(strings.ToLower(it.Reason), "conflict") && it.Rebase == nil {
+	conflict := strings.Contains(strings.ToLower(it.Reason), "conflict")
+	rebasing := stageTrackerRebaseInHand(it)
+	if conflict && !rebasing {
+		return reworkOwedByAuthor
+	}
+	// The engine already answered the pushed head and returned the PR on
+	// it: whatever it asked for is the author's, even when the CI reading
+	// cannot say "failing" (required set unknown) and no reviewer verdict
+	// stands on the head (hivecommons/hive#25960). A conflict the hive is
+	// rebasing stays the hive's move.
+	if it.Rework != nil && it.Rework.Reasked && !(conflict && rebasing) {
 		return reworkOwedByAuthor
 	}
 	// A DCO ask parks the head on the author's sign-off; no re-review is
@@ -125,6 +152,21 @@ func stageTrackerReworkOwedBy(it StageTrackerItem) string {
 		return reworkOwedByAuthor
 	}
 	return reworkOwedByHiveReviewer
+}
+
+// stageTrackerRebaseInHand reports that the hive's own rebase loop still has
+// the head: an attempt is dispatched or still to come. An exhausted loop
+// ("Rebase failed · 2/2 — needs a person") has handed the head back, so it
+// neither makes the next move the hive's nor keeps a second writer off the
+// branch (hivecommons/hive#25969).
+//
+// An attempt that is only counted or routed is nobody's yet: it holds nothing
+// (hivecommons/hive#26488). A rebase the merge train asked for does.
+func stageTrackerRebaseInHand(it StageTrackerItem) bool {
+	if it.Rebase == nil || it.Rebase.Exhausted {
+		return false
+	}
+	return it.Rebase.Delivered || (it.LeftTrain != nil && it.LeftTrain.Why == "rebasing")
 }
 
 // stageTrackerAuthorDCOReason reports a lane reason that asks the author to
@@ -145,7 +187,11 @@ type StageTrackerFixWork struct {
 	Ahead        int
 	InFlight     bool
 	DispatchedAt time.Time
-	Mode         string
+	// Holder is WHO holds the in-flight dispatch (the relay login, or
+	// login#instance), so a row that says it is being worked can name the
+	// worker instead of only the actor the tracker asked about.
+	Holder string
+	Mode   string
 	// NoPusher: nobody connected can push to the PR's branch, so the rework
 	// waits for someone who can (hivecommons/hive#25016). Set for a queued
 	// PR and for a 072 PR that is in no queue.
@@ -153,6 +199,10 @@ type StageTrackerFixWork struct {
 	// LentPush: the in-flight task was lent a push key
 	// (hivecommons/hive#25022).
 	LentPush bool
+	// Worker is the login of the relay that holds the in-flight task. The
+	// fix queue is global, so it can be another contributor than the one the
+	// lookup was asked about (hivecommons/hive#26249). Empty when unknown.
+	Worker string
 }
 
 // stageTrackerFixWorkLookup is the live fix-queue lookup the tracker uses:
@@ -188,7 +238,7 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 	// A re-ask on the head the author pushed restarts the nudge clock and
 	// the stage entry; the ask the operator cares about is the original
 	// one (hivecommons/hive#16021).
-	pushedHead, pushedAt, pushed := stageTrackerReworkPushed(it, stage, rec)
+	pushedHead, pushedAt, reasked, pushed := stageTrackerReworkPushed(it, stage, rec)
 	if pushed && !rec.ReworkAskedAt.IsZero() && rec.ReworkAskedAt.Before(requested) {
 		requested = rec.ReworkAskedAt
 	}
@@ -210,6 +260,7 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 	// once more for it: the author answered the ask all the same.
 	if pushed {
 		out.State, out.Evidence, out.Head = reworkStatePushed, reworkEvidenceCommit, pushedHead
+		out.Reasked = reasked
 		if !pushedAt.IsZero() {
 			if pushedAt.After(now) {
 				pushedAt = now
@@ -228,7 +279,18 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 				continue
 			}
 			if w.InFlight {
-				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, actor, w.Mode
+				// The row names whoever holds the task now, not only the
+				// author it was first asked of (hivecommons/hive#26249):
+				// the dispatch's worker (its lease owner, else its holder),
+				// else the holder the lane booked it for, else the actor.
+				holder := strings.TrimSpace(w.Worker)
+				if holder == "" {
+					holder = strings.TrimSpace(w.Holder)
+				}
+				if holder == "" {
+					holder = actor
+				}
+				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, holder, w.Mode
 				out.LentPush = w.LentPush
 				if !w.DispatchedAt.IsZero() {
 					d := w.DispatchedAt
@@ -287,22 +349,27 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 // remembers the push across the re-ask on that head
 // (hivecommons/hive#16021) — unless the re-ask is a review verdict on it,
 // which means the re-review the push queued has happened and the new ask
-// stands on its own.
-func stageTrackerReworkPushed(it StageTrackerItem, stage stagelabels.Stage, rec stagelabels.Record) (head string, at time.Time, ok bool) {
+// stands on its own. reasked is true for the remembered-across-the-re-ask
+// case: the engine has evaluated the pushed head and asked the author again
+// on it, so nothing about the push is still pending on the hive's side
+// (hivecommons/hive#25960).
+func stageTrackerReworkPushed(it StageTrackerItem, stage stagelabels.Stage, rec stagelabels.Record) (head string, at time.Time, reasked, ok bool) {
 	if stageTrackerAuthorPushSatisfied(it, stage, rec) {
 		if strings.EqualFold(rec.LastPushSha, it.Head) {
 			at = rec.LastPushAt
 		}
-		return it.Head, at, true
+		return it.Head, at, false, true
 	}
 	head, at, ok = rec.ReworkPushed()
 	if !ok || (it.Head != "" && !strings.EqualFold(it.Head, head)) {
-		return "", time.Time{}, false
+		return "", time.Time{}, false, false
 	}
 	if stageTrackerReworkAnswered(rec.Reason) {
-		return "", time.Time{}, false
+		return "", time.Time{}, false, false
 	}
-	return head, at, true
+	// The record is back at an author stage on the head the author pushed
+	// for the standing ask: the engine evaluated that head and asked again.
+	return head, at, true, true
 }
 
 // stageTrackerReworkAnswered reports whether the standing ask's reason is
@@ -311,4 +378,25 @@ func stageTrackerReworkPushed(it StageTrackerItem, stage stagelabels.Stage, rec 
 // conflict, sign-off).
 func stageTrackerReworkAnswered(reason string) bool {
 	return stageTrackerPushNext(stagelabels.NeedsAuthor, reason) == pushNextReReview
+}
+
+// stageTrackerReworkWorkerClaimant makes the row's holder the contributor
+// whose relay is working its rework, when that is somebody other than the
+// author (hivecommons/hive#26249). The fix queue hands a returned PR to any
+// relay that can deliver the fix, so the author-derived claimant named the
+// wrong person for exactly the rows another contributor had taken over. A row
+// the claim ledger already names a holder for keeps that holder, and a row
+// its own author is working is left as it was.
+func stageTrackerReworkWorkerClaimant(it *StageTrackerItem) {
+	if it == nil || it.Rework == nil || it.Rework.State != reworkStateInProgress || it.Rework.Evidence != reworkEvidenceClaim {
+		return
+	}
+	worker := strings.TrimSpace(it.Rework.Actor)
+	if worker == "" || strings.EqualFold(worker, strings.TrimSpace(it.Author)) {
+		return
+	}
+	if c := it.Claimant; c != nil && c.Source != claimantSourceAuthor {
+		return
+	}
+	it.Claimant = &StageTrackerClaimant{Kind: claimantKindClanker, Login: worker, Since: it.Rework.Since, Source: claimantSourceFixQueue}
 }

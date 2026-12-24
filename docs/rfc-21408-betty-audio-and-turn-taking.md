@@ -1,6 +1,6 @@
 # RFC #21408: Betty's audio and turn-taking, with parts borrowed from Meetily and Pipecat
 
-Status: accepted with changes on [#21408](https://github.com/hivecommons/hive/issues/21408) (decisions 2026-12-04, direction update and correction 2026-12-05). Spike A and the Discord noise suppression have shipped; the smart-turn sidecar (C1) is merged as tooling but not wired in, because its first scorecard was negative. Spike B has a first scorecard (2026-12-08): Parakeet beats `base.en` in noise and through laptop speakers, as an opt-in server that needs no quorum change. See [Status by spike](#status-by-spike).
+Status: accepted with changes on [#21408](https://github.com/hivecommons/hive/issues/21408) (decisions 2026-12-04, direction update and correction 2026-12-05). Spike A and the Discord noise suppression have shipped; the smart-turn sidecar (C1) is merged as tooling but not wired in, because its first scorecard was negative. Spike B has a first scorecard (2026-12-08): Parakeet beats `base.en` in noise and through laptop speakers, as an opt-in server that needs no quorum change. Spike C's Q2 placement costs are measured (2026-12-20) and Q2 is decided (2026-12-23, on [#21411](https://github.com/hivecommons/hive/issues/21411)): smart-turn stays in quorum-companion for companion calls, off by default, and nothing is added for Discord until real speech has been scored. See [Status by spike](#status-by-spike).
 Target: Hive v5 meetings. Most of the code lands in [hivecommons/quorum](https://github.com/hivecommons/quorum) and [hivecommons/quorum-companion](https://github.com/hivecommons/quorum-companion), not in this repository.
 Scope: the audio front end (voice activity detection, noise suppression), the transcription model, end-of-turn detection and barge-in.
 Out of scope: Betty's policy (consent first, voice rules, chat rate limits, research caps, the meeting budget); Vexa and its Meet, Teams and Zoom bots; replacing Quorum or Betty with a framework or hosted voice platform; any code, prompt or config from Natively.
@@ -80,12 +80,14 @@ and C1 downloads the pinned model instead of committing it.
 
 Recorded by a maintainer on
 [#21408](https://github.com/hivecommons/hive/issues/21408#issuecomment-7425351234)
-(2026-12-04), with the reasoning in the comment.
+(2026-12-04), with the reasoning in the comment. Q2 was decided on
+[#21411](https://github.com/hivecommons/hive/issues/21411) (2026-12-23);
+see its row.
 
 | | Question | Decision |
 |---|---|---|
 | Q1 | Natively | **Clean room.** Contributors working on meetings do not read Natively's source; its license is incompatible with an Apache-2.0 CNCF project. |
-| Q2 | Where smart-turn runs | **Not in the quorum bundle.** ONNX Runtime must not become a second native dependency of the single-file `quorum.mjs` (the opusscript bundle bug fixed in quorum v0.7.1 is the class of failure it would bring back). Run it in quorum-companion (Rust, `ort`) first, with a sidecar next to the transcription service as the fallback. The [direction](#direction-betty-is-cloud-first-the-companion-is-her-zoom-transport) below then makes the sidecar (C1) the cloud path and the companion port (C2) the Zoom path. |
+| Q2 | Where smart-turn runs | **Not in the quorum bundle.** ONNX Runtime must not become a second native dependency of the single-file `quorum.mjs` (the opusscript bundle bug fixed in quorum v0.7.1 is the class of failure it would bring back). Run it in quorum-companion (Rust, `ort`) first, with a sidecar next to the transcription service as the fallback. The [direction](#direction-betty-is-cloud-first-the-companion-is-her-zoom-transport) below then makes the sidecar (C1) the cloud path and the companion port (C2) the Zoom path. **Decided 2026-12-23 on [#21411](https://github.com/hivecommons/hive/issues/21411):** smart-turn runs only in quorum-companion for companion calls, off by default, and nothing is added for Discord until real speech has been scored, so the sidecar stays merged as tooling, undeployed. |
 | Q3 | Text-segment route for on-device transcription | **Additive, `quorum.contract/v1.x`.** A route that posts text segments, with Quorum still owning consent and attribution, does not change the security model. |
 | Q4 | The scoring fixture | Public consented community recordings plus our own consented sessions, with identities scrubbed. The betty-sim Discord rig (scripted speakers through Kokoro TTS over noise beds) gives the quiet, noisy, laptop-speaker and overlapping-speech cases deterministically; real sessions give the word error rate ground truth. |
 | Q5 | Barge-in | **In C's scope.** Quorum cancels a queued clip when the turn model detects a new speaker. |
@@ -116,7 +118,7 @@ Which work covers which path, following the correction:
 | Path | Audio reaches hive through | Noise and speech detection | End of turn | Barge-in |
 |---|---|---|---|---|
 | Discord | Quorum's Discord receive path | RNNoise then the energy gate, in Quorum ([#21487](https://github.com/hivecommons/hive/issues/21487)) | Quorum's silence window; the RFC names the Discord segmenter as a first consumer of C once it clears the bar | [#21473](https://github.com/hivecommons/hive/issues/21473) |
-| Meet, Teams | Vexa bots (Vexa segments) | Inside Vexa, out of scope | C1 sidecar ([#21411](https://github.com/hivecommons/hive/issues/21411)) | [#21473](https://github.com/hivecommons/hive/issues/21473) |
+| Meet, Teams | Vexa bots (Vexa segments) | Inside Vexa, out of scope | would be the C1 sidecar, undeployed ([#21411](https://github.com/hivecommons/hive/issues/21411)) | [#21473](https://github.com/hivecommons/hive/issues/21473) |
 | Zoom | The desktop companion | Silero VAD and RNNoise in the companion (Spike A) | C2 in the companion ([#21472](https://github.com/hivecommons/hive/issues/21472)) | [#21473](https://github.com/hivecommons/hive/issues/21473) |
 
 ## Status by spike
@@ -205,13 +207,81 @@ merged 2026-12-04, under `tools/smart-turn/` in quorum. Tracked by
   are held until the Q4 consented fixture and a live
   `live.persona_timings` run are scored with the same `score.py`.
 
-### C2: smart-turn in the companion (blocked)
+### C2: smart-turn in the companion (merged, off by default)
 
-[#21472](https://github.com/hivecommons/hive/issues/21472). Port the model to
-quorum-companion in Rust (`ort`, with the ONNX Runtime library bundled and
-loaded on macOS, Windows and Linux), hooked at the companion's early
-transcription point (`QUORUM_COMPANION_EARLY_MS`). Waits on C1 clearing the
-false-cut-in bar on a real fixture. It matters for Betty on Zoom.
+[#21472](https://github.com/hivecommons/hive/issues/21472) is closed: the
+port it asked for is merged, and it is the Q2-decided placement. The model
+runs in quorum-companion in Rust (`ort`, with the ONNX Runtime library
+bundled and loaded on macOS, Windows and Linux), merged as
+[quorum-companion#94](https://github.com/hivecommons/quorum-companion/pull/94),
+hooked at the companion's early transcription point
+(`QUORUM_COMPANION_EARLY_MS`) behind the off-by-default `smart_turn` toggle
+([quorum-companion#100](https://github.com/hivecommons/quorum-companion/pull/100)).
+Whether the hive acts on the hint waits on the consented real-speech
+scorecard
+([quorum-companion#194](https://github.com/hivecommons/quorum-companion/issues/194)).
+It matters for Betty on Zoom.
+
+### C: Q2 placement costs (measured)
+
+The maintainer's 2026-12-12 decision on
+[#21411](https://github.com/hivecommons/hive/issues/21411) ruled that the Q2
+production host is chosen from a measured cost comparison, run on a branch or
+draft PR that is never merged. That comparison exists:
+[hivecommons/quorum#197](https://github.com/hivecommons/quorum/pull/197)
+(`spike/21411-smart-turn-cost`), whose `smart-turn-cost` workflow benches all
+three Q2 placements on the same deterministic synthetic fixture (eight
+phrases, 240 calls each) and uploads the raw JSON as artifacts. The numbers
+below are from its run of 2026-12-20 (`ubuntu-latest` x64, head `c6f858ba`);
+the methodology and reading guide are in `tools/smart-turn/cost/README.md` on
+that branch, and the packaging half of the comparison in the Q2 section of
+`tools/smart-turn/README.md` in quorum.
+
+| Placement | Startup | Per-call p50 | Per-call p95 | CPU per call | Peak RSS |
+|---|---|---|---|---|---|
+| C1 sidecar (Python `onnxruntime` 1.32.0, HTTP) | 765 ms to the first `/healthz` (model load 30 ms of it) | 38 ms round trip; 36 ms server-side | 45 ms | 154 ms | 171 MB |
+| `onnxruntime-node@1.31.1` in quorum | 7 ms `require()` plus 41 ms session create | 23 ms, inference only | 25 ms | 23 ms | 164 MB |
+| Companion `ort` (`=2.0.0-rc.15`, ONNX Runtime 1.24.4, one thread) | 102 ms | 108 ms (front end 32 ms plus inference 76 ms) | 109 ms | 109 ms | 74 MB |
+
+Reading it: the Node bench scores inference only, because the Whisper front
+end has no JavaScript port in the spike — porting it is extra, unmeasured work
+that only that placement needs. The sidecar's per-call is an HTTP round trip;
+the server-side figure beside it is the comparable one. The companion numbers
+are the companion's own `smart_turn.rs` and `ort_runtime.rs` at a pinned
+commit, so they are its real code. One x64 runner, so differences under about
+20% are noise. The workflow also builds the sidecar's Docker image
+(`python:3.12-slim` plus the pinned model and `onnxruntime`/`transformers`)
+and records its size in the job step summary.
+
+- **Verdict.** The measurements keep the Q2 ruling. Per-call latency does not
+  separate the placements — 23 to 108 ms, against the 500 ms silence window
+  the classifier would replace — but packaging and process placement do. The
+  companion `ort` is the cheapest to ship on the Zoom path: 74 MB peak RSS,
+  less than half either alternative, no new service, no quorum change, and
+  the in-process inference already exists
+  ([quorum-companion#94](https://github.com/hivecommons/quorum-companion/pull/94)).
+  Its 108 ms per call is the slowest — mostly int8 inference through the
+  older pinned ONNX Runtime 1.24.4 build — but the same front end plus
+  inference takes 36 ms through the sidecar's newer runtime, so there is
+  measured headroom if that figure ever matters. The sidecar would be the
+  cloud path: no quorum bundle cost and the transcription box's Python
+  dependencies reused, at the price of one more always-on service and the
+  highest CPU per call of the three. `onnxruntime-node` is the fastest and
+  leanest on CPU, and the only option that changes quorum's packaging —
+  about 48 MB of glibc-only native binaries per platform beside
+  `quorum.mjs`, outside the single-file bundle, as a second native
+  exception — so it stays out, as Q2 already ruled.
+- **Decision (2026-12-23, on [#21411](https://github.com/hivecommons/hive/issues/21411),
+  approved).** Smart-turn stays in quorum-companion for companion calls,
+  off by default (its `smart_turn` Settings toggle,
+  [quorum-companion#100](https://github.com/hivecommons/quorum-companion/pull/100)),
+  and nothing is added for Discord until real speech has been scored, so the
+  sidecar stays merged as tooling, undeployed. It adds no service and is easy
+  to reverse. Accuracy on real speech is still unmeasured under every option.
+- **Nothing is wired.** The quality gate is unchanged: the additive turn
+  route and barge-in wait on the Q4 consented fixture scored with `score.py`
+  and a live `persona_timings` run, because C1's synthetic scorecard was
+  negative.
 
 ### Barge-in (blocked)
 
@@ -280,7 +350,8 @@ moments Betty was addressed, with a hand-corrected transcript. With it:
 1. Spike A gets its word error rate row.
 2. C1 is re-scored with `tools/smart-turn/score.py` and a live
    `live.persona_timings` run. If it clears the bar, the additive turn route
-   lands, then barge-in (#21473), then C2 (#21472).
+   lands, then barge-in (#21473); the companion port (C2, #21472) is already
+   merged behind its off-by-default `smart_turn` toggle.
 3. B's server variant is scored against the deployed `base.en`, with its prompt
    (`tools/parakeet/bench-http.js` in quorum).
 

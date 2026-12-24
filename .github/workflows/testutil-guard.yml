@@ -2,12 +2,16 @@
 #
 # Twice on 2026-09-01/02 a PR whose primary subject lived elsewhere added an
 # untested helper to internal/testutil and turned the hourly coverage gate red
-# only AFTER merge (#5597 SkipUnlessRequired, #5600 EventuallyEveryFunc). The
-# pre-merge coverage job in v2-tests.yml cannot catch this class: its scoring
-# step admits only pkg/ and cmd/ package paths, so the shards RUN the
-# internal/testutil tests but the floor is never applied to them on PRs. Only
-# coverage-hourly.yml scores ./internal/... — hence the merge -> red gate ->
-# issue -> fix-PR round-trip this workflow exists to close.
+# only AFTER merge (#5597 SkipUnlessRequired, #5600 EventuallyEveryFunc). At
+# the time no pre-merge gate could catch this class: the v2-tests.yml scoring
+# step admitted only pkg/ and cmd/ package paths, so the shards RUN the
+# internal/testutil tests but the floor was never applied to them on PRs —
+# the merge -> red gate -> issue -> fix-PR round-trip this workflow was
+# created to close. Since #26062 the pre-merge scorer scores ./internal/...
+# like any other scored package, so an untested internal/testutil helper now
+# fails the PR itself; this guard stays as a cheaper, path-targeted second
+# layer that flags the untested-helper shape without waiting for a full
+# coverage run.
 #
 # Two layers in one job; they compose:
 #

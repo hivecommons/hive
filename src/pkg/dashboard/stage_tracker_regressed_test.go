@@ -71,6 +71,8 @@ func TestStageTrackerRegressedPillExplainsItself(t *testing.T) {
 		"function agentNowClockTime(ms, nowMs) { return 'T' + ms; }",
 		"function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\"/g, '&quot;'); }",
 		jsConstLine(t, html, "STAGE_TRACKER_MOD_PRIORITY"),
+		jsConstLine(t, html, "STAGE_TRACKER_ASK_MODS"),
+		jsConstLine(t, html, "STAGE_TRACKER_GATE_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_MOD_TEXT"),
 		jsConstLine(t, html, "STAGE_TRACKER_DRAFT_TIP"),
 		jsFunc(t, html, "stageTrackerStageWord"),

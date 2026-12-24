@@ -1,0 +1,185 @@
+package dashboard
+
+import (
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+)
+
+// The no-evidence bound (hivecommons/hive#26491): a contributor claim whose
+// holder is connected, working the item and renewing the lease on
+// task_progress is released once no_evidence_release_s has passed with no
+// pull request behind it — the 20-hour claim on an alert issue, renewed the
+// whole time with no branch, no PR and no comment, is the measured failure.
+// The release is asserted on the ledger itself and on the per-worker cooldown
+// the issue asks for, not on a log line.
+
+// evidenceHub seeds one claim taken at "at" on myorg/repo1#issue by the given
+// holder, renewed to stay live at "now" (the renewal is what keeps a claim
+// alive past its 30-minute TTL), plus a live connection of that holder whose
+// current task is the issue.
+func evidenceHub(t *testing.T, issue int, at, now time.Time) (*ContributeWSHub, *Server, *claims.Ledger, *ContributorConnection) {
+	t.Helper()
+	hub, s, l := claimsHub(t)
+	conn := &ContributorConnection{
+		profile:     &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:     "a",
+		lastPong:    now,
+		currentTask: &WSTaskAssign{TaskID: "t-ev", Repo: "myorg/repo1", Number: issue},
+	}
+	hub.mu.Lock()
+	hub.connections["conn-a"] = conn
+	hub.mu.Unlock()
+	// Taken at "at", renewed to stay live at "now": ClaimedAt stays put (a
+	// renewal never moves it), ExpiresAt moves out — a claim kept alive by
+	// its holder's presence, exactly the shape the rule bounds. The renewals
+	// step along inside the 30-minute contributor TTL, the way the progress
+	// pings that held the 20-hour claim did: one clock jump from "at" to
+	// "now" would let the TTL lapse in between, and the claim at "now" would
+	// be a fresh one with a fresh ClaimedAt instead of a renewal.
+	reaperSeedClaim(t, l, &at, issue, identityOf(conn), "worker", "a")
+	renew := func(when time.Time) {
+		t.Helper()
+		l.SetNow(func() time.Time { return when })
+		res, err := l.Claim(claims.Request{
+			Repo: "myorg/repo1", Issue: issue, Holder: "worker", HolderID: identityOf(conn),
+			Kind: claims.KindContributor, Session: "a",
+		})
+		if err != nil || res.Outcome != claims.OutcomeRenewed {
+			t.Fatalf("renew claim #%d at %v: outcome=%v err=%v", issue, when, res.Outcome, err)
+		}
+	}
+	step := claims.DefaultContributorTTL / 2
+	for when := at.Add(step); when.Before(now); when = when.Add(step) {
+		renew(when)
+	}
+	renew(now)
+	return hub, s, l, conn
+}
+
+func TestClaimEvidence_ReleasesPresenceKeptClaimWithNoWorkBehindIt(t *testing.T) {
+	t0 := time.Now()
+	window := config.DefaultClaimNoEvidenceRelease
+	now := t0.Add(window + time.Minute)
+	hub, _, l, conn := evidenceHub(t, 24491, t0, now)
+
+	if n := hub.releaseEvidencelessClaims(now); n != 1 {
+		t.Fatalf("no-evidence release released %d claims past the window, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24491); ok {
+		t.Fatal("the presence-kept claim survived the no-evidence window")
+	}
+	// "The item is cooled down for that worker": the reclaim cooldown keeps
+	// this holder off the issue while other contributors may take it at once.
+	if !hub.inReclaimCooldownAt(identityOf(conn), claims.Key("myorg/repo1", 24491), now) {
+		t.Fatal("the released issue is not in the reclaim cooldown for the holder")
+	}
+	// The task slot is cleared and the worker fenced: a claim released while
+	// its relay still holds the task would hand the same item to two workers.
+	conn.mu.Lock()
+	stillHolding := conn.currentTask != nil
+	conn.mu.Unlock()
+	if stillHolding {
+		t.Fatal("the holder's task survived the no-evidence release")
+	}
+}
+
+// A claim inside the window is a working holder's ordinary quiet stretch.
+func TestClaimEvidence_KeepsClaimInsideTheWindow(t *testing.T) {
+	t0 := time.Now()
+	window := config.DefaultClaimNoEvidenceRelease
+	now := t0.Add(window - 10*time.Minute)
+	hub, _, l, _ := evidenceHub(t, 24492, t0, now)
+
+	if n := hub.releaseEvidencelessClaims(now); n != 0 {
+		t.Fatalf("no-evidence release released %d claims inside the window, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24492); !ok {
+		t.Fatal("claim inside the no-evidence window was released")
+	}
+}
+
+// An open pull request by the holder that covers the issue is work: the claim
+// is kept however long it runs.
+func TestClaimEvidence_KeepsClaimBehindAnOpenCoveringPR(t *testing.T) {
+	t0 := time.Now()
+	window := config.DefaultClaimNoEvidenceRelease
+	now := t0.Add(3 * window)
+	hub, s, l, _ := evidenceHub(t, 24493, t0, now)
+	s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+		if repo == "myorg/repo1" && number == 24493 {
+			return ghpkg.IssueClaim{Repo: repo, Issue: number, PRRepo: repo, PRNumber: 7,
+				PRAuthor: "worker", ExternalAuthor: true}, true
+		}
+		return ghpkg.IssueClaim{}, false
+	}
+
+	if n := hub.releaseEvidencelessClaims(now); n != 0 {
+		t.Fatalf("no-evidence release released %d claims behind an open covering PR, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24493); !ok {
+		t.Fatal("claim behind an open covering PR was released")
+	}
+}
+
+// A paused task runs on the pause clock, not this rule: the holder froze its
+// work deliberately and the pause machinery holds and releases it.
+func TestClaimEvidence_KeepsPausedTaskClaim(t *testing.T) {
+	t0 := time.Now()
+	window := config.DefaultClaimNoEvidenceRelease
+	now := t0.Add(2 * window)
+	hub, _, l, conn := evidenceHub(t, 24494, t0, now)
+	conn.mu.Lock()
+	conn.pausedTaskID = "t-ev"
+	conn.pausedAt = now
+	conn.mu.Unlock()
+
+	if n := hub.releaseEvidencelessClaims(now); n != 0 {
+		t.Fatalf("no-evidence release released %d paused-task claims, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24494); !ok {
+		t.Fatal("a paused task's claim was released by the no-evidence rule")
+	}
+}
+
+// A holder whose connection is not working the item is the liveness reaper's
+// case, not this rule's: nothing here may cut the idle/absent graces short.
+func TestClaimEvidence_KeepsClaimWhenHolderIsNotWorkingTheItem(t *testing.T) {
+	t0 := time.Now()
+	window := config.DefaultClaimNoEvidenceRelease
+	now := t0.Add(2 * window)
+	hub, _, l, conn := evidenceHub(t, 24495, t0, now)
+	conn.mu.Lock()
+	conn.currentTask = nil
+	conn.mu.Unlock()
+
+	if n := hub.releaseEvidencelessClaims(now); n != 0 {
+		t.Fatalf("no-evidence release released %d claims whose holder is off the item, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24495); !ok {
+		t.Fatal("a claim whose holder is not working the item was released by the no-evidence rule")
+	}
+}
+
+// A negative no_evidence_release_s turns the rule off; a configured value
+// replaces the default without a restart.
+func TestClaimEvidence_ConfigGate(t *testing.T) {
+	hub, s, _ := claimsHub(t)
+	if got := hub.claimNoEvidenceWindow(); got != config.DefaultClaimNoEvidenceRelease {
+		t.Fatalf("window with no config = %v, want the default %v", got, config.DefaultClaimNoEvidenceRelease)
+	}
+	s.deps.Config = &config.Config{Governor: config.GovernorConfig{Claims: config.ClaimsConfig{NoEvidenceReleaseS: -1}}}
+	if got := hub.claimNoEvidenceWindow(); got != 0 {
+		t.Fatalf("window with no_evidence_release_s: -1 = %v, want 0 (off)", got)
+	}
+	if n := hub.releaseEvidencelessClaims(time.Now()); n != 0 {
+		t.Fatalf("release with the rule off released %d claims, want 0", n)
+	}
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseS = 3600
+	if got := hub.claimNoEvidenceWindow(); got != time.Hour {
+		t.Fatalf("window with no_evidence_release_s: 3600 = %v, want 1h", got)
+	}
+}

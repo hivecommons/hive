@@ -344,6 +344,10 @@ type AgentStatusPayload struct {
 	// no fresh presence heartbeat covers (see Server.unregisteredClankerRoles).
 	// Server-derived like ClankerAgents; display only.
 	UnregisteredClankerRoles []FrontendUnregisteredClankerRole `json:"unregisteredClankerRoles,omitempty"`
+	// ClankerRoleCadences is the governor's cadence decision per Clanker-run
+	// role (see Server.clankerRoleCadences). Server-derived like
+	// ClankerAgents.
+	ClankerRoleCadences []roleCadenceInfo `json:"clankerRoleCadences,omitempty"`
 	// Doctors lists the Clanker-run hive doctors currently connected. It is
 	// server-derived from admitted connections (see ContributeWSHub.ClankerDoctors)
 	// and is deliberately NOT filled by BuildAgentOnlyStatus, which has no hub:
@@ -429,8 +433,18 @@ func (o statusOptions) ownershipEnvAdjust(env *ownershipEnv) {
 	env.mergeLaneTakesAuthor = o.mergeLaneTakesAuthor
 	env.trustedBotReviewAdvisory = o.trustedBotReviewAdvisory
 	env.supersededPR = o.supersededPR
-	if o.hub != nil && o.hub.server != nil {
-		server := o.hub.server
+	// A needs-human labelled fork PR the hive's supersede can now carry is
+	// the hive's, not a person's (forkTakeoverInReachFor). Only with a
+	// server: without one the hive's adoption policy is unknown, so the
+	// takeover is never assumed and the PR stays a person's.
+	var server *Server
+	if o.hub != nil {
+		server = o.hub.server
+	}
+	if server != nil {
+		env.forkTakeoverInReach = forkTakeoverInReachFor(o.stageStore(), env.reviewSwarm.org, env.sentinelLabel, server)
+	}
+	if server != nil {
 		env.stuckDelegatedDecision = func(repo string, number int) (string, bool) {
 			return checkStuckDelegatedDecision(server, repo, number)
 		}
@@ -1540,6 +1554,12 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 		}
 
 		agents = append(agents, a)
+	}
+	// Drain mode (hivecommons/hive#26131): mark the producers the hold is
+	// what pauses, so the roster tells them apart from a manual pause.
+	drainNow := time.Now().UTC()
+	for i := range agents {
+		stampProducerDrain(&agents[i], cfg, currentMode, drainNow)
 	}
 	return agents, hidden
 }

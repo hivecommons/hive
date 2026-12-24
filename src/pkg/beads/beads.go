@@ -249,7 +249,11 @@ func (s *Store) Create(title string, beadType BeadType, priority Priority, actor
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.lockAndRefresh()()
+	unlock, lockErr := s.lockAndRefresh()
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlock()
 
 	now := flexTime{time.Now().UTC()}
 	metadata := make(map[string]interface{})
@@ -463,7 +467,11 @@ func (s *Store) UpdateIf(id string, fn func(b *Bead) error) error {
 func (s *Store) update(id string, fn func(b *Bead) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.lockAndRefresh()()
+	unlock, lockErr := s.lockAndRefresh()
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 
 	b, ok := s.beads[id]
 	if !ok {
@@ -1075,7 +1083,11 @@ func (s *Store) persist(_ *Bead) error {
 func (s *Store) CloseAll(reason string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.lockAndRefresh()()
+	unlock, lockErr := s.lockAndRefresh()
+	if lockErr != nil {
+		return 0, lockErr
+	}
+	defer unlock()
 
 	now := flexTime{time.Now().UTC()}
 	closed := 0
@@ -1160,7 +1172,11 @@ func newArchivedBead(b *Bead) ArchivedBead {
 func (s *Store) Archive(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.lockAndRefresh()()
+	unlock, lockErr := s.lockAndRefresh()
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 
 	b, ok := s.beads[id]
 	if !ok {

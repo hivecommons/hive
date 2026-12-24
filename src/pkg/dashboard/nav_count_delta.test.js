@@ -41,6 +41,7 @@ function load() {
     var _kbCache = null, _kbInitialLoad = true, _kbRendered = false, _kbSetupView = 'none';
     var _cachedContributors = [], _contributorFetchID = 0, _stageTracker = null, _stageTrackerMoves = {}, _stageTrackerEvents = [];
     var _stageTrackerFilter = {repo: 'filtered-out'}, _stageTrackerGroup = 'none', _stageTrackerCelebrating = {};
+    var _stageTrackerViewSig = '';
     function refreshSectionCardShell() {}
     function setSectionSummary() {}
     function contributorsSectionSummary() { return ''; }
@@ -86,6 +87,7 @@ function load() {
     ['contributors', ['contributorsOnlineTitle', 'contributorsOnlineTooltip', 'updateContributorBadge', 'fetchContributors']],
     ['tracker-waiting', ['stageTrackerYourTurn', 'stageTrackerWaitingTitle', 'stageTrackerWaitKindWords', 'stageTrackerRenderWaiting']],
     ['tracker-words-stage', ['stageTrackerDefaultFilter']],
+    ['tracker-motion', ['stageTrackerViewSignature']],
     ['tracker-filter-render', ['renderStageTracker']],
     ['tracker-filter-state', ['stageTrackerLabelChipHtml', 'stageTrackerYourTurnChipHtml', 'stageTrackerStarredChipHtml', 'stageTrackerLabelsHtml']],
     ['tracker-actions', ['stageTrackerIsPhoneSheet']],
@@ -93,7 +95,7 @@ function load() {
   ]) {
     for (const name of names) vm.runInContext(fn(file, name), ctx);
   }
-  for (const name of ['STAGE_TRACKER_AGE_MS', 'STAGE_TRACKER_SORTS', 'STAGE_TRACKER_ACTED_FILTERS', 'STAGE_TRACKER_PAGE_SIZES', 'STAGE_TRACKER_DEFAULT_PAGE_SIZE', 'STAGE_TRACKER_ATTENTION_STAGES', 'STAGE_TRACKER_LABEL_CHIP_LIMIT']) {
+  for (const name of ['STAGE_TRACKER_MS_PER_HOUR', 'STAGE_TRACKER_AGE_MS', 'STAGE_TRACKER_SORTS', 'STAGE_TRACKER_ACTED_FILTERS', 'STAGE_TRACKER_PAGE_SIZES', 'STAGE_TRACKER_DEFAULT_PAGE_SIZE', 'STAGE_TRACKER_ATTENTION_STAGES', 'STAGE_TRACKER_LABEL_CHIP_LIMIT']) {
     const declaration = source(name === 'STAGE_TRACKER_ACTED_FILTERS' ? 'tracker-row-acted' : 'tracker-words-stage').match(new RegExp('const ' + name + ' = [^\\n]+'));
     assert.ok(declaration, name);
     vm.runInContext(declaration[0], ctx);

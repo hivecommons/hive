@@ -3,9 +3,11 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -187,5 +189,136 @@ func TestStageTrackerOlderHeadVerdictDoesNotCountForCurrentHead(t *testing.T) {
 	writeAggregate(current)
 	if done, _ := trackerReviewDone(t, s, now, number); done != 1 {
 		t.Fatalf("the current head's verdict did not count: done=%d, want 1", done)
+	}
+}
+
+// trackerExternalVerdictHarness wires a stage tracker and an external-verdict
+// client to one temp review ledger, with the verdict wake refreshing the
+// aggregate the tracker reads and a counter for the comments the hive posts.
+func trackerExternalVerdictHarness(t *testing.T, now time.Time, repo string, number int, head string) (*Server, *ghpkg.Client, *atomic.Int64) {
+	t.Helper()
+	s, _ := stageTrackerFixture(t, now)
+	isolateReviewLedger(t)
+	setTrackerPRHead(t, s, number, head)
+
+	var posted atomic.Int64
+	mux := http.NewServeMux()
+	mux.HandleFunc(fmt.Sprintf("GET /repos/%s/pulls/%d", repo, number), func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"number":%d,"title":"Relay PR","body":"","user":{"login":"zoe"},"base":{"ref":"v6"},"head":{"sha":%q}}`, number, head)))
+	})
+	mux.HandleFunc(fmt.Sprintf("POST /repos/%s/pulls/%d/reviews", repo, number), func(w http.ResponseWriter, _ *http.Request) {
+		posted.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":7,"html_url":"https://github.example/review/7"}`))
+	})
+	ghSrv := httptest.NewServer(mux)
+	t.Cleanup(ghSrv.Close)
+
+	client := ghpkg.NewClientForTest(ghSrv.URL, "acme", []string{"console"}, s.logger)
+	client.SetExternalReviewerFunc(func(login, _ string) (bool, string) { return login == "granted", "no grant for " + login })
+	// The governor's verdict wake: refresh the aggregate the tracker reads and
+	// publish, which drops the memoised tracker body.
+	client.SetReviewVerdictHook(func(string, int) {
+		if _, err := review.CollectAndMerge("", "", review.AggregateOptions{}, now); err != nil {
+			t.Errorf("collect verdicts: %v", err)
+		}
+		s.invalidateStageTrackerCache()
+	})
+	s.deps = &Dependencies{GHClient: client, Ctx: context.Background()}
+	return s, client, &posted
+}
+
+// postCommentOff is the post_comment:false option a suppressed
+// per-perspective verdict carries.
+func postCommentOff() *bool {
+	off := false
+	return &off
+}
+
+// The Review chevrons must climb while the review is still incomplete: each
+// suppressed single-perspective verdict is client-observable at 1/5, 2/5, ...
+// on the very next tracker read, without waiting for the bundle to finish.
+func TestPerPerspectiveVerdictsAdvanceTrackerBeforeCoverageCompletes(t *testing.T) {
+	now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	const (
+		repo   = "acme/console"
+		number = 103
+		head   = "0123456789abcdef0123456789abcdef01234567"
+	)
+	s, client, posted := trackerExternalVerdictHarness(t, now, repo, number, head)
+
+	expected := review.DefaultPerspectives
+	if done, total := trackerReviewDone(t, s, now, number); done != 0 || total == 0 {
+		t.Fatalf("initial chevrons = %d/%d, want 0 of the expected set", done, total)
+	}
+
+	// Every perspective but the last, so coverage stays incomplete throughout.
+	for i, perspective := range expected[:len(expected)-1] {
+		out, err := client.SubmitExternalVerdict(context.Background(), ghpkg.ExternalVerdictRequest{
+			Repo: repo, Number: number, HeadSHA: head, Login: "granted", Body: "Reviewed the change.",
+			Report:      externalVerdictTestReport(t, repo, number, string(perspective), "approve", head),
+			PostComment: postCommentOff(),
+		})
+		if err != nil || !out.OK || !out.Recorded {
+			t.Fatalf("suppressed submit %s: %+v err=%v", perspective, out, err)
+		}
+		if out.CommentPosted {
+			t.Fatalf("suppressed submit %s posted a comment before coverage completed", perspective)
+		}
+		done, total := trackerReviewDone(t, s, now, number)
+		if done != i+1 {
+			t.Fatalf("after %d perspective verdict(s) the Review chevrons read %d/%d, want %d/%d",
+				i+1, done, total, i+1, len(expected))
+		}
+		if total < len(expected) {
+			t.Fatalf("Review total = %d, want at least the %d expected perspectives", total, len(expected))
+		}
+	}
+	if posted.Load() != 0 {
+		t.Fatalf("the suppressed steps posted %d comments, want 0 before coverage completes", posted.Load())
+	}
+}
+
+// The batch fallback is unchanged: an old client's single combined call still
+// posts ONE comment and lands the tracker at 5/5.
+func TestBatchSubmissionStillReachesEveryPerspective(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	const (
+		repo   = "acme/console"
+		number = 103
+		head   = "0123456789abcdef0123456789abcdef01234567"
+	)
+	s, client, posted := trackerExternalVerdictHarness(t, now, repo, number, head)
+
+	expected := review.DefaultPerspectives
+	reports := make([]any, 0, len(expected))
+	for _, perspective := range expected {
+		var one map[string]any
+		if err := json.Unmarshal([]byte(externalVerdictTestReport(t, repo, number, string(perspective), "approve", head)), &one); err != nil {
+			t.Fatalf("decode report: %v", err)
+		}
+		reports = append(reports, one)
+	}
+	raw, err := json.Marshal(reports)
+	if err != nil {
+		t.Fatalf("marshal array: %v", err)
+	}
+
+	out, err := client.SubmitExternalVerdict(context.Background(), ghpkg.ExternalVerdictRequest{
+		Repo: repo, Number: number, HeadSHA: head, Login: "granted", Body: "Reviewed the change.", Report: string(raw),
+	})
+	if err != nil || !out.OK || !out.Recorded {
+		t.Fatalf("batch submit: %+v err=%v", out, err)
+	}
+	if !out.CommentPosted || out.CommentDeferred {
+		t.Fatalf("batch outcome = %+v, want the comment posted immediately", out)
+	}
+	if posted.Load() != 1 {
+		t.Fatalf("the batch call posted %d comments, want exactly 1", posted.Load())
+	}
+	done, total := trackerReviewDone(t, s, now, number)
+	if done != len(expected) || done != total {
+		t.Fatalf("after the batch call the Review chevrons read %d/%d, want %d/%d", done, total, len(expected), len(expected))
 	}
 }

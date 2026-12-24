@@ -199,6 +199,20 @@ func TestSubstrateTerminalFinishedActorShowsTranscript(t *testing.T) {
 	}
 }
 
+// A kick that ran on a resumed snapshot says so in its end line.
+func TestSubstrateTerminalReportsResumedActor(t *testing.T) {
+	reader := &fakeSubstrateLogReader{
+		info: sandbox.SubstrateActorInfo{Name: "hive-kick-actor-1", Atespace: "hive", State: sandbox.SubstrateStateSuspended,
+			Exited: true, ExitCode: 0, Suspended: true, Resumed: true, Done: true},
+		found: true,
+	}
+	s, _ := substrateTerminalServer(t, reader)
+	body := doGet(s, "/terminal/job/actor/stream").Body.String()
+	if !strings.Contains(body, "actor hive-kick-actor-1 was resumed from its snapshot and suspended again (snapshot_on_idle): the kick has finished") {
+		t.Fatalf("resumed actor end line missing in:\n%s", body)
+	}
+}
+
 func TestSubstrateTerminalFallsBackToTranscript(t *testing.T) {
 	reader := &fakeSubstrateLogReader{}
 	s, root := substrateTerminalServer(t, reader)

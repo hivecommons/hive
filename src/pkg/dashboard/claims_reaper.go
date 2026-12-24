@@ -26,9 +26,18 @@ package dashboard
 //     is released after the short idle grace (or the liveness grace when the
 //     holder is absent). This covers the relay that sits connected and idle and
 //     parks an item for hours, which the no-connection case (#25357) and the
-//     fix-queue acceptance window (#25475) both miss. A legacy contributor
-//     claim with no HolderID is left to its own TTL because nothing attributes
-//     it to a socket.
+//     fix-queue acceptance window (#25475) both miss.
+//   - a KindContributor claim with NO HolderID: a legacy write, or a claim
+//     rebuilt from the forge marker or an assignment. Nothing attributes it to
+//     a socket, so it is judged on the item alone: if no relay connection's
+//     currentTask is the item and no live role-work lane claim covers it,
+//     nobody is working it, and it is released after the same liveness grace
+//     (hivecommons/hive#26272). Before this, such a claim hid the issue from
+//     every other contributor's scanner for its whole TTL.
+//
+// "Is anyone working it" reads two sources for a contributor claim: relay
+// connections (currentTask) and the role-work lane claim store, because a
+// lane worker (REST role-work) holds a lane claim, not a relay task.
 //   - a KindAgent claim: HolderID is the agent name and there is no socket
 //     behind it, so the agent runtime's own process state is the proof. This
 //     is what frees an issue from a materialized replica that was scaled in or
@@ -150,11 +159,14 @@ func claimLivenessReapable(c claims.Claim) bool {
 		return false
 	}
 	switch c.Kind {
-	// Both kinds stamp HolderID: the relay session's hub identity for a
-	// contributor claim, the agent name for a KindAgent claim (ClaimOnStart).
-	// An entry with no HolderID is a legacy write nothing can attribute, so it
-	// is left to its own TTL.
-	case claims.KindContributor, claims.KindAgent:
+	// A contributor claim is judged on whether anyone is working the item, so
+	// it is reapable with or without a HolderID (hivecommons/hive#26272).
+	case claims.KindContributor:
+		return true
+	// An agent claim's HolderID is the agent name (ClaimOnStart); an entry with
+	// none names no agent the runtime could be asked about, so it is left to
+	// its own TTL.
+	case claims.KindAgent:
 		return c.HolderID != ""
 	}
 	return false
@@ -354,8 +366,11 @@ func (h *ContributeWSHub) claimHeldOnLiveConnection(c claims.Claim) bool {
 // Concurrency: takes h.mu.RLock and each candidate's own mu, the same order
 // taskReadoptedByLiveConnection uses, so it cannot participate in a deadlock.
 func (h *ContributeWSHub) claimHolderWorking(c claims.Claim, now time.Time) bool {
-	if h == nil || c.HolderID == "" {
+	if h == nil {
 		return false
+	}
+	if h.claimItemHeldByLaneWorker(c) {
+		return true
 	}
 	key := c.Key()
 	h.mu.RLock()
@@ -376,6 +391,19 @@ func (h *ContributeWSHub) claimHolderWorking(c claims.Claim, now time.Time) bool
 		}
 	}
 	return false
+}
+
+// claimItemHeldByLaneWorker reports whether a live role-work lane claim covers
+// c's item. A lane worker (REST role-work) holds a lane claim, not a relay
+// task, so without this the reaper would read an item a lane worker is on as
+// unworked (hivecommons/hive#26272). Any role's live claim on the item counts:
+// someone is working it, and the reaper only ever errs toward keeping a claim.
+func (h *ContributeWSHub) claimItemHeldByLaneWorker(c claims.Claim) bool {
+	if h == nil || h.server == nil || c.Issue <= 0 {
+		return false
+	}
+	_, ok := h.server.clankerLaneClaims().liveClaimForItem(c.Repo, c.Issue)
+	return ok
 }
 
 // claimHolderConnected reports whether c's holder still has a FRESH
@@ -526,14 +554,25 @@ func (h *ContributeWSHub) reapStaleHolderClaims(now time.Time) int {
 			h.absentSince(key, c, stateNow, now)
 			continue
 		}
-		// Mirror the disconnect path's lease bookkeeping: the lease stays
-		// resumable, but it no longer advertises a claim the ledger dropped.
-		h.clearLeaseClaimsForKey(c.HolderID, c.Key())
-		if h.releaseClaimForLeaseRevision(c.HolderID, c.Key(), reason, &c) == 0 {
-			// Renewed or replaced between the observation and the release, or
-			// kept for a covering PR: nothing was freed. The next tick observes
-			// the current revision afresh.
-			continue
+		if c.HolderID == "" {
+			// No relay session owns this claim, so there is no lease to clear
+			// and releaseClaimForLeaseRevision (keyed on the session identity)
+			// cannot reach it. Release the observed revision directly: the
+			// ledger's OnReleased hook removes the forge marker and claim label
+			// exactly as for any other release.
+			if !h.releaseUnattributedContributorClaim(c, reason) {
+				continue
+			}
+		} else {
+			// Mirror the disconnect path's lease bookkeeping: the lease stays
+			// resumable, but it no longer advertises a claim the ledger dropped.
+			h.clearLeaseClaimsForKey(c.HolderID, c.Key())
+			if h.releaseClaimForLeaseRevision(c.HolderID, c.Key(), reason, &c) == 0 {
+				// Renewed or replaced between the observation and the release,
+				// or kept for a covering PR: nothing was freed. The next tick
+				// observes the current revision afresh.
+				continue
+			}
 		}
 		released++
 		h.logger.Info("[claims] stale claim released: the holder is not working the item",
@@ -543,4 +582,20 @@ func (h *ContributeWSHub) reapStaleHolderClaims(now time.Time) int {
 	}
 	h.forgetAbsentClaimsExcept(keep)
 	return released
+}
+
+// releaseUnattributedContributorClaim releases the observed revision of a
+// contributor claim that carries no HolderID. An open PR by the claim's holder
+// that covers the issue keeps it: HoldForPR needs a session identity, so the
+// claim is left to its own TTL rather than freed under a PR that is still
+// working the issue.
+func (h *ContributeWSHub) releaseUnattributedContributorClaim(c claims.Claim, reason string) bool {
+	l := h.claimsLedger()
+	if l == nil {
+		return false
+	}
+	if _, covered := h.coveringPRByHolder(c); covered {
+		return false
+	}
+	return l.ReleaseClaimRevision(c, reason)
 }

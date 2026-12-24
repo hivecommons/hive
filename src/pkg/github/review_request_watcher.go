@@ -760,7 +760,15 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 
 	meta := c.attributionMeta(req.Agent)
 	buildBody := func(text string) string {
-		b := leadWithDecisionQuestion(c.relayBody(req.Agent, text))
+		text = c.relayBody(req.Agent, text)
+		// Only a reviewer-role lane (the adjudicator is one) may carry the
+		// adjudication marker the stall fallback's needs-human lift reads:
+		// the review posts under the hive App, so any other agent's body
+		// would otherwise forge the clearance (#25831).
+		if !c.isReviewerAgent(req.Agent) {
+			text = quoteAdjudicationMarker(text)
+		}
+		b := leadWithDecisionQuestion(text)
 		// Not on a same-head COMMENT downgrade: the score would count the
 		// refused perspectives' verdicts the body leaves out.
 		if c.confidenceScoreOn() && sameHeadNote == "" {

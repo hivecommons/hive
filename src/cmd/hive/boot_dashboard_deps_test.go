@@ -122,7 +122,7 @@ func TestBootDashboardWithConstructsAndPersistsOnPVC(t *testing.T) {
 	}
 	// Shutdown hooks registered but not run: closing must be safe afterwards.
 	b.cleanup.run()
-	b.preShutdownHooks.run()
+	b.preShutdownHooks.run(nil)
 }
 
 func TestBootDashboardWithAuditHookReachesDashboardLog(t *testing.T) {

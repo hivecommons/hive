@@ -182,30 +182,160 @@ func TestClaimReaper_LeavesPRHeldClaimAlone(t *testing.T) {
 	}
 }
 
-// Human claims are never reaped, and neither is a legacy contributor claim
-// with no holder identity to attribute to a socket.
-func TestClaimReaper_NeverReleasesHumanOrUnattributedClaims(t *testing.T) {
+// A person's claim is never reaped: it is theirs until they release it or its
+// TTL lapses.
+func TestClaimReaper_NeverReleasesHumanClaims(t *testing.T) {
 	hub, _, l := claimsHub(t)
+	reaperLaneStore(hub)
 	grace := hub.claimLivenessGrace()
 	t0 := time.Now()
 	l.SetNow(func() time.Time { return t0 })
 	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 21411, Holder: "alice", Kind: claims.KindHuman}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 21412, Holder: "legacy", Kind: claims.KindContributor}); err != nil {
-		t.Fatal(err)
-	}
 
 	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(5 * grace)} {
 		if n := hub.reapStaleHolderClaims(at); n != 0 {
-			t.Fatalf("reaper released %d human/unattributed claims at %v, want 0", n, at)
+			t.Fatalf("reaper released %d human claims at %v, want 0", n, at)
 		}
 	}
 	if _, ok := l.Lookup("myorg/repo1", 21411); !ok {
 		t.Fatal("a human claim was released by the reaper")
 	}
-	if _, ok := l.Lookup("myorg/repo1", 21412); !ok {
-		t.Fatal("an unattributed contributor claim was released by the reaper")
+}
+
+// reaperLaneStore installs an in-memory role-work lane claim store on the
+// hub's server, so the reaper's "is a lane worker on it" read never touches a
+// contributors directory on the host running the test.
+func reaperLaneStore(hub *ContributeWSHub) *clankerLaneClaimStore {
+	st := newClankerLaneClaimStore()
+	hub.server.clankerLaneOnce.Do(func() { hub.server.clankerLaneStore = st })
+	return hub.server.clankerLaneStore
+}
+
+// A contributor claim with no HolderID (a legacy write, or one rebuilt from
+// the forge marker or an assignment) that no live worker is working hides the
+// issue from every other contributor only until the liveness grace: after it,
+// the reaper releases the claim and another contributor's relay is offered
+// the issue (hivecommons/hive#26272).
+func TestClaimReaper_ReleasesUnattributedContributorClaimNobodyWorks(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	reaperLaneStore(hub)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	l.SetNow(func() time.Time { return t0 })
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 26272, Holder: "kellyaa", Kind: claims.KindContributor}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusIssues(s, intgIssue(26272, "nobody is on this", "someone", nil))
+	other := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "other", ContributorID: "c-other", TrustTier: "contributor"},
+		lastPong: t0,
+	}
+	hub.mu.Lock()
+	hub.connections["conn-other"] = other
+	hub.mu.Unlock()
+
+	if n := hub.reapStaleHolderClaims(t0); n != 0 {
+		t.Fatalf("reaper released %d claims inside the grace window, want 0", n)
+	}
+	if n := hub.reapStaleHolderClaims(t0.Add(grace - time.Second)); n != 0 {
+		t.Fatalf("reaper released %d claims before the grace window elapsed, want 0", n)
+	}
+	if msg := hub.selectTask(other); msg != nil && msg.Type == "task_assign" && msg.Number == 26272 {
+		t.Fatalf("issue offered to another contributor while still claimed: %+v", msg)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 26272); !ok {
+		t.Fatal("unattributed claim released before the grace window elapsed")
+	}
+
+	if n := hub.reapStaleHolderClaims(t0.Add(grace)); n != 1 {
+		t.Fatalf("reaper released %d claims after the grace window, want 1", n)
+	}
+	if c, ok := l.Lookup("myorg/repo1", 26272); ok {
+		t.Fatalf("unattributed claim %+v survived the grace window with no live worker", c)
+	}
+	msg := hub.selectTask(other)
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 26272 {
+		t.Fatalf("freed issue not offered to another contributor's relay: %+v", msg)
+	}
+}
+
+// An unattributed contributor claim on an item a relay connection is working
+// (its currentTask is the item) is kept, whoever's connection it is.
+func TestClaimReaper_KeepsUnattributedClaimWorkedOnARelay(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	reaperLaneStore(hub)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	l.SetNow(func() time.Time { return t0 })
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 26273, Holder: "worker", Kind: claims.KindContributor}); err != nil {
+		t.Fatal(err)
+	}
+	c := &ContributorConnection{
+		profile:     &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:     "a",
+		lastPong:    t0,
+		currentTask: &WSTaskAssign{TaskID: "t-26273", Repo: "myorg/repo1", Number: 26273},
+	}
+	hub.mu.Lock()
+	hub.connections["conn-worker"] = c
+	hub.mu.Unlock()
+
+	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(5 * grace)} {
+		c.mu.Lock()
+		c.lastPong = at
+		c.mu.Unlock()
+		if n := hub.reapStaleHolderClaims(at); n != 0 {
+			t.Fatalf("reaper released %d claims for an item a relay is working at %v", n, at)
+		}
+	}
+	if _, ok := l.Lookup("myorg/repo1", 26273); !ok {
+		t.Fatal("an unattributed claim on an item a relay is working was released")
+	}
+}
+
+// A lane worker (REST role-work) holds a lane claim, not a relay task: a live
+// lane claim on the item means someone is working it, so neither an
+// unattributed nor an attributed contributor claim on it is reaped.
+func TestClaimReaper_KeepsContributorClaimWhileALaneWorkerHoldsTheItem(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	lanes := reaperLaneStore(hub)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	l.SetNow(func() time.Time { return t0 })
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 26274, Holder: "worker", Kind: claims.KindContributor}); err != nil {
+		t.Fatal(err)
+	}
+	reaperSeedClaim(t, l, &t0, 26275, "c-worker#a", "worker", "a")
+	for _, n := range []int{26274, 26275} {
+		if _, _, conflict := lanes.Claim("coder", "myorg/repo1", n, string(clankerLaneIssues), "worker#lane-1"); conflict != nil {
+			t.Fatalf("seed lane claim #%d: held by %+v", n, conflict)
+		}
+	}
+
+	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(5 * grace)} {
+		if n := hub.reapStaleHolderClaims(at); n != 0 {
+			t.Fatalf("reaper released %d claims on items a lane worker holds at %v", n, at)
+		}
+	}
+	for _, n := range []int{26274, 26275} {
+		if _, ok := l.Lookup("myorg/repo1", n); !ok {
+			t.Fatalf("contributor claim on #%d released while a lane worker holds it", n)
+		}
+	}
+
+	// Once the lane worker lets go, nobody is working the items and the grace
+	// window runs from that observation.
+	for _, n := range []int{26274, 26275} {
+		lanes.Release("coder", "myorg/repo1", n, "worker#lane-1")
+	}
+	t1 := t0.Add(6 * grace)
+	if n := hub.reapStaleHolderClaims(t1); n != 0 {
+		t.Fatalf("reaper released %d claims the moment the lane worker let go, want 0", n)
+	}
+	if n := hub.reapStaleHolderClaims(t1.Add(grace)); n != 2 {
+		t.Fatalf("reaper released %d claims after the grace window, want 2", n)
 	}
 }
 

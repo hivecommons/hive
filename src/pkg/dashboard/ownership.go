@@ -94,6 +94,11 @@ const (
 	// out because the hive lacks a required capability (workflows permission,
 	// adoption disabled, etc.). This is a health item, not human work.
 	OwnershipReasonHiveCapabilityGap = "hive_capability_gap"
+	// OwnershipReasonForkRehomeTakeover: a fork PR the hive once declined to
+	// re-home, whose fork now allows maintainer edits, so the hive's own
+	// supersede carries the change instead of a person. It waits on the hive,
+	// never on a decision.
+	OwnershipReasonForkRehomeTakeover = "fork_rehome_takeover"
 )
 
 // ownershipReasonVerbs is the fixed reason-code set with the one verb each
@@ -297,6 +302,14 @@ type ownershipEnv struct {
 	// (adopted_push.go); nil or "" lets a recorded answer read as the
 	// hive fixing it.
 	adoptedPushRefused func(pr github.PullRequest) string
+	// forkTakeoverInReach reports a fork PR the hive once declined to
+	// re-home and can now supersede itself (forkTakeoverInReachFor). Nil (or
+	// false) keeps the PR a person's, exactly as before.
+	forkTakeoverInReach func(pr github.PullRequest) bool
+	// isOwner is the hive's explicit owner check (dashboard.isOwnerLogin).
+	// Nil treats nobody as an owner, so the owner exemptions stay off until
+	// the dashboard installs it.
+	isOwner func(login string) bool
 	// abandonedPR reads the stage store's abandoned flag for a contributor
 	// PR (ownership_abandoned.go): the reason text and whether it is set.
 	abandonedPR func(pr github.PullRequest) (string, bool)
@@ -747,6 +760,11 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		}
 		return parkedOwnership(parking)
 	}
+	// (5b) an owner-action block is the owner's turn (#26500): the blocked-on
+	// marker's kind=owner-action names a step only a person can take.
+	if o, ok := blockedOwnerActionOwnership(in); ok {
+		return o
+	}
 	// (6) untrusted reporter awaiting an admission label. Display only:
 	// the bucket keeps the issue off every agent queue whatever this says.
 	// (6a) a design proposal (stage/018) waits on a maintainer's call
@@ -1027,6 +1045,16 @@ func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Owner
 	if labels[ownershipLabelNeedsHuman] {
 		switch {
 		case !hive:
+			// A fork PR the hive once declined to re-home is no longer a
+			// person's once its fork allows maintainer edits and every guard
+			// the tracker can see is clear, the head's review verdict and
+			// fork-guarded checks included: the hive's own supersede carries
+			// the change (hivecommons/hive#25366). The needs-human label the
+			// park set is lifted by that sweep; the row says it waits on the
+			// hive instead of counting as a decision nobody has left to make.
+			if env.forkTakeoverInReach != nil && !env.forkTakeoverRefusedOnHead(pr) && env.forkTakeoverInReach(pr) {
+				return waitingElsewhereCode(OwnershipReasonForkRehomeTakeover, forkRehomeTakeoverWaitReason)
+			}
 			return yourTurn(OwnershipReasonPersonPRNeedsHuman, "Needs human review")
 		case !adjudicated:
 			return yourTurn(OwnershipReasonHivePRNeedsHuman, "Hive escalated this pull request for human review")
@@ -1397,6 +1425,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 		return ok && len(set) > 0
 	}
 	env.reviewSwarm.selfLogins, env.reviewSwarm.ownerLogins = reviewDeciderLoginsFor(cfg)
+	env.isOwner = ownerLoginMatcher(env.reviewSwarm.ownerLogins)
 	env.laneCanOpenPR = laneCanOpenPRAt(env, agentStatuses)
 	return env
 }

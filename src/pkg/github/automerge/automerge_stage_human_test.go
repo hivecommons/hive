@@ -197,13 +197,15 @@ func TestHumanHandoffRoutesByEvidence(t *testing.T) {
 		t.Fatalf("alert cleared: stage=%v comments=%q", got, api.comments)
 	}
 
-	// Check digest unreadable → 060 (CI is a pending gate, never a pass).
+	// Check digest unreadable on the same head → the recorded 090 stays until
+	// the next good read (#26563). A failed read says nothing about the head;
+	// a head with no 085/090 record still goes to 060 (never read as a pass).
 	e.checkSummary = func(context.Context, string, string, string) (hgithub.CommitChecksSummary, error) {
 		return hgithub.CommitChecksSummary{}, errors.New("boom")
 	}
 	clock.at = clock.at.Add(humanChecksTTL)
 	sweep("role/contributor", "author/human", "stage/090-ready-for-human-merge")
-	if got := stageOf(t, store, 9); got != stagelabels.Reviewed {
+	if got := stageOf(t, store, 9); got != stagelabels.ReadyForHumanMerge {
 		t.Fatalf("unreadable checks: stage=%v", got)
 	}
 }

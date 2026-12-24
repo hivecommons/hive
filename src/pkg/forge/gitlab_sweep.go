@@ -42,6 +42,7 @@ type glSweepMergeRequest struct {
 	TargetBranch        string     `json:"target_branch"`
 	Author              glUser     `json:"author"`
 	WebURL              string     `json:"web_url"`
+	CreatedAt           time.Time  `json:"created_at"`
 }
 
 // gitLabSweepState maps GitLab's issue and merge request states onto the
@@ -88,6 +89,7 @@ func (f *gitLabForge) PullFacts(ctx context.Context, repo string, number int) (P
 		Labels:    normalizeLabels(mr.Labels),
 		HeadSHA:   mr.SHA,
 		Base:      mr.TargetBranch,
+		CreatedAt: mr.CreatedAt,
 	}, nil
 }
 

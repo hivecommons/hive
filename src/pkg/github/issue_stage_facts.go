@@ -39,7 +39,12 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 	// A row the enumeration already bucketed claimed_by_pr keeps it; a row in
 	// a bucket a cover settles is moved onto it.
 	stageAsCovered := coveredByOpenPR && (in.Bucket == workBucketClaimedByPR || coverSettlesBucket(in.Bucket))
-	if coveredByOpenPR && coverSettlesBucket(in.Bucket) {
+	// A never-merge PR (draft or marker) is not a cover (hivecommons/hive#25907),
+	// so it must not overwrite a live claim's bucket: the row keeps 020/030
+	// and the engine only reroutes rows that would otherwise derive 040.
+	neverMergeOverLiveClaim := in.Claim != nil && in.Claim.NeverMerges &&
+		(in.Bucket == workBucketClaimed || in.Bucket == string(stageengine.BucketInProgress) || (in.Bucket == "" && in.ClaimedBy != ""))
+	if coveredByOpenPR && coverSettlesBucket(in.Bucket) && !neverMergeOverLiveClaim {
 		in.Bucket = workBucketClaimedByPR
 	}
 	// A live human or agent claim (from marker or assignee) moves the issue
@@ -56,10 +61,11 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 		Open:   true,
 		Author: stageengine.AuthorFacts{Kind: in.AuthorKind},
 		Issue: &stageengine.IssueFacts{
-			Bucket:           issueBucketFrom(in.Bucket),
-			FilteredReason:   in.Reason,
-			AuthorTrusted:    in.AuthorTrusted,
-			RemainderCovered: in.RemainderCovered,
+			Bucket:            issueBucketFrom(in.Bucket),
+			FilteredReason:    in.Reason,
+			AuthorTrusted:     in.AuthorTrusted,
+			RemainderCovered:  in.RemainderCovered,
+			StandingDirection: in.StandingDirection,
 		},
 	}
 	resolveIssueLabelFacts(in, &f)
@@ -82,6 +88,10 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 		}
 		prOwner, prName, _ := strings.Cut(strings.TrimSpace(prRepo), "/")
 		f.Issue.CoveringPR = &stageengine.Ref{Source: ref.Source, Owner: prOwner, Repo: prName, Number: in.Claim.PRNumber, Kind: stagelabels.PRItem}
+		// A draft or never-merge PR is named exactly so the engine can
+		// refuse it as a cover (hivecommons/hive#25907): the issue derives
+		// its unclaimed stage under it.
+		f.Issue.CoveringPRNeverMerges = in.Claim.NeverMerges
 		// The Store read is only spent when the deriver can reach 040: a
 		// done, held, blocked or parked issue never consults the PR
 		// (the goldens pin that the lookup does not happen).

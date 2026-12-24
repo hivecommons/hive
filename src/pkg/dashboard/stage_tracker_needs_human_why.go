@@ -123,6 +123,11 @@ func stageTrackerNeedsHumanWhyFor(it StageTrackerItem) *StageTrackerNeedsHumanWh
 	if stageTrackerIssueWaitingOnCoveringPR(it) {
 		return nil
 	}
+	// A review question a person already answered on this head is not an
+	// unanswered decision; the second-approver wait is its own state.
+	if stageTrackerReviewDecisionAnsweredHere(it) {
+		return nil
+	}
 	if gate, level := stageTrackerGateLabel(it.Labels); gate != "" {
 		if level {
 			return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceLevelGate, Reason: needsHumanReasonLevelGate}

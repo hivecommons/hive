@@ -207,7 +207,7 @@ func decisionDCOBlocker(it StageTrackerItem) string {
 	if it.DCOUnsigned <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d of %s no Signed-off-by, so a required DCO check refuses the merge. Adopt as hive PR is the separate choice for that; an Approve never re-authors by itself.",
+	return fmt.Sprintf("%d of %s no Signed-off-by, so a required DCO check refuses the merge. "+decisionLabelAdoptNow+" is the separate choice for that; an Approve never re-authors by itself.",
 		it.DCOUnsigned, pluralCommitsHave(it.DCOTotal))
 }
 
@@ -234,7 +234,7 @@ func pluralCommitsHave(total int) string {
 // is never adopted by the hive, so for a human author the option is
 // shown disabled with the step that does unblock it.
 func decisionAdoptSignedOption(it StageTrackerItem, ref string, held bool) StageTrackerDecisionOption {
-	o := decisionOption(decisionActionAdopt, "Adopt as hive PR", !held && it.AuthorKind != authorKindHuman, "Release the hold first")
+	o := decisionOption(decisionActionAdopt, decisionLabelAdoptNow, !held && it.AuthorKind != authorKindHuman, "Release the hold first")
 	if it.AuthorKind == authorKindHuman {
 		who := "the author"
 		if it.Author != "" {
@@ -268,17 +268,29 @@ func decisionMergeNowOption(it StageTrackerItem, held bool) StageTrackerDecision
 }
 
 // stageTrackerNeedsRebase: the row wears needs-rebase (modifier or label),
-// or a rebase-then-merge follow-through is already running on it.
+// or a rebase-then-merge follow-through is already running on it. A label
+// GitHub's merge state contradicts does not count.
 func stageTrackerNeedsRebase(it StageTrackerItem) bool {
+	return stageTrackerNeedsRebaseMarked(it) ||
+		it.RebaseMerge != nil && it.RebaseMerge.State != "" && it.RebaseMerge.State != "merged" && it.RebaseMerge.State != "failed"
+}
+
+// stageTrackerNeedsRebaseMarked is the row's own needs-rebase mark: the
+// modifier or the label. It is the ONE test for that mark, so the human-merge
+// decision (stageTrackerNeedsRebase, which adds the queued/in-progress
+// auto-rebase state) and the fixing lane's conflict test
+// (stageTrackerFixingConflicting) cannot drift apart on the same modifier
+// list.
+func stageTrackerNeedsRebaseMarked(it StageTrackerItem) bool {
 	if slices.Contains(it.Modifiers, modNeedsRebase) {
 		return true
 	}
 	for _, l := range it.Labels {
-		if strings.EqualFold(strings.TrimSpace(l), "needs-rebase") {
+		if strings.EqualFold(strings.TrimSpace(l), modNeedsRebase) && !stageTrackerRebaseLabelOutdated(it) {
 			return true
 		}
 	}
-	return it.RebaseMerge != nil && it.RebaseMerge.State != "" && it.RebaseMerge.State != "merged" && it.RebaseMerge.State != "failed"
+	return false
 }
 
 // decisionForAutoMergeOffNew: a 000-new pull request on a repo whose

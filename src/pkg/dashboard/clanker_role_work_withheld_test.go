@@ -370,9 +370,9 @@ func TestWithheldShortPhraseCoversTheWholeVocabulary(t *testing.T) {
 }
 
 // TestStageTrackerCoveredIssueWord pins the covering-PR clause the
-// "Unassigned" chevron carries: a red PR nobody picked up names the issues it
-// holds back, so the operator reading "Unassigned" beside a non-empty
-// role-work lane can tell the work is not on offer.
+// "Needs remediation · unclaimed" chevron carries: a red PR nobody holds
+// names the issues it holds back, so the operator reading that word beside a
+// non-empty role-work lane can tell the work is not on offer.
 func TestStageTrackerCoveredIssueWord(t *testing.T) {
 	if got := stageTrackerCoveredIssueWord(&StageTrackerItem{}); got != "" {
 		t.Fatalf("no linked issues = %q, want empty", got)

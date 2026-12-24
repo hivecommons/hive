@@ -222,7 +222,9 @@
           enabled: !ev.enabled,
           grants: ev.grants,
           reviewer_limit_per_hour: ev.reviewer_limit_per_hour,
-          pr_limit_per_hour: ev.pr_limit_per_hour
+          pr_limit_per_hour: ev.pr_limit_per_hour,
+          reviews_per_runner_per_hour: ev.reviews_per_runner_per_hour,
+          pr_reviews_per_hour: ev.pr_reviews_per_hour
         }, { focus: '#rv-external-verdicts-switch' });
       },
       gh107: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
@@ -241,7 +243,7 @@
         const index = parseInt(A[0], 10);
         const input = document.getElementById(`ev-grant-repo-${index}`);
         const next = externalVerdictsWithRepo(externalVerdictsCurrent(), index, input ? input.value : '');
-        if (!next) { showToast('Repositories are owner/name, e.g. hivecommons/hive', 'error'); return; }
+        if (!next) { showToast('Repositories are owner/name, e.g. hivecommons/hive, or @managed for every repository this hive manages', 'error'); return; }
         externalVerdictsStage(next, { focus: `#ev-grant-repo-${index}` });
       },
       gh95: function (event, A) {

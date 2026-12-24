@@ -104,6 +104,29 @@ func TestCov_HandleGovernorTrajectory(t *testing.T) {
 			t.Errorf("negative transcriptLines was applied")
 		}
 	})
+
+	t.Run("reasoning_effort_and_max_tokens", func(t *testing.T) {
+		s, deps := covServer(t)
+		tr := &deps.Config.Governor.Trajectory
+		rec := doPut(s, "/api/config/governor/trajectory", map[string]interface{}{"reasoningEffort": " None ", "maxTokens": 300})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		if tr.ReasoningEffort != "none" || tr.MaxTokens != 300 {
+			t.Errorf("effort = %q, maxTokens = %d", tr.ReasoningEffort, tr.MaxTokens)
+		}
+		for _, bad := range []map[string]interface{}{
+			{"reasoningEffort": "off", "model": "changed"},
+			{"maxTokens": -1, "model": "changed"},
+		} {
+			if rec := doPut(s, "/api/config/governor/trajectory", bad); rec.Code != http.StatusBadRequest {
+				t.Errorf("%v: status = %d, want 400", bad, rec.Code)
+			}
+		}
+		if tr.ReasoningEffort != "none" || tr.MaxTokens != 300 || tr.Model == "changed" {
+			t.Errorf("a rejected body changed the config: %+v", *tr)
+		}
+	})
 }
 
 func TestCov_ReconcileTrajectoryAlert(t *testing.T) {
@@ -171,7 +194,7 @@ func TestCov_TrajectorySectionResponse(t *testing.T) {
 	if resp["reviewerReady"] != true {
 		t.Errorf("reviewerReady = %v, want true", resp["reviewerReady"])
 	}
-	for _, k := range []string{"enabled", "intervalS", "model", "effectiveModel", "transcriptLines", "onDivergence", "exemptAgents", "endpoint", "effectiveEndpoint", "endpointSource", "hasKey", "reviewerReady"} {
+	for _, k := range []string{"enabled", "intervalS", "model", "effectiveModel", "transcriptLines", "reasoningEffort", "maxTokens", "onDivergence", "exemptAgents", "endpoint", "effectiveEndpoint", "endpointSource", "hasKey", "reviewerReady"} {
 		if _, ok := resp[k]; !ok {
 			t.Errorf("missing key %q in trajectory section response", k)
 		}

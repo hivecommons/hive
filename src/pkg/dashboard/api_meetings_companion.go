@@ -40,8 +40,23 @@ type CompanionMeetingsService interface {
 	CompanionInfo() any
 	StartCompanion(ctx context.Context, req CompanionStartRequest, user string) (any, error)
 	CompanionAudio(ctx context.Context, id, user string, asOwner bool, channel string, seq int, pcm []byte) (any, error)
+	// CompanionSegment relays one transcribed utterance in place of the
+	// audio chunk it was cut from (hivecommons/hive#25916): the person
+	// chose "Transcribe on this computer and send text, not audio".
+	CompanionSegment(ctx context.Context, id, user string, asOwner bool, channel string, seq int, seg CompanionSegmentRequest) (any, error)
 	CompanionReplies(ctx context.Context, id, user string, asOwner bool, after int64) (any, error)
 	EndCompanion(ctx context.Context, id, user string, asOwner bool) (any, error)
+}
+
+// CompanionSegmentRequest is the body of POST
+// /api/companion/meetings/{id}/segments: one transcribed utterance the
+// companion's local model produced, in place of the audio chunk it was cut
+// from. Times are in milliseconds on the channel's audio clock.
+type CompanionSegmentRequest struct {
+	StartMS     int64  `json:"start_ms"`
+	EndMS       int64  `json:"end_ms"`
+	SpeechEndMS *int64 `json:"speech_end_ms,omitempty"`
+	Text        string `json:"text"`
 }
 
 // CompanionTurnService is the optional check behind the companion's
@@ -75,6 +90,7 @@ func (s *Server) registerCompanionRoutes() {
 	s.mux.HandleFunc("GET /api/companion/info", s.handleCompanionInfo)
 	s.mux.HandleFunc("POST /api/companion/meetings", s.handleCompanionStart)
 	s.mux.HandleFunc("POST /api/companion/meetings/{id}/audio", s.handleCompanionAudio)
+	s.mux.HandleFunc("POST /api/companion/meetings/{id}/segments", s.handleCompanionSegment)
 	s.mux.HandleFunc("GET /api/companion/meetings/{id}/replies", s.handleCompanionReplies)
 	s.mux.HandleFunc("POST /api/companion/meetings/{id}/end", s.handleCompanionEnd)
 	s.mux.HandleFunc("POST /api/companion/meetings/{id}/turn", s.handleCompanionTurn)
@@ -186,6 +202,43 @@ func (s *Server) handleCompanionAudio(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, res)
 }
 
+// handleCompanionSegment relays text segment ?channel=call|mic&seq=N
+// (hivecommons/hive#25916): the body is one transcribed utterance
+// {start_ms, end_ms, speech_end_ms?, text} the companion transcribed on the
+// person's own computer, in place of the audio chunk it was cut from, for
+// people who chose "Transcribe on this computer and send text, not audio".
+// The seq counters are per channel and independent of the audio route's; a
+// gap answers 409 with expected_seq and a resend is acknowledged again. A
+// Quorum with QUORUM_COMPANION_TEXT_SEGMENTS off answers 404, which passes
+// through so the companion records that this hive takes no text segments
+// and stops sending.
+func (s *Server) handleCompanionSegment(w http.ResponseWriter, r *http.Request) {
+	cs, ok := s.companionService(w, r)
+	if !ok {
+		return
+	}
+	channel := r.URL.Query().Get("channel")
+	seq, err := strconv.Atoi(r.URL.Query().Get("seq"))
+	if err != nil || seq < 0 {
+		jsonError(w, "seq must be a non-negative integer", http.StatusBadRequest)
+		return
+	}
+	var seg CompanionSegmentRequest
+	if err := decodeBody(r, &seg); err != nil {
+		jsonError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), meetingsCallTimeout)
+	defer cancel()
+	res, err := cs.CompanionSegment(ctx, strings.TrimSpace(r.PathValue("id")), requestUser(r), requestIsOwner(r), channel, seq, seg)
+	if err != nil {
+		s.companionError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, res)
+}
+
 // handleCompanionReplies returns Betty's lines after ?after=N and the
 // meeting's state.
 func (s *Server) handleCompanionReplies(w http.ResponseWriter, r *http.Request) {
@@ -234,8 +287,9 @@ func (s *Server) handleCompanionEnd(w http.ResponseWriter, r *http.Request) {
 // ?channel=call|mic&seq=N&probability=P (quorum-companion#100): the
 // probability that the speaker on channel finished their turn at chunk seq.
 // The hint is only recorded in the log and answered 204; it never ends a
-// turn, and whether to use it waits on the real-fixture scorecard of
-// hivecommons/hive#21472.
+// turn. Q2 is decided (hivecommons/hive#21411): the model runs in the
+// companion, off by default, and whether to act on the hint waits on the
+// consented real-speech scorecard of quorum-companion#194.
 func (s *Server) handleCompanionTurn(w http.ResponseWriter, r *http.Request) {
 	cs, ok := s.companionService(w, r)
 	if !ok {

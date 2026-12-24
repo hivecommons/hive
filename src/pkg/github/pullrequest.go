@@ -554,6 +554,22 @@ func (c *Client) MergePRVia(ctx context.Context, repo string, number int, mergeM
 		if err := VerifyDestinationMerge(ctx, c.client, owner, repo, number, expectSHA); err != nil {
 			return effects.Result{}, effects.NotApplied(err)
 		}
+		// The merge train's last tested-tree check (hivecommons/hive#26341):
+		// on a repository opted into auto_merge.merge_train.stack, the exact
+		// tree the base will have afterwards must have passed the listed
+		// checks, read now, as the last thing before the merge call — the
+		// same word executeMergeEffect takes before the engine's own merges.
+		// The lane gates the relay asked earlier answer from a moment ago;
+		// this is the one that spans the gap, and the only one a merge that
+		// skips them (the dashboard's merge-now) gets. The operator's
+		// audited change-request override above is untouched: it governs
+		// reviews, not the tested-tree invariant. A nil hook (no engine
+		// installed, or a repository that did not opt in) merges as before.
+		if c.mergeTrainLastCheck != nil {
+			if err := c.mergeTrainLastCheck(ctx, owner+"/"+repo, number, squashHead, mergeMethod, auditPath); err != nil {
+				return effects.Result{}, effects.NotApplied(err)
+			}
+		}
 		var apiErr error
 		res, _, apiErr = c.client.PullRequests.Merge(ctx, owner, repo, number, commitMessage, opts)
 		if apiErr != nil {
@@ -584,6 +600,14 @@ func (c *Client) MergePRVia(ctx context.Context, repo string, number int, mergeM
 	}
 	if merged {
 		EndMergeAttempt(owner+"/"+repo, number, true, nil)
+		// Tell the merge train the merge landed, exactly as the engine's own
+		// effect path does (executeMergeEffect): a merge that passed the
+		// last check put the tested tree on the base, and the stack records
+		// it rather than voiding itself on the next pass. No-op on a
+		// repository that did not opt in, and when no hook is installed.
+		if c.mergeTrainLanded != nil {
+			c.mergeTrainLanded(ctx, owner+"/"+repo, number)
+		}
 	} else {
 		EndMergeAttempt(owner+"/"+repo, number, false, fmt.Errorf("GitHub did not merge the pull request: %s", strings.TrimSpace(res.GetMessage())))
 	}

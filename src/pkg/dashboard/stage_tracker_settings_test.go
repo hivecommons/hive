@@ -126,3 +126,24 @@ func TestDashboardSettingsAPIStageTrackerToasts(t *testing.T) {
 		t.Fatalf("tracker payload settings = %+v, want %+v", tracker.Settings, got)
 	}
 }
+
+// The default row view is the hub's to set, and only to a view that exists.
+func TestDashboardSettingsAPIStageTrackerView(t *testing.T) {
+	s := govServer(t)
+	s.deps.Config.SourcePath = filepath.Join(t.TempDir(), "hive.yaml")
+	if got := s.stageTrackerSettings().View; got != config.StageTrackerViewSimple {
+		t.Fatalf("default view = %q, want %q", got, config.StageTrackerViewSimple)
+	}
+	next := s.deps.Config.Dashboard
+	bad, detailed := "tiny", config.StageTrackerViewDetailed
+	if err := applyStageTrackerSettings(&next, &dashboardStageTrackerPayload{View: &bad}); err == nil {
+		t.Fatal("an unknown view must be refused")
+	}
+	if err := applyStageTrackerSettings(&next, &dashboardStageTrackerPayload{View: &detailed}); err != nil {
+		t.Fatal(err)
+	}
+	s.deps.Config.Dashboard = next
+	if got := s.stageTrackerSettings().View; got != config.StageTrackerViewDetailed {
+		t.Fatalf("view = %q, want %q", got, config.StageTrackerViewDetailed)
+	}
+}

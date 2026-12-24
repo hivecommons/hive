@@ -58,6 +58,8 @@ type unparkWireComment struct {
 	CreatedAt string   `json:"created_at"`
 	UpdatedAt string   `json:"updated_at"`
 	HTMLURL   string   `json:"html_url"`
+
+	AuthorAssociation string `json:"author_association,omitempty"`
 }
 
 // unparkServer serves one repo's open issues, their comments and the
@@ -405,6 +407,12 @@ func humanComment(id int64, login, body string) unparkWireComment {
 		UpdatedAt: unparkNow(),
 		HTMLURL:   fmt.Sprintf("https://example.test/c/%d", id),
 	}
+}
+
+func maintainerComment(id int64, login, body string) unparkWireComment {
+	c := humanComment(id, login, body)
+	c.AuthorAssociation = "MEMBER"
+	return c
 }
 
 func TestSweepIssueUnparkCommandsNeedsDirectionClearsParkingLabel(t *testing.T) {

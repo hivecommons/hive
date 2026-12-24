@@ -1027,6 +1027,231 @@ PY
   args=("${new_args[@]}")
 }
 
+# ── One issue, one pull request: re-check cover right before `gh pr create` ──
+# hivecommons/hive#26157: the same issue was worked twice, by a relay and by a
+# second worker, and ended with two open pull requests. The hive refuses the
+# second claim; this is the last check, for a pull request that appeared while
+# the task was running. Immediately before a contributor's `gh pr create` into
+# its task's repository, ask the forge whether an OPEN pull request already
+# closes the task's issue, and refuse the create when one does. The agent is
+# told to stop and report no_work_needed, which is the outcome the relay
+# records for the task.
+#
+# What it leaves alone:
+#   - a pull request into another repository than the task's: it cannot be
+#     told from the contributor's own change spanning two repositories;
+#   - an open pull request from this task's own head branch in the task's
+#     repository: gh answers a second create for the same branch itself;
+#   - a forge that cannot be read: the create goes ahead (fail open), because
+#     the hive already judged the assignment and an outage must not stop every
+#     pull request;
+#   - HIVE_PR_COVER_CHECK=off, for an operator who has to switch it off.
+#
+# bin/hive-pr-cover-gh.sh carries the same check for a lane worker's turn.
+# Keep the query and the row format of the two in step.
+_PR_COVER_QUERY='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:20,includeClosedPrs:false){nodes{number url state headRefName repository{nameWithOwner}}}}}}'
+_PR_COVER_ROWS='.data.repository.issue.closedByPullRequestsReferences.nodes[]? | select(.state == "OPEN") | [.repository.nameWithOwner, (.number|tostring), .url, (.headRefName // "")] | @tsv'
+
+_contributor_pr_create_cover_check() {
+  _contributor_mode || return 0
+  [[ "$subcmd" = "pr" && "$action" = "create" ]] || return 0
+  [[ "${HIVE_PR_COVER_CHECK:-on}" != "off" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  local task_file="${HIVE_TASK_FILE:-/tmp/contributor-task.json}"
+  [[ -r "$task_file" ]] || return 0
+
+  local repo="" head="" next="" i arg
+  for ((i=0; i<${#args[@]}; i++)); do
+    arg="${args[$i]}"
+    if [[ -n "$next" ]]; then
+      case "$next" in
+        repo) repo="$arg" ;;
+        head) head="$arg" ;;
+      esac
+      next=""
+      continue
+    fi
+    case "$arg" in
+      --repo|-R) next="repo" ;;
+      --head|-H) next="head" ;;
+      --repo=*) repo="${arg#--repo=}" ;;
+      --head=*) head="${arg#--head=}" ;;
+    esac
+  done
+
+  # The task's issue, as "<owner/repo> <number>"; nothing for a task that is
+  # not an issue (a fix-pr task pushes to an existing pull request).
+  local task task_repo task_number
+  task="$(python3 - "$task_file" <<'PY' 2>/dev/null || true
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        task = json.load(f)
+    number = int(task.get("number") or 0)
+except Exception:
+    raise SystemExit
+repo = str(task.get("repo", "")).strip()
+if task.get("kind") == "issue" and number > 0 and repo.count("/") == 1:
+    print(repo, number)
+PY
+)"
+  read -r task_repo task_number <<<"$task" || true
+  [[ -n "${task_repo:-}" && "${task_number:-}" =~ ^[0-9]+$ ]] || return 0
+  if [[ -n "$repo" && "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$task_repo" | tr '[:upper:]' '[:lower:]')" ]]; then
+    return 0
+  fi
+  head="${head##*:}"
+  if [[ -z "$head" ]]; then
+    head="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  fi
+
+  local rows
+  if ! rows="$("$REAL_GH" api graphql -f query="$_PR_COVER_QUERY" \
+      -F owner="${task_repo%%/*}" -F name="${task_repo#*/}" -F number="$task_number" \
+      --jq "$_PR_COVER_ROWS" 2>/dev/null </dev/null)"; then
+    echo "gh-wrapper: could not read the pull requests that close ${task_repo}#${task_number}; opening the pull request without the cover check" >&2
+    return 0
+  fi
+  local pr_repo pr_number pr_url pr_head
+  while IFS=$'\t' read -r pr_repo pr_number pr_url pr_head; do
+    [[ "$pr_number" =~ ^[0-9]+$ ]] || continue
+    if [[ -n "$head" && "$pr_head" == "$head" && "$(printf '%s' "$pr_repo" | tr '[:upper:]' '[:lower:]')" == "$(printf '%s' "$task_repo" | tr '[:upper:]' '[:lower:]')" ]]; then
+      continue
+    fi
+    _deny issue_covered_by_open_pr "an open pull request already closes ${task_repo}#${task_number}: ${pr_repo}#${pr_number} ${pr_url}. Do NOT open a second pull request, do not retry and do not push to that pull request: stop work on this task and print 'HIVE_VERDICT: no_work_needed - already covered by ${pr_url}' on its own line."
+  done <<<"$rows"
+  return 0
+}
+
+# ── Ask the hive claim before the pull request opens (hivecommons/hive#26375) ──
+# The cover check above asks GitHub; GitHub cannot see a lapsed claim, a pull
+# request that opens at the same moment (two checks can both pass before
+# either create), or cover without a closing keyword it honours. This check
+# asks the HIVE: immediately before a contributor's `gh pr create` into its
+# task's repository, one request file is dropped in the relay's ask directory
+# (HIVE_PR_ASK_DIR, derived exactly as bin/contributor-relay.js derives it:
+# uid + tmux session) and the relay asks the hub over its authenticated
+# WebSocket. The hive answers from the claim it holds — yes only while this
+# worker's claim is live, and once per issue — and a refused create stops the
+# agent on this task with no_work_needed.
+#
+# What it leaves alone:
+#   - a pull request into another repository than the task's (same rule as
+#     the cover check);
+#   - a relay that predates the ask channel (no relay.json marker in the ask
+#     directory): the create goes ahead rather than waiting on an answer
+#     that cannot come;
+#   - an ask the relay never answers (it died mid-task, or the file channel
+#     broke): the create goes ahead with a notice — the relay, not the
+#     wrapper, is what knows a lapsed claim, and it refuses those itself;
+#   - HIVE_PR_CLAIM_ASK=off, for an operator who has to switch it off.
+_contributor_pr_create_claim_ask() {
+  _contributor_mode || return 0
+  [[ "$subcmd" = "pr" && "$action" = "create" ]] || return 0
+  [[ "${HIVE_PR_CLAIM_ASK:-on}" != "off" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  local task_file="${HIVE_TASK_FILE:-/tmp/contributor-task.json}"
+  [[ -r "$task_file" ]] || return 0
+
+  local repo="" next="" i arg
+  for ((i=0; i<${#args[@]}; i++)); do
+    arg="${args[$i]}"
+    if [[ -n "$next" ]]; then
+      case "$next" in
+        repo) repo="$arg" ;;
+      esac
+      next=""
+      continue
+    fi
+    case "$arg" in
+      --repo|-R) next="repo" ;;
+      --repo=*) repo="${arg#--repo=}" ;;
+    esac
+  done
+
+  # The task's issue, as "<owner/repo> <number>", exactly as the cover check
+  # reads it: nothing to ask for a task that is not an issue.
+  local task task_repo task_number
+  task="$(python3 - "$task_file" <<'PY' 2>/dev/null || true
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        task = json.load(f)
+    number = int(task.get("number") or 0)
+except Exception:
+    raise SystemExit
+repo = str(task.get("repo", "")).strip()
+if task.get("kind") == "issue" and number > 0 and repo.count("/") == 1:
+    print(repo, number)
+PY
+)"
+  read -r task_repo task_number <<<"$task" || true
+  [[ -n "${task_repo:-}" && "${task_number:-}" =~ ^[0-9]+$ ]] || return 0
+  if [[ -n "$repo" && "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$task_repo" | tr '[:upper:]' '[:lower:]')" ]]; then
+    return 0
+  fi
+
+  # The ask directory. A relay that answers asks leaves its marker there; a
+  # relay without it predates the channel and the create goes ahead. The /tmp
+  # name is predictable, so a directory another local user pre-created is not
+  # a channel to trust either (review on hivecommons/hive#26388): the relay
+  # only marks a directory it owns with mode 700, and the same is required
+  # here — a planted marker could otherwise forge a `.result` and deny the
+  # create. Anything else fails open, exactly as no marker does.
+  local ask_dir="${HIVE_PR_ASK_DIR:-/tmp/hive-contributor-pr-ask-$(id -u)-$(printf %s "${HIVE_AGENT_SESSION:-contributor}" | sha256sum | cut -d' ' -f1)}"
+  [[ -d "$ask_dir" && ! -L "$ask_dir" && -O "$ask_dir" && -f "$ask_dir/relay.json" ]] || return 0
+  [[ "$(stat -c '%a' "$ask_dir" 2>/dev/null)" = "700" ]] || return 0
+
+  # Write the ask beside a temp name and move it into place, so the relay
+  # never reads a half-written request (an empty read would read as a refusal).
+  local ask_file tmp_file
+  ask_file="${ask_dir}/ask-$$-$(date +%s%N).json"
+  tmp_file="${ask_file}.writing"
+  printf '{"repo":"%s","number":%s,"pid":%s,"at":%s}\n' \
+    "$(printf '%s' "$task_repo" | sed 's/"/\\"/g')" "$task_number" "$$" "$(date +%s)" >"$tmp_file" 2>/dev/null \
+    || { rm -f "$tmp_file" 2>/dev/null || true; return 0; }
+  mv "$tmp_file" "$ask_file" 2>/dev/null || { rm -f "$tmp_file" 2>/dev/null || true; return 0; }
+
+  local deadline result_file
+  result_file="${ask_file}.result"
+  deadline=$(( $(date +%s) + ${HIVE_PR_CLAIM_ASK_TIMEOUT:-15} ))
+  while [[ ! -s "$result_file" ]]; do
+    if (( $(date +%s) >= deadline )); then
+      rm -f "$ask_file" 2>/dev/null || true
+      echo "gh-wrapper: the relay did not answer the claim ask for ${task_repo}#${task_number}; opening the pull request without the claim ask" >&2
+      return 0
+    fi
+    sleep 0.2 2>/dev/null || sleep 1
+  done
+
+  local allowed reason parsed
+  parsed="$(python3 - "$result_file" <<'PY' 2>/dev/null || true
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        answer = json.load(f)
+except Exception:
+    raise SystemExit
+print("yes" if answer.get("allowed") else "no")
+print(" ".join(str(answer.get("reason") or "").split())[:400])
+PY
+)"
+  allowed="${parsed%%$'\n'*}"
+  reason=""
+  [[ "$parsed" == *$'\n'* ]] && reason="${parsed#*$'\n'}"
+  rm -f "$result_file" "$ask_file" 2>/dev/null || true
+  [[ "$allowed" = "no" ]] || return 0
+  _deny pr_open_claim_refused "the hive refused permission to open a pull request for ${task_repo}#${task_number}: ${reason}. Do NOT open the pull request, do not retry and do not work around this: stop work on this task and print 'HIVE_VERDICT: no_work_needed - the hive claim is not live for ${task_repo}#${task_number}' on its own line."
+}
+
 # ── Mode-based enforcement (hot-reloadable via mode file) ──
 # Read mode from file first (updated by Manager on mode change), fallback to env var.
 # -r as well as -f: this script runs under `set -e`, so a mode file that exists
@@ -1052,6 +1277,11 @@ ADVISORY_ISSUE="${HIVE_ADVISORY_ISSUE:-}"
 # SAME ACMM write-gate + forge-resistance, so this changes WHO opens the PR, not
 # WHAT an agent is allowed to do. Contributors are EXEMPT: they fork and PR under
 # their OWN identity by design, so their gh pr create must pass through unchanged.
+#
+# The claim ask and the cover check run first: a create that either check refuses must
+# not have spent stdin or rewritten the body.
+_contributor_pr_create_claim_ask
+_contributor_pr_create_cover_check
 _clanker_pr_create_autoclose
 
 if [ "$subcmd" = "pr" ] && [ "$action" = "create" ] && ! _contributor_mode; then

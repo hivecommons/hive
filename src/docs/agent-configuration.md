@@ -1050,7 +1050,7 @@ An agent whose backend is a model gateway (OpenRouter, LiteLLM, vLLM, llm-d, wat
 Static lists drift as vendors ship models, so two checks keep them honest:
 
 - `TestStaticModelListsShape` (in `src/pkg/dashboard`) fails a PR if any static list is empty or has duplicates, or if a first-paint copy in `static/index.html` disagrees with its Go list.
-- The weekly [Static model list freshness](../../.github/workflows/static-model-freshness.yml) workflow compares the lists with public, keyless sources. It reports on every release line that ships the lists, one section per line: v5 (which still ships the lists and still writes `:latest` until a v5-side change lands, [#25245](https://github.com/hivecommons/hive/issues/25245)) and the repository's default branch, v6 (which owns `candidate`, `edge` and the `stable`/`latest` promotion), so drift on the branch new work lands on is never hidden by a hardcoded checkout. The OpenRouter catalog is used directly for the curated OpenRouter suggestions, and for Claude, Gemini and OpenAI ids mapped onto `anthropic/`, `google/` and `openai/`. A curated OpenRouter id missing from that catalog is verified drift and keeps the tracking issue actionable; a miss or a newer same-family id in a CLI fallback list is only a hint, because confirming it needs the CLI's own catalog, so it appears under "Needs a human check (not actionable)" and does not count as drift. npm release versions of the CLIs are included as context. The workflow keeps one tracking issue (label `static-model-freshness`) up to date. Catalogs that need auth (Claude OAuth `/v1/models`, the Copilot SDK, the Codex app server, Kiro, agy, omp, goose, bob) are not compared; the CLIs are probed live at runtime instead.
+- The weekly [Static model list freshness](../../.github/workflows/static-model-freshness.yml) workflow compares the lists with public, keyless sources. It reports on every release line that ships the lists, one section per line: v5 (which still ships the lists and publishes only `v5-latest`, [#25245](https://github.com/hivecommons/hive/issues/25245)) and the repository's default branch, v6 (which owns `candidate` and the `stable`/`latest` promotion; `edge` is built from `v7`), so drift on the branch new work lands on is never hidden by a hardcoded checkout. The OpenRouter catalog is used directly for the curated OpenRouter suggestions, and for Claude, Gemini and OpenAI ids mapped onto `anthropic/`, `google/` and `openai/`. A curated OpenRouter id missing from that catalog is verified drift and keeps the tracking issue actionable; a miss or a newer same-family id in a CLI fallback list is only a hint, because confirming it needs the CLI's own catalog, so it appears under "Needs a human check (not actionable)" and does not count as drift. npm release versions of the CLIs are included as context. The workflow keeps one tracking issue (label `static-model-freshness`) up to date. Catalogs that need auth (Claude OAuth `/v1/models`, the Copilot SDK, the Codex app server, Kiro, agy, omp, goose, bob) are not compared; the CLIs are probed live at runtime instead.
 
 ### Model pinning and auto-switching
 
@@ -1217,11 +1217,13 @@ Every agent has a **queue category** (`queue_effect`) describing what it does to
 
 | Category | Built-in agents |
 | --- | --- |
-| `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, telemetry |
-| `resolves` — drains existing work | scanner, adjudicator, dedupe, ci-maintainer, operations |
-| `gates` — reviews or checks work | reviewer, final-review, supervisor, guide |
+| `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, telemetry, guide, operations |
+| `resolves` — drains existing work | scanner, adjudicator, dedupe, ci-maintainer |
+| `gates` — reviews or checks work | reviewer, final-review, supervisor |
 
 These are the same classes as in [Queue-effect classes, Drain mode and the auto-balancer](#queue-effect-classes-drain-mode-and-the-auto-balancer). The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `effect` (`unknown` when uncategorised), and Drain mode and the auto-balancer act on that same value.
+
+The class also decides what a contributor relay holding the role is handed. A relay whose role is `produces` and has no work lane (for example `redteam` or `strategist`; see the lane column in [clanker-hive-agent-roles.md](clanker-hive-agent-roles.md)) is never given issue or pull request fix work, pulled or pushed: its turns come from its own cadence, so a request for work is answered at once with `task_unavailable`, reason `agent_role_no_work_lane` and a message beginning "nothing due". To let such a role take fix work, set `agents.<name>.queue_effect: resolves`; it is then no longer a producer and is offered fixes like any other relay ([#26207](https://github.com/hivecommons/hive/issues/26207)). Such a relay is idle in the coverage sense: after the two-minute window described under `contributor_first` below it stops covering its role, so its presence alone never withholds the resident agent's kicks. A role that is not a producer but still gets `agent_role_no_work_lane` — the selector refuses a lane to any role whose work is not issues, for example `ci-maintainer` — is answered by that refusal instead and counts as idle the same way.
 
 A mode can then set cadences for a whole category in one line with `policies`:
 
@@ -1355,23 +1357,97 @@ Every agent belongs to one of three queue-effect classes ([#22459](https://githu
 
 | Class | Agents | What it does to the queue |
 | --- | --- | --- |
-| `produces` | strategist, outreach, architect, quality, sec-check, redteam, telemetry | Adds work: proposals, findings, reports |
-| `resolves` | scanner, adjudicator, dedupe, ci-maintainer, operations | Removes or advances work: decisions, dedupe, CI fixes, verification and closure |
-| `gates` | reviewer, final-review, supervisor, guide | Judges work without changing the queue: reviews, watchdogs |
+| `produces` | strategist, outreach, architect, quality, sec-check, redteam, telemetry, guide, operations | Adds work: proposals, findings, reports |
+| `resolves` | scanner, adjudicator, dedupe, ci-maintainer | Removes or advances work: decisions, dedupe, CI fixes, verification and closure |
+| `gates` | reviewer, final-review, supervisor | Judges work without changing the queue: reviews, watchdogs |
+
+`guide` and `operations` were `gates` and `resolves` before [#26131](https://github.com/hivecommons/hive/issues/26131). Their turns file issues, so they are producers now. Besides Drain mode, three things follow from the class on a hive that does not override it: a mode `policies.produces` line now sets their cadence (and `policies.gates` / `policies.resolves` no longer do), the auto-balancer may suggest pausing them in surge and restoring them in quiet, and they show the `P` badge and count under the Producers chip. To keep the old class on a hive, set `agents.guide.queue_effect: gates` or `agents.operations.queue_effect: resolves`. `brainstorm` has no built-in class.
 
 The left-menu agent list shows each agent's class as a one-letter badge (`P`/`R`/`G`), and `/api/status` carries the class as `agents[].effect`. The classes exist so the single "pause everything that produces" control has a definition to act on.
 
 ### Drain mode (producer hold)
 
-**Drain mode** is the producer kill switch. It pauses every `produces` agent, **in every governor mode**, in one click. It lives at the top of the **Agents** list in the left menu: a toggle with a `2h` / `8h` / `until off` duration selector and an optional reason. While engaged the untimed producers render dimmed with their class badge, the until-time shows inline, and a system alert carries one **Resume** button. Settings → Agents shows the same state in the header.
+**Drain mode** is the producer kill switch. It pauses every producer in one click so the backlog can empty: the hive's own `produces` agents, **in every governor mode**, and every Clanker producer ([#26131](https://github.com/hivecommons/hive/issues/26131)). Agents that resolve or gate work keep running; draining is what they are for. It lives at the top of the **Agents** list in the left menu: a toggle with a `2h` / `8h` / `until off` duration selector and an optional reason. While engaged the until-time shows inline, and a system alert carries one **Resume** button. Settings → Agents shows the same state in the header.
 
-- **Exact restore.** The first engage saves the cadence every `(mode, agent)` producer had in `governor.producer_hold.saved`; Resume (or the automatic expiry) writes each one back byte-for-byte and clears the snapshot. It is a recorded cadence edit, not a process stop: the dashboard, heartbeats and polling keep running.
+What it holds, and how:
+
+| Producer | How Drain mode holds it |
+| --- | --- |
+| A hive agent whose queue effect is `produces` | Its cadence is set to `pause` in every governor mode, so it is not kicked. A turn already running is not stopped, but it can no longer file: the issue relay (`hive-open-issue`) refuses a new issue from a producing agent with `producer_drain` and the deadline. Comments, closes, labels and claims still go through. |
+| A Clanker relay whose role is `produces` | The hive hands it no task. A request for work is answered `task_unavailable` with reason `producer_drain` and a message naming Drain mode and its deadline (the operator's free-text reason is owner-only and never part of it); a fix is not pushed to it either. `GET /api/contribute/role-work` for that role answers 200 with no items, `offerable_total: 0`, `refusal: "producer_drain"` and a `drain` block, and a new claim is refused with status `drained`. A task the relay already holds is not revoked, and renew and release keep working. |
+| A one-shot Clanker turn of a producer role (`bin/producer-entrypoint.sh`, typically one scheduled job per role) | The hive cannot stop a scheduled job, and the turn files on GitHub with the contributor's own token, so no hive route sees the write. The entry point is therefore the control point: before it stages a credential it asks `GET /api/contribute/producer-allowed?role=<role>`, and when the answer is `refusal: "producer_drain"` it exits 0 without running a turn and logs `PRODUCER_RESULT role=<role> status=drained until=<deadline>`. See [Producer turns and Drain mode](clanker-hive-agent-roles.md#producer-turns-and-drain-mode). |
+
+**What Drain mode holds.** Every agent and role whose queue effect is `produces`, including an `agents.<name>.queue_effect` override, minus the exempt list. With the built-in classes that is `strategist`, `outreach`, `architect`, `quality`, `sec-check`, `redteam`, `telemetry`, `guide` and `operations`. `architect` is held like every other producer: an architect relay is handed nothing during Drain mode, fix-PR rework included, whether it asks or the hive would have pushed it. That rework stays queued for the contributor's relays that resolve work (a scanner relay, for example) and is offered to the architect relay again when Drain mode ends.
+
+**What Drain mode never holds.** Roles that resolve or gate work, and the roles in `governor.drain_exempt_roles`. The list defaults to `brainstorm`, which is therefore never paused by Drain mode on any path (its in-pod cadence, a relay, a one-shot turn, the issue relay) and never shows the drain marker, even if it is configured `queue_effect: produces`. An exemption is matched on the agent's name, its base agent for a replica, and its role. A configured list replaces the default, so `drain_exempt_roles: []` exempts nothing:
+
+```yaml
+governor:
+  drain_exempt_roles:
+    - brainstorm
+```
+
+The list is edited in `hive.yaml`; `GET /api/producers/hold` reports the list in force as `exempt`.
+
+A scheduled one-shot turn is decided by the same rule: the role's class, not the script or job that launched it. A turn of a held role is refused; a turn of a role that resolves or gates work is allowed, so the duplicate consolidation sweep (`dedupe`) and an `adjudicator` turn run through Drain mode with nothing to configure; and a turn of an exempt role is allowed and answered with `exemption: "drain_exempt"`.
+
+`dedupe` and `adjudicator` are drain class (`resolves`): Drain mode never holds them on any path, they count under the Drainers chip, and they never show the drain marker.
+
+**In "All agents"**, every producer Drain mode is holding, hive agent or Clanker, is dimmed and carries a pause marker with "paused by drain until HH:MM" and, for the owner, the reason. The **Producers** chip shows how many are paused, and the **Paused** chip counts them apart from manual pauses, for example `Paused 6 + 9 by drain`. The marks come from the status payload, so they clear on the next status frame when Drain mode ends, without a reload. A producer the operator paused by hand, or whose cadence was already `pause` before the hold, is not marked: that pause is not Drain mode's, and it is still in place after Drain mode ends.
+
+In `/api/status`, `governor.producer_hold` is `{engaged, until, saved_count}` for everyone and additionally `{reason, set_by}` for a verified owner. A held hive agent carries `agents[].pauseSource: "drain"` and `agents[].pauseUntil` (RFC 3339, absent for a hold with no deadline), and a held Clanker row carries the same two fields under `clankerAgents[]`. `pausedBy` is a different field: it names the person behind a manual pause.
+
+- **Exact restore.** The first engage saves the cadence every `(mode, agent)` producer had in `governor.producer_hold.saved`; Resume (or the automatic expiry) writes each one back byte-for-byte and clears the snapshot. It is a recorded cadence edit, not a process stop: the dashboard, heartbeats and polling keep running. The engage scan runs only on the first engage, so a producer that appears later — a hold already engaged across an upgrade that newly classes `guide` and `operations` as producers, or an operator changing a `queue_effect` or the exempt list while the hold is on — is caught by the status reconcile: it pauses any held producer whose cadence still runs, saves that cadence the same way and reports it `via reconcile`, so the roster marks it and a release restores it.
 - **Idempotent and concurrency-safe.** A second engage while already engaged is a no-op that returns the current state and never overwrites the saved originals, so two clicks or two tabs converge instead of fighting. Passing `"extend": true` updates an engaged hold's supplied fields without overwriting the saved originals: omitting both `for_s` and `until` preserves the current deadline (`for_s: 0` clears it to unbounded), and omitting `reason` preserves the existing reason. Release while not engaged is likewise a no-op.
-- **Bounded or unbounded.** `for_s` sets a duration, `until` sets an explicit RFC 3339 deadline, and neither means "until released". An expired `until` releases automatically on the next status reconcile and is audited as `expired`.
+- **Bounded or unbounded.** `for_s` sets a duration, `until` sets an explicit RFC 3339 deadline, and neither means "until released". Producers resume by themselves at the deadline: every gate above compares the clock with `until`, so relays are handed work and producer turns are admitted from that instant, and the saved cadences are restored on the next status reconcile, audited as `expired`.
+- **Survives a restart unchanged.** The state, including the absolute `until`, is in `governor.producer_hold` in `hive.yaml`. A restarted hive reads the same deadline back: the window is neither lost nor extended.
 - **Audited.** `producer_hold` / `producer_release` record the span paused/restored, `via` (`dashboard`, `admin-mcp`, or `expired`), and any conflict: a cadence a person or the balancer changed while the hold was engaged is still restored to its saved value, and the conflict is logged and counted.
 - **Never automatic.** The auto-balancer below never engages Drain mode; at most it suggests a pause.
 
-Owner-only API: `GET /api/producers/hold` reports `{engaged, until, reason, saved_count, set_by, set_at, producers}`; `POST /api/producers/hold` takes `{"action":"hold"|"release","for_s":7200,"until":"<RFC3339>","reason":"...","extend":false}` and returns the current state either way. The admin MCP reads the full Drain mode state through the owner-only `settings_read` section `producer_hold` (while `hive_status` and `fleet_status` carry only the reduced `{engaged, until, saved_count}` summary under `governor.producer_hold` when engaged), and engages, extends, or releases it through the `governor.producer_hold` write operation (`via=admin-mcp`).
+Owner-only API: `GET /api/producers/hold` reports `{engaged, until, reason, saved_count, set_by, set_at, producers, exempt}`; `POST /api/producers/hold` takes `{"action":"hold"|"release","for_s":7200,"until":"<RFC3339>","reason":"...","extend":false}` and returns the current state either way. The admin MCP reads the full Drain mode state through the owner-only `settings_read` section `producer_hold` (while `hive_status` and `fleet_status` carry only the reduced `{engaged, until, saved_count}` summary under `governor.producer_hold` when engaged), and engages, extends, or releases it through the `governor.producer_hold` write operation (`via=admin-mcp`).
+
+### Governor cadence for Clanker-run roles
+
+The governor paces the hive's own agents by cadence per mode. A role run outside the pod by a Clanker follows the same cadence ([#26195](https://github.com/hivecommons/hive/issues/26195)): a scheduled one-shot turn (`bin/producer-entrypoint.sh`) and a relay holding the role both start a turn only when the cadence the governor gives that role in its **current mode** has elapsed since the role's last turn. Drain mode is the on/off hold; this is the graded control.
+
+**One source of truth.** The cadence of a role is resolved with the same chain the governor's own timer uses for the hive agent of that role (`config.ResolveModeCadence`), from the same config:
+
+1. the current mode's cadence for the role (`governor.modes.<mode>.<role>`), which includes a cadence the mode's `policies` line compiled for a configured agent;
+2. for a role with no `agents` entry (one that only Clankers run), the current mode's `policies` line for the role's class, for example `policies: {produces: pause}`;
+3. the idle mode's cadence for the role, then the idle mode's `policies` line, as the fallback when the current mode names nothing.
+
+On top of that, a hive agent of that role an operator paused by hand pauses its Clanker turns too, and Drain mode is decided first and wins. A mode change takes effect on the next ask: nothing is cached.
+
+| Cadence in the current mode | What a Clanker-run producer role does |
+| --- | --- |
+| An interval such as `30m` | One turn per interval, counted from the start of the role's last turn. Until then: `governor_cadence`, with `next_allowed_at`. |
+| `pause` or `off` | No turn in this mode: `governor_paused`. It resumes when the mode or the cadence changes. |
+| `continuous` | A turn whenever one is asked for. |
+| A `times` or `cron` cadence | A turn when a scheduled slot has passed since the last turn, with the same catch-up window the governor uses. |
+| A value the governor cannot run | No turn (`governor_cadence_invalid`): the governor gives the hive agent no timer kicks for it either. |
+| No cadence in any mode | The governor does not pace the role: every ask is allowed, as before this feature. |
+
+A role whose hive agent is `on_demand` is not paced either: the governor sets it no cadence to follow.
+
+**Which classes are enforced.** The cadence is resolved, recorded and shown for every role; it is enforced only on the classes in `governor.clanker_cadence_classes`. The default is producers only:
+
+```yaml
+governor:
+  clanker_cadence_classes:
+    - produces
+```
+
+A configured list replaces the default, and `clanker_cadence_classes: []` turns the gate off. Drainers and checkers (`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`, `reviewer`) are not held to a cadence by default, because their work is bounded by the queue and not by a timer. Adding `resolves` to the list holds them to it with no other change; before doing that, read what it means for relay selection and lane claims in [Producer turns and the governor's cadence](clanker-hive-agent-roles.md#producer-turns-and-the-governors-cadence). The list is edited in `hive.yaml`.
+
+**The cadence is per role, for the whole hive.** The hive keeps one turn record per role, so two contributors scheduling the same role share one cadence, and a relay and a scheduled job of the same role do too. That is what the governor's cadence means for the hive agent: one turn of that role per interval.
+
+**Turns are recorded durably.** The hive keeps each role's last turn (started, finished, status, issues filed, who ran it) in `role-turns.json` in the contributors data directory, next to the other Clanker ledgers, so the answer is the same after a restart. An unreadable ledger starts empty: the cost is one early turn per role, never a refused one.
+
+**Issues per turn.** The governor has no per-mode cap on issues per turn. It paces how often a turn runs; `HIVE_PRODUCER_MAX_ISSUES` on the job stays the cap on how much one turn files.
+
+**In "All agents"**, a Clanker row shows its role's cadence the way a hive agent row does: the cadence and mode with the next allowed time (`30m in busy · next 15:30`), `paused by governor in surge`, or `due now`, and the hover names the last turn, the next allowed time and the hive's reason for waiting. A role run as scheduled turns holds no connection between turns; once the hive has heard from it, its row reads `scheduled turns` with the same cadence line instead of `no runner registered`. In `/api/status`, `clankerRoleCadences[]` carries one decision per role (`role`, `mode`, `queue_effect`, `enforced`, `cadence`, `source`, `interval_seconds`, `paused`, `due`, `refusal`, `reason`, `next_allowed_at`, `last_turn`, `last_asked_at`), and each `clankerAgents[]` row repeats the essentials as `cadenceMode`, `cadence`, `cadenceSource`, `cadenceEnforced`, `cadenceWait`, `nextAllowedAt` and `lastTurnAt`.
+
+Not applied to a Clanker-run role, unlike the hive agent: a governor boost, the weekly budget gate, and per-repository modes (`cadence_scope: per_repo`). A Clanker-run role is paced by the hive-wide mode.
 
 ### The deterministic auto-balancer
 
@@ -2001,7 +2077,7 @@ hub:
 | `standby.enabled` | Offer this lane's queue when it is paused for budget. Default off. **`true` with an empty `hub.standby_contributors` fails the load** — a lane that is on with nobody approved is a misconfiguration you should see at boot, not a setting that sits inert. |
 | `standby.auto_dispatch` | Whether Hive may automatically offer this lane's queue while the governor has paused it for budget. Default off. Manual dispatch still requires `standby.enabled`, the lane's caps and floors, and the same paused-lane state. |
 | `standby.min_model_capability` | The lane's floor: the weakest capability tier a donated configuration may have and still be offered this lane's work. `T1`, `T2` or `T3` — the [RFC #6825](../../docs/rfc-6825-capability-aware-contributor-task-assignment.md) vocabulary — defaulting to **T1**, the strongest. `unknown` is **rejected at load**: it is the absence of a tier, not a weak one, and a lane floored at unknown is a lane anything clears. |
-| `standby.daily_cap_per_contributor` | How many donated tasks one approved contributor may be dispatched on this lane per rolling day. Default **0**, and 0 means *nothing is dispatched* — which is what makes the block safe to adopt before the dispatch path exists. Negative fails the load; a value above 50 is clamped with a logged warning. |
+| `standby.daily_cap_per_contributor` | How many donated tasks one approved contributor may be dispatched on this lane per rolling day. Default **0**, and 0 means *nothing is dispatched* — the dispatch paths exist (manual, plus automatic opt-in per lane), and 0 is what keeps the block safe to adopt: nothing flows until you raise it. Negative fails the load; a value above 50 is clamped with a logged warning. |
 | `hub.standby_contributors` | The approved GitHub logins. Approval is durable and lives in config; a relay declaring standby is *volunteering*, which grants nothing. A login here grants nothing else either: not a trust tier, not a role, not a credential. |
 | `hub.standby_model_tiers` | Which contributor model configurations count as which tier. Owner-authored, and **Hive publishes no defaults**: an unmapped configuration is `unknown`, and `unknown` never clears any floor, so a hive that has not written this mapping reports "0 qualify" rather than admitting a model nobody assessed. The **whole** configuration is the key — `backend`, `model`, `reasoning_effort`, and the optional `advisor_model` / `advisor_reasoning_effort`, which are the five fields a relay already reports — so the same model at a different reasoning effort is a different entry, and two entries for one configuration are a load error rather than last-one-wins. `backend` and `model` are required on every entry: an entry without a model would be a wildcard over every model on that backend, which is the opposite of matching a configuration. |
 | `hub.standby_item_tiers` | Which classes of **work item** may be offered to standby, and at what tier. Owner-authored and **authoritative**, and it **ships empty** — and empty means item-tier matching is *not in force at all*: the lane floor decides alone and nothing changes until you opt in. Once there is one entry, an item matching none of them is `unknown`, and an unknown item is not standby-eligible; matching then requires **both** bars, so a T1 configuration may take a T3 item and a T3 configuration may not take a T1 item. An entry is keyed on `(repo, label)` — omit `repo` to apply it to every repository the lane serves — `label` matches the whole label or a whole `/`-delimited segment of it, and duplicate tuples are a load error. **A `T3` entry must name its `signal`**; see the rule below. |
@@ -2090,7 +2166,10 @@ A relay counts as covering the role only when all of these hold:
   contributor's trust tier). The hub refuses such a relay work
   (`hourly_limit` / `daily_limit`) until the window rolls, so it covers
   nothing in the meantime. Coverage and task assignment use the same check,
-  so they always agree on which limits apply and how they are counted;
+  so they always agree on which limits apply and how they are counted. A
+  ClankeR-run agent is sized by its grant (`max_runners`), not by
+  `hub.tier_limits`, so it is never dropped for this reason
+  ([#26130](https://github.com/hivecommons/hive/issues/26130));
 - its access is not revoked and its trust tier is not in
   `hub.disabled_tiers`. The hub refuses such a relay work (`tier_disabled`),
   using the same check as coverage, and covers again as soon as you re-enable
@@ -2098,13 +2177,26 @@ A relay counts as covering the role only when all of these hold:
 - it is not idle on an empty queue: a relay holding no task whose every
   request for work has been answered `no_matching_work` (or `repo_unmintable`,
   the same answer when the hub had to skip a repository it cannot get a token
-  for) for two minutes is connected but working nothing, so it stops covering.
-  An idle relay asks again about every 30 seconds, so one empty answer between
-  two tasks never drops it. A task or a fix-pr task handed to the relay ends
-  the idle stretch at once. An `app_not_installed` answer (the GitHub App is
-  missing on the hub) does not count as idle: it is a hub configuration state
-  an operator has to fix, not an empty queue, so the relay keeps covering
-  until the App is installed.
+  for, or `agent_role_no_work_lane`, the answer for any role the selector will
+  never hand work over `ready`: a producer role with no work lane, answered
+  "nothing due" before the selection lock, and every other role the selector
+  refuses a lane, for example `ci-maintainer`, whose work is pull requests
+  served by `GET /api/contribute/role-work` rather than issues) for two
+  minutes is
+  connected but working nothing, so it stops covering. An idle relay asks
+  again about every 30 seconds, so one empty answer between two tasks never
+  drops it. A task or a fix-pr task handed to the relay ends the idle stretch
+  at once. An `app_not_installed` answer (the GitHub App is missing on the
+  hub) does not count as idle: it is a hub configuration state an operator
+  has to fix, not an empty queue, so the relay keeps covering until the App
+  is installed. An `agent_role_no_work_lane` relay never gets that ending —
+  the selector will not answer its `ready` with work for as long as it stays
+  connected — which is exactly why it stops covering after the window instead
+  of keeping a `contributor_first` lane's resident agent withheld forever
+  ([#26207](https://github.com/hivecommons/hive/issues/26207)). Before
+  [#26207](https://github.com/hivecommons/hive/issues/26207) only
+  `no_matching_work`-shaped answers ended coverage, so such a relay counted
+  as covering its role indefinitely.
 
 A relay that is busy on a task still counts, including one holding its
 tier's `max_concurrent` tasks.
@@ -2189,7 +2281,7 @@ is in [acmm-policy-matrix.md](acmm-policy-matrix.md#what-hive-will-say-on-github
 | `tools` rules | one agent needs a sharper permission edge than its `mode` tier provides |
 | a higher ACMM level | your review capacity, CI trust, and appetite for autonomy have all grown — raise the level and let the pack reconcile the roster |
 | an inference method | you have GPUs (or a LiteLLM gateway) and want agents off subscription seats |
-| a `standby` block | you expect this lane to pause for budget and you want the floor and the approved list written down before it does — the block is parsed and validated today and read by nothing |
+| a `standby` block | you expect this lane to pause for budget and you want the floor and the approved list written down before it does — the block is parsed, validated and read (manual and automatic dispatch, automatic opt-in per lane, plus the paused lane's qualified-count tile) |
 
 ## Stage receipt agent report
 

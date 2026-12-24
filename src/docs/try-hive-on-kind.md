@@ -62,17 +62,17 @@ kind delete cluster --name hive
 
 ## Testing v6 changes
 
-The overlay defaults to `ghcr.io/hivecommons/hive:stable`, which is a v5 build. To test something that merged to `v6`, switch to `edge` before applying:
+The overlay defaults to `ghcr.io/hivecommons/hive:stable`, which is promoted from the `v6` candidate (so it can lag the newest `v6` build by the soak period). To test something that merged to `v6`, switch to `candidate` before applying:
 
 ```bash
 cd src/deploy/kustomize/overlays/kind
-kustomize edit set image ghcr.io/hivecommons/hive:edge
-docker pull ghcr.io/hivecommons/hive:edge
-kind load docker-image ghcr.io/hivecommons/hive:edge --name hive
+kustomize edit set image ghcr.io/hivecommons/hive:candidate
+docker pull ghcr.io/hivecommons/hive:candidate
+kind load docker-image ghcr.io/hivecommons/hive:candidate --name hive
 ```
 
 Check which commit the image was built from with
-`podman inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ghcr.io/hivecommons/hive:edge`.
+`podman inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ghcr.io/hivecommons/hive:candidate`.
 See [release-channels.md](release-channels.md#testing-v6-changes).
 
 ## kind gotchas

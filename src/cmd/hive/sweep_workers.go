@@ -237,11 +237,24 @@ func (b *boot) sweepJobs() []sweepJob {
 		{"duplicate_fix", fixed(duplicateFixSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runDuplicateFixSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
 		}},
-		{"overlap_label", fixed(overlapLabelSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
-			runOverlapLabelSweepIfDue(ctx, gh, b.dashSrv, nil, b.logger)
+		// Acts on the dedupe agent's verified checklist findings
+		// (hivecommons/hive#26376); off unless
+		// scanner.act_on_dedupe_findings is set.
+		{"dedupe_action", fixed(dedupeActionSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
+			runDedupeActionSweepIfDue(ctx, gh, cfg, b.dashSrv, b.logger)
+		}},
+		// Trial merges for the early head comparison (#26264): local git on
+		// a read-only mirror, no REST calls.
+		{"pr_overlap_trials", fixed(prOverlapTrialsInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
+			runPROverlapTrialsSweep(ctx, gh, cfg, b.logger)
 		}},
 		{"shared_ci_rerun", fixed(sharedCIRerunInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runSharedCIRerunSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
+		}},
+		// Detects branch-protection required contexts no workflow publishes
+		// (hivecommons/pluk). Read-only: never edits protection.
+		{"required_check_drift", fixed(requiredCheckDriftSweepInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
+			runRequiredCheckDriftSweepIfDue(ctx, gh, nil, b.logger)
 		}},
 		{"red_main", fixed(redMainSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runRedMainSweepIfDue(ctx, gh, nil, b.logger)
@@ -391,7 +404,7 @@ func (b *boot) startSweepWorkers() func() {
 	for i, job := range jobs {
 		wg.Add(1)
 		job.interval = apiBudgetPacedSweepInterval(job.interval)
-		go func() {
+		spawnBackgroundLoop(b.logger, "sweep-"+job.name, func() {
 			defer wg.Done()
 			var skipLog sweepBudgetSkipLog
 			runSweepWorker(ctx, job, firstDelays[i], b.sweepConfig.Load, func(d time.Duration) loopTicker { return realTicker{time.NewTicker(d)} }, time.Now, func(cfg *config.Config, attempt uint64) {
@@ -418,7 +431,7 @@ func (b *boot) startSweepWorkers() func() {
 				}
 				b.logger.Info("governor sweep complete", "sweep", job.name, "wall_s", time.Since(started).Seconds())
 			})
-		}()
+		})
 	}
 	return func() { cancel(); wg.Wait() }
 }

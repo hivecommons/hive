@@ -70,14 +70,47 @@ func (s *Server) maybeApplyStallFallbacks(status *StatusPayload, now time.Time) 
 	return true
 }
 
+// stallFallbackAdoptionQueued reports whether an operator's adopt-now is
+// queued for the item. It reads the stage record's fact, not only the
+// payload's AdoptionQueued: the live-holder presentation pass clears that
+// payload field on a row a worker holds (hivecommons/hive#25903), and a
+// queued adoption must still keep the sweep from re-queueing adoption or
+// rerouting the fix over the live worker.
+func stallFallbackAdoptionQueued(it StageTrackerItem, rec stagelabels.Record) bool {
+	if it.AdoptionQueued {
+		return true
+	}
+	_, forced := rec.AdoptionForced()
+	return forced
+}
+
 // applyStallFallbacks runs one sweep synchronously and returns how many
-// fallbacks it performed.
+// fallbacks it performed. Label lifts (liftStallFallbackNeedsHuman) consume
+// the sweep's write budget (stallFallbackMaxPerSweep) but are not counted as
+// fallbacks.
 func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload, now time.Time) int {
 	store := s.stageStoreOrShared()
-	acted := 0
-	for _, it := range s.buildStageTracker(status, store, now).Items {
+	return s.applyStallFallbackItems(ctx, s.buildStageTracker(status, store, now).Items, store, now)
+}
+
+// applyStallFallbackItems is applyStallFallbacks over a built item list.
+func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrackerItem, store *stagelabels.Store, now time.Time) int {
+	acted, lifted := 0, 0 // acted bounds all writes; lifted is the subset that were label lifts
+	for _, it := range items {
 		if ctx.Err() != nil || acted >= stallFallbackMaxPerSweep {
 			break
+		}
+		if s.simpleWorkflow() {
+			// No stall budget: a slow item keeps its stage, and its cycle count
+			// stays on the row. Only the loop guard asks a person.
+			// A needs-human the budget added earlier is still lifted here.
+			if s.simpleParkUnmoved(ctx, it, store, now) {
+				acted++
+			} else if rec, ok := store.Get(stagelabels.Key(it.Repo, it.Number)); ok && it.Kind == "pr" && s.liftStallFallbackNeedsHuman(ctx, it, rec) {
+				acted++
+				lifted++
+			}
+			continue
 		}
 		if it.Kind != "pr" || it.OnHold || it.Adopted || it.AdoptionQueued || it.Number <= 0 {
 			continue
@@ -90,6 +123,15 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		if !ok {
 			continue
 		}
+		if s.liftStallFallbackNeedsHuman(ctx, it, rec) {
+			// The label is off; its own write counts toward the sweep bound.
+			acted++
+			lifted++
+			continue
+		}
+		if stallFallbackAdoptionQueued(it, rec) {
+			continue
+		}
 		action, stall, ok := stallfallback.Next(rec, reason, it.Head)
 		if !ok {
 			continue
@@ -97,6 +139,17 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		if action == stallfallback.NeedsHuman && stallFallbackAlreadyAsksPerson(it) {
 			// Already asking a person (stallFallbackAlreadyAsksPerson): the
 			// escalation would add only a label a person must remove.
+			continue
+		}
+		if action == stallfallback.NeedsHuman && s.stallFallbackAnsweredByApproval(it, rec, stall.Class) {
+			// A person approved this head with this reason on record. The
+			// ledger entry keeps it answered after the history drops the hop.
+			store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, stagelabels.StallActionNeedsHumanLifted, stall.Cycles, now)
+			continue
+		}
+		if action == stallfallback.NeedsHuman && stallFallbackWaitsOnActiveCI(it, reason, now) {
+			// CI on the current head is still running: wait for it
+			// (stallFallbackWaitsOnActiveCI).
 			continue
 		}
 		if (action == stallfallback.Adopt || action == stallfallback.Reroute) && !s.stageAdoptionEnabled() {
@@ -115,7 +168,7 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, string(action), stall.Cycles, now)
 		acted++
 	}
-	return acted
+	return acted - lifted // fallbacks performed; lifts are not fallbacks
 }
 
 // applyStallFallback performs one fallback and writes its audit line.
@@ -181,6 +234,9 @@ func (s *Server) applyStallFallback(ctx context.Context, it StageTrackerItem, ac
 // stallFallbackComment is the item comment the fallback leaves: what
 // happened, how many cycles brought it there, and who acts now.
 func stallFallbackComment(stall stallfallback.Stall, what string) string {
+	if stall.Class == simpleUnmovedReason {
+		return simpleUnmovedComment()
+	}
 	return fmt.Sprintf(
 		"Stalled on `%s` for %d cycle(s) (budget %d): %s. %s, and this item will not return to the same stage on the same reason again.",
 		stall.Class, stall.Cycles, stall.Budget, stall.Outcome, what)

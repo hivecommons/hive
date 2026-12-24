@@ -493,6 +493,11 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 			}
 			continue
 		}
+		if n := sharedCIOverlappingIncident(open, cl); n != 0 {
+			c.logger.Info("shared-ci issues: check folded into the open incident for the same pull requests", "repo", cl.Repo, "check", cl.Check, "issue", n)
+			res.Skipped++
+			continue
+		}
 		if !opts.Tracker.settled(cl, now) {
 			continue
 		}
@@ -533,6 +538,49 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 		}
 	}
 	return res, nil
+}
+
+// sharedCIIssuePRListPrefix starts the body line RenderSharedCIIssueBody
+// writes for the affected pull requests.
+const sharedCIIssuePRListPrefix = "- Open pull requests failing it ("
+
+// sharedCIOverlappingIncident returns the lowest-numbered open tracking
+// issue of this sweep (it carries SharedCIIssueMarker) for another check
+// whose affected-PR line names one of cl's pull requests, 0 when none does.
+// One outage that turns several checks red on the same pull requests is one
+// incident (hivecommons/hive#21334), so the caller files nothing for cl. A
+// red-main cluster is never folded: the red-main breaker looks its tracking
+// issue up by check name.
+func sharedCIOverlappingIncident(open map[string]*gh.Issue, cl SharedCICluster) int {
+	if cl.Main != nil || len(cl.PRs) == 0 {
+		return 0
+	}
+	mine := make(map[string]bool, len(cl.PRs))
+	for _, n := range cl.PRs {
+		mine[fmt.Sprintf("#%d", n)] = true
+	}
+	best := 0
+	for check, issue := range open {
+		if issue == nil || check == strings.ToLower(cl.Check) || !strings.Contains(issue.GetBody(), SharedCIIssueMarker) {
+			continue
+		}
+		for _, line := range strings.Split(issue.GetBody(), "\n") {
+			rest, ok := strings.CutPrefix(strings.TrimSpace(line), sharedCIIssuePRListPrefix)
+			if !ok {
+				continue
+			}
+			_, list, ok := strings.Cut(rest, "): ")
+			if !ok {
+				continue
+			}
+			for _, ref := range strings.Split(list, ", ") {
+				if mine[strings.TrimSpace(ref)] && (best == 0 || issue.GetNumber() < best) {
+					best = issue.GetNumber()
+				}
+			}
+		}
+	}
+	return best
 }
 
 // sharedCIIssueOwned reports whether issue is a tracking issue this sweep

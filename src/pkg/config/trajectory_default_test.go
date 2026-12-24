@@ -30,6 +30,19 @@ func TestTrajectoryDefaultsApplied(t *testing.T) {
 	}
 }
 
+func TestValidateTrajectoryReviewer(t *testing.T) {
+	for _, tc := range []TrajectoryConfig{{}, {ReasoningEffort: " None "}, {ReasoningEffort: "high", MaxTokens: 4096}} {
+		if err := ValidateTrajectoryReviewer(tc); err != nil {
+			t.Errorf("%+v rejected: %v", tc, err)
+		}
+	}
+	for _, tc := range []TrajectoryConfig{{ReasoningEffort: "off"}, {MaxTokens: -1}} {
+		if err := ValidateTrajectoryReviewer(tc); err == nil {
+			t.Errorf("%+v accepted", tc)
+		}
+	}
+}
+
 func TestResolveReviewerAndReady(t *testing.T) {
 	// Falls back to LiteLLM block when trajectory endpoint/model are empty.
 	g := &GovernorConfig{}

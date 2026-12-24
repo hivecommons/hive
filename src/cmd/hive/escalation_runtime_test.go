@@ -139,3 +139,18 @@ func TestConfigureEscalationDispatcherSurvivesUnchangedReload(t *testing.T) {
 		t.Fatal("replaced dispatcher was never stopped")
 	}
 }
+
+func TestEscalationDashboardURLOmitsLoopback(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Dashboard.Port = 3001
+	if got := escalationDashboardURL(cfg); got != "" {
+		t.Fatalf("loopback fallback = %q, want empty", got)
+	}
+	cfg.Dashboard.PublicURL = "https://hive.example"
+	if got := escalationDashboardURL(cfg); got != "https://hive.example" {
+		t.Fatalf("public URL = %q", got)
+	}
+	if got := escalationDashboardURL(nil); got != "" {
+		t.Fatalf("nil config = %q, want empty", got)
+	}
+}

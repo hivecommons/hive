@@ -268,6 +268,15 @@ func (h *ContributeWSHub) rememberFixPushFacts(key string, e fixPushFactsEntry) 
 	h.fixPushFacts[key] = e
 }
 
+// fixPRGone reports whether the push-facts cache says repo#number is merged,
+// closed or deleted.
+func (h *ContributeWSHub) fixPRGone(repo string, number int) bool {
+	repo = h.canonicalRepoKey(strings.TrimSpace(repo))
+	h.fixPushFactsMu.Lock()
+	defer h.fixPushFactsMu.Unlock()
+	return h.fixPushFacts[fixqueue.Key(repo, number)].gone
+}
+
 // fixPRHeadRepo is repo#number's head repository (owner/name) from the
 // push-facts cache, or "" when the hub never read it. Age is ignored: a PR's
 // head repository does not change.
@@ -322,10 +331,13 @@ func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool)
 //     (hivecommons/hive#23927);
 //  3. a rerouted PR is taken: a person chose this relay, and the reroute
 //     prompt already says to open a replacement PR when the branch cannot
-//     be pushed;
+//     be pushed. A relay that holds no GitHub credential of its own can do
+//     neither, so it takes one only lent a key (hivecommons/hive#26397);
 //  4. otherwise the relay's contributor must be able to push to the PR's
 //     head branch, or the hive must be willing to lend the relay a push key
-//     for it (fixTakeFor, hivecommons/hive#25022).
+//     for it (fixTakeFor, hivecommons/hive#25022). A relay that holds no
+//     GitHub credential of its own can never cash an own-login push, so for
+//     it every GitHub PR is lend-or-nothing (hivecommons/hive#26397).
 //
 // One fixPRStateTimeout deadline bounds the whole pass: a PR not read in
 // time counts as unknown. The map is rebuilt on each dispatch turn; the
@@ -361,7 +373,22 @@ func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []f
 			continue
 		}
 		if it.Rerouted() {
-			take(it.Key(), fixTakeOwn)
+			t := fixTakeOwn
+			if relayLacksOwnGitHubCredential(target) && h.fixRepoOnGitHub(repo) {
+				// It can push neither the branch nor a replacement PR
+				// without a key (hivecommons/hive#26397).
+				t = h.fixTakeFor(ctx, target, login, repo, it.Number, "")
+			}
+			if t != fixTakeNo {
+				take(it.Key(), t)
+			}
+			continue
+		}
+		if _, held := h.server.laneNoWorkWithheld(h.server.clankerLaneClaims(), it.Repo, it.Number, it.HeadSHA, "", ""); held {
+			// A fixer already reported nothing to push on this head
+			// (hivecommons/hive#25979): it stays queued, unoffered, until
+			// the head moves. A reroute above is a person's choice and
+			// still goes out.
 			continue
 		}
 		author := ""

@@ -39,7 +39,36 @@ const (
 	// codeStateFixPushed: a head landed after the red signal; CI and the
 	// re-review for it are the open work.
 	codeStateFixPushed = "fix_pushed"
+	// codeStateHiveFixing: the code-activity derivation's word for a hive
+	// fix dispatch whose agent was observed editing the head
+	// (stageTrackerApplyCodeActivity). The remediation derivation leaves it
+	// standing.
+	codeStateHiveFixing = "fixing"
 )
+
+// Remediation evidence sources more than one reader keys on.
+const (
+	// remediationSourceFixDispatch: a hive fix dispatch record for this head,
+	// inside its pending-fix TTL.
+	remediationSourceFixDispatch = "fix-dispatch"
+	// remediationSourceAgentNow: a working hive agent whose current action is
+	// on this PR.
+	remediationSourceAgentNow = "agent-now"
+	// remediationSourceReworkCommit: the author's pushed head on a rework
+	// request (remediationFromRework).
+	remediationSourceReworkCommit = "rework-commit"
+)
+
+// remediationLiveHiveKick reports a hive fix kick the tracker itself observed
+// running: a fix dispatch record or a working agent's current action on the
+// PR. Unlike a claim ledger row or a kick history entry, both sources lapse
+// when the work stops, so they are a holder by construction. The board's
+// holder test and the fixing lane's ownership test
+// (stageTrackerFixingOtherOwner) share it, so the two cannot drift.
+func remediationLiveHiveKick(ev *StageTrackerRemediation) bool {
+	return ev != nil && ev.Kind == remediationKindKick &&
+		(ev.Source == remediationSourceFixDispatch || ev.Source == remediationSourceAgentNow)
+}
 
 // StageTrackerRemediation is the evidence that somebody picked a red PR up:
 // who, what kind of evidence, when it started and which record it rests on.
@@ -50,6 +79,76 @@ type StageTrackerRemediation struct {
 	Source string     `json:"source"`
 	// Head is the pushed head on push evidence.
 	Head string `json:"head,omitempty"`
+}
+
+// stageTrackerRunHolder is the live runner the status payload reports holding
+// repo#number. status.ClankerAgents is the SAME roster the left menu renders
+// (relay sockets plus presence heartbeats), so a board chip built from it can
+// only name a worker the panel also lists. It is evidence for a display word,
+// never a claim and never authority.
+type stageTrackerRunHolder struct {
+	Login     string
+	Role      string
+	Kind      string
+	State     string
+	Transport string
+	Instance  string
+}
+
+// stageTrackerRunHolderFor finds the live runner reporting repo#number, or
+// nil when nobody does. A reviewer holding the same PR for review is a runner
+// on the item but not on its fix, and the roster sorts role-ascending, so a
+// reviewer row can sort ahead of the fixer's row on the same PR. The scan
+// therefore keeps going past a non-remediating match and returns the first
+// row remediating() accepts — the fix holder — falling back to the first
+// match only when no row reports the fix, so a live fixer is never masked
+// into "unclaimed" by a reviewer on the same item.
+func stageTrackerRunHolderFor(status *StatusPayload, repo string, number int) *stageTrackerRunHolder {
+	if status == nil || number <= 0 || strings.TrimSpace(repo) == "" {
+		return nil
+	}
+	var first *stageTrackerRunHolder
+	for _, a := range status.ClankerAgents {
+		for _, it := range a.Items {
+			if it.Number != number || !strings.EqualFold(strings.TrimSpace(it.Repo), strings.TrimSpace(repo)) {
+				continue
+			}
+			holder := &stageTrackerRunHolder{
+				Login: a.Login, Role: a.Role, Kind: it.Kind, State: it.State,
+				Transport: a.Transport, Instance: a.Instance,
+			}
+			if first == nil {
+				first = holder
+			}
+			if holder.remediating() {
+				return holder
+			}
+		}
+	}
+	return first
+}
+
+// remediating reports whether the holder's reported work is the fix itself:
+// a fix-pr task, or an item the runner itself calls "remediating". A review
+// row on the same PR is not the fix.
+func (h *stageTrackerRunHolder) remediating() bool {
+	if h == nil {
+		return false
+	}
+	return strings.EqualFold(h.State, codeStateRemediating) || strings.EqualFold(h.Kind, taskKindFixPR)
+}
+
+// name is the holder as the board names it, e.g. "@alice's guide clanker".
+// The role is what the left menu groups by, so the two surfaces name the same
+// worker, not just the same person.
+func (h *stageTrackerRunHolder) name() string {
+	if h == nil || h.Login == "" {
+		return ""
+	}
+	if role := strings.TrimSpace(h.Role); role != "" {
+		return "@" + h.Login + "'s " + role + " clanker"
+	}
+	return "@" + h.Login + "'s clanker"
 }
 
 // stageTrackerRedSince reports when the current head's latest red signal
@@ -91,8 +190,13 @@ const stageTrackerFixRequestedWord = "Fix requested"
 // or review verdict, which is the CI / Review chevron's information and
 // stays in the detail (hivecommons/hive#16643).
 const (
-	prProgressUnassignedWord = "Unassigned"
-	prProgressFixOwedWord    = "fix owed"
+	// prProgressNeedsRemediationWord is the truthful word for a red PR no
+	// live runner reports holding: the findings are real, the pickup is not.
+	// It never implies a worker is on the row, and the caption appends
+	// "unclaimed" so the board and the left menu agree that nobody holds it.
+	prProgressNeedsRemediationWord = "Needs remediation"
+	prProgressFixOwedWord          = "fix owed"
+	prProgressUnclaimedSuffix      = " · unclaimed"
 )
 
 // stageTrackerRemediationEvidence is the one place pickup evidence is read.
@@ -100,7 +204,13 @@ const (
 // follows a push (the agent iterating) reads as remediating again. On a
 // deferred head (deferred) an agent's comment is the deferral or a note
 // about it, never pickup.
-func stageTrackerRemediationEvidence(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, redSince, now time.Time, deferred bool) *StageTrackerRemediation {
+// laneClaim is the role-work lane's live claim on the item
+// (stageTrackerLaneClaim), which the tracker build passes in; nil when no lane
+// holds it. Keeping the lane claim here is what makes the board and the lane
+// agree: a PR a scanner claimed from GET /api/contribute/role-work reads
+// "Remediating · @login's clanker" instead of "Unassigned", so the board never
+// advertises claimed work as free.
+func stageTrackerRemediationEvidence(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, laneClaim *StageTrackerRemediation, redSince, now time.Time, deferred bool) *StageTrackerRemediation {
 	var best *StageTrackerRemediation
 	consider := func(c *StageTrackerRemediation) {
 		if c == nil || c.Actor == "" {
@@ -117,9 +227,45 @@ func stageTrackerRemediationEvidence(it *StageTrackerItem, dispatch review.Dispa
 	consider(remediationFromFixDispatch(it, dispatch, status, now))
 	consider(remediationFromAgentNow(it, status, redSince, now, deferred))
 	consider(remediationFromClaimant(it, redSince))
+	consider(laneClaim)
 	consider(remediationFromRework(it))
 	consider(remediationFromPush(it, redSince))
 	return best
+}
+
+// stageTrackerLaneClaim is the role-work lane's live claim on repo#number, as
+// pickup evidence for the board: kind claim, source
+// stageTrackerLaneClaimSource, actor the holder's login (a farm worker's
+// "login#instance" holder names the login). Nil when no lane holds the item.
+// The claim store is in-memory and tiny, so this costs the tracker build no
+// I/O; the tracker's own TTL-cached body may lag a claim by up to that TTL,
+// which is the same lag every other evidence source has.
+func (s *Server) stageTrackerLaneClaim(repo string, number int) *StageTrackerRemediation {
+	claims := s.clankerLaneClaims()
+	if claims == nil {
+		return nil
+	}
+	claim, held := claims.LiveFixClaim(repo, number)
+	if !held {
+		return nil
+	}
+	login := strings.TrimSpace(claim.Holder)
+	if i := strings.Index(login, "#"); i >= 0 {
+		login = login[:i]
+	}
+	if login == "" {
+		return nil
+	}
+	var since *time.Time
+	if !claim.ClaimedAt.IsZero() {
+		since = timePtr(claim.ClaimedAt)
+	}
+	return &StageTrackerRemediation{
+		Actor:  "@" + login + "'s clanker",
+		Kind:   remediationKindClaim,
+		Since:  since,
+		Source: stageTrackerLaneClaimSource,
+	}
 }
 
 func remediationFromFixDispatch(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, now time.Time) *StageTrackerRemediation {
@@ -129,7 +275,7 @@ func remediationFromFixDispatch(it *StageTrackerItem, dispatch review.DispatchSt
 			fix.Dispatched.IsZero() || fix.Dispatched.After(now) || now.Sub(fix.Dispatched) > review.DefaultPendingFixTTL {
 			continue
 		}
-		return &StageTrackerRemediation{Actor: fix.Agent, Kind: remediationKindKick, Since: timePtr(fix.Dispatched), Source: "fix-dispatch"}
+		return &StageTrackerRemediation{Actor: fix.Agent, Kind: remediationKindKick, Since: timePtr(fix.Dispatched), Source: remediationSourceFixDispatch}
 	}
 	return nil
 }
@@ -155,7 +301,7 @@ func remediationFromAgentNow(it *StageTrackerItem, status *StatusPayload, redSin
 		if err != nil || at.After(now) || at.Before(redSince) {
 			continue
 		}
-		return &StageTrackerRemediation{Actor: worker.Name, Kind: remediationKindKick, Since: &at, Source: "agent-now"}
+		return &StageTrackerRemediation{Actor: worker.Name, Kind: remediationKindKick, Since: &at, Source: remediationSourceAgentNow}
 	}
 	return nil
 }
@@ -187,7 +333,7 @@ func remediationFromRework(it *StageTrackerItem) *StageTrackerRemediation {
 	case reworkStateInProgress:
 		return &StageTrackerRemediation{Actor: "@" + r.Actor + "'s clanker", Kind: remediationKindClaim, Since: r.Since, Source: "contributor-fix-relay"}
 	case reworkStatePushed:
-		return &StageTrackerRemediation{Actor: "@" + r.Actor, Kind: remediationKindPush, Since: r.Since, Source: "rework-commit", Head: r.Head}
+		return &StageTrackerRemediation{Actor: "@" + r.Actor, Kind: remediationKindPush, Since: r.Since, Source: remediationSourceReworkCommit, Head: r.Head}
 	}
 	return nil
 }
@@ -272,6 +418,14 @@ func stageTrackerShortAge(since *time.Time, now time.Time) string {
 // of the head (it.Deferral, set by the caller) reads Deferred unless pickup
 // evidence is newer than it; it.Deferral survives only on a Deferred row.
 func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, fixer string, now time.Time) {
+	stageTrackerApplyRemediationWithLane(it, dispatch, status, fixer, nil, now)
+}
+
+// stageTrackerApplyRemediationWithLane is stageTrackerApplyRemediation with
+// the role-work lane's live claim on the item (nil when none): a claim a
+// scanner took from the lane is pickup evidence, so the board's chevron reads
+// Remediating the moment the item is claimed.
+func stageTrackerApplyRemediationWithLane(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, fixer string, laneClaim *StageTrackerRemediation, now time.Time) {
 	it.Remediation = nil
 	deferral := it.Deferral
 	it.Deferral = nil
@@ -300,9 +454,9 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 			return
 		}
 	}
-	ev := stageTrackerRemediationEvidence(it, dispatch, status, redSince, now, deferral != nil)
+	ev := stageTrackerRemediationEvidence(it, dispatch, status, laneClaim, redSince, now, deferral != nil)
 	it.Remediation = ev
-	if out.State == "fixing" && out.Active {
+	if out.State == codeStateHiveFixing && out.Active {
 		return
 	}
 	if out.State == "waiting_ci" && out.Source == "recorded-ci-retry" {
@@ -316,6 +470,22 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 	if !redSince.IsZero() {
 		redAt = " at " + redSince.UTC().Format(time.RFC3339)
 	}
+	// A holder is a LIVE runner reporting the item in the roster the left menu
+	// renders, or a hive fix kick the tracker itself observed running (a fix
+	// dispatch record, or a working agent's current action on the PR). A claim
+	// ledger entry, a claim comment or a fix-queue in-flight flag is evidence
+	// that somebody ONCE picked the item up; it is not proof that anybody
+	// holds it now, which is exactly the gap the operator reported.
+	holder := stageTrackerRunHolderFor(status, it.Repo, it.Number)
+	liveHiveKick := remediationLiveHiveKick(ev)
+	// The role-work lane's own claim is live by construction —
+	// LiveFixClaim prunes expired claims, so a TTL-current claim IS a
+	// holder even before the worker's relay socket or presence heartbeat
+	// names the item (#25807). The once-picked-up sources #25842 guarded
+	// against (claim ledger, claim comment, fix-queue in-flight) are
+	// unaffected: they never carry this source.
+	liveLaneClaim := ev != nil && ev.Source == stageTrackerLaneClaimSource
+	held := (holder != nil && holder.remediating()) || liveHiveKick || liveLaneClaim
 	switch {
 	case deferral != nil && !stageTrackerPickupAfter(ev, deferral):
 		// The hive decided this head: its deferral and successors are the
@@ -323,18 +493,52 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 		out = stageTrackerDeferredActivity(it, deferral, redWord, redSince)
 		it.Remediation, it.Deferral = nil, deferral
 		it.DisplayColumn = trackerNumberPRInProgress
+	case ev != nil && ev.Kind == remediationKindPush && stageTrackerPushFailedCI(it, ev):
+		// CI finished red on the pushed head: the push is spent and the fix is
+		// owed again. Not "CI pending", and not the reviewer's turn
+		// (hivecommons/hive#26488).
+		out = &StageTrackerActivity{Head: it.Head, State: codeStateUnassigned, Source: codeSourceCIFailedOnPush, Since: it.CIActivity.Since}
+		out.Caption = stageTrackerCIFailedWord(it) + " · fix owed by " + stageTrackerWorkerOf(it)
+		out.Detail = ev.Actor + " pushed " + stageTrackerShortSHA(ev.Head) + ", and CI finished on it without success. The PR needs another fix before a review."
+		it.Remediation = nil
+		it.DisplayColumn = trackerNumberPRInProgress
 	case ev != nil && ev.Kind == remediationKindPush:
 		out = &StageTrackerActivity{Head: it.Head, State: codeStateFixPushed, Actor: ev.Actor, Source: ev.Source, Since: ev.Since}
 		out.Caption = "Fix pushed " + stageTrackerShortSHA(ev.Head) + " · re-review pending"
-		if a := it.CIActivity; a != nil && strings.EqualFold(a.Head, it.Head) && (a.State == "queued" || a.State == "running" || a.State == "unknown") {
+		if a := it.CIActivity; a != nil && strings.EqualFold(a.Head, it.Head) && (a.State == "queued" || a.State == "running" || (a.State == "unknown" && !stageTrackerCIConcluded(a))) {
 			out.Caption = "Fix pushed " + stageTrackerShortSHA(ev.Head) + " · CI pending"
 		}
 		out.Detail = ev.Actor + " pushed " + stageTrackerShortSHA(ev.Head) + " after the " + strings.ToLower(redWord) + " signal" + redAt +
 			"; CI and the re-review on the new head decide whether it stands (evidence: push, " + ev.Source + ")."
 		it.DisplayColumn = trackerNumberReviewPending
+	case ev != nil && !held:
+		// Pickup evidence with no live holder: a claim or kick was recorded
+		// (a claim ledger row, a claim comment, a fix-queue task left
+		// in-flight), but no relay socket or presence heartbeat reports
+		// holding the item. Say so plainly instead of implying a worker: the
+		// board and the left menu then agree that nobody is on it.
+		next := stageTrackerNextRemediator(it, fixer)
+		out = &StageTrackerActivity{Head: it.Head, State: codeStateUnassigned, Actor: ev.Actor, Source: "no-live-holder", Since: timePtr(redSince)}
+		if redSince.IsZero() {
+			out.Since = nil
+		}
+		out.Caption = prProgressNeedsRemediationWord + prProgressUnclaimedSuffix + " · next: " + next
+		what := map[string]string{remediationKindKick: "a hive fix kick", remediationKindClaim: "a clanker claim", remediationKindComment: "an acknowledgment"}[ev.Kind]
+		out.Detail = redWord + redAt + "; " + what + " was recorded (evidence: " + ev.Kind + ", " + ev.Source
+		if ev.Since != nil {
+			out.Detail += ", since " + ev.Since.UTC().Format(time.RFC3339)
+		}
+		out.Detail += "), but no live relay or presence heartbeat reports holding this item now. It reads Remediating again when a runner announces it, a hive fix kick starts or " + next + " pushes."
+		it.DisplayColumn = trackerNumberPRInProgress
 	case ev != nil:
 		out = &StageTrackerActivity{Head: it.Head, State: codeStateRemediating, Actor: ev.Actor, Source: ev.Source, Since: ev.Since, ObservedAt: timePtr(now), Active: true}
-		out.Caption = "Remediating · " + ev.Actor
+		// Name the live holder when there is one, in the same words the left
+		// menu groups by ("@login's <role> clanker"), so a board chip and a
+		// panel row cannot describe the same claim differently.
+		out.Caption = stageTrackerRemediatingWord + " · " + ev.Actor
+		if holder != nil && holder.remediating() {
+			out.Caption = stageTrackerRemediatingWord + " · " + holder.name()
+		}
 		if age := stageTrackerShortAge(ev.Since, now); age != "" {
 			out.Caption += " · " + age
 		}
@@ -346,6 +550,13 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 		if ev.Since != nil {
 			out.Detail += ", since " + ev.Since.UTC().Format(time.RFC3339)
 		}
+		if holder != nil && holder.remediating() {
+			heldBy := holder.name()
+			if holder.Instance != "" {
+				heldBy += " (" + holder.Instance + ")"
+			}
+			out.Detail += "; held now by " + heldBy + " in the live worker roster"
+		}
 		out.Detail += ")."
 		it.DisplayColumn = trackerNumberPRInProgress
 	case out.State == "waiting_owner":
@@ -353,6 +564,11 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 		// word (CI failing / changes requested) is the CI or Review
 		// chevron's and rides only in the detail (hivecommons/hive#16643).
 		out.Caption = strings.Replace(out.Caption, " · not observed coding", " · "+prProgressFixOwedWord, 1)
+		if holder != nil && holder.remediating() {
+			out.Caption += " · " + holder.name()
+		} else {
+			out.Caption += prProgressUnclaimedSuffix
+		}
 		out.Detail = redWord + redAt + "; no push, claim or fix kick seen since. A new head from @" + it.Author + ", a clanker claim or a hive adoption would move it."
 		it.DisplayColumn = trackerNumberPRInProgress
 	default:
@@ -361,14 +577,14 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 		if redSince.IsZero() {
 			out.Since = nil
 		}
-		out.Caption = prProgressUnassignedWord
+		out.Caption = prProgressNeedsRemediationWord + prProgressUnclaimedSuffix
 		// The 2026-12-20 role-work incident: "Unassigned" beside a non-empty
 		// role-work lane read as available work. A covering PR names the
 		// issues it holds back ("covers #152, #25245 +1"), so the operator
 		// can tell the work behind it is not on offer. An issue the ladder
 		// withholds never reaches this caption — remediation runs on PR rows
 		// only (stageTrackerApplyWithheld marks issue rows) — its row wears
-		// the "held back · …" chip instead.
+		// the "not handed out" pill instead.
 		if covers := stageTrackerCoveredIssueWord(it); covers != "" {
 			out.Caption += " · " + covers
 		}
@@ -386,7 +602,8 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 	it.CodeActivity = out
 	if it.Stage == trackerNumberFixing && it.Superseded == nil &&
 		(it.Caption == "" || strings.HasPrefix(it.Caption, "Waiting for fixer") || strings.HasPrefix(it.Caption, "New head pushed") ||
-			strings.HasPrefix(it.Caption, "Remediating") || strings.HasPrefix(it.Caption, "Fixing") || strings.HasPrefix(it.Caption, prProgressDeferredWord)) {
+			strings.HasPrefix(it.Caption, stageTrackerRemediatingWord) || strings.HasPrefix(it.Caption, prProgressNeedsRemediationWord) ||
+			strings.HasPrefix(it.Caption, "Fixing") || strings.HasPrefix(it.Caption, prProgressDeferredWord)) {
 		it.Caption = out.Caption
 	}
 }
@@ -424,7 +641,7 @@ func stageTrackerAdoptHumanDecision(it *StageTrackerItem) {
 		who = "the row is under repair"
 	}
 	a.State, a.Caption, a.Active = "changes_requested", "Review findings · changes requested", false
-	a.Source += "+adopted-decision"
+	a.Source += reviewSourceAdoptedDecision
 	detail := "The review swarm asked for a human decision; " + who + ", so its findings are the changes to make."
 	if a.Blocker != "" {
 		detail += " Question: " + a.Blocker

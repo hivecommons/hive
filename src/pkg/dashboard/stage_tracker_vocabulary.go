@@ -182,7 +182,7 @@ func stageTrackerStagePhrase(stage stagelabels.Stage) string {
 	case stagelabels.Claimed:
 		return "claimed"
 	case stagelabels.Excluded:
-		return "out of the pipeline"
+		return "open"
 	case stagelabels.PRInProgress:
 		return "a PR in progress"
 	case stagelabels.CoveredByPR:

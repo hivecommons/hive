@@ -28,10 +28,17 @@ import (
 //     PR or one of its linked issues (the claims ledger), or
 //   - the head was pushed less than busyBranchWindow() ago.
 //
-// Rows of App-authored PRs and in-place adoptions are never checked: the
-// first are the hive's own lane branches, the second are owned by the hive
-// for as long as the adoption holds. A row with no claim and no recent push
-// is idle and keeps its push instruction exactly as before.
+// Rows of App-authored PRs and in-place adoptions are never checked against
+// the claims ledger or the push window: the first are the hive's own lane
+// branches, the second are owned by the hive for as long as the adoption
+// holds. A row with no claim and no recent push is idle and keeps its push
+// instruction exactly as before.
+//
+// One read does cover every row, those two kinds included: a scanner worker
+// that holds the PR through the role-work lane or a relay fix task
+// (SetPRWorkerHoldLookup, hivecommons/hive#26253). Scanner workers are
+// offered the hive's own PRs in rework, so the branch the hive opened can be
+// another worker's for the length of its claim.
 
 // DefaultBusyBranchMinutes is how recent a head push makes a non-App branch
 // busy. BusyBranchMinutesEnv overrides it; a missing, unparsable or
@@ -68,6 +75,33 @@ func (s *Scheduler) SetPRLeaseLookup(fn PRLeaseLookup) {
 	s.prLease = fn
 }
 
+// PRWorkerHoldLookup reports that a scanner worker outside the hive's own
+// agents (a role-work lane worker's claim, a relay's fix dispatch) is fixing
+// repo#number right now, and who. It is the one-fixer rule's live read
+// (dashboard Server.ReviewFixerHeld).
+type PRWorkerHoldLookup func(repo string, number int) (holder string, held bool)
+
+// SetPRWorkerHoldLookup installs (or with nil, removes) the worker-hold
+// lookup the busy guard consults. Unlike the claim lookup it is asked for
+// EVERY row, App-authored and adopted ones included: since scanner workers
+// are offered the hive's own PRs (hivecommons/hive#26253), a worker can hold
+// a branch the hive opened, and a hive agent sent to push there would be the
+// second writer the rule forbids.
+func (s *Scheduler) SetPRWorkerHoldLookup(fn PRWorkerHoldLookup) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prWorkerHold = fn
+}
+
+// busyBranchWorkerHeld is the busy reason for a row a scanner worker holds.
+func busyBranchWorkerHeld(holder string) string {
+	holder = strings.TrimSpace(holder)
+	if holder == "" {
+		return "a scanner worker is fixing this PR"
+	}
+	return "a scanner worker is fixing this PR (" + holder + ")"
+}
+
 // busyBranchRow is the part of a ci-failing.json row the guard reads.
 type busyBranchRow struct {
 	Repo         string
@@ -98,9 +132,11 @@ type busyBranchCheck func(row busyBranchRow) string
 // any hive agent's claim counts as another worker's).
 func (s *Scheduler) busyBranchChecker(agent string) busyBranchCheck {
 	var lease PRLeaseLookup
+	var workerHold PRWorkerHoldLookup
 	if s != nil {
 		s.mu.RLock()
 		lease = s.prLease
+		workerHold = s.prWorkerHold
 		s.mu.RUnlock()
 	}
 	baseName := func(name string) string {
@@ -112,6 +148,14 @@ func (s *Scheduler) busyBranchChecker(agent string) busyBranchCheck {
 	window := busyBranchWindow()
 	now := busyBranchNow()
 	return func(row busyBranchRow) string {
+		// A scanner worker's hold is read first and for every row: the
+		// App-authored exemption below is about the hive's own pushes, not
+		// about a worker the hive handed the branch to.
+		if workerHold != nil && row.Number > 0 {
+			if holder, held := workerHold(row.Repo, row.Number); held {
+				return busyBranchWorkerHeld(holder)
+			}
+		}
 		return busyBranchReason(row, agent, lease, baseName, window, now)
 	}
 }

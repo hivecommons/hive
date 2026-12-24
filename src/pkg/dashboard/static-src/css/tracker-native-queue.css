@@ -3,8 +3,11 @@
        (.ham-train-head / .ham-train-chip), the Merged/Merge queue popover
        lists (.ham-merged-list / .ham-merged-meta), .ham-badge modifiers and
        the shared .config-info help mark. Tokens only. */
-    .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
-    .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
+    /* The rail sits in the same panel as the rows and shares their left
+       edge, so it reserves the same tab channel (.ham-row in tracker.css)
+       and its rail line starts at the channel's right side. */
+    .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) calc(var(--ham-tab-w) + var(--sp-5)); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
+    .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-native-rail .ham-native-head { flex-wrap: wrap; padding-left: 0; margin-top: 0; }
     .ham-native-rail .ham-native-head::before { content: none; }
     .ham-native-sum { color: var(--text-faint); font-variant-numeric: tabular-nums; min-width: 0; }
@@ -31,7 +34,7 @@
     .ham-native-group { margin: var(--sp-2) 0; padding-left: var(--sp-3); border-left: var(--line-width) solid var(--line-subtle); }
     .ham-native-group-head { color: var(--text); margin-bottom: var(--sp-1); }
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
-      .ham-native-rail { padding-left: var(--sp-4); }
+      .ham-native-rail { padding-left: calc(var(--ham-tab-w) + var(--sp-4)); }
       .ham-native-list > li { grid-template-columns: minmax(0, 1fr); }
       .ham-native-scope { white-space: normal; }
       .ham-native-list .ham-merged-meta { white-space: normal; }

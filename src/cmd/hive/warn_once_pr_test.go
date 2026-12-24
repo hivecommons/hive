@@ -70,7 +70,7 @@ func TestPlanReviewDispatch_PromotionWarnsOncePerPR(t *testing.T) {
 		}
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		plan := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionable, nil, nil, nil, logger)
+		plan := planReviewDispatchWith(context.Background(), reviewSwarmConfig(), actionable, nil, nil, nil, nil, logger)
 		if len(plan.Promoted) != len(numbers) {
 			t.Fatalf("promoted = %+v, want %d heads", plan.Promoted, len(numbers))
 		}

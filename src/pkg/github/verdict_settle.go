@@ -163,13 +163,18 @@ type SettleVerifier func(ctx context.Context, taskRepo string, taskIssue int, re
 //   - A commit reachable from taskRepo's default branch settles the issue as a
 //     merged claim. When GitHub associates a merged PR with the commit, that
 //     PR is recorded; otherwise the commit itself is (PRNumber 0, commit URL).
+//   - A merged PR whose body explicitly leaves taskIssue open (see
+//     bodyExplicitlyLeavesIssueOpen) is not evidence, whether it is cited
+//     directly or through its commit (hivecommons/hive#25856). This is the
+//     one statement about taskIssue the check reads; the open-PR case is
+//     unaffected.
 //
 // PRs in another repo, closed-unmerged PRs, unreachable commits and API
 // failures all return Settled=false; an API failure additionally returns the
 // error so the caller can log it distinctly from a clean negative.
 //
-// What this does NOT verify: that the cited PR or commit has anything to do
-// with taskIssue. A settling PR by definition never referenced the issue, so
+// What this does NOT verify, beyond that explicit partial declaration: that
+// the cited PR or commit has anything to do with taskIssue. A settling PR by definition never referenced the issue, so
 // relevance cannot be checked mechanically; the defence here is against a
 // model fabricating a ref that does not exist, not against one citing a real
 // but unrelated ref. That residual is bounded by the claim's lifetime (a
@@ -240,6 +245,9 @@ func (c *Client) verifySettlingPR(ctx context.Context, owner, name, taskRepo str
 			return SettleVerification{Reason: fmt.Sprintf("PR #%d merged at %s, after the task was dispatched at %s",
 				pr.GetNumber(), mergedAt.UTC().Format(time.RFC3339), dispatchedAt.UTC().Format(time.RFC3339))}, nil
 		}
+		if bodyExplicitlyLeavesIssueOpen(pr.GetBody(), taskRepo, taskIssue) {
+			return explicitlyPartialPR(pr.GetNumber(), taskIssue), nil
+		}
 		claim.MergedPR = true
 		claim.MergedAt = mergedAt
 		return SettleVerification{Settled: true, Claim: claim}, nil
@@ -279,13 +287,22 @@ func (c *Client) verifySettlingCommit(ctx context.Context, owner, name, taskRepo
 		return SettleVerification{Reason: fmt.Sprintf("commit %s landed after the task was dispatched", sha)}, nil
 	}
 	// Prefer the PR GitHub associates with the commit, so the ledger entry
-	// carries a PR number and URL like every other claim.
+	// carries a PR number and URL like every other claim. An associated PR
+	// that explicitly leaves the issue open is remembered rather than
+	// accepted, so its merge commit cannot settle the issue as a bare commit.
+	partialPR := 0
 	if prs, _, err := c.client.PullRequests.ListPullRequestsWithCommit(ctx, owner, name, sha, nil); err == nil {
 		for _, pr := range prs {
 			if pr == nil || (!pr.GetMerged() && pr.GetMergedAt().IsZero()) {
 				continue
 			}
 			if !prBaseRepoMatches(pr.GetBase().GetRepo().GetFullName(), taskRepo) {
+				continue
+			}
+			if bodyExplicitlyLeavesIssueOpen(pr.GetBody(), taskRepo, taskIssue) {
+				if partialPR == 0 {
+					partialPR = pr.GetNumber()
+				}
 				continue
 			}
 			return SettleVerification{Settled: true, Claim: IssueClaim{
@@ -302,6 +319,9 @@ func (c *Client) verifySettlingCommit(ctx context.Context, owner, name, taskRepo
 			}}, nil
 		}
 	}
+	if partialPR != 0 {
+		return explicitlyPartialPR(partialPR, taskIssue), nil
+	}
 	return SettleVerification{Settled: true, Claim: IssueClaim{
 		Repo:       taskRepo,
 		Issue:      taskIssue,
@@ -312,6 +332,14 @@ func (c *Client) verifySettlingCommit(ctx context.Context, owner, name, taskRepo
 		MergedAt:   committedAt,
 		Source:     ClaimSourceVerdict,
 	}}, nil
+}
+
+// explicitlyPartialPR is the clean negative for a merged PR whose body says
+// it leaves taskIssue open (`Refs #N (partial)`, "#N stays open"): its author
+// said the issue is not done, so neither the PR nor its merge commit is
+// evidence that it is (hivecommons/hive#25856).
+func explicitlyPartialPR(prNumber, taskIssue int) SettleVerification {
+	return SettleVerification{Reason: fmt.Sprintf("PR #%d explicitly leaves issue #%d open", prNumber, taskIssue)}
 }
 
 // OpenPRListing is the set of pull requests one claim scan's open-PR listing

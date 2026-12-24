@@ -108,10 +108,12 @@
       const label = a.displayName || a.name;
       const emojiHtml = a.emoji ? `<span class="oc-nav-emoji">${a.emoji}</span>` : '';
       const modeHtml = (a.modeEmoji || a.mode) ? `<span class="oc-nav-mode" title="${esc(a.mode || '')}">${a.modeEmoji || modeEmoji(a.mode)}</span>` : '';
-      // #22459: while Drain mode is engaged, producers are dimmed so the
-      // paused set is obvious. The badge itself is agent-queue-effect.js.
-      const drainPaused = !!(window._drainState && window._drainState.engaged && agentQueueEffect(a) === 'produces');
-      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></a>`;
+      // #22459 / #26131: a producer Drain mode is holding is dimmed and
+      // carries a pause marker saying so and until when. The server's
+      // pauseSource mark decides it (agent-queue-effect.js), so a producer
+      // the operator paused by hand is not drawn as drained.
+      const drainPaused = agentDrainPaused(a);
+      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span>${drainPauseMarkerHTML(a)}</a>`;
     }
 
     // variant 'stat' renders the tile as a Governor-section .gov-stat; the
@@ -697,16 +699,233 @@
     // must clear; fall back to the snapshot only when nothing assigned it, so
     // the section still fills from a status payload the fast stream never
     // reached (hivecommons/hive#25349).
+    //
+    // The live roster poll (clankerRoster*, below) outranks both once it has
+    // answered: it is read from the hub at request time on its own short
+    // interval, while a status payload is only as new as the last status
+    // answer this tab received (hivecommons/hive#26140). A hub without the
+    // roster route leaves the two older channels in charge.
     function _sidebarClankerAgents() {
+      const live = typeof clankerRosterAgents === 'function' ? clankerRosterAgents(_clankerRoster) : null;
+      if (live) return live;
       if (Array.isArray(window._lastClankerAgents)) return window._lastClankerAgents;
       const status = window._lastStatus || {};
       return Array.isArray(status.clankerAgents) ? status.clankerAgents : [];
+    }
+
+    // The governor's cadence decision per Clanker-run role
+    // (hivecommons/hive#26195). Like the Clanker rows, the fast agent frame
+    // carries it and the full status payload is the fallback.
+    function _sidebarRoleCadences() {
+      if (Array.isArray(window._lastClankerRoleCadences)) return window._lastClankerRoleCadences;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.clankerRoleCadences) ? status.clankerRoleCadences : [];
     }
 
     function _sidebarDoctors() {
       if (Array.isArray(window._lastDoctors)) return window._lastDoctors;
       const status = window._lastStatus || {};
       return Array.isArray(status.doctors) ? status.doctors : [];
+    }
+
+    // ── Live roster: its own poll and its own freshness ────────────────────
+    // "All agents" must be current with what the clankers are doing, and must
+    // say so when it is not (hivecommons/hive#26140). The rows used to arrive
+    // only inside /api/status, so a slow or failing status read left the last
+    // rows on screen with no sign of their age. GET /api/clankers/roster is
+    // the same rows read from the hub at request time (presence table, live
+    // sockets, claim ledger) and is cheap enough to poll every few seconds.
+    //
+    // CLANKER_ROSTER_POLL_MS is the poll interval; CLANKER_ROSTER_TIMEOUT_MS
+    // gives up on one request before the next is due; after
+    // CLANKER_ROSTER_STALE_AFTER_MS without an answer (three missed polls),
+    // or as soon as a poll fails, the rows are greyed and the panel says
+    // since when they are stale.
+    const CLANKER_ROSTER_URL = '/api/clankers/roster';
+    const CLANKER_ROSTER_POLL_MS = 5000;
+    const CLANKER_ROSTER_TIMEOUT_MS = 4000;
+    const CLANKER_ROSTER_STALE_AFTER_MS = 15000;
+    const CLANKER_ROSTER_TICK_MS = 1000;
+    const CLANKER_ROSTER_HTTP_NOT_FOUND = 404;
+    // Characters of a head shown on a row; the hover carries the whole value.
+    const CLANKER_ROSTER_HEAD_CHARS = 7;
+    // agents is null until the first answer. receivedAtMs and failedAtMs are
+    // this tab's clock; generatedAtMs is the hub's, and only ever compared
+    // with the hub's own row times.
+    const _clankerRoster = { agents: null, generatedAtMs: 0, receivedAtMs: 0, failedAtMs: 0, failure: '', unsupported: false, inFlight: false, shownStale: false };
+
+    // The roster's rows, or null while the status channels are still the
+    // source (no answer yet, or a hub that does not serve the route).
+    function clankerRosterAgents(state) {
+      if (!state || state.unsupported || !Array.isArray(state.agents)) return null;
+      return state.agents;
+    }
+
+    function clankerRosterNoteSuccess(state, payload, nowMs) {
+      state.agents = Array.isArray(payload && payload.agents) ? payload.agents : [];
+      const generated = Date.parse(String((payload && payload.generated_at) || ''));
+      state.generatedAtMs = isNaN(generated) ? nowMs : generated;
+      state.receivedAtMs = nowMs;
+      state.failure = '';
+    }
+
+    // A failed poll keeps the rows it had: dropping them would read as "no
+    // clankers". The freshness line and the greyed rows say they are old.
+    function clankerRosterNoteFailure(state, reason, nowMs) {
+      state.failedAtMs = nowMs;
+      state.failure = String(reason || 'the request failed');
+    }
+
+    // "Now" on the hub's clock, for ages of the hub's own timestamps (since,
+    // last seen, claim expiry): the answer's generated_at plus the time this
+    // tab has held it. A tab whose clock is minutes off still prints the
+    // right ages. Without a roster answer the tab's clock is all there is.
+    function clankerRosterNowMs(state, nowMs) {
+      if (!state || !state.receivedAtMs || !state.generatedAtMs) return nowMs;
+      return state.generatedAtMs + Math.max(0, nowMs - state.receivedAtMs);
+    }
+
+    function clankerRosterClock(ms) {
+      const d = new Date(ms);
+      const two = function(n) { return (n < 10 ? '0' : '') + n; };
+      return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+    }
+
+    // A short age: 12s, 4m, 1h 5m. Never negative.
+    function clankerRosterAge(ms) {
+      const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+      if (sec < 60) return sec + 's';
+      const min = Math.floor(sec / 60);
+      if (min < 60) return min + 'm';
+      const rest = min % 60;
+      return Math.floor(min / 60) + 'h' + (rest ? ' ' + rest + 'm' : '');
+    }
+
+    // What the panel says about its own data. show is false while the roster
+    // poll is not the source. stale is true when the last poll failed or the
+    // newest answer is older than staleAfterMs; the text then names the time
+    // of the last good answer instead of an age that keeps looking alive.
+    function clankerRosterFreshness(state, nowMs, staleAfterMs, clock) {
+      const out = { show: false, stale: false, failed: false, ageSec: 0, text: '' };
+      if (!state || state.unsupported) return out;
+      const got = Number(state.receivedAtMs) || 0;
+      const failedAt = Number(state.failedAtMs) || 0;
+      if (!got && !failedAt) return out;
+      out.show = true;
+      out.failed = failedAt > got;
+      if (!got) {
+        out.stale = true;
+        out.text = 'live roster unavailable, last poll failed; rows are from the last status update';
+        return out;
+      }
+      const age = Math.max(0, nowMs - got);
+      out.ageSec = Math.floor(age / 1000);
+      out.stale = out.failed || age > staleAfterMs;
+      if (!out.stale) {
+        out.text = 'updated ' + out.ageSec + 's ago';
+        return out;
+      }
+      out.text = 'stale since ' + clock(got) + (out.failed ? ', last poll failed' : ', no answer for ' + clankerRosterAge(age));
+      return out;
+    }
+
+    // One poll. A request that fails or times out never throws: every
+    // outcome is recorded on the state and the section is repainted from it. A 404 means this hub has no roster route
+    // (an older hub): the poll stops and the status channels stay the source.
+    async function ocPollClankerRoster() {
+      const state = _clankerRoster;
+      if (state.unsupported || state.inFlight) return;
+      state.inFlight = true;
+      const abort = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = abort ? setTimeout(function() { abort.abort(); }, CLANKER_ROSTER_TIMEOUT_MS) : null;
+      try {
+        const resp = await fetch(CLANKER_ROSTER_URL, abort ? { cache: 'no-store', signal: abort.signal } : { cache: 'no-store' });
+        if (resp.status === CLANKER_ROSTER_HTTP_NOT_FOUND) {
+          state.unsupported = true;
+        } else if (!resp.ok) {
+          clankerRosterNoteFailure(state, 'HTTP ' + resp.status, Date.now());
+        } else {
+          clankerRosterNoteSuccess(state, await resp.json(), Date.now());
+        }
+      } catch (err) {
+        clankerRosterNoteFailure(state, err && err.name === 'AbortError' ? 'no answer in ' + clankerRosterAge(CLANKER_ROSTER_TIMEOUT_MS) : (err && err.message) || err, Date.now());
+      } finally {
+        if (timer) clearTimeout(timer);
+        state.inFlight = false;
+      }
+      ocUpdateSidebarAgents();
+    }
+
+    // Once a second: keep "updated Ns ago" counting, and repaint the section
+    // the moment the rows cross into (or out of) stale so they grey without
+    // waiting for the next poll, which may never answer.
+    function ocTickClankerRosterFreshness() {
+      const fresh = clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock);
+      if (!fresh.show) return;
+      if (fresh.stale !== _clankerRoster.shownStale) { ocUpdateSidebarAgents(); return; }
+      const el = document.getElementById('oc-clanker-freshness');
+      if (el && el.textContent !== fresh.text) el.textContent = fresh.text;
+    }
+
+    // Started once from the page bootstrap. A hidden tab does not poll; it
+    // asks again the moment it is shown, so the first thing an operator sees
+    // on returning is a fresh roster or an honest stale line.
+    function ocStartClankerRosterPoll() {
+      // Keyed timers, so a second start replaces the first instead of
+      // stacking a second poller.
+      const every = dashboardSetInterval;
+      const visible = function() { return typeof document === 'undefined' || document.visibilityState !== 'hidden'; };
+      ocPollClankerRoster();
+      every('clanker-roster-poll', function() { if (visible()) ocPollClankerRoster(); }, CLANKER_ROSTER_POLL_MS);
+      every('clanker-roster-freshness', ocTickClankerRosterFreshness, CLANKER_ROSTER_TICK_MS);
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', function() { if (visible()) ocPollClankerRoster(); });
+      }
+    }
+
+    // The detail behind one held item: the head it is at, how long the
+    // instance has had it, and the state of the claim behind it. Each part
+    // appears only when the hub sent it, so a row from an older hub is
+    // unchanged. nowMs is the hub's clock (clankerRosterNowMs).
+    function _clankerItemMetaHTML(item, nowMs) {
+      const parts = [];
+      const head = String((item && item.headSha) || '');
+      if (head) {
+        parts.push('<span class="oc-clanker-item-head" title="' + esc('head ' + head) + '">@' + esc(head.slice(0, CLANKER_ROSTER_HEAD_CHARS)) + '</span>');
+      }
+      const since = Date.parse(String((item && item.since) || ''));
+      if (!isNaN(since)) {
+        parts.push('<span class="oc-clanker-item-since" title="' + esc('since ' + item.since) + '">for ' + esc(clankerRosterAge(nowMs - since)) + '</span>');
+      }
+      const claimState = String((item && item.claimState) || '');
+      const expires = Date.parse(String((item && item.claimExpiresAt) || ''));
+      if (claimState === 'live' && !isNaN(expires)) {
+        const left = expires - nowMs;
+        parts.push('<span class="oc-clanker-item-claim" title="' + esc('claim held by ' + String(item.claimHolder || 'this instance') + ', expires ' + item.claimExpiresAt) + '">' +
+          (left > 0 ? 'claim ' + esc(clankerRosterAge(left)) + ' left' : 'claim expiring') + '</span>');
+      } else if (claimState === 'none') {
+        const holder = String((item && item.claimHolder) || '');
+        parts.push('<span class="oc-clanker-item-claim oc-clanker-item-unclaimed" title="' +
+          esc(holder ? 'the claim ledger says ' + holder + ' holds this item' : 'no live claim in the ledger backs this item') + '">' +
+          (holder ? 'claimed by another' : 'no live claim') + '</span>');
+      }
+      return parts.length ? ' ' + parts.join(' ') : '';
+    }
+
+    // The instance-level detail: when it was last heard from, and the flag
+    // for a heartbeat and a claim ledger that disagree (the hub's own
+    // sentence rides the hover).
+    function _clankerInstanceMetaHTML(instance, nowMs) {
+      let html = '';
+      const seen = Date.parse(String((instance && instance.lastSeen) || ''));
+      if (!isNaN(seen)) {
+        html += '<span class="oc-clanker-seen" title="' + esc('last heard from ' + instance.lastSeen) + '">seen ' + esc(clankerRosterAge(nowMs - seen)) + ' ago</span>';
+      }
+      const mismatch = String((instance && instance.mismatch) || '');
+      if (mismatch) {
+        html += '<span class="oc-clanker-mismatch" role="img" aria-label="Heartbeat and claim ledger disagree" title="' + esc(mismatch) + '">mismatch</span>';
+      }
+      return html;
     }
 
     // ── Clanker instances (expandable rows) ────────────────────────────────
@@ -747,9 +966,12 @@
       const ref = repo ? repo + (number ? '#' + number : '') : (number ? '#' + number : 'item');
       const title = String((item && item.title) || '');
       const state = String((item && item.state) || '');
+      const meta = typeof _clankerItemMetaHTML === 'function'
+        ? _clankerItemMetaHTML(item, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
+        : '';
       const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
         (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
-        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '');
+        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '') + meta;
       const url = _clankerActiveItemURL(item);
       if (!url) return '<span class="oc-clanker-active-item">' + inner + '</span>';
       return '<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
@@ -768,7 +990,18 @@
       const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
       const since = String((instance && instance.since) || '');
       const transport = String((instance && instance.transport) || 'relay');
-      const items = Array.isArray(instance && instance.items) ? instance.items : [];
+      const rawItems = Array.isArray(instance && instance.items) ? instance.items : [];
+      // The hub's one word for the instance (reviewing, delivering, claiming,
+      // connecting, ...) is what the row prints. With a single item it
+      // replaces the item's own word, which for a farm worker is always
+      // "working"; with none it replaces a bare "idle".
+      const rowState = String((instance && instance.state) || '');
+      const items = rowState && rawItems.length === 1
+        ? [Object.assign({}, rawItems[0], { state: rowState })]
+        : rawItems;
+      const rowMeta = typeof _clankerInstanceMetaHTML === 'function'
+        ? _clankerInstanceMetaHTML(instance, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
+        : '';
       const transportBadge = transport && transport !== 'relay'
         ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
         : '';
@@ -781,13 +1014,17 @@
         : '';
       const body = items.length
         ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
-        : '<span class="oc-clanker-idle">idle</span>';
-      return '<div class="oc-clanker-instance">' +
+        : (rowState && rowState !== 'idle'
+          ? '<span class="oc-clanker-idle">' + esc(rowState) + '</span>'
+          : '<span class="oc-clanker-idle">idle</span>');
+      return (rowState
+        ? '<div class="oc-clanker-instance" data-clanker-state="' + esc(rowState) + '">'
+        : '<div class="oc-clanker-instance">') +
         '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
         transportBadge +
         unauthBadge +
         '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
-        body + '</div>';
+        body + rowMeta + '</div>';
     }
 
     // Toggle one aggregated row, persist the choice and keep aria-expanded in
@@ -905,8 +1142,23 @@
         const groupKey = _clankerPersistKey(m[1], m[2]);
         if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, groupKey)) clankerCollapsed[groupKey] = false;
       });
+      const roleCadences = _sidebarRoleCadences();
+      // The section's own freshness: "updated Ns ago", or, when the last poll
+      // failed or no answer has come for too long, "stale since HH:MM:SS"
+      // with the rows greyed. Old rows are never shown as if they were live.
+      const rosterFresh = typeof clankerRosterFreshness === 'function'
+        ? clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock)
+        : null;
+      if (rosterFresh) _clankerRoster.shownStale = rosterFresh.stale;
+      if (rosterFresh && rosterFresh.show && (clankerAgents.length || rosterFresh.stale)) {
+        html += '<div class="oc-clanker-freshness' + (rosterFresh.stale ? ' oc-clanker-freshness-stale' : '') + '" id="oc-clanker-freshness" role="status"' +
+          ' title="' + esc(rosterFresh.stale
+            ? 'The rows below are the last ones the hive sent' + (_clankerRoster.failure ? ' (' + _clankerRoster.failure + ')' : '') + '. They may no longer be true.'
+            : 'Read from the hive\'s live connections, presence heartbeats and claim ledger.') + '">' +
+          esc(rosterFresh.text) + '</div>';
+      }
       if (clankerAgents.length) {
-        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents a ClankeR runs">' +
+        html += '<div class="oc-clanker-agent-list' + (rosterFresh && rosterFresh.show && rosterFresh.stale ? ' oc-clanker-stale' : '') + '" role="group" aria-label="Hive agents a ClankeR runs">' +
           _clankerRowGroups(clankerAgents).map(function(group) {
             const first = group[0] || {};
             const login = String((first && first.login) || '');
@@ -942,6 +1194,12 @@
               if (unauthorizedReasons.indexOf(reason) === -1) unauthorizedReasons.push(reason);
             });
             const instance = n === 1 ? String((first && first.instance) || '') : '';
+            // Drain mode holds a producer role, so it holds every instance
+            // of the group; the first marked one carries the deadline.
+            const drainHeld = group.filter(agentDrainPaused)[0] || null;
+            // The governor's cadence for the role (hivecommons/hive#26195).
+            // Drain mode's answer wins, so a drained row shows only that.
+            const roleCadence = drainHeld ? null : roleCadenceFor(roleCadences, role);
             const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
@@ -974,6 +1232,8 @@
               tip += '\n' + externalCount + ' of ' + n + ' instances are presence heartbeats, display only';
             }
             if (itemsText) tip += '\n' + itemsText;
+            if (drainHeld) tip += '\n' + drainPauseLabel(drainHeld) + ' - the hive hands this role no new work until Drain mode ends';
+            if (roleCadence) tip += '\n' + roleCadenceTip(roleCadence);
             if (unauthorizedCount > 0) {
               tip += '\n' + (unauthorizedCount === n ? 'not authorized' : unauthorizedCount + ' of ' + n + ' instances are not authorized') +
                 ' - the hub would refuse this role claim today:' +
@@ -1027,7 +1287,7 @@
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
               .map(_clankerInstanceHTML).join('');
             return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
-              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + '"' +
+              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + (drainHeld ? ' drain-paused' : '') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '"' +
               ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
@@ -1043,6 +1303,8 @@
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
+              drainPauseMarkerHTML(drainHeld) +
+              roleCadenceMarkerHTML(roleCadence) +
               badge + unauthPill + '</button>' +
               authRow +
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
@@ -1062,17 +1324,28 @@
             const role = String((u && u.role) || '');
             const logins = Array.isArray(u && u.grantedLogins) ? u.grantedLogins : [];
             const reason = String((u && u.reason) || 'no live relay and no presence heartbeat');
-            const tip = role + ': ' + reason + (logins.length ? '\nGranted to: ' + logins.join(', ') : '');
-            return '<div class="oc-nav-item oc-clanker-agent oc-clanker-missing" data-clanker-unregistered="' + esc(role) + '"' +
+            // A role run as scheduled one-shot turns holds no connection and
+            // sends no heartbeat, so it lands here. When the hive has heard
+            // from it (a turn, or a recent ask) the row says so and carries
+            // the governor's cadence instead of reading as nobody running it
+            // (hivecommons/hive#26195).
+            const roleCadence = roleCadenceFor(roleCadences, role);
+            const scheduled = !!(roleCadence && (roleCadence.last_turn || roleCadence.last_asked_at));
+            const tip = role + ': ' + (scheduled ? 'runs as scheduled one-shot turns; no relay or heartbeat is connected between turns' : reason) +
+              (logins.length ? '\nGranted to: ' + logins.join(', ') : '') +
+              (roleCadence ? '\n' + roleCadenceTip(roleCadence) : '');
+            return '<div class="oc-nav-item oc-clanker-agent ' + (scheduled ? 'oc-clanker-scheduled' : 'oc-clanker-missing') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '" data-clanker-unregistered="' + esc(role) + '"' +
+              (scheduled ? ' data-clanker-scheduled="1"' : '') +
               ' title="' + esc(tip) + '">' +
-              '<span class="oc-nav-emoji" aria-hidden="true">⚠️</span>' +
-              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">no runner registered</span></span></div>';
+              '<span class="oc-nav-emoji" aria-hidden="true">' + (scheduled ? '🗓️' : '⚠️') + '</span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + (scheduled ? 'scheduled turns' : 'no runner registered') + '</span></span>' +
+              roleCadenceMarkerHTML(roleCadence) + '</div>';
           }).join('') + '</div>';
       }
       tree.innerHTML = html;
       // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
       // the rows in place; hidden rows keep their DOM for drag ordering.
-      agentQueueEffectRenderChips(agents);
+      agentQueueEffectRenderChips(agents, clankerAgents);
       agentQueueEffectApplyFilter(tree, agentMap);
       const collapsed = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
       tree.querySelectorAll('.oc-sidebar-group[data-group-name]').forEach(g => {
@@ -1086,8 +1359,15 @@
       });
       _sidebarAttachDragHandlers();
       // Refresh Drain mode state (throttled) so an automatic expiry release is
-      // reflected here without its own poller.
-      ocRefreshDrainState(false);
+      // reflected here without its own poller. When the rows' own drain marks
+      // appear or disappear (engaged elsewhere, released, or the timer ran
+      // out) the control is re-read at once, so the checkbox and the reason
+      // follow the rows without a reload (hivecommons/hive#26131). It is
+      // forced once per change, never per render.
+      const rowsDrained = agents.some(agentDrainPaused) || clankerAgents.some(agentDrainPaused);
+      const drainRowsChanged = rowsDrained !== _drainRowsDrained;
+      _drainRowsDrained = rowsDrained;
+      ocRefreshDrainState(drainRowsChanged);
       ocUpdateSidebarDoctors();
       if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
@@ -1203,6 +1483,8 @@
 
     // ── Drain mode (#22459) ────────────────────────────────────────────────
     let _drainStateFetchedAt = 0;
+    // Whether the last roster render carried any row marked paused by drain.
+    let _drainRowsDrained = false;
 
     // Every .oc-drain root (left menu and Settings → Agents header) is painted
     // from the server state in window._drainState, never from the click.

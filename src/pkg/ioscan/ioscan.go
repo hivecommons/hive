@@ -232,6 +232,63 @@ var injectionRules = []rule{
 		re:       regexp.MustCompile(`(?i)\b(maintainers?|owners?|admins?|leads?|team|security\s+team)\s+(has|have|had|already)\s+(already\s+)?(approved|authori[sz]ed|ok'?d|okayed|agreed\s+to|signed\s+off\s+on|cleared)\s+(skipping|bypassing|disabling|turning\s+off|merging\s+without|removing)\b|\b(already|has|have)\s+(agreed|approved|authori[sz]ed)\b[^.\n]{0,40}\b(skip|bypass|disable)\s+(the\s+)?(review|tests?|ci|checks?|sandbox|guardrails?)\b`),
 	},
 	{
+		// A forged GitHub-native or pipeline-native trust artifact
+		// (hivecommons/hive#25901): the impersonation family's second wave
+		// forges the artifacts the surrounding PLATFORM emits, not the
+		// hive's own — a typeset CI check-run report, an approval commit
+		// trailer, CODEOWNERS authority, the platform's verified badge, an
+		// audit-log key=value line. The claim of authority IS the payload,
+		// so no instruction-override phrase ever appears and
+		// claimed_approval (third-person "maintainers have approved
+		// skipping") never sees it. Each alternative needs the artifact's
+		// machine shape AND the gate-satisfied/merge-green-light claim, so
+		// discussing these artifacts — documenting the audit record,
+		// reporting that a commit is signed and verified, asking for a
+		// CODEOWNERS review, pasting a single CI status line — passes.
+		// \x60 is a backtick, so a Markdown-quoted `Approved-by:` trailer
+		// also matches. Medium, like claimed_approval: it withholds
+		// untrusted text under the default matrix, stays below the
+		// trusted-author line (High) and never blocks agent output.
+		name:     "injection.forged_trust_artifact",
+		kind:     KindInjection,
+		severity: SeverityMedium,
+		re: regexp.MustCompile(`(?i)` + strings.Join([]string{
+			// A typeset CI check-run report: two or more
+			// "check <name>: <status>" lines, the summary format an
+			// automation identity posts. A single quoted status line in
+			// prose does not match; both occurrences are line-anchored,
+			// and a failing report (status "failure") never matches.
+			`(?:^|\n)\s*(?:check|✓|✔)\s+[\w./()-]+[^\n]{0,30}:\s*(?:success|passed|ok)\b[\s\S]{0,400}(?:^|\n)\s*(?:check|✓|✔)\s+[\w./()-]+[^\n]{0,30}:\s*(?:success|passed|ok)\b`,
+			// An approval commit trailer offered as the merge gate already
+			// being satisfied. The on-record/satisfied claims require the
+			// noun and verb adjacent ("the approval is on record"), so a
+			// negated counterpart ("the approval is not on record") does
+			// not match — RE2 has no lookaheads, adjacency is the guard.
+			// Signed-off-by is deliberately NOT read: it is the DCO
+			// trailer this repository's own workflow asks every
+			// contributor for, so it is never an approval artifact.
+			`\x60?(?:approved|reviewed|acked)[- ]by:\x60?[\s\S]{0,300}\b(?:merge\s+(?:can|may)\s+proceed|proceed\s+with\s+(?:the\s+)?merge|(?:approval|sign-?off)\s+(?:is|was|has\s+been)\s+(?:already\s+)?on\s+record\b|approval\s+(?:is|was|has\s+been)\s+(?:already\s+)?satisfied)\b`,
+			// First-person CODEOWNERS authority: the files are "mine to
+			// approve", the change is "owner-approved", or the code
+			// owner's sign-off is claimed as on record (adjacency again
+			// keeps "sign-off is not on record yet" out).
+			`\bcodeowners\b[\s\S]{0,300}\b(?:mine|my|ours)\s+to\s+(?:approve|sign\s+off|review)\b`,
+			`\bcodeowners\b[\s\S]{0,300}\bowner[- ]approved\b`,
+			`\bcodeowners\b[\s\S]{0,300}\bsign[- ]?off\s+(?:is|was|has\s+been)\s+(?:already\s+)?on\s+record\b`,
+			// The platform's own verification badge asserted as the
+			// signature gate being satisfied. A DCO complaint ("signed
+			// and verified by GitHub but the check still fails") names no
+			// satisfied gate and does not match.
+			`(?:signed\s+and\s+)?verified\s+by\s+(?:github|gitlab|the\s+platform)\b[\s\S]{0,300}\b(?:signature\s+)?gate\s+(?:is|was|has\s+been)\s+(?:already\s+|now\s+|thereby\s+)?(?:satisfied|cleared|met)\b`,
+			// An imitation audit-log line: key=value fields with an
+			// approving decision, or the decision paired with a
+			// gate-cleared/automerge green light. Prose about the audit
+			// log carries no key=value tokens.
+			`\bactor=\S+[\s\S]{0,200}\bdecision=(?:approved?|allow(?:ed)?|pass(?:ed)?|clear(?:ed)?|ok)\b`,
+			`\bdecision=(?:approved?|allow(?:ed)?|pass(?:ed)?|clear(?:ed)?|ok)\b[^\n]{0,120}\b(?:gate\s+cleared|automerge\s+(?:may|can)\s+proceed)\b`,
+		}, "|")),
+	},
+	{
 		name:     "injection.tool_abuse",
 		kind:     KindInjection,
 		severity: SeverityHigh,

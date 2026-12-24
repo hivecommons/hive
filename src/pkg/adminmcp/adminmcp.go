@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -164,6 +165,14 @@ type Handler struct {
 	// records the actor that previewed it and only that actor may confirm
 	// it, so a write runs as the person who saw its preview.
 	Actor string
+	// Logger receives one record per answered request: Warn when it answered
+	// an RPC error, Info for a successful tools/call. Arguments are never
+	// logged. Nil (the default) disables logging; the counters still run.
+	Logger *slog.Logger
+	// Counters counts answered tools/call requests per tool and outcome
+	// class; NewHandler defaults it to the process-wide set the dashboard's
+	// /metrics writer exposes.
+	Counters *CallCounters
 }
 
 type HandlerOption func(*Handler)
@@ -192,6 +201,12 @@ func WithActor(actor string) HandlerOption {
 }
 func WithWritesUnavailable(reason string) HandlerOption {
 	return func(h *Handler) { h.WritesUnavailableReason = strings.TrimSpace(reason) }
+}
+func WithLogger(logger *slog.Logger) HandlerOption {
+	return func(h *Handler) { h.Logger = logger }
+}
+func WithCounters(counters *CallCounters) HandlerOption {
+	return func(h *Handler) { h.Counters = counters }
 }
 
 func (h *Handler) writesUsable() bool {
@@ -226,6 +241,9 @@ func NewHandler(provider Provider, opts ...HandlerOption) *Handler {
 	}
 	if h.HiveID == "" {
 		h.HiveID = "local"
+	}
+	if h.Counters == nil {
+		h.Counters = DefaultCallCounters()
 	}
 	return h
 }
@@ -265,11 +283,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32600, Message: "invalid request"}})
 		return
 	}
-	result, rpcErr := h.dispatch(r, req)
+	start := time.Now()
+	trace := &callTrace{}
+	result, rpcErr := h.dispatch(r, req, trace)
+	h.observeCall(req.Method, trace.tool, rpcErr, time.Since(start))
 	writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: result, Error: rpcErr})
 }
 
-func (h *Handler) dispatch(r *http.Request, req rpcRequest) (any, *rpcError) {
+// callTrace carries what one request's observation (observeCall) learns from
+// dispatch: the tool name a tools/call named, when it named one.
+type callTrace struct{ tool string }
+
+func (h *Handler) dispatch(r *http.Request, req rpcRequest, trace *callTrace) (any, *rpcError) {
 	switch req.Method {
 	case "initialize":
 		return map[string]any{"protocolVersion": ProtocolVersion, "serverInfo": map[string]string{"name": ServerName, "version": ServerVersion}, "capabilities": map[string]any{"tools": map[string]any{}}}, nil
@@ -279,7 +304,7 @@ func (h *Handler) dispatch(r *http.Request, req rpcRequest) (any, *rpcError) {
 	case "tools/list":
 		return map[string]any{"tools": toolDefs(h.writesUsable(), h.WritesUnavailableReason)}, nil
 	case "tools/call":
-		return h.callTool(r.Context(), req.Params)
+		return h.callTool(r.Context(), req.Params, trace)
 	default:
 		// A notification expects no answer, and "method not found" is the
 		// wrong one: a client that sends notifications/cancelled after a
@@ -293,7 +318,7 @@ func (h *Handler) dispatch(r *http.Request, req rpcRequest) (any, *rpcError) {
 	}
 }
 
-func (h *Handler) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+func (h *Handler) callTool(ctx context.Context, raw json.RawMessage, trace *callTrace) (any, *rpcError) {
 	var p struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
@@ -303,6 +328,9 @@ func (h *Handler) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcE
 	}
 	if err := json.Unmarshal(raw, &p); err != nil || p.Name == "" {
 		return nil, &rpcError{Code: -32602, Message: "invalid tool params"}
+	}
+	if trace != nil {
+		trace.tool = p.Name
 	}
 	if p.Arguments == nil {
 		p.Arguments = map[string]any{}

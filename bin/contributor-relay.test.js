@@ -36,7 +36,7 @@ const RELAY_PATH = path.join(__dirname, 'contributor-relay.js');
 // bash and no WebSocket are ever touched.
 // ---------------------------------------------------------------------------
 
-function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, sessionProbeTimeout = false, newSessionFails = false, newSessionError = null, gitStatus = '', gitReplies = null, ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
+function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, sessionProbeTimeout = false, newSessionFails = false, newSessionError = null, gitStatus = '', gitReplies = null, ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null, issueComments = null } = {}) {
   const commands = [];
   const tmuxNewSessions = [];
   // #7924: how many `gh issue edit` calls fail before one succeeds — models a
@@ -198,6 +198,14 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     if (/gh api .*--jq \.sub_issues_summary/.test(cmd)) {
       if (subIssuesSummary instanceof Error) throw subIssuesSummary;
       return subIssuesSummary ? `${JSON.stringify(subIssuesSummary)}\n` : 'null\n';
+    }
+    // #26504: `gh api repos/…/issues/N/comments --jq '.[].body'` is how the
+    // relay checks whether the agent's own comment already carries the
+    // outside-event blocked-on marker. `issueComments` is the joined comment
+    // bodies gh prints; an Error models gh missing, offline or refused.
+    if (/gh api .*\/issues\/\d+\/comments/.test(cmd)) {
+      if (issueComments instanceof Error) throw issueComments;
+      return issueComments || '';
     }
     if (/gh issue edit/.test(cmd) && issueEditFailuresLeft > 0) {
       issueEditFailuresLeft--;
@@ -455,6 +463,15 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   // Point it at an empty per-test dir so the host's real counters never leak
   // in; a test that wants a fake cgroup names its own dir via `env`.
   process.env.HIVE_CGROUP_DIR = path.join(tmpDir, 'cgroup');
+  // #26397: the relay's own-credential probe reads the launcher's git
+  // credential helper and the ambient token env. Pin the helper at a path
+  // that does not exist and clear the token env so the default answer is
+  // "cannot tell" (no declaration); a test that wants the no-credential or
+  // has-credential posture names a helper file or token via `env`, which the
+  // Object.assign below applies on top of these pins.
+  process.env.HIVE_GIT_CREDENTIAL_HELPER = path.join(tmpDir, 'no-git-credential-helper');
+  delete process.env.GH_TOKEN;
+  delete process.env.GITHUB_TOKEN;
   if (env) Object.assign(process.env, env);
 
   // The cache must be cleared on every load so each test gets a fresh module
@@ -5305,6 +5322,58 @@ test('#25022 lent credentials stay bound to the task and issuing hub', () => {
     assert.deepEqual(relay.deferredFixes, []);
     assert.deepEqual(fs.readdirSync(relay.FIX_PUSH_DIR), []);
   } finally { teardown(relay); }
+});
+
+function goldenLentPush() {
+  const golden = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'testdata', 'fix-push-credential.golden.json'), 'utf8'));
+  return { task: { ...golden.task_assign, prompt: 'Run $HIVE_FIX_PUSH --pr org/r#7' }, frame: golden.fix_push_credential };
+}
+
+test('#26510 the relay stores the push key exactly as the hub sends it', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+  try {
+    const { task, frame } = goldenLentPush();
+    relay.setCurrentTask(task);
+    relay.handleMessage(JSON.stringify(frame), relay.getHubs()[0]);
+    const stored = JSON.parse(fs.readFileSync(path.join(relay.FIX_PUSH_DIR, `hive-fix-push-${task.task_id}.json`), 'utf8'));
+    assert.strictEqual(stored.token, frame.github_token);
+    assert.strictEqual(relay.getCurrentTask(), task, 'the run goes on');
+    // A bad renewal keeps the key already stored, and the run.
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try { relay.handleMessage(JSON.stringify({ ...frame, github_token: 'bad key' }), relay.getHubs()[0]); }
+    finally { console.warn = origWarn; }
+    assert.strictEqual(relay.getCurrentTask(), task);
+    assert.ok(!relay.__sent.some(m => m.type === 'task_failed'));
+  } finally { teardown(relay); }
+});
+
+test('#26510 a push key the relay cannot use hands the task back and names only the field', () => {
+  for (const waiting of [false, true]) {
+    const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+    const origWarn = console.warn; const origError = console.error;
+    const lines = [];
+    console.warn = console.error = (...a) => { lines.push(a.join(' ')); };
+    try {
+      const { task, frame } = goldenLentPush();
+      const hub = relay.getHubs()[0];
+      if (waiting) relay.deferredFixes.push({ task, hub }); else relay.setCurrentTask(task);
+      relay.handleMessage(JSON.stringify({ ...frame, github_token: 'CANARY key' }), hub);
+      const failed = relay.__sent.filter(m => m.type === 'task_failed');
+      assert.strictEqual(failed.length, 1);
+      assert.strictEqual(failed[0].task_id, task.task_id);
+      assert.strictEqual(failed[0].task_gen, task.task_gen);
+      assert.strictEqual(failed[0].lent_push_result, 'unusable');
+      assert.strictEqual(failed[0].lent_push_detail, 'token');
+      assert.strictEqual(relay.getCurrentTask(), null);
+      assert.strictEqual(relay.deferredFixes.length, 0);
+      assert.ok(lines.some(l => /unusable token/.test(l)), `the log must name the field: ${lines}`);
+      assert.ok(!lines.concat(JSON.stringify(relay.__sent)).some(l => l.includes('CANARY')), 'the value must never be logged or sent');
+    } finally {
+      console.warn = origWarn; console.error = origError;
+      teardown(relay);
+    }
+  }
 });
 
 function withImmediateTimers(fn) {
@@ -20791,6 +20860,31 @@ test('#22785 relay: a fix-only relay asks a fix_only_ready_v1 hub for rework onl
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#26265 relay: a fix_only_no_fix answer honours the hive retry hint over the batch poll interval', () => {
+  const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const lines = [];
+  const log = console.log; console.log = l => lines.push(String(l));
+  const origSetTimeout = global.setTimeout;
+  const delays = [];
+  global.setTimeout = (fn, ms) => { delays.push(ms); return 0; };
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCliReady(true);
+    // The hive kept the rework for another contributor whose turn it is and
+    // asks the relay back inside the turn bound: the hint wins over the batch
+    // poll interval, or the reserved item lapses before the next ask.
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'fix_only_no_fix', retry_after_s: 30, message: "another contributor's turn: this item is reserved for bob" }), hub);
+    assert.strictEqual(delays[delays.length - 1], 30000, 'the retry hint outranks the batch poll interval');
+    assert.ok(lines.some(l => /No fix-pr rework waiting/.test(l)), lines.join('\n'));
+    assert.ok(lines.some(l => /another contributor's turn/.test(l)), 'the hive\'s reason is printed');
+    // Without a hint the batch poll interval stands, as before.
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'fix_only_no_fix' }), hub);
+    assert.strictEqual(delays[delays.length - 1], relay.__batchConfig().pollMs, 'no hint keeps the batch poll interval');
+    // Only the delay changes on a repeat: the wording is still said once.
+    assert.strictEqual(lines.filter(l => /No fix-pr rework waiting/.test(l)).length, 1, 'said once, not every retry');
+  } finally { global.setTimeout = origSetTimeout; console.log = log; teardown(relay); }
+});
+
 test('#22785 relay: an idle fix-only relay exits when its PRs clear, not before', async () => {
   const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_BATCH_IDLE_TIMEOUT: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   const log = console.log; console.log = () => {};
@@ -22625,6 +22719,29 @@ test('#22573 an owner-action block naming a managed sibling repo files a follow-
       assert.strictEqual(cmds.filter(c => /gh issue create/.test(c)).length, 0, why);
       assert.ok(cmds.some(c => c.includes('kind=owner-action')), why);
     }
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#26504 a blocked verdict on an issue whose comments carry the outside-event marker keeps it instead of posting an owner-action one', () => {
+  const relay = loadRelay({ issueComments: '<!-- hive:blocked-on kind=outside-event reason="the first outside usage report" recheck="2027-06-15T00:00:00Z" -->\nBlocked: waiting on the first outside usage report' });
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on the first outside usage report');
+    const cmds = relay.__commands.slice(before);
+    assert.ok(cmds.some(c => /gh api .*foo\/bar\/issues\/7\/comments/.test(c)), 'the relay read the issue comments first');
+    assert.strictEqual(cmds.filter(c => /gh issue comment/.test(c)).length, 0, 'no owner-action marker over the agent\'s outside-event one');
+    assert.strictEqual(cmds.filter(c => /gh issue create/.test(c)).length, 0, 'no sibling follow-up for a wait nobody can work');
+    assert.strictEqual(cmds.filter(c => /gh issue edit/.test(c)).length, 1, 'the blocked label is still applied');
+    // A read that fails is best-effort: the owner-action marker stands.
+    const failing = loadRelay({ issueComments: new Error('Command failed: gh api') });
+    failing.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const beforeFail = failing.__commands.length;
+    failing.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on the first outside usage report');
+    const failCmds = failing.__commands.slice(beforeFail);
+    assert.ok(failCmds.some(c => /gh issue comment/.test(c) && c.includes('kind=owner-action')), 'a failed read falls back to the owner-action marker');
+    teardown(failing);
   } finally { console.log = log; teardown(relay); }
 });
 
@@ -24845,6 +24962,11 @@ test('#19049 no-work wording selection (table)', () => {
     assert.strictEqual(relay.describeNoWork('something_new', target, 30000, true), null,
       'an unknown reason keeps the raw-reason line');
     assert.deepStrictEqual([1, 2, 3, 4, 5, 9].map(relay.noWorkRetryDelayMs), [30000, 60000, 120000, 240000, 300000, 300000]);
+    // hivecommons/hive#26265: the hive's retry_after_s replaces the backoff,
+    // bounded both ways; absent or malformed, the relay keeps its own cadence.
+    assert.deepStrictEqual(
+      [{ retry_after_s: 30 }, { retry_after_s: 1 }, { retry_after_s: 9999 }, {}, { retry_after_s: 'soon' }, { retry_after_s: -5 }, null].map(relay.hubRetryHintMs),
+      [30000, 5000, 300000, 0, 0, 0, 0]);
   } finally { teardown(relay); }
 });
 
@@ -25916,6 +26038,86 @@ test('#22607 relay context: a hub socket event wins over the current task; the t
     relay.__setConsoleStartupPhase(true);
     assert.deepStrictEqual(relay.__consoleContext(), { startup: true });
     assert.ok(relay.RELAY_CAPABILITIES.includes('console_diagnostics_v1'));
+  } finally { teardown(relay); }
+});
+
+// ---------------------------------------------------------------------------
+// Own GitHub credential declaration (hivecommons/hive#26397).
+//
+// A relay started without GH_TOKEN — a supported state — runs with a git
+// credential helper that answers an empty password, so a fix-pr the hub
+// expects its login to push is refused ("Invalid username or token") and the
+// run is thrown away. Such a relay must SAY so, as no_own_github_credential_v1,
+// so the hub lends the rework a push key or leaves it queued for a relay that
+// can push. These pin the probe and every direction of the declaration: the
+// helper's empty password, a helper holding a token, a token env, and the
+// cannot-tell case (no helper — a local-mode relay whose host credential
+// store is not the relay's to inspect).
+// ---------------------------------------------------------------------------
+
+test('#26397 a git credential helper with an empty password declares no credential of its own', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'own-cred-empty-'));
+  try {
+    const helper = path.join(dir, 'git-credential-hive');
+    fs.writeFileSync(helper,
+      '#!/bin/sh\n' +
+      'case "$1" in\n' +
+      '  get)\n' +
+      '    echo "protocol=https"\n' +
+      '    echo "host=github.com"\n' +
+      '    echo "username=x-access-token"\n' +
+      '    echo "password="\n' +
+      '    ;;\n' +
+      'esac\n');
+    // loadRelay restores process.env after the load, so the probe is handed
+    // the same environment the relay loaded with.
+    const env = { HIVE_GIT_CREDENTIAL_HELPER: helper };
+    const relay = loadRelay({ backend: 'copilot', env });
+    try {
+      assert.strictEqual(relay.ownsGitHubCredential(env), false);
+      assert.ok(relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'),
+        `the relay must declare it holds no credential: ${JSON.stringify(relay.RELAY_CAPABILITIES)}`);
+      assert.ok(relay.detectCapabilities().relay_capabilities.includes('no_own_github_credential_v1'),
+        'the declaration must reach the hub in auth_response capabilities');
+    } finally { teardown(relay); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#26397 a helper holding a token declares nothing', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'own-cred-token-'));
+  try {
+    const helper = path.join(dir, 'git-credential-hive');
+    fs.writeFileSync(helper, '#!/bin/sh\necho "password=ghp_exampletoken"\n');
+    // loadRelay restores process.env after the load, so the probe is handed
+    // the same environment the relay loaded with.
+    const env = { HIVE_GIT_CREDENTIAL_HELPER: helper };
+    const relay = loadRelay({ backend: 'copilot', env });
+    try {
+      assert.strictEqual(relay.ownsGitHubCredential(env), true);
+      assert.ok(!relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'),
+        `a relay with a credential must not declare otherwise: ${JSON.stringify(relay.RELAY_CAPABILITIES)}`);
+    } finally { teardown(relay); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#26397 a token in the environment counts as a credential even without a helper', () => {
+  const env = { GH_TOKEN: 'ghp_exampletoken' };
+  const relay = loadRelay({ backend: 'copilot', env });
+  try {
+    assert.strictEqual(relay.ownsGitHubCredential(env), true);
+    assert.ok(!relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'));
+  } finally { teardown(relay); }
+});
+
+test('#26397 no helper and no token env is cannot-tell, never a declaration', () => {
+  // loadRelay pins HIVE_GIT_CREDENTIAL_HELPER at a path that does not exist,
+  // so the default posture of every other test in this file is also
+  // "cannot tell" — this pins that that silence is not a declaration.
+  const relay = loadRelay({ backend: 'copilot' });
+  try {
+    assert.strictEqual(relay.ownsGitHubCredential({ HIVE_GIT_CREDENTIAL_HELPER: path.join(relay.__tmpDir, 'no-git-credential-helper') }), null);
+    assert.ok(!relay.RELAY_CAPABILITIES.includes('no_own_github_credential_v1'),
+      `a relay that cannot tell must not declare: ${JSON.stringify(relay.RELAY_CAPABILITIES)}`);
   } finally { teardown(relay); }
 });
 
@@ -27735,4 +27937,138 @@ test('a dropped parked task has its own checkout swept (#24846 H14)', () => {
     assert.ok(after.some(c => c.startsWith(`git -C ${checkout} stash push --include-untracked -m hive leftover pk-ws-3`)),
       `the dropped parked task's tree is swept; got ${JSON.stringify(after)}`);
   } finally { console.log = log; teardown(t.relay); fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
+// ── Pull-request open permission asks (hivecommons/hive#26375) ───────────────
+//
+// A relay worker's `gh pr create` asks the hive for permission first: the
+// wrapper drops a request file, the relay asks the hub (pr_open_ask) and the
+// hub answers from the claim it holds. These pin the relay's half — the ask
+// frame, the seq-correlated answer, and the unreachable-hive rule: an
+// unreachable hive is not permission for a worker whose claim has lapsed.
+
+test('pr open ask: the hub answer reaches the wrapper result, correlated by seq (#26375)', async () => {
+  const t = pauseTestRelay();
+  try {
+    t.auth([t.relay.PR_OPEN_ASK_CAP]);
+    t.relay.setCurrentTask({ task_id: 'ct-ask-1', task_gen: 4, kind: 'issue', repo: 'org/a', number: 8, _hub: t.hub });
+    const answer = t.relay.answerPrAsk('org/a', 8);
+    const ask = t.sent.find(m => m.type === 'pr_open_ask');
+    assert.ok(ask, 'the ask frame must be sent to the hub that owns the task');
+    assert.strictEqual(ask.task_id, 'ct-ask-1');
+    assert.strictEqual(ask.task_gen, 4);
+    assert.strictEqual(ask.repo, 'org/a');
+    assert.strictEqual(ask.number, 8);
+    // A result for another seq is dropped, the matching one resolves the ask.
+    t.relay.handleMessage(JSON.stringify({ type: 'pr_open_ask_result', seq: ask.seq + 1000, allowed: true }), t.hub);
+    t.relay.handleMessage(JSON.stringify({ type: 'pr_open_ask_result', seq: ask.seq, allowed: false, reason: 'no live hive claim' }), t.hub);
+    assert.deepStrictEqual(await answer, { allowed: false, reason: 'no live hive claim' });
+  } finally { teardown(t.relay); }
+});
+
+test('pr open ask: a task the relay no longer holds is refused without asking the hub (#26375)', async () => {
+  const t = pauseTestRelay();
+  try {
+    t.auth([t.relay.PR_OPEN_ASK_CAP]);
+    t.relay.setCurrentTask(null);
+    const answer = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(answer.allowed, false);
+    assert.match(answer.reason, /no live task/);
+    assert.ok(!t.sent.some(m => m.type === 'pr_open_ask'), 'nothing to ask about: no frame must leave');
+
+    // A task on another issue is not permission for this one either.
+    t.relay.setCurrentTask({ task_id: 'ct-ask-2', task_gen: 1, kind: 'issue', repo: 'org/a', number: 9, _hub: t.hub });
+    const other = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(other.allowed, false);
+    assert.match(other.reason, /no live task/);
+  } finally { teardown(t.relay); }
+});
+
+test('pr open ask: an unreachable hive is not permission once the claim must have lapsed (#26375)', async () => {
+  const t = pauseTestRelay();
+  try {
+    // A hub that does not advertise the capability cannot be asked; the
+    // relay decides from what it knows.
+    t.auth(['task_release_v1']);
+    t.relay.setCurrentTask({ task_id: 'ct-ask-3', task_gen: 1, kind: 'issue', repo: 'org/a', number: 8, _hub: t.hub });
+    // Hub heard from within the lease window: the claim is still re-adoptable.
+    t.hub.lastPong = Date.now() - 60 * 1000;
+    const fresh = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(fresh.allowed, true, 'a brief outage must not block the create');
+    // Hub silent for longer than the hub-side lease TTL: the claim has
+    // lapsed and the relay refuses on its own.
+    t.hub.lastPong = Date.now() - t.relay.HUB_LEASE_TTL_MS - 60 * 1000;
+    const lapsed = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(lapsed.allowed, false);
+    assert.match(lapsed.reason, /unreachable/);
+    assert.match(lapsed.reason, /lapsed/);
+    assert.ok(!t.sent.some(m => m.type === 'pr_open_ask'), 'a hub without the capability is never asked');
+  } finally { teardown(t.relay); }
+});
+
+test('pr open ask: an ask directory another user could have pre-created is not a channel (#26388 review)', async () => {
+  const root = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'pr-ask-'));
+  const t = pauseTestRelay({ env: { HIVE_PR_ASK_DIR: path.join(root, 'ask') } });
+  try {
+    t.auth([t.relay.PR_OPEN_ASK_CAP]);
+    t.relay.setCurrentTask({ task_id: 'ct-ask-4', task_gen: 1, kind: 'issue', repo: 'org/a', number: 8, _hub: t.hub });
+    const dir = t.relay.PR_ASK_DIR;
+    // A directory this relay owns with mode 700 is a channel.
+    assert.strictEqual(t.relay.prAskDirUsable(dir), true, 'a fresh 700 directory owned by this uid must be usable');
+    // A world-writable one — what mkdirSync's mode cannot fix when another
+    // local user pre-created the predictable /tmp name — is not.
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o777);
+    assert.strictEqual(t.relay.prAskDirUsable(dir), false, 'a world-writable directory must be refused');
+    fs.writeFileSync(path.join(dir, 'ask-1-1.json'), JSON.stringify({ repo: 'org/a', number: 8, pid: 1, at: 1 }) + '\n');
+    await t.relay.scanPrAskDir();
+    assert.ok(!t.sent.some(m => m.type === 'pr_open_ask'), 'an unusable ask directory must not be scanned');
+    assert.ok(fs.existsSync(path.join(dir, 'ask-1-1.json')), 'the ask file must be left for nobody to answer');
+    // A symlink to a plausible directory is not a channel either.
+    const real = path.join(path.dirname(dir), 'real');
+    fs.mkdirSync(real, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o700); // restore so rm below can remove it
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.symlinkSync(real, dir);
+    assert.strictEqual(t.relay.prAskDirUsable(dir), false, 'a symlinked directory must be refused');
+  } finally { teardown(t.relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('pr open ask: one ask file is answered once while the hub round-trip is in flight (#26388 review)', async () => {
+  const root = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'pr-ask-'));
+  const dir = root;
+  const t = pauseTestRelay({ env: { HIVE_PR_ASK_DIR: path.join(dir, 'ask') } });
+  try {
+    t.auth([t.relay.PR_OPEN_ASK_CAP]);
+    t.relay.setCurrentTask({ task_id: 'ct-ask-5', task_gen: 2, kind: 'issue', repo: 'org/a', number: 8, _hub: t.hub });
+    const askDir = t.relay.PR_ASK_DIR;
+    fs.mkdirSync(askDir, { recursive: true, mode: 0o700 });
+    const askFile = path.join(askDir, 'ask-9-9.json');
+    fs.writeFileSync(askFile, JSON.stringify({ repo: 'org/a', number: 8, pid: 4242, at: Math.floor(Date.now() / 1000) }) + '\n');
+    // Two scans overlap while the first still awaits the hub's answer (the
+    // poll interval is far shorter than the hub round-trip): the second must
+    // not read the same request again.
+    const first = t.relay.scanPrAskDir();
+    const second = t.relay.scanPrAskDir();
+    await second;
+    const asks = t.sent.filter(m => m.type === 'pr_open_ask');
+    assert.strictEqual(asks.length, 1, `one ask must reach the hub, got ${asks.length}`);
+    assert.strictEqual(asks[0].task_id, 'ct-ask-5');
+    // The hub's answer resolves the in-flight ask; the result lands beside
+    // the (removed) request file for the wrapper to read.
+    t.relay.handleMessage(JSON.stringify({ type: 'pr_open_ask_result', seq: asks[0].seq, allowed: false, reason: 'no live hive claim' }), t.hub);
+    await first;
+    const answer = JSON.parse(fs.readFileSync(`${askFile}.result`, 'utf8'));
+    assert.deepStrictEqual(answer, { allowed: false, reason: 'no live hive claim' });
+    assert.ok(!fs.existsSync(askFile), 'the answered request file must be removed');
+    // A later scan sweeps an orphaned result only by age: a fresh one stays
+    // for its wrapper, one older than the sweep window goes.
+    await t.relay.scanPrAskDir();
+    assert.ok(fs.existsSync(`${askFile}.result`), 'a fresh result must stay for its wrapper');
+    const old = path.join(askDir, 'ask-8-8.json.result');
+    fs.writeFileSync(old, '{"allowed":true}\n');
+    fs.utimesSync(old, new Date(Date.now() - 2 * 60 * 1000), new Date(Date.now() - 2 * 60 * 1000));
+    await t.relay.scanPrAskDir();
+    assert.ok(!fs.existsSync(old), 'an orphaned result older than the sweep window must go');
+  } finally { teardown(t.relay); fs.rmSync(root, { recursive: true, force: true }); }
 });

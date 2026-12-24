@@ -287,7 +287,8 @@ same-repo closing claims also emit `CoveredBy` facts on `opened`, `reopened`,
 `edited` and `ready_for_review`, moving those issues to `040-covered-by-pr`.
 This runs in the background with a two-minute timeout and can read issues
 and write labels; the zero-call cost above applies only to the ledger and
-snapshot work. External PRs and non-closing references remain the stage
+snapshot work. Draft and `do-not-merge` PRs (never-merge claims) emit no `CoveredBy` facts and
+cover nothing for preemption. External PRs and non-closing references remain the stage
 sweep's responsibility. See `coverIssuesForWebhookPR` in
 `src/pkg/github/webhook_pr_claims.go`.
 
@@ -324,6 +325,7 @@ These are the acceptance criteria of #13373 and the tests that hold them.
 | **Own mutation visible before the next read** | write-through | `src/pkg/forgestate/writethrough.go:38` |
 | **Freshness bound before irreversible actions** | merge, close, claim and kick re-read an item older than `DecisionFreshnessBound` (`60s`) and refuse outright while the repo's share is stale (`irreversible action deferred`) | `src/pkg/github/decision_freshness.go:15`, `src/pkg/forgestate/store.go:334` |
 | **Startup gate** | the first governor decision pass waits for a full reconcile of every repo (`WaitReady`); a cold cache whose fetch failed is published stale, never empty | `src/pkg/forgestate/store.go:320` |
+| **A restart restores the patched snapshot** | `last-actionable.json` is what a starting process serves until its first reconcile finishes. A reconcile pass writes it, and so does every webhook patch and PR-claim filter, at most once per 15 s (`snapshotPatchPersistDelay`) however many deliveries land in the window. The file therefore trails the served snapshot by seconds instead of by a reconcile interval, and a PR that merged or an issue that closed before the restart does not return as an open row after it ([#26000](https://github.com/hivecommons/hive/issues/26000)). Both writers take one lock and the patch write-back reads the stored snapshot under it, so it never leaves the file on an older listing than a reconcile pass just wrote | `src/cmd/hive/eval_cycle_source.go` (`snapshotPatcher`, `writeStoredActionable`) |
 | **Drift detection** | each reconcile diffs cache vs API into `forgestate_drift`; above `drift_threshold` the repo's reconcile interval shortens (the dashboard warning of #13373 follows once a reader wires the metric) | `src/pkg/forgestate/reconcile.go:58`, `src/pkg/forgestate/metrics.go:13` |
 | **Provenance** | tracker rows carry `fetched_at` and source (`webhook` / `reconcile`); the overview shows `stale · as of HH:MM` instead of zeros | [operator-reference.md](operator-reference.md#polling-cadence-vs-webhook-patch-vs-reconcile) |
 

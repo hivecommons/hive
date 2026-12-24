@@ -81,7 +81,7 @@ func TestOverlayFreshStatsIsInertWithoutACollector(t *testing.T) {
 func TestOverlayFreshStatsOmitsCachedDescriptionWhenCollectTimesOut(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	payload := &HeartbeatPayload{HiveID: "cached", DashboardURL: "https://cached", Description: new("Stale description")}
+	payload := &HeartbeatPayload{HiveID: "cached", DashboardURL: "https://cached", Description: new("Stale description"), Charter: new("Stale charter")}
 	// Use the wedged collector; heartbeatFreshStatsTimeout bounds the wait.
 	overlayFreshStatsAfterCollectTimeout(context.Background(), payload, nil2Logger(), func() *HeartbeatPayload {
 		<-release
@@ -92,6 +92,9 @@ func TestOverlayFreshStatsOmitsCachedDescriptionWhenCollectTimesOut(t *testing.T
 	}
 	if payload.Description != nil {
 		t.Fatal("timed-out collection must omit the cached description")
+	}
+	if payload.Charter != nil {
+		t.Fatal("timed-out collection must omit the cached charter")
 	}
 }
 
@@ -105,6 +108,7 @@ func TestOverlayFreshStatsReplacesOnlyCarriedSections(t *testing.T) {
 			Health:          health,
 			ACMMLevel:       4,
 			Description:     new(""),
+			Charter:         new(""),
 			NoCadenceAgents: noCadence,
 		}
 	})
@@ -119,6 +123,9 @@ func TestOverlayFreshStatsReplacesOnlyCarriedSections(t *testing.T) {
 	}
 	if payload.Description == nil || *payload.Description != "" {
 		t.Fatal("fresh collection must carry an explicit empty description to clear the registry")
+	}
+	if payload.Charter == nil || *payload.Charter != "" {
+		t.Fatal("fresh collection must carry an explicit empty charter to clear the registry")
 	}
 	if len(payload.NoCadenceAgents) != 1 || payload.NoCadenceAgents[0] != "agent-a" {
 		t.Fatalf("no-cadence agents = %+v, want the fresh list", payload.NoCadenceAgents)
