@@ -63,10 +63,10 @@ import (
 //
 // Deliberately out of scope: a paused or parked task (the pause and park
 // clocks hold those to the hive's maximum hold and release them there), a
-// PR-held claim (the PR sweep owns it), a human's or an agent's claim (a
-// person's claim is never overridden behind their back; an agent's liveness is
-// the runtime's to answer), and a holder whose connection is not working the
-// item (the liveness reaper owns that case).
+// PR-held claim (the PR sweep owns it), a human's claim (never overridden
+// behind their back; the row asks about it), and a holder whose connection is not working the
+// item (the liveness reaper owns that case). A hive agent's claim has the same
+// window under a rule of its own (releaseQuietAgentClaim).
 
 // claimReleaseReasonNoEvidence is the ledger release reason recorded when the
 // no-evidence window runs out. It is not an expiry, so OnReleased posts the
@@ -221,8 +221,8 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		// and the reclaim cooldown keeps this holder off the item while every
 		// other contributor may take it at once.
 		h.bookReleaseCooldownKey(key)
+		// In the simple workflow this counts the turn instead.
 		h.bookReclaimCooldownAt(c.HolderID, key, now)
-		h.simpleBookVanishedTurn(key, now)
 		for _, tgt := range targets {
 			// Clear the task slot and bump the assignment generation under
 			// the connection lock, so the worker is fenced off the item even

@@ -1,1 +1,0 @@
-- Pull requests merged by Tide or a person no longer stay in the merge train's base-refresh line for hours, and a front whose time is up gives the refresh slot back on the next lane pass instead of when somebody asks for it, so approved pull requests waiting for the slot get their turn ([#26647](https://github.com/hivecommons/hive/issues/26647)).

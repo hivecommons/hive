@@ -126,11 +126,8 @@ func (s *Server) releaseQuietLaneClaim(store *clankerLaneClaimStore, role, repo 
 		return false
 	}
 	status, _, _ := store.ReleaseWithOutcome(role, repo, number, holder, "abandoned", claimReleaseReasonLaneQuiet, "")
-	if status != "released" {
-		return false
-	}
-	h.simpleBookVanishedTurn(c.Key(), now)
-	return true
+	// The turn was counted when the lane handed the issue out.
+	return status == "released"
 }
 
 // releaseQuietAgentClaim ends one of the hive's own agents' claims on an issue
@@ -138,7 +135,7 @@ func (s *Server) releaseQuietLaneClaim(store *clankerLaneClaimStore, role, repo 
 // saw it make (a claim, a start comment, a pull request), which renews the
 // claim, or a commit that names the issue.
 func (h *ContributeWSHub) releaseQuietAgentClaim(ledger *claims.Ledger, c claims.Claim, window time.Duration, now time.Time) bool {
-	if now.Sub(ledger.LastRenewed(c)) < window || h.claimWorkEvidence(c) {
+	if now.Sub(c.LastRenewed()) < window || h.claimWorkEvidence(c) {
 		return false
 	}
 	if _, covered := h.agentCoveringPR(c); covered || h.claimForgeWork(c, window, now) || !ledger.ForceReleaseClaim(c, "", claimReleaseReasonNoEvidence) {

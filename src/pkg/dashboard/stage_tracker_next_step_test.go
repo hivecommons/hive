@@ -73,6 +73,7 @@ func TestStageTrackerNextStepStuck(t *testing.T) {
 		{"withheld for a person", withheld(withheldReasonHumanOnly), nextStepWithheld},
 		{"a pause that ends by itself", withheld(withheldReasonCooldown), ""},
 		{"in flight", withheld(withheldReasonInFlight), ""},
+		{"a person just claimed it", withheld(withheldReasonHumanClaim), ""},
 		{"owner grace, fresh", func(it *StageTrackerItem) {
 			withheld(contributorAdmissionReasonOwnerGrace)(it)
 			it.CreatedAt = nextStepAgo(5 * time.Minute)

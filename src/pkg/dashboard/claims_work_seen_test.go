@@ -283,3 +283,52 @@ func TestAgentClaimIsKeptByItsCommitsNotTheHivesComments(t *testing.T) {
 		})
 	}
 }
+
+// One quiet worker is one turn, through the real release paths: the owner is
+// told two workers left an issue only when two did.
+func TestOneQuietWorkerIsOneTurn(t *testing.T) {
+	stubClaimTimeline(t, func(time.Time) ([]ghpkg.IssueEvent, error) { return nil, nil })
+	window := config.DefaultClaimNoEvidenceRelease
+	count := func(s *Server, repo string, n int) int {
+		rec, _ := s.contributeHub.stageStoreOrShared().Get(stagelabels.Key(repo, n))
+		return rec.ReworkRequeue.Count
+	}
+	t.Run("relay", func(t *testing.T) {
+		t0 := time.Now()
+		now := t0.Add(window + time.Minute)
+		hub, s, _, _ := evidenceHub(t, 24491, t0, now)
+		simpleMode(s, true)
+		hub.stageStore = stagelabels.NewStore("", nil)
+		s.stageStore = hub.stageStore
+		hub.stageStore.Observe(stagelabels.Key("myorg/repo1", 24491), stagelabels.Claimed, "")
+		setStatusIssues(s, intgIssue(24491, "x", "someone", nil))
+		if n := hub.releaseEvidencelessClaims(now); n != 1 {
+			t.Fatalf("released %d claims, want 1", n)
+		}
+		if n := count(s, "myorg/repo1", 24491); n != 1 {
+			t.Fatalf("one worker counted as %d turns", n)
+		}
+	})
+	t.Run("lane worker", func(t *testing.T) {
+		s := newQueueServer(t, statusWith("acme/repo", map[string]any{"number": float64(1), "title": "x"}))
+		simpleMode(s, true)
+		s.deps.Config.Agents = map[string]config.AgentConfig{"scanner": {Role: "scanner", Enabled: true}}
+		s.stageStore = stagelabels.NewStore("", nil)
+		s.contributeHub.stageStore = s.stageStore
+		s.stageStore.Observe(stagelabels.Key("acme/repo", 1), stagelabels.Actionable, "")
+		store := s.clankerLaneClaims()
+		clock := time.Now()
+		store.now = func() time.Time { return clock }
+		store.Claim("scanner", "acme/repo", 1, string(clankerLaneIssues), "bob#w1")
+		s.simpleLaneClaimed(context.Background(), "acme/repo", 1, clock)
+		for end := clock.Add(window); clock.Before(end); clock = clock.Add(store.claimTTL() / 2) {
+			store.Renew("scanner", "acme/repo", 1, "bob#w1")
+		}
+		if !s.releaseQuietLaneClaim(store, "scanner", "acme/repo", 1, "bob#w1") {
+			t.Fatal("the quiet claim was kept")
+		}
+		if n := count(s, "acme/repo", 1); n != 1 {
+			t.Fatalf("one worker counted as %d turns", n)
+		}
+	})
+}

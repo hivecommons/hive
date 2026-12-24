@@ -59,8 +59,8 @@ func TestIssueHolds_HumanClaimedIssueNotOfferableInQueue(t *testing.T) {
 	for number, want := range map[int]string{1: "bob", 3: "alice"} {
 		key := "myorg/repo1#" + itoa(number)
 		item, ok := findWithheld(snap.withheld, key)
-		if !ok || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, want) {
-			t.Fatalf("withheld row for %s = %+v (found %v), want in_flight naming %q", key, item, ok, want)
+		if !ok || item.Reason != withheldReasonHumanClaim || !strings.Contains(item.Detail, want) {
+			t.Fatalf("withheld row for %s = %+v (found %v), want human_claim naming %q", key, item, ok, want)
 		}
 	}
 }
@@ -145,8 +145,8 @@ func TestIssueHolds_RefusedAtCommitRecordsPersonsClaim(t *testing.T) {
 		}
 	}
 	item, found := findWithheld(snap.withheld, "myorg/repo1#1")
-	if !found || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, "clubanderson") {
-		t.Fatalf("withheld row for #1 = %+v (found %v), want in_flight naming clubanderson", item, found)
+	if !found || item.Reason != withheldReasonHumanClaim || !strings.Contains(item.Detail, "clubanderson") {
+		t.Fatalf("withheld row for #1 = %+v (found %v), want human_claim naming clubanderson", item, found)
 	}
 	if _, held := hub.issueHolds("c-other", nil, time.Now())["myorg/repo1#1"]; !held {
 		t.Fatal("assigner would still offer #1 to another contributor")

@@ -463,13 +463,6 @@
     function hamStarKey(item) { return hamNotesKey(item && item.repo, item && item.number); }
     // Pure: is this item starred in `stars` (a Set)?
     function stageTrackerItemStarred(item, stars) { return !!(stars && item && stars.has(hamStarKey(item))); }
-    // Pure: starred rows first, each group keeping its order (stable).
-    function stageTrackerPinStarred(rows, stars) {
-      if (!stars || !stars.size) return rows;
-      const top = [], rest = [];
-      (rows || []).forEach(r => (stageTrackerItemStarred(r, stars) ? top : rest).push(r));
-      return top.concat(rest);
-    }
     function hamStarsLoad() {
       if (!window._hiveUser || _hamStarsLoaded) return;
       _hamStarsLoaded = true;

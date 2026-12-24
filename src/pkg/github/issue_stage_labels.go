@@ -793,6 +793,9 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			res.ClaimedByLapsed++
 			in.Labels = removeIssueLabel(in.Labels, claimedByHumanLabel)
 		}
+		// Taking the label off by hand releases the person's claim it stood
+		// for (hivecommons/hive#25982); the release hook re-derives the stage.
+		client.reconcileRemovedHumanClaimLabel(ctx, in, now, logger)
 		// A decomposed parent is waiting on its children, not on itself
 		// (hivecommons/hive#12857): all closed → close it; any open → it
 		// keeps its stage but is never marked stalled.

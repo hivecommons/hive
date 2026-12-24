@@ -121,6 +121,9 @@ type Claim struct {
 	PRNumber int    `json:"pr_number,omitempty"`
 	// ClaimedAt is when the current holder took the claim.
 	ClaimedAt time.Time `json:"claimed_at"`
+	// RenewedAt is when that holder last renewed it; zero before the first
+	// renewal.
+	RenewedAt time.Time `json:"renewed_at,omitzero"`
 	// ExpiresAt is when the claim lapses unless renewed.
 	ExpiresAt time.Time `json:"expires_at"`
 	// Forced records that the current holder took a same-rank claim with
@@ -586,7 +589,7 @@ func (l *Ledger) claim(req Request, onStart bool) (Result, error) {
 		l.recordAttemptLocked(next)
 		l.recordTrailLocked(key, TrailEntry{Stage: TrailStageClaimed, Role: TrailRoleClaim, Actor: next.Holder, At: claimedAt})
 	case sameHolder(prev, req):
-		prev.ExpiresAt = now.Add(ttl)
+		prev.ExpiresAt, prev.RenewedAt = now.Add(ttl), now
 		prev.PRStarted = prev.PRStarted || req.PRStarted
 		l.claims[key] = prev
 		res = Result{Outcome: OutcomeRenewed, Claim: prev}
@@ -954,6 +957,14 @@ func HumanClaimReason(via, login string) string {
 	return ReasonHumanClaim + ": " + strings.TrimSpace(via) + humanClaimBy + strings.TrimSpace(login)
 }
 
+// HumanClaimLabelRemovedReason renders the release reason for a person's claim
+// that ended because its `hive/claimed-by-human` label was taken off by hand
+// (hivecommons/hive#25982). It is not a HumanClaimReason: nobody claimed
+// anything, so it must never trigger the contributor yank.
+func HumanClaimLabelRemovedReason(by string) string {
+	return ClaimedByHumanLabel + " label removed by " + strings.TrimSpace(by)
+}
+
 // HumanClaimAssignedReason renders the reason for an assignment claim: the
 // assignee holds the issue, the assigner (an owner or maintainer) made the
 // claim. A self-assignment reads "human claim: assigned by andy"; an
@@ -1046,21 +1057,14 @@ type Hold struct {
 	Holder string
 }
 
-// LastRenewed is when c was taken or last renewed, for a claim that runs on its
-// kind's own TTL. A hive agent's claim is renewed only by a sign of work on the
-// issue, so for one this is when that work was last seen.
-func (l *Ledger) LastRenewed(c Claim) time.Time {
-	if l == nil {
-		return c.ClaimedAt
+// LastRenewed is when c was taken or last renewed. A hive agent's claim is
+// renewed only by a sign of work on the issue, so for one this is when that work
+// was last seen.
+func (c Claim) LastRenewed() time.Time {
+	if c.RenewedAt.After(c.ClaimedAt) {
+		return c.RenewedAt
 	}
-	l.mu.Lock()
-	ttl := l.policy.ttlFor(c.Kind, 0)
-	l.mu.Unlock()
-	at := c.ExpiresAt.Add(-ttl)
-	if at.Before(c.ClaimedAt) {
-		return c.ClaimedAt
-	}
-	return at
+	return c.ClaimedAt
 }
 
 // Holds returns a snapshot of the claims that exclude other workers. An empty

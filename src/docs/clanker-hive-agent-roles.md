@@ -462,7 +462,8 @@ pull request, a tracker or owner-only issue, a cooldown, an issue the
 operator parked with a queue hold (`operator_hold`), a repository the
 contributor rules refuse — move an item out of `items` and into `withheld`,
 each row carrying `repo`, `number`, `reason` (the ladder's code, e.g.
-`open_pr_claim`, `tracker`, `in_flight`), `filtered` (the
+`open_pr_claim`, `tracker`, `in_flight`, `human_claim` for an issue a
+person has claimed), `filtered` (the
 `task_unavailable.filtered` key a relay already prints for the same
 refusal, e.g. `claimed_by_pr`, `excluded`), `short` ("covered by #152",
 "tracker", "claimed by @Karibhou") and `detail`, together with the evidence
@@ -962,6 +963,14 @@ status is one of:
   newer review asks for changes, the pull request starts to conflict with its
   base, or its checks settle with a different result, and it ends on its own
   while the pull request still needs work (see the `no_work_needed` outcome).
+  An issue the listing withholds because a person has
+  claimed it (`human_claim`) or because an open pull request already covers
+  it (`open_pr_claim`, `open_pr_linked`, `covering_pr_stalled`) answers
+  `not_in_lane` with that `withheld_reason` too, so a worker cannot start a
+  second fix for it. Neither check looks at whose login holds the claim or
+  opened the pull request: a person and a worker can share one login. The
+  worker that already holds the item is renewing and is not refused for the
+  pull request it opened itself.
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone
@@ -1822,7 +1831,12 @@ with its `ready`; a relay that closes or is handed work stops counting at
 once. A `ready` with `fix_only` — the steady state of a relay that has used
 up its task batch — is an ask for rework only: its contributor waits on
 rework alone, so only a rework item can be reserved for it, and its queued
-fixes are filtered by whose turn it is like any other hand-out. A lane worker
+fixes are filtered by whose turn it is like any other hand-out. A reviewer
+relay's `ready` is an ask on the reviewer lane for heads in repositories its
+repository scope and its `review.external_verdicts` grant cover; a head kept
+for another reviewer is passed over, and a head kept for its own author is
+released when that author's relay asks and cannot take it
+([#26271](https://github.com/hivecommons/hive/issues/26271)). A lane worker
 asks when it lists the lane with its `instance`
 (`bin/scanner-worker.sh` sends `instance` and `sources` on its idle poll,
 `bin/reviewer-farm.sh` sends `instance` alone on the reviewer lane); a
@@ -1918,8 +1932,9 @@ a login with one or two farm workers is no longer outrun by a login with many.
 A reviewer login waits only for heads in repositories its verdict grant
 covers, and a review is never kept for the pull request's author (its own PR
 is withheld from it, so a turn reserved for it is released by its next
-listing or by the turn bound). The websocket path (`offerClankerReviewTask`,
-a relay holding the reviewer role) is not rotated yet; see the same issue.
+listing, by a decline from the relay, or by the turn bound). The websocket
+path (`offerClankerReviewTask`, a relay holding the reviewer role) rotates the
+same way, under the same `contribute.contributor_round_robin` setting.
 
 What a worker's row in All agents holds is decided by the lane claim
 ledger, not by its last heartbeat: `GET /api/clankers/roster` pairs each

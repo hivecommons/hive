@@ -59,6 +59,7 @@ const nextStepUnplacedAfter = 2 * time.Hour
 var nextStepSelfEnding = []string{
 	contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked, contributorAdmissionReasonIssueClaim,
 	contributorAdmissionReasonClosesOnNextRun, contributorAdmissionReasonDependencyUnknown,
+	withheldReasonHumanClaim, // the Claimed column asks about it once its window is over
 	withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonCooldown, withheldReasonFailureCooldown, filterReclaimCooldown,
 	withheldReasonRepoUnmintable, withheldReasonLiveGate, withheldReasonSettledAfterPush, withheldReasonRoleMismatch, filterCIPressure,
 }
