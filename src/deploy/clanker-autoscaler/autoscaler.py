@@ -789,9 +789,16 @@ def clamp(value, lo, hi):
     return max(lo, min(hi, value))
 
 
+def role_band(cfg):
+    """The role's configured band, with a hard never-zero floor: the one
+    place the min/max the log lines name and the clamp apply come from."""
+    return max(cfg["min"], MIN_REPLICAS), max(cfg["max"], MIN_REPLICAS)
+
+
 def clamp_role(value, cfg):
     """Clamp to the role's configured band, with a hard never-zero floor."""
-    return clamp(value, max(cfg["min"], MIN_REPLICAS), max(cfg["max"], MIN_REPLICAS))
+    lo, hi = role_band(cfg)
+    return clamp(value, lo, hi)
 
 
 def busy_workers(sig, role):
@@ -815,8 +822,8 @@ def want_with_busy(cfg, busy, demand):
 def decision_note(cfg, busy, want):
     """The numbers a decision line names: busy, wanted, and the band both are
     held in."""
-    return "busy=%d; want=%d; min=%d; max=%d" % (
-        busy, want, max(cfg["min"], MIN_REPLICAS), max(cfg["max"], MIN_REPLICAS))
+    lo, hi = role_band(cfg)
+    return "busy=%d; want=%d; min=%d; max=%d" % (busy, want, lo, hi)
 
 
 def want_for(role, sig):

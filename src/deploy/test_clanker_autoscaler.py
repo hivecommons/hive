@@ -818,7 +818,7 @@ class BusyWorkersAreDemand(Harness):
         self.assertIn("busy=0; want=9", reason)
 
 
-
+class FreshServiceAccountToken(unittest.TestCase):
     """Projected service-account tokens are time-bound (about an hour); the
     kubelet refreshes the mounted file. A token read once at start would send
     an expired credential and the API server would answer 401 to every call
