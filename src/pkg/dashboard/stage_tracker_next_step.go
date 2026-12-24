@@ -103,7 +103,7 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 		return stuck(nextStepParked, "Parked until a person decides")
 	case it.OpenChildren > 0 || nextStepTrackerRefusal(it.Withheld):
 		return stuck(nextStepTracker, nextStepTrackerWhy(it))
-	case it.Stage == stagelabels.Excluded.Number() || it.Bucket == repoWorkBucketFiltered:
+	case it.Stage == stagelabels.Excluded.Number() || it.Stage == 0 && it.Bucket == repoWorkBucketFiltered:
 		return stuck(nextStepFiltered, "The hive's filters leave this issue out")
 	case it.Withheld != nil && it.Withheld.Reason == contributorAdmissionReasonOwnerGrace:
 		if !settled {
@@ -112,7 +112,8 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 		return stuck(nextStepWithheld, "Still waiting out its owner's grace")
 	case it.Withheld != nil && !slices.Contains(nextStepSelfEnding, it.Withheld.Reason):
 		return stuck(nextStepWithheld, "Offered to nobody: "+it.Withheld.Short)
-	case it.Stage == 0 && settled:
+	case it.Stage == 0 && it.Bucket != "" && settled:
+		// Without a bucket it is in the actionable set: already on offer.
 		return stuck(nextStepUnplaced, "Open for "+formatSinceWords(now.Sub(*it.CreatedAt))+" and the hive has not placed it")
 	}
 	return nil
@@ -144,6 +145,9 @@ func stageTrackerSetNextStep(it *StageTrackerItem, now time.Time, claimStall tim
 		return
 	}
 	it.nextStep = stageTrackerNextStepStuck(*it, now, claimStall)
+	if it.nextStep == nil && stageTrackerNextStepColumn(*it) == simpleStageClaimed {
+		return // somebody is on it: an earlier answer has nothing to add
+	}
 	it.nextStepMoved, it.nextStepAnswer = stageTrackerNextStepAnswer(*it, it.nextStep, now)
 }
 
