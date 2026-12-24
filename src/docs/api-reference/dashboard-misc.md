@@ -34,10 +34,12 @@ refreshing on the new base*, a waiting pull request as *merge train Â· k of n* â
 never as a second queue with its own name.
 
 Every row carries `simple`: `{stage, needs_decision, fact?, marker?, why?,
-approve?, answer?, actions?, pr?}`, its signals settled into one column name and one yes/no
-decision (the Simple view draws only this). `waiting_on_you` equals
+approve?, answer?, actions?, pr?, own?}`, its signals settled into one column name and one yes/no
+decision (the Simple view draws only this). `own` is true on an issue riding `pr` when the
+decision or the marker is the issue's own: its hold, or, when `pr` covers two or
+more issues, its question or its blocker. `waiting_on_you` equals
 `needs_decision`, except that an issue riding its pull request leaves the wait
-to that pull request's row. The top-level `consistency` is `{rows, resolved,
+to that pull request's row unless it is `own`. The top-level `consistency` is `{rows, resolved,
 by_rule}`: how many rows not on hold carried contradicting signals, how many
 contradictions, and the count per rule. A PR row's `first_commit_at?` is when
 its earliest commit was authored, once the stage pass has read its commits, and

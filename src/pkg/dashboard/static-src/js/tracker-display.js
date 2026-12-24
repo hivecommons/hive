@@ -80,11 +80,16 @@
     }
     // Pure: a page-shaped slice of the first `cap` rows with no pager
     // (pages 1) and `more` = the rows that did not fit.
-    function stageTrackerDisplayCapPage(rows, cap) {
+    // weightOf(row), when given, is how many rows an entry stands for: a pull
+    // request group is one line here (its issues are not drawn on a TV), and
+    // the numbers still count its issues.
+    function stageTrackerDisplayCapPage(rows, cap, weightOf) {
       const all = Array.isArray(rows) ? rows : [];
       const n = Math.max(1, Math.floor(Number(cap) || 1));
       const shown = all.slice(0, n);
-      return { rows: shown, page: 1, pages: 1, from: shown.length ? 1 : 0, to: shown.length, total: all.length, size: n, more: all.length - shown.length };
+      const count = list => (weightOf ? list.reduce((sum, r) => sum + weightOf(r), 0) : list.length);
+      const to = count(shown), total = count(all);
+      return { rows: shown, page: 1, pages: 1, from: shown.length ? 1 : 0, to, total, size: n, more: total - to };
     }
     // Pure: the "+N more" footer that replaces the pager on a TV display.
     function stageTrackerDisplayMoreHtml(more) {

@@ -31,13 +31,15 @@ function load(store) {
     document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
     STAGE_TRACKER_ICONS: {}, STAGE_TRACKER_TERMINAL: 110, STAGE_TRACKER_ADOPT_LABEL: 'Adopt',
     stageTrackerIcon: () => '', stageTrackerRefOf: it => it.repo + '#' + it.number,
+    stageTrackerItemKey: it => it.repo + '/' + it.kind + '#' + it.number,
     stageTrackerRegressionHandled: () => false,
     renderStageTracker() {},
   };
   vm.createContext(ctx);
-  for (const file of ['tracker-words-stage', 'tracker-row-acted', 'tracker-waiting', 'tracker-row-simple', 'tracker-people', 'tracker-filter', 'tracker-filter-state', 'tracker-row-render']) {
+  for (const file of ['tracker-words-stage', 'tracker-row-acted', 'tracker-waiting', 'tracker-row-simple', 'tracker-people', 'tracker-filter', 'tracker-filter-state', 'tracker-row-render', 'tracker-pr-group']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js', file + '.js'), 'utf8'), ctx);
   }
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-display.js'), 'utf8').match(/function stageTrackerDisplayCapPage[\s\S]*?\n    \}/)[0], ctx);
   return ctx;
 }
 const app = load();
@@ -245,4 +247,80 @@ test('the direction arrow turns the age order around and leaves rows on hold las
     const held = app.stageTrackerSimpleSort(rows, data.items, dir).map(it => it.simple.marker === 'hold');
     assert.equal(held.indexOf(true), held.length - held.filter(Boolean).length);
   }
+});
+
+// ---- issues fixed by one pull request (tracker-pr-group.js) ----
+// The recorded board, with ten more of its issues fixed by one of its pull
+// requests. The rows are still the issues: the line over them is a heading.
+const grouped = (() => {
+  const items = plain(data.items);
+  const pr = items.find(it => it.kind === 'pr' && it.nested_under && it.simple.stage !== 'Open' && it.simple.marker !== 'hold');
+  const issues = items.filter(it => it.kind === 'issue' && it.repo === pr.repo && !it.simple.pr && !nestedOn(it).length && it.bucket !== 'hive_advisory' && it.bucket !== 'dependency_dashboard' && !it.review_note_of).slice(0, 10);
+  issues.forEach(it => {
+    it.linked_prs = [{ number: pr.number, title: pr.title, stage: pr.stage, drawn_under: pr.nested_under }];
+    it.simple = Object.assign({}, pr.simple, { pr: pr.number, needs_decision: false });
+  });
+  return { items, pr, size: issues.length + 1 };
+})();
+const showGrouped = over => app.stageTrackerVisible(grouped.items, F(over), Object.assign({}, ctx, { items: grouped.items }));
+const foldOf = rows => app.stageTrackerPRGroupFold(rows, app.stageTrackerPRGroups(grouped.items));
+
+test('a group changes no count: its issues are the rows, for every filter', () => {
+  const key = app.stageTrackerItemKey(grouped.pr);
+  for (const over of [{}, { kind: 'issue' }].concat(choices.map(c => c.over))) {
+    const rows = showGrouped(over);
+    const { rows: entries, units } = foldOf(rows);
+    const drawn = entries.flatMap(it => app.stageTrackerPRGroupMembers(it, units));
+    assert.deepEqual(ids(drawn), ids(rows), JSON.stringify(over));
+    const page = app.stageTrackerPage(entries, F(over), it => app.stageTrackerPRGroupMembers(it, units).length);
+    assert.equal(page.total, rows.length, 'the showing line counts the same rows');
+    const unit = [...units.values()].find(u => u.group.key === key);
+    const members = rows.filter(it => it.kind === 'issue' && Number(it.simple.pr) === grouped.pr.number);
+    assert.equal(unit ? unit.issues.length : 0, members.length, 'only the issues that match are drawn');
+    if (unit) assert.equal(unit.group.issues.length, grouped.size, 'the heading still names all of them');
+  }
+  const c = Object.assign({}, ctx, { items: grouped.items });
+  const f = app.stageTrackerLabelFacets(grouped.items, F({}), 0, stars, c);
+  f.stages.forEach(s => assert.equal(showGrouped({ stages: [s.name] }).length, s.count, s.name));
+  assert.equal(f.stages.reduce((n, s) => n + s.count, 0), showGrouped({}).length, 'every issue is in one stage');
+});
+
+test('a group is never split across pages, and the pages still show every row once', () => {
+  const { rows: entries, units } = foldOf(showGrouped({}));
+  const membersOf = it => app.stageTrackerPRGroupMembers(it, units);
+  const weightOf = it => membersOf(it).length;
+  const groupings = {
+    flat: f => app.stageTrackerPage(entries, f, weightOf),
+    person: f => app.stageTrackerGroupPage(app.stageTrackerPersonGroups(entries, { membersOf }), f, weightOf),
+  };
+  for (const [name, pageOf] of Object.entries(groupings)) {
+    const seen = [];
+    let next = 1, last = 1;
+    for (let page = 1; page <= last; page++) {
+      const p = pageOf(F({ size: 25, page }));
+      last = p.pages;
+      const rows = p.rows.map(e => (e.group && !e.kind ? e.item : e)).filter(Boolean).flatMap(membersOf);
+      assert.deepEqual([p.from, p.to], [next, next + rows.length - 1], name);
+      assert.ok(rows.length <= 25, name);
+      assert.equal(p.total, showGrouped({}).length, name);
+      next += rows.length;
+      seen.push(...rows);
+    }
+    assert.deepEqual(ids(seen), ids(showGrouped({})), name);
+  }
+  const wall = app.stageTrackerDisplayCapPage(entries, 5, weightOf);
+  assert.deepEqual([wall.rows.length, wall.to + wall.more, wall.total], [5, showGrouped({}).length, showGrouped({}).length], 'a TV draws a group as one line and counts its issues');
+  assert.deepEqual(plain(app.stageTrackerUnitPages([24, 3, 1, 40, 2], 25)), [
+    { page: 1, from: 1, to: 24 }, { page: 2, from: 25, to: 27 }, { page: 2, from: 28, to: 28 }, { page: 3, from: 29, to: 68 }, { page: 4, from: 69, to: 70 }], 'a group larger than a page has one to itself');
+});
+
+test('a group stands where its first issue sorts, and one starred issue leads it', () => {
+  const sorted = app.stageTrackerSimpleSort(showGrouped({}), grouped.items, 'desc');
+  const { rows: entries, units } = foldOf(sorted);
+  const lead = entries.find(it => units.get(app.stageTrackerItemKey(it))?.group.number === grouped.pr.number);
+  const before = sorted.slice(0, sorted.findIndex(it => Number(it.simple.pr) === grouped.pr.number)).map(id);
+  assert.deepEqual(entries.slice(0, entries.indexOf(lead)).flatMap(it => app.stageTrackerPRGroupMembers(it, units)).map(id).sort(), before.sort());
+  const last = units.get(app.stageTrackerItemKey(lead)).issues.at(-1);
+  const pinned = app.stageTrackerPinStarred(entries, new Set([app.hamStarKey(last)]), it => app.stageTrackerPRGroupMembers(it, units));
+  assert.equal(pinned[0], lead);
 });

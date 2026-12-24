@@ -327,6 +327,38 @@ func TestStageTrackerIssueRidesItsOwnPR(t *testing.T) {
 }
 
 // A decision the resolver has to add carries both answers the row offers.
+// Issues that share a pull request are drawn as lines under it, so each keeps
+// its own question or blocker; an issue alone on its pull request does not.
+func TestStageTrackerIssueKeepsItsOwnAskInAGroup(t *testing.T) {
+	issue := func(number, pr int) StageTrackerItem {
+		return StageTrackerItem{Repo: "acme/api", Number: number, Kind: "issue", Stage: 40, Mirrored: true,
+			LinkedPRs: []StageTrackerLinkedPR{{Number: pr, Stage: 80}}}
+	}
+	first := consistencyPR(80, "passing", "approved")
+	alone := first
+	alone.Number = 8
+	plain, blocked, held, single := issue(3, 7), issue(4, 7), issue(5, 7), issue(6, 8)
+	for _, it := range []*StageTrackerItem{&blocked, &single} {
+		it.Modifiers = []string{"blocked"}
+	}
+	held.Hold = &StageTrackerHold{Pill: "waits for the vendor"}
+	waits := blocked
+	waits.Number, waits.BlockedOnPR = 9, &StageTrackerBlockedOnPR{Repo: "acme/api", Number: 7}
+	resp := consistencyApply(plain, blocked, held, single, waits, first, alone)
+	for i, want := range []struct {
+		marker string
+		own    bool
+	}{{"", false}, {simpleMarkerBlocked, true}, {simpleMarkerHold, true}, {"", false}, {"", false}} {
+		s := resp.Items[i].Simple
+		if s.Marker != want.marker || s.Own != want.own || s.PR == 0 {
+			t.Errorf("issue #%d = %+v, want marker %q own %v", resp.Items[i].Number, s, want.marker, want.own)
+		}
+		if s.Stage != resp.Items[5].Simple.Stage {
+			t.Errorf("issue #%d is at %q, want its pull request's %q", resp.Items[i].Number, s.Stage, resp.Items[5].Simple.Stage)
+		}
+	}
+}
+
 func TestStageTrackerOwedDecisionHasBothAnswers(t *testing.T) {
 	d := decisionForOwed(StageTrackerItem{Kind: "issue"}, "why")
 	for _, action := range []string{decisionActionApprove, decisionActionDelegate} {

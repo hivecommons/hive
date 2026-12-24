@@ -2506,6 +2506,11 @@
       #activity-monitor-panel { padding-left: 0; }
       #activity-monitor-section .ham-row > .ham-row-tools, #activity-monitor-section .ham-sub > .ham-row-tools { left: auto; right: 0; top: 0; width: auto; flex-direction: row; align-items: flex-start; gap: var(--sp-4); z-index: 1; }
       #activity-monitor-section .ham-row > .ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head { padding-right: calc(2 * var(--tap-target) + var(--sp-4) + var(--sp-4)); min-height: var(--tap-target); }
+      #activity-monitor-section .ham-pr-group-issue > .ham-row-head.ham-row-head { padding-right: 0; min-height: 0; }
+      #activity-monitor-section .ham-pr-group .ham-train-chip > .ham-pr-ref { display: inline-flex; flex: 0 0 auto; }
+      #activity-monitor-section .ham-pr-group > .ham-train-head > .ham-train-chip { flex-wrap: wrap; white-space: normal; }
+      #activity-monitor-section .ham-pr-group > .ham-strip-row { overflow: visible; }
+      #activity-monitor-section .ham-pr-group-marks { flex: 0 1 auto; justify-content: flex-start; }
       .ham-decision-acts { gap: var(--sp-4); }
       .ham-decision-act { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-touch); white-space: normal; overflow-wrap: anywhere; }
       #activity-monitor-section .ham-star, #activity-monitor-section .ham-sel, #activity-monitor-section .ham-kebab { width: var(--tap-target); height: var(--tap-target); min-width: var(--tap-target); min-height: var(--tap-target); font-size: var(--tap-glyph); opacity: 1; }
@@ -2649,6 +2654,26 @@
     .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
     .ham-simple-toast-more { font-size: var(--fs-xs); }
     .ham-simple-toast-more > summary { cursor: pointer; }
+    .ham-row.ham-pr-group { --ham-pr-group-inset: var(--sp-5); --ham-pr-group-rail: calc(var(--sp-2) + 2px - var(--sp-5)); padding-left: calc(var(--ham-tab-w) + var(--ham-pr-group-inset)); }
+    .ham-row.ham-pr-group.ham-train { --ham-pr-group-inset: calc(2 * var(--sp-5)); }
+    .ham-row.ham-pr-group.ham-train::after { top: calc(var(--sp-4) + var(--sp-2)); }
+    .ham-row.ham-pr-group.ham-train-last::before { bottom: auto; height: calc(var(--sp-4) + var(--sp-3)); }
+    .ham-pr-group > .ham-train-head { align-items: center; margin-top: 0; padding: 0; font-size: var(--fs-sm); }
+    .ham-pr-group > .ham-train-head .ham-pr-ref { font-size: inherit; color: inherit; vertical-align: bottom; }
+    .ham-pr-group > .ham-strip-row { position: relative; }
+    .ham-pr-group > .ham-train-head::before, .ham-pr-group > .ham-strip-row::before, .ham-pr-group-issue::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
+    .ham-pr-group > .ham-train-head::before { top: 50%; }
+    .ham-pr-group-issue::before { top: 0; bottom: 0; }
+    .ham-pr-group-issue:last-child::before { bottom: 50%; }
+    .ham-pr-group-issue::after { content: ''; position: absolute; left: calc(var(--ham-pr-group-rail) - 3px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent, var(--line-strong)); }
+    .ham-pr-group-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
+    .ham-pr-group-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-1) 0; }
+    .ham-pr-group-issue > .ham-row-tools { display: contents; }
+    .ham-pr-group-issue > .ham-row-head { flex: 1 1 0; align-items: center; gap: var(--sp-2); }
+    .ham-pr-group-issue > .ham-row-tools > :is(.ham-sel, .ham-kebab) { order: 1; }
+    .ham-pr-group-issue > .ham-notes { order: 2; flex: 1 1 100%; }
+    .ham-pr-group-marks { flex: 0 0 auto; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-left: auto; }
+    .ham-star.ham-star-sign { display: inline-flex; align-items: center; justify-content: center; opacity: 1; color: var(--amber); cursor: default; }
     .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) calc(var(--ham-tab-w) + var(--sp-5)); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
     .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-native-rail .ham-native-head { flex-wrap: wrap; padding-left: 0; margin-top: 0; }
@@ -9179,7 +9204,7 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     body.display-density-tv #activity-monitor-native-queue, body.display-density-tv #activity-monitor-head-trains,
     body.display-density-tv #activity-monitor-section .ham-pager,
     body.display-density-tv #activity-monitor-section .ham-head-pr, body.display-density-tv #activity-monitor-section .ham-badges,
-    body.display-density-tv #activity-monitor-section .ham-since, body.display-density-tv #activity-monitor-section [data-ham-sub-key],
+    body.display-density-tv #activity-monitor-section .ham-since, body.display-density-tv #activity-monitor-section [data-ham-sub-key], body.display-density-tv #activity-monitor-section .ham-pr-group-marks,
     body.display-density-tv #activity-monitor-section .cue-event, body.display-density-tv #activity-monitor-section .ham-review-notes { display: none !important; }
     body.display-density-tv #activity-monitor-section .ham-head-cols .ham-seg.ham-head-lead { flex: 1 1 0; }
     body.display-density-tv .ham-display-more { display: block; text-align: center; font-size: var(--fs-md); font-weight: 600; color: var(--muted); }
@@ -31081,7 +31106,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // collapsed }], the primary repo first, then by row count (desc), then
     // by name. cols is the per-column row count (a covered issue rides its
     // furthest PR, as the strip draws it); needs-attention is counted over
-    // the rows. opts: { primary, collapsed: { repo: true }, stages }.
+    // the rows. opts: { primary, collapsed: { repo: true }, stages, membersOf };
+    // membersOf(row) is the rows an entry stands for (a pull request group).
     function stageTrackerGroups(rows, opts) {
       opts = opts || {};
       const by = {};
@@ -31090,11 +31116,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (!by[r]) by[r] = { repo: r, key: STAGE_TRACKER_GROUP_KEY_PREFIX + r, rows: [], count: 0, attention: 0, cols: Array.from({ length: STAGE_TRACKER_PATH.length + 1 }, () => 0), collapsed: !!(opts.collapsed && opts.collapsed[r]) };
         const g = by[r];
         g.rows.push(it);
-        g.count++;
-        if (stageTrackerNeedsAttention(it)) g.attention++;
-        const anchor = stageTrackerSortKey(it, opts.stages || []).anchor;
-        const col = anchor >= STAGE_TRACKER_TERMINAL ? STAGE_TRACKER_PATH.length : STAGE_TRACKER_PATH.indexOf(anchor);
-        if (col >= 0) g.cols[col]++;
+        for (const m of opts.membersOf ? opts.membersOf(it) : [it]) {
+          g.count++;
+          if (stageTrackerNeedsAttention(m)) g.attention++;
+          const anchor = stageTrackerSortKey(m, opts.stages || []).anchor;
+          const col = anchor >= STAGE_TRACKER_TERMINAL ? STAGE_TRACKER_PATH.length : STAGE_TRACKER_PATH.indexOf(anchor);
+          if (col >= 0) g.cols[col]++;
+        }
       }
       const prim = g => stageTrackerIsPrimary(g.repo, opts.primary) ? 0 : 1;
       return Object.keys(by).map(r => by[r]).sort((a, b) => (prim(a) - prim(b)) || (b.count - a.count) || a.repo.localeCompare(b.repo));
@@ -31105,31 +31133,34 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // header alone. total counts every row (so a collapsed group is not
     // reported as filtered out); from/to and the pages run over the rows
     // of expanded groups (shown).
-    function stageTrackerGroupPage(groups, f) {
+    // weightOf(row), when given, is how many rows an entry stands for.
+    function stageTrackerGroupPage(groups, f, weightOf) {
       f = stageTrackerNormalizeFilter(f);
       const flat = [];
       let total = 0;
       for (const g of groups || []) { total += g.count; flat.push({ group: g }); if (!g.collapsed) for (const it of g.rows) flat.push({ group: g, item: it }); }
-      const shown = flat.filter(e => e.item).length;
-      const pages = Math.max(1, Math.ceil(shown / f.size));
+      const entries = flat.filter(e => e.item);
+      const at = weightOf ? stageTrackerUnitPages(entries.map(e => weightOf(e.item)), f.size) : entries.map((e, i) => ({ page: Math.floor(i / f.size) + 1, from: i + 1, to: i + 1 }));
+      const shown = at.length ? at[at.length - 1].to : 0;
+      const pages = at.length ? at[at.length - 1].page : 1;
       const page = Math.min(f.page, pages);
-      const lo = (page - 1) * f.size, hi = page * f.size;
       const rows = [];
       let n = 0, lastHeader = null;
       for (const e of flat) {
         if (!e.item) {
-          // A header sits at the row position its rows start; one exactly
-          // at the page end opens the next page unless this is the last.
-          if (n >= lo && (n < hi || page === pages)) { rows.push(e); lastHeader = e.group; }
+          // A header sits on the page of the next row; past the last row, on
+          // the last page.
+          if ((n < at.length ? at[n].page : pages) === page) { rows.push(e); lastHeader = e.group; }
           continue;
         }
-        if (n >= lo && n < hi) {
+        if (at[n].page === page) {
           if (lastHeader !== e.group) { rows.push({ group: e.group }); lastHeader = e.group; }
           rows.push(e);
         }
         n++;
       }
-      return { rows, page, pages, from: shown ? lo + 1 : 0, to: Math.min(shown, hi), total, shown, size: f.size };
+      const here = at.filter(p => p.page === page);
+      return { rows, page, pages, from: here.length ? here[0].from : 0, to: here.length ? here[here.length - 1].to : 0, total, shown, size: f.size };
     }
     // Group header row: caret toggle, repo chip, owner/repo, row count,
     // needs-attention count and a mini per-column distribution. Keyed
@@ -31851,21 +31882,35 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
     }
+    // Pure: links, by number, to an issue's other open pull requests.
+    function stageTrackerSimpleOtherPRs(item, subject) {
+      return (Array.isArray(item.linked_prs) ? item.linked_prs : []).filter(lp => lp && Number(lp.number) !== Number(subject.number) && stageTrackerLinkedPROpen(lp, item))
+        .map(lp => stageTrackerPRRef(lp.number, lp.url, lp.author_kind || '', lp.author, lp.title, lp.title || '', false));
+    }
     // Line 1: the issue on the left, its PR on the right. Line 2: the title.
     function stageTrackerSimpleHeadHtml(item, subject, ctx, chips) {
       const issue = item.kind === 'issue';
       const slot = issue ? { number: item.number, url: item.url, soft: !!item.claim_reference } : stageTrackerPRIssueSlot(item);
       const base = subject.kind === 'pr' ? subject : null;
-      const others = issue && base ? (Array.isArray(item.linked_prs) ? item.linked_prs : []).filter(lp => lp && Number(lp.number) !== Number(base.number) && stageTrackerLinkedPROpen(lp, item)) : [];
       const chip = (ctx.repoChips ? stageTrackerRepoChipHtml(item.repo, ctx) : '') + (base ? stageTrackerBasePillHtml(base.base_ref, base.number) : '');
       const icon = issue ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico');
       const number = Number(slot.number) || 0;
       const ref = number ? `<a class="ham-ref" href="${esc(slot.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>` : `<span class="ham-title ham-no-issue-t">${esc(slot.text || '')}</span>`;
       const refs = slot.soft ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
       const lead = `<div class="ham-head-main">${icon}${chip}${ref}${refs}</div>`;
-      const link = (pr, title) => stageTrackerPRRef(pr.number, pr.url, pr.author_kind || '', pr.author, pr.title, pr.title || '', title);
-      const links = base ? [link(base, issue)].concat(others.map(lp => link(lp, false))) : [];
+      const links = base ? [stageTrackerPRRef(base.number, base.url, base.author_kind || '', base.author, base.title, base.title || '', issue)].concat(issue ? stageTrackerSimpleOtherPRs(item, base) : []) : [];
       return stageTrackerHeadColsHtml(links, lead, chips, '', stageTrackerTitleHtml(item.title || ''));
+    }
+    // The chevrons and the age, once per row (or per pull request group).
+    function stageTrackerSimpleStripRowHtml(item, subject, state, train, key, open, nowMs) {
+      const age = stageTrackerSimpleAge(subject);
+      const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
+      const words = stageTrackerSimpleWords(state, subject, seated ? train.place : 0);
+      // Is somebody on it? Asked of the PR in progress column alone; the mark
+      // takes the column icon's place, so the words keep their room.
+      const worked = state.stage === STAGE_TRACKER_SIMPLE_PR && typeof stageTrackerWorkLine === 'function';
+      const work = { line: worked ? stageTrackerWorkLine(item, nowMs) : '', mark: worked ? stageTrackerWorkMarkHtml(item, nowMs) : '' };
+      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
     }
     function stageTrackerSimpleRowHtml(item, stages, ctx) {
       ctx = ctx || {};
@@ -31874,20 +31919,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const state = stageTrackerSimpleState(item);
       const key = stageTrackerItemKey(item);
       const open = _stageTrackerSimpleExpanded.has(key);
-      const age = stageTrackerSimpleAge(subject);
-      const train = stageTrackerSimpleTrain(item, stages);
-      const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
-      const words = stageTrackerSimpleWords(state, subject, seated ? train.place : 0);
       const notes = stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       const prKeys = stageTrackerRowPRKeys(item);
-      // Is somebody on it? Asked of the PR in progress column alone; the mark
-      // takes the column icon's place, so the words keep their room.
-      const worked = state.stage === STAGE_TRACKER_SIMPLE_PR && typeof stageTrackerWorkLine === 'function';
-      const work = { line: worked ? stageTrackerWorkLine(item, nowMs) : '', mark: worked ? stageTrackerWorkMarkHtml(item, nowMs) : '' };
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
-        <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(subject, state) + notes)}</div>
-        <div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>
+        <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(state.own ? item : subject, state) + notes)}</div>
+        ${stageTrackerSimpleStripRowHtml(item, subject, state, stageTrackerSimpleTrain(item, stages), key, open, nowMs)}
         ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
       </div>`;
     }
@@ -31934,14 +31971,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // ---- actions and toasts ----
-    // Pure: what a Simple row's button acts on: the item the row speaks for.
+    // Pure: what a Simple row's button acts on: the item the row speaks for,
+    // or the issue itself when the question is its own (simple.own).
     // null when the click did not come from a row that asks for a decision,
     // so the Detailed view's own mapping stands.
     const STAGE_TRACKER_SIMPLE_VERBS = ['decide:approve', 'decide:direction', 'decide:queue-merge', 'decide:merge-now', 'decide:delegate', 'gate:confirm-sentinel'];
     function stageTrackerSimpleActionItems(items, id) {
       if (STAGE_TRACKER_SIMPLE_VERBS.indexOf(id) < 0 || !items.length || !stageTrackerSimpleOn()) return null;
       const rows = _stageTracker && _stageTracker.items;
-      return items.every(it => stageTrackerSimpleState(it).needs_decision) ? items.map(it => stageTrackerSimpleSubject(it, rows)) : null;
+      return items.every(it => stageTrackerSimpleState(it).needs_decision) ? items.map(it => stageTrackerSimpleState(it).own ? it : stageTrackerSimpleSubject(it, rows)) : null;
     }
     const STAGE_TRACKER_SIMPLE_UNREACHABLE = 'could not reach GitHub, try again';
     const STAGE_TRACKER_SIMPLE_FAILED = 'not done, try again';
@@ -32063,7 +32101,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const id = '@' + person;
         if (!by[id]) by[id] = { repo: id, key: STAGE_TRACKER_GROUP_KEY_PREFIX + id, person, rows: [], count: 0, attention: 0, cols: [], collapsed: !!(opts.collapsed && opts.collapsed[id]) };
         by[id].rows.push(it);
-        by[id].count++;
+        by[id].count += opts.membersOf ? opts.membersOf(it).length : 1;
       }
       return Object.keys(by).map(k => by[k]).sort((a, b) => ((a.person ? 0 : 1) - (b.person ? 0 : 1)) || (b.count - a.count) || a.person.localeCompare(b.person));
     }
@@ -33163,13 +33201,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const initial = !Object.keys(old).length && !leaving;
       const diff = stageTrackerRowSetDiff(Object.keys(old), rows.map(r => r.key));
+      // An issue that joined or left a pull request group (r.subs,
+      // tracker-pr-group.js) is still on the board: nothing arrived or left.
+      const subsOf = n => (typeof n.querySelectorAll === 'function' ? Array.from(n.querySelectorAll('.ham-pr-group-issue')) : []).map(s => s.getAttribute('data-ham-sub-key'));
+      const nowDrawn = new Set(rows.flatMap(r => [r.key].concat(r.subs || [])));
+      const wasDrawn = new Set(Object.keys(old).flatMap(k => [k].concat(subsOf(old[k]))));
+      const regrouped = (key, subs, other) => other.has(key) || subs.some(k => other.has(k));
       const entering = diff.added.length, exiting = diff.removed.length;
       const animate = !initial && !opts.suppress && stageTrackerRowMotionOn(opts.effect, opts.hidden, entering + exiting);
       const out = { kept: 0, replaced: 0, entered: 0, exited: 0, deferred: 0 };
       // Departures first, so a departing row holds its place while the rows
       // below it are laid out around it.
       for (const k of diff.removed) {
-        if (k === STAGE_TRACKER_HEADER_KEY) { old[k].remove(); }
+        if (k === STAGE_TRACKER_HEADER_KEY || regrouped(k, subsOf(old[k]), nowDrawn)) { old[k].remove(); }
         else stageTrackerRowExit(old[k], animate, reduced);
         out.exited++;
       }
@@ -33193,7 +33237,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (prev && !moved && stageTrackerRowAnimating(prev)) { place(prev); out.deferred++; continue; }
         const node = stageTrackerRowNode(r.key, r.html);
         if (prev) { el.replaceChild(node, prev); out.replaced++; }
-        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY) stageTrackerRowEnter(node, opts); }
+        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY && !regrouped(r.key, r.subs || [], wasDrawn)) stageTrackerRowEnter(node, opts); }
         place(node);
       }
       return out;
@@ -33676,10 +33720,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Pure: is this item starred in `stars` (a Set)?
     function stageTrackerItemStarred(item, stars) { return !!(stars && item && stars.has(hamStarKey(item))); }
     // Pure: starred rows first, each group keeping its order (stable).
-    function stageTrackerPinStarred(rows, stars) {
+    // membersOf(row), when given, is the rows an entry stands for: one starred
+    // issue leads its whole pull request group.
+    function stageTrackerPinStarred(rows, stars, membersOf) {
       if (!stars || !stars.size) return rows;
       const top = [], rest = [];
-      (rows || []).forEach(r => (stageTrackerItemStarred(r, stars) ? top : rest).push(r));
+      (rows || []).forEach(r => ((membersOf ? membersOf(r) : [r]).some(m => stageTrackerItemStarred(m, stars)) ? top : rest).push(r));
       return top.concat(rest);
     }
     function hamStarsLoad() {
@@ -33984,9 +34030,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // One page of rows plus the numbers the "showing X–Y of N" line needs.
-    // A page past the end clamps to the last page.
-    function stageTrackerPage(rows, f) {
+    // A page past the end clamps to the last page. weightOf(row), when given,
+    // is how many rows an entry stands for (a pull request group).
+    function stageTrackerPage(rows, f, weightOf) {
       f = stageTrackerNormalizeFilter(f);
+      if (weightOf) return stageTrackerUnitPage(rows || [], f, weightOf);
       const total = (rows || []).length;
       const pages = Math.max(1, Math.ceil(total / f.size));
       const page = Math.min(f.page, pages);
@@ -34685,6 +34733,155 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       stageTrackerRenderLabelDialog();
     }
 
+    /* ---- Pull request groups (Simple view) --------------------------------
+       Issues fixed by one pull request are drawn under one line for that pull
+       request, the way a merge train draws its members: the line carries the
+       one chevron strip, the age and the pull request's buttons, and each
+       issue is a short line under it. A pull request with one issue, and an
+       issue with none, keep their ordinary row.
+
+       What counts as a row does not change: the issues are the rows, and the
+       line over them is a heading, like the merge train's. So the chips, the
+       "showing X-Y of Z" line, the pager and the badge all count issues, and a
+       pull request with ten of them counts ten. Only a pull request that is a
+       row of the list in its own right (its first issue is not on the board)
+       counts itself too; the heading is then that row.
+
+       While the list is sorted and paged, a group is one entry: its lead issue
+       stands in for all of them (stageTrackerPRGroupFold), so nothing can
+       split it. */
+    // stageTrackerPRGroupMin in stage_tracker_consistency.go is the same number.
+    const STAGE_TRACKER_PR_GROUP_MIN = 2;
+
+    // Pure: row key → its group, for the issues on the board that one pull
+    // request fixes and for that pull request itself. Read from the whole
+    // payload, so a filter changes which issues are drawn, never the group.
+    function stageTrackerPRGroups(items) {
+      const byPR = new Map(), of = new Map();
+      stageTrackerRowSet(items, 'all').forEach(({ item }) => {
+        const number = item.kind === 'issue' ? Number(item.simple && item.simple.pr) || 0 : 0;
+        if (!number) return;
+        const key = stageTrackerItemKey({ repo: item.repo, kind: 'pr', number });
+        if (!byPR.has(key)) byPR.set(key, { key, number, issues: [] });
+        byPR.get(key).issues.push(stageTrackerItemKey(item));
+      });
+      byPR.forEach(g => {
+        if (g.issues.length < STAGE_TRACKER_PR_GROUP_MIN) return;
+        of.set(g.key, g);
+        g.issues.forEach(k => of.set(k, g));
+      });
+      return of;
+    }
+    // Pure: { rows, units }: the sorted rows with each group folded into its
+    // lead issue, where the group's first row stood, and lead key →
+    // { group, issues, pr }, the rows it stands for. The lead is the issue the
+    // pull request is drawn under when it is shown, so a merge train finds the
+    // pull request on it.
+    function stageTrackerPRGroupFold(rows, groups) {
+      const shown = new Map();
+      (rows || []).forEach(it => {
+        const group = groups.get(stageTrackerItemKey(it));
+        if (!group) return;
+        if (!shown.has(group)) shown.set(group, { group, issues: [], pr: null });
+        if (it.kind === 'pr') shown.get(group).pr = it; else shown.get(group).issues.push(it);
+      });
+      const out = [], units = new Map(), done = new Set();
+      (rows || []).forEach(it => {
+        const group = groups.get(stageTrackerItemKey(it));
+        const unit = group && shown.get(group);
+        // The pull request alone, no issue of it shown: its ordinary row.
+        if (!unit || !unit.issues.length) { out.push(it); return; }
+        if (done.has(group)) return;
+        done.add(group);
+        const drawnHere = x => (Array.isArray(x.linked_prs) ? x.linked_prs : []).some(lp => lp && Number(lp.number) === group.number && (!Number(lp.drawn_under) || Number(lp.drawn_under) === Number(x.number)));
+        const lead = unit.issues.find(drawnHere) || unit.issues[0];
+        units.set(stageTrackerItemKey(lead), unit);
+        out.push(lead);
+      });
+      return { rows: out, units };
+    }
+    // Pure: the rows one entry of a folded list stands for.
+    function stageTrackerPRGroupMembers(item, units) {
+      const unit = units && item ? units.get(stageTrackerItemKey(item)) : null;
+      return unit ? (unit.pr ? [unit.pr] : []).concat(unit.issues) : [item];
+    }
+
+    // ---- paging ----
+    // Pure: each entry's place, { page, from, to } in rows from 1. A page is
+    // filled to `size` rows; an entry that does not fit opens the next page,
+    // and one larger than a page has a page to itself.
+    function stageTrackerUnitPages(weights, size) {
+      let page = 1, used = 0, n = 0;
+      return weights.map(w => {
+        if (used && used + w > size) { page++; used = 0; }
+        used += w;
+        n += w;
+        return { page, from: n - w + 1, to: n };
+      });
+    }
+    // Pure: stageTrackerPage over entries that stand for weightOf(entry) rows.
+    function stageTrackerUnitPage(rows, f, weightOf) {
+      const at = stageTrackerUnitPages(rows.map(weightOf), f.size);
+      const last = at[at.length - 1];
+      const pages = last ? last.page : 1;
+      const page = Math.min(f.page, pages);
+      const here = at.filter(p => p.page === page);
+      return { rows: rows.filter((r, i) => at[i].page === page), page, pages, from: here.length ? here[0].from : 0, to: here.length ? here[here.length - 1].to : 0, total: last ? last.to : 0, size: f.size };
+    }
+
+    // ---- drawing ----
+    // Pure: { subject, state } of the group's line: the pull request and its
+    // own resolved state. A payload that lists it only on its issues gives the
+    // state of the first issue that adds nothing of its own.
+    function stageTrackerPRGroupLead(unit, items) {
+      const subject = unit.pr || stageTrackerSimpleSubject(unit.issues[0], items);
+      const rider = unit.issues.find(it => !stageTrackerSimpleState(it).own) || unit.issues[0];
+      return { subject, state: subject.kind === 'pr' && subject.simple ? subject.simple : stageTrackerSimpleState(rider) };
+    }
+    // The line's gutter: selection and menu act on the pull request. The star
+    // is a sign that an issue below is starred; starring is done on the issue.
+    function stageTrackerPRGroupToolsHtml(subject, starred) {
+      const tools = stageTrackerRowToolsHtml(subject).replace(/<button type="button" class="ham-star".*?<\/button>/, '');
+      return starred ? tools.replace('<span class="ham-row-tools">', '<span class="ham-row-tools"><span class="ham-star ham-star-sign" role="img" aria-label="An issue in this group is starred" title="An issue in this group is starred">★</span>') : tools;
+    }
+    // One issue: star, chips, number, title. It says something of its own only
+    // when the server marks the decision or the marker as the issue's.
+    function stageTrackerPRGroupIssueHtml(item, subject, ctx) {
+      const state = stageTrackerSimpleState(item);
+      const number = Number(item.number) || 0;
+      const chips = (ctx.repoChips ? stageTrackerRepoChipHtml(item.repo, ctx) : '') + stageTrackerBasePillHtml(subject.base_ref, subject.number);
+      const refs = item.claim_reference ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
+      const marks = (state.own ? stageTrackerSimpleMarkerHtml(item, state) : '') + stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
+      return `<li class="ham-sub ham-pr-group-issue" tabindex="-1" data-ham-sub-key="${esc(stageTrackerItemKey(item))}"${state.own ? ' data-ham-own="1"' : ''}>
+          ${stageTrackerRowToolsHtml(item)}
+          <div class="ham-row-head">${stageTrackerIssueLeadIcon(item)}${chips}<a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>${refs}${stageTrackerTitleHtml(item.title || '')}${stageTrackerSimpleOtherPRs(item, subject).join('')}<span class="ham-pr-group-marks">${marks}</span></div>
+          ${stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
+        </li>`;
+    }
+    // One node: the pull request's line, its strip, and the list of issues.
+    // Its key is the pull request's, so a decision on it animates this strip.
+    function stageTrackerPRGroupRowHtml(unit, lead, stages, ctx) {
+      ctx = ctx || {};
+      const nowMs = Number(ctx.nowMs) || Date.now();
+      const { subject, state } = stageTrackerPRGroupLead(unit, ctx.items);
+      const number = unit.group.number, all = unit.group.issues.length, here = unit.issues.length;
+      const open = _stageTrackerSimpleExpanded.has(unit.group.key);
+      const says = `fixes ${all} issues${here < all ? ' · showing ' + here : ''}`;
+      const link = stageTrackerPRRef(number, subject.url, subject.author_kind || '', subject.author, subject.title, subject.title || '', false);
+      const notes = stageTrackerNotesButtonHtml(subject, hamNotesCtx(subject));
+      const starred = unit.issues.some(it => stageTrackerItemStarred(it, ctx.starred));
+      return `<div class="ham-row ham-simple ham-pr-group${ctx.simpleTrain || ''}" role="group" aria-label="${esc('Pull request #' + number + ' ' + says)}" tabindex="0" data-ham-kind="pr" data-ham-repo="${esc(subject.repo || '')}" data-ham-stage="${Number(subject.stage) || 0}" data-ham-prs="${esc(stageTrackerPRKey(subject.repo, number))}">
+        ${stageTrackerPRGroupToolsHtml(subject, starred)}
+        <div class="ham-row-head ham-train-head"><span class="ham-train-chip">Pull request ${link} · ${esc(says)}</span>${stageTrackerTitleHtml(subject.title || '')}<span class="ham-pr-group-marks">${stageTrackerSimpleMarkerHtml(subject, state)}${notes}</span></div>
+        ${stageTrackerSimpleStripRowHtml(subject, subject, state, stageTrackerSimpleTrain(lead, stages), unit.group.key, open, nowMs)}
+        <ul class="ham-pr-group-list" role="list" aria-label="${esc((here < all ? here + ' of ' + all : all) + ' issues fixed by pull request #' + number)}">${unit.issues.map(it => stageTrackerPRGroupIssueHtml(it, subject, ctx)).join('')}</ul>
+        ${open ? stageTrackerSimpleDetailHtml(subject, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(subject, hamNotesCtx(subject))}
+      </div>`;
+    }
+    // The keyed row: subs are the row keys drawn inside it.
+    function stageTrackerPRGroupRow(unit, lead, stages, ctx) {
+      return { key: unit.group.key, subs: unit.issues.map(stageTrackerItemKey), html: stageTrackerPRGroupRowHtml(unit, lead, stages, ctx) };
+    }
     // Only explicitly wired navigation counts participate. Keep raw-number
     // baselines outside the DOM: filters/routes can redraw without live data.
     const NAV_COUNT_CUE_MS = 1400;
@@ -35763,18 +35960,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
       const sorted = f.sort === 'progress' ? stageTrackerProgressSort(visible, d, f.dir, stages) : simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
-      const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
+      // Simple view: the issues one pull request fixes are one entry from here
+      // to the page's rows (tracker-pr-group.js). membersOf is what it holds.
+      const fold = simple && typeof stageTrackerPRGroupFold === 'function' ? stageTrackerPRGroupFold(sorted, stageTrackerPRGroups(d.items)) : null;
+      const membersOf = fold ? it => stageTrackerPRGroupMembers(it, fold.units) : undefined;
+      const weightOf = fold ? it => membersOf(it).length : undefined;
+      const lined = fold ? fold.rows : sorted;
+      const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, lined, stages) : lined;
       // Starred rows lead the list without narrowing filters or grouping.
       // Shared-PR contiguity still keeps secondary rows with their primary.
       const pinStars = !stageTrackerFilterActive(f) && _stageTrackerGroup !== 'repo' && _stageTrackerGroup !== 'contributor' && !(typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv());
-      const preparedPinned = pinStars ? stageTrackerPinStarred(prepared, _hamStars) : prepared;
+      const preparedPinned = pinStars ? stageTrackerPinStarred(prepared, _hamStars, membersOf) : prepared;
       // Shared-PR groups last, so a secondary issue always sits right after
       // its primary whatever the lead sort or train put between them; the
       // groups a viewer folded leave their secondaries out of the list.
       // Guarded: test harnesses lift renderStageTracker without tracker-words-core.
       const sharing = typeof stageTrackerSharedPRContiguous === 'function';
-      ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(preparedPinned, stages), { collapsed: _stageTrackerSharedCollapsed }) : null;
-      const ordered = sharing ? stageTrackerSharedPRContiguous(preparedPinned, stages, _stageTrackerSharedCollapsed) : preparedPinned;
+      // Only the Detailed view draws the fold's caret, so only it folds.
+      const collapsedShared = simple || !sharing ? {} : _stageTrackerSharedCollapsed;
+      ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(preparedPinned, stages), { collapsed: collapsedShared }) : null;
+      const ordered = sharing ? stageTrackerSharedPRContiguous(preparedPinned, stages, collapsedShared) : preparedPinned;
       const foldedShared = preparedPinned.length - ordered.length;
       // A TV display (display=1&density=tv) shows the rows that fit the
       // screen, ungrouped, with "+N more" in place of the pager.
@@ -35784,10 +35989,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const byPerson = _stageTrackerGroup === 'contributor' && typeof stageTrackerPersonGroups === 'function';
       const grouping = (_stageTrackerGroup === 'repo' || byPerson) && !tv;
       const page = tv
-        ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap())
+        ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap(), weightOf)
         : grouping
-          ? stageTrackerGroupPage(byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages }), f)
-          : stageTrackerPage(ordered, f);
+          ? stageTrackerGroupPage(byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed, membersOf }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages, membersOf }), f, weightOf)
+          : stageTrackerPage(ordered, f, weightOf);
       if (!tv && page.page !== f.page) f.page = page.page;
       // Rows bound to a workflow model wear its columns (tracker-workflows.js),
       // so the header over them must be that model's too (hivecommons/hive#18002:
@@ -35807,6 +36012,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // only when that row is actually on screen. Kept beside the payload,
       // not on it — the payload object stays the server's.
       _stageTrackerRows = page.rows.map(e => grouping ? e.item : e).filter(Boolean);
+      if (membersOf) _stageTrackerRows = _stageTrackerRows.flatMap(membersOf);
       if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(d, ordered, page.rows, stages, nowMs);
       if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
       if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(d, nowMs, f.repo);
@@ -35887,6 +36093,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const drawRow = simple ? stageTrackerSimpleRowHtml : stageTrackerRowHtml;
       const itemRow = (it, i, rail) => {
         const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index, simpleTrain: rail });
+        const unit = fold && fold.units.get(stageTrackerItemKey(it));
+        if (unit) return stageTrackerPRGroupRow(unit, it, stages, near);
         return { key: stageTrackerItemKey(it), html: drawRow(it, stages, near) };
       };
       const rowOf = (e, i, rail) => grouping && !e.item
@@ -35901,7 +36109,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept
       // node stays selected across the refresh and a departed row leaves it.
-      stageTrackerSelectionSync(el, rows.map(r => r.key));
+      stageTrackerSelectionSync(el, rows.flatMap(r => [r.key].concat(r.subs || [])));
       if (typeof stageTrackerHeaderSortSync === 'function') stageTrackerHeaderSortSync(el, f);
       if (typeof stageTrackerPendingSync === 'function') stageTrackerPendingSync(el);
       stageTrackerCueAgeSync(el, nowMs);
@@ -39577,9 +39785,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const nodes = Array.from(el.querySelectorAll('[data-ham-key], [data-ham-sub-key]'));
       for (const n of nodes) {
         const key = n.getAttribute('data-ham-sub-key') || n.getAttribute('data-ham-key');
-        const cap = want[key];
         stageTrackerLeadBusySync(n.querySelector(':scope > .ham-row-head .ham-lead-act[data-ham-act]'), busy[key] ? busy[key].busy : '', busy[key] ? busy[key].caption : '');
-        const strip = n.querySelector(':scope > .ham-strip-row');
+        // An issue drawn under its pull request has no strip: its caption stands
+        // beside its title, unless it is the pull request's and so on that strip.
+        const inGroup = n.classList.contains('ham-pr-group-issue');
+        const strip = n.querySelector(inGroup ? ':scope > .ham-row-head > .ham-pr-group-marks' : ':scope > .ham-strip-row');
+        const over = inGroup && n.getAttribute('data-ham-own') === null && n.parentNode.parentNode;
+        const cap = over && want[over.getAttribute('data-ham-key')] ? '' : want[key];
         // The caption lives inside the lit chevron (the pill), never as a
         // separate element beside the ✓ badge (#15126); a row without a
         // lit chevron (a cap-only strip) falls back to the strip row.
@@ -40006,6 +40218,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // What a drawn row says: the lit chevron's place in its strip and its
     // words. '' when the row has no strip.
     function stageTrackerDecisionSignature(node) {
+      // An issue under its pull request (tracker-pr-group.js) has no strip: it
+      // changes when its own question goes away.
+      if (node.classList.contains('ham-pr-group-issue')) return node.getAttribute('data-ham-own') === null ? 'rides|' : 'asks|';
       const strip = node.querySelector(':scope > .ham-strip-row');
       if (!strip) return '';
       // A PR chevron that only waits on a running CI or Review track is
@@ -44487,11 +44702,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // Pure: a page-shaped slice of the first `cap` rows with no pager
     // (pages 1) and `more` = the rows that did not fit.
-    function stageTrackerDisplayCapPage(rows, cap) {
+    // weightOf(row), when given, is how many rows an entry stands for: a pull
+    // request group is one line here (its issues are not drawn on a TV), and
+    // the numbers still count its issues.
+    function stageTrackerDisplayCapPage(rows, cap, weightOf) {
       const all = Array.isArray(rows) ? rows : [];
       const n = Math.max(1, Math.floor(Number(cap) || 1));
       const shown = all.slice(0, n);
-      return { rows: shown, page: 1, pages: 1, from: shown.length ? 1 : 0, to: shown.length, total: all.length, size: n, more: all.length - shown.length };
+      const count = list => (weightOf ? list.reduce((sum, r) => sum + weightOf(r), 0) : list.length);
+      const to = count(shown), total = count(all);
+      return { rows: shown, page: 1, pages: 1, from: shown.length ? 1 : 0, to, total, size: n, more: total - to };
     }
     // Pure: the "+N more" footer that replaces the pager on a TV display.
     function stageTrackerDisplayMoreHtml(more) {
