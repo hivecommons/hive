@@ -546,6 +546,9 @@ type clankerLaneClaimStore struct {
 	// backoffOff reports that the dead-holder backoff does not apply (simple
 	// workflow: only a live claim withholds an item); nil means it applies.
 	backoffOff func() bool
+	// parkedFixes are the heads whose automatic mechanical send-back was
+	// logged (workflow_simple_rebase.go). It has its own lock.
+	parkedFixes parkedFixLog
 }
 
 // claimTTL returns the lifetime a claim taken or renewed now gets: the live

@@ -159,7 +159,8 @@ func (l *parkedFixLog) first(key, head string) bool {
 // logParkedFix writes the one line per automatic send-back: the pull request,
 // the instruction workers are given and the question that is kept.
 func (s *Server) logParkedFix(it StageTrackerItem, kind string) {
-	if s.logger == nil || !s.parkedFixes.first(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number), it.Head) {
+	claims := s.clankerLaneClaims()
+	if s.logger == nil || claims == nil || !claims.parkedFixes.first(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number), it.Head) {
 		return
 	}
 	s.logger.Info("parked pull request offered for a mechanical fix without a person", "repo", it.Repo, "number", it.Number, "head", it.Head,
