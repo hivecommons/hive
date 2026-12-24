@@ -665,6 +665,14 @@ type HubConfig struct {
 	// MinClankerLaneClaimTTLS to that floor. Hot reload applies a new value to
 	// the next claim or renew without a restart.
 	ClankerLaneClaimTTLS int `yaml:"clanker_lane_claim_ttl_s,omitempty" json:"clanker_lane_claim_ttl_s,omitempty"`
+	// ClankerLaneNoProgressCap is how many lane turns may end on one head of
+	// a pull request without a new head before the lane stops offering that
+	// head (withheld reason no_progress, hivecommons/hive#25999). It bounds
+	// the loop in which worker after worker claims the same head, pushes
+	// nothing and leaves another comment. A new head starts from zero. Zero
+	// or unset means DefaultClankerLaneNoProgressCap; hot reload applies a
+	// new value to the next lane read.
+	ClankerLaneNoProgressCap int `yaml:"clanker_lane_no_progress_cap,omitempty" json:"clanker_lane_no_progress_cap,omitempty"`
 	// PriorityItems is hub.priority_items (hivecommons/hive#26224): which
 	// items every hand-out surface offers first - a counted star, an end-user
 	// customer's issue, a high-priority label - and the starvation guard for
