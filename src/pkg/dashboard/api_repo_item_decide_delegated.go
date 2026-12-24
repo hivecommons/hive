@@ -758,6 +758,10 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 			}
 		}
 	}
+	if prior.Kept && !d.KeepsPark {
+		deciderNotes = append(deciderNotes, "the earlier decision only recommended a step; this one takes it")
+		prior = delegatedPriorState{}
+	}
 	if prior.Found && !req.Force {
 		// A park label put back after the recorded decision is a new ask,
 		// not that decision failing to take effect (hivecommons/hive#15021:
@@ -879,6 +883,7 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 	var report delegatedGatherReport
 	var push adoptedPushFacts
 	in.Reasons = delegatedRequestReasons(req)
+	in.OwnerConfirmed = strings.TrimSpace(req.Chosen) != ""
 	// A row the board lists as a PR is read as issue and PR at once: the
 	// two reads do not depend on each other.
 	pull := delegatedPullAhead(ctx, api, owner, repoName, number, itemType == "pr")
@@ -1422,6 +1427,9 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 			notNow := a.Kind == delegatedecision.ActionCloseNotNow
 			completed := a.Kind == delegatedecision.ActionCloseCompleted
 			body := fmt.Sprintf("%s\n\nRationale: %s.\n\n_Closed by the hive as the owner's delegate (rule `%s`)._\n%s", a.Text, d.Rationale, d.Rule, marker)
+			if in.Kind == delegatedecision.KindPR && d.Rule == delegatedecision.RuleAlreadyFixed {
+				body = fmt.Sprintf("%s%s\n\nRationale: %s.\n\n_Closed by the hive as the owner's delegate (rule `%s`)._\n%s", a.Text, s.delegatedLeftBehind(ctx, repoFull, number, a.Target), d.Rationale, d.Rule, marker)
+			}
 			reason := "closed as duplicate of #" + strconv.Itoa(a.Target) + " by the hive delegate"
 			what := "duplicate"
 			stateReason := issueStateReasonNotPlanned

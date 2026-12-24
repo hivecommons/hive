@@ -53,6 +53,8 @@ type delegatedPriorState struct {
 	Head    string
 	Stalled bool
 	Found   bool
+	// Kept: that comment left the step to the owner and changed nothing.
+	Kept bool
 }
 
 // delegatedPriorDecisionState reads the item's comments once for both the
@@ -89,6 +91,7 @@ func delegatedPriorStateFrom(list delegatedCommentsFn, rule string) delegatedPri
 		if t := c.GetCreatedAt().Time; !st.Found || t.After(st.At) {
 			st.At, st.Found = t, true
 			st.Text = strings.TrimSpace(strings.SplitN(body, "\n", 2)[0])
+			st.Kept = delegatedecision.KeptParkComment(body)
 		}
 	}
 	return st
@@ -427,16 +430,22 @@ func delegatedDecisionEffectResult(target RowActionTarget, in delegatedecision.I
 	stamp := at.Format(time.RFC3339)
 	plainAction := delegatedecision.ActionPlainOn(d, in.Kind)
 	out := RowActionResult{Target: target, Rule: d.Rule, AppliedAt: &at, Why: why}
+	if delegatedecision.LeavesToOwner(d) {
+		out.Action = rowActionRecommended
+		out.Outcome = delegatedCannotLead + delegatedecision.OwnerStep(d) + "."
+		out.Next = "The hive said so on the item at " + stamp + "; nothing else is pending."
+		return out
+	}
 	if !eff.Waits {
 		out.Action = rowActionNoop
-		out.Outcome = "No change — hive already recorded this decision at " + stamp + ": " + plainAction + " (" + delegatedecision.RulePlain(d.Rule) + ")."
+		out.Outcome = delegatedecision.CapitalizeFirst(plainAction) + " at " + stamp + " (" + delegatedecision.RulePlain(d.Rule) + ")."
 		out.Next = eff.IfNot
 		return out
 	}
 	deadline := at.Add(timeout)
 	if now.Before(deadline) {
 		out.Action = rowActionNoop
-		out.Outcome = "No change — hive already recorded this decision at " + stamp + ": " + plainAction + " (" + delegatedecision.RulePlain(d.Rule) + ")."
+		out.Outcome = delegatedecision.CapitalizeFirst(plainAction) + " at " + stamp + " (" + delegatedecision.RulePlain(d.Rule) + "); it is still taking effect."
 		out.Next = "Expected by " + deadline.UTC().Truncate(time.Second).Format(time.RFC3339) + ": " + eff.What + ". If it hasn't happened by then, this action will say why and offer options."
 		return out
 	}

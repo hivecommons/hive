@@ -337,6 +337,10 @@ type Input struct {
 	// requested rework (hivecommons/hive#15280's signal), so they are
 	// responsive even without recent activity.
 	ReworkPickedUp bool
+	// OwnerConfirmed: a person read this decision in the dialog and pressed
+	// its button. A close that otherwise only gets recommended, because a
+	// person pushed the PR, is then theirs to have made: the hive does it.
+	OwnerConfirmed bool
 	// RepoPaused: the repo is under an operator pause; a decision that
 	// would write (close) is recommend-only instead.
 	RepoPaused bool
