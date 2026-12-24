@@ -41,7 +41,7 @@ func (s *Server) handleRepoItemGiveBackToAgents(ctx context.Context, w http.Resp
 				Next:    "Resume the repository to give this issue back to agents from the dashboard."}})
 		return
 	}
-	if err := s.deps.GHClient.CreateIssueComment(ctx, repoFull, number, giveBackToAgentsNote(user, comment)); err != nil {
+	if err := s.deps.GHClient.CreateIssueComment(ctx, repoFull, number, giveBackToAgentsNote(user, comment)); err != nil { // writeback:solicited a maintainer pressed Give it back to agents on this row
 		jsonError(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -49,7 +49,7 @@ func (s *Server) handleRepoItemGiveBackToAgents(ctx context.Context, w http.Resp
 		jsonError(w, "ensuring the churn-triaged label: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	if err := s.deps.GHClient.AddLabels(ctx, repoFull, number, []string{churnTriagedMarker}); err != nil {
+	if err := s.deps.GHClient.AddLabels(ctx, repoFull, number, []string{churnTriagedMarker}); err != nil { // writeback:solicited a maintainer pressed Give it back to agents on this row
 		jsonError(w, err.Error(), http.StatusBadGateway)
 		return
 	}
