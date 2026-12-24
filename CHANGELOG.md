@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.397.0)
+
+### Added
+
+- The published `hive-contributor` image is now the Agent Substrate sandbox image: it carries `crux substrate-bridge` and a `dev`-writable `/workspace`, and `src/deploy/substrate.md` shows how to pin its digest as `sandbox.substrate.image` (hivecommons/hive#26155).
+
 ## 2026-12-24 (v6.396.0)
 
 ### Added
