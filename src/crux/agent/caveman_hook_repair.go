@@ -347,7 +347,14 @@ func (m *Manager) logCavemanRegistry(agent *AgentProcess, stage string) {
 // not healthy and observes caveman_plugin_missing for it. It never clears the
 // condition: the launch does that once it actually starts a fresh CLI, since
 // a surviving pane may still have the plugin disabled.
-func (m *Manager) probeCaveman(agent *AgentProcess) cavemanVerdict {
+//
+// repairPending is true for the probe that runs before the launch's repair.
+// An unregistered plugin is expected there: a per-UID agent's normal install
+// cannot write the hive-owned shared settings (#24554), so the local-scope
+// repair is what registers it. That probe only logs at info; the fault is
+// warned about and observed when the probe after the repair still finds no
+// registration (#26800).
+func (m *Manager) probeCaveman(agent *AgentProcess, repairPending bool) cavemanVerdict {
 	home, workdir, userSpec := m.cavemanAgentPaths(agent)
 	registry := filepath.Join(home, ".claude", "plugins", "installed_plugins.json")
 	result, err := inspectCavemanHooks(home, workdir, userSpec)
@@ -367,9 +374,13 @@ func (m *Manager) probeCaveman(agent *AgentProcess) cavemanVerdict {
 		}
 		m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman plugin hook is missing; plugin disabled for this launch. Reinstall the plugin for this agent.", result.Missing[0])
 	case cavemanVerdictUnregistered:
+		if repairPending {
+			m.logger.Info("caveman plugin not registered yet; repairing at local scope", "agent", agent.Name, "mode", agent.Config.CavemanMode, "path", registry)
+			break
+		}
 		// Not a broken hook, so nothing to disable; but not healthy either.
-		// The launch repairs it with a local-scope reinstall, and if that also
-		// leaves no registration the condition stays raised with this text.
+		// The launch's local-scope reinstall also left no registration, so the
+		// condition is raised with this text until a later launch registers it.
 		m.logger.Warn("caveman plugin is not registered after install", "agent", agent.Name, "mode", agent.Config.CavemanMode, "path", registry)
 		m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman plugin is not registered after install; each launch reinstalls it at local scope. If this stays raised, check the \"caveman install failed\" output in the hive log for this agent.", registry)
 	}

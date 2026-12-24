@@ -412,6 +412,7 @@ func TestSweepIssueUnparkCommandsPRIgnoresUntrustedAndUnparked(t *testing.T) {
 		permissions map[string]string
 		trusted     func(string) bool
 		wantSeen    int
+		wantReplies int
 	}{
 		{
 			name:        "commenter without repo write is ignored",
@@ -441,11 +442,15 @@ func TestSweepIssueUnparkCommandsPRIgnoresUntrustedAndUnparked(t *testing.T) {
 			wantSeen:    1,
 		},
 		{
-			name:        "prose on a PR gets no reply",
+			// hivecommons/hive#26482: prose from someone who may answer the
+			// open question gets one reply naming the command form
+			// (replyPRPlainDecisionComment); it is still never acted on.
+			name:        "prose on a PR parked for a decision gets the command form",
 			issue:       hiveParkedPR(humanComment(1, "clubanderson", "yes, go ahead")),
 			permissions: map[string]string{"clubanderson": "admin"},
 			trusted:     trustedMergerSet("clubanderson"),
 			wantSeen:    1,
+			wantReplies: 1,
 		},
 		{
 			name:        "PR outside 070 and 085 is not read",
@@ -470,11 +475,11 @@ func TestSweepIssueUnparkCommandsPRIgnoresUntrustedAndUnparked(t *testing.T) {
 			if err != nil {
 				t.Fatalf("sweep: %v", err)
 			}
-			if result.Seen != tt.wantSeen || len(result.PRDecisions) != 0 || result.Replies != 0 || store.Len() != 0 {
+			if result.Seen != tt.wantSeen || len(result.PRDecisions) != 0 || result.Replies != tt.wantReplies || store.Len() != 0 {
 				t.Fatalf("result = %+v store=%d", result, store.Len())
 			}
-			if n := tt.issue.Number; len(rec.posted[n]) != 0 {
-				t.Fatalf("posted = %v, want silence", rec.posted[n])
+			if n := tt.issue.Number; len(rec.posted[n]) != tt.wantReplies {
+				t.Fatalf("posted = %v, want %d", rec.posted[n], tt.wantReplies)
 			}
 		})
 	}

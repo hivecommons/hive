@@ -186,6 +186,7 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"GitHubAppID":              mirrorFieldMirrored,
 	"GitHubAppSlug":            mirrorFieldMirrored,
 	"GitHubInstallationID":     mirrorFieldMirrored,
+	"GitHubAppBudget":          mirrorFieldMirrored,
 	"GitHubAppKeyPerHive":      mirrorFieldMirrored,
 	"PendingGitHubAppInstall":  mirrorFieldMirrored,
 	"RepoTargetMisconfigured":  mirrorFieldMirrored,

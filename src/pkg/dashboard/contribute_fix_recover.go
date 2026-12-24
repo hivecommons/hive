@@ -242,6 +242,12 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 		if ai.Record.Stage != stagelabels.ReturnedToContributor {
 			continue
 		}
+		if h.reworkNeedsOnlyRerun(repo, number, ai.Record) {
+			// The hive's own triage says a re-run fixes this head, not a
+			// commit: no hand-out, and nothing booked
+			// (hivecommons/hive#26841).
+			continue
+		}
 		if login != "" && h.fixTakeFor(ctx, c, login, h.canonicalRepoKey(repo), number, ai.Record.Author) == fixTakeNo {
 			// This relay's contributor cannot push the PR's branch: asking
 			// again must not spend its hand-outs. A relay that can push
