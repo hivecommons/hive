@@ -597,8 +597,9 @@ parameters, so a display link reproduces the view in a fresh browser profile:
 | `am.repo` | `owner/name` |
 | `am.q` | free text |
 | `am.labels` | comma-separated label names |
-| `am.needsHuman`, `am.onHold`, `am.attention` | `1` |
-| `am.age` | `1h`, `1d`, `1w` (item age, from when it was opened — the default basis), `stage-1h`, `stage-1d` (time in the current stage), `stale` (past the stage dwell) |
+| `am.stages` | comma-separated stage chips: `Open`, `Actionable`, `Claimed`, `PR in progress`, `CI`, `Review`, `Merge queue`, `Needs decision`, `On hold` |
+| `am.needsHuman`, `am.onHold`, `am.attention` | `1` (`am.onHold` selects the *On hold* chip) |
+| `am.age` | `1h`, `1d`, `1w` (the age the row shows: an issue from when it was opened, a pull request from its first commit), `stage-1h`, `stage-1d` (time in the current stage), `stale` (past the stage dwell) |
 | `am.author` | `human`, `clanker`, `hive` |
 | `am.acted` | `awaiting`, `acted`, `stuck` |
 | `am.sort` | `furthest`, `waiting`, `newest`, `number`, `column` |

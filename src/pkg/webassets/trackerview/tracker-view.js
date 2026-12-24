@@ -10,7 +10,7 @@
 // STAGE_TRACKER_AGE_MS, STAGE_TRACKER_ACTED_FILTERS, STAGE_TRACKER_SORTS,
 // STAGE_TRACKER_GROUPS and STAGE_TRACKER_GROUP_DEFAULT.
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, starred: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', stages: [], labels: [], needsHuman: false, onHold: false, starred: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     function stageTrackerNormalizeFilter(raw) {
       const d = stageTrackerDefaultFilter();
@@ -19,8 +19,15 @@
       f.repo = typeof f.repo === 'string' ? f.repo : '';
       f.q = typeof f.q === 'string' ? f.q : '';
       f.labels = Array.isArray(f.labels) ? f.labels.filter(l => typeof l === 'string' && l).map(l => l.toLowerCase()) : [];
+      // Stage chips name the row's resolved stage. A raw stage/NNN label or
+      // the old On hold flag, saved or in an old link, becomes its chip.
+      const stageNames = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue', 'Needs decision', 'On hold'];
+      const stageOfLabel = { '000': 0, '005': 0, '010': 1, '015': 1, '017': 1, '018': 1, '020': 2, '030': 3, '040': 3, '045': 7, '050': 5, '060': 6, '070': 3, '071': 3, '072': 3, '074': 3, '080': 6, '085': 7, '090': 6, '095': 6, '100': 6 };
+      const wanted = (Array.isArray(f.stages) ? f.stages : []).concat(f.onHold ? ['On hold'] : [], f.labels.map(l => stageNames[stageOfLabel[(/^stage\/(\d{3})/.exec(l) || [])[1]]]));
+      f.stages = stageNames.filter(n => wanted.indexOf(n) >= 0);
+      f.labels = f.labels.filter(l => !/^stage\/\d/.test(l));
+      f.onHold = false;
       f.needsHuman = !!f.needsHuman;
-      f.onHold = !!f.onHold;
       f.starred = !!f.starred;
       f.waitingOnYou = !!f.waitingOnYou;
       // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
@@ -47,8 +54,9 @@
     }
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'stages', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_LISTS = ['stages', 'labels'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it
     // carries no `am.*` parameter. Values go through
@@ -62,7 +70,7 @@
       for (const k of STAGE_TRACKER_URL_KEYS) {
         const v = p.get(STAGE_TRACKER_URL_PREFIX + k);
         if (v === null) continue;
-        if (k === 'labels') raw.labels = v.split(',').map(l => l.trim()).filter(Boolean);
+        if (STAGE_TRACKER_URL_LISTS.indexOf(k) >= 0) raw[k] = v.split(',').map(l => l.trim()).filter(Boolean);
         else if (STAGE_TRACKER_URL_BOOLS.indexOf(k) >= 0) raw[k] = v === '1' || v === 'true';
         else raw[k] = v;
       }
@@ -83,7 +91,7 @@
       const f = stageTrackerNormalizeFilter(filter);
       const d = stageTrackerDefaultFilter();
       for (const k of STAGE_TRACKER_URL_KEYS) {
-        if (k === 'labels') { if (f.labels.length) url.searchParams.set(STAGE_TRACKER_URL_PREFIX + k, f.labels.join(',')); continue; }
+        if (STAGE_TRACKER_URL_LISTS.indexOf(k) >= 0) { if (f[k].length) url.searchParams.set(STAGE_TRACKER_URL_PREFIX + k, f[k].join(',')); continue; }
         if (f[k] === d[k]) continue;
         url.searchParams.set(STAGE_TRACKER_URL_PREFIX + k, STAGE_TRACKER_URL_BOOLS.indexOf(k) >= 0 ? '1' : String(f[k]));
       }
