@@ -275,15 +275,15 @@ func TestApproveClosesVerifiedDoneIssue(t *testing.T) {
 	}
 }
 
-// The reroute reads the row's own labels: a stale row whose verified-done
-// label is already gone does not turn Approve into a close — the issue may
+// The reroute reads the issue's labels from GitHub: a stale row that still
+// shows a verified-done label the issue no longer carries does not turn Approve into a close — the issue may
 // no longer be done, so Approve records a direction instead.
 func TestApproveOnStaleVerifiedDoneRowRecordsDirection(t *testing.T) {
 	mock := &repoItemDecisionMock{}
 	srv := newRepoItemDecisionServer(t, mock)
 	srv.status = &StatusPayload{}
 	body, _ := json.Marshal(map[string]any{"items": []map[string]any{{
-		"repo": "testorg/testrepo", "kind": "issue", "number": 7, "labels": []string{"roadmap"},
+		"repo": "testorg/testrepo", "kind": "issue", "number": 7, "labels": []string{"roadmap", ownershipLabelAlreadyDone},
 		"simple":          map[string]any{"stage": "Ready", "needs_decision": true},
 		"decision_needed": map[string]any{"question": "Close it?", "blocker_reason": "label:" + ownershipLabelAlreadyDone},
 	}}})
