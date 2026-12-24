@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.403.5)
+
+### Fixed
+
+- An issue that a merged pull request did part of is no longer treated as a tracker. In the simple workflow it goes back on offer once per merged pull request, with the job stated for the worker; when a worker says nothing is left, the row asks to close it, and merged partial pull requests no longer count as churn. "Let hive decide" also names a blocker only when a marker, a worker's report or the issue says so, names each blocker once, and leaves an issue to the owner for security only when it asks for a change to a credential or a security control. A row the scanner lane withholds no longer says it is waiting for the scanner ([#26711](https://github.com/hivecommons/hive/issues/26711)).
+
+## 2026-12-24 (v6.403.4)
+
+### Fixed
+
+- A sandbox kick whose clone-token mint hit its own short deadline (the GitHub host not answering during workspace prep, before any Job was launched) is now reported as a `forge_unreachable` condition instead of `sandbox_job_deadline_exceeded`, so a fleet self-report no longer claims the Job was terminated at its deadline and send operators to the Job's timeout during an egress outage ([#26710](https://github.com/hivecommons/hive/issues/26710)).
+
+## 2026-12-24 (v6.403.3)
+
+### Changed
+
+- Activity Monitor: in the Simple view, issues fixed by one pull request are drawn as short lines under one line for that pull request, with one chevron strip, one age and one set of buttons, instead of a full row each. An issue with a question, hold or blocker of its own still shows it ([#26695](https://github.com/hivecommons/hive/issues/26695)).
+
 ## 2026-12-24 (v6.403.2)
 
 ### Changed

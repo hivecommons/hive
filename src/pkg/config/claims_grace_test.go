@@ -63,7 +63,7 @@ func TestEffectiveNoEvidenceRelease(t *testing.T) {
 			}
 		})
 	}
-	if DefaultClaimNoEvidenceRelease != 2*time.Hour {
-		t.Fatalf("default no-evidence window = %v, want 2h", DefaultClaimNoEvidenceRelease)
+	if DefaultClaimNoEvidenceRelease != 30*time.Minute {
+		t.Fatalf("default no-evidence window = %v, want 30m", DefaultClaimNoEvidenceRelease)
 	}
 }

@@ -61,6 +61,7 @@ const (
 	conflictRuleConflictInReview   = "conflict-shown-in-review"
 	conflictRuleStalledInReview    = "stalled-in-review"
 	conflictRuleNextStepNoControl  = "early-stage-stuck-without-control"
+	conflictRuleCaptionWithheld    = "actionable-says-waiting-but-withheld"
 	conflictRuleMergeBlocked       = "merge-queue-but-blocked"
 	conflictRuleUnworked           = "pr-in-progress-but-nobody-working"
 	conflictRuleUnreviewed         = "review-but-nobody-reviewing"
@@ -68,6 +69,9 @@ const (
 	conflictRuleClaimUnanswered    = "claimed-without-work-answer"
 	conflictRuleReviewUnanswered   = "review-without-work-answer"
 	conflictRuleBlockedUnexplained = "blocked-without-reason"
+	// An Actionable issue is on offer to workers or asks a person; this one is
+	// neither.
+	conflictRuleActionableIdle = "actionable-but-not-offered-or-asking"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -129,7 +133,8 @@ type StageTrackerSimple struct {
 	// Approve is the row action behind "Approve" when NeedsDecision is true;
 	// empty when approving would move nothing.
 	Approve string `json:"approve,omitempty"`
-	// Answer is what "Let hive decide" answered when it could not decide: what
+	// Answer is what "Let hive decide" answered when it could not decide, or
+	// what a worker concluded about the rest of a partly done issue: what
 	// the owner must do. Actions then take the place of the two buttons, so
 	// the same click is not offered for the same answer.
 	Answer  string                     `json:"answer,omitempty"`
@@ -169,10 +174,11 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	stageTrackerSetBlockedWhy(resp.Items, now)
 	hiveID := s.configuredHiveID()
 	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
+	personClaimStall := s.personClaimWindow()
 	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
-		it.hiveID = hiveID
+		it.hiveID, it.personClaimStall = hiveID, personClaimStall
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
 		if simple.nextStep != nil {
@@ -183,9 +189,16 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if stageTrackerNextStepUncontrolled(*it, simple) {
 			rules = append(rules, conflictRuleNextStepNoControl)
 		}
+		if it.Withheld != nil && stageTrackerSaysOnOffer(*it) {
+			rules = append(rules, conflictRuleCaptionWithheld)
+		}
 		it.Simple = &simple
 		if stageTrackerInProgressUnworked(*it, simple) {
 			rules = append(rules, conflictRuleUnworked)
+		}
+		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision &&
+			!slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR) {
+			rules = append(rules, conflictRuleActionableIdle)
 		}
 		if it.Kind == "pr" {
 			stageTrackerReviewIdle(*it, simple)
@@ -503,6 +516,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		stageTrackerApplyNextStep(it, &out)
 	case ready && blocked != "":
 		out.Marker, out.Why = simpleMarkerBlocked, blocked
+	}
+	if it.remainderDone && out.NeedsDecision {
+		out.Answer, out.Approve, out.Actions = it.workerFinding, "", remainderDoneActions()
 	}
 	// Merge queue means nothing stands between the row and its merge.
 	// Read before the stage moves below: the rule counts what was contradicted.

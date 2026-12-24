@@ -406,7 +406,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if it.Children == nil {
 			it.Children = github.TrackerTaskProgress(issue.Body)
 		}
-		it.IsTracker = github.RendersAsTracker(issue.IsTracker, issue.Labels, it.Children)
+		it.IsTracker = github.RendersAsTracker(issue.IsTracker, it.Children)
 		it.Umbrella, it.OwnerOnly = stageTrackerOwnerFlags(cfg, repoName, issue)
 		if it.Children != nil && it.Children.AllClosed() {
 			it.finishedParentWhy, _ = github.FinishedParentWaits(qualifyRepo(repoName), issue.Number)
@@ -574,6 +574,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
 		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
 		it.baseConflict = prConflictsWithBase(pr)
+		it.ConflictsWithBase = it.baseConflict
 		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
 		it.linkedIssueNotPlanned = stageTrackerPRLinkedIssueNotPlanned(pr)
 		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed)

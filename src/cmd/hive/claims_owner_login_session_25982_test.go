@@ -572,3 +572,28 @@ func TestOwnerHandOpenedPR(t *testing.T) {
 		}
 	}
 }
+
+// A person's claim ended by hand stays ended while its old label or assignment
+// is still on the issue, under either spelling of the repository
+// (hivecommons/hive#26654). A newer label is a new claim.
+func TestHumanClaimLabelHooks_AReleasedClaimStaysReleased(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Project.Org = "o"
+	ledger := testClaimsLedger(t)
+	record, release := humanClaimLabelHooks(func() *claims.Ledger { return ledger }, cfg)
+	label := github.HumanClaim{Reason: claims.HumanClaimReason("hive/claimed-by-human label", ownerLogin), At: time.Now().Add(-10 * time.Minute), Forge: true, Label: true}
+	if !record("r", 5, label) {
+		t.Fatal("fixture: the label was not recorded")
+	}
+	if !release("o/r", 5, ownerLogin, time.Now()) {
+		t.Fatal("fixture: the holder's own removal released nothing")
+	}
+	assigned := github.HumanClaim{Reason: claims.HumanClaimAssignedReason(ownerLogin, ownerLogin), At: label.At, Forge: true}
+	if record("o/r", 5, label) || !handedBackForgeClaim(ledger, cfg, "o/r", 5, assigned) {
+		t.Fatal("a claim released by hand came back")
+	}
+	label.At = time.Now().Add(time.Second)
+	if !record("o/r", 5, label) {
+		t.Fatal("a new label must claim again")
+	}
+}

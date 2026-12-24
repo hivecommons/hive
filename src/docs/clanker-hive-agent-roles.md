@@ -491,9 +491,9 @@ actionable, 0 offerable" honestly instead of omitting rows it refuses.
 Fix-queue pull requests and author-owned rework pull requests, which the lane
 also offers in `items`, are not board rows: `offerable_total` and `lane_total`
 count them, `actionable_total` does not. The
-reserved reasons `blocked`, `needs_human`, `meta_tracker` and
-`partially_addressed` name the standing labels that make an actionable issue a
-person's work, `role_mismatch` names an issue outside the role's band, and
+reserved reasons `blocked`, `needs_human` and `meta_tracker` name the standing
+labels that make an actionable issue a person's work, `partially_addressed` a
+partly done issue a person has to answer for, `role_mismatch` names an issue outside the role's band, and
 `settled_after_push` names an item CI/review own until its head moves or the
 settle window lapses. Accounting reasons (`closed_row`, `unreadable_row`,
 `duplicate_row`, `unclassified`) keep a board row that is not workable in the
@@ -593,7 +593,8 @@ tier does (it honours `governor.labels.priority`), and a PR's own creation age.
 A relay-authored row never leads an external contributor's row of the same age.
 Priority items are then moved to the front of that order:
 see [Priority items](#priority-items-what-is-handed-out-first). An issue the owner gave a standing direction on carries the text
-as `owner_direction`: follow it. Such an issue is offered even when it is a
+as `owner_direction`: follow it. An issue merged pull requests already did part
+of carries the job as `remainder_ask`, and its `title` starts with it. Such an issue is offered even when it is a
 tracker, when a merged pull request or a `no_work_needed` verdict older than
 the direction would otherwise withhold it, or when it churned through
 several pull requests before the direction; it is withheld again (`tracker`,
@@ -656,12 +657,10 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
 
 On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
 booked exactly as a relay's completion verdict is. In the
-[simple workflow](simple-workflow.md) any of these reports also asks the owner.
-A pull request report asks at once and no clock puts the pull request back on
-offer. An issue report asks after the 90-second settle window, so the hive can
-verify and close a `no_work_needed` issue itself first, and it stands for the
-verdict's suppress window (168 hours at defaults) unless a person decides
-sooner.
+[simple workflow](simple-workflow.md) any of these reports also asks the owner,
+and no clock puts the item back on offer. A pull request report asks at once. An
+issue report asks after the 90-second settle window, so the hive can verify and
+close a `no_work_needed` issue itself first.
 
 Either one is recorded against the head it was reported on, in the claim
 ledger, for every role. Until that head moves the pull request is withheld from
