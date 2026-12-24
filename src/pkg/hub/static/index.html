@@ -537,6 +537,11 @@
     .ai-methods th, .ai-methods td { text-align: left; }
     .hive-name { font-weight: 600; color: var(--text); }
     .hive-description { color: var(--muted); font-size: var(--fs-sm); max-width: 32ch; overflow-wrap: anywhere; }
+    /* Spoke charter (#26148): the scope line under the description, with a
+       marker when a hub operator's override — not the spoke's own config —
+       is what the fleet is seeing. */
+    .hive-charter { color: var(--muted); font-size: var(--fs-sm); max-width: 32ch; overflow-wrap: anywhere; }
+    .hive-charter .charter-source { opacity: 0.75; font-size: var(--fs-xs); white-space: nowrap; }
     .hive-org { color: var(--muted); font-size: var(--fs-sm); }
     .acmm-badge { --component-status: var(--status-neutral); display: inline-block; padding: var(--badge-pad-y) var(--badge-pad-x); border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; cursor: help; background: color-mix(in srgb, var(--component-status) var(--component-tint), transparent); color: var(--component-status); border: var(--line-width) solid color-mix(in srgb, var(--component-status) var(--component-border), transparent); }
     .acmm-1 { --component-status: var(--acmm-level-1); }
@@ -1670,12 +1675,23 @@
         var repoLink = repoPath ? '<a href="https://github.com/' + esc(repoPath) + '" target="_blank" class="repo-link">' + esc(h.primaryRepo) + '</a>' : '';
         var repoCount = (h.repos || []).length;
         var description = h.description ? '<div class="hive-description">' + esc(h.description) + '</div>' : '';
+        /* Spoke charter (#26148, RFC #5691 slice 1): the spoke's scope
+           statement, rendered as its own line so a repo-claim overlap
+           between two spokes can be read against both charters. The source
+           marker says whether the spoke's config or a hub operator's
+           override is speaking. */
+        var charter = '';
+        if (h.charter) {
+          charter = '<div class="hive-charter" title="Charter — what this spoke owns">' + esc(h.charter) +
+            (h.charterSource === 'hub' ? ' <span class="charter-source">(hub override)</span>' : '') +
+            '</div>';
+        }
         var htype = (h.hiveType || 'local') === 'hosted'
           ? '<span class="chip-entity" style="display:inline-block" title="Hosted on hive.hivecommons.dev">hosted</span>'
           : '<span class="chip-entity" style="display:inline-block" title="Self-hosted by the owner">local</span>';
         return '<tr>' +
           '<td style="white-space:nowrap">' + contributeButton(h) + '</td>' +
-          '<td style="display:flex;align-items:center;gap:10px"><img src="https://github.com/' + esc(h.org) + '.png" style="width:36px;height:36px;border-radius:var(--r);flex-shrink:0" onerror="this.style.display=\'none\'">' + dot + '<div><span class="hive-name">' + esc(h.name || h.id) + '</span>' + description + '</div></td>' +
+          '<td style="display:flex;align-items:center;gap:10px"><img src="https://github.com/' + esc(h.org) + '.png" style="width:36px;height:36px;border-radius:var(--r);flex-shrink:0" onerror="this.style.display=\'none\'">' + dot + '<div><span class="hive-name">' + esc(h.name || h.id) + '</span>' + description + charter + '</div></td>' +
           '<td>' + htype + '</td>' +
           '<td>' + repoLink + '</td>' +
           '<td>' + repoCount + '</td>' +
