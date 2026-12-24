@@ -349,6 +349,10 @@ type Input struct {
 	// requested rework (hivecommons/hive#15280's signal), so they are
 	// responsive even without recent activity.
 	ReworkPickedUp bool
+	// OwnerConfirmed: a person read this decision in the dialog and pressed
+	// its button. A close that otherwise only gets recommended, because a
+	// person pushed the PR, is then theirs to have made: the hive does it.
+	OwnerConfirmed bool
 	// RepoPaused: the repo is under an operator pause; a decision that
 	// would write (close) is recommend-only instead.
 	RepoPaused bool
@@ -726,7 +730,7 @@ func ownerOnlyDecision(in Input, rationale string) Decision {
 		action = "verify the repository's branch protection and answer the reviewer's question before releasing the hold"
 		rationale = "a repository administrator must verify branch protection"
 	}
-	text := "owner action required: " + action
+	text := ownerStepLead + action
 	return Decision{
 		Verdict: VerdictOwnerOnly, Rule: "owner-only", Text: text, Rationale: rationale, KeepsPark: true,
 		Actions: []Action{
@@ -740,7 +744,7 @@ func ownerOnlyDecision(in Input, rationale string) Decision {
 // delegate decision and no agent can answer, so approving it only sends it
 // to an agent that claims it and drops it again (hivecommons/hive#19229).
 func humanOnlyDecision(ref, why string) Decision {
-	text := "owner action required: " + ref + " needs a person (" + why + "); read it yourself, then decide it or close it"
+	text := ownerStepLead + ref + " needs a person (" + why + "); read it yourself, then decide it or close it"
 	return Decision{
 		Verdict: VerdictRecommendOnly, Rule: RuleHumanOnly, Text: text, KeepsPark: true,
 		Rationale: "the ask is a person's alone (" + why + "); a default approve would hand it to an agent that cannot act on it",
@@ -927,7 +931,7 @@ func approveIssue(rule, text, rationale string) Decision {
 }
 
 func recommendOnly(rule, rationale, recommendation string) Decision {
-	text := "hive recommends: " + recommendation + "; owner to confirm"
+	text := recommendLead + recommendation + "; owner to confirm"
 	return Decision{
 		Verdict: VerdictRecommendOnly, Rule: rule, Text: text, Rationale: rationale, KeepsPark: true,
 		Actions: []Action{{Kind: ActionRecommendOnly, Text: text}},
@@ -1407,7 +1411,7 @@ const RefusalAdoptPersonAuthored = "adopt-supersede: a person pushed this PR the
 func ApplyRails(d Decision, r Rails) Decision {
 	if r.Held {
 		return Decision{
-			Verdict: VerdictRefused, Rule: "rail-hold",
+			Verdict: VerdictRefused, Rule: RuleHold,
 			Rationale: "the item carries `hold`; the delegate does not act on held items",
 			KeepsPark: true, Refusals: []string{"held: all actions refused"},
 		}
@@ -1443,7 +1447,7 @@ func ApplyRails(d Decision, r Rails) Decision {
 		// recommendation comment.
 		out.Verdict = VerdictRecommendOnly
 		out.KeepsPark = true
-		out.Actions = []Action{{Kind: ActionRecommendOnly, Text: "hive recommends: " + d.Text + "; owner to confirm"}}
+		out.Actions = []Action{{Kind: ActionRecommendOnly, Text: recommendLead + d.Text + "; owner to confirm"}}
 	}
 	return out
 }

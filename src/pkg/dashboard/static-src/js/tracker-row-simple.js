@@ -263,6 +263,7 @@
       const who = Array.isArray(item.changes_requested_by) ? item.changes_requested_by.map(w => String(w).replace(/^@/, '')).filter(Boolean).join(', ') : '';
       const failed = result.action === 'error' || result.action === 'refused';
       const what = failed && who ? 'not approved, old change request from ' + who + ' is still open'
+        : result.action === 'noop-already-applied' && result.rule && result.outcome && !/^No change/.test(result.outcome) ? stageTrackerSimpleClip(result.outcome)
         : result.action === 'error' ? (STAGE_TRACKER_SIMPLE_NETWORK_RE.test(String(result.outcome || '')) ? STAGE_TRACKER_SIMPLE_UNREACHABLE : STAGE_TRACKER_SIMPLE_FAILED)
           : STAGE_TRACKER_SIMPLE_OUTCOMES[result.action] || STAGE_TRACKER_ACTION_WORDS[result.action] || 'done';
       return repo.split('/').pop() + '#' + (Number(t.number) || Number(item.number) || 0) + ': ' + what;

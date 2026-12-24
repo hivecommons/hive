@@ -354,7 +354,7 @@ func TestDelegatedDecisionRepeatIsNoop(t *testing.T) {
 	if job.Result == nil || job.Result.Action != rowActionNoop {
 		t.Fatalf("result = %+v", job.Result)
 	}
-	if !strings.HasPrefix(job.Result.Outcome, "No change — hive already recorded this decision") || !strings.Contains(job.Result.Outcome, "2026-10-28T12:01:00Z") {
+	if !strings.Contains(job.Result.Outcome, "still taking effect") || !strings.Contains(job.Result.Outcome, "2026-10-28T12:01:00Z") {
 		t.Fatalf("outcome = %q", job.Result.Outcome)
 	}
 	// Inside the effect window the answer says what was decided, in plain
@@ -1149,7 +1149,7 @@ func TestDelegatedSelfreportRedecideIsNoopNotLoop(t *testing.T) {
 	if job.Result == nil || job.Result.Action != rowActionNoop {
 		t.Fatalf("result = %+v", job.Result)
 	}
-	if !strings.HasPrefix(job.Result.Outcome, "No change — hive already recorded this decision at 2026-10-28T12:01:00Z") || strings.Contains(job.Result.Outcome, "hasn't taken effect") {
+	if !strings.Contains(job.Result.Outcome, " at 2026-10-28T12:01:00Z") || strings.Contains(job.Result.Outcome, "hasn't taken effect") {
 		t.Fatalf("outcome = %q", job.Result.Outcome)
 	}
 	if !strings.Contains(job.Result.Next, "Waiting on the spoke owner: @clubanderson") {

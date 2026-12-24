@@ -50,6 +50,11 @@ type delegatedDecisionPlan struct {
 	// Why is the one plain reason: "Author @Karibhou is untrusted and
 	// their clanker is offline."
 	Why string `json:"why,omitempty"`
+	// Cannot: the hive cannot take this step, so Summary is what the owner
+	// must do and OwnerAction is the button that does it. The dialog then
+	// offers no "Let hive do that", which would change nothing.
+	Cannot      bool                        `json:"cannot,omitempty"`
+	OwnerAction *StageTrackerDecisionOption `json:"owner_action,omitempty"`
 	// Consequences lists what follows — at most two short items.
 	Consequences []string `json:"consequences"`
 	// Ladder is the contributor-PR rung the decision landed on, its reason
@@ -445,6 +450,8 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 // with none. It writes nothing.
 func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision.Input, unread []string, comments delegatedCommentsFn, decide delegatedDecideFn, itemType string, mergerRole bool, req delegatedDecisionRequest) *delegatedDecisionPlan {
 	repoFull, number := in.Repo, in.Number
+	// The dialog's button is the confirmation: preview what it will do.
+	in.OwnerConfirmed = true
 	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: unread}
 	if in.Kind == delegatedecision.KindIssue {
 		if b := s.delegatedBlocker(ctx, repoFull, number, delegatedCommentTextsFrom(comments())); b != nil && blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
@@ -496,6 +503,7 @@ func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision
 		plan.Alternatives = delegatedPlanAlternatives(in, d, mergerRole)
 	}
 	delegatedPlanGateSentinel(plan, in, d)
+	s.delegatedPlanOwnerStep(plan, in, d)
 	plan.Unchecked = delegatedPlanUncheckedWith(delegatedPlanUnchecked(in, d, plan.MergeableAsIs), plan.unread)
 	kept := plan.Alternatives[:0]
 	for _, alt := range plan.Alternatives {
