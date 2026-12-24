@@ -999,8 +999,15 @@ func (s *Server) delegatedWorkflowsPushable(ctx context.Context, repoFull string
 }
 
 // verifiedDoneLabels are the labels whose row asks "the hive verified this is
-// done, close it?" (decisionForVerifyClose).
-var verifiedDoneLabels = []string{ghpkg.VerifyCloseLabel, ownershipLabelAlreadyDone}
+// done, close it?": the four decisionForVerifyClose admits — the scanner's
+// verify-close and the ownership pass's already-done, covered-by-pr and
+// likely-done verdicts (#26500). The likely-done rest's own ask
+// (decisionForLikelyDoneIssue) shares the label and asks the same close
+// question, so it is answered the same way. An ownership reason that says
+// verified-done while the issue carries none of these labels is a stale
+// enumeration: the ask is not recognised until the row catches up, so
+// Approve never closes an issue whose verified-done label is already gone.
+var verifiedDoneLabels = []string{ghpkg.VerifyCloseLabel, ownershipLabelAlreadyDone, ownershipLabelCoveredByPR, ownershipLabelLikelyDone}
 
 // delegatedVerifiedDoneAsk reports whether that is the question pending on
 // the issue's row, for a label the issue still carries.
