@@ -326,6 +326,58 @@ func TestStageTrackerIssueRidesItsOwnPR(t *testing.T) {
 	}
 }
 
+// Issues that share a pull request are drawn as lines under it, so each keeps
+// its own question or blocker; an issue alone on its pull request does not.
+func TestStageTrackerIssueKeepsItsOwnAskInAGroup(t *testing.T) {
+	issue := func(number, pr int) StageTrackerItem {
+		return StageTrackerItem{Repo: "acme/api", Number: number, Kind: "issue", Stage: 40, Mirrored: true,
+			LinkedPRs: []StageTrackerLinkedPR{{Number: pr, Stage: 80}}}
+	}
+	first := consistencyPR(80, "passing", "approved")
+	alone := first
+	alone.Number = 8
+	plain, blocked, held, single := issue(3, 7), issue(4, 7), issue(5, 7), issue(6, 8)
+	for _, it := range []*StageTrackerItem{&blocked, &single} {
+		it.Modifiers = []string{"blocked"}
+	}
+	held.Hold = &StageTrackerHold{Pill: "waits for the vendor"}
+	waits := blocked
+	waits.Number, waits.BlockedOnPR = 9, &StageTrackerBlockedOnPR{Repo: "acme/api", Number: 7}
+	resp := consistencyApply(plain, blocked, held, single, waits, first, alone)
+	for i, want := range []struct {
+		marker string
+		own    bool
+	}{{"", false}, {simpleMarkerBlocked, true}, {simpleMarkerHold, true}, {"", false}, {"", false}} {
+		s := resp.Items[i].Simple
+		if s.Marker != want.marker || s.Own != want.own || s.PR == 0 {
+			t.Errorf("issue #%d = %+v, want marker %q own %v", resp.Items[i].Number, s, want.marker, want.own)
+		}
+		if s.Stage != resp.Items[5].Simple.Stage {
+			t.Errorf("issue #%d is at %q, want its pull request's %q", resp.Items[i].Number, s.Stage, resp.Items[5].Simple.Stage)
+		}
+	}
+}
+
+// A question of the issue's own is on the issue's line and in Your turn, though
+// it rides a pull request that asks nothing.
+func TestStageTrackerIssueInAGroupWaitsForItsOwnAnswer(t *testing.T) {
+	issue := func(number int) StageTrackerItem {
+		return StageTrackerItem{Repo: "acme/api", Number: number, Kind: "issue", Stage: 40, Mirrored: true, LinkedPRs: []StageTrackerLinkedPR{{Number: 7, Stage: 80}}}
+	}
+	asking := issue(4)
+	asking.workerFinding = "Which of the two endpoints should go?"
+	resp := consistencyApply(issue(3), asking, consistencyPR(80, "passing", "approved"))
+	if s := resp.Items[1].Simple; !s.Own || !s.NeedsDecision || s.PR != 7 {
+		t.Fatalf("asking issue = %+v, want its own question kept", s)
+	}
+	if resp.Items[0].WaitingOnYou || !resp.Items[1].WaitingOnYou {
+		t.Errorf("waiting = %v, %v; want the asking issue alone", resp.Items[0].WaitingOnYou, resp.Items[1].WaitingOnYou)
+	}
+	if w := resp.WaitingOnHuman; w.Count != 1 || w.Items[0].Number != 4 {
+		t.Errorf("your turn = %+v, want #4", w)
+	}
+}
+
 // A decision the resolver has to add carries both answers the row offers.
 func TestStageTrackerOwedDecisionHasBothAnswers(t *testing.T) {
 	d := decisionForOwed(StageTrackerItem{Kind: "issue"}, "why")

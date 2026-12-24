@@ -4,14 +4,16 @@
        Only stars lift a row: the priority chip's other reasons are the hive's
        hand-out order, not the viewer's. */
     // Pure: the names of the groups a row is drawn in, so a group moves as a
-    // whole: its merge train and the issues that share one pull request. Any
+    // whole: its merge train and the issues that share one pull request, also
+    // when a filter hides the issue that pull request is drawn under. Any
     // other grouping of rows adds its own name here.
     function stageTrackerStarGroups(rows, data, stages) {
       const trains = stageTrackerProgressTrains(rows, data, stages);
       const parentOf = stageTrackerSharedPRGroups(rows, stages).parentOf;
+      const prGroups = typeof stageTrackerPRGroups === 'function' ? stageTrackerPRGroups(data.items) : new Map();
       return item => {
-        const key = stageTrackerItemKey(item), train = trains.get(key);
-        return ['shared:' + (parentOf[key] || key)].concat(train ? ['train:' + train.key] : []);
+        const key = stageTrackerItemKey(item), train = trains.get(key), group = prGroups.get(key);
+        return ['shared:' + (parentOf[key] || key)].concat(train ? ['train:' + train.key] : [], group ? ['pr-group:' + group.key] : []);
       };
     }
     // Pure: the rows with every starred one, and everything grouped with it,
