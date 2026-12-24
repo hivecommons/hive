@@ -192,7 +192,7 @@ key generations (`/data/saas/hub-generations.json`).
 | 34 | Live connections + `currentTask` + pending-auth counter | `connections` / `ContributorConnection.currentTask` (`:73`), `pendingConns` | Connection-scoped by nature; relays reconnect with backoff | **benign** (given row 31) |
 | 35 | Activity feed (50 entries) + SSE fan-out registry | `activity` (`:351`), `contribute_sse.go` | Operations view starts empty | **benign** |
 | 36 | Yank self-exclusions | `yankExclusions` (`:450`) | A just-yanked clanker can be re-handed the yanked issue after a roll | **volatile** (small) |
-| 37 | Relay-side task state: `currentTask`, `cliReady`, seq, token expiry, headless status file | `contributor-relay.sh:197`; `/tmp/contributor-headless-status.json` | Dies with the relay process/container; the hub's lease TTL (`wsTaskTimeout`, 30 min) is the backstop that reclaims the task | **volatile** |
+| 37 | Relay-side task state: `currentTask`, `cliReady`, seq, token expiry, headless status file | `contributor-relay.sh:197`; `/tmp/contributor-headless-status.json` | Dies with the relay process/container; the hub's lease TTL (`wsTaskTimeout`, 15 min) is the backstop that reclaims the task | **volatile** |
 | 38 | Duplicate-PR claim ledger | `github.ClaimLedgerPath` = `/data/pr-claims.json` (`src/pkg/github/prclaims.go:53`) | Survives (#3768 lineage); feeds both agent-side filtering and contribute admission (`contribute_admission.go`) | **fixed** |
 
 **Count: 38 rows.** The pattern across the "fixed" rows is uniform and worth

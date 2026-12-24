@@ -184,9 +184,10 @@ func (h *ContributeWSHub) pruneWorkSigns(live []claims.Claim) {
 // request, or a PR hold), or an open pull request by the holder that the
 // duplicate-PR ledger records as covering the issue. A branch pushed moments
 // ago or a comment posted with the relay's own scoped token are forge-side and
-// reach this ledger only as the pull request does; the window is deliberately
-// generous (hours, not minutes) so the gap between "pushed" and "visible here"
-// cannot release a working holder's claim.
+// reach this ledger only as the pull request does; the window
+// (no_evidence_release_s, 30 minutes by default) is deliberately wider than
+// that gap so "pushed" and "visible here" cannot release a working holder's
+// claim.
 func (h *ContributeWSHub) claimWorkEvidence(c claims.Claim) bool {
 	if c.PRStarted || c.PRNumber > 0 {
 		return true

@@ -10262,7 +10262,7 @@ function taskDisplay(task) {
 
 // headlessProgressTick is the headless analogue of progressTick(), armed on the
 // same progressInterval handle and on the same PROGRESS_REPORT_INTERVAL_MS
-// cadence so the hub's 30-minute progress lease is renewed for a headless task
+// cadence so the hub's 15-minute progress lease is renewed for a headless task
 // the way it is for an interactive one (hivecommons/hive#7778). Every task-exit
 // path already clears progressInterval, so a tick can only run while the relay
 // believes the task is live; the guards below make it a no-op if the child has
