@@ -287,8 +287,9 @@ func (s *Server) handleCompanionEnd(w http.ResponseWriter, r *http.Request) {
 // ?channel=call|mic&seq=N&probability=P (quorum-companion#100): the
 // probability that the speaker on channel finished their turn at chunk seq.
 // The hint is only recorded in the log and answered 204; it never ends a
-// turn, and whether to use it waits on the real-fixture scorecard of
-// hivecommons/hive#21472.
+// turn. Q2 is decided (hivecommons/hive#21411): the model runs in the
+// companion, off by default, and whether to act on the hint waits on the
+// consented real-speech scorecard of quorum-companion#194.
 func (s *Server) handleCompanionTurn(w http.ResponseWriter, r *http.Request) {
 	cs, ok := s.companionService(w, r)
 	if !ok {

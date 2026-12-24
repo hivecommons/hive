@@ -204,3 +204,12 @@ test('a Simple row draws with the shipped helpers and opens a Detailed row witho
   const asks = c.stageTrackerSimpleRowHtml(pr({ simple: { stage: 'Review', needs_decision: true, why: 'sign-off' } }), STAGES, { nowMs: NOW });
   assert.match(asks, /ham-simple-decision[^>]*>Needs decision</);
 });
+
+// The PR in progress work mark (#26616) leads the hover; the row's facts follow.
+test('the work line leads the lit chevron hover and the facts follow it', () => {
+  const c = load();
+  const html = c.stageTrackerRowHtml(pr({ stage: 30, work: { active: false, idle: 'nobody' }, priority_reasons: ['high_priority'] }), STAGES, { nowMs: NOW });
+  assert.match(html, /ham-work-idle/);
+  assert.match(hovers(html), /title="No one is working on this\.[^"]*high-priority label/);
+  assert.doesNotMatch(html, /class="ham-badge[ "]/);
+});
