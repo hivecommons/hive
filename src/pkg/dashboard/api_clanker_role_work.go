@@ -286,6 +286,8 @@ type clankerRoleWorkItem struct {
 	// RebaseOnly marks a pull request that waits on a decision and is offered
 	// for its conflict alone; the title starts with the ask.
 	RebaseOnly bool `json:"rebase_only,omitempty"`
+	// CIOnly is the same for its red checks alone (hub.simple_parked_fix).
+	CIOnly bool `json:"ci_only,omitempty"`
 	// residentFixer marks a row whose claimed_by is the hive's resident
 	// fixer (markResidentFixerHolders), so a relay's idle answer can name
 	// that reason apart from another worker's claim. Never serialised.
@@ -555,6 +557,9 @@ type clankerLaneClaimStore struct {
 	// backoffOff reports that the dead-holder backoff does not apply (simple
 	// workflow: only a live claim withholds an item); nil means it applies.
 	backoffOff func() bool
+	// parkedFixes are the heads whose automatic mechanical send-back was
+	// logged (workflow_simple_rebase.go). It has its own lock.
+	parkedFixes parkedFixLog
 }
 
 // claimTTL returns the lifetime a claim taken or renewed now gets: the live
