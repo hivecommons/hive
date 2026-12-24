@@ -313,6 +313,18 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 	if !found {
 		return nil
 	}
+	// The listing withholds a standing-label issue before the ladder runs; the
+	// claim applies the same check, in the same order, so a worker that knows
+	// the number is refused with the reason the listing's withheld row
+	// carries. The order matters since the tracker rule also holds an issue
+	// wearing hive/partially-addressed (hivecommons/hive#26491): run after
+	// the ladder, that hold would answer `tracker` where the listing says
+	// `partially_addressed`, and the lane's two halves would disagree about
+	// the same row.
+	if reason, ok := standingLabelReason(standingIssue, hub.standingDirectionAt(repoFull, number)); ok {
+		w := newWithheldItem(cand, reason)
+		return &issueLaneClaimRefusal{withheld: &w}
+	}
 	if outcome.heldItem != nil {
 		w := newWithheldItem(cand, filterOperatorHold)
 		return &issueLaneClaimRefusal{withheld: &w}
@@ -324,13 +336,6 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 			}
 		}
 		return &issueLaneClaimRefusal{withheld: w}
-	}
-	// The listing withholds a standing-label issue before the ladder runs; the
-	// claim applies the same check so a worker that knows the number is
-	// refused what the lane does not offer.
-	if reason, ok := standingLabelReason(standingIssue, hub.standingDirectionAt(repoFull, number)); ok {
-		w := newWithheldItem(cand, reason)
-		return &issueLaneClaimRefusal{withheld: &w}
 	}
 	if reason := s.issueLaneCoverRefusal(ctx, hub, repoFull, number, cand.ref.Key()); reason != "" {
 		code := withheldReasonLiveGate
