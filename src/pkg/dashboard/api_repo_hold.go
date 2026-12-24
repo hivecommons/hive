@@ -79,6 +79,14 @@ type repoHoldPermissionCacheEntry struct {
 	at      time.Time
 }
 
+// configuredHiveID is the hive's id, "" without a config.
+func (s *Server) configuredHiveID() string {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return ""
+	}
+	return s.deps.Config.HiveID
+}
+
 func (s *Server) canonicalHoldLabel() string {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return github.CanonicalHiveHoldLabel("")

@@ -388,8 +388,8 @@ func referenceOnlyWhy(c MergedCloser) string {
 }
 
 // decideAlreadyFixed is rung 1: close as superseded by the merged closer,
-// with a courteous note naming it. A paused repo or a person's PR gets a
-// recommendation instead of a write.
+// with a courteous note naming it. A paused repo gets a recommendation instead
+// of a write; so does a person's PR until somebody confirms the close.
 func decideAlreadyFixed(in Input, ref string, c MergedCloser) (Decision, string) {
 	text := SupersededText(c)
 	closer := "#" + itoa(c.PR)
@@ -405,7 +405,7 @@ func decideAlreadyFixed(in Input, ref string, c MergedCloser) (Decision, string)
 	switch {
 	case in.RepoPaused:
 		return recommendOnly(RuleAlreadyFixed, rationale+"; the repo is paused, so the hive only recommends", "close "+ref+" as "+text), text + " (repo paused: recommend only)"
-	case in.PersonAuthored():
+	case in.PersonAuthored() && !in.OwnerConfirmed:
 		return recommendOnly(RuleAlreadyFixed, rationale+"; a person pushed it themselves, so the hive asks them to close it", "close "+ref+" as "+text), text + " (person-authored: recommend only)"
 	}
 	note := fmt.Sprintf("Thank you for this PR. %s, so there is nothing left for it to deliver and the hive is closing it as superseded. Your work is credited on the issue.", strings.ToUpper(text[:1])+text[1:])

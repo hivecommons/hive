@@ -233,7 +233,9 @@ func (h *ContributeWSHub) releaseContributorClaimOnDisconnect(c *ContributorConn
 		return
 	}
 	h.clearLeaseClaim(identityOf(c), task.TaskID)
-	h.releaseClaimForLease(identityOf(c), key, claimReleaseReasonDisconnect)
+	if h.releaseClaimForLeaseRevision(identityOf(c), key, claimReleaseReasonDisconnect, nil) > 0 {
+		h.simpleBookVanishedTurn(key, now)
+	}
 	if co, tripped := h.noteContributorDrop(contributorFlapKey(contributorFlapIdentity(c), key), now); tripped {
 		username := ""
 		if c.profile != nil {

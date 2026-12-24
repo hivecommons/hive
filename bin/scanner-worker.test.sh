@@ -1034,6 +1034,19 @@ if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
 else
   bad "the no_work_needed turn did not release with its reason"
 fi
+for word in not_writable blocked; do
+  reset_requests
+  STUB_OUTCOME="$word the branch belongs to its author" \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case17/ledger" \
+    "$WORKER" run --once >"$tmp/case17/out.log" 2>&1
+  if jq -e --arg word "$word" 'select(.method == "POST" and (.path|endswith("/release")))
+            | .body | select(.outcome == $word and .reason == "the branch belongs to its author")' \
+      "$requests" >/dev/null 2>&1; then
+    ok "a $word turn releases with its reason"
+  else
+    bad "the $word turn did not release with its reason"
+  fi
+done
 for junk in "superseded" "closed it myself #71"; do
   reset_requests
   STUB_OUTCOME="$junk" \

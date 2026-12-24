@@ -40,6 +40,10 @@ func TestEnumerateActionable_HoldItemsCarryURLAndLabels(t *testing.T) {
 			if !heldTestHasLabel(h.Labels, "on-hold") || !heldTestHasLabel(h.Labels, "bug") {
 				t.Errorf("held issue labels = %v, want on-hold and bug", h.Labels)
 			}
+			// The Author filters read these.
+			if h.Author != "u" || !h.AuthorIsHuman {
+				t.Errorf("held issue author = %q, human = %v, want its reporter", h.Author, h.AuthorIsHuman)
+			}
 		case 2:
 			if h.URL != "https://github.com/org/repo/pull/2" {
 				t.Errorf("held PR URL = %q", h.URL)

@@ -631,12 +631,18 @@ type StageTrackerItem struct {
 	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
 	// issue the contributor queue withholds for issue_churn.
 	issueChurnReason string
+	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
+	// worker will be offered again: the sentence the owner is asked with.
+	workerFinding string
 	// likelyDone is set by applyStageTrackerLikelyDone on the one row it
 	// captions: an issue the hive marked likely done that would otherwise
 	// read 000-new (hivecommons/hive#26579). The decision dispatch reads it
 	// (decisionForLikelyDoneIssue) so the row the caption calls the
 	// maintainer's move carries the maintainer's lead action.
 	likelyDone bool
+	// decisionRecorded is set by stageTrackerApplyRecordedDecision: a
+	// person's decision stands on this issue, so the row does not ask.
+	decisionRecorded bool
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>
@@ -870,6 +876,13 @@ type StageTrackerItem struct {
 	// Simple is the row's one resolved answer to which column it is in and
 	// whether a person must decide it (stage_tracker_consistency.go).
 	Simple *StageTrackerSimple `json:"simple,omitempty"`
+	// nextStep / nextStepMoved / nextStepAnswer are the early-stage row's
+	// answer to "is the next step being taken?" (stage_tracker_next_step.go).
+	// hiveID tells this hive's own pause label from another hive's.
+	nextStep       *trackerNextStep
+	nextStepMoved  *nextStepMove
+	nextStepAnswer string
+	hiveID         string
 	// Work is who is working on the item right now, or why nobody counts as
 	// doing so (stage_tracker_work.go). On an issue it is its covering PR's.
 	Work *StageTrackerWork `json:"work,omitempty"`

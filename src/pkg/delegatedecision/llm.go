@@ -329,7 +329,7 @@ func recommendationText(text string) string {
 	if strings.HasPrefix(strings.ToLower(text), "hive recommends:") {
 		return text
 	}
-	return "hive recommends: " + text + "; owner to confirm"
+	return recommendLead + text + "; owner to confirm"
 }
 
 func knownVerdict(v Verdict) bool {

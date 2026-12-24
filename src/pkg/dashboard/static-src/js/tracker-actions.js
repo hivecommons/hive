@@ -1955,14 +1955,14 @@
     // Pure: the delegate tally — "3 sent · 2 decided · 1 no-op[ · 1 failed]".
     // An issue decided per PR (`items`) counts each PR, not the issue.
     function stageTrackerDelegateTally(results) {
-      let sent = 0, decided = 0, noop = 0, failed = 0;
-      const one = (ok, action, error) => { sent++; if (!ok || error) failed++; else if (action === STAGE_TRACKER_ACTION_NOOP) noop++; else decided++; };
+      let sent = 0, decided = 0, noop = 0, failed = 0, waiting = 0;
+      const one = (ok, action, error) => { sent++; if (!ok || error) failed++; else if (action === STAGE_TRACKER_ACTION_DECIDING) waiting++; else if (action === STAGE_TRACKER_ACTION_NOOP) noop++; else decided++; };
       for (const r of results) {
         const subs = r && r.ok && r.data && Array.isArray(r.data.items) ? r.data.items : null;
         if (subs && subs.length) { for (const it of subs) one(true, it.result && it.result.action, it.error); continue; }
         one(!!r.ok, r.result ? r.result.action : (r.data && r.data.result ? r.data.result.action : ''), '');
       }
-      return sent + ' sent · ' + decided + ' decided · ' + noop + ' no-op' + (failed ? ' · ' + failed + ' failed' : '');
+      return sent + ' sent · ' + decided + ' decided · ' + noop + ' no-op' + (waiting ? ' · ' + waiting + ' still deciding, check the row shortly' : '') + (failed ? ' · ' + failed + ' failed' : '');
     }
     // Pure: the per-PR outcomes of an issue decided per PR, as
     // {item, result} pairs for one toast each; [] when the job had none.
@@ -2072,6 +2072,7 @@
         const keys = stageTrackerPendingKeys(it, rows);
         const pend = stageTrackerSetPending(keys, stageTrackerActingCaption(id, it));
         pending.push(pend);
+        if (typeof stageTrackerDecisionMark === 'function' && stageTrackerDecisionMark(id, keys, pend.caption)) pend.marked = keys;
         stageTrackerClearActionFailure(it);
         try {
           let r = await fetch(req.url, { method: req.method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body) });
@@ -2098,7 +2099,7 @@
             data = await stageTrackerAwaitDelegated(req.url, data);
           }
           if (req.poll) {
-            if (!stageTrackerDelegatedDone(data)) throw new Error('still deciding — check the row shortly');
+            if (!stageTrackerDelegatedDone(data)) throw Object.assign(new Error('still deciding — check the row shortly'), { deciding: true });
             if (data.status === 'failed') throw new Error(data.error || 'the hive could not decide');
           }
           if (req.once) once[req.url] = data;
@@ -2118,13 +2119,16 @@
           // the tracker's to show, so "Approving…" must not linger beside
           // the ✓ waiting for it (#15103).
           if (result.action === 'refused') stageTrackerNoteActionFailure(it, id, result.outcome || 'refused');
-          if (result.action === STAGE_TRACKER_ACTION_NOOP || result.action === STAGE_TRACKER_ACTION_NO_EFFECT || result.action === 'refused' || result.action === 'approved' || result.action === 'watched' || result.action === 'unwatched' || result.action === 'dispatched') stageTrackerClearPending(pend);
+          // The hive will not carry it out, or left the choice to a person:
+          // stop, and let the chevron's hover say what is owed.
+          if (pend.marked && ((result.action === STAGE_TRACKER_ACTION_NOOP && !(typeof STAGE_TRACKER_DECISION_VERB_RE !== 'undefined' && STAGE_TRACKER_DECISION_VERB_RE.test(String(id)))) || result.action === 'recommended' || result.action === 'refused' || result.action === STAGE_TRACKER_ACTION_NO_EFFECT)) stageTrackerDecisionQuiet(keys, result.action === STAGE_TRACKER_ACTION_NOOP ? '' : (result.next || result.outcome));
+          if (result.action === STAGE_TRACKER_ACTION_NOOP || result.action === STAGE_TRACKER_ACTION_NO_EFFECT || result.action === 'refused' || result.action === 'approved' || result.action === 'watched' || result.action === 'unwatched' || result.action === 'dispatched' || (pend.marked && result.action === 'recommended')) stageTrackerClearPending(pend);
           else {
             if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(pend, result, stageTrackerItemByKey(_stageTracker, stageTrackerTargetKey(result.target)));
             // Closed / merged: the terminal caption stays on the chevron
             // until the row leaves the list on the next tracker poll.
             const terminal = stageTrackerTerminalCaption(result);
-            if (terminal) { pend.caption = terminal; pend.decided = true; }
+            if (terminal) { pend.caption = terminal; pend.decided = true; pend.terminal = true; }
             stageTrackerArmPending(pend, result.target);
           }
           if (result.action !== STAGE_TRACKER_ACTION_NOOP && result.action !== STAGE_TRACKER_ACTION_NO_EFFECT && typeof stageTrackerNoteOwnerEvent === 'function') stageTrackerNoteOwnerEvent(stageTrackerTargetKey(result.target) || stageTrackerItemKey(it), STAGE_TRACKER_ACTION_WORDS[result.action] || stageTrackerActionLabel(id));
@@ -2132,12 +2136,20 @@
           // An issue decided per PR: one toast per PR as well, each on its
           // own sub-row (hivecommons/hive#15009).
           for (const sub of stageTrackerDelegatedSubResults(it, data)) {
-            if (sub.result.action !== STAGE_TRACKER_ACTION_NOOP && sub.result.action !== 'error') { const sp = stageTrackerSetPending([stageTrackerItemKey(sub.item)], stageTrackerActingCaption('decide:delegate')); pending.push(sp); if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(sp, sub.result, sub.item); stageTrackerArmPending(sp, sub.result.target); }
+            if (sub.result.action !== STAGE_TRACKER_ACTION_NOOP && sub.result.action !== 'error') { const sp = stageTrackerSetPending([stageTrackerItemKey(sub.item)], stageTrackerActingCaption('decide:delegate')); pending.push(sp); if (typeof stageTrackerDecisionMark === 'function' && stageTrackerDecisionMark('decide:delegate', sp.keys, sp.caption)) sp.marked = sp.keys; if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(sp, sub.result, sub.item); stageTrackerArmPending(sp, sub.result.target); }
             if (items.length <= STAGE_TRACKER_RESULT_TOAST_MAX) toasts.push(stageTrackerResultToast(sub.result, sub.item, { id: 'decide:delegate', rowRef: stageTrackerRefOf(sub.item) }));
           }
         } catch (e) {
           const error = e && e.message ? e.message : 'network error';
+          // Still deciding is not a failure: the row keeps waiting, and
+          // nothing on it or in a toast says it failed.
+          if (e && e.deciding) {
+            results.push({ item: it, ok: true, data: {}, result: { action: STAGE_TRACKER_ACTION_DECIDING } });
+            stageTrackerClearPending(pend);
+            continue;
+          }
           results.push({ item: it, ok: false, error });
+          if (pend.marked) stageTrackerDecisionUnmark(keys);
           stageTrackerClearPending(pend);
           stageTrackerNoteActionFailure(it, id, stageTrackerActionLabel(id) + ' failed: ' + error);
           if (items.length <= STAGE_TRACKER_RESULT_TOAST_MAX) toasts.push(stageTrackerResultToast(stageTrackerErrorResult(id, it, error), it, { id, rowRef: stageTrackerRefOf(it) }));
@@ -2297,6 +2309,11 @@
     const STAGE_TRACKER_PLAN_MERGE_ACTIONS = ['decide:queue-merge', 'decide:merge-now'];
     const STAGE_TRACKER_PLAN_TITLE = 'Let hive decide';
     const STAGE_TRACKER_PLAN_EYEBROW = 'Hive would';
+    // A step the hive cannot take: the dialog names it and its button does it.
+    const STAGE_TRACKER_PLAN_EYEBROW_CANNOT = 'Hive cannot do this; you need to';
+    // Owner steps that run as they are; the click in the dialog confirmed
+    // them. A direction needs its words, so it and the rest open a dialog.
+    const STAGE_TRACKER_PLAN_DIRECT_ACTIONS = ['decide:approve', 'decide:close-wontfix', 'release'];
     const STAGE_TRACKER_PLAN_NEXT_MAX = 2;
     // Rendered size of a Clanker face in the preview, in CSS pixels. Same
     // visual language as the activity monitor's rows (13px) but a touch larger:
@@ -2415,6 +2432,7 @@
       }
       const decisions = plans.map(pl => ({
         ref: pl.ref || ('#' + pl.number),
+        cannot: !!pl.cannot,
         sentence: stageTrackerPlanSentence(pl),
         why: pl.why ? String(pl.why).trim() : '',
         unchecked: pl.unchecked ? String(pl.unchecked).trim() : '',
@@ -2430,9 +2448,11 @@
         ? pl.why_not.map(w => w.because ? w.option + ' — ' + w.because : w.option)
         : ((pl.ladder && pl.ladder.ruled_out) || [])));
       const mergeable = stageTrackerDelegatePlanMergeable(plans);
+      const ownerAction = plans.length === 1 && plans[0].cannot && plans[0].owner_action && plans[0].owner_action.action ? plans[0].owner_action : null;
       return {
         title: copy.title || STAGE_TRACKER_PLAN_TITLE,
-        primary: copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE,
+        primary: ownerAction ? ownerAction.label : (plans.length === 1 && plans[0].primary) || copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE,
+        ownerAction,
         // The nudge is never a merge: no merge button rides beside it.
         nudge: !!copy.nudge,
         subject,
@@ -2461,7 +2481,7 @@
         const multi = view.decisions.length > 1;
         return '<div class="ham-plan-decision">'
           + (multi ? '<div class="ham-plan-ref">' + esc(d.ref) + '</div>' : '')
-          + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
+          + '<div class="ham-plan-eyebrow">' + esc(d.cannot ? STAGE_TRACKER_PLAN_EYEBROW_CANNOT : STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
           + '<p class="ham-plan-sentence">' + esc(d.sentence) + '</p>'
           + (d.why ? '<p class="ham-plan-why"><span class="ham-plan-label">Why</span> ' + esc(d.why) + '</p>' : '')
           + (d.unchecked ? '<p class="ham-plan-why ham-plan-unchecked">' + esc(d.unchecked) + '</p>' : '')
@@ -2805,7 +2825,7 @@
           const at = document.activeElement;
           if (at && at.classList && at.classList.contains('ham-plan-retry')) { run(); return; }
           if (at && at.classList && at.classList.contains('cancel')) { done(null); return; }
-          if (view) done({ chosen: (view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + ' · previewed ' + would });
+          if (view) done(Object.assign({ chosen: (view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + ' · previewed ' + would }, view.ownerAction ? { owner: view.ownerAction } : {}));
         });
         if (merge) merge.addEventListener('click', () => { if (view && view.mergeable) close({ chosen: view.mergeLabel + ' · previewed ' + would, merge: view.mergeAction }); });
         content.addEventListener('click', e => { if (e.target.closest && e.target.closest('.ham-plan-retry')) { e.preventDefault(); run(); } });
@@ -2836,6 +2856,7 @@
             merge.textContent = view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE;
             if (!view.mergeable) { merge.disabled = true; merge.setAttribute('aria-disabled', 'true'); merge.setAttribute('title', view.mergeWhy); }
           }
+          primary.textContent = view.primary;
           primary.classList.toggle('btn-danger', !!view.danger);
           primary.classList.toggle('btn-primary', !view.danger);
           primary.disabled = false;
@@ -2879,10 +2900,21 @@
       }
       if (!picked) return null;
       if (picked.merge) {
-        await stageTrackerRunActions(items, picked.merge, { comment: '', chosen: picked.chosen }, items);
+        await stageTrackerRunActions(items, picked.merge, { comment: '', chosen: picked.chosen }, rows || items);
+        return null;
+      }
+      if (picked.owner) {
+        await stageTrackerRunOwnerStep(items, picked.owner, picked.chosen);
         return null;
       }
       return { chosen: picked.chosen };
+    }
+    // The owner's step from the preview: a link opens, a step the click
+    // already confirmed runs, any other goes through its own prompt.
+    async function stageTrackerRunOwnerStep(items, step, chosen) {
+      if (step.url) { window.open(step.url, '_blank', 'noopener'); return; }
+      if (STAGE_TRACKER_PLAN_DIRECT_ACTIONS.indexOf(step.action) >= 0) { await stageTrackerRunActions(items, step.action, { comment: '', chosen }, items); return; }
+      await runRowAction(step.action, items);
     }
     async function stageTrackerActionPayload(items, id, rows) {
       const refs = items.map(stageTrackerRefOf).join(', ');
@@ -3051,6 +3083,8 @@
     // A recorded decision whose expected effect never showed (#14822): the
     // toast says why in plain words and carries the next actions.
     const STAGE_TRACKER_ACTION_NO_EFFECT = 'no-effect';
+    // Polling gave up while the hive was still working the decision out.
+    const STAGE_TRACKER_ACTION_DECIDING = 'deciding';
     const STAGE_TRACKER_RESULT_TOAST_MAX = 5;
     // Tracker toast lifetimes (hivecommons/hive#15813). An informational
     // result toast ("adopted", "/lgtm posted", a no-op) and the waiting-on-you
@@ -3302,7 +3336,7 @@
     // Keys that read "acting…": the clicked row(s) and the item acted on.
     function stageTrackerPendingKeys(item, rows) {
       const keys = [stageTrackerItemKey(item)];
-      for (const r of (rows || [])) { const k = stageTrackerItemKey(r); if (keys.indexOf(k) < 0 && (k === keys[0] || stageTrackerDecisionTargetKey(r) === keys[0])) keys.push(k); }
+      for (const r of (rows || [])) { const k = stageTrackerItemKey(r); if (keys.indexOf(k) < 0 && (k === keys[0] || stageTrackerDecisionTargetKey(r) === keys[0] || (typeof stageTrackerSimpleSpeaksFor === 'function' && stageTrackerSimpleSpeaksFor(r, keys[0])))) keys.push(k); }
       return keys;
     }
     function stageTrackerDecisionTargetKey(row) { const t = typeof stageTrackerDecisionTarget === 'function' ? stageTrackerDecisionTarget(row) : null; return t ? stageTrackerItemKey(t) : ''; }
@@ -3376,8 +3410,10 @@
     // keeps its caption and a re-rendered one gets it back.
     function stageTrackerPendingSync(el) {
       if (!el || typeof el.querySelectorAll !== 'function') return;
+      if (typeof stageTrackerDecisionMarkSync === 'function') stageTrackerDecisionMarkSync(el);
       const want = {}, busy = {};
       for (const p of _stageTrackerPending) for (const k of p.keys) { want[k] = p.caption; if (p.busy) busy[k] = p; }
+      if (typeof stageTrackerDecisionMarkCaptions === 'function') stageTrackerDecisionMarkCaptions(want);
       const nodes = Array.from(el.querySelectorAll('[data-ham-key], [data-ham-sub-key]'));
       for (const n of nodes) {
         const key = n.getAttribute('data-ham-sub-key') || n.getAttribute('data-ham-key');

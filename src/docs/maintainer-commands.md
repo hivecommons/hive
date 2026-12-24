@@ -213,7 +213,20 @@ otherwise rest ([#25980](https://github.com/hivecommons/hive/issues/25980)):
   `no_work_needed` verdict recorded before the direction, a merged pull
   request (or a verified verdict citing one) older than the direction no
   longer withhold it, and the "too many pull requests on one issue" hold
-  counts only the pull requests opened after the direction.
+  counts only the pull requests opened after the direction;
+- `hive/partially-addressed` no longer keeps it off the issue lane: the
+  direction says what to do with the remainder.
+
+**Approve** and **Let hive decide** (when the hive approves) on a row that
+asks for a decision without a parking label are recorded as a direction in the
+same way, so both release the issue. The row stops asking as soon as the
+decision is recorded, and asks again only when something newer raises the
+question: a pull request opened after it, a later park, or a later verdict.
+When the pending question is whether to close an issue the hive verified as
+done, both close it as completed. The lit step on the row says what came of
+the click — one of "released to agents", "decided, still held: \<the hold\>",
+"hive is deciding", "decision not applied", "owner must decide", or "owner
+must choose an option".
 
 The direction is spent once something newer than it covers the issue: a pull
 request opened after the direction (open or merged), or a `no_work_needed`

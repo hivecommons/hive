@@ -72,6 +72,8 @@ func (c *Client) classifyWebhookIssue(repo string, issue *gh.Issue, blockedBy in
 			Repo:              repo,
 			Title:             issue.GetTitle(),
 			Type:              "issue",
+			Author:            safeGetLogin(issue.GetUser()),
+			AuthorIsHuman:     c.isHumanAuthor(issue.GetUser()),
 			CreatedAt:         issue.GetCreatedAt().Time,
 			URL:               issue.GetHTMLURL(),
 			Labels:            labels,
