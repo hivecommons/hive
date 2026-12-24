@@ -1,0 +1,1 @@
+- An approved, green pull request no longer drops from `stage/090-ready-for-human-merge` to `stage/060-reviewed` because Prow's `prow/lgtm` status is pending: when that status is not a required check, the stage no longer reads it as a check that is still running (#26676).
