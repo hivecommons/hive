@@ -1,7 +1,9 @@
 package sandbox
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -133,6 +135,74 @@ func TestSubstrateLedgerDisabledAndCorruptFile(t *testing.T) {
 	l.Options.LedgerFile = path
 	if _, err := l.Run(t.Context(), substrateTestSpec()); err != nil {
 		t.Fatalf("corrupt ledger must not fail the kick: %v", err)
+	}
+}
+
+func TestSubstrateLedgerEdgeCases(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	ref := &substrateapi.ObjectRef{Atespace: "hive", Name: "hive-kick-x"}
+
+	// A ledger path that is a directory cannot be read: treated as empty.
+	dir := t.TempDir()
+	t.Cleanup(func() { forgetLedger(dir) })
+	if l := substrateLedgerFor(dir, log); len(l.leftover) != 0 {
+		t.Fatalf("unreadable ledger leftover = %v, want empty", l.leftover)
+	}
+
+	// add is idempotent and remove of an unknown ref writes nothing.
+	path := filepath.Join(t.TempDir(), "actors.json")
+	t.Cleanup(func() { forgetLedger(path) })
+	l := substrateLedgerFor(path, log)
+	if substrateLedgerFor(path, log) != l {
+		t.Fatal("second lookup must return the same ledger")
+	}
+	l.add(ref, log)
+	l.add(ref, log)
+	if got := readLedger(t, path); len(got) != 1 {
+		t.Fatalf("ledger = %v, want one entry after a duplicate add", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	l.remove(&substrateapi.ObjectRef{Atespace: "hive", Name: "unknown"}, log)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("removing an unknown ref rewrote the ledger: %v", err)
+	}
+	var nilLedger *substrateLedger
+	nilLedger.remove(ref, log) // must not panic
+	nilLedger.reclaim(t.Context(), nil, log)
+
+	// Write failures are logged, not fatal: parent is a file (MkdirAll
+	// fails) or the temp path is a directory (WriteFile fails).
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(file, "actors.json")
+	t.Cleanup(func() { forgetLedger(bad) })
+	lb := substrateLedgerFor(bad, log)
+	lb.add(ref, log)
+	lb.remove(ref, log)
+	if len(lb.entries) != 0 {
+		t.Fatalf("entries = %v, want empty after remove", lb.entries)
+	}
+	tmpDir := filepath.Join(t.TempDir(), "actors.json")
+	if err := os.MkdirAll(tmpDir+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { forgetLedger(tmpDir) })
+	substrateLedgerFor(tmpDir, log).add(ref, log)
+
+	// A cancelled context stops reclamation and keeps the entries.
+	cpath := filepath.Join(t.TempDir(), "actors.json")
+	writeLedger(t, cpath, []substrateLedgerEntry{{Atespace: "hive", Name: "a"}, {Atespace: "hive", Name: "b"}})
+	t.Cleanup(func() { forgetLedger(cpath) })
+	lc := substrateLedgerFor(cpath, log)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	lc.reclaim(ctx, &fakeSubstrate{}, log)
+	if got := readLedger(t, cpath); len(got) != 2 {
+		t.Fatalf("ledger = %v, want both entries kept after a cancelled reclaim", got)
 	}
 }
 
