@@ -5285,7 +5285,7 @@ const PR_ASK_POLL_MS = 500;
 const PR_ASK_HUB_TIMEOUT_MS = 10000;
 // Requests older than this are leftovers no wrapper is waiting for anymore.
 const PR_ASK_SWEEP_MS = 60000;
-const HUB_LEASE_TTL_MS = 30 * 60 * 1000;
+const HUB_LEASE_TTL_MS = 15 * 60 * 1000;
 // prAskPending maps the seq of an in-flight pr_open_ask to its resolver.
 const prAskPending = new Map();
 // prAskInFlight holds the ask files a scan is already answering, so the
@@ -10262,7 +10262,7 @@ function taskDisplay(task) {
 
 // headlessProgressTick is the headless analogue of progressTick(), armed on the
 // same progressInterval handle and on the same PROGRESS_REPORT_INTERVAL_MS
-// cadence so the hub's 30-minute progress lease is renewed for a headless task
+// cadence so the hub's 15-minute progress lease is renewed for a headless task
 // the way it is for an interactive one (hivecommons/hive#7778). Every task-exit
 // path already clears progressInterval, so a tick can only run while the relay
 // believes the task is live; the guards below make it a no-op if the child has
@@ -11800,8 +11800,9 @@ function runHeadlessTask(task) {
   }
   // #7778: keep the hub's progress lease alive for as long as the child is.
   // Without this the hub heard exactly one task_progress per headless task and
-  // reclaimed it at wsTaskTimeout (30 min), two hours or more before the
-  // ceiling above — killing a live run and cooling down its issue. Reuses the
+  // reclaimed it at wsTaskTimeout (then 30 min, now 15 min), two hours or
+  // more before the ceiling above — killing a live run and cooling down its
+  // issue. Reuses the
   // interactive path's handle so every task-exit path (completion, failure,
   // revoke, shutdown) already stops it.
   if (progressInterval) clearInterval(progressInterval);
@@ -13461,7 +13462,7 @@ function confirmPromptSubmitted(beforeDeliveryFingerprint = null) {
     sleepMs(PROMPT_SUBMIT_RETRY_DELAY_MS);
   }
   // Deliberately NOT a silent give-up, and deliberately not left for the
-  // 30-minute lease to notice either. The prompt is still in the widget, so the
+  // 15-minute lease to notice either. The prompt is still in the widget, so the
   // agent has been told nothing — say so at the moment it is known, and let the
   // chrome-idle veto turn the resulting empty pane into a FAILURE the hub
   // re-offers rather than the false completion #6717 reports.

@@ -22,7 +22,9 @@ import (
 // sleep is only acceptable for a deliberate "nothing happens during this
 // window" negative wait, and that still needs a comment saying so.
 // v5→v6 union adds existing test sleeps from the merged trees (#10738).
-const sleepBaseline = 203
+// +1 for the one-second fallback-hold wait in model_limit_headroom_test.go
+// (#26668), which has no signal to wait on.
+const sleepBaseline = 204
 
 // sleepCall is the literal the ratchet counts. Kept as a constant so the
 // message and the count cannot drift apart.

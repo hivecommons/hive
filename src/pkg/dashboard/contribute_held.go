@@ -27,16 +27,42 @@ const (
 	issueHoldRefusedAtCommit = "claim refused at commit: "
 )
 
+// humanClaimHoldPrefix starts the hold name of every person's claim: a human
+// claim in the ledger (ledgerHoldName) and the ledger-less label hold
+// (issueHoldHumanLabel). The ladder reports such a hold as human_claim rather
+// than in_flight (hivecommons/hive#25982).
+const humanClaimHoldPrefix = claims.ReasonHumanClaim + ": "
+
+// withheldHoldItem is the withheld row for an issue the live hold set names:
+// the ONE reading of a hold name, shared by the admission ladder and the
+// stale-claim takeover that mirrors it. A person's claim is its own reason
+// (hivecommons/hive#25982): the hold is theirs to release, and no agent is
+// working the issue. Any other hold is in_flight.
+func withheldHoldItem(cand withheldCandidate, hold string) AdmissionWithheldItem {
+	reason := withheldReasonInFlight
+	var by string
+	if strings.HasPrefix(hold, humanClaimHoldPrefix) {
+		reason = withheldReasonHumanClaim
+		// The holder, when the hold names one (the label of a hub with no
+		// ledger does not).
+		by, _ = claims.ParseHumanClaimReason(hold)
+	}
+	w := newWithheldItem(cand, reason)
+	w.Detail = withheldReasonLabel(reason) + ": " + hold
+	w.ClaimedBy = by
+	return w
+}
+
 // issueHoldHumanLabel is the reason for an issue that wears the
 // hive/claimed-by-human label with no ledger claim of the requester behind it.
-var issueHoldHumanLabel = claims.ReasonHumanClaim + ": " + claims.ClaimedByHumanLabel + " label"
+var issueHoldHumanLabel = humanClaimHoldPrefix + claims.ClaimedByHumanLabel + " label"
 
 // issueHolds returns every issue key held against exceptIdentity ("" for the
 // contributor-neutral queue), mapped to the name of the hold:
 //   - a live relay task on any connection, bundled children included;
 //   - an unexpired lease of another identity (#7773);
 //   - a live claims-ledger claim of another holder (#8380), a person's
-//     claim among them, or a live kick listing;
+//     claim among them (a kick listing is not a hold);
 //   - a person's claim on the forge the enumerator carries: the
 //     hive/claimed-by-human label — but only on a hub with no claims ledger,
 //     where the label is the only claim signal there is. With a ledger
@@ -118,11 +144,8 @@ func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo
 	return holds
 }
 
-// ledgerHoldName describes a claim or a delivered kick's temporary hold.
+// ledgerHoldName describes a claim.
 func ledgerHoldName(hold claims.Hold) string {
-	if !hold.ListingExpiresAt.IsZero() {
-		return "listed in a kick to " + hold.Holder + " until " + hold.ListingExpiresAt.UTC().Format(time.RFC3339)
-	}
 	if strings.TrimSpace(hold.Holder) == "" {
 		return issueHoldClaim
 	}

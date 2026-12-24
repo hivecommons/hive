@@ -193,6 +193,12 @@ type Gate struct {
 	// Grant reads the installation's Commit statuses grant. Nil means no grant
 	// check (a credential with no App installation).
 	Grant GrantProvider
+	// SweepWorkers is how many heads the backstop sweep works at once; zero
+	// or less uses DefaultBackstopWorkers.
+	SweepWorkers int
+	// SweepHeadTimeout bounds the sweep's work on one head; zero or less uses
+	// BackstopHeadTimeout.
+	SweepHeadTimeout time.Duration
 
 	mu       sync.Mutex
 	sent     map[string]posted
@@ -205,6 +211,9 @@ type Gate struct {
 	// already logged while the grant has been missing (lower-case); later
 	// sweeps stay quiet until RefreshGrant sees the grant come back.
 	escalated map[string]bool
+	// tried is when the backstop sweep last worked a head (repo@sha): the
+	// sweep's order puts untried heads first.
+	tried map[string]time.Time
 }
 
 type prLock struct {

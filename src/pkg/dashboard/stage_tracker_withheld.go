@@ -93,8 +93,12 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 	if s == nil || status == nil || len(items) == 0 {
 		return
 	}
-	refusals := admissionWithheldRefusals(s.laneAdmissionHub(), status.Repos, time.Now())
-	if len(refusals) == 0 {
+	// The ONE pass (#26501): the same refusals the your-turn ownership
+	// decision reads, plus the paused issues the lane skips without a
+	// refusal (an operator hold, a settlement after a push), which only the
+	// tracker's caption answers for.
+	refusals, paused := admissionWithheldRefusals(s.laneAdmissionHub(), status.Repos, time.Now(), s.clankerLaneClaims())
+	if len(refusals)+len(paused) == 0 {
 		return
 	}
 	for i := range items {
@@ -108,7 +112,14 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 			w, ok = refusals[strings.ToLower(strings.TrimSpace(qualify(it.Repo)))+"#"+strconv.Itoa(it.Number)]
 		}
 		if !ok {
+			if why := paused[key]; why != "" {
+				stageTrackerNotOnOffer(it, why)
+			}
 			continue
+		}
+		why := nonEmpty(w.Detail, withheldReasonLabel(w.Reason))
+		if isConvergenceWithheldReason(w.Reason) {
+			why = "" // its caption already names the blockers
 		}
 		// A row that already says why it is parked keeps its own story: the
 		// hold pill, the human gate, the enumeration bucket and the advisory
@@ -116,7 +127,10 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 		// A dependency refusal is the convergence surface's own vocabulary —
 		// its caption already names the blockers — so it is left to it.
 		if it.Hold != nil || it.NeedsHuman || it.OnHold || it.Bucket != "" || it.Advisory != nil ||
-			isConvergenceWithheldReason(w.Reason) {
+			isConvergenceWithheldReason(w.Reason) || w.Reason == withheldReasonBlocked {
+			// No row the lane withholds may promise a worker, not even one
+			// that keeps its own story.
+			stageTrackerNotOnOffer(it, why)
 			continue
 		}
 		it.Withheld = &StageTrackerWithheld{
@@ -126,7 +140,13 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 			Detail:   w.Detail,
 			Pill:     stageTrackerWithheldPill(*it, w),
 		}
+		// The presentation rewrites the caption the not-on-offer pass below
+		// would otherwise take first (#26501): it names what holds the row
+		// and what releases it, and the actor with it. A row whose caption
+		// never promised the scanner (an owner direction, a covered row)
+		// keeps the ladder's own wording.
 		stageTrackerWithheldPresentation(it, w)
+		stageTrackerNotOnOffer(it, why)
 	}
 }
 
@@ -135,26 +155,44 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 // short repository name ("owner/repo#N", "repo#N", lower-cased), so every
 // surface that asks whether the hive withholds an issue — the tracker's
 // withheld pass and the your-turn ownership decision — reads one
-// classification (hivecommons/hive#26501). A nil hub or a snapshot with no
-// refusals yields nil.
-func admissionWithheldRefusals(hub *ContributeWSHub, repos []FrontendRepo, now time.Time) map[string]AdmissionWithheldItem {
+// classification (hivecommons/hive#26501). A nil hub yields two empty maps.
+//
+// laneClaims, when non-nil, also keys the issues the lane skips without a
+// refusal — an operator hold, a settlement after a push — the same two ways
+// in the second map, so the tracker's pass can caption them; a caller that
+// asks only for refusals (the your-turn ownership decision) passes a nil
+// store and ignores it.
+func admissionWithheldRefusals(hub *ContributeWSHub, repos []FrontendRepo, now time.Time, laneClaims *clankerLaneClaimStore) (map[string]AdmissionWithheldItem, map[string]string) {
+	refusals := map[string]AdmissionWithheldItem{}
+	// paused are the issues the lane skips for a reason that asks nobody
+	// anything: only their caption says so.
+	paused := map[string]string{}
 	if hub == nil {
-		return nil
+		return refusals, paused
 	}
 	ladder := hub.newAdmissionLadder(now, repos)
-	refusals := map[string]AdmissionWithheldItem{}
 	for _, repo := range repos {
 		if len(repo.ActionableIssues) == 0 {
 			continue
 		}
 		refusal := ladder.repoRefusal(repo)
 		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
-			// classifyCandidate applies the repository-level refusal first
-			// (the whole repository is withheld; every issue says so) and
-			// then the per-issue ladder, so the board reads the same
-			// classification as the queue and the lane.
-			res := ladder.classifyCandidate(repo, issue, ref, refusal)
+			// The same answer the lane's listing and claim read.
+			res := ladder.issueOffer(repo, issue, ref, refusal)
 			if res.withheld == nil {
+				why := ""
+				switch {
+				case res.heldItem != nil:
+					why = withheldReasonLabel(filterOperatorHold)
+				case laneClaims.settledFor(clankerRoleScanner, repo.Full, ref.Number, ""):
+					why = withheldReasonLabel(withheldReasonSettledAfterPush)
+				default:
+					return
+				}
+				paused[strings.ToLower(repo.Full)+"#"+strconv.Itoa(ref.Number)] = why
+				if name := strings.ToLower(strings.TrimSpace(repo.Name)); name != "" {
+					paused[name+"#"+strconv.Itoa(ref.Number)] = why
+				}
 				return
 			}
 			w := *res.withheld
@@ -164,10 +202,7 @@ func admissionWithheldRefusals(hub *ContributeWSHub, repos []FrontendRepo, now t
 			}
 		})
 	}
-	if len(refusals) == 0 {
-		return nil
-	}
-	return refusals
+	return refusals, paused
 }
 
 // withheldRefusalAt reads one issue's refusal out of an

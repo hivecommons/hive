@@ -85,7 +85,7 @@ func (c *Client) refreshTrackerRemainderCovered(ctx context.Context, in IssueSta
 		trackerSettled(key, now, "", false, false)
 		return
 	}
-	items, _, err := c.trackerEvidence(ctx, owner, name, in.Number, issue.GetBody())
+	items, explicit, err := c.trackerEvidence(ctx, owner, name, in.Number, issue.GetBody())
 	if err != nil {
 		if logger != nil {
 			logger.Warn("issue stage labels: tracker references unreadable, remainder verdict not refreshed", "repo", in.Repo, "issue", in.Number, "error", err)
@@ -93,7 +93,7 @@ func (c *Client) refreshTrackerRemainderCovered(ctx context.Context, in IssueSta
 		trackerSettled(key, now, "", false, false)
 		return
 	}
-	trackerSettled(key, now, trackerEvidenceHash(items), trackerAllDone(items), trackerAllDelivered(items))
+	trackerSettled(key, now, trackerEvidenceHash(items), trackerAllDone(items), trackerCovered(items, explicit, issue.GetBody()))
 }
 
 // remainderMarks carries the covered-remainder fact the sweep learned back
@@ -123,4 +123,35 @@ func (m remainderMarks) mark(in IssueStageInput) {
 	if it := m.items[in.Repo+"#"+strconv.Itoa(in.Number)]; it != nil {
 		it.RemainderCovered = true
 	}
+}
+
+// trackerCovered reports whether nothing a tracker lists is left to work on:
+// every item it references is delivered, and no task-list box that names no
+// issue or pull request is still unticked (hivecommons/hive#26682). A
+// close_when checklist (explicit) is the author's exact list and its text
+// lines are already in items, so boxes outside it do not count.
+func trackerCovered(items []trackerItem, explicit bool, body string) bool {
+	if !trackerAllDelivered(items) {
+		return false
+	}
+	if explicit {
+		return true
+	}
+	for _, t := range parseTrackerTasks(body) {
+		if !t.HasRef && !t.Checked {
+			return false
+		}
+	}
+	return true
+}
+
+// partialRemainderIsWork reports an issue the covered rest must not keep at
+// 040: a merged pull request covered part of it and it is no tracker
+// (RendersAsTracker). trackerSignal is wider than that definition (a `roadmap`
+// or `audit` label is enough), and the pull requests that reference an
+// ordinary issue are not the list of its work: hivecommons/crux#289 rested at
+// "PR in progress" with no pull request open. What is left goes back to the
+// workers, who say so when it is nothing.
+func partialRemainderIsWork(title string, labels []string, body string, children *IssueChildren) bool {
+	return issueHasLabel(labels, PartiallyAddressedLabel) && !RendersAsTracker(isTracker(title, labels, body), children)
 }

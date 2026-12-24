@@ -46,6 +46,7 @@ function load(overrides) {
   }, overrides || {});
   ctx.renderStageTracker = () => { ctx.renders++; };
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-work-mark.js'), 'utf8'), ctx);
   vm.runInContext(source, ctx);
   return ctx;
 }
@@ -107,11 +108,18 @@ test('the row reads differently after Let hive decide', () => {
   assert.ok(answered.includes('It stays blocked until this happens: the first &lt;outside&gt; report'));
   assert.ok(before.includes('Let hive decide') && !answered.includes('Let hive decide'));
   assert.ok(answered.includes('>Unblock<') && answered.includes('>Put on hold<'));
+  const done = issue({ stage: 'Actionable', needs_decision: true, why: 'x', answer: 'A worker says nothing is left. Close it? It said: all merged.', actions: [{ id: 'decide:close-issue', label: 'Close' }, { id: 'decide:direction', label: 'Say what is left' }] });
+  assert.ok(done.includes('A worker says nothing is left. Close it?') && done.includes('>Close<') && done.includes('>Say what is left<') && !done.includes('Let hive decide'));
   for (const fact of ['claim released', 'unblocked', 'accepted', 'approved']) {
     const moved = issue({ stage: 'Actionable', needs_decision: false, fact });
     assert.deepEqual(lit(moved), ['Actionable · ' + fact]);
     assert.ok(!moved.includes('ham-lead-act'), fact);
   }
+});
+
+test('a claim nobody works on offers Release and nothing else', () => {
+  const html = row(load(), { stage: 'Actionable', needs_decision: true, approve: 'claim:release', why: 'alice claimed this 10h ago with no PR. Release it?' });
+  assert.deepEqual([...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]), [['claim:release', 'Release']]);
 });
 
 test('the merge queue may carry one fact: the soak left or the place in the train', () => {
@@ -177,6 +185,109 @@ test('a train the lane orders names its first listed member', () => {
   assert.match(rows[0].html, /Merge train · 2 PRs · front #2/);
 });
 
+// ---- pull request groups ----
+const file = name => fs.readFileSync(path.join(__dirname, 'static-src/js', name + '.js'), 'utf8');
+function groupBoard(numbers, prSimple, own) {
+  const app = load({
+    stageTrackerPRKey: (repo, n) => repo + '/pr#' + n,
+    stageTrackerItemStarred: (it, stars) => !!stars && stars.has(it.number),
+    stageTrackerRowSet: items => items.filter(it => it.nested_under === undefined).map(item => ({ item, members: [item] })),
+    stageTrackerRowToolsHtml: it => '<span class="ham-row-tools"><button type="button" class="ham-star" data-n="' + it.number + '">x</button></span>',
+  });
+  vm.runInContext(file('tracker-pr-group'), app);
+  const pr = Object.assign({}, noisy, { nested_under: numbers[0], simple: Object.assign({ stage: 'PR in progress', fact: 'fixing', needs_decision: false }, prSimple) });
+  const issues = numbers.map(n => ({ kind: 'issue', repo: 'acme/api', number: n, title: 'Issue ' + n, created_at: '2026-12-03T12:00:00Z',
+    linked_prs: [{ number: 7, title: pr.title, drawn_under: numbers[0], merge_train: pr.merge_train }],
+    simple: Object.assign({}, pr.simple, { pr: 7, needs_decision: false }, (own || {})[n]) }));
+  app._stageTracker = { items: [pr].concat(issues) };
+  const draw = (shown, stars) => {
+    const { rows, units } = app.stageTrackerPRGroupFold(shown || issues, app.stageTrackerPRGroups(app._stageTracker.items));
+    return rows.map(it => { const u = units.get(app.stageTrackerItemKey(it)); return u ? app.stageTrackerPRGroupRow(u, it, [], { nowMs: NOW, items: app._stageTracker.items, starred: stars }) : { key: app.stageTrackerItemKey(it), html: app.stageTrackerSimpleRowHtml(it, [], { nowMs: NOW, items: app._stageTracker.items }) }; });
+  };
+  return { app, pr, issues, draw };
+}
+const words = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const linesOf = html => [...html.matchAll(/<li class="ham-sub ham-pr-group-issue"[\s\S]*?<\/li>/g)].map(m => m[0]);
+
+test('issues fixed by one pull request are one heading with one strip, and a line each', () => {
+  const { draw, issues, pr } = groupBoard([3, 4, 5]);
+  const [row, ...rest] = draw();
+  assert.equal(rest.length, 0);
+  assert.equal(row.key, 'acme/api/pr#7', 'the heading carries the key of the pull request');
+  assert.deepEqual([...row.subs], ['acme/api/issue#3', 'acme/api/issue#4', 'acme/api/issue#5']);
+  assert.match(words(row.html.match(/<span class="ham-train-chip">[\s\S]*?<\/span>/)[0]), /^Pull request #7 · fixes 3 issues$/);
+  assert.deepEqual(lit(row.html), ['PR in progress · fixing'], 'one strip');
+  assert.equal(row.html.split('Fix the thing').length - 1, 1, 'the title once');
+  assert.equal((row.html.match(/ham-simple-age/g) || []).length, 1, 'one age');
+  assert.match(row.html, /aria-current="step" title="PR in progress · fixing"/, 'its hover opens with the chevron\'s text');
+  const lines = linesOf(row.html);
+  assert.deepEqual(lines.map(l => /Issue \d/.exec(l)[0]), ['Issue 3', 'Issue 4', 'Issue 5']);
+  for (const l of lines) assert.ok(!l.includes('ham-strip') && !l.includes('ham-lead-act') && !l.includes('#7'), l);
+  assert.match(row.html, /role="group" aria-label="Pull request #7 fixes 3 issues"/);
+  assert.match(row.html, /<ul class="ham-pr-group-list" role="list" aria-label="3 issues fixed by pull request #7">/);
+  assert.match(draw(issues.slice(1))[0].html, /aria-label="Pull request #7 fixes 3 issues · showing 2"/);
+  // The pull request on a row of its own is that heading, not a second row.
+  const both = draw([pr].concat(issues));
+  assert.deepEqual([both.length, both[0].key], [1, 'acme/api/pr#7']);
+});
+
+test('one issue, or none, keeps its ordinary row', () => {
+  const { draw } = groupBoard([3]);
+  const [row] = draw();
+  assert.equal(row.key, 'acme/api/issue#3');
+  assert.ok(!row.html.includes('ham-pr-group') && row.html.includes('#7 Fix the thing'));
+});
+
+test('the decision is asked once, on the heading; an issue asks only for itself', () => {
+  const own = { 4: { own: true, needs_decision: true, approve: 'decide:approve', why: 'Is it wanted?' }, 5: { own: true, marker: 'hold', why: 'waits for the vendor' } };
+  const { app, draw, issues, pr } = groupBoard([3, 4, 5], { stage: 'Review', needs_decision: true, approve: 'decide:queue-merge' }, own);
+  issues[0].simple.needs_decision = true; // the row the server counts the pull request's question on
+  const html = draw()[0].html;
+  const lines = linesOf(html);
+  const heading = html.slice(0, html.indexOf('<ul'));
+  assert.deepEqual([...heading.matchAll(/data-ham-act="([^"]+)"/g)].map(m => m[1]), ['decide:queue-merge', 'decide:delegate']);
+  assert.ok(!lines[0].includes('Needs decision'), 'not again on the issue');
+  assert.ok(lines[1].includes('Needs decision') && lines[1].includes('data-ham-act="decide:approve"') && lines[1].includes('data-ham-own="1"'));
+  assert.ok(lines[2].includes('On hold') && !lines[2].includes('ham-lead-act'));
+  assert.equal(app.stageTrackerSimpleActionItems([issues[1]], 'decide:delegate')[0], issues[1], 'its button acts on the issue');
+  assert.equal(app.stageTrackerSimpleActionItems([pr], 'decide:delegate')[0], pr);
+});
+
+test('the heading never takes over a question that is an issue\'s own', () => {
+  const ask = { own: true, needs_decision: true, approve: 'decide:approve', why: 'Is it wanted?' };
+  const { app, pr, draw } = groupBoard([3, 4], {}, { 3: ask, 4: ask });
+  pr.simple = undefined; // a payload whose pull request has no resolved state
+  app._stageTracker.items.splice(0, 1, pr);
+  const html = draw()[0].html;
+  assert.ok(!html.slice(0, html.indexOf('<ul')).includes('Needs decision'));
+  assert.equal(linesOf(html).filter(l => l.includes('Needs decision')).length, 2);
+});
+
+test('a starred issue shows on the heading, which has no star of its own', () => {
+  const { draw } = groupBoard([3, 4]);
+  assert.ok(!draw()[0].html.includes('ham-star-sign'));
+  const html = draw(null, new Set([4]))[0].html;
+  assert.equal((html.match(/ham-star-sign/g) || []).length, 1);
+  assert.deepEqual([...html.matchAll(/class="ham-star" data-n="(\d)"/g)].map(m => m[1]), ['3', '4']);
+  const itself = draw(null, new Set([7]))[0].html;
+  assert.deepEqual([...itself.matchAll(/class="ham-star" data-n="(\d)"/g)].map(m => m[1]), ['7', '3', '4'], 'a starred pull request keeps its button, to unstar it');
+});
+
+test('in a merge train the group is one member', () => {
+  const { app, draw } = groupBoard([3, 4], { stage: 'Merge queue', fact: '' });
+  const inTrain = (n, position) => Object.assign({}, noisy, { number: n, simple: { stage: 'Merge queue', needs_decision: false }, merge_train: { id: 't', position, size: 2, front: 6 } });
+  const items = app._stageTracker.items;
+  items.forEach(it => { if (it.kind === 'issue') it.merge_train = { id: 't', position: 2, size: 2, front: 6 }; });
+  const { rows, units } = app.stageTrackerPRGroupFold([inTrain(6, 1)].concat(items.slice(1)), app.stageTrackerPRGroups(items));
+  const out = app.stageTrackerSimpleRows(rows, (it, i, rail) => {
+    const u = units.get(app.stageTrackerItemKey(it));
+    return u ? app.stageTrackerPRGroupRow(u, it, [], { nowMs: NOW, items, simpleTrain: rail }) : { key: 'plain', html: '' };
+  }, []);
+  assert.deepEqual(Array.from(out, r => r.key), ['simple-train:acme/api|t:1', 'plain', 'acme/api/pr#7']);
+  assert.match(out[2].html, /class="ham-row ham-simple ham-pr-group ham-train ham-train-last"/);
+  assert.deepEqual(lit(out[2].html), ['Merge queue · 2nd']);
+});
+
 test('age: the issue, the first commit, or when the PR was opened', () => {
   const app = load();
   const issue = { kind: 'issue', repo: 'acme/api', number: 3, title: 'Broken', created_at: '2026-12-03T12:00:00Z', stage_since: '2026-12-23T11:00:00Z' };
@@ -240,4 +351,26 @@ test('toasts are one line and never a status code', () => {
   assert.equal(line({ action: 'error', outcome: 'HTTP 502 from the gateway' }), 'crux#299: could not reach GitHub, try again');
   assert.equal(line({ action: 'error', outcome: 'issue is not waiting on a decision' }), 'crux#299: not done, try again');
   assert.equal(line({ action: 'error', outcome: 'HTTP 409' }, { repo: 'hivecommons/hive', number: 26333, changes_requested_by: ['Danathar'] }), 'hive#26333: not approved, old change request from Danathar is still open');
+});
+
+test('an issue that joins or leaves a group does not flash as new or removed', () => {
+  const lift = name => file('tracker-motion').match(new RegExp('    function ' + name + '\\([\\s\\S]*?\\n    \\}'))[0];
+  const log = [];
+  const node = (key, subs) => ({
+    dataset: { hamKey: key }, classList: { contains: () => false }, src: key + (subs || []),
+    querySelectorAll: () => (subs || []).map(k => ({ getAttribute: () => k })), remove() { el.children = el.children.filter(c => c !== this); },
+  });
+  const el = { children: [], insertBefore(n, ref) { el.children = el.children.filter(c => c !== n); const i = el.children.indexOf(ref); el.children.splice(i < 0 ? el.children.length : i, 0, n); }, replaceChild(n, o) { el.children[el.children.indexOf(o)] = n; } };
+  const ctx = vm.createContext({
+    STAGE_TRACKER_HEADER_KEY: '__cols', stageTrackerRowReduced: () => false, stageTrackerRowMotionOn: () => true, stageTrackerRowHasMove: () => false, stageTrackerRowAnimating: () => false,
+    stageTrackerRowSrcKey: h => h, stageTrackerRowSrcOf: n => n.src, stageTrackerRowNode: key => node(key, key.includes('/pr#7') ? ['i#3', 'i#4'] : []),
+    stageTrackerRowExit: n => { log.push('removed ' + n.dataset.hamKey); n.remove(); }, stageTrackerRowEnter: n => log.push('new ' + n.dataset.hamKey),
+  });
+  vm.runInContext(lift('stageTrackerRowSetDiff') + '\n' + lift('stageTrackerReconcile'), ctx);
+  const row = (key, subs) => ({ key, html: key, subs });
+  const draw = (...rows) => { log.length = 0; ctx.stageTrackerReconcile(el, rows, {}); return [el.children.map(c => c.dataset.hamKey).join(), log.join()]; };
+  draw(row('i#3'), row('i#9'));
+  assert.deepEqual(draw(row('a/pr#7', ['i#3', 'i#4']), row('i#9')), ['a/pr#7,i#9', ''], 'joined');
+  assert.deepEqual(draw(row('i#3'), row('i#9')), ['i#3,i#9', ''], 'left');
+  assert.deepEqual(draw(row('i#3'), row('i#5')), ['i#3,i#5', 'removed i#9,new i#5'], 'a real arrival still shows');
 });

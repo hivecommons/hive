@@ -1677,7 +1677,10 @@ func applyOwnershipDecisions(cfg *config.Config, repos []FrontendRepo, agentStat
 	// scanner work (hivecommons/hive#26501). Skipped on a snapshot with no
 	// actionable issue — the ladder has nothing to classify.
 	if hub != nil && reposHaveActionableIssues(repos) {
-		refusals := admissionWithheldRefusals(hub, repos, now)
+		// The ownership decision asks for the refusals only; the paused map
+		// (an operator hold, a settlement after a push) is the tracker's
+		// caption business, so the lane claim store is not read here.
+		refusals, _ := admissionWithheldRefusals(hub, repos, now, nil)
 		env.issueWithheld = func(repo string, number int) string {
 			if w, ok := withheldRefusalAt(refusals, repo, number); ok {
 				return w.Reason

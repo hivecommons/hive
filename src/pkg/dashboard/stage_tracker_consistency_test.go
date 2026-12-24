@@ -179,13 +179,13 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it := consistencyPR(80, "passing", "approved")
 				it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerBlocked, Text: "held by the blocked label"}
 				return it
-			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerBlocked, rule: conflictRuleMergeBlocked},
+			}(), stage: simpleStageReview, fact: simpleFactBlocked, marker: simpleMarkerBlocked, rule: conflictRuleMergeBlocked},
 		{name: "nor is one on hold",
 			item: func() StageTrackerItem {
 				it := consistencyPR(80, "passing", "approved")
 				it.Modifiers = []string{modHold}
 				return it
-			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerHold},
+			}(), stage: simpleStageReview, fact: simpleFactHold, marker: simpleMarkerHold},
 		{name: "nor one still waiting for a base-refresh slot",
 			item: func() StageTrackerItem {
 				it := consistencyPR(50, "passing", "approved")
@@ -203,7 +203,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it := consistencyPR(85, "passing", "human_decision")
 				it.Modifiers, it.HumanGate = []string{modHold, modNeedsDecision}, &StageTrackerHumanGate{Reasons: []string{gateReasonReview, gateReasonHold}}
 				return it
-			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerHold},
+			}(), stage: simpleStageReview, fact: simpleFactHold, marker: simpleMarkerHold},
 		{name: "a claimed issue is the worker's",
 			item: StageTrackerItem{Repo: "acme/api", Number: 8, Kind: "issue", Stage: 20, NeedsHuman: true}, stage: simpleStageClaimed, rule: conflictRuleNoDecisionControl},
 		{name: "parked on a person before any review began (hive#26343)",
@@ -215,7 +215,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 		{name: "a review that has not started is still owed when nobody is asked",
 			item: consistencyPR(50, "passing", reviewStateNotStarted), stage: simpleStageReview},
 		{name: "blocked on another issue",
-			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, decision: true},
+			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, decision: true, fact: simpleFactBlocked},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -321,8 +321,60 @@ func TestStageTrackerIssueRidesItsOwnPR(t *testing.T) {
 	if s := resp.Items[0].Simple; s.PR != 7 || s.Stage != simpleStageCI {
 		t.Fatalf("issue = %+v, want its own PR #7 in CI, not #8 drawn under another issue", s)
 	}
-	if s := resp.Items[1].Simple; s.PR != 0 || s.Stage != simpleStageOpen || s.Marker != simpleMarkerBlocked || s.Why != "Waits on PR #9" {
+	if s := resp.Items[1].Simple; s.PR != 0 || s.Stage != simpleStageOpen || s.Marker != simpleMarkerBlocked || s.Why != "Waiting for #9 to be done." || s.Fact != simpleFactBlocked {
 		t.Fatalf("blocked issue = %+v, want Open and Blocked, not the stage of the PR it waits for", s)
+	}
+}
+
+// Issues that share a pull request are drawn as lines under it, so each keeps
+// its own question or blocker; an issue alone on its pull request does not.
+func TestStageTrackerIssueKeepsItsOwnAskInAGroup(t *testing.T) {
+	issue := func(number, pr int) StageTrackerItem {
+		return StageTrackerItem{Repo: "acme/api", Number: number, Kind: "issue", Stage: 40, Mirrored: true,
+			LinkedPRs: []StageTrackerLinkedPR{{Number: pr, Stage: 80}}}
+	}
+	first := consistencyPR(80, "passing", "approved")
+	alone := first
+	alone.Number = 8
+	plain, blocked, held, single := issue(3, 7), issue(4, 7), issue(5, 7), issue(6, 8)
+	for _, it := range []*StageTrackerItem{&blocked, &single} {
+		it.Modifiers = []string{"blocked"}
+	}
+	held.Hold = &StageTrackerHold{Pill: "waits for the vendor"}
+	waits := blocked
+	waits.Number, waits.BlockedOnPR = 9, &StageTrackerBlockedOnPR{Repo: "acme/api", Number: 7}
+	resp := consistencyApply(plain, blocked, held, single, waits, first, alone)
+	for i, want := range []struct {
+		marker string
+		own    bool
+	}{{"", false}, {simpleMarkerBlocked, true}, {simpleMarkerHold, true}, {"", false}, {"", false}} {
+		s := resp.Items[i].Simple
+		if s.Marker != want.marker || s.Own != want.own || s.PR == 0 {
+			t.Errorf("issue #%d = %+v, want marker %q own %v", resp.Items[i].Number, s, want.marker, want.own)
+		}
+		if s.Stage != resp.Items[5].Simple.Stage {
+			t.Errorf("issue #%d is at %q, want its pull request's %q", resp.Items[i].Number, s.Stage, resp.Items[5].Simple.Stage)
+		}
+	}
+}
+
+// A question of the issue's own is on the issue's line and in Your turn, though
+// it rides a pull request that asks nothing.
+func TestStageTrackerIssueInAGroupWaitsForItsOwnAnswer(t *testing.T) {
+	issue := func(number int) StageTrackerItem {
+		return StageTrackerItem{Repo: "acme/api", Number: number, Kind: "issue", Stage: 40, Mirrored: true, LinkedPRs: []StageTrackerLinkedPR{{Number: 7, Stage: 80}}}
+	}
+	asking := issue(4)
+	asking.workerFinding = "Which of the two endpoints should go?"
+	resp := consistencyApply(issue(3), asking, consistencyPR(80, "passing", "approved"))
+	if s := resp.Items[1].Simple; !s.Own || !s.NeedsDecision || s.PR != 7 {
+		t.Fatalf("asking issue = %+v, want its own question kept", s)
+	}
+	if resp.Items[0].WaitingOnYou || !resp.Items[1].WaitingOnYou {
+		t.Errorf("waiting = %v, %v; want the asking issue alone", resp.Items[0].WaitingOnYou, resp.Items[1].WaitingOnYou)
+	}
+	if w := resp.WaitingOnHuman; w.Count != 1 || w.Items[0].Number != 4 {
+		t.Errorf("your turn = %+v, want #4", w)
 	}
 }
 

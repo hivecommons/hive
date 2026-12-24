@@ -17,30 +17,40 @@ import (
 // reading): what the lane controller's provider guards read each cycle, and
 // what the review dispatch planner's floor on spare pending-CI reviews reads
 // (hivecommons/hive#21830, hivecommons/hive#25260).
-func (r *reviewerAutoscaleRuntime) providerGuardInputs(provider string) (budgetExceeded bool, headroomPct float64) {
+func (r *reviewerAutoscaleRuntime) providerGuardInputs(provider, model string) (budgetExceeded bool, headroomPct float64) {
 	if r == nil {
 		return providerGuardInputsFrom(nil, provider)
 	}
 	r.mu.Lock()
 	reporter := r.headroom
 	r.mu.Unlock()
-	return providerGuardInputsFrom(reporter, provider)
+	return providerGuardInputsForModel(reporter, provider, model)
 }
 
 // providerGuardInputsLocked is providerGuardInputs for a caller that already
 // holds r.mu (Run).
-func (r *reviewerAutoscaleRuntime) providerGuardInputsLocked(provider string) (budgetExceeded bool, headroomPct float64) {
-	return providerGuardInputsFrom(r.headroom, provider)
+func (r *reviewerAutoscaleRuntime) providerGuardInputsLocked(provider, model string) (budgetExceeded bool, headroomPct float64) {
+	return providerGuardInputsForModel(r.headroom, provider, model)
 }
 
-func (r *scannerAutoscaleRuntime) providerGuardInputs(provider string) (budgetExceeded bool, headroomPct float64) {
+func (r *scannerAutoscaleRuntime) providerGuardInputs(provider, model string) (budgetExceeded bool, headroomPct float64) {
 	if r == nil {
 		return providerGuardInputsFrom(nil, provider)
 	}
 	r.mu.Lock()
 	reporter := r.headroom
 	r.mu.Unlock()
-	return providerGuardInputsFrom(reporter, provider)
+	return providerGuardInputsForModel(reporter, provider, model)
+}
+
+// providerGuardInputsForModel is providerGuardInputsFrom for a lane whose
+// agent runs model: a used-up limit for that one model counts too, and a
+// limit for another model does not (hivecommons/hive#26668).
+func providerGuardInputsForModel(reporter rotation.HeadroomReporter, provider, model string) (budgetExceeded bool, headroomPct float64) {
+	if reporter == nil {
+		return providerGuardInputsFrom(nil, provider)
+	}
+	return providerGuardInputsFrom(modelHeadroom{HeadroomReporter: reporter, model: model}, provider)
 }
 
 func providerGuardInputsFrom(reporter rotation.HeadroomReporter, provider string) (budgetExceeded bool, headroomPct float64) {
