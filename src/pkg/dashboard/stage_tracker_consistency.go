@@ -451,6 +451,9 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 	if d := it.Decided; d != nil && !d.HumanMerges && (d.Effect == decidedEffectPending || d.Effect == decidedEffectDeferred || (d.Effect == decidedEffectLanded && !it.WaitingOnYou)) {
 		return false
 	}
+	if stageTrackerFinishedParent(it) {
+		return true
+	}
 	// A blocked issue names what it waits for; approving it moves nothing.
 	if blocked != "" && it.Kind == "issue" && it.Stage != trackerNumberIssueDecision {
 		return false
