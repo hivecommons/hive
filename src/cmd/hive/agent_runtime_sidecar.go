@@ -20,6 +20,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/cruxhost"
 	"github.com/hivecommons/hive/pkg/fleetreport"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/tokens"
 )
@@ -555,13 +556,20 @@ func (b *boot) hiveCallbackCapabilities() *cruxhost.Capabilities {
 	deps.InferenceActivity = b.inferenceActivitySnapshot
 	if b.ghClient != nil {
 		deps.PullRequests = b.ghClient
-		// Per-repo open-PRs mode (repo_open_prs.go). The callback names no
-		// agent, so the hand-off record cannot vouch for a workflow PR here:
-		// a workflow_only repo refuses, as an off one does.
-		deps.RepoPRRefusal = func(repo string) string {
-			reason := b.cfg.RepoOpenPRsRefusal(repo, false)
+		// Per-repo open-PRs mode (repo_open_prs.go). The callback names the
+		// agent the create is for (hivecommons/hive#26375), so a
+		// workflow_only repo consults the hand-off record for exactly that
+		// agent — the sandbox-backstop rule, since this call sees no kick
+		// text. An agentless create still cannot be vouched for and refuses,
+		// as an off repo does.
+		deps.RepoPRRefusal = func(repo, agent string) string {
+			now := time.Now()
+			state := func() handoffState {
+				return handoffState{planned: workflowHandoffKicks.list(now)}
+			}
+			mode, reason := openPRsRefusal(b.cfg, state, agent, repo, nil, github.SandboxPRVia, now)
 			if reason != "" {
-				auditOpenPRsRefusal("", repo, string(b.cfg.RepoOpenPRsMode(repo)), "sidecar", reason)
+				auditOpenPRsRefusal(agent, repo, string(mode), "sidecar", reason)
 			}
 			return reason
 		}

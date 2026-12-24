@@ -27907,3 +27907,137 @@ test('a dropped parked task has its own checkout swept (#24846 H14)', () => {
       `the dropped parked task's tree is swept; got ${JSON.stringify(after)}`);
   } finally { console.log = log; teardown(t.relay); fs.rmSync(ws, { recursive: true, force: true }); }
 });
+
+// ── Pull-request open permission asks (hivecommons/hive#26375) ───────────────
+//
+// A relay worker's `gh pr create` asks the hive for permission first: the
+// wrapper drops a request file, the relay asks the hub (pr_open_ask) and the
+// hub answers from the claim it holds. These pin the relay's half — the ask
+// frame, the seq-correlated answer, and the unreachable-hive rule: an
+// unreachable hive is not permission for a worker whose claim has lapsed.
+
+test('pr open ask: the hub answer reaches the wrapper result, correlated by seq (#26375)', async () => {
+  const t = pauseTestRelay();
+  try {
+    t.auth([t.relay.PR_OPEN_ASK_CAP]);
+    t.relay.setCurrentTask({ task_id: 'ct-ask-1', task_gen: 4, kind: 'issue', repo: 'org/a', number: 8, _hub: t.hub });
+    const answer = t.relay.answerPrAsk('org/a', 8);
+    const ask = t.sent.find(m => m.type === 'pr_open_ask');
+    assert.ok(ask, 'the ask frame must be sent to the hub that owns the task');
+    assert.strictEqual(ask.task_id, 'ct-ask-1');
+    assert.strictEqual(ask.task_gen, 4);
+    assert.strictEqual(ask.repo, 'org/a');
+    assert.strictEqual(ask.number, 8);
+    // A result for another seq is dropped, the matching one resolves the ask.
+    t.relay.handleMessage(JSON.stringify({ type: 'pr_open_ask_result', seq: ask.seq + 1000, allowed: true }), t.hub);
+    t.relay.handleMessage(JSON.stringify({ type: 'pr_open_ask_result', seq: ask.seq, allowed: false, reason: 'no live hive claim' }), t.hub);
+    assert.deepStrictEqual(await answer, { allowed: false, reason: 'no live hive claim' });
+  } finally { teardown(t.relay); }
+});
+
+test('pr open ask: a task the relay no longer holds is refused without asking the hub (#26375)', async () => {
+  const t = pauseTestRelay();
+  try {
+    t.auth([t.relay.PR_OPEN_ASK_CAP]);
+    t.relay.setCurrentTask(null);
+    const answer = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(answer.allowed, false);
+    assert.match(answer.reason, /no live task/);
+    assert.ok(!t.sent.some(m => m.type === 'pr_open_ask'), 'nothing to ask about: no frame must leave');
+
+    // A task on another issue is not permission for this one either.
+    t.relay.setCurrentTask({ task_id: 'ct-ask-2', task_gen: 1, kind: 'issue', repo: 'org/a', number: 9, _hub: t.hub });
+    const other = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(other.allowed, false);
+    assert.match(other.reason, /no live task/);
+  } finally { teardown(t.relay); }
+});
+
+test('pr open ask: an unreachable hive is not permission once the claim must have lapsed (#26375)', async () => {
+  const t = pauseTestRelay();
+  try {
+    // A hub that does not advertise the capability cannot be asked; the
+    // relay decides from what it knows.
+    t.auth(['task_release_v1']);
+    t.relay.setCurrentTask({ task_id: 'ct-ask-3', task_gen: 1, kind: 'issue', repo: 'org/a', number: 8, _hub: t.hub });
+    // Hub heard from within the lease window: the claim is still re-adoptable.
+    t.hub.lastPong = Date.now() - 60 * 1000;
+    const fresh = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(fresh.allowed, true, 'a brief outage must not block the create');
+    // Hub silent for longer than the hub-side lease TTL: the claim has
+    // lapsed and the relay refuses on its own.
+    t.hub.lastPong = Date.now() - t.relay.HUB_LEASE_TTL_MS - 60 * 1000;
+    const lapsed = await t.relay.answerPrAsk('org/a', 8);
+    assert.strictEqual(lapsed.allowed, false);
+    assert.match(lapsed.reason, /unreachable/);
+    assert.match(lapsed.reason, /lapsed/);
+    assert.ok(!t.sent.some(m => m.type === 'pr_open_ask'), 'a hub without the capability is never asked');
+  } finally { teardown(t.relay); }
+});
+
+test('pr open ask: an ask directory another user could have pre-created is not a channel (#26388 review)', async () => {
+  const root = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'pr-ask-'));
+  const t = pauseTestRelay({ env: { HIVE_PR_ASK_DIR: path.join(root, 'ask') } });
+  try {
+    t.auth([t.relay.PR_OPEN_ASK_CAP]);
+    t.relay.setCurrentTask({ task_id: 'ct-ask-4', task_gen: 1, kind: 'issue', repo: 'org/a', number: 8, _hub: t.hub });
+    const dir = t.relay.PR_ASK_DIR;
+    // A directory this relay owns with mode 700 is a channel.
+    assert.strictEqual(t.relay.prAskDirUsable(dir), true, 'a fresh 700 directory owned by this uid must be usable');
+    // A world-writable one — what mkdirSync's mode cannot fix when another
+    // local user pre-created the predictable /tmp name — is not.
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o777);
+    assert.strictEqual(t.relay.prAskDirUsable(dir), false, 'a world-writable directory must be refused');
+    fs.writeFileSync(path.join(dir, 'ask-1-1.json'), JSON.stringify({ repo: 'org/a', number: 8, pid: 1, at: 1 }) + '\n');
+    await t.relay.scanPrAskDir();
+    assert.ok(!t.sent.some(m => m.type === 'pr_open_ask'), 'an unusable ask directory must not be scanned');
+    assert.ok(fs.existsSync(path.join(dir, 'ask-1-1.json')), 'the ask file must be left for nobody to answer');
+    // A symlink to a plausible directory is not a channel either.
+    const real = path.join(path.dirname(dir), 'real');
+    fs.mkdirSync(real, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o700); // restore so rm below can remove it
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.symlinkSync(real, dir);
+    assert.strictEqual(t.relay.prAskDirUsable(dir), false, 'a symlinked directory must be refused');
+  } finally { teardown(t.relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('pr open ask: one ask file is answered once while the hub round-trip is in flight (#26388 review)', async () => {
+  const root = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'pr-ask-'));
+  const dir = root;
+  const t = pauseTestRelay({ env: { HIVE_PR_ASK_DIR: path.join(dir, 'ask') } });
+  try {
+    t.auth([t.relay.PR_OPEN_ASK_CAP]);
+    t.relay.setCurrentTask({ task_id: 'ct-ask-5', task_gen: 2, kind: 'issue', repo: 'org/a', number: 8, _hub: t.hub });
+    const askDir = t.relay.PR_ASK_DIR;
+    fs.mkdirSync(askDir, { recursive: true, mode: 0o700 });
+    const askFile = path.join(askDir, 'ask-9-9.json');
+    fs.writeFileSync(askFile, JSON.stringify({ repo: 'org/a', number: 8, pid: 4242, at: Math.floor(Date.now() / 1000) }) + '\n');
+    // Two scans overlap while the first still awaits the hub's answer (the
+    // poll interval is far shorter than the hub round-trip): the second must
+    // not read the same request again.
+    const first = t.relay.scanPrAskDir();
+    const second = t.relay.scanPrAskDir();
+    await second;
+    const asks = t.sent.filter(m => m.type === 'pr_open_ask');
+    assert.strictEqual(asks.length, 1, `one ask must reach the hub, got ${asks.length}`);
+    assert.strictEqual(asks[0].task_id, 'ct-ask-5');
+    // The hub's answer resolves the in-flight ask; the result lands beside
+    // the (removed) request file for the wrapper to read.
+    t.relay.handleMessage(JSON.stringify({ type: 'pr_open_ask_result', seq: asks[0].seq, allowed: false, reason: 'no live hive claim' }), t.hub);
+    await first;
+    const answer = JSON.parse(fs.readFileSync(`${askFile}.result`, 'utf8'));
+    assert.deepStrictEqual(answer, { allowed: false, reason: 'no live hive claim' });
+    assert.ok(!fs.existsSync(askFile), 'the answered request file must be removed');
+    // A later scan sweeps an orphaned result only by age: a fresh one stays
+    // for its wrapper, one older than the sweep window goes.
+    await t.relay.scanPrAskDir();
+    assert.ok(fs.existsSync(`${askFile}.result`), 'a fresh result must stay for its wrapper');
+    const old = path.join(askDir, 'ask-8-8.json.result');
+    fs.writeFileSync(old, '{"allowed":true}\n');
+    fs.utimesSync(old, new Date(Date.now() - 2 * 60 * 1000), new Date(Date.now() - 2 * 60 * 1000));
+    await t.relay.scanPrAskDir();
+    assert.ok(!fs.existsSync(old), 'an orphaned result older than the sweep window must go');
+  } finally { teardown(t.relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
