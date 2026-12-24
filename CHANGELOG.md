@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.403.2)
+
+### Changed
+
+- Activity Monitor: the lit chevron says more, in both views. Pause bars or a green dot show whether anybody is on it, now on Review as well as PR in progress; a row on hold or blocked reads *Open · hold* or *Open · blocked* with one plain sentence on why it is blocked; every chevron's hover starts with its full text; and an issue whose pull requests are all merged no longer reads PR in progress ([#26700](https://github.com/hivecommons/hive/issues/26700)).
+
+### Fixed
+
+- A person's claim now keeps the hive's agents off an issue even when those agents run under the person's own GitHub login. On a hive whose Clanker agents (a relay, a scanner or reviewer farm) authenticate as the owner, the claim gate read every signal the owner made as the agent session's own, so a scanner took an issue the owner had assigned to themselves and labelled `hive/claimed-by-human` minutes earlier and opened a second pull request for it; the stage sweep had also removed the owner's hand-applied label as a stale mirror of the ledger. A `hive/claimed-by-human` applied by hand by someone with write access is now a claim on every hive: the sweep and the claim gate record it in the ledger as that person's claim, it holds every agent lane for one `governor.claims.human_ttl_s` from when it was applied, and removing it by hand releases the claim (the holder, or a hive owner). A claim made as a person in the dashboard or with `hivectl claim` likewise refuses a session under the same login. The withheld lists name the hold with the new reason `human_claim` instead of `in_flight`, and `POST /api/contribute/role-work/claim` on an issue lane now refuses (`not_in_lane` with `withheld_reason`) an issue withheld for a person's claim, a session under the holder's own login included. A hive owner's hand-opened pull request (one with no hive agent marker) now also stops a relay session under the owner's login that is still working the same issue. See [Maintainer commands](src/docs/maintainer-commands.md#claiming-an-issue) ([#25982](https://github.com/hivecommons/hive/issues/25982)).
+- A rebase attempt routed to a role that lane workers serve now starts its deadline when a lane worker claims the pull request, instead of waiting out the 2h undelivered backstop per attempt (#26693).
+- The `mobile-shots` check no longer fails now and then on unrelated pull requests: the screenshot script waits for the page's sign-in lookup to settle before it puts its test rows on the Activity Monitor, so the page cannot redraw over them (#26702).
+
 ## 2026-12-24 (v6.403.1)
 
 ### Fixed
