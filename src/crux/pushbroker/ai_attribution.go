@@ -45,12 +45,13 @@ func (b *Broker) signoffLane(ctx context.Context) (lane gitidentity.SignoffLane,
 
 // cleanOutgoingAttribution keeps AI tool attribution off every outgoing
 // commit the lane authored (hivecommons/hive#20620): a Co-authored-by naming
-// Claude, Copilot or another AI tool, or a "Generated with" footer. HEAD has
+// Claude, Copilot or another AI tool, a Signed-off-by naming one, or a
+// "Generated with" footer. HEAD has
 // already had the lines removed by sanitizeHeadCommitMessage; an older
 // outgoing commit that still carries one is rewritten by replaying the
 // outgoing commits onto the base with the lines removed
 // (replayWithoutAttribution). Every replayed commit keeps its tree, author,
-// committer, dates and every other message line, Signed-off-by included,
+// committer, dates and every other message line, its own Signed-off-by included,
 // and the new HEAD still descends from the base, so the push stays a fast
 // forward. Only when the replay is not possible (a merge in the range, a
 // range that does not sit on the base, a person's commit that would have to
@@ -80,7 +81,7 @@ func (b *Broker) cleanOutgoingAttribution(ctx context.Context, base string, base
 		if !lane.Matches(authorName, authorEmail) {
 			continue
 		}
-		lines := prosefilter.AIAttributionLines(parts[5])
+		lines := prosefilter.LaneAttributionLines(parts[5])
 		if len(lines) == 0 {
 			continue
 		}
@@ -154,7 +155,7 @@ func (b *Broker) replayWithoutAttribution(ctx context.Context, base string, base
 		}
 		clean := msg
 		if lane.Matches(author[1], author[2]) {
-			clean, _ = prosefilter.StripAIAttribution(msg)
+			clean, _ = prosefilter.StripLaneAttribution(msg)
 		}
 		if clean == msg && parent == prev {
 			prev = sha

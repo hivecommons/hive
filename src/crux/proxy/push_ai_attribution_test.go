@@ -23,6 +23,7 @@ func TestPushRefusesLaneCommitWithAICoauthor(t *testing.T) {
 		{"lane commit with Claude trailer", testCommit(lane, lane, "fix\n\n"+signoff+"\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>", 1), true},
 		{"lane commit with Copilot trailer", testCommit(lane, lane, "fix\n\n"+signoff+"\nCo-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>", 1), true},
 		{"lane commit with Generated with footer", testCommit(lane, lane, "fix\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n"+signoff, 1), true},
+		{"lane commit with Claude Code sign-off", testCommit(lane, lane, "fix\n\n"+signoff+"\nSigned-off-by: Claude Code <noreply@anthropic.com>", 1), true},
 		{"lane commit with human co-author", testCommit(lane, lane, "fix\n\n"+signoff+"\nCo-authored-by: dana <4+dana@users.noreply.github.com>", 1), false},
 		{"lane commit signed and clean", testCommit(lane, lane, "fix\n\n"+signoff, 1), false},
 		{"person commit with Claude trailer is the person's", testCommit(person, person, "fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>", 1), false},

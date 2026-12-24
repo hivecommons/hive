@@ -22,7 +22,7 @@ func TestBrokerStripsAIAttributionFromHeadCommit(t *testing.T) {
 	t.Setenv(prosefilter.AIAttributionEnv, "")
 	dir := initRepo(t)
 	commitWithMessage(t, dir, "fix: a\n\nWhy.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n"+
-		testSignoff+humanTrailerForTest+"\n"+claudeTrailerForTest+"\n")
+		testSignoff+humanTrailerForTest+"\nSigned-off-by: Claude Code <noreply@anthropic.com>\n"+claudeTrailerForTest+"\n")
 	before := strings.TrimSpace(runGitOutput(t, dir, "rev-parse", "HEAD"))
 	r := &recordingRunner{}
 	res, err := (&Broker{Workspace: dir, Branch: "work", Repo: "hivecommons/hive", Minter: fakeMinter{"ghs_pushbroker"}, Runner: r}).Run(context.Background())
