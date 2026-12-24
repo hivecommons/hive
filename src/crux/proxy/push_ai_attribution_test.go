@@ -38,7 +38,7 @@ func TestPushRefusesLaneCommitWithAICoauthor(t *testing.T) {
 			if closeConn {
 				t.Fatal("an attribution refusal must not close the connection")
 			}
-			if tc.refused && (!strings.Contains(reason, "AI tool attribution") || !strings.Contains(reason, "keep the Signed-off-by")) {
+			if tc.refused && (!strings.Contains(reason, "AI tool attribution") || !strings.Contains(reason, "keep the lane's own Signed-off-by")) {
 				t.Fatalf("reason must name the problem and the fix: %q", reason)
 			}
 		})

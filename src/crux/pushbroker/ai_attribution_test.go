@@ -99,7 +99,7 @@ func TestBrokerRefusesWhenReplayIsNotPossible(t *testing.T) {
 	if err == nil || res.Pushed || r.argsOnPush != nil {
 		t.Fatalf("Run = %+v, %v; want the push refused", res, err)
 	}
-	for _, want := range []string{"AI tool attribution", "Co-Authored-By: Claude Opus 5.5", "could not rewrite it", "keep the Signed-off-by"} {
+	for _, want := range []string{"AI tool attribution", "Co-Authored-By: Claude Opus 5.5", "could not rewrite it", "keep the lane's own Signed-off-by"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %q must mention %q", err, want)
 		}

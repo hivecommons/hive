@@ -606,7 +606,7 @@ func pushAIAttributionViolation(lane gitidentity.SignoffLane, commits []pushComm
 			continue
 		}
 		if lines := prosefilter.LaneAttributionLines(c.message); len(lines) > 0 {
-			return fmt.Sprintf("push refused: a commit by %s <%s> carries AI tool attribution (%q); hive commits never credit an AI tool. Remove that line from the commit message (git commit --amend for the last commit, git rebase for an earlier one), keep the Signed-off-by, and push again", c.authorName, c.authorEmail, lines[0])
+			return fmt.Sprintf("push refused: a commit by %s <%s> carries AI tool attribution (%q); hive commits never credit an AI tool. Remove that line from the commit message (git commit --amend for the last commit, git rebase for an earlier one), keep the lane's own Signed-off-by, and push again", c.authorName, c.authorEmail, lines[0])
 		}
 	}
 	return ""

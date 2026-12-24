@@ -92,7 +92,7 @@ func (b *Broker) cleanOutgoingAttribution(ctx context.Context, base string, base
 			}
 			return true, nil
 		}
-		return false, fmt.Errorf("pushbroker: refusing to push commit %s by %s <%s>: it carries AI tool attribution (%q), and hive commits never credit an AI tool, and the broker could not rewrite it (%v). Remove that line from the commit message (git rebase for an earlier commit), keep the Signed-off-by, and push again", shortSHA(strings.TrimSpace(parts[0])), authorName, authorEmail, lines[0], replayErr)
+		return false, fmt.Errorf("pushbroker: refusing to push commit %s by %s <%s>: it carries AI tool attribution (%q), and hive commits never credit an AI tool, and the broker could not rewrite it (%v). Remove that line from the commit message (git rebase for an earlier commit), keep the lane's own Signed-off-by, and push again", shortSHA(strings.TrimSpace(parts[0])), authorName, authorEmail, lines[0], replayErr)
 	}
 	return false, nil
 }

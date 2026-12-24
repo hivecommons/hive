@@ -120,7 +120,7 @@ func TestLaneAttributionLines(t *testing.T) {
 	got := LaneAttributionLines("Fix\n\nSigned-off-by: A <a@example.com>\n  Co-authored-by: Copilot <1+Copilot@users.noreply.github.com>\n")
 	want := []string{"Co-authored-by: Copilot <1+Copilot@users.noreply.github.com>"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("AIAttributionLines = %q, want %q", got, want)
+		t.Fatalf("LaneAttributionLines = %q, want %q", got, want)
 	}
 }
 
