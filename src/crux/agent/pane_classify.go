@@ -675,6 +675,40 @@ func paneShowsLoginPrompt(lines []string) bool {
 	return ok
 }
 
+// inputSuggestionMarker is the placeholder the CLI's input box renders while a
+// SIGNED-IN session sits idle: Claude Code draws a contextual suggestion in
+// its empty input box,
+//
+//	❯ Try "fix typecheck errors"
+//
+// (the first-run default is the same `Try "…"` shape — see the relay's ready
+// chrome in bin/lib/pane-classifier.js). A login screen never renders it: the
+// signed-out pane carries only the login status above the persistent footer
+// chrome, and the login MENU's cursor is `❯ 1. …`, an option row, never a
+// quoted suggestion. It is therefore proof that the CLI painted its
+// interactive input prompt AFTER everything above it in the pane.
+//
+// Claude-shaped on purpose (hivecommons/hive#26814 is a claude-backend
+// report): every other backend's login screen would need its own
+// verified-before/after pair before its ready chrome could be trusted here,
+// and a marker guessed rather than observed would break that backend's heal.
+const inputSuggestionMarker = `❯ Try "`
+
+// lastInputSuggestionLine returns the index of the last line carrying the
+// input box's suggestion marker, or -1 when the pane shows none. The LAST
+// match is the one that matters: the pane is a timeline, so the most recent
+// suggestion render is the newest proof of a signed-in prompt, and a login
+// line below it was painted after the CLI was last known ready.
+func lastInputSuggestionLine(lines []string) int {
+	last := -1
+	for i, line := range lines {
+		if strings.Contains(line, inputSuggestionMarker) {
+			last = i
+		}
+	}
+	return last
+}
+
 // loginPromptLine returns the first pane line paneShowsLoginPrompt reads as a
 // login prompt. The token-restart give-up logs it (#23412): a selfreport of an
 // agent "still at a login prompt" with both credential files looking correct
@@ -690,10 +724,32 @@ func loginPromptLine(lines []string) (string, bool) {
 	if paneShowsStartupRateLimit(lines) {
 		return "", false
 	}
-	for _, line := range lines {
+	// #26814: a login line the CLI has already painted its input prompt UNDER
+	// is boot flash, not a login prompt. Claude Code prints its login wording
+	// while redeeming the refresh grant at startup, then draws the signed-in
+	// REPL; an agent that goes idle right after (mode: idle in the report)
+	// never produces the output that would push the flash line out of the
+	// tail window, so the poller read it as a live prompt on every poll,
+	// burned the whole restart budget on a healed agent and reported
+	// "still at a login prompt" with a pane tail whose bottom was the ready
+	// input box. The suggestion line below the hit is the CLI's own evidence
+	// it got past login — the same ordering this loop already relies on when
+	// it reads the pane top-to-bottom as a timeline.
+	//
+	// A line carrying an API error stays live regardless of what is below it:
+	// Claude Code prefixes EVERY API error with its login hint
+	// (login_model_403_test.go), so "Please run /login · API Error: 401" above
+	// a still-rendered input box is a request that just failed, not flash —
+	// the restart is the fix for exactly that shape (an access token that
+	// aged out under a long-lived session).
+	suggestion := lastInputSuggestionLine(lines)
+	for i, line := range lines {
 		// An upstream authorization failure is not a login prompt, whatever
 		// the CLI decorated it with.
 		if lineShowsUpstreamAuthorizationError(line) || paneShowsQuotaExhausted([]string{line}) {
+			continue
+		}
+		if i <= suggestion && !strings.Contains(line, "API Error") {
 			continue
 		}
 		if (lineHasLoginDirective(line) && !authHitIsSourceText(line, "/login")) || ompLoginScreenLineRe.MatchString(line) {
