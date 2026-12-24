@@ -936,12 +936,12 @@ Permission is the same as **Hold**: owner, or a signed-in user with repository w
 
 | Detail | Contract |
 | --- | --- |
-| Start | `POST /api/repos/{owner}/{repo}/items/{number}/decide-delegated`; body `type` (`issue` or `pr`), `reason`, `caption`, `sentinel_reason` carries the row's park explanation. |
+| Start | `POST /api/repos/{owner}/{repo}/items/{number}/decide-delegated`; body `type` (`issue` or `pr`), `reason`, `caption`, `sentinel_reason` carries the row's park explanation, and `chosen` — the preview dialog's button label — records the person's confirmation of the previewed decision, so a close of a person's own pull request is carried out only when the dialog previewed that close; the `prs` fan-out does not pass it on. |
 | Multiple PRs | Send `"type": "issue"` and `"prs": [15017, 15020]`. Without that hint, the server reads `linked_prs`. Jobs are keyed per PR; `GET …/items/{pr}/decide-delegated` reads the individual job. |
 | Already running | A second start answers 409 with the running job, rather than deciding twice. |
 | Poll | `GET` the same job URL until `done` or `failed`. |
 | Result | `rule`, `action`, `target`, `outcome`, `next`. A multi-PR response adds `items`, each with `number`, `type`, `status`, `decision`, `notes`, `error`, `result`, and a summary `result.action: "decided-each"`. |
-| Already applied | `action: noop-already-applied`; nothing written. The toast names the prior decision time and remaining blocker. |
+| Already applied | Nothing written. Inside the effect window the answer is `action: noop-already-applied`: *<Plain action> at <time> (<plain rule>); it is still taking effect*, with the expected effect and its deadline (an approval a person must merge says only *<Plain action> at <time> (<plain rule>)*). A decision that left the step to you answers `action: recommended` instead — *Hive cannot do this; you need to: <step>.* Past the deadline the answer is `action: no-effect` ([below](#when-the-decision-doesnt-take-effect)). |
 
 A job gathers the item's title, body, labels, author and state; PR mergeability and changed files; whether it is Hive-authored; the author's repository permission (trusted means write or above); sentinel and park reasons. It runs the policy through the same GitHub helpers as manual decisions.
 
