@@ -396,7 +396,8 @@ func (s *Server) postBenchmarksBatch(ctx context.Context, hubURL, bearer string,
 // count-bounded batches, advancing the watermark after every accepted batch
 // so partial progress survives a later failure. On HTTP 413 the batch is
 // halved and retried; a single record that still gets 413 is skipped and
-// logged so it cannot wedge the publisher.
+// logged so it cannot wedge the publisher. With nothing new it sends an empty
+// batch as a check-in.
 func (s *Server) pushBenchmarks(ctx context.Context, hubURL string, logger *slog.Logger) {
 	cfg := s.deps.Config
 	p := s.benchmarks()
@@ -418,6 +419,11 @@ func (s *Server) pushBenchmarks(ctx context.Context, hubURL string, logger *slog
 		return
 	}
 	if len(recs) == 0 {
+		// No readable bundle at all is not "idle": the evidence is missing or
+		// unreadable, so stay silent and let the freshness alert fire.
+		if !newest.IsZero() {
+			s.checkInBenchmarks(ctx, hubURL, bearer, since, p)
+		}
 		return
 	}
 	// Oldest first so the watermark can advance monotonically per batch.
@@ -494,6 +500,23 @@ func (s *Server) pushBenchmarks(ctx context.Context, hubURL string, logger *slog
 	}
 	if pushed > 0 {
 		logger.Info("benchmarks: pushed records to hub", "count", pushed, "watermark", p.watermark().UTC().Format(time.RFC3339))
+	}
+}
+
+// checkInBenchmarks POSTs an empty batch when the export works but nothing is
+// newer than the watermark. Without it the hub cannot tell an idle hive from
+// one whose exporter broke: both just stop sending (hivecommons/benchmarks#116).
+func (s *Server) checkInBenchmarks(ctx context.Context, hubURL, bearer string, watermark time.Time, p *benchmarksPublisher) {
+	res := s.postBenchmarksBatch(ctx, hubURL, bearer, []benchmarks.Record{}, watermark)
+	if res.failure != "" {
+		s.benchmarksFail(p, "check-in: "+res.failure)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state.LastError != "" {
+		p.state.LastError = ""
+		p.save()
 	}
 }
 

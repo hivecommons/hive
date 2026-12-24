@@ -50,12 +50,12 @@ func TestCoveredByUnstagedPRDoesNotClaimCoverage(t *testing.T) {
 		t.Fatalf("a mixed set with a staged PR was rewritten: %q", items[0].Caption)
 	}
 
-	// No linked PR: there is no PR to name, so nothing is asserted about one.
-	none := issue()
-	items = []StageTrackerItem{none}
+	// No linked PR and every listed item answered: nothing is open, so the
+	// caption must not say an open PR covers it.
+	items = []StageTrackerItem{issue()}
 	stageTrackerCoveredByUnstagedPR(items)
-	if items[0].Caption != none.Caption {
-		t.Fatalf("an issue with no linked PR was rewritten: %q", items[0].Caption)
+	if got := items[0].Caption; !strings.HasPrefix(got, "No open PR covers this issue") {
+		t.Fatalf("an issue with no open PR still claims one: %q", got)
 	}
 
 	// A PR row, and an issue NOT at 040, are left alone.

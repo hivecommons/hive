@@ -4714,6 +4714,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := map[string]any{"status": "ok", "runtime": runtimeobs.Take(), "sweeps": s.sweepCadences(time.Now())}
+	s.addGitHubWriteHealth(body)
 	if s.deps != nil && s.deps.CruxRuntimeHealth != nil {
 		rt := s.deps.CruxRuntimeHealth()
 		body["crux_runtime"] = rt

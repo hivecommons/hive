@@ -37,6 +37,32 @@ export function waitForDashboardPaint({ dedicatedPreview = false, timeoutMs = 10
   });
 }
 
+// The page repaints the Activity Monitor once when its sign-in lookup settles
+// (hiveAuthResolved in js/gh-auth.js). Over file:// the lookup fails, but only
+// after its turn in the background queue, so on a busy runner it can settle
+// after a fixture has installed its rows and redraw the board over them. The
+// flag is set in the same task as that repaint: once it is seen, the repaint
+// is over.
+export function waitForDashboardAuth({ dedicatedPreview = false, timeoutMs = 10000 } = {}) {
+  if (!dedicatedPreview) throw new Error('Sign-in readiness requires a dedicated preview page');
+  return new Promise((resolve, reject) => {
+    let frame;
+    const timer = setTimeout(() => {
+      cancelAnimationFrame(frame);
+      reject(new Error(JSON.stringify({ failures: ['Dashboard sign-in lookup never settled'], timeoutMs })));
+    }, timeoutMs);
+    const sample = () => {
+      if (window._hiveAuthKnown === true) {
+        clearTimeout(timer);
+        resolve(true);
+      } else {
+        frame = requestAnimationFrame(sample);
+      }
+    };
+    sample();
+  });
+}
+
 export async function resetDashboardFixtureOverlays({ dedicatedPreview = false, maxDismissals = 32, settleTimeoutMs = 1000 } = {}) {
   if (!dedicatedPreview) throw new Error('Fixture cleanup requires a dedicated preview page');
   if (typeof hiveDismissTopOverlay !== 'function' || typeof hiveOverlayIsOpen !== 'function') {
