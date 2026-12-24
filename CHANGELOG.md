@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.403.0)
+
+### Added
+
+- The train pull request, which lands a merge train as one pull request, can now be switched on without editing `hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)). **Settings → Features → Auto-merge → Merge train** has the on/off switch, the repository and base lists and the batch size, with the build limit, proof timeout and check interval under **Advanced train pull request**. `PUT /api/config/auto-merge` takes the same seven keys as `train_pull_request`, and `GET /api/config/governor` shows the values in effect. A change applies on the next merge pass with no restart. A base that GitHub's native merge queue serves is refused, because the train pull request never runs there.
+
+### Changed
+
+- Reviewer relays: a reviewer ClankeR's `ready` now asks the contributor round-robin (`contribute.contributor_round_robin`) before it is offered a review-queue head, so review heads are dealt in turn across reviewer logins on the websocket path as they already are on the REST reviewer lane, instead of going to the login with the most relays ([#26271](https://github.com/hivecommons/hive/issues/26271)).
+
+### Fixed
+
+- A hive with no new benchmark records now sends the hub an empty check-in each hour, and `GET /api/hub/benchmarks` reports the date of each hive hash's last contact in `last_contact`. An idle hive can now be told apart from one whose benchmark export broke; before, both simply went quiet on the leaderboard. Hives with `benchmarks.publish: false` send nothing, as before (#26656).
+- A used-up weekly limit for one Claude model (Fable) no longer makes the whole Claude plan look exhausted ([#26668](https://github.com/hivecommons/hive/issues/26668)): agents that run Opus or Sonnet are no longer moved or paused by provider rotation, and their lanes keep scaling and reviewing. Agents and lanes that run the limited model are still held.
+- A tracker or roadmap issue whose checklist still has unticked boxes no longer rests at `stage/040-covered-by-pr` as "every listed item is covered" after a partial pull request merges; it returns to `stage/010-actionable`, so agents or a maintainer see the remaining work ([#26682](https://github.com/hivecommons/hive/issues/26682)).
+- The `gh` wrapper no longer marks an agent's comment as "a person must sign the CLA" because it contains words such as "signal … clanker" or "Signed-off-by: Claude", so an issue is not parked on a CLA nobody has to sign ([#26684](https://github.com/hivecommons/hive/issues/26684)).
+
 ## 2026-12-24 (v6.402.0)
 
 ### Added
