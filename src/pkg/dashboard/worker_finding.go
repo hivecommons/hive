@@ -194,10 +194,38 @@ func (h *ContributeWSHub) simpleIssueFinding(itemKey string, now time.Time) (noW
 		return noWorkVerdictRecord{}, false
 	}
 	rec, ok := h.noWorkVerdictRecordKey(itemKey)
-	if !ok || rec.WrongBase || rec.AwaitsNextRun {
+	if !ok || rec.WrongBase || rec.AwaitsNextRun || h.simpleBlockerClosed(itemKey, rec) {
 		return noWorkVerdictRecord{}, false
 	}
 	return rec, !rec.RecordedAt.Before(h.simpleDecidedAtKey(itemKey))
+}
+
+// simpleBlockerClosed reports a "blocked" report that is answered: what the
+// issue waited on closed after the worker wrote it. Without it
+// hivecommons/forager#391 was unblocked by the hive and then parked for its
+// owner with the report about the very blocker that had closed.
+func (h *ContributeWSHub) simpleBlockerClosed(itemKey string, rec noWorkVerdictRecord) bool {
+	ref, ok := worksource.ParseKey(itemKey)
+	if !rec.Blocked || !ok || !ref.IsGitHubIssue() {
+		return false
+	}
+	stage, _ := h.stageStoreOrShared().Get(stagelabels.Key(ref.Repo, ref.Number))
+	return stage.BlockerClosedAt.After(rec.RecordedAt)
+}
+
+// simpleDropAnsweredBlock forgets such a report, so it cannot come back when
+// the issue's stage record is dropped.
+func (h *ContributeWSHub) simpleDropAnsweredBlock(itemKey string) {
+	rec, ok := h.noWorkVerdictRecordKey(itemKey)
+	if !ok || !h.simpleBlockerClosed(itemKey, rec) {
+		return
+	}
+	h.completedMu.Lock()
+	if h.noWorkVerdicts[itemKey].RecordedAt.Equal(rec.RecordedAt) {
+		delete(h.noWorkVerdicts, itemKey)
+	}
+	h.completedMu.Unlock()
+	h.saveNoWorkVerdicts()
 }
 
 // verdictLapsed reports that a verdict's own window is over. In simple mode a
@@ -454,6 +482,7 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 		return "", false
 	}
 	h.simpleDropDecidedTurns(itemKey)
+	h.simpleDropAnsweredBlock(itemKey)
 	rec, found := h.simpleIssueFinding(itemKey, now)
 	parked := labelled || it.Stage == stagelabels.IssueNeedsDecision.Number()
 	switch {

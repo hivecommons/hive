@@ -88,6 +88,10 @@ type Record struct {
 	// stage-label pass stages the issue; the dashboard ages the row from
 	// StageSinceAt so "since" restarts at the lift, not at issue creation.
 	UnblockedAt time.Time `json:"unblocked_at,omitempty"`
+	// BlockerClosedAt is when the newest closed blocker of this issue closed
+	// (NoteBlockerClosed, hivecommons/hive#26805). It outlives the stage
+	// like UnblockedAt.
+	BlockerClosedAt time.Time `json:"blocker_closed_at,omitempty"`
 	// Author is the item's author login, lower-cased, as the lane saw it
 	// (hivecommons/hive#12502). It lets the dashboard answer "which of this
 	// contributor's PRs are returned to them" from the store alone, with no
@@ -3605,11 +3609,11 @@ func (s *Store) forgetStageLocked(key string, r Record) {
 	// The answered-direction mark outlives the stage like the lift does:
 	// an issue that derives no stage for a while (likely-done, blocked)
 	// must not come back offering a direction that was already worked.
-	if r.UnblockedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
+	if r.UnblockedAt.IsZero() && r.BlockerClosedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
 		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 	} else {
-		s.items[key] = Record{UnblockedAt: r.UnblockedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
+		s.items[key] = Record{UnblockedAt: r.UnblockedAt, BlockerClosedAt: r.BlockerClosedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
 	}
 	s.resetDampenerLocked(key)
 	delete(s.dampenerHead, key)
