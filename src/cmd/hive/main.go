@@ -1247,6 +1247,7 @@ func (b *boot) wireBootClosures() {
 			WebhookWake:             b.webhookWakeFunc(),
 			SweepNudge:              b.sweepNudgeFunc(),
 			BasePreparation:         b.basePreparationReader(),
+			MergeTrainStacks:        b.mergeTrainStackReader(),
 			ApplyWebhookItems:       b.applyWebhookItemsFunc(),
 			WebhookDelivery:         b.webhookDeliveryFunc(),
 			EvalLoop:                b.evalLoopStatusFunc(),

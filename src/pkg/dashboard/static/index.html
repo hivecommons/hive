@@ -40746,7 +40746,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const celebrate = fresh.length && typeof stageTrackerCelebrateSetting === 'function' && stageTrackerCelebrateSetting();
       if (celebrate) fresh.forEach(k => { _stageTrackerCelebratePending[k] = true; });
       if (typeof stageTrackerMergedSync === 'function') stageTrackerMergedSync(d, fresh, Date.now());
-      if (typeof stageTrackerQueueSync === 'function') stageTrackerQueueSync(d && d.items, Date.now(), d && d.base_preparation);
+      if (typeof stageTrackerQueueSync === 'function') stageTrackerQueueSync(d && d.items, Date.now(), d && d.base_preparation, d && d.merge_train_stacks);
       if (typeof stageTrackerClosedToast === 'function') closed.forEach((k, i) => stageTrackerClosedToast(k, closedItems[i]));
       if (!fresh.length) return;
       fresh.forEach(k => { _stageTrackerZapped[k] = true; });
@@ -42329,12 +42329,31 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return heading + (rows ? `<ol class="ham-merged-list ham-queue-list ham-preparation-list">${rows}</ol>` : `<div class="ham-empty">${esc(q.message || 'No currently eligible merge-train tickets')}</div>`) + `<div class="ham-merged-pop-foot">Persisted FIFO tickets of one merge train, not GitHub native queue membership; ticket order is not guaranteed merge order. ${inactive ? esc(String(inactive)) + ' inactive tickets excluded. ' : ''}Front head changes are not yet confirmed here. Read ${esc(Number.isFinite(observed) ? new Date(observed).toISOString() : 'time unknown')}; CI / Review stages remain unchanged.</div>`;
       }).join('');
     }
-    function stageTrackerQueuePopHtml(items, nowMs, preparation) {
+    // Pure: the merge trains tested as a stack (hivecommons/hive#26342), one
+    // block per base with the refs being tested and the running totals. The
+    // totals name the two numbers the one-at-a-time refresh caps: members
+    // merged per CI cycle (1 there) and heads per merged pull request (at
+    // least one refresh head there, 0 here).
+    function stageTrackerTrainStacksPopHtml(stacks) {
+      return (Array.isArray(stacks) ? stacks : []).map(st => {
+        const checks = (Array.isArray(st.required_checks) ? st.required_checks : []).join(', ');
+        const heading = `<div class="ham-queue-train">${stageTrackerTrainIconHtml('ham-train-icon')} ${esc(String(st.repo || ''))} → ${esc(String(st.base_ref || 'base'))} · merge train stack${st.enabled ? '' : ' · stacking off'}${checks ? ' · checks: ' + esc(checks) : ''}${st.paused_why ? ' · paused: ' + esc(String(st.paused_why)) : ''}</div>`;
+        const rows = (Array.isArray(st.slots) ? st.slots : []).map(s => {
+          const state = s.proven ? 'required checks passed, merges when the ones ahead have merged' : (s.waiting ? 'waiting for required check ' + String(s.waiting) : 'required checks running');
+          return `<li><span class="ham-merged-num">${esc(String(s.position || ''))}. #${esc(String(s.number || ''))}</span><span class="ham-merged-title" title="${esc(String(s.ref || ''))}">${esc(String(s.ref || ''))}</span><span class="ham-merged-meta">${esc(state)}</span></li>`;
+        }).join('');
+        const perCycle = Number(st.merges_per_cycle) || 0;
+        const totals = `${esc(String(st.merged || 0))} members merged in ${esc(String(st.rounds || 0))} CI cycles (${esc(String(Math.round(perCycle * 10) / 10))} per cycle; one at a time: 1) · ${esc(String(st.refs_built || 0))} refs built · ${esc(String(st.refs_wasted || 0))} wasted · ${esc(String(st.ejected || 0))} members ejected · ${esc(String(st.heads_pushed || 0))} heads pushed to stacked pull requests (must stay 0; one at a time: at least one refresh head per merged pull request)`;
+        return heading + (rows ? `<ol class="ham-merged-list ham-queue-list">${rows}</ol>` : '<div class="ham-empty">No ref being tested on this base right now</div>') + `<div class="ham-merged-pop-foot">${totals}</div>`;
+      }).join('');
+    }
+    function stageTrackerQueuePopHtml(items, nowMs, preparation, stacks) {
       nowMs = typeof nowMs === 'number' ? nowMs : Date.now();
       const trains = stageTrackerQueueTrains(items);
       const prep = typeof stageTrackerPreparationPopHtml === 'function' ? stageTrackerPreparationPopHtml(preparation, nowMs) : '';
+      const stackHtml = typeof stageTrackerTrainStacksPopHtml === 'function' ? stageTrackerTrainStacksPopHtml(stacks) : '';
       const head = `<div class="ham-merged-pop-head"><span>Merge queue</span><span class="ham-merged-pop-sum">${trains.length ? esc(String(trains.reduce((n, t) => n + t.members.length, 0))) + ' PRs in ' + esc(String(trains.length)) + (trains.length === 1 ? ' train' : ' trains') : 'no train right now'}</span></div>`;
-      if (!trains.length) return head + prep + '<div class="ham-empty">No merge train right now. PRs that touch the same files queue here and merge one at a time, in order.</div>';
+      if (!trains.length) return head + prep + stackHtml + '<div class="ham-empty">No merge train right now. PRs that touch the same files queue here and merge one at a time, in order.</div>';
       const body = trains.map(t => {
         const place = stageTrackerTrainPlace(t.mt);
         const stalled = stageTrackerTrainStalledWord(t.mt);
@@ -42352,17 +42371,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return title + `<ol class="ham-merged-list ham-queue-list">${rows}</ol>`;
       }).join('');
       const foot = '<div class="ham-merged-pop-foot">Hive merges one train member at a time, head first; the rest rebase or update and take the next turn. The ETA is an estimate: the head\u2019s remaining soak, one sweep per PR ahead without a clock, and the wait for the next sweep.</div>';
-      return head + prep + body + foot;
+      return head + prep + stackHtml + body + foot;
     }
     var _stageTrackerQueueItems = [];
     var _stageTrackerPreparationQueues = [];
+    var _stageTrackerMergeTrainStacks = [];
     function stageTrackerQueueChip() { return document.getElementById('activity-monitor-queue'); }
     // The visible preparation rail owns preparation context. Keep this
     // popover only for actual ready trains, with the old fallback off-rail.
-    function stageTrackerQueueSync(items, nowMs, preparation) {
+    function stageTrackerQueueSync(items, nowMs, preparation, stacks) {
       _stageTrackerQueueItems = Array.isArray(items) ? items : [];
       const preparationRail = typeof stageTrackerPreparationInlineRows === 'function';
       _stageTrackerPreparationQueues = !preparationRail && Array.isArray(preparation) ? preparation : [];
+      _stageTrackerMergeTrainStacks = Array.isArray(stacks) ? stacks : [];
       const chip = stageTrackerQueueChip();
       if (!chip) return;
       const trains = stageTrackerQueueTrains(_stageTrackerQueueItems);
@@ -42373,12 +42394,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const prepUnverified = _stageTrackerPreparationQueues.reduce((n, q) => n + (q.waiting || []).filter(p => p.state === 'unverified').length, 0);
       const prepSummary = prepOwners + ' front · ' + prepWaiting + ' waiting' + (prepUnverified ? ' · ' + prepUnverified + ' tickets not yet confirmed' : '');
       const prepUnknown = _stageTrackerPreparationQueues.some(q => q.state !== 'observed');
-      chip.hidden = !trains.length && !_stageTrackerPreparationQueues.length;
+      const stackCount = _stageTrackerMergeTrainStacks.length;
+      chip.hidden = !trains.length && !_stageTrackerPreparationQueues.length && !stackCount;
       if (chip.hidden && typeof hamQueueToggle === 'function') hamQueueToggle(false);
       const nEl = chip.querySelector('.ham-queue-n');
-      const count = _stageTrackerPreparationQueues.length ? n + ' train PRs · ' + (prepUnknown ? 'merge train unknown' : prepSummary) : String(n);
+      let count = String(n);
+      if (_stageTrackerPreparationQueues.length) count = n + ' train PRs · ' + (prepUnknown ? 'merge train unknown' : prepSummary);
+      // The separator is unconditional: with no train PRs the count is the
+      // bare "0", and dropping the separator there glued the stack count to
+      // it ("01 stack").
+      if (stackCount) count += ' · ' + stackCount + (stackCount === 1 ? ' stack' : ' stacks');
       if (nEl && nEl.textContent !== count) nEl.textContent = count;
-      const title = (trains.length ? 'Merge queue: ' + n + ' PRs in ' + trains.length + (trains.length === 1 ? ' train' : ' trains') + (stalled ? ' · stalled' : '') : 'Merge queue: no ready train') + (_stageTrackerPreparationQueues.length ? ' · merge train: ' + (prepUnknown ? 'state unknown' : prepSummary + ' (not readiness; excludes inactive tickets)') : '');
+      const title = (trains.length ? 'Merge queue: ' + n + ' PRs in ' + trains.length + (trains.length === 1 ? ' train' : ' trains') + (stalled ? ' · stalled' : '') : 'Merge queue: no ready train') + (_stageTrackerPreparationQueues.length ? ' · merge train: ' + (prepUnknown ? 'state unknown' : prepSummary + ' (not readiness; excludes inactive tickets)') : '') + (stackCount ? ' · ' + stackCount + (stackCount === 1 ? ' base tested as a stack' : ' bases tested as a stack') : '');
       if (chip.title !== title) chip.title = title;
       chip.classList.toggle('ham-queue-stalled', stalled);
       stageTrackerQueuePopDraw(nowMs);
@@ -42388,7 +42415,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!pop) return;
       const sheet = stageTrackerPopSheet('queue');
       if (pop.hidden && !sheet) return;
-      const html = stageTrackerQueuePopHtml(_stageTrackerQueueItems, nowMs || Date.now(), _stageTrackerPreparationQueues);
+      const html = stageTrackerQueuePopHtml(_stageTrackerQueueItems, nowMs || Date.now(), _stageTrackerPreparationQueues, _stageTrackerMergeTrainStacks);
       if (sheet) { stageTrackerPopSheetDraw(sheet, html); return; }
       if (pop.innerHTML !== html) pop.innerHTML = html;
     }
@@ -42402,7 +42429,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         pop.hidden = true;
         if (want && !sheet) {
           if (chip) chip.setAttribute('aria-expanded', 'true');
-          stageTrackerPopSheetOpen('queue', 'Merge queue', stageTrackerQueuePopHtml(_stageTrackerQueueItems, Date.now(), _stageTrackerPreparationQueues), chip);
+          stageTrackerPopSheetOpen('queue', 'Merge queue', stageTrackerQueuePopHtml(_stageTrackerQueueItems, Date.now(), _stageTrackerPreparationQueues, _stageTrackerMergeTrainStacks), chip);
         } else if (!want && sheet && sheet.hiveDialogClose) sheet.hiveDialogClose();
         return want;
       }
@@ -88725,7 +88752,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Agents & tooling', label: 'Swarm banner wording', key: 'swarm.event_name', text: 'swarm event name call to arms leaderboard title banner swarm.event_name swarm.call_to_arms swarm.leaderboard_title' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Tool approval inbox path', key: 'tool_approval.inbox_path', text: 'tool approval inbox pending approvals path tool_approval.inbox_path' },
       { tab: 'Features', section: 'Auto-merge', label: 'Workflow approval', key: 'governor.ci.auto_approve_workflows', text: 'workflow approval approve and run held workflow runs action_required dependabot renovate fork first-time contributor github-actions trusted actors governor.ci.auto_approve_workflows governor.ci.auto_approve_workflow_actors governor.ci.auto_approve_workflow_actors[]' },
-      { tab: 'Features', section: 'Auto-merge', label: 'Merge train', key: 'auto_merge.merge_train.enabled', text: 'merge train conflict overlap rebase attempts stall warning after seconds governor.merge_train_stall_warn_s auto_merge.merge_train.max_rebase_attempts' },
+      { tab: 'Features', section: 'Auto-merge', label: 'Merge train', key: 'auto_merge.merge_train.enabled', text: 'merge train conflict overlap rebase attempts stall warning after seconds governor.merge_train_stall_warn_s auto_merge.merge_train.max_rebase_attempts tested as a stack throwaway refs depth stacks per repository one re-run proof timeout read interval required checks auto_merge.merge_train.stack' },
       { tab: 'Features', section: 'Auto-merge', label: 'Auto-merge sweep limits', key: 'auto_merge.min_head_age', text: 'auto merge max merges per sweep minimum head age required author role auto_merge.max_merges auto_merge.min_head_age auto_merge.trusted_authors.require_role bot takeover github-actions auto_merge.bot_takeover.enabled dependency bot adopt renovate dependabot red ci auto_merge.dependency_bot_adopt.enabled repository issue red bump base green auto_merge.dependency_bot_red_issue.enabled' },
       { tab: 'Features', section: 'Experimental', label: 'Long-running runs: checkpoints and triage', key: 'runs.checkpoints.implement', text: 'runs checkpoints spec plan implement hold owner approval wait timeout severity triage clarify comment body length spek spektacular runs.checkpoints.spec runs.checkpoints.implement runs.wait_timeout_seconds runs.wait_severity runs.triage.min_body_chars runs.triage.clarify_comment runs.spektacular.binary' },
       { tab: 'Workflows', section: 'Task workflows', label: 'Task workflows', key: 'workflow.tasks.enabled', lazy: true, text: 'task workflows executable dag pipeline steps depends on retry backoff timeout pool regression schedule cron run trigger token external scheduler hive-step-done concurrency retention report grace workflow.tasks.enabled workflow.tasks.max_concurrent_steps workflow.tasks.max_active_runs workflow.tasks.default_step_timeout workflow.tasks.report_grace workflow.tasks.schedules_enabled workflow.tasks.retention_runs workflow.tasks.retention_days workflow.tasks.trigger_tokens_enabled notifications notify webhook signed hmac workflow.tasks.notify.enabled workflow.tasks.notify.allowed_private_hosts workflow.tasks.notify.allowed_private_hosts[]' },
@@ -108504,6 +108531,23 @@ function burnAreaChart() {
         const choices = [['', `hive-wide (${amContributorLaneFenceScope})`]].concat(amContributorLaneFenceScopes.map(v => [v, v]));
         return `<tr class="am-fence-repo-row" data-repo="${esc(r)}"><td><code>${esc(r)}</code></td><td><select aria-label="Workflow fence scope for ${esc(r)}" data-change-action="markDirtyFenceScopeRepo" data-arg0="${esc(r)}" data-arg-types="s,v">${choices.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></td><td>${amHumanMergePathsFor(r).length ? 'yes' : 'none, so it keeps the full fence'}</td></tr>`;
       }).join('');
+      // auto_merge.merge_train.stack (hivecommons/hive#26342): the merge train
+      // tested as a stack. One row per watched repository plus any configured
+      // stack repository; a staged edit wins over the saved value so a
+      // re-render keeps it, and the toggled-off row drops out of the list the
+      // PUT sends (repos is the full desired opt-in list).
+      const amTrainStack = (am.merge_train && typeof am.merge_train.stack === 'object') ? am.merge_train.stack : {};
+      const amTrainStackStaged = ((((_configState.dirty || {})['auto-merge'] || {}).merge_train || {}).stack) || {};
+      const amTrainStackReposFor = () => {
+        if (Array.isArray(amTrainStackStaged.repos)) return amTrainStackStaged.repos.filter(r => r && typeof r === 'object');
+        return (Array.isArray(amTrainStack.repos) ? amTrainStack.repos : []).filter(r => r && typeof r === 'object');
+      };
+      const amTrainStackRowFor = (repo) => amTrainStackReposFor().find(r => String(r.repo).toLowerCase() === String(repo).toLowerCase());
+      const amTrainStackRepos = amProjectRepos.concat(amTrainStackReposFor().map(r => String(r.repo || '')).filter(r => r && !amProjectRepos.some(p => String(p).toLowerCase() === r.toLowerCase())));
+      const amTrainStackRows = amTrainStackRepos.map(r => {
+        const row = amTrainStackRowFor(r);
+        return `<tr class="am-train-stack-row" data-repo="${esc(r)}"><td><code>${esc(r)}</code></td><td><input data-ux-tier="advanced" type="checkbox" class="am-train-stack-on" aria-label="Test ${esc(r)}'s merge train as a stack" ${row ? 'checked' : ''} data-change-action="markDirtyMergeTrainStackRepo" data-arg0="${esc(r)}" data-arg1="enabled" data-arg-types="s,s,c"></td><td><input data-ux-tier="advanced" type="text" class="am-train-stack-checks" aria-label="Required checks for ${esc(r)}" value="${esc(((row || {}).required_checks || []).join(', '))}" placeholder="build, test, lint" data-change-action="markDirtyMergeTrainStackRepo" data-arg0="${esc(r)}" data-arg1="required_checks" data-arg-types="s,s,w"></td><td><input data-ux-tier="advanced" type="number" min="0" step="1" class="am-train-stack-depth" aria-label="Stack depth for ${esc(r)}" value="${esc(String((row || {}).depth || 0))}" data-change-action="markDirtyMergeTrainStackRepo" data-arg0="${esc(r)}" data-arg1="depth" data-arg-types="s,s,N"></td></tr>`;
+      }).join('');
       // auto_merge.human_merge_pin_only: one row per repository that has
       // human-merge paths or already holds an exception (it only ever lifts a
       // human-merge-path label, so elsewhere it would never apply).
@@ -108858,6 +108902,36 @@ function burnAreaChart() {
             <input id="am-merge-train-stall" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_train_stall_warn_s ?? 3600))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_train_stall_warn_s" data-arg-types="s,s,N">
             <p class="config-help">Seconds; 0 disables the stall warning.</p>
           </div>
+          <div class="config-field mt-4" id="am-train-stack">
+            <label>Merge train tested as a stack ${yamlHint('auto_merge.merge_train.stack')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'Merge train tested as a stack', `Default off. For a repository that opts in, the next few ready pull requests are tested together on throwaway refs (hive-train/**), each ref holding the base plus the members ahead of it, so more than one can merge per CI cycle and none gets a new head. A repository merges only when the exact tree the base will have afterwards passed every check listed for it. First add hive-train/** to the push branches of the workflows behind those checks; see the steps in hive-merge.md.`)}</label>
+            ${amTrainStackRepos.length ? `<table class="am-fence-repo-table"><thead><tr><th>Repository</th><th>Stacked</th><th>Required checks</th><th>Depth</th></tr></thead><tbody>${amTrainStackRows}</tbody></table>` : '<p class="am-trusted-authors-note">No repositories in project.repos yet.</p>'}
+            <p class="am-trusted-authors-note">A repository left on with no check named is refused on save: a check left out is not verified on the merge result. A repository not under the hive&apos;s own current-base rule, on GitHub&apos;s native merge queue, or whose checks require up-to-date branches is not stacked; those pull requests keep the one-at-a-time refresh.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-train-stack-depth">Stack depth ${yamlHint('auto_merge.merge_train.stack.depth')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'Stack depth', `How many members are tested at once (default 3; 0 uses it). A failure at position j wastes the CI runs of the members behind it. A repository&apos;s own depth, set in its row, wins over this one.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-stack-depth" type="number" min="0" step="1" value="${esc(String((amTrainStackStaged.depth !== undefined ? amTrainStackStaged.depth : amTrainStack.depth) || 3))}" data-change-action="markDirtyMergeTrainStack" data-arg0="depth" data-arg-types="s,N">
+            <p class="config-help">Members tested at once; 0 uses the default (3). Per-repository depths in the table above win.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-train-stack-max">Stacks per repository ${yamlHint('auto_merge.merge_train.stack.max_per_repo')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'Stacks per repository', `How many bases of one repository may have a stack at the same time (default 1; 0 uses it). A pull request on another base is refreshed on its own turn meanwhile.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-stack-max" type="number" min="0" step="1" value="${esc(String((amTrainStackStaged.max_per_repo !== undefined ? amTrainStackStaged.max_per_repo : amTrainStack.max_per_repo) || 1))}" data-change-action="markDirtyMergeTrainStack" data-arg0="max_per_repo" data-arg-types="s,N">
+            <p class="config-help">Bases with a stack at the same time; 0 uses the default (1).</p>
+          </div>
+          <div class="config-toggle">
+            <div data-ux-tier="advanced" class="config-toggle-switch ${(amTrainStackStaged.rerun_failed !== undefined ? amTrainStackStaged.rerun_failed : amTrainStack.rerun_failed) ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="merge-train-stack" data-arg2="rerun_failed" data-prevent="1" data-section="merge-train-stack" data-key="rerun_failed" role="switch" tabindex="0" aria-label="One re-run of a failed stack ref" aria-checked="${(amTrainStackStaged.rerun_failed !== undefined ? amTrainStackStaged.rerun_failed : amTrainStack.rerun_failed) ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">One re-run of a failed stack ref (default OFF) ${yamlHint('auto_merge.merge_train.stack.rerun_failed')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'One re-run of a failed stack ref', `Tests a ref once more before its member is ejected, so one flaky run does not send the pull request back to its author.`)}</span>
+          </div>
+          <div class="config-field">
+            <label for="am-train-stack-proof">Proof timeout ${yamlHint('auto_merge.merge_train.stack.proof_timeout')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'Proof timeout', `How long a ref may wait for its required checks (default 90m; an empty field uses it). Past it the base goes back to one refresh at a time for six hours and a WARN names the check. Set it above your longest CI run plus queueing.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-stack-proof" type="text" value="${esc(String(amTrainStackStaged.proof_timeout !== undefined ? amTrainStackStaged.proof_timeout : amTrainStack.proof_timeout || '1h30m0s'))}" placeholder="90m" data-change-action="markDirtyMergeTrainStack" data-arg0="proof_timeout" data-arg-types="s,w">
+            <p class="config-help">Go duration, for example 90m; an empty field uses the default (90m). 0 is refused.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-train-stack-every">Stack read interval ${yamlHint('auto_merge.merge_train.stack.check_every')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'Stack read interval', `How often a stack&apos;s refs and base are read while CI runs (default 3m; an empty field uses it). Lower is faster and spends more GitHub API calls.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-stack-every" type="text" value="${esc(String(amTrainStackStaged.check_every !== undefined ? amTrainStackStaged.check_every : amTrainStack.check_every || '3m0s'))}" placeholder="3m" data-change-action="markDirtyMergeTrainStack" data-arg0="check_every" data-arg-types="s,w">
+            <p class="config-help">Go duration, for example 3m; an empty field uses the default (3m). 0 is refused.</p>
+          </div>
+          <p class="config-help">YAML keys: <code>auto_merge.merge_train.stack.repos[].repo</code>, <code>auto_merge.merge_train.stack.repos[].required_checks[]</code>, <code>auto_merge.merge_train.stack.repos[].depth</code>, <code>auto_merge.merge_train.stack.depth</code>, <code>auto_merge.merge_train.stack.max_per_repo</code>, <code>auto_merge.merge_train.stack.rerun_failed</code>, <code>auto_merge.merge_train.stack.proof_timeout</code>, <code>auto_merge.merge_train.stack.check_every</code>. The Activity Monitor&apos;s Merge queue popover shows, per base, the refs being tested and the running totals, next to the one-at-a-time numbers.</p>
           <div class="config-subgroup">Self-satisfied merge gate</div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="governor" data-arg2="merge_gate_self_satisfy_enabled" data-prevent="1" data-section="governor" data-key="merge_gate_self_satisfy_enabled" role="switch" tabindex="0" aria-label="Self-satisfy the Prow merge gate" aria-checked="${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'true' : 'false'}"></div>
@@ -112741,6 +112815,11 @@ function burnAreaChart() {
         markDirtyNativeQueue(key, isOn);
         return;
       }
+      if (section === 'merge-train-stack') {
+        el.setAttribute('aria-checked', String(isOn));
+        markDirtyMergeTrainStack(key, isOn);
+        return;
+      }
       // dashboard.sessions.* is one nested block under the dashboard section.
       if (section === 'dashboard-sessions') {
         el.setAttribute('aria-checked', String(isOn));
@@ -112771,6 +112850,40 @@ function burnAreaChart() {
       if (key === 'repos' || key === 'bases') value = String(value).split(',').map(s => s.trim()).filter(Boolean);
       const staged = ((_configState.dirty || {})['auto-merge'] || {}).native_merge_queue || {};
       markDirty('auto-merge', 'native_merge_queue', Object.assign({}, staged, { [key]: value }));
+    }
+
+    // Settings → Features → Auto-merge → Merge train → "tested as a stack"
+    // (hivecommons/hive#26342). The stack block stages under
+    // dirty['auto-merge'].merge_train.stack, so it rides the same PUT as the
+    // merge-train toggle. Repos is the FULL desired opt-in list: a row edit
+    // starts it from the saved list when nothing is staged yet.
+    function _markDirtyMergeTrainStack(mutate) {
+      const staged = ((_configState.dirty || {})['auto-merge'] || {}).merge_train || {};
+      const saved = ((((_configState.data || {}).auto_merge || {}).merge_train || {}).stack || {});
+      const stack = Object.assign({}, staged.stack || {});
+      if (!Array.isArray(stack.repos)) stack.repos = Array.isArray(saved.repos) ? saved.repos.map(r => ({ repo: r.repo, required_checks: (r.required_checks || []).slice(), depth: Number(r.depth) || 0 })) : [];
+      mutate(stack);
+      markDirty('auto-merge', 'merge_train', Object.assign({}, staged, { stack: stack }));
+    }
+    function markDirtyMergeTrainStack(key, value) {
+      if (key === 'depth' || key === 'max_per_repo') value = Math.max(0, Math.floor(Number(value) || 0));
+      _markDirtyMergeTrainStack(stack => { stack[key] = value; });
+    }
+    function markDirtyMergeTrainStackRepo(repo, field, value) {
+      _markDirtyMergeTrainStack(stack => {
+        const i = stack.repos.findIndex(r => String(r.repo).toLowerCase() === String(repo).toLowerCase());
+        if (field === 'enabled') {
+          // Toggling a repository off removes it from the desired list; the
+          // server validates that one left on names at least one check.
+          if (!value && i >= 0) stack.repos.splice(i, 1);
+          else if (value && i < 0) stack.repos.push({ repo: repo, required_checks: [], depth: 0 });
+          return;
+        }
+        const row = i >= 0 ? Object.assign({}, stack.repos[i]) : { repo: repo, required_checks: [], depth: 0 };
+        if (field === 'required_checks') row.required_checks = String(value).split(',').map(s => s.trim()).filter(Boolean);
+        else if (field === 'depth') row.depth = Math.max(0, Math.floor(Number(value) || 0));
+        if (i >= 0) stack.repos[i] = row; else stack.repos.push(row);
+      });
     }
 
     // Review label gate (Settings → Features → Review Gate → "Only review

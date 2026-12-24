@@ -156,6 +156,19 @@ mapped at the display layer.
 | Go `humanizeStageReason` (`stage_tracker_caption.go`) | row caption, feed | *waiting for admission to final base preparation* / *preparing the current base; …* | *waiting for admission to the merge train* / *refreshing on the new base; …* | `TestBasePreparationCaptionNeverAdvertisesReady` |
 | Go `stageTrackerPreparation` (`stage_tracker_preparation.go`) | queue `message`, ticket `detail` | *Preparation unknown: …* / *No recorded preparation tickets* / *Head changed; current preparation unverified* | *Merge train unknown: …* / *No recorded merge-train tickets* / *Head changed; current ticket not yet confirmed* | `TestStageTrackerPreparationLifecycle`, `TestStageTrackerPreparationRendering` |
 
+## Merge train stacks on the Merge queue popover (hivecommons/hive#26342)
+
+The stack's running totals lived only in the log; the popover now carries
+them, one block per base, beside the trains (`stageTrackerQueuePopHtml`
+draws them from `GET /api/stage-tracker`'s `merge_train_stacks`, which
+projects the same durable ledgers the lanes write —
+`stage_tracker_merge_train_stack.go`).
+
+| Builder | Reaches | Before | After | Held by |
+|---|---|---|---|---|
+| `stageTrackerTrainStacksPopHtml` (`tracker-queue.js`) | Merge queue popover | — (log lines only) | heading *(merge sign) repo → base · merge train stack · stacking off · checks: build, test · paused: why*; one row per ref *1. #42 · hive-train/main/9/1 · required checks passed, merges when the ones ahead have merged* / *waiting for required check build* / *required checks running*; foot *6 members merged in 4 CI cycles (1.5 per cycle; one at a time: 1) · 10 refs built · 3 wasted · 1 members ejected · 0 heads pushed to stacked pull requests (must stay 0; one at a time: at least one refresh head per merged pull request)* | `TestStageTrackerMergeTrainStacksProjectsLedgerWithSettings`, `TestStageTrackerMergeTrainStacksOptedOutAndPaused` |
+| `stageTrackerQueueSync` stack count (`tracker-queue.js`) | Merge queue chip, chip hover | — | *2 · 1 stack* after the train-PR count, *0 · 1 stack* with no train (the separator is unconditional — without it the count glued to the train digits as *01 stack*); hover adds *· 1 base tested as a stack*; the chip stays visible with no train while a base is tested as a stack | `TestStageTrackerMergeQueueChipNode` (the four-argument wiring; the count string itself has no test) |
+
 ## Contribute page model label (hivecommons/hive#25990)
 
 The Contribute page's fleet card, run history and both Live Activity views
