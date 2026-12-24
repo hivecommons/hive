@@ -549,6 +549,16 @@ func stageTrackerResolveActors(items []StageTrackerItem) {
 				cp.HumanReason = stageTrackerClipReason("#" + strconv.Itoa(lead.Number) + " " + ask)
 			}
 			it.StageActor = &cp
+			// A live holder took the covering PR's chevron face
+			// (stageTrackerApplyLiveHolderIdentity) while the row still
+			// needs the person that face named: the stash rides the copy
+			// so the issue's human ask keeps its owner instead of
+			// degrading to an ownerless one while the chevron names the
+			// holder (hivecommons/hive#25986).
+			if pr := prs[it.Repo+"#"+strconv.Itoa(lead.Number)]; pr != nil && pr.heldHumanActor != nil {
+				stash := *pr.heldHumanActor
+				it.heldHumanActor = &stash
+			}
 		}
 	}
 }

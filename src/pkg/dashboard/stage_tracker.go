@@ -494,6 +494,13 @@ type StageTrackerItem struct {
 	// While it is set the row reads Remediating, carries no author-owned
 	// wait, and offers no takeover (stage_tracker_live_holder.go).
 	LiveHolder *StageTrackerLiveHolder `json:"live_holder,omitempty"`
+	// heldHumanActor keeps the person the chevron's actor named before a
+	// live holder took the face (stageTrackerApplyLiveHolderIdentity): the
+	// row can still need that person (the pass clears Adoption and Presence
+	// but not AuthorKind, so NeedsHuman keeps its conservative reading), and
+	// stageTrackerHumanAttention reads the ask's owner and specific reason
+	// from a human stage_actor. Server-side only, never in the payload.
+	heldHumanActor *StageTrackerActor
 	// attrAgent / attrBackend / attrModel are a PR's `— hive:` attribution
 	// trailer values (github.PullRequest.HiveAgent / HiveBackend /
 	// HiveModel). Server-side only: the People block carries the newest
