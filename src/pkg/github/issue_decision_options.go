@@ -28,28 +28,8 @@ func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, co
 		return options, m.recommended
 	}
 	// No lettered options: the newest park text with a numbered option list
-	// wins, as for letters. The hive's own notices, replies and the
-	// delegate's verdicts are not park text; a withdrawn ask takes its
-	// options with it.
-	source, fromBody := "", false
-	if numberedDecisionOptions(issueBody) != nil {
-		source, fromBody = issueBody, true
-	}
-	for _, cm := range comments {
-		if cm == nil || !c.isHiveAccount(cm.GetUser()) {
-			continue
-		}
-		body := cm.GetBody()
-		switch {
-		case strings.Contains(body, parkWithdrawnMarkerPrefix):
-			source, fromBody = "", false
-		case strings.Contains(body, unparkNoticeMarker), strings.Contains(body, unparkReplyMarkerPrefix),
-			strings.Contains(body, unparkAcceptedMarker), strings.Contains(body, parkRecheckMarker),
-			delegatedecision.IsDelegatedComment(body):
-		case numberedDecisionOptions(body) != nil:
-			source, fromBody = body, false
-		}
-	}
+	// wins, as for letters.
+	source, fromBody, _ := c.numberedParkSource(issueBody, comments)
 	if source == "" {
 		return nil, ""
 	}
@@ -60,6 +40,59 @@ func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, co
 		}
 	}
 	return options, numberedRecommendedOption(source, options)
+}
+
+// numberedParkSource is the newest park text that offers numbered options —
+// the issue body, or the newest hive comment that lists them — whether it is
+// the body, and the index of the comment it was read from (-1 for the body;
+// a withdrawn ask takes its options with it and leaves the index where the
+// ask was withdrawn). The hive's own notices, replies and the delegate's
+// verdicts are not park text. unparkMenuFor reads the same source for the
+// later-voice comparison, so the "Let hive decide" conflict note cannot
+// disagree with the options IssueDecisionOptions itself read, and the index
+// tells it which comments were posted after the park text
+// (hivecommons/hive#26502).
+func (c *Client) numberedParkSource(issueBody string, comments []*gh.IssueComment) (source string, fromBody bool, at int) {
+	at = -1
+	if numberedDecisionOptions(issueBody) != nil {
+		source, fromBody = issueBody, true
+	}
+	for i, cm := range comments {
+		if cm == nil || !c.isHiveAccount(cm.GetUser()) {
+			continue
+		}
+		body := cm.GetBody()
+		switch {
+		case strings.Contains(body, parkWithdrawnMarkerPrefix):
+			source, fromBody, at = "", false, i
+		case strings.Contains(body, unparkNoticeMarker), strings.Contains(body, unparkReplyMarkerPrefix),
+			strings.Contains(body, unparkAcceptedMarker), strings.Contains(body, parkRecheckMarker),
+			delegatedecision.IsDelegatedComment(body):
+		case numberedDecisionOptions(body) != nil:
+			source, fromBody, at = body, false, i
+		}
+	}
+	return source, fromBody, at
+}
+
+// numberedOptionLabels lists the labels of the numbered options text offers.
+func numberedOptionLabels(text string) []string {
+	opts := numberedDecisionOptions(text)
+	labels := make([]string, 0, len(opts))
+	for _, o := range opts {
+		labels = append(labels, o.Label)
+	}
+	return labels
+}
+
+// numberedRecommendedOptionLabel is numberedRecommendedOption over plain
+// option labels rather than []delegatedecision.Option.
+func numberedRecommendedOptionLabel(text string, offered []string) string {
+	opts := make([]delegatedecision.Option, len(offered))
+	for i, l := range offered {
+		opts[i] = delegatedecision.Option{Label: l}
+	}
+	return numberedRecommendedOption(text, opts)
 }
 
 // numberedOptionItemRE is a numbered list item, "1. text" or "2) text",
@@ -146,4 +179,14 @@ func numberedRecommendedOption(text string, options []delegatedecision.Option) s
 		}
 	}
 	return ""
+}
+
+// IssueDecisionConflictNote describes, for the "Let hive decide" preview,
+// the newest comment by a person with write access, posted after the text
+// the options and the recommendation were read from, that offers different
+// options or recommends a different option (hivecommons/hive#26502): ""
+// when the thread has not moved past the park text. Text from accounts
+// without write access never conflicts.
+func (c *Client) IssueDecisionConflictNote(issueBody string, issueAuthor *gh.User, comments []*gh.IssueComment) string {
+	return c.unparkMenuFor(issueBody, issueAuthor, comments).laterVoiceConflictText()
 }

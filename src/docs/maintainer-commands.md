@@ -110,7 +110,24 @@ line with whitespace collapsed, HTML comments and `@mentions` removed, and cut
 to 160 characters with a trailing `…`. When the options came from a comment
 rather than the body, the notice opens with
 `The options are in this comment.`, where "this comment" is a Markdown link
-to that comment's URL, so a reader can find them.
+to that comment's URL, so a reader can find them. When a comment by a person
+with write access (`OWNER`, `MEMBER` or `COLLABORATOR`), posted after the
+text the options and the recommendation were read from, itself lists options
+(lettered or numbered) or states a recommendation that differs, the notice
+says so above the commands — it names the comment, its author and what each
+text recommends. A comment that names no option (prose that merely mentions
+the word "recommend") changes nothing and does not hide an earlier
+disagreement. Text from accounts without write access never changes the
+notice, and "Let hive decide" refuses to pick between the two, leaving the
+choice to a person. Separately, and whether or not such a comment exists,
+the notice and `/hive help` carry a caution whenever the recommended option's
+summary names a same-repository PR that is closed without merging (at most
+three references read; a number that names an issue rather than a PR, one
+that cannot be read, or a PR that merged says nothing — a merged PR is a
+direction that was followed) — approving that option would follow a
+direction that is already gone, the pluk#656 case: the recommended option
+said to merge alongside a PR that was closed, and so was its replacement
+([#26502](https://github.com/hivecommons/hive/issues/26502)).
 `/hive approve` picks the recommended option when the text names one, else the
 first option, and records that choice as the decision ("go with the
 recommendation (option B: …)", "go with option A: …"). A "Let hive decide"
@@ -531,9 +548,15 @@ the hive still asks the question. Such a PR also takes `/hive help`,
 comment posted after the question was asked answers it, so an answer to an
 earlier head's question never answers a later one. A decision given after the
 head moved past the question gets one reply saying nothing was recorded and
-that the hive asks again if the new head still needs a person. A trusted
+that the hive asks again if the new head still needs a person.
+The sweep also reads `/hive decision` while a question of the
+[simple workflow](simple-workflow.md#when-a-worker-cannot-act) is open: the
+hive added `needs-human` and commented "Needs decision: workers could not move
+this". It is answered as at 085, by a comment posted after the question. A
+`needs-human` that a person added is not such a question. A trusted
 merger's `/hive decision` on a PR the hive is not asking about (not at 085 or
-070, and no verdict on the head asking a person) is not recorded either: it
+070, no verdict on the head asking a person, and no open question of the
+simple workflow) is not recorded either: it
 gets one reply saying so (none when the hive already recorded a decision
 from that comment), naming the PR's stage and what works on it now (an
 **Approve** review or `/hive approve` after a `requires_human` verdict, a

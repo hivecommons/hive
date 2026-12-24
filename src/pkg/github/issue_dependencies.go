@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 
@@ -156,14 +157,17 @@ type blockerRef struct {
 	Repo   string
 	Number int
 	State  string
+	// ClosedAt is when the blocker closed; zero while it is open.
+	ClosedAt time.Time
 }
 
 // blockedByPayloadIssue is the subset of the blocker payload that is read.
 type blockedByPayloadIssue struct {
-	Number        int    `json:"number"`
-	State         string `json:"state"`
-	HTMLURL       string `json:"html_url"`
-	RepositoryURL string `json:"repository_url"`
+	Number        int       `json:"number"`
+	State         string    `json:"state"`
+	HTMLURL       string    `json:"html_url"`
+	RepositoryURL string    `json:"repository_url"`
+	ClosedAt      time.Time `json:"closed_at"`
 }
 
 // fetchBlockedBy lists the issues that block owner/repoName#number.
@@ -189,7 +193,7 @@ func (c *Client) fetchBlockedBy(ctx context.Context, owner, repoName string, num
 			// case and the only one the relay can create.
 			bOwner, bRepo = owner, repoName
 		}
-		out = append(out, blockerRef{Owner: bOwner, Repo: bRepo, Number: p.Number, State: strings.ToLower(p.State)})
+		out = append(out, blockerRef{Owner: bOwner, Repo: bRepo, Number: p.Number, State: strings.ToLower(p.State), ClosedAt: p.ClosedAt})
 	}
 	return out, nil
 }
