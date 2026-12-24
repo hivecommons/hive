@@ -1040,7 +1040,13 @@ func (s *Server) delegatedVerifiedDoneAsk(repoFull string, number int, labels []
 		return false
 	}
 	it, ok := s.stageTrackerItemFor(repoFull, number)
-	return ok && it.Kind == "issue" && it.DecisionNeeded != nil && slices.ContainsFunc(verifiedDoneLabels, func(l string) bool {
+	return ok && stageTrackerAsksVerifiedDone(it, labels)
+}
+
+// stageTrackerAsksVerifiedDone reports a row that asks whether to close an
+// issue the hive verified as done, for a label among labels.
+func stageTrackerAsksVerifiedDone(it StageTrackerItem, labels []string) bool {
+	return it.Kind == "issue" && it.DecisionNeeded != nil && slices.ContainsFunc(verifiedDoneLabels, func(l string) bool {
 		return it.DecisionNeeded.BlockerReason == "label:"+l && stageTrackerHasLabel(labels, l)
 	})
 }

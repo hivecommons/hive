@@ -329,6 +329,55 @@ func TestApproveClosesVerifiedDoneIssue(t *testing.T) {
 	}
 }
 
+// The same two presses on the row the board really builds: the early-stage rule
+// also sees these issues, and must keep the question it finds there.
+func TestVerifiedDoneAskSurvivesTheEarlyStageRule(t *testing.T) {
+	shapes := map[string]func(*StageTrackerItem){
+		"parked at 045": func(it *StageTrackerItem) {
+			it.Stage, it.Reason = stagelabels.IssueNeedsDecision.Number(), "parked on a person: stage/045-needs-decision"
+		},
+		"no stage": func(it *StageTrackerItem) { it.Stage, it.Bucket = 0, "other" },
+		"needs a person": func(it *StageTrackerItem) {
+			it.NeedsHuman, it.WaitingOnYou, it.WaitKind = true, true, waitKindOther
+		},
+	}
+	for _, label := range verifiedDoneLabels {
+		for name, shape := range shapes {
+			seed := func(srv *Server) {
+				it := nextStepIssue(func(it *StageTrackerItem) { it.Labels = []string{label}; shape(it) })
+				it.DecisionNeeded = decisionForVerifyClose(it, false)
+				resp := consistencyApply(it)
+				row := resp.Items[0]
+				if !row.Simple.NeedsDecision || !strings.Contains(row.Simple.Why, "Close it, or remove "+label) {
+					t.Fatalf("%s, %s: simple = %+v, want the close question", label, name, row.Simple)
+				}
+				body, err := json.Marshal(resp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv.stageTrackerCacheMu.Lock()
+				srv.stageTrackerCache.body, srv.stageTrackerCache.items, srv.stageTrackerCache.generatedAt = body, resp.Items, time.Now()
+				srv.stageTrackerCacheMu.Unlock()
+			}
+			t.Run(label+", "+name, func(t *testing.T) {
+				mock := &repoItemDecisionMock{issueLabels: []string{label}}
+				srv := newRepoItemDecisionServer(t, mock)
+				srv.status = &StatusPayload{}
+				seed(srv)
+				if w := postRepoItemDecision(t, srv, 7, "writer", `{"decision":"approve"}`); w.Code != http.StatusOK || len(mock.edits) != 1 || mock.edits[0]["state"] != "closed" {
+					t.Fatalf("approve: code=%d body=%s edits=%+v", w.Code, w.Body.String(), mock.edits)
+				}
+				mock = &repoItemDecisionMock{issueLabels: []string{label}}
+				srv = newDelegatedServer(t, mock)
+				seed(srv)
+				if job := decideIssue7(t, srv); job.Decision.Rule != delegatedecision.RuleVerifiedDone || len(mock.edits) != 1 || mock.edits[0]["state_reason"] != issueStateReasonCompleted {
+					t.Fatalf("let hive decide: %+v edits=%+v", job.Decision, mock.edits)
+				}
+			})
+		}
+	}
+}
+
 // The reroute reads the issue's labels from GitHub: a stale row that still
 // shows a verified-done label the issue no longer carries does not turn
 // Approve into a close — the issue may no longer be done, so Approve

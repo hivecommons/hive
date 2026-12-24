@@ -346,7 +346,7 @@ func stageTrackerApplyNextStep(it StageTrackerItem, out *StageTrackerSimple) {
 		return
 	}
 	out.NeedsDecision, out.Marker, out.Why, out.Approve, out.nextStep = true, "", step.Why, nextStepApprove(step.Kind), step
-	if d := it.DecisionNeeded; d != nil && strings.TrimSpace(d.Question) != "" && (step.Kind == nextStepParked || step.Kind == nextStepGate) {
+	if d := it.DecisionNeeded; d != nil && strings.TrimSpace(d.Question) != "" && (step.Kind == nextStepParked || step.Kind == nextStepGate || nextStepKeepsVerifiedAsk(it, step.Kind)) {
 		out.Why = strings.TrimSpace(d.Question)
 	}
 	if it.nextStepAnswer != "" {
@@ -354,10 +354,22 @@ func stageTrackerApplyNextStep(it StageTrackerItem, out *StageTrackerSimple) {
 	}
 }
 
+// nextStepKeepsVerifiedAsk reports a row whose question is whether to close an
+// issue the hive verified as done, held by nothing that comes before it: its
+// Approve and its Let hive decide are the yes to that question
+// (delegatedVerifiedDoneAsk). On a blocked, gated, claimed or filtered row the
+// same buttons answer what holds the issue instead.
+func nextStepKeepsVerifiedAsk(it StageTrackerItem, kind string) bool {
+	return nextStepApprove(kind) == decisionActionApprove && stageTrackerAsksVerifiedDone(it, it.Labels)
+}
+
 // decisionForNextStep is the decision behind such a row, for the menus and
 // popovers: "Let hive decide" first, or, once it answered, the owner's moves.
 func decisionForNextStep(it StageTrackerItem, simple StageTrackerSimple) *StageTrackerDecision {
 	d := &StageTrackerDecision{Question: simple.Why, Since: it.StageSince, AskedBy: decisionAskedByLane, BlockerReason: strings.TrimSpace(it.Reason)}
+	if nextStepKeepsVerifiedAsk(it, simple.nextStep.Kind) {
+		d.BlockerReason = it.DecisionNeeded.BlockerReason
+	}
 	delegate := decisionOption(decisionActionDelegate, "Let hive decide", simple.Answer == "", "The hive already answered: "+simple.Answer)
 	if simple.Answer == "" {
 		delegate.ReasonIfDisabled = ""

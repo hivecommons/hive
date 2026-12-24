@@ -57,18 +57,10 @@ type delegatedPriorState struct {
 	Kept bool
 }
 
-// delegatedPriorDecisionState reads the item's comments once for both the
-// prior decision under rule and its stalled follow-up. A listing failure
-// reads as "no prior decision": deciding twice is the cheaper mistake.
-func (s *Server) delegatedPriorDecisionState(ctx context.Context, repoFull string, number int, rule string) delegatedPriorState {
-	if rule == "" {
-		return delegatedPriorState{}
-	}
-	return delegatedPriorStateFrom(s.delegatedCommentsOnce(ctx, repoFull, number), rule)
-}
-
-// delegatedPriorStateFrom is delegatedPriorDecisionState over a listing the
-// caller already holds (delegatedCommentsOnce).
+// delegatedPriorStateFrom reads both the prior decision under rule and its
+// stalled follow-up from a listing the caller holds (delegatedCommentsOnce).
+// A listing failure reads as "no prior decision": deciding twice is the
+// cheaper mistake.
 func delegatedPriorStateFrom(list delegatedCommentsFn, rule string) delegatedPriorState {
 	var st delegatedPriorState
 	if rule == "" {

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -434,6 +435,24 @@ func TestNextStepPlanNamesWhatThePressDoes(t *testing.T) {
 	}
 	if plan.Primary != nextStepSayButton || plan.Cannot {
 		t.Fatalf("plan = %+v, want the button to say what it does and still record the answer", plan)
+	}
+}
+
+// A comment that names more blockers than one decision reads is not worked
+// through, and never lifts the block.
+func TestNextStepBoundsTheBlockersItReads(t *testing.T) {
+	var refs strings.Builder
+	for n := 0; n <= nextStepBlockersMax; n++ {
+		refs.WriteString("Blocked on #" + strconv.Itoa(1000+n) + ".\n")
+	}
+	row := nextStepIssue(func(it *StageTrackerItem) { it.Stage, it.Modifiers = 5, []string{modBlocked} })
+	cannot := func(ask string) nextStepDecision {
+		return nextStepDecision{Decision: delegatedecision.CannotDecide(nextStepBlocked, ask)}
+	}
+	srv := newDelegatedServer(t, &repoItemDecisionMock{})
+	d, err := srv.decideNextStepBlocked(context.Background(), row, delegatedecision.Input{Repo: "testorg/testrepo", Number: 7}, []string{refs.String()}, cannot)
+	if err != nil || d.liftBlocked || !strings.Contains(d.Text, "names 21 blockers") {
+		t.Fatalf("decision = %+v, err = %v", d, err)
 	}
 }
 

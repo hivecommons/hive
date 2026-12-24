@@ -177,8 +177,15 @@ func TestAnEarlyStageMoveStartsTheIssueCountOver(t *testing.T) {
 
 // A worker's sentence cannot put a link into the hive's comment.
 func TestWorkerFindingTextDropsLinks(t *testing.T) {
-	if got := workerFindingText("see [the fix](https://example.com/x) by @dana."); got != "see the fix by dana" {
-		t.Fatalf("got %q", got)
+	for raw, want := range map[string]string{
+		"see [the fix](https://example.com/x) by @dana.":         "see the fix by dana",
+		"see https://example.com/x and <http://example.com> now": "see (link removed) and (link removed) now",
+		"[https://example.com](https://example.com) has it":      "(link removed) has it",
+		"www.example.com says so":                                "(link removed) says so",
+	} {
+		if got := workerFindingText(raw); got != want {
+			t.Errorf("%q: got %q, want %q", raw, got, want)
+		}
 	}
 }
 

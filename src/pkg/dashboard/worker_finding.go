@@ -45,11 +45,14 @@ const (
 // the words and loses the address, so it puts no link in the hive's comment.
 var workerFindingLinkRE = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 
+// workerFindingURLRE is a bare address, which GitHub would link by itself.
+var workerFindingURLRE = regexp.MustCompile(`(?i)<?\b(?:https?://|www\.)[^\s>]+>?`)
+
 // workerFindingText makes a worker's sentence safe to show: one line, bounded,
 // no mention that would notify anybody, no closing punctuation.
 func workerFindingText(raw string) string {
 	text := strings.Join(strings.Fields(raw), " ")
-	text = workerFindingLinkRE.ReplaceAllString(text, "$1")
+	text = workerFindingURLRE.ReplaceAllString(workerFindingLinkRE.ReplaceAllString(text, "$1"), "(link removed)")
 	text = strings.NewReplacer("@", "", "\u2014", "-", "<!--", "", "-->", "").Replace(text)
 	if r := []rune(text); len(r) > workerFindingMaxLen {
 		text = strings.TrimSpace(string(r[:workerFindingMaxLen])) + "..."

@@ -32,6 +32,9 @@ const nextStepSecurityAsk = "it touches security or credentials, so read it and 
 // nextStepAskMaxRunes bounds text quoted from the issue or a rule in an answer.
 const nextStepAskMaxRunes = 300
 
+// nextStepBlockersMax bounds the blockers one decision reads from GitHub.
+const nextStepBlockersMax = 20
+
 // nextStepSayButton is the preview's button when the hive cannot decide:
 // pressing it posts the sentence shown and changes the row, nothing else.
 const nextStepSayButton = "Say this on the issue"
@@ -105,7 +108,7 @@ func (s *Server) decideNextStep(ctx context.Context, row StageTrackerItem, in de
 			bodies = append(bodies, c.GetBody())
 		}
 	}
-	if kind == nextStepLikelyDone && in.VerifiedDone {
+	if in.VerifiedDone {
 		return d, false, nil // the verified-done rule closes it
 	}
 	switch kind {
@@ -153,6 +156,10 @@ func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem
 				wait.Refs = append(wait.Refs, ref)
 			}
 		}
+	}
+	if len(wait.Refs) > nextStepBlockersMax {
+		// Anybody can name blockers in a comment, and each is one read.
+		return cannot("it names " + strconv.Itoa(len(wait.Refs)) + " blockers, more than the hive reads for one decision; unblock it, or put it on hold"), nil
 	}
 	var open, unmerged, done []string
 	for _, ref := range wait.Refs {
