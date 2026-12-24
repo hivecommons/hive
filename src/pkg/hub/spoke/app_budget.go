@@ -54,14 +54,17 @@ type GitHubAppBudgetReport struct {
 }
 
 // GitHubAppBudgetFromCoreReading normalizes the hive's own core-bucket
-// reading into the heartbeat's App-budget block. It reports only when the
-// hive authenticates as a GitHub App installation (both IDs configured) and
-// a reading exists — "when it already has that data": the reading is the
+// reading into the heartbeat's App-budget block. The heartbeat calls it only
+// for a client that authenticates as a GitHub App installation and already
+// holds a reading — "when it already has that data": the reading is the
 // passive REST-transport snapshot, so building this block never spends an
 // API call and is cheap enough for every beat, including the minimal
 // upgrading one. A PAT-authed hive reports nothing: its core bucket is the
 // user account's, not an installation's, and the hub must not render it as
-// App budget pressure.
+// App budget pressure — that gate lives in the caller (the live client's App
+// auth), because only it can tell a real installation credential from a
+// config that merely names one. The zero-ID test inside is a defensive
+// sanity check on the values, not that gate.
 func GitHubAppBudgetFromCoreReading(appID, installationID int64, appSlug string, remaining, limit int, reset, observed time.Time) *GitHubAppBudgetReport {
 	if appID <= 0 || installationID <= 0 {
 		return nil

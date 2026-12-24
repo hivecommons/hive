@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
@@ -29,6 +30,18 @@ func TestSanitizeGitHubAppBudget(t *testing.T) {
 		}
 		if got := sanitizeGitHubAppBudget(&spoke.GitHubAppBudgetReport{AppID: 5, Remaining: 10}); got != nil {
 			t.Errorf("got %+v for installation-less report, want nil", got)
+		}
+	})
+
+	t.Run("dropped for the placeholder app id", func(t *testing.T) {
+		// A hive still carrying the placeholder app_id has no real App, so
+		// whatever bucket it measured is not an installation budget; kept,
+		// several such hives would aggregate into one phantom installation
+		// (#26772 review).
+		if got := sanitizeGitHubAppBudget(&spoke.GitHubAppBudgetReport{
+			AppID: config.PlaceholderAppID, InstallationID: 12345, Remaining: 10,
+		}); got != nil {
+			t.Errorf("got %+v for placeholder-app report, want nil", got)
 		}
 	})
 

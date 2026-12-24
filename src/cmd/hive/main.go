@@ -243,13 +243,25 @@ func (b *boot) fleetHeadroomForHeartbeat() []spoke.FleetProviderHeadroom {
 // (RFC #5691 slice 3, hivecommons/hive#26148) the spoke reports so the hub
 // can render fleet budget pressure keyed by App/installation ID. It reads
 // the passive core-bucket snapshot the REST transport already maintains —
-// never spends an API call — and reports only when the hive authenticates as
-// a GitHub App installation and a reading exists. Nil otherwise (older
-// semantics: PAT-authed hive, or no GitHub call has produced headers yet):
-// the hub preserves its stored value instead of reading the omission as "no
-// budget".
+// never spends an API call — and reports only when the hive's live GitHub
+// client authenticates as an App installation and a reading exists. Nil
+// otherwise (older semantics: PAT-authed hive, or no GitHub call has
+// produced headers yet): the hub preserves its stored value instead of
+// reading the omission as "no budget".
 func (b *boot) githubAppBudgetForHeartbeat() *spoke.GitHubAppBudgetReport {
-	if b.cfg.GitHub.AppID <= 0 || b.cfg.GitHub.InstallationID <= 0 {
+	// The gate is the live auth mode, never the raw config fields: a
+	// placeholder app_id (config.PlaceholderAppID passes a bare
+	// `AppID > 0` test) or a real-App hive whose key never resolved runs its
+	// transport on a PAT, and that PAT's user-account core bucket must not
+	// be reported under the configured App/installation IDs as installation
+	// pressure (#26772 review). Client.AppAuth is nil exactly when the
+	// client authenticates with a static token, across every rebuild path
+	// (adoptGitHubClient republishes the pair). The IDs come from the same
+	// live AppAuth, so they name the installation whose budget the transport
+	// is actually spending — including after healGitHubAppInstallation or
+	// AdoptInstallationID corrected a stale config value in place.
+	auth := b.currentGitHubClient().AppAuth()
+	if auth == nil {
 		return nil
 	}
 	ev, ok := github.CoreRateLimitEvidence()
@@ -257,7 +269,7 @@ func (b *boot) githubAppBudgetForHeartbeat() *spoke.GitHubAppBudgetReport {
 		return nil
 	}
 	return spoke.GitHubAppBudgetFromCoreReading(
-		b.cfg.GitHub.AppID, b.cfg.GitHub.InstallationID, b.cfg.GitHub.AppSlug,
+		auth.AppID(), auth.InstallationID(), b.cfg.GitHub.AppSlug,
 		ev.Remaining, ev.Limit, ev.Reset, ev.ObservedAt)
 }
 

@@ -222,8 +222,10 @@ func CoreRateLimitEvidence() (RateLimitEntry, bool) {
 	return coreRateLimitEvidence()
 }
 
-// coreRateLimitEvidence is CoreRateLimitSnapshot with the window's limit and
-// the time a response last reported it, for the budget reader and the card.
+// coreRateLimitEvidence is the shared core of CoreRateLimitEvidence above —
+// same function, same comment; the exported wrapper exists for the
+// heartbeat's budget block. The in-package readers (the API budget reserve
+// and pacing, the client's rate-limit clock) call this one directly.
 func coreRateLimitEvidence() (RateLimitEntry, bool) {
 	return sharedRESTAccounting().coreEvidence()
 }

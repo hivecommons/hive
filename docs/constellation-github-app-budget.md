@@ -12,7 +12,7 @@ Give each spoke its own GitHub App installation unless you have a concrete reaso
 
 The hub renders budget pressure keyed by App/installation ID, from readings the spokes already have:
 
-- Each spoke reports its installation's rate-limit remaining and reset on every heartbeat (`github_app_budget`). The reading is the passive snapshot the spoke's REST transport keeps from response headers — reporting it spends no API call, and the hub never mints an installation token or calls GitHub itself.
+- Each spoke reports its installation's rate-limit remaining and reset on every heartbeat (`github_app_budget`). Only a spoke whose live GitHub client authenticates as the App installation reports: a PAT-authed hive reports nothing, because its core bucket is the user account's, not an installation's. The reading is the passive snapshot the spoke's REST transport keeps from response headers — reporting it spends no API call, and the hub never mints an installation token or calls GitHub itself.
 - `GET /api/saas/admin/fleet-app-budget` (hub admin) aggregates the readings per installation: the worst state across its spokes (`ok`, `pressure`, `exhausted`, `stale`, `unknown` — below a fifth of the hourly limit reads as `pressure`), the minimum remaining across fresh readings, and the reset time. A reading older than 30 minutes reads as `stale`: it is still a measurement, but nobody has confirmed it since.
 - Each `/api/saas/my-hives` row the caller owns carries its spoke's reading as `githubAppBudget`, and the row's diagnosis block shows it when there is pressure. These readings are owner/admin-only and never ride the public registry.
 

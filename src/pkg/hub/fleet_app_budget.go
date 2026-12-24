@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
@@ -108,16 +109,20 @@ func fleetAppBudgetPoolState(states []string) string {
 // sanitizeGitHubAppBudget cleans the spoke-reported App-budget block
 // (hivecommons/hive#26148, RFC #5691 slice 3). The block is dropped unless
 // it names an App AND an installation — the hub aggregates by that pair, and
-// a reading that names neither is not a budget reading. Counts are clamped
-// non-negative; strings are sanitized like every other spoke-reported field.
-// nil stays nil (old spoke or PAT-authed hive: no signal), so the
-// nil-preserving carry-forward keeps working. Nothing here is credential
-// material: identifiers and counts only.
+// a reading that names neither is not a budget reading. A block naming the
+// placeholder app_id sentinel is dropped too: that hive has no real App, so
+// whatever bucket it measured (a PAT's user account on a spoke old enough
+// to still report it) is not an installation budget, and aggregating it
+// would mint a phantom installation out of several hives' PATs (#26772
+// review). Counts are clamped non-negative; strings are sanitized like
+// every other spoke-reported field. nil stays nil (old spoke or PAT-authed
+// hive: no signal), so the nil-preserving carry-forward keeps working.
+// Nothing here is credential material: identifiers and counts only.
 func sanitizeGitHubAppBudget(in *spoke.GitHubAppBudgetReport) *spoke.GitHubAppBudgetReport {
 	if in == nil {
 		return nil
 	}
-	if in.AppID <= 0 || in.InstallationID <= 0 {
+	if in.AppID <= 0 || in.InstallationID <= 0 || in.AppID == config.PlaceholderAppID {
 		return nil
 	}
 	return &spoke.GitHubAppBudgetReport{
