@@ -12,24 +12,38 @@ import (
 // every context a PR head carries in practice.
 const prGateStatusesPerPage = 100
 
+// prGateOpenPRsPerPage is GitHub's largest page of pull requests.
+const prGateOpenPRsPerPage = 100
+
 // ListPRGateOpenPRs lists at most limit open PRs of repo, most recently
-// updated first, for the PR gate's backstop sweep (one page, no cache).
+// updated first, for the PR gate's backstop sweep: full pages are followed
+// until limit is reached, with no cache. A repository with fewer open PRs than
+// one page costs one request.
 func (c *Client) ListPRGateOpenPRs(ctx context.Context, repo string, limit int) ([]prgate.OpenPR, error) {
 	if c == nil {
 		return nil, ErrNoGitHubClient
 	}
 	owner, repoName := c.splitRepo(repo)
-	opts := &gh.PullRequestListOptions{State: "open", Sort: "updated", Direction: "desc", ListOptions: gh.ListOptions{PerPage: limit}}
-	prs, _, err := c.client.PullRequests.List(WithRESTCaller(ctx, "hive:pr_gate_backstop_list"), owner, repoName, opts)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]prgate.OpenPR, 0, len(prs))
-	for _, pr := range prs {
-		if pr == nil {
-			continue
+	perPage := min(limit, prGateOpenPRsPerPage)
+	opts := &gh.PullRequestListOptions{State: "open", Sort: "updated", Direction: "desc", ListOptions: gh.ListOptions{PerPage: perPage}}
+	var out []prgate.OpenPR
+	for page := 1; len(out) < limit; page++ {
+		if page > 1 {
+			opts.Page = page
 		}
-		out = append(out, prgate.OpenPR{Number: pr.GetNumber(), HeadSHA: pr.GetHead().GetSHA(), Title: pr.GetTitle(), Draft: pr.GetDraft()})
+		prs, _, err := c.client.PullRequests.List(WithRESTCaller(ctx, "hive:pr_gate_backstop_list"), owner, repoName, opts)
+		if err != nil {
+			return nil, err
+		}
+		for _, pr := range prs {
+			if pr == nil || len(out) == limit {
+				continue
+			}
+			out = append(out, prgate.OpenPR{Number: pr.GetNumber(), HeadSHA: pr.GetHead().GetSHA(), Title: pr.GetTitle(), Draft: pr.GetDraft()})
+		}
+		if len(prs) < perPage {
+			break
+		}
 	}
 	return out, nil
 }

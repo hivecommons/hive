@@ -2160,7 +2160,7 @@ func (s *Server) classifyIssueLaneCandidate(
 		w := clankerWithheldRow(ladder.withholdRefusal(repo, issue, ref, repoRefusal))
 		return nil, &w
 	}
-	if reason, ok := hub.standingLabelReasonFor(repo.Full, ref.Number, issue); ok {
+	if reason, ok := standingLabelReason(issue, hub.standingDirectionAt(repo.Full, ref.Number)); ok {
 		w := clankerWithheldRow(newWithheldItem(cand, reason))
 		return nil, &w
 	}
@@ -2231,7 +2231,13 @@ func (s *Server) classifyIssueLaneCandidate(
 // actionable issue a person's work, before the role-band match can hide it.
 // These are the reasons the 2026-12-21 lane could not state. The listing and
 // the claim path both call it, so an issue withheld here is refused there.
-func standingLabelReason(issue map[string]any) (string, bool) {
+//
+// directionAt is when the owner direction standing on the issue was recorded
+// (standingDirectionAt), zero when it has none. Partially-addressed asks a
+// person what remains, and a standing direction is that person's answer, so
+// the label withholds only without one. A pull request opened after the
+// direction spends it, and the label asks again.
+func standingLabelReason(issue map[string]any, directionAt time.Time) (string, bool) {
 	labels := stringSliceFromAny(issue["labels"])
 	switch {
 	case hasLabelFold(labels, blockedWorkflowLabel):
@@ -2240,26 +2246,10 @@ func standingLabelReason(issue map[string]any) (string, bool) {
 		return withheldReasonNeedsHuman, true
 	case hasStandingTrackerLabel(labels):
 		return withheldReasonMetaTracker, true
-	case hasLabelSegmentFold(labels, partiallyAddressedLabelSegment):
+	case directionAt.IsZero() && hasLabelSegmentFold(labels, partiallyAddressedLabelSegment):
 		return withheldReasonPartiallyAddressed, true
 	}
 	return "", false
-}
-
-// standingLabelReasonFor is standingLabelReason with the owner direction
-// standing on the issue read in (hivecommons/hive#26608): a
-// partially-addressed issue the owner said to keep working is work, so the
-// label no longer withholds it, exactly as trackerHoldFor lets the tracker
-// flag step aside. The label stays on the issue (the claim pass re-adds it
-// while a merged reference-only pull request cites the issue), and a pull
-// request opened after the direction spends it, which brings the hold back.
-// Every other standing label withholds whatever was said.
-func (h *ContributeWSHub) standingLabelReasonFor(repoFull string, number int, issue map[string]any) (string, bool) {
-	reason, ok := standingLabelReason(issue)
-	if ok && reason == withheldReasonPartiallyAddressed && !h.standingDirectionAt(repoFull, number).IsZero() {
-		return "", false
-	}
-	return reason, ok
 }
 
 const (
@@ -3032,6 +3022,9 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			s.simpleLaneClaimed(r.Context(), canonicalRepo, req.Number, time.Now())
 		}
 	}
+	if status == "claimed" && lane.Kind == clankerLaneIssues {
+		recordLaneRebaseDelivery(canonicalRepo, req.Number, time.Now())
+	}
 	extra := map[string]any{
 		"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit,
 		// The live claim lifetime, so a worker renews at a fraction of what
@@ -3295,4 +3288,22 @@ func (s *Server) clankerRoleRunnerFloor(role string) int {
 		return agent.ReplicaCount
 	}
 	return agent.Replicas
+}
+
+// recordLaneRebaseDelivery starts the deadline clock of a routed rebase
+// attempt when a lane worker claims the pull request. Where lane workers
+// serve the fixer role no session kick ever carries the row, so nothing else
+// records delivery and the attempt would wait out the undelivered backstop
+// (hivecommons/hive#26693). A claim on a PR with no dispatched, undelivered
+// attempt changes nothing.
+func recordLaneRebaseDelivery(repo string, number int, at time.Time) {
+	attempts := rebaseAttemptsStore()
+	if attempts == nil {
+		return
+	}
+	a, ok := attempts.Get(repo, number)
+	if !ok || !a.Dispatched() || a.Delivered() {
+		return
+	}
+	attempts.Deliver(repo, number, a.Count(), at)
 }

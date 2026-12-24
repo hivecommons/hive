@@ -53,20 +53,14 @@ type delegatedPriorState struct {
 	Head    string
 	Stalled bool
 	Found   bool
+	// Kept: that comment left the step to the owner and changed nothing.
+	Kept bool
 }
 
-// delegatedPriorDecisionState reads the item's comments once for both the
-// prior decision under rule and its stalled follow-up. A listing failure
-// reads as "no prior decision": deciding twice is the cheaper mistake.
-func (s *Server) delegatedPriorDecisionState(ctx context.Context, repoFull string, number int, rule string) delegatedPriorState {
-	if rule == "" {
-		return delegatedPriorState{}
-	}
-	return delegatedPriorStateFrom(s.delegatedCommentsOnce(ctx, repoFull, number), rule)
-}
-
-// delegatedPriorStateFrom is delegatedPriorDecisionState over a listing the
-// caller already holds (delegatedCommentsOnce).
+// delegatedPriorStateFrom reads both the prior decision under rule and its
+// stalled follow-up from a listing the caller holds (delegatedCommentsOnce).
+// A listing failure reads as "no prior decision": deciding twice is the
+// cheaper mistake.
 func delegatedPriorStateFrom(list delegatedCommentsFn, rule string) delegatedPriorState {
 	var st delegatedPriorState
 	if rule == "" {
@@ -89,6 +83,7 @@ func delegatedPriorStateFrom(list delegatedCommentsFn, rule string) delegatedPri
 		if t := c.GetCreatedAt().Time; !st.Found || t.After(st.At) {
 			st.At, st.Found = t, true
 			st.Text = strings.TrimSpace(strings.SplitN(body, "\n", 2)[0])
+			st.Kept = delegatedecision.KeptParkComment(body)
 		}
 	}
 	return st
@@ -132,6 +127,62 @@ func reparkFromEvents(events []ghpkg.IssueEvent) (delegatedRepark, bool) {
 		}
 	}
 	return out, !out.At.IsZero()
+}
+
+// delegatedParkedAgain reports an issue parked again after prior, read from
+// its comments: the reply that lifted a park was posted since, and a park
+// label is on the issue now. It answers when the timeline cannot be read or
+// does not show the label going back on (hivecommons/hive#26271, re-parked
+// after five worker turns, was told its older decision "hasn't taken effect").
+// accepted tells the hive's own reply from a pasted marker.
+func delegatedParkedAgain(in delegatedecision.Input, prior delegatedPriorState, list delegatedCommentsFn, accepted func(*gh.IssueComment) bool) bool {
+	if in.Kind != delegatedecision.KindIssue || !ghpkg.IssueHasParkingLabel(in.Labels) {
+		return false
+	}
+	comments, err := list()
+	return err == nil && slices.ContainsFunc(comments, func(c *gh.IssueComment) bool {
+		return accepted(c) && !c.GetCreatedAt().Before(prior.At)
+	})
+}
+
+// delegatedIssueState is what the board says about an issue the hive already
+// decided, past the decision's effect deadline.
+type delegatedIssueState int
+
+const (
+	// delegatedIssueUnknown: parked, still inside the deadline, or the board
+	// has no answer. The recorded decision's own effect check speaks.
+	delegatedIssueUnknown delegatedIssueState = iota
+	// delegatedIssueAsksAgain: the row needs a decision, so the recorded one
+	// does not answer it (never recorded as a direction, or spent by a pull
+	// request opened after it).
+	delegatedIssueAsksAgain
+	// delegatedIssueReleased: the row no longer needs a decision.
+	delegatedIssueReleased
+)
+
+// delegatedUnparkedIssueState reads the board for an issue with a recorded
+// decision and no parking label. Such an issue asks through its history
+// (issue_churn, hive/partially-addressed), not through a label a timeline
+// shows being put back, so "still parked; the decision did not move it" is
+// wrong for it either way: a row that asks is a new ask, and one that does
+// not was released. Inside the deadline the sweep may not have read the
+// decision back yet, so nothing is concluded. A row that shows its pull
+// request's ask is that pull request's to answer.
+func (s *Server) delegatedUnparkedIssueState(in delegatedecision.Input, prior delegatedPriorState, now time.Time) delegatedIssueState {
+	if in.Kind != delegatedecision.KindIssue || now.Before(prior.At.Add(s.delegatedEffectTimeout())) || ghpkg.IssueHasParkingLabel(in.Labels) {
+		return delegatedIssueUnknown
+	}
+	it, ok := s.stageTrackerItemFor(in.Repo, in.Number)
+	switch {
+	case !ok || it.Kind != "issue" || it.Simple == nil:
+		return delegatedIssueUnknown
+	case !it.Simple.NeedsDecision:
+		return delegatedIssueReleased
+	case it.Simple.PR > 0:
+		return delegatedIssueUnknown
+	}
+	return delegatedIssueAsksAgain
 }
 
 // delegatedCommentTexts lists the item's recent comments as body + time
@@ -427,16 +478,22 @@ func delegatedDecisionEffectResult(target RowActionTarget, in delegatedecision.I
 	stamp := at.Format(time.RFC3339)
 	plainAction := delegatedecision.ActionPlainOn(d, in.Kind)
 	out := RowActionResult{Target: target, Rule: d.Rule, AppliedAt: &at, Why: why}
+	if delegatedecision.LeavesToOwner(d) {
+		out.Action = rowActionRecommended
+		out.Outcome = delegatedCannotLead + delegatedecision.OwnerStep(d) + "."
+		out.Next = "The hive said so on the item at " + stamp + "; nothing else is pending."
+		return out
+	}
 	if !eff.Waits {
 		out.Action = rowActionNoop
-		out.Outcome = "No change — hive already recorded this decision at " + stamp + ": " + plainAction + " (" + delegatedecision.RulePlain(d.Rule) + ")."
+		out.Outcome = delegatedecision.CapitalizeFirst(plainAction) + " at " + stamp + " (" + delegatedecision.RulePlain(d.Rule) + ")."
 		out.Next = eff.IfNot
 		return out
 	}
 	deadline := at.Add(timeout)
 	if now.Before(deadline) {
 		out.Action = rowActionNoop
-		out.Outcome = "No change — hive already recorded this decision at " + stamp + ": " + plainAction + " (" + delegatedecision.RulePlain(d.Rule) + ")."
+		out.Outcome = delegatedecision.CapitalizeFirst(plainAction) + " at " + stamp + " (" + delegatedecision.RulePlain(d.Rule) + "); it is still taking effect."
 		out.Next = "Expected by " + deadline.UTC().Truncate(time.Second).Format(time.RFC3339) + ": " + eff.What + ". If it hasn't happened by then, this action will say why and offer options."
 		return out
 	}

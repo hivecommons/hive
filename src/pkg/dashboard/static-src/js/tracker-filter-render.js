@@ -174,6 +174,8 @@
       ctx.noteTuck = stageTrackerNoteTuckSetting();
       ctx.sharedPRs = stageTrackerSharedPRs(d.items);
       ctx.items = d.items;
+      ctx.starred = _hamStars;
+      _stageTrackerFilterCtx = ctx;
       // The Repo filter's own options, each carrying the row count it would
       // draw under every other filter in force (#HAM repo counts). Populated
       // here, not above, because the count needs the finished ctx.
@@ -184,14 +186,14 @@
       }
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
-      ctx.starred = _hamStars;
       const visible = stageTrackerVisible(d.items, f, ctx);
-      const sorted = simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
+      const sorted = f.sort === 'progress' ? stageTrackerProgressSort(visible, d, f.dir, stages) : simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
-      // Starred rows lead the list without narrowing filters or grouping.
+      // Starred rows lead in every order, filtered or grouped (then within
+      // each group). A TV display is a shared screen, nobody's own stars.
       // Shared-PR contiguity still keeps secondary rows with their primary.
-      const pinStars = !stageTrackerFilterActive(f) && _stageTrackerGroup !== 'repo' && _stageTrackerGroup !== 'contributor' && !(typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv());
-      const preparedPinned = pinStars ? stageTrackerPinStarred(prepared, _hamStars) : prepared;
+      const pinStars = typeof stageTrackerStarredFirst === 'function' && !(typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv());
+      const preparedPinned = pinStars ? stageTrackerStarredFirst(prepared, d, f.kind, stages, _hamStars) : prepared;
       // Shared-PR groups last, so a secondary issue always sits right after
       // its primary whatever the lead sort or train put between them; the
       // groups a viewer folded leave their secondaries out of the list.
@@ -235,26 +237,23 @@
       if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
       if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(d, nowMs, f.repo);
       if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(d, nowMs);
-      // Attention is counted over the filtered set, nested PRs included.
-      const filteredAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
-      const attention = filteredAll.filter(stageTrackerNeedsAttention).length;
-      // With a Since window active, the rows, the section line and the
-      // header / sidebar count badges all read the SAME filtered set (the rows
-      // the current filter draws, before paging), so the badge can never
-      // disagree with the list under it. Without a Since window the
-      // established behavior stands: the badge is the default view's row count
-      // (stageTrackerRowCount) and the header says how many were filtered out,
-      // so a kind / repo / chip filter does not move the sidebar pill.
-      const allRows = stageTrackerFilterActive(f) && f.age === 'any' ? stageTrackerRowCount(d.items, ctx) : visible.length;
+      // Attention is counted in rows: the ones the Needs attention toggle
+      // would show on top of the filters in force.
+      const attention = stageTrackerVisible(d.items, Object.assign({}, f, { attention: true }), ctx).length;
+      // The badge is the default view's row count, whatever the filters say;
+      // the "filtered out" number is measured against the rows of the kind
+      // tab in force, so shown + filtered out is always that tab's total.
+      const allRows = stageTrackerRowCount(d.items, ctx);
+      const tabRows = stageTrackerRowSet(d.items, f.kind).length;
       // The sidebar pill, the header lead and the "of N" line come out of
       // one stageTrackerCountsText call per render, so they cannot
       // disagree: allRows is the count the pill shows (owner: rows, not
       // items — a covering PR shares its issue's row); needs-attention is the
       // warn-coloured header suffix and the pill's tooltip, counted over every
-      // item regardless of filter. The same count lands on the monitor
+      // row regardless of filter. The same count lands on the monitor
       // header's own pill, the one chrome-less views can see.
-      const attentionAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerNeedsAttention(it)).length;
-      const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items));
+      const attentionAll = stageTrackerVisible(d.items, { attention: true }, ctx).length;
+      const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items), tabRows);
       const countsStale = d.open_counts_stale_reason;
       setSectionSummary('activity-monitor-section', (countsStale ? '<span class="text-warn">Counts stale</span> · ' : '') + counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
@@ -270,7 +269,7 @@
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
-      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count, _hamStars)));
+      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count, _hamStars, ctx)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
       if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}${phoneFresh ? freshHtml : ''}`);

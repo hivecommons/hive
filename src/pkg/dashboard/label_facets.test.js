@@ -33,6 +33,10 @@ const src = [
   constLine('STAGE_TRACKER_MS_PER_HOUR'), constLine('STAGE_TRACKER_AGE_MS'), constLine('STAGE_TRACKER_LABEL_FAMILIES'), constLine('STAGE_TRACKER_SORTS'), constLine('STAGE_TRACKER_ACTED_FILTERS'),
   constLine('STAGE_TRACKER_NEEDS_HUMAN_STAGES'), constLine('STAGE_TRACKER_NEEDS_HUMAN_AUTHOR_STAGES'), constLine('STAGE_TRACKER_NEEDS_HUMAN_MODS'),
   fnSrc('stageTrackerDefaultFilter'), fnSrc('stageTrackerNormalizeFilter'), fnSrc('stageTrackerLabelFamily'), fnSrc('stageTrackerIsStandingMeta'),
+  constLine('STAGE_TRACKER_SIMPLE_MARKERS'), constLine('STAGE_TRACKER_SIMPLE_DECISION_WORD'), constLine('STAGE_TRACKER_SIMPLE_DATE_CHARS'),
+  html.match(/const STAGE_TRACKER_SIMPLE_COLUMNS = \[[\s\S]*?\];/)[0],
+  fnSrc('stageTrackerSimpleState'), fnSrc('stageTrackerSimpleSubject'), fnSrc('stageTrackerSimpleAge'),
+  fnSrc('stageTrackerMatches'), fnSrc('stageTrackerIsReviewNote'), fnSrc('stageTrackerVisible'),fnSrc('stageTrackerRowStage'), fnSrc('stageTrackerLabelsOn'), fnSrc('stageTrackerRowSet'),
   pick('label facet helpers begin', 'label facet helpers end'),
   pick('label facet model begin', 'label facet model end'),
 ].join('\n');
@@ -52,7 +56,7 @@ test('comparator: stage/NNN numerically first, then alphabetical case-insensitiv
 test('facets are ordered, count every label and promote selected overflow labels into the row', () => {
   const items = [item(1, ['bug', 'stage/045-needs-decision']), item(2, ['stage/010-actionable', 'Bug']), item(3, ['hold'])];
   const fac = h.stageTrackerLabelFacets(items, F());
-  assert.deepStrictEqual(fac.chips.map(c => [c.label, c.count]), [['stage/010-actionable', 1], ['stage/045-needs-decision', 1], ['bug', 2], ['hold', 1]]);
+  assert.deepStrictEqual(fac.chips.map(c => [c.label, c.count]), [['bug', 2], ['hold', 1]], 'raw stage/NNN labels are not chips: the nine stages are');
   assert.strictEqual(fac.hidden, 0);
   const limit = h.STAGE_TRACKER_LABEL_CHIP_LIMIT;
   const wide = Array.from({ length: limit + 10 }, (_, i) => item(100 + i, ['z-' + String(i).padStart(3, '0')]));
@@ -64,7 +68,7 @@ test('facets are ordered, count every label and promote selected overflow labels
 });
 
 test('dialog data filters by case-insensitive substring and keeps selected labels', () => {
-  const items = [item(1, ['stage/010-actionable', 'kind/bug']), item(2, ['kind/feature', 'hold'])];
+  const items = [item(1, ['area/ui', 'kind/bug']), item(2, ['kind/feature', 'hold'])];
   const fac = h.stageTrackerLabelFacets(items, F({ labels: ['hold'] }));
   const d = h.stageTrackerLabelDialogData(fac, 'KIND');
   assert.deepStrictEqual(d.rows.map(c => c.label), ['hold', 'kind/bug', 'kind/feature']);
@@ -101,14 +105,17 @@ test('your-turn counts server-marked rows and on-hold respects the ownership dec
   const fac = h.stageTrackerLabelFacets(items, F());
   assert.deepStrictEqual(items.filter(h.stageTrackerItemNeedsHuman).map(it => it.number), [1, 2]);
   assert.deepStrictEqual(items.filter(h.stageTrackerItemOnHold).map(it => it.number), [3, 6]);
+  // The On hold chip is the row's own marker, the one the row shows.
+  items[2].simple = items[5].simple = { stage: 'Open', marker: 'hold' };
+  const onHold = f => h.stageTrackerLabelFacets(f ? items : [], F(f || {})).stages.find(c => c.name === 'On hold');
   // The Your turn facet counts the server's waiting_on_you set (#24141).
   assert.deepStrictEqual([fac.yourTurn.count, fac.yourTurn.on], [1, false]);
   assert.strictEqual(fac.needsHuman, undefined, 'the needs-human facet is retired');
-  assert.deepStrictEqual([fac.onHold.count, fac.onHold.on], [2, false]);
+  assert.deepStrictEqual(onHold({}), { name: 'On hold', count: 2, on: false });
   assert.deepStrictEqual(h.stageTrackerLabelFacets(items, F({ waitingOnYou: true })).yourTurn.on, true);
-  assert.deepStrictEqual(h.stageTrackerLabelFacets(items, F({ onHold: true })).onHold.on, true);
-  assert.deepStrictEqual([h.stageTrackerLabelFacets([], F()).yourTurn.count, h.stageTrackerLabelFacets([], F()).onHold.count], [0, 0], 'chips always exist');
-  assert.strictEqual(h.stageTrackerLabelDialogData(h.stageTrackerLabelFacets(items, F({ waitingOnYou: true, onHold: true })), '').selected, 2);
+  assert.deepStrictEqual(onHold({ stages: ['On hold'] }).on, true);
+  assert.deepStrictEqual([h.stageTrackerLabelFacets([], F()).yourTurn.count, onHold().count], [0, 0], 'chips always exist');
+  assert.strictEqual(h.stageTrackerLabelDialogData(h.stageTrackerLabelFacets(items, F({ waitingOnYou: true, stages: ['On hold'] })), '').selected, 2);
   // A legacy needsHuman filter migrates to Your turn (stageTrackerNormalizeFilter).
   const mig = h.stageTrackerNormalizeFilter(F({ needsHuman: true }));
   assert.deepStrictEqual([mig.needsHuman, mig.waitingOnYou], [false, true]);

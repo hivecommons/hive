@@ -221,7 +221,7 @@ func TestRunRotationCheck_OperatorPauseUntouched(t *testing.T) {
 // escalated into a rotation.
 func TestRunRotationCheck_StrandNotRecoveredStaysPaused(t *testing.T) {
 	h := newRotationHarness(t)
-	if err := h.agentMgr.Pause("quality", rotationTrigger, "no provider has headroom (RFC #3958)"); err != nil {
+	if err := h.agentMgr.Pause("quality", rotationTrigger, "no headroom on any provider or for the agent's model (RFC #3958)"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
 	h.exhaust("anthropic")
@@ -257,7 +257,7 @@ func TestRunRotationCheck_StrandRecoveredAutoResumes(t *testing.T) {
 	h.agentMgr = cruxtest.NewRuntime(agents, rotationTestLogger(), crux.ProjectContext{})
 	h.agentMgr.SetSandboxConfig(config.AgentSandboxConfig{Enabled: true})
 
-	if err := h.agentMgr.Pause("quality", rotationTrigger, "no provider has headroom (RFC #3958)"); err != nil {
+	if err := h.agentMgr.Pause("quality", rotationTrigger, "no headroom on any provider or for the agent's model (RFC #3958)"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
 	h.recover("anthropic", 70)

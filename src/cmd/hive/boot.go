@@ -275,6 +275,9 @@ type boot struct {
 	policyDirPath     string
 	projectCtx        crux.ProjectContext
 	mutationStats     *effects.Recorder
+	// mutationLedgerStats reports the mutation claim ledger's load to
+	// /api/health; nil until the mutation boundary is wired.
+	mutationLedgerStats func() any
 
 	// bootAgents
 	agentMinter crux.AgentMintIssuer

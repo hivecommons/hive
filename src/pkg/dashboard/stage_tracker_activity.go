@@ -150,6 +150,7 @@ func stageTrackerCIActivity(pr github.PullRequest, now time.Time) *StageTrackerA
 	full := a
 	out.Tide = stageTrackerTideOnHead(full)
 	a = stageTrackerCITestActivity(a)
+	a = stageTrackerDropHeldPolicy(a, pr.Labels)
 	out.Source, out.ObservedAt = a.Source, a.ObservedAt
 	if a.RequiredSource != "" {
 		out.Source += "+required-" + a.RequiredSource
@@ -441,6 +442,17 @@ func stageTrackerCITestActivity(a *github.PRCIActivity) *github.PRCIActivity {
 	scoped.Checks = slices.DeleteFunc(slices.Clone(a.Checks), func(check github.PRActivityCheck) bool {
 		return github.IsMergeGateContext(check.Name)
 	})
+	return &scoped
+}
+
+// stageTrackerDropHeldPolicy leaves native-queue-policy out of the tally while
+// needs-human keeps it red: no push can turn it green, so the row must not read
+// red and no worker may be asked to fix it (hivecommons/hive#25807).
+func stageTrackerDropHeldPolicy(a *github.PRCIActivity, labels []string) *github.PRCIActivity {
+	scoped := *a
+	scoped.Required = slices.DeleteFunc(slices.Clone(a.Required), func(name string) bool { return github.IsHeldPolicyCheck(labels, name) })
+	scoped.RequiredChecks = slices.DeleteFunc(slices.Clone(a.RequiredChecks), func(b github.PRRequiredCheck) bool { return github.IsHeldPolicyCheck(labels, b.Name) })
+	scoped.Checks = slices.DeleteFunc(slices.Clone(a.Checks), func(c github.PRActivityCheck) bool { return github.IsHeldPolicyCheck(labels, c.Name) })
 	return &scoped
 }
 

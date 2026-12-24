@@ -196,7 +196,7 @@ func TestDelegatedDecisionPlanReadyForHumanMergeUsesShortcut(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil {
 		t.Fatal(err)
 	}
-	if plan.Would != string(delegatedecision.VerdictRecommendOnly) || !strings.HasPrefix(plan.Summary, "Recommend only: ") {
+	if plan.Would != string(delegatedecision.VerdictRecommendOnly) || plan.Summary != "Merge it yourself." || !plan.Cannot {
 		t.Fatalf("plan = %+v", plan)
 	}
 	// The lead merge alternative is "Approve and let hive merge"; merge-now

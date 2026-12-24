@@ -17,7 +17,7 @@ func TestStageTrackerWorkflowDispatchWiring(t *testing.T) {
 		`function stageTrackerWorkflowDispatchAction(item, workflows, ctx)`,
 		`stageTrackerWorkflowDispatchAction(item, _stageTracker.workflows, ctx)`,
 		`case 'wf-dispatch': return { url: '/api/workflows/dispatch', body: { repo: item.repo, number: n } };`,
-		`result.action === 'dispatched') stageTrackerClearPending(pend);`,
+		`result.action === 'dispatched' || (pend.marked && result.action === 'recommended')) stageTrackerClearPending(pend);`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html missing workflow-dispatch wiring %q", want)
