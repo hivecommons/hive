@@ -1,0 +1,146 @@
+package sandbox
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/hivecommons/hive/crux/sandbox/substrateapi"
+)
+
+func writeLedger(t *testing.T, path string, entries []substrateLedgerEntry) {
+	t.Helper()
+	data, _ := json.Marshal(entries)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readLedger(t *testing.T, path string) []substrateLedgerEntry {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []substrateLedgerEntry
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// forgetLedger simulates a new process: the registry is per-process.
+func forgetLedger(path string) {
+	substrateLedgersMu.Lock()
+	delete(substrateLedgers, path)
+	substrateLedgersMu.Unlock()
+}
+
+func TestSubstrateReclaimsActorsFromEarlierProcess(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "actors.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeLedger(t, path, []substrateLedgerEntry{{Atespace: "old", Name: "hive-kick-a"}, {Atespace: "hive", Name: "hive-kick-b"}})
+	t.Cleanup(func() { forgetLedger(path) })
+
+	fake := &fakeSubstrate{}
+	l := newTestSubstrate(fake)
+	l.Options.LedgerFile = path
+	if _, err := l.Run(t.Context(), substrateTestSpec()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"hive-kick-a", "hive-kick-b"} {
+		if !contains(fake.deleted, want) || !contains(fake.deletedTemplates, want) {
+			t.Fatalf("%s not reclaimed: actors %v templates %v", want, fake.deleted, fake.deletedTemplates)
+		}
+	}
+	if got := readLedger(t, path); len(got) != 0 {
+		t.Fatalf("ledger = %v, want empty after reclaim and the kick's own delete", got)
+	}
+
+	// A second kick in the same process reclaims nothing again.
+	n := len(fake.deleted)
+	if _, err := l.Run(t.Context(), substrateTestSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.deleted) != n+1 {
+		t.Fatalf("deleted %v: second kick should delete only its own actor", fake.deleted)
+	}
+}
+
+func TestSubstrateLedgerKeepsRetainedSuspendedActor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "actors.json")
+	t.Cleanup(func() { forgetLedger(path) })
+	fake := &fakeSubstrate{}
+	l := newTestSubstrate(fake)
+	l.Options.LedgerFile = path
+	l.Options.SnapshotOnIdle = true
+	if _, err := l.Run(t.Context(), substrateTestSpec()); err != nil {
+		t.Fatal(err)
+	}
+	got := readLedger(t, path)
+	if len(got) != 1 || got[0].Atespace != "hive" {
+		t.Fatalf("ledger = %v, want the suspended actor kept", got)
+	}
+	// A restarted process reclaims it.
+	forgetLedger(path)
+	fake2 := &fakeSubstrate{}
+	l2 := newTestSubstrate(fake2)
+	l2.Options.LedgerFile = path
+	if _, err := l2.Run(t.Context(), substrateTestSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if !contains(fake2.deleted, got[0].Name) {
+		t.Fatalf("restart deleted %v, want %s", fake2.deleted, got[0].Name)
+	}
+}
+
+func TestSubstrateReclaimKeepsEntryWhenDeleteFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "actors.json")
+	writeLedger(t, path, []substrateLedgerEntry{{Atespace: "hive", Name: "hive-kick-stuck"}})
+	t.Cleanup(func() { forgetLedger(path) })
+	fake := &fakeSubstrate{deleteErr: os.ErrPermission}
+	l := newTestSubstrate(fake)
+	l.Options.LedgerFile = path
+	if _, err := l.Run(t.Context(), substrateTestSpec()); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range readLedger(t, path) {
+		found = found || e.Name == "hive-kick-stuck"
+	}
+	if !found {
+		t.Fatal("entry for an actor that failed to delete must stay for the next start")
+	}
+}
+
+func TestSubstrateLedgerDisabledAndCorruptFile(t *testing.T) {
+	if substrateLedgerFor("", nil) != nil {
+		t.Fatal("empty path must disable the ledger")
+	}
+	var nilLedger *substrateLedger
+	nilLedger.add(&substrateapi.ObjectRef{Name: "x"}, nil) // must not panic
+
+	path := filepath.Join(t.TempDir(), "actors.json")
+	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { forgetLedger(path) })
+	fake := &fakeSubstrate{}
+	l := newTestSubstrate(fake)
+	l.Options.LedgerFile = path
+	if _, err := l.Run(t.Context(), substrateTestSpec()); err != nil {
+		t.Fatalf("corrupt ledger must not fail the kick: %v", err)
+	}
+}
+
+func contains(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

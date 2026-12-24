@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -45,6 +46,7 @@ func (m *Manager) substrateLauncherLocked(cfg config.SandboxSubstrateConfig) san
 	}
 	opts := SubstrateOptionsFromConfig(cfg)
 	opts.Logger = m.logger
+	opts.LedgerFile = substrateLedgerFile()
 	return &sandbox.SubstrateLauncher{Options: opts}
 }
 
@@ -77,4 +79,15 @@ func SubstrateOptionsFromConfig(cfg config.SandboxSubstrateConfig) sandbox.Subst
 		opts.Token = os.Getenv(env)
 	}
 	return opts
+}
+
+// substrateLedgerFile is where the launcher records the actors it creates so
+// a restarted hive can reclaim the ones this process leaves behind (#26155);
+// empty, which disables reclamation, when the host has no user cache dir.
+func substrateLedgerFile() string {
+	dir, err := os.UserCacheDir()
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "hive", "substrate-actors.json")
 }
