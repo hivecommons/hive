@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.403.7)
+
+### Changed
+
+- Every Actionable issue is now either on offer to workers or asks you something: an idle hive agent's claim ends after the same 30 minutes as a relay worker's, an issue a kick only lists stays on offer, and in the simple workflow two workers in a row without a pull request ask you what to do. A person's claim asks "Release it?" after that time and stays released once you do, and a parked pull request in conflict is offered for the rebase alone (#26654).
+
+### Fixed
+
+- The train pull request now opens when two or more pull requests are ready: one that only waits for a base-refresh slot counts as ready, ready pull requests need not share a file, and each lane pass logs why a train pull request was or was not built. A behind head whose train pull request was not built is no longer merged without its refresh. ([#26719](https://github.com/hivecommons/hive/issues/26719))
+
 ## 2026-12-24 (v6.403.6)
 
 ### Fixed
