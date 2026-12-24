@@ -29,8 +29,11 @@ import (
 //     (an optional emoji and Markdown link), never a sentence that happens
 //     to start with those words.
 //
-// Signed-off-by is never matched, so DCO trailers always survive. Lines in a
-// fenced code block or a blockquote are quoted content and are left alone.
+// Signed-off-by is never matched, so DCO trailers always survive, with one
+// exception: in a commit a hive lane wrote itself, a Signed-off-by naming an
+// AI tool is matched too (StripLaneAttribution, LaneAttributionLines;
+// hivecommons/hive#26730). Lines in a fenced code block or a blockquote are
+// quoted content and are left alone.
 
 // AIAttributionEnv is the operator switch for removing (or, at the egress
 // proxy, refusing) AI tool attribution in text an agent wrote itself. It is on
@@ -102,6 +105,9 @@ var (
 	// coauthorTrailerRE matches one Co-authored-by trailer line, capturing
 	// the name and the address.
 	coauthorTrailerRE = regexp.MustCompile(`(?i)^\s*co-authored-by:\s*(.*?)\s*<([^>]*)>\s*$`)
+	// signoffTrailerRE matches one Signed-off-by trailer line, capturing the
+	// name and the address.
+	signoffTrailerRE = regexp.MustCompile(`(?i)^\s*signed-off-by:\s*(.*?)\s*<([^>]*)>\s*$`)
 	// claudeModelNameRE matches a Claude model as a trailer name, such as
 	// "Claude Opus 5.5" or "Claude Sonnet 4".
 	claudeModelNameRE = regexp.MustCompile(`(?i)^claude\s+(opus|sonnet|haiku|fable|instant)\b`)
@@ -117,6 +123,18 @@ func IsAIAttributionLine(line string) bool {
 		return isAICoauthor(m[1], m[2])
 	}
 	return generatedWithRE.MatchString(strings.TrimSpace(line))
+}
+
+// isLaneAttributionLine is IsAIAttributionLine plus a Signed-off-by naming an
+// AI tool. A tool cannot certify the DCO, and a lane's commit carries the
+// lane's own sign-off, so removing the tool's loses nothing. It is not used on
+// other people's commits or on squash messages, where that line can be the
+// only sign-off.
+func isLaneAttributionLine(line string) bool {
+	if m := signoffTrailerRE.FindStringSubmatch(line); m != nil {
+		return isAICoauthor(m[1], m[2])
+	}
+	return IsAIAttributionLine(line)
 }
 
 func isAICoauthor(name, email string) bool {
@@ -140,12 +158,13 @@ func isAICoauthor(name, email string) bool {
 	return aiCoauthorLogins[local]
 }
 
-// AIAttributionLines returns the AI attribution lines in s that
-// StripAIAttribution would remove, trimmed, in order.
-func AIAttributionLines(s string) []string {
+// LaneAttributionLines returns the lines of a lane's own commit message s that
+// StripLaneAttribution would remove, trimmed, in order.
+func LaneAttributionLines(s string) []string {
 	var out []string
-	walkAttribution(s, func(line string) {
-		out = append(out, strings.TrimSpace(line))
+	lines := strings.Split(s, "\n")
+	walkAttributionIndexed(s, isLaneAttributionLine, func(i int) {
+		out = append(out, strings.TrimSpace(lines[i]))
 	})
 	return out
 }
@@ -155,8 +174,18 @@ func AIAttributionLines(s string) []string {
 // at the end, goes with it so no empty trailer block is left behind. Text
 // with nothing to remove is returned unchanged.
 func StripAIAttribution(s string) (string, int) {
+	return stripAttribution(s, IsAIAttributionLine)
+}
+
+// StripLaneAttribution is StripAIAttribution for the message of a commit a
+// hive lane wrote itself: it also removes a Signed-off-by naming an AI tool.
+func StripLaneAttribution(s string) (string, int) {
+	return stripAttribution(s, isLaneAttributionLine)
+}
+
+func stripAttribution(s string, match func(line string) bool) (string, int) {
 	removed := map[int]bool{}
-	walkAttributionIndexed(s, func(i int) { removed[i] = true })
+	walkAttributionIndexed(s, match, func(i int) { removed[i] = true })
 	if len(removed) == 0 {
 		return s, 0
 	}
@@ -190,14 +219,9 @@ func StripAIAttribution(s string) (string, int) {
 	return strings.Join(kept, "\n"), len(removed)
 }
 
-func walkAttribution(s string, fn func(line string)) {
-	lines := strings.Split(s, "\n")
-	walkAttributionIndexed(s, func(i int) { fn(lines[i]) })
-}
-
-// walkAttributionIndexed calls fn with the index of each AI attribution line
-// of s outside fenced code blocks and blockquotes.
-func walkAttributionIndexed(s string, fn func(i int)) {
+// walkAttributionIndexed calls fn with the index of each line of s that match
+// accepts outside fenced code blocks and blockquotes.
+func walkAttributionIndexed(s string, match func(line string) bool, fn func(i int)) {
 	if !mayHoldAttribution(s) {
 		return
 	}
@@ -213,7 +237,7 @@ func walkAttributionIndexed(s string, fn func(i int)) {
 				fenceChar, fenceLen, fenced = 0, 0, nil
 				continue
 			}
-			if !isBlockquote(line) && IsAIAttributionLine(line) {
+			if !isBlockquote(line) && match(line) {
 				fenced = append(fenced, i)
 			}
 			continue
@@ -225,7 +249,7 @@ func walkAttributionIndexed(s string, fn func(i int)) {
 		if isBlockquote(line) {
 			continue
 		}
-		if IsAIAttributionLine(line) {
+		if match(line) {
 			fn(i)
 		}
 	}
@@ -234,11 +258,11 @@ func walkAttributionIndexed(s string, fn func(i int)) {
 	}
 }
 
-// mayHoldAttribution is the cheap pre-check: both matched line kinds carry
+// mayHoldAttribution is the cheap pre-check: every matched line kind carries
 // one of these words.
 func mayHoldAttribution(s string) bool {
 	lower := strings.ToLower(s)
-	return strings.Contains(lower, "co-authored-by") || strings.Contains(lower, "generated")
+	return strings.Contains(lower, "co-authored-by") || strings.Contains(lower, "signed-off-by") || strings.Contains(lower, "generated")
 }
 
 // StripAIAttributionJSON removes AI attribution lines, at any depth of a JSON

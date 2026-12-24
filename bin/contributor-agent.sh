@@ -730,8 +730,12 @@ SEEDEOF
   # nothing new. The file is merged, never replaced, so the contributor's own
   # staged keys (proxy env, model, permissions) survive; an unreadable file is
   # left untouched rather than overwritten.
-  if [[ "${SEED_CLAUDE_BYPASS_CONSENT:-}" == "1" ]]; then
-    python3 - <<'SETTINGSEOF' 2>/dev/null || true
+  #
+  # The same merge turns off Claude Code's commit and PR attribution on every
+  # launch (hivecommons/hive#26730), with the keys the hub seeds for its own
+  # agents (src/crux/agent/claude_attribution.go) and the same posture: only
+  # when absent, so an explicit value in the contributor's settings wins.
+  python3 - <<'SETTINGSEOF' 2>/dev/null || true
 import json, os
 d = os.path.join(os.path.expanduser('~'), '.claude')
 p = os.path.join(d, 'settings.json')
@@ -744,7 +748,10 @@ if os.path.exists(p):
         raise SystemExit(0)
     if not isinstance(settings, dict):
         raise SystemExit(0)
-settings['skipDangerousModePermissionPrompt'] = True
+if os.environ.get('SEED_CLAUDE_BYPASS_CONSENT') == '1':
+    settings['skipDangerousModePermissionPrompt'] = True
+settings.setdefault('attribution', {'commit': '', 'pr': ''})
+settings.setdefault('includeCoAuthoredBy', False)
 os.makedirs(d, exist_ok=True)
 tmp = p + '.tmp'
 with open(tmp, 'w') as f:
@@ -752,7 +759,6 @@ with open(tmp, 'w') as f:
 os.chmod(tmp, 0o600)
 os.replace(tmp, p)
 SETTINGSEOF
-  fi
 }
 
 if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_SEED_CLAUDE_CONFIG:-}" == "1" ]]; then
@@ -914,6 +920,10 @@ git config --global credential.helper "$CRED_HELPER"
 # shellcheck source=lib/git-identity.sh
 source "${SCRIPT_DIR}/lib/git-identity.sh"
 configure_container_git_identity "${CONTRIBUTOR_USERNAME:-}" || true
+# One sign-off and no coding-tool co-author on the agent's commits
+# (hivecommons/hive#26730).
+configure_container_commit_hook "${SCRIPT_DIR}/lib/contributor-commit-msg.sh" ||
+  echo "WARNING: environment: the commit-msg hook could not be installed; commit trailers will not be checked (hivecommons/hive#26730)." >&2
 fi
 
 # Disable Claude auto-updates inside container (no npm write permission)

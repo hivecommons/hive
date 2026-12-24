@@ -60,6 +60,12 @@ type ProtectionFacts struct {
 	// The dashboard compares it with the PR head to tell a held PR approved
 	// at its current head from one approved before a later push.
 	LatestHumanReviewCommit string `json:"latest_human_review_commit,omitempty"`
+	// LastHumanReview* is the newest trusted human review of any kind, a plain
+	// comment included, and the head it was left on. It decides nothing: the
+	// board reads it to tell whether a person is reviewing right now.
+	LastHumanReviewBy     string    `json:"last_human_review_by,omitempty"`
+	LastHumanReviewAt     time.Time `json:"last_human_review_at,omitempty"`
+	LastHumanReviewCommit string    `json:"last_human_review_commit,omitempty"`
 	// ApprovalsGiven counts distinct reviewers whose latest opinionated
 	// review is an approval.
 	ApprovalsGiven int `json:"approvals_given,omitempty"`

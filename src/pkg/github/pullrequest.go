@@ -249,6 +249,17 @@ func (c *Client) CreateDraftPR(ctx context.Context, repo, head, base, title, bod
 	return c.createPR(ctx, repo, head, base, title, body, true)
 }
 
+// prCreateLocks serialises PR creation per repository, keyed by the
+// lower-cased "owner/repo": the dedupe checks and the create in createPR are
+// one step, so two concurrent requests for one issue cannot both pass the
+// checks — the other's PR does not exist yet — and both open
+// (hivecommons/hive#26367). Package-level rather than a Client field: the
+// hive rebuilds its client on App credential changes and hands the relays
+// over to the new instance, so a per-client map would stop serialising
+// exactly around a rebuild; the key is the repository, which no two live
+// clients of one hive disagree about.
+var prCreateLocks sync.Map // "owner/repo" → *sync.Mutex
+
 func (c *Client) createPR(ctx context.Context, repo, head, base, title, body string, draft bool) (CreatePRResult, error) {
 	if c == nil || c.client == nil {
 		return CreatePRResult{}, ErrNoGitHubClient
@@ -281,6 +292,20 @@ func (c *Client) createPR(ctx context.Context, repo, head, base, title, body str
 	}
 	title = prosefilter.SanitizeTitle(logscrub.ScrubString(title))
 	body = prosefilter.StripAgentAttribution(prosefilter.Sanitize(logscrub.ScrubString(body)))
+
+	// The checks below and the create are one step
+	// (hivecommons/hive#26367): createPR is reached from the request-file
+	// watcher, the agent-runtime callback server and the publishing passes,
+	// and two of those can run concurrently in one hive. Both would pass
+	// the dedupe checks — the other's PR does not exist yet — and both
+	// would open, which is exactly the duplicate pair the checks exist to
+	// prevent. Holding one mutex per repository across check+create makes
+	// the pair impossible for any two requests that could dedupe against
+	// each other (every check is scoped to owner/repo); requests for
+	// different repositories still run in parallel.
+	createMu, _ := prCreateLocks.LoadOrStore(strings.ToLower(owner+"/"+repo), &sync.Mutex{})
+	createMu.(*sync.Mutex).Lock()
+	defer createMu.(*sync.Mutex).Unlock()
 
 	// Idempotency: don't open a second PR for a branch that already has an open
 	// one. GitHub itself 422s on a duplicate, but checking first lets us return
@@ -554,6 +579,14 @@ func (c *Client) MergePRVia(ctx context.Context, repo string, number int, mergeM
 		if err := VerifyDestinationMerge(ctx, c.client, owner, repo, number, expectSHA); err != nil {
 			return effects.Result{}, effects.NotApplied(err)
 		}
+		// A member of an open train pull request lands through it
+		// (hivecommons/hive#26761). A person's own merge from the dashboard
+		// still goes through and voids the train, as one on GitHub does.
+		if auditPath != PRAuditPathDashboard {
+			if err := c.trainHoldError(owner+"/"+repo, number); err != nil {
+				return effects.Result{}, effects.NotApplied(err)
+			}
+		}
 		// The merge train's last tested-tree check (hivecommons/hive#26341):
 		// on a repository opted into auto_merge.merge_train.stack, the exact
 		// tree the base will have afterwards must have passed the listed
@@ -744,6 +777,11 @@ func (c *Client) updateBranch(ctx context.Context, repo string, number int, expe
 		// time by the hive (hivecommons/hive#22615). Reported as a
 		// deliberate deferral so no caller escalates it as a failure.
 		return fmt.Errorf("%w: %s#%d is layer %d of native stack %d", ErrBaseRefreshAwaitingAdmission, repo, number, entry.Position, entry.Stack)
+	}
+	if err := c.trainHoldError(repo, number); err != nil {
+		// A new head on a member voids the open train pull request
+		// (hivecommons/hive#26761). A deferral, like the one above.
+		return fmt.Errorf("%w: %w", ErrBaseRefreshAwaitingAdmission, err)
 	}
 	if c == nil || c.client == nil {
 		return ErrNoGitHubClient

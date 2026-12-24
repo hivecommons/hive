@@ -28,6 +28,17 @@ const humanClaimCacheTTL = time.Minute
 // is reused.
 const maintainerPermissionTTL = 10 * time.Minute
 
+// humanSelfAssignmentTTL bounds how long a login's SELF-assignment holds the
+// issue against a relay working under that same login
+// (hivecommons/hive#26367): the owner's sessions and the owner's relays share
+// one login, so the login alone cannot tell the owner's claim from the
+// relay's work. A self-assignment is the person claiming, and it binds every
+// other worker — but only for a bounded time, because an assignment is
+// standing state the owner may never clear, unlike a ledger claim that lapses
+// on its own. It matches the ledger's maximum (claims.DefaultMaxTTL): no
+// claim holds an issue longer unrenewed.
+const humanSelfAssignmentTTL = 24 * time.Hour
+
 // Via phrases of claims.HumanClaimReason. An assignment renders through
 // claims.HumanClaimAssignedReason so the reason names the assignee too.
 const (
@@ -66,6 +77,11 @@ type HumanClaim struct {
 	// assignment, a `/claim` comment, a hand-applied label) rather than from
 	// a ledger entry: the one the claim gate records in the ledger.
 	Forge bool
+	// Label reports that the forge signal is `hive/claimed-by-human` applied
+	// by hand: the explicit marker that holds every agent lane, the labeler's
+	// own sessions included, for one human claim TTL from At
+	// (hivecommons/hive#25982).
+	Label bool
 }
 
 type maintainerCacheEntry struct {
@@ -101,15 +117,21 @@ type ownerUnclaimCacheEntry struct {
 // repository, never from a bot or the hive's own App:
 //   - an assignee the person assigned (the assigner is a maintainer; an
 //     assignee who is the contributor holder is the maintainer handing the
-//     issue to that contributor, not a claim against them);
+//     issue to that contributor, not a claim against them — unless the
+//     assignee assigned themself, which is that person claiming: the owner's
+//     sessions and the owner's relays share one login, so a self-assignment
+//     binds a relay under that login too, for humanSelfAssignmentTTL
+//     (hivecommons/hive#26367). An author assigning themself while filing
+//     the issue is not a claim at all);
 //   - a `/claim` (or plain "Claimed...") comment from an OWNER, MEMBER or
 //     COLLABORATOR, not later withdrawn by `/unclaim`;
 //   - `hive/claimed-by-human` applied by hand rather than by the hive.
 //
 // holder is the contributor login whose claim is being checked ("" for a
 // fresh claim by anyone): that login's own assignment or comment never
-// counts against it. An open issue only; a closed issue holds nothing.
-// A lookup error is returned so the caller keeps the claim it has.
+// counts against it, except the self-assignment above. An open issue only;
+// a closed issue holds nothing. A lookup error is returned so the caller
+// keeps the claim it has.
 func (c *Client) IssueHumanClaimReason(ctx context.Context, repo string, number int, holder string) (string, error) {
 	hc, err := c.IssueHumanClaim(ctx, repo, number, holder)
 	return hc.Reason, err
@@ -120,10 +142,43 @@ func (c *Client) IssueHumanClaimReason(ctx context.Context, repo string, number 
 // can register it in the ledger under the person's login, dated by the
 // signal (hivecommons/hive#22182, hivecommons/hive#22377).
 func (c *Client) IssueHumanClaim(ctx context.Context, repo string, number int, holder string) (HumanClaim, error) {
+	return c.issueHumanClaim(ctx, repo, number, holder, false)
+}
+
+// humanClaimSessionKeySuffix keeps an agent session's verdict apart from the
+// person's own in the verdict cache: the two differ for the same login.
+const humanClaimSessionKeySuffix = "|session"
+
+// IssueAgentSessionHumanClaim is IssueHumanClaim for a claim an AGENT SESSION
+// makes under the login holder: a relay or farm worker
+// (hivecommons/hive#25982). On a hive whose Clanker agents run under the
+// owner's own login, "that login's own signal never counts against it" let a
+// scanner take the issue the owner had just claimed by hand: the owner and the
+// session are one login, so every signal the owner made was read as the
+// session's own. A self-assignment holds the session for a bounded time
+// (humanSelfAssignmentTTL, hivecommons/hive#26367) and a comment, which the
+// forge cannot tell from the session's, does not. Two signals are explicit and
+// are never the session's own, whoever's login it runs under:
+//   - `hive/claimed-by-human` applied by hand by a person with write access
+//     (a session's claim is labelled by the hive's App, never by hand);
+//   - a person's claim in the ledger (the dashboard, `hivectl claim`, or a
+//     forge signal the gate recorded): a session's own ledger claim is a
+//     contributor or agent claim, never a human one.
+func (c *Client) IssueAgentSessionHumanClaim(ctx context.Context, repo string, number int, holder string) (HumanClaim, error) {
+	return c.issueHumanClaim(ctx, repo, number, holder, true)
+}
+
+func (c *Client) issueHumanClaim(ctx context.Context, repo string, number int, holder string, session bool) (HumanClaim, error) {
 	if c == nil || c.client == nil {
 		return HumanClaim{}, ErrNoGitHubClient
 	}
+	// Without an App identity the hive's own label write carries a person's
+	// login, so the label cannot be told from the session's own.
+	session = session && c.labelsAsApp()
 	key := strings.ToLower(repo) + "#" + fmt.Sprint(number) + "|" + strings.ToLower(strings.TrimSpace(holder))
+	if session {
+		key += humanClaimSessionKeySuffix
+	}
 	now := time.Now()
 	c.humanClaims.mu.Lock()
 	if e, ok := c.humanClaims.verdicts[key]; ok && now.Before(e.expires) {
@@ -132,7 +187,7 @@ func (c *Client) IssueHumanClaim(ctx context.Context, repo string, number int, h
 	}
 	c.humanClaims.mu.Unlock()
 
-	hc, err := c.readHumanClaim(ctx, repo, number, holder)
+	hc, err := c.readHumanClaim(ctx, repo, number, holder, session)
 	if err != nil {
 		return HumanClaim{}, err
 	}
@@ -285,17 +340,26 @@ func (c *Client) ownerUnclaimCommenter(comments []*gh.IssueComment, since time.T
 // humanClaimCacheMax bounds the verdict cache.
 const humanClaimCacheMax = 512
 
-func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, holder string) (HumanClaim, error) {
+// readHumanClaim reads the claim for holder. session marks holder as an agent
+// session's login (IssueAgentSessionHumanClaim): a person's ledger claim and a
+// hand-applied `hive/claimed-by-human` then count even when the person is
+// that same login.
+func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, holder string, session bool) (HumanClaim, error) {
 	owner, name := c.splitRepo(repo)
 	// A claim the ledger already holds by a person (dashboard, hivectl) or by
 	// one of the hive's own agents counts for the readers that do not consult
 	// the ledger themselves (adoption).
-	if claim, ok := c.ledgerClaimFor(owner, name, number, time.Now()); ok && !strings.EqualFold(claim.Identity, strings.TrimSpace(holder)) {
+	if claim, ok := c.ledgerClaimFor(owner, name, number, time.Now()); ok {
+		own := strings.EqualFold(claim.Identity, strings.TrimSpace(holder))
 		switch strings.ToLower(claim.Kind) {
 		case string(claims.KindHuman):
-			return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaLedger, claim.Identity)}, nil
+			if !own || session {
+				return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaLedger, claim.Identity)}, nil
+			}
 		case string(claims.KindAgent):
-			return HumanClaim{Reason: claims.ReasonHiveClaim + ": " + claim.Identity}, nil
+			if !own {
+				return HumanClaim{Reason: claims.ReasonHiveClaim + ": " + claim.Identity}, nil
+			}
 		}
 	}
 	issue, _, err := c.client.Issues.Get(ctx, owner, name, number)
@@ -306,11 +370,15 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		return HumanClaim{}, nil
 	}
 	holder = strings.TrimSpace(holder)
-	// Issue order, so the same issue always names the same assignee.
+	// Issue order, so the same issue always names the same assignee. The
+	// holder's own login stays in the list: a self-assignment by that login
+	// is the person claiming, and it binds a relay working under the same
+	// login (hivecommons/hive#26367) — the loop below decides which
+	// assignments of it count.
 	var assignees []string
 	wanted := map[string]bool{}
 	for _, login := range extractAssignees(issue.Assignees) {
-		if login = strings.TrimSpace(login); login != "" && !strings.EqualFold(login, holder) && !c.isBotLogin(login) && !wanted[strings.ToLower(login)] {
+		if login = strings.TrimSpace(login); login != "" && !c.isBotLogin(login) && !wanted[strings.ToLower(login)] {
 			assignees = append(assignees, login)
 			wanted[strings.ToLower(login)] = true
 		}
@@ -321,9 +389,32 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 	if err != nil {
 		return HumanClaim{}, err
 	}
+	now := time.Now()
 	for _, login := range assignees {
 		ev := actors.assigned[strings.ToLower(login)]
-		if ev.actor == "" || strings.EqualFold(ev.actor, holder) || c.isBotLogin(ev.actor) {
+		if ev.actor == "" || c.isBotLogin(ev.actor) {
+			continue
+		}
+		if strings.EqualFold(login, holder) {
+			// The holder's own login is the assignee. Assigned by someone
+			// else, it is a maintainer handing the issue to this holder, not
+			// a claim against them. Self-assigned, it is that person
+			// claiming — and a relay under the same login is another worker,
+			// so it holds (hivecommons/hive#26367), but only for a bounded
+			// time: an assignment is standing state the owner may never
+			// clear, unlike a ledger claim that lapses. An undated event
+			// (an abbreviated timeline) counts, as undated assignments
+			// always have.
+			if !strings.EqualFold(ev.actor, login) {
+				continue
+			}
+			if !ev.at.IsZero() && now.Sub(ev.at) > humanSelfAssignmentTTL {
+				continue
+			}
+		} else if strings.EqualFold(ev.actor, holder) {
+			continue
+		}
+		if assignedWhileFiling(issue, login, ev) {
 			continue
 		}
 		ok, err := c.isMaintainerLogin(ctx, owner, name, ev.actor)
@@ -334,13 +425,15 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 			return HumanClaim{Reason: claims.HumanClaimAssignedReason(login, ev.actor), At: ev.at, Forge: true}, nil
 		}
 	}
-	if by := actors.labeled.actor; by != "" && !strings.EqualFold(by, holder) && !c.isBotLogin(by) {
-		ok, err := c.isMaintainerLogin(ctx, owner, name, by)
+	// The hand-applied label is the explicit marker: for an agent session it
+	// counts even when the labeler is the session's own login.
+	if by := actors.labeled.actor; by != "" && (session || !strings.EqualFold(by, holder)) {
+		hc, ok, err := c.handLabelClaim(ctx, owner, name, actors.labeled)
 		if err != nil {
 			return HumanClaim{}, err
 		}
 		if ok {
-			return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaLabel, by), At: actors.labeled.at, Forge: true}, nil
+			return hc, nil
 		}
 	}
 	comments, err := c.listIssueComments(ctx, owner, name, number)
@@ -353,6 +446,91 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 	return HumanClaim{}, nil
 }
 
+// filingAssignWindow is how soon after an issue is filed its author's
+// self-assignment still counts as part of filing it.
+const filingAssignWindow = time.Minute
+
+// assignedWhileFiling reports whether the author assigned the issue to
+// themself while filing it. Filing is not claiming (hivecommons/hive#26654),
+// and the assignment stays on the issue, so it never counts later either.
+func assignedWhileFiling(issue *gh.Issue, assignee string, ev claimEvent) bool {
+	author := strings.TrimSpace(issue.GetUser().GetLogin())
+	filed := issue.GetCreatedAt().Time
+	return author != "" && !filed.IsZero() && !ev.at.IsZero() &&
+		strings.EqualFold(assignee, author) && strings.EqualFold(ev.actor, author) &&
+		ev.at.Sub(filed) <= filingAssignWindow
+}
+
+// labelsAsApp reports whether the hive writes its labels under an App
+// identity of its own. Only then does a `hive/claimed-by-human` event by a
+// person's login prove a person applied or removed it by hand: a hive that
+// authenticates with a personal token labels its claims as that person.
+func (c *Client) labelsAsApp() bool {
+	return c != nil && strings.TrimSpace(c.appBotLogin) != ""
+}
+
+// handLabelClaim turns the event that last applied `hive/claimed-by-human`
+// into a person's claim: only a person with write access counts, never a bot
+// or the hive's own App (whose label is the ledger speaking, not a claim).
+func (c *Client) handLabelClaim(ctx context.Context, owner, repo string, labeled claimEvent) (HumanClaim, bool, error) {
+	by := labeled.actor
+	if by == "" || c.isBotLogin(by) {
+		return HumanClaim{}, false, nil
+	}
+	ok, err := c.isMaintainerLogin(ctx, owner, repo, by)
+	if err != nil || !ok {
+		return HumanClaim{}, false, err
+	}
+	return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaLabel, by), At: labeled.at, Forge: true, Label: true}, true, nil
+}
+
+// HandAppliedHumanClaimLabel reports the person's claim behind a
+// `hive/claimed-by-human` the issue wears, when a person with write access
+// applied it by hand. ok is false when the hive's App (or another bot)
+// applied it last, and on a hive with no App identity (labelsAsApp), where
+// the hive's own label cannot be told from a person's. The timeline is read
+// fresh. A lookup error is returned so
+// the caller keeps the label.
+func (c *Client) HandAppliedHumanClaimLabel(ctx context.Context, repo string, number int) (HumanClaim, bool, error) {
+	if c == nil || c.client == nil {
+		return HumanClaim{}, false, ErrNoGitHubClient
+	}
+	if !c.labelsAsApp() {
+		return HumanClaim{}, false, nil
+	}
+	owner, name := c.splitRepo(repo)
+	actors, err := c.timelineClaimActors(ctx, owner, name, number, nil, true)
+	if err != nil {
+		return HumanClaim{}, false, err
+	}
+	return c.handLabelClaim(ctx, owner, name, actors.labeled)
+}
+
+// HumanClaimLabelRemovedBy reports the person who took `hive/claimed-by-human`
+// off the issue by hand after since, and when: the label's last timeline
+// event is an `unlabeled` by someone who is not a bot or the hive's App. ""
+// when the label is on, was never applied, or the hive removed it (always ""
+// on a hive with no App identity, labelsAsApp). A lookup
+// error is returned so the caller keeps the claim.
+func (c *Client) HumanClaimLabelRemovedBy(ctx context.Context, repo string, number int, since time.Time) (string, time.Time, error) {
+	if c == nil || c.client == nil {
+		return "", time.Time{}, ErrNoGitHubClient
+	}
+	if !c.labelsAsApp() {
+		return "", time.Time{}, nil
+	}
+	owner, name := c.splitRepo(repo)
+	actors, err := c.timelineClaimActors(ctx, owner, name, number, nil, true)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	by := actors.unlabeled
+	if by.actor == "" || c.isBotLogin(by.actor) || !by.at.After(since) {
+		return "", time.Time{}, nil
+	}
+	return by.actor, by.at, nil
+}
+
 // claimEvent is who made a timeline claim event and when.
 type claimEvent struct {
 	actor string
@@ -361,10 +539,12 @@ type claimEvent struct {
 
 // claimActors is what timelineClaimActors read: per current assignee
 // (lower-cased login) the event that last assigned them, and the event that
-// last applied `hive/claimed-by-human` while that label is still on.
+// last applied `hive/claimed-by-human` while that label is still on, or the
+// event that last removed it while it is off.
 type claimActors struct {
-	assigned map[string]claimEvent
-	labeled  claimEvent
+	assigned  map[string]claimEvent
+	labeled   claimEvent
+	unlabeled claimEvent
 }
 
 // timelineClaimActors reads the issue timeline once and returns, per current
@@ -396,11 +576,11 @@ func (c *Client) timelineClaimActors(ctx context.Context, owner, repo string, nu
 				delete(out.assigned, strings.ToLower(strings.TrimSpace(ev.GetAssignee().GetLogin())))
 			case "labeled":
 				if strings.EqualFold(ev.GetLabel().GetName(), claimedByHumanLabel) {
-					out.labeled = made
+					out.labeled, out.unlabeled = made, claimEvent{}
 				}
 			case "unlabeled":
 				if strings.EqualFold(ev.GetLabel().GetName(), claimedByHumanLabel) {
-					out.labeled = claimEvent{}
+					out.labeled, out.unlabeled = claimEvent{}, made
 				}
 			}
 		}

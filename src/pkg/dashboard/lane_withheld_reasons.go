@@ -41,7 +41,7 @@ var laneWithheldReasons = map[string]laneWithheldReason{
 		filtered: filterExcluded,
 	},
 	withheldReasonPartiallyAddressed: {
-		label:    "Marked partially-addressed; the remainder is a person's decision",
+		label:    "Partly done; a person says what is left, or closes it",
 		tag:      "Partially addressed",
 		short:    "partially addressed",
 		filtered: filterExcluded,

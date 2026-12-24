@@ -50,6 +50,14 @@ type delegatedDecisionPlan struct {
 	// Why is the one plain reason: "Author @Karibhou is untrusted and
 	// their clanker is offline."
 	Why string `json:"why,omitempty"`
+	// Cannot: the hive cannot take this step, so Summary is what the owner
+	// must do and OwnerAction is the button that does it. The dialog then
+	// offers no "Let hive do that", which would change nothing.
+	Cannot      bool                        `json:"cannot,omitempty"`
+	OwnerAction *StageTrackerDecisionOption `json:"owner_action,omitempty"`
+	// Primary labels the dialog's main button when "Let hive do that" would
+	// say more than the press does; empty keeps that label.
+	Primary string `json:"primary,omitempty"`
 	// Consequences lists what follows — at most two short items.
 	Consequences []string `json:"consequences"`
 	// Ladder is the contributor-PR rung the decision landed on, its reason
@@ -200,7 +208,11 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 		}
 		if err := flight.err; err != nil {
 			failure := delegatedPlanFailureFor(err, repoFull, number, flight.attempts, time.Since(start), s.publicHiveName())
-			if s.logger != nil {
+			if s.logger != nil && failure.Reason == delegatedPlanReasonNotOpen {
+				// A row older than its merge is an expected answer, not a
+				// fault: Info keeps it out of the runtime self-report.
+				s.logger.Info("decide-delegated plan: item is not open", "repo", repoFull, "number", number, "type", itemType, "status", failure.status, "duration_ms", time.Since(start).Milliseconds())
+			} else if s.logger != nil {
 				s.logger.Warn("decide-delegated plan failed", "repo", repoFull, "number", number, "type", itemType, "reason", failure.Reason, "attempts", flight.attempts, "retryable", failure.Retryable, "status", failure.status, "duration_ms", time.Since(start).Milliseconds(), "error", err)
 			}
 			if delegatedPlanBoardStandsIn(err) && s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, delegatedPlanBoardCause(err, failure), start) {
@@ -445,7 +457,12 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 // with none. It writes nothing.
 func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision.Input, unread []string, comments delegatedCommentsFn, decide delegatedDecideFn, itemType string, mergerRole bool, req delegatedDecisionRequest) *delegatedDecisionPlan {
 	repoFull, number := in.Repo, in.Number
+	// The dialog's button is the confirmation: preview what it will do.
+	in.OwnerConfirmed = true
 	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: unread}
+	if s.nextStepPlan(ctx, plan, in, comments) {
+		return plan
+	}
 	if in.Kind == delegatedecision.KindIssue {
 		if b := s.delegatedBlocker(ctx, repoFull, number, delegatedCommentTextsFrom(comments())); b != nil && blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
 			held := len(holdLabels(in.Labels, s.delegateHiveID())) > 0
@@ -496,6 +513,7 @@ func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision
 		plan.Alternatives = delegatedPlanAlternatives(in, d, mergerRole)
 	}
 	delegatedPlanGateSentinel(plan, in, d)
+	s.delegatedPlanOwnerStep(plan, in, d)
 	plan.Unchecked = delegatedPlanUncheckedWith(delegatedPlanUnchecked(in, d, plan.MergeableAsIs), plan.unread)
 	kept := plan.Alternatives[:0]
 	for _, alt := range plan.Alternatives {
@@ -588,6 +606,9 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 	case d.Verdict == delegatedecision.VerdictApprove:
 		return "Approve " + ref + " as it is and let the merge queue merge it.",
 			[]string{"Hive approves the current commit.", ref + " merges once CI is green and it has soaked."}
+	case d.Rule == delegatedecision.RuleVerifiedDone:
+		return "Close " + ref + " as completed; the hive verified it is done.",
+			[]string{ref + " is closed as completed with a note saying why. Reopen it if work remains."}
 	case d.Verdict == delegatedecision.VerdictClose:
 		return "Close the advisory — its items are tracked by the hive.",
 			[]string{ref + " is closed as completed with a note that its items are resolved."}
@@ -613,6 +634,13 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 		labels := make([]string, 0, len(in.Options))
 		for _, o := range in.Options {
 			labels = append(labels, o.Label)
+		}
+		if conflict := strings.TrimSpace(in.ConflictingRecommendation); conflict != "" {
+			// A person with write access recommended differently after the
+			// text the recommendation came from (hivecommons/hive#26502):
+			// the preview says so instead of following the older text.
+			return fmt.Sprintf("Leave the choice to you: %s.", delegatedPlanPlain(conflict)),
+				[]string{"Nothing changes; " + ref + " stays waiting for you.", "Read the later comment named above before choosing; the recommendation in the park text is the older one.", "Use Give direction to name the option the hive should build."}
 		}
 		return fmt.Sprintf("Leave the choice to you: %s asks a person to choose between %d options (%s) and recommends none.", ref, len(in.Options), strings.Join(labels, ", ")),
 			[]string{"Nothing changes; " + ref + " stays waiting for you.", "Use Give direction to name the option the hive should build."}

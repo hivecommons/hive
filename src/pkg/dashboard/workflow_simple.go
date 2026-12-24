@@ -25,10 +25,9 @@ import (
 // The words of a simple-mode row that is not on offer. Each names the stage or
 // the holder that has the item.
 const (
-	simpleHeldHold     = "On hold: a person put a hold on it, and it moves when the hold comes off"
-	simpleHeldReview   = "In Review: CI on this head has finished green, or its new head is waiting for the review"
-	simpleHeldFork     = "The branch is an outside contributor's fork, or a fork nobody here may push to: the hive's adoption carries it, not a worker's push"
-	simpleHeldNotMoved = simpleUnmovedReason + ": it goes to Needs decision"
+	simpleHeldHold   = "On hold: a person put a hold on it, and it moves when the hold comes off"
+	simpleHeldReview = "In Review: CI on this head has finished green, or its new head is waiting for the review"
+	simpleHeldFork   = "The branch is an outside contributor's fork, or a fork nobody here may push to: the hive's adoption carries it, not a worker's push"
 
 	// simpleUnmovedReason is the reason the loop guard sends an item to Needs
 	// decision with.
@@ -57,33 +56,37 @@ func (h *ContributeWSHub) simpleWorkflow() bool {
 // request in simple mode, used by the listing, the claim-time re-check and the
 // board's caption alike. A pull request that needs a push is offered whoever
 // opened it. What is not offered is waiting on a person (Needs decision, On
-// hold), is in CI or Review, or has a live holder.
+// hold), is in CI or Review, or has a live holder. One that waits on a decision
+// may still be offered for its conflict or its red checks alone
+// (workflow_simple_rebase.go).
 func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
 	skip := authorOwnedLaneVerdict{skip: true}
-	held := func(detail string) authorOwnedLaneVerdict {
-		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: detail}
-	}
-	if it.Stage == stagelabels.NeedsDecision.Number() || stageTrackerSentinelHeld(it) || slices.Contains(it.Modifiers, modDraft) {
+	if stageTrackerSentinelHeld(it) || slices.Contains(it.Modifiers, modDraft) || slices.Contains(it.Modifiers, modUnauthorized) {
 		return skip
 	}
-	for _, m := range []string{modNeedsHuman, modNeedsDecision, modUnauthorized} {
-		if slices.Contains(it.Modifiers, m) {
-			return skip
-		}
+	parkedFix := s.simpleParkedFix(it)
+	if simpleParked(it) && parkedFix == "" {
+		return skip
 	}
-	needsFix, inRework := simpleNeedsFix(it), slices.Contains(simpleReworkStages, it.Stage)
+	needsFix, inRework := parkedFix != "" || simpleNeedsFix(it), slices.Contains(simpleReworkStages, it.Stage)
 	if !needsFix && !inRework {
 		return skip
 	}
 	if it.OnHold || slices.Contains(it.Modifiers, modHold) {
 		return authorOwnedLaneVerdict{withheldReason: contributorAdmissionReasonHeld, detail: simpleHeldHold}
 	}
+	// A live holder is on the same job the row would be offered for.
+	held := func(detail string) authorOwnedLaneVerdict {
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: detail, parkedFix: parkedFix}
+	}
 	if it.FromFork && (!it.MaintainerCanModify || !s.authorOwnedReworkItem(it) && !s.hiveAuthoredReworkItem(it)) {
 		// The push credential's limit, unchanged: no worker pushes a fork it
 		// has no right to, and no credentialed session is handed a stranger's
 		// branch. A same-repository branch was pushed by somebody who already
 		// has write access.
-		return held(simpleHeldFork)
+		// Deliberately not held(): nobody is coming for this branch, so the
+		// verdict carries no parkedFix and the row keeps asking its question.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldFork}
 	}
 	// Live holders. A lane or relay claim is marked on the row by the listing
 	// and refused by the claim itself.
@@ -112,11 +115,10 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 			return held(simpleHeldReview)
 		}
 	}
-	rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number))
-	if simpleTurnsSpent(rec, it.Head) {
-		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleHeldNotMoved}
+	if finding := s.simplePRFinding(it, claims); finding != "" {
+		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix}
 	}
-	return authorOwnedLaneVerdict{admitted: true}
+	return authorOwnedLaneVerdict{admitted: true, parkedFix: parkedFix}
 }
 
 // simpleNeedsFix reports a pull request whose current head needs a push: it
@@ -185,83 +187,107 @@ func (h *ContributeWSHub) simpleBookIssueTurn(itemKey string, now time.Time) {
 	if !ok || !ref.IsGitHubIssue() || !h.server.laneItemIsActionableIssue(ref.Repo, ref.Number) {
 		return
 	}
+	h.simpleDropDecidedTurns(itemKey)
 	h.takeLaneReworkHandout(stagelabels.Key(ref.Repo, ref.Number), "", now)
 }
 
 // simpleIssueSpent reports an issue whose worker turns are spent, or whose last
-// worker said a person has to act on it.
+// worker said there is nothing left to do or a person has to act. Only turns
+// after the last decision a person recorded count.
 func (h *ContributeWSHub) simpleIssueSpent(itemKey string, now time.Time) bool {
 	ref, ok := worksource.ParseKey(itemKey)
 	if !ok || !ref.IsGitHubIssue() {
 		return false
 	}
-	h.completedMu.Lock()
-	streak := h.noPRStreaks[itemKey]
-	verdict, asked := h.noWorkVerdicts[itemKey]
-	h.completedMu.Unlock()
-	if asked && (verdict.Blocked || verdict.NeedsDecision) && now.Sub(verdict.RecordedAt) < quarantineCooldownHours*time.Hour {
+	if _, found := h.simpleIssueFinding(itemKey, now); found {
 		return true
 	}
-	if streak.Count >= config.SimpleWorkflowMaxUnmovedTurns && now.Sub(streak.LastAt) < noPRStreakResetAfter {
+	decided := h.simpleDecidedAtKey(itemKey)
+	h.completedMu.Lock()
+	streak := h.noPRStreaks[itemKey]
+	h.completedMu.Unlock()
+	if !streak.LastAt.Before(decided) && streak.Count >= config.SimpleWorkflowMaxIssueTurns && now.Sub(streak.LastAt) < noPRStreakResetAfter {
 		return true
 	}
 	rec, _ := h.stageStoreOrShared().Get(stagelabels.Key(ref.Repo, ref.Number))
-	return simpleTurnsSpent(rec, "") && now.Sub(rec.ReworkRequeue.At) < noPRStreakResetAfter
+	return !rec.ReworkRequeue.At.Before(decided) && rec.ReworkRequeue.PushChecked && rec.ReworkRequeue.Count >= config.SimpleWorkflowMaxIssueTurns && now.Sub(rec.ReworkRequeue.At) < noPRStreakResetAfter
 }
 
-// simpleParkUnmoved sends one item whose worker turns are spent to Needs
-// decision: the needs-human label, which carries the owner's decision control,
-// and one comment with the reason. The count then starts over, so an item the
-// owner sends back is on offer again. It reports whether it wrote.
+// simpleParkUnmoved sends one item no worker can move to Needs decision: the
+// needs-human label, which carries the owner's decision control, and one
+// comment with the finding. A pull request's finding then stays on its head, so
+// it is not offered again while the label is on; an item the owner sends back
+// starts over. It reports whether it wrote.
 func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, store *stagelabels.Store, now time.Time) bool {
 	if it.Number <= 0 || it.OnHold {
 		return false
 	}
-	itemKey := worksource.Ref{Repo: it.Repo, Number: it.Number}.Key()
+	labelled := escalation.HasNeedsHumanLabel(it.Labels)
+	key := stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number)
 	switch it.Kind {
 	case "pr":
-		// The verdict the lane reads: the head still needs a push, nobody holds
-		// it, and its turns are spent. A row that already asks a person is no
-		// lane work, so only its count is left to clear.
-		if escalation.HasNeedsHumanLabel(it.Labels) {
-			store.SetReworkRequeue(stagelabels.Key(it.Repo, it.Number), stagelabels.ReworkRequeue{})
+		claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(it.Repo)
+		rec, standing := s.simpleSettlePRFinding(it, labelled, now)
+		v := s.simpleReworkLaneVerdict(it, claims)
+		if v.parkedFix != "" {
+			// The row asks its own question already: its turns still count, and
+			// once they are spent the head is pinned without a second question.
+			labelled = true
+			if v.admitted {
+				s.logParkedFix(it, v.parkedFix)
+			}
+			if v.withheldReason != completionVerdictNeedsDecision {
+				// On offer, or a worker has it: the count runs on.
+				return false
+			}
+		}
+		if v.withheldReason != completionVerdictNeedsDecision {
+			if labelled {
+				// The row asks a person already: only its count is left.
+				store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
+			}
 			return false
 		}
-		if s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()).withheldReason != completionVerdictNeedsDecision || !s.simpleReworkUnheld(it) {
+		if !s.simpleReworkUnheld(it) {
 			return false
 		}
+		if !standing {
+			// The turns are spent. Pin that to the head before the count starts
+			// over: needs-human alone does not keep a pull request that needs a
+			// push off the lanes (hivecommons/crux#222).
+			claims.recordNoWork(repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeUnmoved, Asked: labelled})
+			rec, standing = claims.noWorkAtHead(repo, it.Number, it.Head)
+		}
+		if labelled || !rec.ParkedAt.IsZero() {
+			store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
+			return false
+		}
+		if !s.parkUnmoved(ctx, it, v.detail) {
+			return false
+		}
+		store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
+		if standing {
+			claims.changeNoWork(repo, it.Number, rec, func(k string, cur clankerLaneNoWork) {
+				cur.ParkedAt = now
+				claims.noWork[k] = cur
+			})
+		}
+		return true
 	case "issue":
-		if s.contributeHub == nil || !s.contributeHub.simpleIssueSpent(itemKey, now) {
+		itemKey := worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key()
+		finding, park := s.simpleParkIssue(it, itemKey, labelled, now)
+		if !park || !s.parkUnmoved(ctx, it, finding) {
 			return false
 		}
-		if escalation.HasNeedsHumanLabel(it.Labels) {
-			s.contributeHub.simpleForgetIssueTurns(itemKey)
-			return false
+		if _, found := s.contributeHub.simpleIssueFinding(itemKey, now); found {
+			s.contributeHub.editNoWorkVerdict(itemKey, func(r *noWorkVerdictRecord) { r.ParkedAt = now })
+			s.contributeHub.simpleForgetCounts(itemKey)
+		} else {
+			s.contributeHub.simpleKeepUnmoved(itemKey, finding, now)
 		}
-		if it.Stage != stagelabels.Actionable.Number() || !s.simpleReworkUnheld(it) {
-			return false
-		}
-	default:
-		return false
+		return true
 	}
-	if detail, paused := s.repoWritesPaused(it.Repo); paused {
-		s.logger.Info("simple workflow: unmoved item not parked: repository writes paused", "repo", it.Repo, "number", it.Number, "reason", detail)
-		return false
-	}
-	// The stall fallback's own needs-human write, with this guard's reason.
-	stall := stallfallback.Stall{
-		Class: simpleUnmovedReason, Head: it.Head, Actor: stallfallback.ActorOperator, Outcome: "the owner decides what happens next",
-		Cycles: config.SimpleWorkflowMaxUnmovedTurns, Budget: config.SimpleWorkflowMaxUnmovedTurns,
-	}
-	if err := s.applyStallFallback(ctx, it, stallfallback.NeedsHuman, stall); err != nil {
-		s.logger.Warn("simple workflow: sending an unmoved item to Needs decision failed; the next sweep tries again", "repo", it.Repo, "number", it.Number, "error", err)
-		return false
-	}
-	store.SetReworkRequeue(stagelabels.Key(it.Repo, it.Number), stagelabels.ReworkRequeue{})
-	if it.Kind == "issue" {
-		s.contributeHub.simpleForgetIssueTurns(itemKey)
-	}
-	return true
+	return false
 }
 
 // simpleReworkUnheld reports that no live lane claim holds the item: a
@@ -276,16 +302,39 @@ func (s *Server) simpleReworkUnheld(it StageTrackerItem) bool {
 	return true
 }
 
-func simpleUnmovedComment() string {
-	return fmt.Sprintf("Needs decision: %s. %d worker turns in a row ended without a new commit, or the last worker said a person has to act. Approve it, send it back with a direction, or take it over; sending it back puts it on offer again.",
-		simpleUnmovedReason, config.SimpleWorkflowMaxUnmovedTurns)
+// simpleUnmovedAction is the stall fallback's own needs-human write.
+const simpleUnmovedAction = stallfallback.NeedsHuman
+
+// simpleUnmovedStall carries this guard's reason, and the finding, to it.
+func simpleUnmovedStall(it StageTrackerItem, finding string) stallfallback.Stall {
+	return stallfallback.Stall{
+		Class: simpleUnmovedReason, Head: it.Head, Actor: stallfallback.ActorOperator, Outcome: finding,
+		Cycles: config.SimpleWorkflowMaxUnmovedTurns, Budget: config.SimpleWorkflowMaxUnmovedTurns,
+	}
+}
+
+// simpleUnmovedFinding names what the spent turns did not produce.
+func simpleUnmovedFinding(missing string) string {
+	return fmt.Sprintf("%d worker turns ended here without a %s. Send it back with a direction, take it over, or close it?", config.SimpleWorkflowMaxUnmovedTurns, missing)
+}
+
+func simpleUnmovedComment(finding string) string {
+	return "Needs decision: " + simpleUnmovedReason + ". " + finding + "\n\nNo worker is offered this until you decide. Sending it back puts it on offer again."
 }
 
 // simpleForgetIssueTurns starts an issue's count over.
 func (h *ContributeWSHub) simpleForgetIssueTurns(itemKey string) {
 	h.completedMu.Lock()
-	delete(h.noPRStreaks, itemKey)
 	delete(h.noWorkVerdicts, itemKey)
+	h.completedMu.Unlock()
+	h.saveNoWorkVerdicts()
+	h.simpleForgetCounts(itemKey)
+}
+
+// simpleForgetCounts starts the counts over and keeps the worker's finding.
+func (h *ContributeWSHub) simpleForgetCounts(itemKey string) {
+	h.completedMu.Lock()
+	delete(h.noPRStreaks, itemKey)
 	delete(h.failedTasks, itemKey)
 	delete(h.consecutiveFailures, itemKey)
 	h.completedMu.Unlock()
@@ -293,6 +342,5 @@ func (h *ContributeWSHub) simpleForgetIssueTurns(itemKey string) {
 		h.stageStoreOrShared().SetReworkRequeue(stagelabels.Key(ref.Repo, ref.Number), stagelabels.ReworkRequeue{})
 	}
 	h.saveNoPRStreaks()
-	h.saveNoWorkVerdicts()
 	h.saveFailedTasks()
 }

@@ -739,9 +739,17 @@ between. Two mechanisms close that gap
   The same open delivery also **preempts a fixer already at work**
   ([#15469](https://github.com/hivecommons/hive/issues/15469)): the
   `/contribute` hub releases every in-flight contributor task on the
-  covered issue whose session is not the PR's own author, unless the PR is a contributor relay's own, opened with the hive's app token (reason
-  `preempted: open PR #N by @login already covers this issue`) and hands
-  the session other work, exactly as a claim takeover does. Before this
+  covered issue whose session is not the PR's own author, unless the PR is a contributor relay's own, opened with the hive's app token (which
+  preempts nothing), and hands the session other work, exactly as a
+  claim takeover does (reason `preempted: open PR #N by @login already
+  covers this issue`). A pull request a hive owner opened by hand — its
+  body carries no hive agent marker — releases every session on the
+  covered issue, the owner's own login included
+  ([#25982](https://github.com/hivecommons/hive/issues/25982)): on a
+  hive whose Clanker agents run under the owner's login the PR and the
+  agent session share one login, and the author exemption read the
+  owner's PR as the session's own, so the session stayed on the issue
+  and opened a second PR for it. Before this
   the ledger stopped *offering* the issue but never told the contributor
   it had dispatched nine seconds after the issue was filed, so that
   fixer finished and opened a second PR
@@ -780,7 +788,20 @@ between. Two mechanisms close that gap
   "Approved; waiting its turn" — and the 07x pass neither nudges nor adopts
   it ([#15469](https://github.com/hivecommons/hive/issues/15469): a relay
   login with no `author/*` label yet read as a person, the L4 gate refused
-  the notice, and both PRs rode the merge train). Only when the keeper is **red or stale**
+  the notice, and both PRs rode the merge train). That hold is no longer
+  only the winner rule's same-lane pick: the
+  settlement binds the merge train's same-issue claim gate too, so a pair
+  the lanes split (the hive's PR in the self lane, the relay's or a
+  person's in another) is not parked `claim-conflict` at 085 for a person
+  to re-decide — the keeper the notice named is admitted, the loser is
+  held out as the sweep's duplicate behind it whatever its gate readiness,
+  and the 07x interrupt guard reads the notice directly (once per head,
+  its remembered keeper re-checked against the keeper's live state each
+  pass so a settlement voided by its keeper closing lifts on an unchanged
+  head) when the loser's lane reason still names an older state such as
+  `check-failing`, which would otherwise nudge its relay into a fix
+  session that keeps pushing heads to a superseded PR (hivecommons/pluk#714,
+  [#26367](https://github.com/hivecommons/hive/issues/26367)). Only when the keeper is **red or stale**
   (no update for 24h — possible when its merge labels or head approval
   outweighed the loser's green on the readiness pick) **and** the losing PR
   is green does the hive ask the

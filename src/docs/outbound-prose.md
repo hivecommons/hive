@@ -88,9 +88,22 @@ rewritten: an older commit in the same push keeps its message, because the
 broker never rebases an agent's branch. The rewrite is best-effort: if the message cannot be
 read or amended, the broker logs a warning and pushes the commit unchanged. Hive squash-merges, and the squash
 commit message it writes is filtered, so the commit that lands on the default
-branch is clean either way. Hive installs no git hooks in agent workspaces
-(hooks are disabled with `core.hooksPath=/dev/null`), so this is done by the
-broker rather than a `commit-msg` hook.
+branch is clean either way. On the hub, agent workspaces have hooks disabled
+(`core.hooksPath=/dev/null`), so this is done by the broker rather than a
+`commit-msg` hook. A contributor container is the exception
+([#26730](https://github.com/hivecommons/hive/issues/26730)): it pushes
+straight to GitHub, past the hub's broker and egress proxy, so the container
+entrypoint installs `bin/lib/contributor-commit-msg.sh` as the `commit-msg`
+hook of every repository it clones from launch on (through
+`init.templateDir`, so a repository's own hooks keep working). The hook
+removes a `Co-authored-by:` naming a coding tool and every `Signed-off-by:`
+except the committer's own, and refuses a commit made as a coding tool or one
+whose only sign-off is somebody else's. It is skipped by `git commit
+--no-verify`, by a clone that existed before the container started, by a
+repository that sets its own `core.hooksPath`, and by a commit whose author
+was overridden with `git commit --author` to a coding tool (the hook only
+judges commits the committer also authored). Local mode, on the contributor's
+own machine, installs no hook.
 
 ## AI tool attribution
 
@@ -101,8 +114,9 @@ Coding CLIs credit themselves by default: Claude Code adds
 ([#20620](https://github.com/hivecommons/hive/issues/20620)).
 
 - **At the source.** Every Claude settings file hive seeds (the shared
-  `~/.claude/settings.json` interactive agents read, and both inference-agent
-  files) carries `"attribution": {"commit": "", "pr": ""}` and the older
+  `~/.claude/settings.json` interactive agents read, both inference-agent
+  files, and the contributor container's staged `~/.claude/settings.json`)
+  carries `"attribution": {"commit": "", "pr": ""}` and the older
   `"includeCoAuthoredBy": false`. Both are merged in only when absent, so an
   operator's explicit value in the file wins. A sandbox Job seeds no settings
   file, so its claude command line passes the same keys with `--settings`.
@@ -112,7 +126,9 @@ Coding CLIs credit themselves by default: Claude Code adds
   lines when the lane authored HEAD. An older outgoing lane commit that still
   carries one is fixed by replaying the outgoing commits onto the base with
   the lines removed: trees, authors, committers, dates and every other line
-  (Signed-off-by included) are kept, and the push stays a fast forward. Only
+  are kept, and the push stays a fast forward. On the lane's own commits the
+  removal includes a `Signed-off-by:` naming an AI tool; everything else
+  keeps its `Signed-off-by:`. Only
   when that is not possible (a merge in the range, a range that does not sit
   on the base, a person's commit that would have to move) is the push
   refused, naming the line to remove. Merge commits are not judged.
@@ -131,12 +147,17 @@ Coding CLIs credit themselves by default: Claude Code adds
 - **Squash merges hive performs.** The squash body hive rebuilds from the
   branch commits drops the lines.
 
-Only two kinds of line match: a `Co-authored-by:` whose name or address
+Two kinds of line always match: a `Co-authored-by:` whose name or address
 identifies an AI tool (a tool's own address such as `noreply@anthropic.com`,
 a GitHub noreply address of an AI account such as `Copilot`, or a name such as
 `Claude Opus 5.5`), and a line that is only a `Generated with <AI tool>`
-footer. A human co-author, including one named Claude or one who works at an
-AI vendor, and every `Signed-off-by:` are kept. Lines inside a closed fenced
+footer. A third kind matches only on a commit a hive lane wrote itself, not on
+a person's commit and not in a squash message: a `Signed-off-by:` naming an
+AI tool, which the push broker removes and the egress proxy refuses
+([#26730](https://github.com/hivecommons/hive/issues/26730)). A tool cannot
+certify the DCO, and the lane's own sign-off stays. A human co-author,
+including one named Claude or one who works at an
+AI vendor, and every other `Signed-off-by:` are kept. Lines inside a closed fenced
 code block or a blockquote are quoted content and are left alone. Commits
 already on a forge are never rewritten, and a merge hive does not compose
 (a squash GitHub or Prow composes, or a merge or rebase that lands the branch

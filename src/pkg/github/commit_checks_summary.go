@@ -62,11 +62,31 @@ func SummarizeCommitChecksRequired(ctx context.Context, client *gh.Client, owner
 	if err != nil {
 		return CommitChecksSummary{}, err
 	}
-	out := summarizeChecks(statuses, runs)
+	counted := statuses
+	if len(required) > 0 && !required[prowLgtmStatusContext] {
+		counted = withoutPendingProwLgtm(statuses)
+	}
+	out := summarizeChecks(counted, runs)
 	if len(required) > 0 {
 		out.MissingRequired = summarizeRequiredChecks(statuses, runs, required).Missing
 	}
 	return out, nil
+}
+
+// withoutPendingProwLgtm drops a pending prow/lgtm status. Prow's
+// commit-bound lgtm keeps it pending until a person comments /lgtm on this
+// head, so nothing is running and waiting does not finish it. The caller
+// uses it only when prow/lgtm is known not to be a required check. Every
+// other state, and every other context, is kept.
+func withoutPendingProwLgtm(statuses []*gh.RepoStatus) []*gh.RepoStatus {
+	out := make([]*gh.RepoStatus, 0, len(statuses))
+	for _, s := range statuses {
+		if strings.TrimSpace(s.GetContext()) == prowLgtmStatusContext && s.GetState() == "pending" {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // PRRedChecks names the red gating checks on a PR's current head. A merge

@@ -60,7 +60,7 @@ func TestClaimsEscalationThreshold(t *testing.T) {
 func TestClaimsConfigEffectiveTTLsAndValidate(t *testing.T) {
 	var c ClaimsConfig
 	h, a, ct, m := c.EffectiveTTLs()
-	if h != 4*time.Hour || a != 2*time.Hour || ct != 30*time.Minute || m != 24*time.Hour {
+	if h != 4*time.Hour || a != 2*time.Hour || ct != 15*time.Minute || m != 24*time.Hour {
 		t.Fatalf("zero config effective TTLs = %v %v %v %v", h, a, ct, m)
 	}
 	c.TTLS = 3600

@@ -101,9 +101,9 @@ func TestSimpleWorkflowOffersPullRequests(t *testing.T) {
 	}
 }
 
-// A recorded nothing-to-push or superseded report withholds the head in
-// detailed mode only.
-func TestSimpleWorkflowIgnoresNoWorkReports(t *testing.T) {
+// A recorded nothing-to-push or superseded report withholds the head in both
+// modes; in simple mode it asks the owner (worker_finding_test.go).
+func TestSimpleWorkflowNoWorkReports(t *testing.T) {
 	s, _ := hiveReworkTestServer(t, nil)
 	for outcome, reason := range map[string]string{
 		clankerLaneOutcomeNoWorkNeeded: withheldReasonPRNoWorkNeeded,
@@ -112,16 +112,11 @@ func TestSimpleWorkflowIgnoresNoWorkReports(t *testing.T) {
 		if !s.clankerLaneClaims().recordNoWork(oneFixerRepo, oneFixerPR, clankerLaneNoWork{HeadSHA: "aaa", Outcome: outcome}) {
 			t.Fatal("no record")
 		}
-		verdict := func() authorOwnedLaneVerdict {
-			return s.authorOwnedReworkLaneVerdict(simplePR(nil), "scanner", s.stageTrackerPresence(), s.clankerLaneClaims())
-		}
-		simpleMode(s, false)
-		if v := verdict(); v.withheldReason != reason {
-			t.Fatalf("detailed %s = %+v, want %s", outcome, v, reason)
-		}
-		simpleMode(s, true)
-		if v := verdict(); !v.admitted {
-			t.Fatalf("simple %s = %+v, want offered", outcome, v)
+		for simple, want := range map[bool]string{false: reason, true: completionVerdictNeedsDecision} {
+			simpleMode(s, simple)
+			if v := s.authorOwnedReworkLaneVerdict(simplePR(nil), "scanner", s.stageTrackerPresence(), s.clankerLaneClaims()); v.withheldReason != want {
+				t.Fatalf("simple=%v %s = %+v, want %s", simple, outcome, v, want)
+			}
 		}
 	}
 }
@@ -189,6 +184,10 @@ func TestSimpleWorkflowIssueCooldowns(t *testing.T) {
 		t.Fatalf("detailed holds (completion, no-work, failure, reclaim) = %v, want all", got)
 	}
 	simpleMode(s, true)
+	if got := holds(); !slices.Equal(got, []bool{false, false, true, false}) {
+		t.Fatalf("simple holds (completion, no-work, failure, reclaim) = %v, want only the worker's standing report", got)
+	}
+	hub.clearNoWorkVerdict("acme/repo", 1)
 	if got := holds(); slices.Contains(got, true) {
 		t.Fatalf("simple holds (completion, no-work, failure, reclaim) = %v, want none", got)
 	}
@@ -303,6 +302,10 @@ func TestSimpleWorkflowParksWhatWorkersCannotMove(t *testing.T) {
 	if sweep(); !slices.Equal(fake.record(), []string{"labels", "comment"}) {
 		t.Fatalf("writes = %v, want the needs-human label and one comment", fake.record())
 	}
+	it.Labels = []string{"needs-human"}
+	sweep()
+	it.Labels = nil
+	sweep()
 	if v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()); !v.admitted {
 		t.Fatalf("sent back = %+v, want it on offer again", v)
 	}
@@ -329,7 +332,7 @@ func TestSimpleWorkflowCountsLaneClaims(t *testing.T) {
 		}
 		if rec := roleWorkPost(t, s, "/api/contribute/role-work/release", oneFixerFarm, map[string]any{
 			"role": "scanner", "repo": oneFixerRepo, "number": oneFixerPR, "instance": oneFixerWorker,
-			"outcome": clankerLaneOutcomeNoWorkNeeded, "reason": clankerLaneReleaseNoHead,
+			"outcome": "completed", "reason": clankerLaneReleaseNoHead,
 		}); rec.Code != http.StatusOK {
 			t.Fatalf("turn %d: release = %d %s", turn, rec.Code, rec.Body.String())
 		}
@@ -368,5 +371,24 @@ func TestHubSettingsWorkflowMode(t *testing.T) {
 	}
 	if !deps.Config.Hub.SimpleWorkflow() {
 		t.Fatal("a rejected PUT changed the mode")
+	}
+}
+
+func TestHubSettingsSimpleParkedFix(t *testing.T) {
+	s, deps := apiServer(t)
+	if settings, _ := hubSettingsFromGet(t, s); settings["simple_parked_fix"] != false {
+		t.Fatalf("detailed mode = %v, want false: the setting belongs to the simple workflow", settings["simple_parked_fix"])
+	}
+	if rec := doPut(s, governorHubPath, map[string]any{"workflow_mode": config.WorkflowModeSimple}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	if settings, _ := hubSettingsFromGet(t, s); settings["simple_parked_fix"] != true {
+		t.Fatalf("simple mode default = %v, want true", settings["simple_parked_fix"])
+	}
+	if rec := doPut(s, governorHubPath, map[string]any{"simple_parked_fix": false}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	if deps.Config.Hub.SimpleParkedFixEnabled() || !deps.Config.Hub.SimpleWorkflow() {
+		t.Fatalf("stored %v, want off with the mode unchanged", deps.Config.Hub.SimpleParkedFix)
 	}
 }

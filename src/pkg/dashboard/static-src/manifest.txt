@@ -133,13 +133,17 @@ js/actor-card.js
 js/tracker-motion.js
 js/tracker-filter.js
 js/tracker-filter-state.js
+js/tracker-pr-group.js
 js/nav-count-delta.js
 js/tracker-preparation.js
+js/tracker-sort-progress.js
+js/tracker-sort-starred.js
 js/tracker-native-queue.js
 js/tracker-integration-execution.js
 js/tracker-filter-render.js
 js/tracker-filter-fetch.js
 js/tracker-actions.js
+js/tracker-decision-mark.js
 js/tracker-human-gate.js
 js/tracker-gate-truth.js
 js/tracker-merged.js

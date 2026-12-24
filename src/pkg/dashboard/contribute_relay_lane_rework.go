@@ -306,6 +306,9 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			continue
 		}
 		head := nonEmpty(strings.TrimSpace(row.HeadSHA), rec.NudgeHead)
+		if h.simpleWorkflow() {
+			rec.ReworkRequeue = h.simpleCountSinceDecision(stagelabels.Key(repo, row.Number), rec.ReworkRequeue)
+		}
 		if why := h.laneReworkHandoutRefusal(rec.ReworkRequeue, head, now); why != "" {
 			filtered[why]++
 			continue
@@ -317,6 +320,14 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			Cause:    fixqueue.Cause{Check: firstOf(checks), Signature: rec.Reason},
 			Summary:  strings.Join(append(checks, asks...), "; "),
 			Author:   author,
+		}
+		// A parked row's recorded reason is the person's question, never the
+		// worker's job.
+		switch {
+		case row.RebaseOnly:
+			item.Cause.Check, item.Summary = "", rebaseOnlyAsk
+		case row.CIOnly:
+			item.Cause.Check, item.Summary = "", ciOnlyAsk
 		}
 		if _, cached := h.fixCachedPushAccess(login, repo, row.Number); !cached && h.fixPushAccessHook == nil {
 			if accessReads >= laneReworkMaxAccessReads {
@@ -430,6 +441,9 @@ func (h *ContributeWSHub) takeLaneReworkHandout(key, head string, now time.Time)
 		return filterReworkNoRecord
 	}
 	st := rec.ReworkRequeue
+	if h.simpleWorkflow() {
+		st = h.simpleCountSinceDecision(key, st)
+	}
 	if why := h.laneReworkHandoutRefusal(st, head, now); why != "" {
 		return why
 	}

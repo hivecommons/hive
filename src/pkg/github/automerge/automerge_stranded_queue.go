@@ -163,7 +163,15 @@ func (c *Engine) addStrandedQueueTurns(targets SweepTargets, owner, repo string,
 		}
 		front, ok := queuedBehindFront(rec.Reason)
 		if !ok {
-			continue
+			// A pull request in no other's train waits for the slot itself:
+			// it is stranded once nobody holds one.
+			if rec.Reason != basePreparationSlotsInUse && rec.Reason != basePreparationGitHubCurrent {
+				continue
+			}
+			snapshot, err := c.preparationStore().ownerSnapshot(preparationKey(owner, repo, pr.GetBase().GetRef()))
+			if err != nil || snapshot.Owner.Number != 0 {
+				continue
+			}
 		}
 		if open[front] {
 			snapshot, err := c.preparationStore().ownerSnapshot(preparationKey(owner, repo, pr.GetBase().GetRef()))

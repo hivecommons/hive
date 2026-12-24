@@ -1149,6 +1149,7 @@ so the reason text can change without breaking them.
 | `open_for_discussion` | `DECIDE` |
 | `untrusted_reporter` | `ADMIT` |
 | `decided_not_admitted`, `agent_finding_not_admitted`, `person_issue_not_admitted` | `ADMIT` |
+| `issue_churn` | `DECIDE` |
 | `reporter_confirmation_stale` | `CLOSE` |
 | `verified_done` | `CLOSE` |
 | `cited_lines_gone` | `CLOSE` |
@@ -1238,7 +1239,7 @@ approval that releases their hold.
 | Issue the issue filter refuses that an open or held PR of any author closes (GitHub closing reference), unless the TRIAGE row above applies first | Not yours — "Waits on PR #N, which closes it"; none of the filter's `ADMIT` rows apply, and the ask comes back if the PR closes unmerged | same | same | same |
 | `blocked` with an open GitHub blocked-by link | Not yours — waiting on the linked item | same | same | same |
 | Actionable `blocked` issue with no blocked-by link recorded | As the unclaimed row until it has had no activity for the stale period, then Yours — `REVIEW` (`blocked_unexplained`: name the blocker or lift the label). Held and filtered issues keep their earlier row: their links are not read | same | same | same |
-| `blocked` issue whose marker is an owner action (filtered `blocked owner-action: <reason>`) | Yours — `REVIEW` (`blocked_owner_action`, with the marker's reason line): the step is a person's alone, the row reads Needs human and its popover offers no `Let hive decide` | same | same | same |
+| `blocked` issue whose marker is an owner action (filtered `blocked owner-action: <reason>`) | Yours — `REVIEW` (`blocked_owner_action`, with the marker's reason line): the step is a person's alone, the row reads Needs human and its popover offers `Let hive decide`, which answers with the step the issue waits for and never lifts the block; the row then offers **Unblock** (lifts `blocked`) and **Put on hold** | same | same | same |
 | `Epic` · `2-discussing` · `needs-triage` on an issue | As the unclaimed row — still in the agent queue | same | same | same |
 | PR with a label that puts it in the Gated band (`needs-decision`, `2-discussing`, `needs-direction`, `needs-spec`, a renamed parking label, or a configured waiting label), no `needs-human`, unheld | Yours — `DECIDE` (`needs-decision`, `2-discussing`) / `STEER` / `SPEC` with the parking reason codes; any other gate label `REVIEW` (`pr_gate_label`) | same | same | same |
 | Non-draft, unheld PR (not this hive's App, agents or a contributor agent, not hive-attributed; the stage pass vetted the author as another bot before it wrote the reason, so a trusted bot or a machine user's login counts too) with no `needs-human`, `hold`, `do-not-merge` or `needs-rebase` label, no conflict and no required check reported red, whose stage record is at `stage/085-needs-decision` for its current head with reason `bot-author:optional-red:<check>` (the stage pass's park of a bot's PR that only a person merges, red only on failed checks the base does not require; see [stage-labels.md](labels-and-control-signals/stage-labels.md)) | Yours, `DECIDE` (`bot_pr_optional_red`: "Only the non-required check `<check>` is red; this PR needs a person to merge it, the merge-request relay refuses a PR with any failed check, and the hive won't fix a bot's branch. Merge it by hand if the failure is acceptable, or close or hold the update."). It is read from the stage record, never from the raw CI facts, so a bot's PR the lanes merge on their own is never in the inbox for it, and another 085 reason keeps its own row. It is decided ahead of the gate labels and stays the same while the park stands, check re-runs on that head included. Before, such a PR was `hand_merge_required` only while the check re-ran: where `auto_merge.required_checks` is not declared the merge classifier files a red head as CI failing, so the row left the inbox each time the check went red ([projectbluefin/dakota-iso#417](https://github.com/projectbluefin/dakota-iso/pull/417)) | same | same | same |
@@ -1282,7 +1283,9 @@ has had no activity for the stale period, then `CLOSE`
 closes → Not yours ("Waits on PR #N, which closes it"); otherwise one that carries
 `approved-direction` → `ADMIT` (`decided_not_admitted`), that an agent filed
 → `ADMIT` (`agent_finding_not_admitted`), or that a person filed → `ADMIT`
-(`person_issue_not_admitted`); (10) for a pull request with a hold, the hold sources decide and no
+(`person_issue_not_admitted`); (9c) an issue the admission ladder withholds for issue
+churn (several PRs merged or closed on it) → `DECIDE` (`issue_churn`: close it if it is
+done, or give it back to agents); (10) for a pull request with a hold, the hold sources decide and no
 later row applies; for any other pull request, the PR rows of the table; (11)
 otherwise Not yours. The safety net then applies
 only to items that came out Not yours, and never to an issue labelled `epic`,

@@ -277,7 +277,14 @@ type noWorkVerdictRecord struct {
 	Blocked               bool      `json:"blocked,omitempty"`
 	WrongBase             bool      `json:"wrong_base,omitempty"`
 	OwnerAction           bool      `json:"owner_action,omitempty"`
-	TargetBranch          string    `json:"target_branch,omitempty"`
+	// ParkedAt is when the hive asked the owner about this verdict; Asked is
+	// set once needs-human was seen on the issue (worker_finding.go).
+	ParkedAt time.Time `json:"parked_at,omitzero"`
+	Asked    bool      `json:"asked,omitempty"`
+	// Unmoved marks a record the hive wrote itself: the issue's turns were
+	// spent, and Reason is the sentence the owner reads.
+	Unmoved      bool   `json:"unmoved,omitempty"`
+	TargetBranch string `json:"target_branch,omitempty"`
 }
 
 // suppressWindow is how long, from RecordedAt, this verdict withholds the
@@ -317,7 +324,7 @@ func (h *ContributeWSHub) loadNoWorkVerdicts() {
 		}
 		// Drop entries already past their own suppression window so a stale
 		// verdict is never resurrected across a restart.
-		if time.Since(rec.RecordedAt) >= rec.suppressWindow() {
+		if h.verdictLapsed(rec, time.Now()) {
 			continue
 		}
 		if h.noWorkVerdicts != nil {
@@ -331,7 +338,7 @@ func (h *ContributeWSHub) saveNoWorkVerdicts() {
 	saveContributorLedger(h, &h.noWorkVerdictsSaveMu, h.noWorkVerdictsPath, func() map[string]noWorkVerdictRecord {
 		saved := make(map[string]noWorkVerdictRecord, len(h.noWorkVerdicts))
 		for k, rec := range h.noWorkVerdicts {
-			if time.Since(rec.RecordedAt) >= rec.suppressWindow() {
+			if h.verdictLapsed(rec, time.Now()) {
 				continue
 			}
 			saved[k] = rec
@@ -980,6 +987,7 @@ func (h *ContributeWSHub) markTaskCompletedVerdictKeySignal(key string, prURL, v
 	// escalation below. Read before taking completedMu: it walks server config,
 	// which the lock has no business covering.
 	withPRCooldown := h.configuredWithPRCooldown()
+	h.simpleDropDecidedTurns(key)
 	evidenceLess := isEvidenceLessCompletion(prURL, verdict, signal)
 	h.completedMu.Lock()
 	var cooldown time.Duration
@@ -1158,6 +1166,7 @@ func (h *ContributeWSHub) markIdleNoPRCompletionFor(identity, account, key, repo
 		return
 	}
 	withPRCooldown := h.configuredWithPRCooldown()
+	h.simpleDropDecidedTurns(key)
 	evidenceLess := isEvidenceLessCompletion("", completionVerdictIdle, signal)
 	now := time.Now()
 	cooldown := failedTaskCooldownMinutes * time.Minute

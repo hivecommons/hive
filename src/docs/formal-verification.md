@@ -126,3 +126,20 @@ and start a fresh model.
   (an accepted availability-over-consistency tradeoff) and the pre-fix
   #25952 counterexample (a claim surviving its item's close). Filed from
   [#26019](https://github.com/hivecommons/hive/issues/26019).
+- `src/formal/stage-engine/` models the central stage engine's write path
+  (ADR-0025): the state machine a Decision travels between derivation and
+  the `stage/*` label — the shadow-mode pause, the same-head reversal
+  guard (#16881), the per-head transition dampener (#16980), the
+  stage-label debounce (#22943), the terminal bypass, and the stage
+  store's cross-process merge across a hosted-spoke rolling update
+  (#26008). It pins six invariants — shadow moves nothing, a terminal
+  decision lands on the first pass that sees it, the dampener's per-head
+  oscillation bound, a written same-head reversal is window-separated, a
+  held move is written only after its debounce window, and a pod's save
+  never drops the peer pod's newer persisted record — and its
+  expected-fail rows preserve four pre-fix witnesses (the shadow-writing
+  legacy comparator, and the guards before #16881, #16980 and #22943)
+  plus the pre-#26008 lost update (#25959) and one accepted tradeoff: the
+  no-lock merge race on volumes where the flock cannot be taken. The
+  second half of [#26019](https://github.com/hivecommons/hive/issues/26019),
+  after the claim-store model soaked.

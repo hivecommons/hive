@@ -698,27 +698,56 @@ Hard rules:
   a branch this hive did not author. The hive records the result on the forge.
 - When Source is rework_author_owned, the item is a pull request in rework
   (the Stage line says which: stage/072-returned-to-contributor, or
-  stage/070-fixing for a pull request the hive opened itself): push the fix
-  to that pull request's own head branch, address the conflict, review or CI
-  reason it waits on, and do not open a second pull request for the same
-  work. Add commits on top of the branch; never force-push it.
+  stage/070-fixing for a pull request the hive opened itself). What you do
+  depends on whether you may push to its head branch:
+  - You may push when this identity can write the branch and the rules you
+    follow let it commit there. Then do the work it came back for (rebase onto
+    the base when it conflicts, address the review or CI reason), push to that
+    pull request's own head branch, and do not open a second pull request for
+    the same work. Add commits on top of the branch; never force-push it.
+  - When you may not push (a fork this identity cannot write, a protected
+    branch, or a rule that leaves the branch to its author), push nothing and
+    open no pull request. Read the pull request's comments first: if one
+    starts with the marker <!-- hive:rework-not-writable head=SHA --> for the
+    pull request's current head SHA AND was written by this contributor
+    identity (check the comment's author; a marker from anyone else is not
+    yours and does not count), post nothing at all. Otherwise post
+    exactly ONE comment that starts with that marker line (the full head SHA
+    in place of SHA) and says in a few sentences what is still owed on this
+    head and that this hive could not push it. Never post a second comment on
+    the same head, and never repeat proposed patches an earlier comment
+    already carries. Then write `not_writable` and a short sentence naming
+    what is still owed to the Outcome file named above and stop: the hive
+    takes the item off the lane and asks the owner with that sentence, so it
+    stops offering this head to workers that cannot act on it.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
-  out of scope), say so in your exit message instead of forcing a change.
+  out of scope), report that instead of forcing a change.
 - If gh pr create is refused because an open pull request already closes this
   issue (reason=issue_covered_by_open_pr), another worker got there first: do
   not retry, do not open the pull request another way and do not push to that
   pull request. Stop; the worker records the outcome.
-- If the item is a pull request with nothing left to push, do not exit as a
-  silent no-op and do not close it: write ONE line to the Outcome file named
-  above and stop.
+- When you can do nothing with the item, do not exit as a silent no-op: write
+  ONE line to the Outcome file named above and stop. The hive then asks the
+  owner with your sentence and stops offering the item until something changes,
+  so write that sentence for a reader who has not seen this turn.
+  For a pull request:
     superseded <owner/repo>#<n>    its change already landed through that
-                                   MERGED pull request (same base branch)
+                                   MERGED pull request (same base branch).
+                                   Check EVERY commit of the branch against the
+                                   base tip, not only the merge message; if one
+                                   is missing, it is not superseded
+    not_writable <what is owed>    it still needs a push and you may not push
+                                   to its branch
     no_work_needed <one-line why>  it needs no change at its current head
+  For an issue:
+    no_work_needed <one-line why>  nothing is left to do; name the merged pull
+                                   request that did it
+    blocked <one-line why>         the next step is a person's or is outside
+                                   this repository
   The hive verifies a superseded report itself, then closes the pull request
-  or asks the owner once; either line stops the hive offering this head to
-  another worker until the head moves.
+  or asks the owner once.
 - Do not invent evidence: if you cannot verify something, say so.
 
 When the pull request is open (or its head is pushed for rework), or you have
@@ -775,10 +804,12 @@ stop_agent() {
 }
 
 # read_turn_outcome reads the one line the agent may leave in OUTCOME_FILE
-# and sets TURN_OUTCOME (completed, superseded or no_work_needed) and
-# TURN_OUTCOME_ARG (the superseding pull request, or the reason). Anything
-# else in the file, including `superseded` with nothing named, is an ordinary
-# completed turn: the hub acts only on an outcome it can check.
+# and sets TURN_OUTCOME (completed, superseded, no_work_needed, not_writable,
+# blocked or an adjudicator's verdict), TURN_OUTCOME_ARG (the superseding
+# pull request, the reason or the verdict's evidence) and, for a hand-off,
+# TURN_OUTCOME_STEP (its next step). Anything else in the file, including
+# `superseded` with nothing named, is an ordinary completed turn: the hub acts
+# only on an outcome it can check.
 read_turn_outcome() {
   local line="" word rest
   TURN_OUTCOME="completed"
@@ -797,8 +828,8 @@ read_turn_outcome() {
       TURN_OUTCOME="superseded"
       TURN_OUTCOME_ARG="${rest%% *}"
       ;;
-    no_work_needed)
-      TURN_OUTCOME="no_work_needed"
+    no_work_needed|not_writable|blocked)
+      TURN_OUTCOME="$word"
       TURN_OUTCOME_ARG="$rest"
       ;;
     # An adjudicator's verdict. A verdict with no evidence, or a hand-off
@@ -880,7 +911,7 @@ release_claim() { # <repo> <number> <outcome> [outcome-arg] [next-step]
   CURRENT_NUMBER=""
   case "$outcome" in
     superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" ;;
-    no_work_needed) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
+    no_work_needed|not_writable|blocked) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
     covered) lane_claims_release "$repo" "$number" "$outcome" "" "an open pull request already closes this issue: $arg" ;;
     # An adjudication verdict: the hive records it on the pull request before
     # it frees the claim.
@@ -1176,6 +1207,7 @@ one_cycle() {
   start_renewer "$chosen_repo" "$chosen_number" "$hub_claimed" "$renew_sec"
 
   local turn_rc=0
+  # An outcome an earlier turn left must never speak for this one.
   rm -f "$OUTCOME_FILE" 2>/dev/null || true
   prepare_cover_check "$chosen_repo" "$chosen_number" "$chosen_source"
   local turn_prompt
@@ -1184,6 +1216,7 @@ one_cycle() {
     turn_prompt+=$'\n\n'"$(clanker_broker_scanner_prompt_note)"
   fi
   run_agent "$turn_prompt" || turn_rc=$?
+  read_turn_outcome
 
   stop_renewer
   # The turn is over: report idle from the next beat on.
@@ -1201,7 +1234,6 @@ one_cycle() {
     return 0
   fi
   if [[ "$turn_rc" == "0" ]]; then
-    read_turn_outcome
     log "finished $chosen_repo#$chosen_number (outcome=$TURN_OUTCOME${TURN_OUTCOME_ARG:+: $TURN_OUTCOME_ARG})"
     release_claim "$chosen_repo" "$chosen_number" "$TURN_OUTCOME" "$TURN_OUTCOME_ARG" "$TURN_OUTCOME_STEP"
     return 0

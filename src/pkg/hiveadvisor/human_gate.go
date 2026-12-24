@@ -92,6 +92,10 @@ var gateReasons = map[string]gateReason{
 	// not reported (hivecommons/hive#23468).
 	"review_answered_required_check_missing": {"whose review a person answered but a required check has not reported", "reconcile the missing required checks in %s"},
 	"hive_capability_gap":                    {"delegated decision blocked by a hive capability gap", "address the hive capability gaps in %s"},
+	// An issue the admission ladder withholds because several PRs already
+	// merged or closed on it (#7995): what is left is a maintainer's call,
+	// so the row offers close or hand it back (hivecommons/hive#26501).
+	"issue_churn": {"with several PRs already merged or closed on them", "close the finished churned issues in %s, or give them back to agents"},
 }
 
 // review_decision_required splits by the rule GitHub is waiting on

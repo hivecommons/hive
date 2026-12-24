@@ -22,7 +22,7 @@ func TestBrokerStripsAIAttributionFromHeadCommit(t *testing.T) {
 	t.Setenv(prosefilter.AIAttributionEnv, "")
 	dir := initRepo(t)
 	commitWithMessage(t, dir, "fix: a\n\nWhy.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n"+
-		testSignoff+humanTrailerForTest+"\n"+claudeTrailerForTest+"\n")
+		testSignoff+humanTrailerForTest+"\nSigned-off-by: Claude Code <noreply@anthropic.com>\n"+claudeTrailerForTest+"\n")
 	before := strings.TrimSpace(runGitOutput(t, dir, "rev-parse", "HEAD"))
 	r := &recordingRunner{}
 	res, err := (&Broker{Workspace: dir, Branch: "work", Repo: "hivecommons/hive", Minter: fakeMinter{"ghs_pushbroker"}, Runner: r}).Run(context.Background())
@@ -99,7 +99,7 @@ func TestBrokerRefusesWhenReplayIsNotPossible(t *testing.T) {
 	if err == nil || res.Pushed || r.argsOnPush != nil {
 		t.Fatalf("Run = %+v, %v; want the push refused", res, err)
 	}
-	for _, want := range []string{"AI tool attribution", "Co-Authored-By: Claude Opus 5.5", "could not rewrite it", "keep the Signed-off-by"} {
+	for _, want := range []string{"AI tool attribution", "Co-Authored-By: Claude Opus 5.5", "could not rewrite it", "keep the lane's own Signed-off-by"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %q must mention %q", err, want)
 		}
