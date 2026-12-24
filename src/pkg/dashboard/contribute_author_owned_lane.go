@@ -129,6 +129,7 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 			item.Title = parkedFixTitle(verdict.parkedFix, it.Title)
 			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
 		}
+		item.reworkAsk = laneReworkAsk(it)
 		item.BaseOnly = baseOnlyLast && stageTrackerReworkDefects(it).baseOnly()
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
