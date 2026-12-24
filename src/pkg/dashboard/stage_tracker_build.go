@@ -494,6 +494,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if len(it.LinkedPRs) == 0 {
 			it.LastIdle = s.stageTrackerLastIdle(qualifyRepo(repoName), issue.Number)
 		}
+		decided := s.stageTrackerApplyRecordedDecision(&it, rec, ok, qualifyRepo(repoName))
 		if slices.Contains(it.Modifiers, modNeedsHuman) || it.Stage == stagelabels.IssueNeedsDecision.Number() {
 			it.Blocker = stageTrackerBlockerFor(repoName, issue.Number)
 		}
@@ -525,9 +526,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		if advisory == nil {
 			stageTrackerApplyFiledForHelp(&it, issue, cfg, status, qualifyRepo)
-			stageTrackerApplyIssueChurn(&it, churnStash, qualifyRepo(repoName))
+			if !decided {
+				stageTrackerApplyIssueChurn(&it, churnStash, qualifyRepo(repoName))
+			}
 		}
-		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
+		if !decided || stageTrackerFiledForHelpStuckReason(it) != "" {
+			it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
+		}
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		applyStageTrackerAdvisory(&it, advisory)
 		add(it)

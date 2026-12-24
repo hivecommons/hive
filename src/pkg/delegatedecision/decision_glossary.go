@@ -143,6 +143,8 @@ var glossary = []GlossaryEntry{
 		Detail: "The blocker is a missing GitHub App permission (for example `workflows`). Approving a direction would only re-apply needs-human, so the park stays until the owner grants the permission or a person applies the change. A claim that workflow files cannot be pushed is not a gap when the hive checked that it can push them in that repository: the App installation grants `workflows: write` and an enabled lane whose token carries it serves the repository."},
 	{Slug: "review-backlog", Kind: GlossaryRule, Plain: "the PR closed without merging, so the issue stays open",
 		Detail: "The fixing PR closed unmerged; the issue stays open and is re-triaged rather than auto-closed."},
+	{Slug: RuleVerifiedDone, Kind: GlossaryRule, Plain: "the hive had already verified the issue is done; closed as completed",
+		Detail: "The hive verified this issue is done but had not closed it, and the row asked whether to. The hive closed it as completed; reopen it if work remains."},
 	{Slug: "flaky-test", Kind: GlossaryRule, Plain: "a flaky test, quarantined with a retry",
 		Detail: "The failure is a flaky test: it is quarantined with a retry and a separate deflake task is filed, so it blocks nothing."},
 	{Slug: "ci-ratchet", Kind: GlossaryRule, Plain: "a CI hygiene gate, landed as a ratchet",

@@ -108,7 +108,7 @@ func (c *Client) recordLiftedParkDecision(ctx context.Context, displayRepo, owne
 	actor := safeGetLogin(candidate.GetUser())
 	decision := unparkCommandDecisionText(command)
 	reply := renderLiftedParkDecisionReply(actor, decision, c.unparkIssueFilterNote(labels, nil))
-	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
+	if err := c.postIssueDecisionReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
 		return false, err
 	}
 	notifyItemRefresh(owner+"/"+repo, number, false)

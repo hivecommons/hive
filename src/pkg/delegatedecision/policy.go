@@ -152,6 +152,15 @@ const (
 	RuleAdvisoryInProgress = "advisory-in-progress"
 )
 
+// Verified-done rule name (#26500): not an advisory rule — the pending
+// question is whether to close an issue the hive already verified as done,
+// so the delegate closes it instead of answering the issue body's options.
+const (
+	// RuleVerifiedDone: the row asks whether to close an issue the hive
+	// already verified as done; the delegate closes it as completed.
+	RuleVerifiedDone = "verified-done"
+)
+
 // Mid-flight rule names (hivecommons/hive#18889): a head whose checks have
 // not finished is not a head the delegate may release.
 const (
@@ -230,6 +239,9 @@ type Input struct {
 	// one that text recommends, "" when it names none.
 	Options           []Option
 	RecommendedOption string
+	// VerifiedDone: the question pending on the issue is "the hive verified
+	// this is done, close it?". It is answered before the body's options.
+	VerifiedDone bool
 	// SignOffQuestion: the caller classified Question as a policy sign-off
 	// using the reviewer's wording and the head's changed files. Scope and
 	// follow-up questions remain eligible for the superseder auto-decision.
@@ -771,6 +783,14 @@ func decideIssue(in Input) Decision {
 			Verdict: VerdictCloseDuplicate, Rule: "dedupe", Text: text,
 			Rationale: fmt.Sprintf("the older issue #%d already tracks this; one thread keeps the work moving", target),
 			Actions:   []Action{{Kind: ActionCloseDuplicate, Target: target, Text: text}},
+		}
+	}
+	if in.VerifiedDone {
+		text := "close " + ref + ": the hive verified it is done"
+		return Decision{
+			Verdict: VerdictClose, Rule: RuleVerifiedDone, Text: text,
+			Rationale: "the pending question is whether to close an issue the hive verified as done, not which of its options to build",
+			Actions:   []Action{{Kind: ActionCloseCompleted, Text: text}},
 		}
 	}
 	if in.BlockedOnPRClosed || blockedOnPRRE.MatchString(in.text()) && strings.Contains(strings.ToLower(in.text()), "unmerged") {

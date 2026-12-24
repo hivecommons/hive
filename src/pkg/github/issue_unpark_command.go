@@ -1033,7 +1033,7 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	if command.treatedAsDecision {
 		reply += "\n\n" + unparkApproveAsDecisionNote
 	}
-	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
+	if err := c.postIssueDecisionReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
 		return false, err
 	}
 	if menu.releaseStep != nil {
@@ -1249,7 +1249,7 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 	if command.treatedAsDecision {
 		reply += "\n\n" + unparkApproveAsDecisionNote
 	}
-	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
+	if err := c.postIssueDecisionReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
 		return false, err
 	}
 	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: decision, CommentURL: candidate.GetHTMLURL()}
@@ -1484,6 +1484,16 @@ func hasIssueParkingLabel(labels []string) bool {
 	}
 	return false
 }
+
+// IsAcceptedDecisionReply reports whether body is the hive's reply recording
+// a person's decision on an item it un-parked.
+func IsAcceptedDecisionReply(body string) bool {
+	return strings.Contains(body, unparkAcceptedMarker)
+}
+
+// IssueHasParkingLabel is hasIssueParkingLabel for the dashboard's decision
+// paths.
+func IssueHasParkingLabel(labels []string) bool { return hasIssueParkingLabel(labels) }
 
 // clearIssueParkingLabels removes the removable (non-stage) parking labels
 // the issue actually carries, under the built-in or the configured
@@ -2309,6 +2319,20 @@ func (c *Client) postUnparkReply(ctx context.Context, owner, repo string, number
 		return fmt.Errorf("replying to unpark command on %s/%s#%d: %w", owner, repo, number, err)
 	}
 	c.learnSelfLogin(created)
+	return nil
+}
+
+// postIssueDecisionReply posts the accepted reply that records a person's
+// decision on an issue and books it on the issue's stage record at once. The
+// stage sweep reads the same reply back, but only on the next enumeration,
+// and until then the board kept asking a question that was just answered.
+func (c *Client) postIssueDecisionReply(ctx context.Context, owner, repo string, number int, commentID int64, body string) error {
+	if err := c.postUnparkReply(ctx, owner, repo, number, commentID, body); err != nil {
+		return err
+	}
+	if extractUnparkAcceptedDecision(body) != "" {
+		stagelabels.Shared().NoteDirection(stagelabels.Key(owner+"/"+repo, number), time.Now(), false)
+	}
 	return nil
 }
 

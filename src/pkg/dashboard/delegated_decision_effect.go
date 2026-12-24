@@ -134,6 +134,61 @@ func reparkFromEvents(events []ghpkg.IssueEvent) (delegatedRepark, bool) {
 	return out, !out.At.IsZero()
 }
 
+// delegatedParkedAgain reports an issue parked again after prior, read from
+// its comments: the reply that lifted a park was posted since, and a park
+// label is on the issue now. It answers when the timeline cannot be read or
+// does not show the label going back on (hivecommons/hive#26271, re-parked
+// after five worker turns, was told its older decision "hasn't taken effect").
+func delegatedParkedAgain(in delegatedecision.Input, prior delegatedPriorState, list delegatedCommentsFn) bool {
+	if in.Kind != delegatedecision.KindIssue || !ghpkg.IssueHasParkingLabel(in.Labels) {
+		return false
+	}
+	comments, err := list()
+	return err == nil && slices.ContainsFunc(comments, func(c *gh.IssueComment) bool {
+		return ghpkg.IsAcceptedDecisionReply(c.GetBody()) && !c.GetCreatedAt().Before(prior.At)
+	})
+}
+
+// delegatedIssueState is what the board says about an issue the hive already
+// decided, past the decision's effect deadline.
+type delegatedIssueState int
+
+const (
+	// delegatedIssueUnknown: parked, still inside the deadline, or the board
+	// has no answer. The recorded decision's own effect check speaks.
+	delegatedIssueUnknown delegatedIssueState = iota
+	// delegatedIssueAsksAgain: the row needs a decision, so the recorded one
+	// does not answer it (never recorded as a direction, or spent by a pull
+	// request opened after it).
+	delegatedIssueAsksAgain
+	// delegatedIssueReleased: the row no longer needs a decision.
+	delegatedIssueReleased
+)
+
+// delegatedUnparkedIssueState reads the board for an issue with a recorded
+// decision and no parking label. Such an issue asks through its history
+// (issue_churn, hive/partially-addressed), not through a label a timeline
+// shows being put back, so "still parked; the decision did not move it" is
+// wrong for it either way: a row that asks is a new ask, and one that does
+// not was released. Inside the deadline the sweep may not have read the
+// decision back yet, so nothing is concluded. A row that shows its pull
+// request's ask is that pull request's to answer.
+func (s *Server) delegatedUnparkedIssueState(in delegatedecision.Input, prior delegatedPriorState, now time.Time) delegatedIssueState {
+	if in.Kind != delegatedecision.KindIssue || now.Before(prior.At.Add(s.delegatedEffectTimeout())) || ghpkg.IssueHasParkingLabel(in.Labels) {
+		return delegatedIssueUnknown
+	}
+	it, ok := s.stageTrackerItemFor(in.Repo, in.Number)
+	switch {
+	case !ok || it.Kind != "issue" || it.Simple == nil:
+		return delegatedIssueUnknown
+	case !it.Simple.NeedsDecision:
+		return delegatedIssueReleased
+	case it.Simple.PR > 0:
+		return delegatedIssueUnknown
+	}
+	return delegatedIssueAsksAgain
+}
+
 // delegatedCommentTexts lists the item's recent comments as body + time
 // for the blocker ledger; nil when the client is missing or the read
 // fails (the ledger then answers from what it already knows).

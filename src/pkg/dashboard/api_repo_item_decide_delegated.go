@@ -771,6 +771,22 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 		if repark, ok := s.delegatedReparkedAfter(ctx, repoFull, number, prior.At); ok && !d.KeepsPark {
 			deciderNotes = append(deciderNotes, "parked again at "+repark.At.UTC().Truncate(time.Second).Format(time.RFC3339)+" ("+repark.Label+") after the decision recorded at "+prior.At.UTC().Truncate(time.Second).Format(time.RFC3339)+": a new ask, deciding anew")
 			prior = delegatedPriorState{}
+		} else if !d.KeepsPark && delegatedParkedAgain(in, prior, s.delegatedCommentsOnce(ctx, repoFull, number)) {
+			deciderNotes = append(deciderNotes, "the park was lifted after the decision recorded at "+prior.At.UTC().Truncate(time.Second).Format(time.RFC3339)+" and a park label is on the issue again: a new ask, deciding anew")
+			prior = delegatedPriorState{}
+		}
+	}
+	if prior.Found && !req.Force {
+		switch s.delegatedUnparkedIssueState(in, prior, delegatedDecisionNow()) {
+		case delegatedIssueAsksAgain:
+			deciderNotes = append(deciderNotes, "the issue is not parked and its row asks for a decision again after the one recorded at "+prior.At.UTC().Truncate(time.Second).Format(time.RFC3339)+": deciding anew")
+			prior = delegatedPriorState{}
+		case delegatedIssueReleased:
+			res := rowActionNoopResult(rowActionTarget(repoFull, rowActionTargetIssue, number), "the issue no longer waits on a decision; hive recorded it", prior.At, "")
+			res.Rule = d.Rule
+			s.audit.LogRecord(user, auditRepoItemDecisionDelegated, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "type", itemType,
+				"verdict", string(d.Verdict), "rule", d.Rule, "actions", "", "noop", "already-released", "policy", delegatedecision.PolicyName, "decision", d.Text), "", repoFull, number)
+			return delegatedOutcome{Decision: &d, Notes: append(deciderNotes, "already released; nothing written"), Result: &res}
 		}
 	}
 	if prior.Found && !req.Force && (orphan.Dead == 0 || prior.At.After(orphan.MarkerAt)) {
@@ -958,6 +974,7 @@ func (s *Server) finishDelegatedInput(ctx context.Context, req delegatedDecision
 	in.DCOMissing = delegatedDCOMissing(reason, dcoRec, dcoRecOK, in.HeadSHA)
 	if in.Kind == delegatedecision.KindIssue {
 		in.Advisory = delegatedAdvisoryChecklist(in.Labels, in.Body)
+		in.VerifiedDone = s.delegatedVerifiedDoneAsk(repoFull, number, in.Labels)
 	}
 	// Only an item the capability-gap rule would hold costs the probe.
 	if delegatedecision.CapabilityGap(*in) {
@@ -982,6 +999,29 @@ func (s *Server) delegatedWorkflowsPushable(ctx context.Context, repoFull string
 	}
 	info, err := installationPermissionProbe(ctx, s.deps.GHAppAuth)
 	return err == nil && info.Granted(blocker.CapabilityWorkflowsPermission.Permission(), "write")
+}
+
+// verifiedDoneLabels are the labels whose row asks "the hive verified this is
+// done, close it?": the four decisionForVerifyClose admits — the scanner's
+// verify-close and the ownership pass's already-done, covered-by-pr and
+// likely-done verdicts (#26500). The likely-done rest's own ask
+// (decisionForLikelyDoneIssue) shares the label and asks the same close
+// question, so it is answered the same way. An ownership reason that says
+// verified-done while the issue carries none of these labels is a stale
+// enumeration: the ask is not recognised until the row catches up, so
+// Approve never closes an issue whose verified-done label is already gone.
+var verifiedDoneLabels = []string{ghpkg.VerifyCloseLabel, ownershipLabelAlreadyDone, ownershipLabelCoveredByPR, ownershipLabelLikelyDone}
+
+// delegatedVerifiedDoneAsk reports whether that is the question pending on
+// the issue's row, for a label the issue still carries.
+func (s *Server) delegatedVerifiedDoneAsk(repoFull string, number int, labels []string) bool {
+	if !slices.ContainsFunc(verifiedDoneLabels, func(l string) bool { return stageTrackerHasLabel(labels, l) }) {
+		return false
+	}
+	it, ok := s.stageTrackerItemFor(repoFull, number)
+	return ok && it.Kind == "issue" && it.DecisionNeeded != nil && slices.ContainsFunc(verifiedDoneLabels, func(l string) bool {
+		return it.DecisionNeeded.BlockerReason == "label:"+l && stageTrackerHasLabel(labels, l)
+	})
 }
 
 // delegatedAdvisoryChecklist is the advisory block of a hive advisory issue
@@ -1454,6 +1494,9 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 			}
 			if completed {
 				reason, what, stateReason = "advisory closed as completed by the hive delegate: its items are resolved", "advisory", issueStateReasonCompleted
+				if d.Rule == delegatedecision.RuleVerifiedDone {
+					reason, what = "closed as completed by the hive delegate: the hive verified it is done", "verified-done issue"
+				}
 			}
 			if err := client.CreateIssueComment(ctx, repoFull, number, body); err != nil {
 				return notes, fmt.Errorf("posting %s note: %w", what, err)
@@ -1470,7 +1513,7 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 				return notes, fmt.Errorf("closing %s: %w", what, err)
 			}
 			if completed {
-				notes = append(notes, "closed as completed (advisory resolved)")
+				notes = append(notes, "closed as completed ("+delegatedecision.RulePlain(d.Rule)+")")
 			} else if notNow {
 				notes = append(notes, "closed as not planned (declined for now)")
 			} else {
