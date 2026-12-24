@@ -717,7 +717,7 @@ always resolved server-side from the validated token.
 | `GET` | `/api/hub/clusters` | Hub auth | List Clusters | `pkg/hub/saas.go:594` |
 | `GET` | `/api/hub/image-pulls` | Hub auth | Per-Release Image Pull Series | `pkg/hub/saas.go:413` |
 | `GET` | `/api/reach` | Hub admin | PR Reach Report (?pr=NNN or ?recent=K) | `pkg/hub/saas.go:576` |
-| `GET` | `/api/saas/admin/fleet-headroom` | Hub admin | Fleet Provider Headroom ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 2): heartbeat-reported provider capacity readings aggregated by quota pool, with the binding unscoped window's pace | `pkg/hub/saas.go:586` |
+| `GET` | `/api/saas/admin/fleet-headroom` | Hub admin | Fleet Provider Headroom ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 2): heartbeat-reported provider capacity readings aggregated by quota pool, with the binding unscoped window's pace; readings older than 30 minutes read as `stale` and drop out of the pace | `pkg/hub/saas.go:586` |
 | `GET` | `/fleet` | Hub handler-specific | My-Hives Fleet Page (static; data via `/api/saas/my-hives`) | `pkg/hub/server.go:2030` |
 | `GET` | `/my-hives` | Hub handler-specific | 301 redirect to `/fleet` (query preserved) | `pkg/hub/server.go:2031` |
 | `POST` | `/api/shared-agent-pool/leases` | Hub handler-specific | Acquire or renew a shared CLI session lease | `pkg/hub/server.go:1923` |

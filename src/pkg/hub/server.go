@@ -2883,8 +2883,8 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			// Fleet provider headroom (#26148, RFC #5691 slice 2): a beat
 			// from an older spoke, or one that runs no headroom reporter,
 			// omits the field — that is "no signal", never "no headroom",
-			// so the last reported readings survive until a current spoke
-			// states new ones (or states none, clearing them).
+			// so the last reported readings survive; the wire cannot
+			// state "none" — fleetHeadroomFreshBound ages those out.
 			if entry.ProviderHeadroom == nil && h.ProviderHeadroom != nil {
 				entry.ProviderHeadroom = h.ProviderHeadroom
 			}

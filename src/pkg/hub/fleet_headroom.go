@@ -23,6 +23,35 @@ const maxFleetHeadroomWindows = 16
 // maxFleetHeadroomScopeKeys bounds the scope map per window.
 const maxFleetHeadroomScopeKeys = 8
 
+// fleetHeadroomFreshBound is how long the hub trusts a reading's own
+// freshness claim (Stale=false). The spoke re-probes every rotation poll
+// interval (5m) and marks rate-limit-backed-off readings Stale itself, so a
+// reading that still claims to be fresh but was captured longer ago than
+// this belongs to a spoke that stopped reporting — dead, or its reporter was
+// disabled and the nil-preserving carry-forward keeps the last readings in
+// the registry. Such a reading is still a measurement, so it stays visible
+// as stale rather than disappearing from the pool; it just no longer reads
+// ok and no longer feeds the binding pace, because dividing a frozen
+// remaining-percent by an ever-shrinking time-to-reset would inflate the
+// apparent burn rate without any new spend.
+const fleetHeadroomFreshBound = 30 * time.Minute
+
+// fleetHeadroomReadingAged reports whether f's measurement is older than
+// fleetHeadroomFreshBound. A reading with no parseable CapturedAt cannot be
+// age-checked and is never aged: failed probes legitimately carry no capture
+// time (only a kept last-good reading does), so those keep their error
+// classification instead of collapsing into staleness.
+func fleetHeadroomReadingAged(f spoke.FleetProviderHeadroom, now time.Time) bool {
+	if f.CapturedAt == "" {
+		return false
+	}
+	captured, err := time.Parse(time.RFC3339, f.CapturedAt)
+	if err != nil {
+		return false
+	}
+	return now.Sub(captured) > fleetHeadroomFreshBound
+}
+
 // knownFleetPoolSources is the closed pool-identity vocabulary
 // (spoke.FleetPoolSource*). A value outside it degrades to the provider-only
 // fallback so a newer spoke's source never fabricates a trusted pool
@@ -121,13 +150,15 @@ const (
 // fleetHeadroomReadingState derives one reading's state. A reading with an
 // error cause and no stale marker measured nothing (unauthenticated,
 // rate-limited, or unknown why); a stale reading is a kept last-good
-// measurement marked stale; otherwise the probe's own exhaustion verdict
-// stands. Scoped model caps never enter this verdict: rotation computes
-// Available over account-wide windows only, because a scoped 100% limit once
-// read as total exhaustion and parked an 11-agent fleet while the unscoped
-// models answered normally.
-func fleetHeadroomReadingState(f spoke.FleetProviderHeadroom) string {
-	if f.ErrorCause != "" && !f.Stale {
+// measurement marked stale — by the spoke through a rate-limit backoff, or
+// by the hub because the reading is older than fleetHeadroomFreshBound and
+// nobody has confirmed it since; otherwise the probe's own exhaustion
+// verdict stands. Scoped model caps never enter this verdict: rotation
+// computes Available over account-wide windows only, because a scoped 100%
+// limit once read as total exhaustion and parked an 11-agent fleet while the
+// unscoped models answered normally.
+func fleetHeadroomReadingState(f spoke.FleetProviderHeadroom, aged bool) string {
+	if f.ErrorCause != "" && !f.Stale && !aged {
 		switch f.ErrorCause {
 		case "no_credentials":
 			return fleetHeadroomStateUnauthenticated
@@ -136,7 +167,7 @@ func fleetHeadroomReadingState(f spoke.FleetProviderHeadroom) string {
 		}
 		return fleetHeadroomStateUnknown
 	}
-	if f.Stale {
+	if f.Stale || aged {
 		return fleetHeadroomStateStale
 	}
 	if !f.Available {
@@ -215,6 +246,10 @@ type FleetHeadroomPool struct {
 // reported key, marking provider-only groups low-confidence. Scoped
 // (model-class) windows are excluded from the availability verdict and the
 // binding pace — they constrain the matching model, never the provider.
+// Readings older than fleetHeadroomFreshBound read as stale and stop
+// feeding the pace: a spoke that stopped heartbeating keeps its last
+// readings in the registry until eviction, and without the bound its final
+// reading would keep the pool ok forever.
 func computeFleetHeadroom(hives []RegistryEntry, now time.Time) []FleetHeadroomPool {
 	pools := make(map[fleetHeadroomPoolKey]*FleetHeadroomPool)
 	states := make(map[fleetHeadroomPoolKey][]string)
@@ -235,18 +270,28 @@ func computeFleetHeadroom(hives []RegistryEntry, now time.Time) []FleetHeadroomP
 				pools[k] = p
 				states[k] = nil
 			}
-			state := fleetHeadroomReadingState(f)
+			aged := fleetHeadroomReadingAged(f, now)
+			state := fleetHeadroomReadingState(f, aged)
 			states[k] = append(states[k], state)
+			// The spoke-level Stale flag is the spoke's own rate-limit
+			// marker; aged adds the hub's freshness verdict so the row's
+			// stale flag always agrees with its state.
 			p.Spokes = append(p.Spokes, FleetHeadroomSpokeReading{
 				HiveID:     h.ID,
 				State:      state,
 				CapturedAt: f.CapturedAt,
-				Stale:      f.Stale,
+				Stale:      f.Stale || aged,
 				ErrorCause: f.ErrorCause,
 			})
 			// Binding pace over UNSCOPED windows only: the minimum of
 			// remaining percent per hour-to-reset across every window every
-			// spoke in the pool reported.
+			// spoke in the pool reported. Aged readings are excluded — a
+			// spoke-marked stale reading is minutes old and still counts,
+			// but a reading nobody has refreshed extrapolates a frozen
+			// measurement over a shrinking window.
+			if aged {
+				continue
+			}
 			for _, w := range f.Limits {
 				if !w.AccountWide() || !w.ResetAt.After(now) {
 					continue

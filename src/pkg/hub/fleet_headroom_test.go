@@ -171,23 +171,136 @@ func TestFleetHeadroomReadingStates(t *testing.T) {
 	cases := []struct {
 		name string
 		in   spoke.FleetProviderHeadroom
+		aged bool
 		want string
 	}{
-		{"healthy", spoke.FleetProviderHeadroom{Available: true}, fleetHeadroomStateOK},
-		{"exhausted", spoke.FleetProviderHeadroom{Available: false}, fleetHeadroomStateExhausted},
-		{"unauthenticated", spoke.FleetProviderHeadroom{Available: false, ErrorCause: "no_credentials"}, fleetHeadroomStateUnauthenticated},
-		{"rate limited", spoke.FleetProviderHeadroom{Available: false, ErrorCause: "rate_limited"}, fleetHeadroomStateRateLimited},
-		{"unknown cause", spoke.FleetProviderHeadroom{Available: false, ErrorCause: "probe_failed"}, fleetHeadroomStateUnknown},
+		{"healthy", spoke.FleetProviderHeadroom{Available: true}, false, fleetHeadroomStateOK},
+		{"exhausted", spoke.FleetProviderHeadroom{Available: false}, false, fleetHeadroomStateExhausted},
+		{"unauthenticated", spoke.FleetProviderHeadroom{Available: false, ErrorCause: "no_credentials"}, false, fleetHeadroomStateUnauthenticated},
+		{"rate limited", spoke.FleetProviderHeadroom{Available: false, ErrorCause: "rate_limited"}, false, fleetHeadroomStateRateLimited},
+		{"unknown cause", spoke.FleetProviderHeadroom{Available: false, ErrorCause: "probe_failed"}, false, fleetHeadroomStateUnknown},
 		// A stale reading is a kept last-good measurement: the transient
 		// rate-limit cause rides with it but must not read as a dead probe.
-		{"stale beats cause", spoke.FleetProviderHeadroom{Available: true, Stale: true, ErrorCause: "rate_limited"}, fleetHeadroomStateStale},
+		{"stale beats cause", spoke.FleetProviderHeadroom{Available: true, Stale: true, ErrorCause: "rate_limited"}, false, fleetHeadroomStateStale},
+		// The hub's freshness bound: a reading nobody has refreshed within
+		// fleetHeadroomFreshBound is stale whatever it measured — a dead
+		// spoke's final ok must not keep the pool ok (#26737 review).
+		{"aged healthy", spoke.FleetProviderHeadroom{Available: true}, true, fleetHeadroomStateStale},
+		{"aged exhausted", spoke.FleetProviderHeadroom{Available: false}, true, fleetHeadroomStateStale},
+		{"aged beats cause", spoke.FleetProviderHeadroom{Available: false, ErrorCause: "no_credentials"}, true, fleetHeadroomStateStale},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := fleetHeadroomReadingState(c.in); got != c.want {
+			if got := fleetHeadroomReadingState(c.in, c.aged); got != c.want {
 				t.Errorf("state = %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestFleetHeadroomReadingAged(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		f    spoke.FleetProviderHeadroom
+		want bool
+	}{
+		// Failed probes carry no capture time: they cannot be aged and keep
+		// their error classification.
+		{"no captured_at", spoke.FleetProviderHeadroom{Available: false, ErrorCause: "rate_limited"}, false},
+		{"garbage captured_at", spoke.FleetProviderHeadroom{Available: true, CapturedAt: "not-a-time"}, false},
+		{"fresh", spoke.FleetProviderHeadroom{Available: true, CapturedAt: now.Add(-5 * time.Minute).Format(time.RFC3339)}, false},
+		{"exactly at the bound", spoke.FleetProviderHeadroom{Available: true, CapturedAt: now.Add(-fleetHeadroomFreshBound).Format(time.RFC3339)}, false},
+		{"past the bound", spoke.FleetProviderHeadroom{Available: true, CapturedAt: now.Add(-fleetHeadroomFreshBound - time.Second).Format(time.RFC3339)}, true},
+		{"dead spoke", spoke.FleetProviderHeadroom{Available: true, CapturedAt: now.Add(-2 * time.Hour).Format(time.RFC3339)}, true},
+		// Clock skew: a spoke ahead of the hub is never aged.
+		{"future captured_at", spoke.FleetProviderHeadroom{Available: true, CapturedAt: now.Add(10 * time.Minute).Format(time.RFC3339)}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := fleetHeadroomReadingAged(c.f, now); got != c.want {
+				t.Errorf("aged = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// TestComputeFleetHeadroomDeadSpoke pins the freshness bound end to end: a
+// spoke that stopped heartbeating keeps its last readings in the registry,
+// and they must not keep the pool ok nor feed the binding pace (#26737
+// review).
+func TestComputeFleetHeadroomDeadSpoke(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(2 * time.Hour).UTC()
+	sharedPool := "/data/home/.claude/.credentials.json"
+
+	hives := []RegistryEntry{
+		{ID: "hive-alive", ProviderHeadroom: []spoke.FleetProviderHeadroom{{
+			Provider: "anthropic", PoolKey: sharedPool, PoolSource: spoke.FleetPoolSourceCredential,
+			Available: true, CapturedAt: now.Format(time.RFC3339),
+			Limits: []rotation.LimitWindow{
+				{Kind: "weekly", PercentUsed: 67, PctRemaining: 33, ResetAt: reset, DurationMins: 10080},
+			},
+		}}},
+		{ID: "hive-dead", ProviderHeadroom: []spoke.FleetProviderHeadroom{{
+			// Died 2h ago mid-burn: 10% left over a window whose reset is
+			// still in the future. Without the bound this reading would
+			// read ok and bind the pace at 5%/h forever.
+			Provider: "anthropic", PoolKey: sharedPool, PoolSource: spoke.FleetPoolSourceCredential,
+			Available: true, CapturedAt: now.Add(-2 * time.Hour).Format(time.RFC3339),
+			Limits: []rotation.LimitWindow{
+				{Kind: "session", PercentUsed: 90, PctRemaining: 10, ResetAt: reset, DurationMins: 300},
+			},
+		}}},
+	}
+
+	pools := computeFleetHeadroom(hives, now)
+	if len(pools) != 1 {
+		t.Fatalf("pools = %d, want 1: %+v", len(pools), pools)
+	}
+	pool := pools[0]
+	// The dead spoke's stale reading is the worst in the pool.
+	if pool.State != fleetHeadroomStateStale {
+		t.Errorf("pool state = %q, want stale", pool.State)
+	}
+	if len(pool.Spokes) != 2 {
+		t.Fatalf("spokes = %d, want 2", len(pool.Spokes))
+	}
+	for _, s := range pool.Spokes {
+		if s.HiveID == "hive-dead" {
+			if s.State != fleetHeadroomStateStale || !s.Stale {
+				t.Errorf("dead spoke reading = %+v, want state stale and stale flag set", s)
+			}
+		}
+		if s.HiveID == "hive-alive" {
+			if s.State != fleetHeadroomStateOK || s.Stale {
+				t.Errorf("alive spoke reading = %+v, want state ok and no stale flag", s)
+			}
+		}
+	}
+	// The pace comes from the alive spoke's window only (33% over 2h =
+	// 16.5 %/h); the dead spoke's 10%-over-2h must not bind at 5 %/h.
+	if pool.BindingPacePctPerHour == nil {
+		t.Fatal("binding pace missing")
+	}
+	if got := *pool.BindingPacePctPerHour; got < 16.49 || got > 16.51 {
+		t.Errorf("binding pace = %v, want 16.5 (dead spoke excluded)", got)
+	}
+	if pool.BindingWindow == nil || pool.BindingWindow.Kind != "weekly" {
+		t.Errorf("binding window = %+v, want the alive spoke's weekly window", pool.BindingWindow)
+	}
+
+	// A pool whose every spoke is dead has no pace at all: nil, not a
+	// pace extrapolated from measurements nobody refreshed.
+	pools = computeFleetHeadroom(hives[1:], now)
+	if len(pools) != 1 {
+		t.Fatalf("pools = %d, want 1: %+v", len(pools), pools)
+	}
+	if pools[0].State != fleetHeadroomStateStale {
+		t.Errorf("all-dead pool state = %q, want stale", pools[0].State)
+	}
+	if pools[0].BindingPacePctPerHour != nil || pools[0].BindingWindow != nil {
+		t.Errorf("all-dead pool pace = %+v/%+v, want nil", pools[0].BindingPacePctPerHour, pools[0].BindingWindow)
 	}
 }
 
