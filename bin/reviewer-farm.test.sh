@@ -620,8 +620,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             claimable = [r for r in queue if not r["reviewed"] and not r.get("pending_since")]
             pending = [r for r in queue if not r["reviewed"] and r.get("pending_since")]
+            # A listing that names its worker instance is counted as waiting
+            # for its login's turn, as the hive's round-robin rotation does
+            # (hivecommons/hive#26271): 90 s turn bound, 15 s retry hint.
+            rotation = None
+            if parse_qs(url.query).get("instance", [""])[0]:
+                rotation = {"enabled": True, "waiting": True,
+                            "turn_pass_after_s": 90, "retry_after_s": 15}
             self._json(200, {
-                "role": "reviewer", "limit": limit,
+                "role": "reviewer", "limit": limit, "rotation": rotation,
                 "offerable_total": len(claimable), "lane_total": len(queue),
                 "items": [{"source": "review-queue", "role": "reviewer", "repo": r["repo"],
                            "number": r["number"], "head_sha": r["head_sha"],
@@ -673,7 +680,7 @@ else
   else
     bad "the worker reviewed $(tr '\n' ' ' <"$INVOCATIONS"), want only acme/widget#501"
   fi
-  if grep -q '^/api/contribute/role-work?role=reviewer&limit=200$' "$lane_paths" \
+  if grep -Eq '^/api/contribute/role-work\?role=reviewer&limit=200&instance=[A-Za-z0-9._-]+-worker-71$' "$lane_paths" \
     && ! grep -q '/api/contribute/review-queue' "$lane_paths"; then
     ok "the reviewer reads its role-work lane at the hive's page cap, not the review queue"
   else
@@ -682,7 +689,7 @@ else
   # A configured limit is sent as given; one above the hive's page cap (or
   # not a number) is clamped to the cap instead of earning a 400 every cycle.
   lane_http 72 "HIVE_REVIEWER_FARM_QUEUE_LIMIT=7"
-  if grep -q '^/api/contribute/role-work?role=reviewer&limit=7$' "$lane_paths" \
+  if grep -Eq '^/api/contribute/role-work\?role=reviewer&limit=7&instance=[A-Za-z0-9._-]+-worker-72$' "$lane_paths" \
     && grep -qx 'acme/widget#501' "$INVOCATIONS"; then
     ok "a configured lane limit is honoured"
   else
@@ -690,13 +697,40 @@ else
   fi
   for lane_limit in 5000 0 many; do
     lane_http 73 "HIVE_REVIEWER_FARM_QUEUE_LIMIT=$lane_limit"
-    if grep -q '^/api/contribute/role-work?role=reviewer&limit=200$' "$lane_paths" \
+    if grep -Eq '^/api/contribute/role-work\?role=reviewer&limit=200&instance=[A-Za-z0-9._-]+-worker-73$' "$lane_paths" \
       && grep -qx 'acme/widget#501' "$INVOCATIONS"; then
       ok "an unusable lane limit ($lane_limit) is clamped to the hive's page cap"
     else
       bad "lane limit $lane_limit was not clamped: $(tr '\n' ' ' <"$lane_paths")"
     fi
   done
+  # The idle listing names this worker's hub claim instance, so the hive can
+  # count it as waiting for its login's review turn (hivecommons/hive#26271),
+  # and sends no `sources`: the reviewer lane does not read it. Every listing
+  # of a pass is the idle poll: a worker lists before it claims.
+  lane_http 75 "HIVE_REVIEWER_FARM_INSTANCE_HOST=farmhost"
+  if [[ "$(grep -c '^/api/contribute/role-work?' "$lane_paths")" -ge 1 ]] \
+    && ! grep '^/api/contribute/role-work?' "$lane_paths" | grep -vqx '/api/contribute/role-work?role=reviewer&limit=200&instance=farmhost-worker-75' \
+    && ! grep -q 'sources=' "$lane_paths"; then
+    ok "the reviewer's idle listing sends its worker instance and no sources"
+  else
+    bad "the reviewer listing did not name its instance: $(tr '\n' ' ' <"$lane_paths")"
+  fi
+  # Polling: POLL_SEC (60 s by default) is shorter than the hive's 90 s turn
+  # bound, so it is kept; a POLL_SEC that is not shorter than the bound would
+  # outlive the worker's wait, so the hive's 15 s retry hint is used instead.
+  lane_http 76 ""
+  if ! grep -q 'next idle poll in' "$tmp/w76.log"; then
+    ok "a POLL_SEC shorter than the hive's turn bound is kept"
+  else
+    bad "POLL_SEC 60 was replaced by the retry hint: $(cat "$tmp/w76.log")"
+  fi
+  lane_http 77 "HIVE_REVIEWER_FARM_POLL_SEC=90"
+  if grep -q 'worker-77 next idle poll in 15s' "$tmp/w77.log"; then
+    ok "a POLL_SEC not shorter than the hive's turn bound polls at the retry hint"
+  else
+    bad "POLL_SEC 90 did not take the retry hint: $(cat "$tmp/w77.log")"
+  fi
   # A role with no reviewer lane keeps reading the review queue as before.
   # Its one role-work read is the lane-kind probe (limit=1) that tells an
   # adjudicator role apart; it never lists the lane to pick work from.
@@ -1418,6 +1452,18 @@ if grep -q '"outcome": "no_work_needed"' "$scanner_claims_log" \
   ok "a no_work_needed scanner turn releases carrying its reason"
 else
   bad "a no-change scanner turn did not report no_work_needed: $(cat "$tmp/ws-out-55.log")"
+fi
+
+# hivecommons/hive#26624: a farm worker that may not push says so once.
+export SCANNER_OUTCOME_LINE="not_writable it still needs a rebase"
+scanner_outcome_case '{"items":[
+  {"repo":"acme/widget","number":56,"title":"not ours to push","url":"https://example/pull/56","source":"rework_author_owned","head_sha":"cde777fa0123"}
+]}' 56
+if grep -q '"outcome": "not_writable"' "$scanner_claims_log" \
+  && grep -q '"reason": "it still needs a rebase"' "$scanner_claims_log"; then
+  ok "a not_writable scanner turn releases carrying its reason"
+else
+  bad "a scanner turn that may not push did not report not_writable: $(cat "$tmp/ws-out-56.log")"
 fi
 unset SCANNER_OUTCOME_LINE
 

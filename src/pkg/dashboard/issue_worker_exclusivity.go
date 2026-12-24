@@ -321,7 +321,7 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 	// the ladder, that hold would answer `tracker` where the listing says
 	// `partially_addressed`, and the lane's two halves would disagree about
 	// the same row.
-	if reason, ok := standingLabelReason(standingIssue); ok {
+	if reason, ok := standingLabelReason(standingIssue, hub.standingDirectionAt(repoFull, number)); ok {
 		w := newWithheldItem(cand, reason)
 		return &issueLaneClaimRefusal{withheld: &w}
 	}

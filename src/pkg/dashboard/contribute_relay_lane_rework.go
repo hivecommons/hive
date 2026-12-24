@@ -311,6 +311,9 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			continue
 		}
 		head := nonEmpty(strings.TrimSpace(row.HeadSHA), rec.NudgeHead)
+		if h.simpleWorkflow() {
+			rec.ReworkRequeue = h.simpleCountSinceDecision(stagelabels.Key(repo, row.Number), rec.ReworkRequeue)
+		}
 		if why := h.laneReworkHandoutRefusal(rec.ReworkRequeue, head, now); why != "" {
 			filtered[why]++
 			continue
@@ -445,6 +448,9 @@ func (h *ContributeWSHub) takeLaneReworkHandout(key, head string, now time.Time)
 		return filterReworkNoRecord
 	}
 	st := rec.ReworkRequeue
+	if h.simpleWorkflow() {
+		st = h.simpleCountSinceDecision(key, st)
+	}
 	if why := h.laneReworkHandoutRefusal(st, head, now); why != "" {
 		return why
 	}

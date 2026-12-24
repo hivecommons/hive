@@ -85,7 +85,10 @@
 #   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60):
 #                                   the wait after a pass that took nothing or
 #                                   whose turn failed; a delivered turn reads
-#                                   the lane again at once
+#                                   the lane again at once. When the hive
+#                                   shares reviews round-robin and this is not
+#                                   shorter than its turn bound, the hive's
+#                                   rotation.retry_after_s is used instead
 #   HIVE_REVIEWER_FARM_CLAIM_TTL    local claim expiry seconds (default 1800)
 #   HIVE_REVIEWER_FARM_INSTANCE_HOST machine name folded into the hub claim's
 #                                   instance id (default: $HOSTNAME / hostname).
@@ -699,9 +702,18 @@ farm_source_rows() {
 # (hivecommons/hive#25953: 16 of 33 workers idle beside 12 unreviewed PRs).
 # Each lane row carries repo, number, head_sha, title, url, author and the
 # claim record (claimed_by / claim_expires_at) reviewable_rows reads.
+#
+# The reviewer listing also sends this worker's hub claim instance, so the
+# hive counts the worker as idle and waiting when it shares reviews
+# round-robin across reviewer logins (hivecommons/hive#26271). It is sent only
+# here, on the idle poll for new work: worker_once lists before it claims, and
+# a worker holding a claim never lists. No `sources` is sent: the reviewer
+# lane does not read it.
 queue_json() {
   if [[ -z "${HIVE_REVIEWER_FARM_QUEUE_FILE:-}" && "$ROLE" == "reviewer" ]]; then
-    auth_curl "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$QUEUE_LIMIT"
+    local ask=""
+    [[ -n "${LANE_CLAIMS_INSTANCE:-}" ]] && ask="&instance=$LANE_CLAIMS_INSTANCE"
+    auth_curl "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$QUEUE_LIMIT$ask"
     return
   fi
   if [[ -n "${HIVE_REVIEWER_FARM_QUEUE_FILE:-}" ]]; then
@@ -954,23 +966,34 @@ Hard rules:
   by this farm's own login (${SELF_LOGIN:-unknown}) — the lane hands
   author-owned rework to the owner's workers for exactly that, and a commit
   from the same identity keeps the sign-off DCO-safe under the squash. For any
-  other author, address the review asks as a PR comment or GitHub suggestion
-  and leave the author to apply it.
+  other author, address the review asks as a PR comment or GitHub suggestion,
+  leave the author to apply it, and report not_writable (below).
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
-  out of scope), say so in your exit message instead of forcing a change.
-- If the item is a pull request with nothing left to push, do not exit as a
-  silent no-op and do not close it: write ONE line to the Outcome file named
-  above and stop.
+  out of scope), report that instead of forcing a change.
+- When you can do nothing with the item, do not exit as a silent no-op: write
+  ONE line to the Outcome file named above and stop. The hive then asks the
+  owner with your sentence and stops offering the item until something changes,
+  so write that sentence for a reader who has not seen this turn.
+  For a pull request:
     superseded <owner/repo>#<n>    its change already landed through that
-                                   MERGED pull request (same base branch)
+                                   MERGED pull request (same base branch).
+                                   Check EVERY commit of the branch against the
+                                   base tip, not only the merge message; if one
+                                   is missing, it is not superseded
+    not_writable <what is owed>    it still needs a push and you may not push
+                                   to its branch
     no_work_needed <one-line why>  it needs no change at its current head
+  For an issue:
+    no_work_needed <one-line why>  nothing is left to do; name the merged pull
+                                   request that did it
+    blocked <one-line why>         the next step is a person's or is outside
+                                   this repository
   The hive verifies a superseded report itself, then closes the pull request
-  or asks the owner once; either line stops the hive offering this head to
-  another worker until the head moves.
+  or asks the owner once.
 - Do not invent evidence: if you cannot verify something, say so.
 
 When the work is delivered, or you have decided the item is not agent work,
@@ -1181,8 +1204,8 @@ scanner_turn_outcome() {
 
 # read_scanner_turn_outcome <worker id> reads the one line the scanner turn's
 # agent may leave in its outcome file and sets TURN_OUTCOME (completed,
-# superseded or no_work_needed) and TURN_OUTCOME_ARG (the superseding pull
-# request, or the reason). Anything else in the file, including `superseded`
+# superseded, no_work_needed, not_writable or blocked) and TURN_OUTCOME_ARG
+# (the superseding pull request, or the reason). Anything else in the file, including `superseded`
 # with nothing named, is an ordinary completed turn: the hub acts only on an
 # outcome it can check. Mirrors bin/scanner-worker.sh's read_turn_outcome so
 # the two scanner entrypoints report the same words.
@@ -1201,8 +1224,8 @@ read_scanner_turn_outcome() {
       TURN_OUTCOME="superseded"
       TURN_OUTCOME_ARG="${rest%% *}"
       ;;
-    no_work_needed)
-      TURN_OUTCOME="no_work_needed"
+    no_work_needed|not_writable|blocked)
+      TURN_OUTCOME="$word"
       TURN_OUTCOME_ARG="$rest"
       ;;
   esac
@@ -1378,9 +1401,29 @@ release_stale_claims() {
   done
 }
 
+# rotation_poll_sec <lane json> prints how long to sleep before the next idle
+# poll. It is POLL_SEC, except when the hive shares reviews round-robin across
+# reviewer logins (hivecommons/hive#26271) and POLL_SEC would outlive the
+# hive's turn bound: an idle worker counts as waiting for its login's turn
+# only for that bound after a listing, so the worker then polls at the hive's
+# own retry hint (`rotation.retry_after_s`) instead of never being waited for.
+# The same rule as bin/scanner-worker.sh.
+rotation_poll_sec() {
+  local hint bound retry
+  hint="$(printf '%s' "$1" | jq -r 'if (.rotation.waiting // false) then "\(.rotation.turn_pass_after_s // 0) \(.rotation.retry_after_s // 0)" else "0 0" end' 2>/dev/null || printf '0 0')"
+  bound="${hint%% *}"
+  retry="${hint##* }"
+  if [[ "$POLL_SEC" =~ ^[0-9]+$ && "$bound" =~ ^[1-9][0-9]*$ && "$retry" =~ ^[1-9][0-9]*$ ]] && (( POLL_SEC >= bound )); then
+    printf '%s\n' "$retry"
+  else
+    printf '%s\n' "$POLL_SEC"
+  fi
+}
+
 worker_once() {
   local id="$1" wid="worker-$1"
   TURN_FINISHED=0
+  NEXT_POLL_SEC="$POLL_SEC"
   if ! gate_check; then
     log "$wid refused: $GATE_REASON"
     return 0
@@ -1389,6 +1432,12 @@ worker_once() {
   if ! queue="$(queue_json 2>/dev/null)"; then
     log "$wid could not read the $LANE_NOUN"
     return 1
+  fi
+  if [[ "$ROLE" == "reviewer" ]]; then
+    NEXT_POLL_SEC="$(rotation_poll_sec "$queue")"
+    if [[ "$NEXT_POLL_SEC" != "$POLL_SEC" ]]; then
+      log "$wid next idle poll in ${NEXT_POLL_SEC}s (the hive's turn retry hint; POLL_SEC ${POLL_SEC}s is not shorter than its turn bound)"
+    fi
   fi
   "$BIN_DIR/reviewer-claim.sh" prune "$CLAIM_TTL" || true
 
@@ -1641,7 +1690,7 @@ worker_once() {
       # reason — the two outcomes the hub acts on.
       case "$turn_outcome" in
         superseded) lane_claims_release "$chosen_repo" "$chosen_number" superseded "$turn_outcome_arg" ;;
-        no_work_needed) lane_claims_release "$chosen_repo" "$chosen_number" no_work_needed "" "$turn_outcome_arg" ;;
+        no_work_needed|not_writable|blocked) lane_claims_release "$chosen_repo" "$chosen_number" "$turn_outcome" "" "$turn_outcome_arg" ;;
         *) lane_claims_release "$chosen_repo" "$chosen_number" completed ;;
       esac
     fi
@@ -1917,7 +1966,7 @@ run_worker() {
       log "worker $id finished a turn; reading the lane again without waiting"
       continue
     fi
-    nap "$POLL_SEC"
+    nap "${NEXT_POLL_SEC:-$POLL_SEC}"
   done
 }
 

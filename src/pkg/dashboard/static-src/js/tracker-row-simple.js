@@ -19,6 +19,7 @@
       { name: 'Merge queue', icon: 80, sort: '80' },
     ];
     const STAGE_TRACKER_SIMPLE_MERGE = 'Merge queue';
+    const STAGE_TRACKER_SIMPLE_PR = 'PR in progress';
     // Merge queue stages whose own name says more than the column's.
     const STAGE_TRACKER_SIMPLE_WORDS = { 95: 'Soaking', 100: 'Merging', 110: 'Merged' };
     const STAGE_TRACKER_SIMPLE_MARKERS = { hold: 'On hold', blocked: 'Blocked' };
@@ -87,14 +88,20 @@
       const nested = (Array.isArray(item.linked_prs) ? item.linked_prs : []).find(lp => lp && Number(lp.number) === n);
       return listed || (nested ? stageTrackerLinkedPRItem(item, nested) : item);
     }
+    // Does this Simple row speak for the item with this key? Then an action on
+    // the item animates the row too.
+    function stageTrackerSimpleSpeaksFor(row, key) {
+      return stageTrackerSimpleOn() && stageTrackerItemKey(stageTrackerSimpleSubject(row, _stageTracker && _stageTracker.items)) === key;
+    }
     // Pure: the resolved state. A payload from a server without it (a cached
     // one, right after an upgrade) reads as Open and asks for nothing.
     function stageTrackerSimpleState(item) {
       return (item && item.simple) || { stage: STAGE_TRACKER_SIMPLE_COLUMNS[0].name, needs_decision: false };
     }
-    // Pure: the lit chevron's words: the column and at most one short fact.
+    // Pure: the lit chevron's words: the column, at most one short fact, and
+    // a train member's place (a member keeps its seat while its CI runs again).
     function stageTrackerSimpleWords(state, subject, place) {
-      if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return state.stage + (state.fact ? ' · ' + state.fact : '');
+      if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
       const word = STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
       const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
       const fact = soak || (place && !word ? stageTrackerOrdinal(place) : '');
@@ -136,22 +143,27 @@
       const cols = STAGE_TRACKER_SIMPLE_COLUMNS.map(c => `<li class="ham-seg" data-ham-sort-col="${c.sort}"><span class="ham-seg-t">${esc(c.name)}</span></li>`).join('');
       return `<div class="ham-cols" aria-hidden="true"><div class="ham-strip-row"><ol class="ham-strip">${cols}<li class="ham-seg cap"></li></ol><span class="ham-simple-age">age</span></div></div>`;
     }
-    // The only pill of a Simple row, and the only two buttons. They come and
-    // go together: a decision nobody can press would say nothing.
+    // The only pill of a Simple row, and its buttons. They come and go
+    // together: a decision nobody can press would say nothing. "Approve" is
+    // drawn where approving moves the item.
     function stageTrackerSimpleMarkerHtml(subject, state) {
       const why = esc(stageTrackerSimpleClip(state.why));
       if (state.marker) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc(STAGE_TRACKER_SIMPLE_MARKERS[state.marker])}</span>`;
       if (!state.needs_decision) return '';
       const ref = stageTrackerRefOf(subject);
       const button = (id, label) => `<button type="button" class="ham-lead-act ham-simple-act" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
-      return `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>${button(state.approve || 'decide:approve', 'Approve')}${button('decide:delegate', 'Let hive decide')}`;
+      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>`;
+      // The hive answered and could not decide: its sentence, and what the
+      // owner can do. "Let hive decide" would only repeat the answer.
+      if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${esc(stageTrackerSimpleClip(state.answer))}</span>${(state.actions || []).map(a => button(a.id, a.label)).join('')}`;
+      return `${pill}${state.approve ? button(state.approve, 'Approve') : ''}${button('decide:delegate', 'Let hive decide')}`;
     }
-    function stageTrackerSimpleStripHtml(state, words, key, open) {
+    function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
       const cells = STAGE_TRACKER_SIMPLE_COLUMNS.map((c, i) => {
         const icon = stageTrackerIcon(c.icon, 'ham-ico', i === lit ? '' : c.name);
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}">${icon}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step">${icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span></li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step"${work.line ? ` title="${esc(work.line)}"` : ''}>${work.mark || icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span></li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
@@ -180,13 +192,19 @@
       const key = stageTrackerItemKey(item);
       const open = _stageTrackerSimpleExpanded.has(key);
       const age = stageTrackerSimpleAge(subject);
-      const words = stageTrackerSimpleWords(state, subject, stageTrackerSimpleTrain(item, stages).place);
+      const train = stageTrackerSimpleTrain(item, stages);
+      const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
+      const words = stageTrackerSimpleWords(state, subject, seated ? train.place : 0);
       const notes = stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       const prKeys = stageTrackerRowPRKeys(item);
+      // Is somebody on it? Asked of the PR in progress column alone; the mark
+      // takes the column icon's place, so the words keep their room.
+      const worked = state.stage === STAGE_TRACKER_SIMPLE_PR && typeof stageTrackerWorkLine === 'function';
+      const work = { line: worked ? stageTrackerWorkLine(item, nowMs) : '', mark: worked ? stageTrackerWorkMarkHtml(item, nowMs) : '' };
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(subject, state) + notes)}</div>
-        <div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>
+        <div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>
         ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
       </div>`;
     }
@@ -199,17 +217,18 @@
 
     // ---- merge trains ----
     // The train a row belongs to: a merge train, or the recorded base-refresh
-    // group (tracker-preparation.js). place is its 1-based slot, 0 unknown.
+    // group (tracker-preparation.js). size, front and place come from one list
+    // of the members the train has now, so the header counts the places the
+    // rows show and names the one marked 1st. place is 1-based, 0 unknown.
     function stageTrackerSimpleTrain(item, stages) {
       const rt = stageTrackerRowTrain(item);
-      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number(rt.mt.front) || 0, place: Number(rt.mt.position) || 0 };
+      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number((rt.mt.members || [])[0] || rt.mt.front) || 0, place: Number(rt.mt.position) || 0 };
       const info = stageTrackerPreparationRowInfo(item, stages);
       if (!info) return { key: '', size: 0, front: 0, place: 0 };
-      const group = _stageTrackerPreparationInline[info.groupIndex];
-      const e = info.members[0];
-      const owner = group.queue.owner;
-      const place = e.state !== 'current' ? 0 : e.role === 'owner' ? 1 : e.position > 0 ? e.position + 1 : 0;
-      return { key: 'preparation:' + info.groupIndex, size: group.members.length, front: Number(owner && owner.number) || group.members[0].ticket.number, place };
+      // Tickets that expired or whose PR closed are not in group.members; one
+      // whose PR this payload does not carry has no row to be counted with.
+      const riders = _stageTrackerPreparationInline[info.groupIndex].members.filter(m => m.row);
+      return { key: 'preparation:' + info.groupIndex, size: riders.length, front: Number(riders[0].ticket.number), place: riders.indexOf(info.members[0]) + 1 };
     }
     // Rows with one header line above each run of train members. rowOf draws
     // entry i; its third argument is the rail class for a member.
@@ -235,7 +254,7 @@
     // Pure: what a Simple row's button acts on: the item the row speaks for.
     // null when the click did not come from a row that asks for a decision,
     // so the Detailed view's own mapping stands.
-    const STAGE_TRACKER_SIMPLE_VERBS = ['decide:approve', 'decide:queue-merge', 'decide:merge-now', 'decide:delegate', 'gate:confirm-sentinel'];
+    const STAGE_TRACKER_SIMPLE_VERBS = ['decide:approve', 'decide:direction', 'decide:queue-merge', 'decide:merge-now', 'decide:delegate', 'gate:confirm-sentinel'];
     function stageTrackerSimpleActionItems(items, id) {
       if (STAGE_TRACKER_SIMPLE_VERBS.indexOf(id) < 0 || !items.length || !stageTrackerSimpleOn()) return null;
       const rows = _stageTracker && _stageTracker.items;
@@ -250,6 +269,9 @@
       adopted: 'sent back for rework', directed: 'sent back for rework', dispatched: 'sent back for rework', closed: 'closed', 'released-to-queue': 'sent back for rework',
       recommended: 'left to you', refused: 'left to you', 'no-effect': 'left to you', 'noop-already-applied': 'already done', 'decided-each': 'decided for each PR',
     };
+    // The rules whose outcome is already one plain sentence (the early-stage
+    // answers, pkg/delegatedecision/early_stage.go).
+    const STAGE_TRACKER_SIMPLE_SENTENCE_RE = /^(owner-must-choose-|blocker-resolved$|stale-claim-released$|claim-already-done$|open-proposal-accepted$)/;
     // Pure: "crux#299: approved". A failure is a person's old change request,
     // or an error worth a retry; status codes stay behind "details".
     function stageTrackerSimpleToastLine(result, item) {
@@ -257,10 +279,13 @@
       const repo = String(t.repo || item.repo || '');
       const who = Array.isArray(item.changes_requested_by) ? item.changes_requested_by.map(w => String(w).replace(/^@/, '')).filter(Boolean).join(', ') : '';
       const failed = result.action === 'error' || result.action === 'refused';
+      const ref = repo.split('/').pop() + '#' + (Number(t.number) || Number(item.number) || 0) + ': ';
+      if (!failed && result.outcome && STAGE_TRACKER_SIMPLE_SENTENCE_RE.test(String(result.rule || ''))) return ref + result.outcome.replace(/\.$/, '');
       const what = failed && who ? 'not approved, old change request from ' + who + ' is still open'
+        : result.action === 'noop-already-applied' && result.rule && result.outcome && !/^No change/.test(result.outcome) ? stageTrackerSimpleClip(result.outcome)
         : result.action === 'error' ? (STAGE_TRACKER_SIMPLE_NETWORK_RE.test(String(result.outcome || '')) ? STAGE_TRACKER_SIMPLE_UNREACHABLE : STAGE_TRACKER_SIMPLE_FAILED)
           : STAGE_TRACKER_SIMPLE_OUTCOMES[result.action] || STAGE_TRACKER_ACTION_WORDS[result.action] || 'done';
-      return repo.split('/').pop() + '#' + (Number(t.number) || Number(item.number) || 0) + ': ' + what;
+      return ref + what;
     }
     // The toast's one line, and the element its long text goes into.
     function stageTrackerSimpleToastBody(el, line) {

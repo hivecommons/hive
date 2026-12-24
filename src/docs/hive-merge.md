@@ -1878,7 +1878,10 @@ state are also evaluated from the other lanes' full passes, in priority class
 order and then oldest first, at most
 `auto_merge.merge_train.requeue_turns_per_pass` per pass, because their own
 lane's full pass comes round far less often
-([#26371](https://github.com/hivecommons/hive/issues/26371)).
+([#26371](https://github.com/hivecommons/hive/issues/26371)). One that waits for
+the slot itself (`base-refresh:refresh-slots-in-use` or
+`base-refresh:github-requires-current-branch`) gets the same turn once no pull
+request holds the slot.
 
 Ownership and first-admission FIFO tickets live in `/data/base-preparation/`,
 with per-destination file locking and atomic durable snapshots. An update
@@ -1896,6 +1899,10 @@ former owner retains its ticket, original priority and attempt deduplication.
 Pending ownership remains bounded by the existing review-pending dwell (its
 default when stall detection is disabled), so a genuinely hung owner yields to
 successors.
+Every full pass of the trusted-author and contributor lanes also settles the line:
+a waiting ticket leaves when it expires or its pull request is no longer open on
+that base (merged by Tide or a person included), and a front past its window gives
+the slot up when others wait. This does not depend on any orchestration mode.
 Ordinary waiting tickets are removed when their head changes or stops qualifying;
 yielded owners retain their tickets through pending CI/review observations.
 Admission provenance prevents a different lane's non-admission from revoking
@@ -2639,6 +2646,34 @@ landing would void the proof), exactly as they wait behind a front today.
 | `auto_merge.train_pull_request.proof_ttl` | `90m` | How long a train pull request may wait for its checks. |
 | `auto_merge.train_pull_request.check_every` | `3m` | How often an open train pull request is re-read. |
 
+**Turning it on.** The seven settings can be changed without editing
+`hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
+the dashboard under **Settings → Features → Auto-merge → Merge train → Train
+pull request**, or through the owner-only settings API. A save applies on the
+merge lanes' next pass, with no restart, and is kept across restarts. For one
+repository and one base with two pull requests per train pull request:
+
+```
+PUT /api/config/auto-merge
+{"train_pull_request": {"enabled": true, "repos": ["owner/repo"], "bases": ["owner/repo#main"], "batch_size": 2}}
+```
+
+A key left out keeps its value; `repos` and `bases` are each replaced whole,
+and `[]` clears one. An empty `repos` list means every watched repository,
+and an empty `bases` list every base of those repositories without a native
+merge queue. The save is refused with nothing changed when a value is out of
+range, a repository is not in `project.repos`, a base belongs to a repository
+that a non-empty `repos` leaves out, or a listed base is one
+`auto_merge.native_merge_queue` serves, because the train pull request would
+never run there. `GET /api/config/governor` returns the values in effect
+under `auto_merge.train_pull_request`.
+
+Know two things first. While a train pull request is open, the base's other
+pull requests wait behind it. And a merge on the base by anything else, for
+example a merge bot that acts on labels, voids it: the hive closes it and
+builds and tests it again from the new tip. On a base where such a bot merges
+often, a train pull request may never finish.
+
 ### Outside merge trains first
 
 Every merge into a base can make the members of a merge train stale again,
@@ -2692,9 +2727,18 @@ that same lane, so they follow it too. The rule is one function, `github.DecideM
 `github.ArrangeMergeTrainHandout`, fed by the facts the stage-tracker build leaves
 in memory; a hand-out point that has no facts younger than ten minutes (or than
 two tracker cache lifetimes, `dashboard.stage_tracker.cache_ttl_s`, when that
-is longer) hands out as before. It does not yet order the hive's own fixer, the fix queue's
-stored order, or the branch-update and merge slot
-([#26258](https://github.com/hivecommons/hive/issues/26258)).
+is longer) hands out as before. It does not yet order the fix queue's stored
+order, or the branch-update and merge slot
+([#26258](https://github.com/hivecommons/hive/issues/26258)). The hive's own
+fixer and the contributor nudge (the fix queue's entry point) follow the rule
+too ([#26289](https://github.com/hivecommons/hive/pull/26289)): they read the
+member's seat from the stage record instead of the tracker's facts, so a
+waiting member whose only problem is its base gets no fixer rebase and no fix
+task, a rebase the train itself requested still dispatches, and the same
+`train_member_max_wait_minutes` bound releases a seat that waited too long.
+The priority exemption is the lane's: the engine's paths cannot see stars or
+end-user issues, so a priority member's rebase waits for its front, a worker
+the lane hands it to, or the max-wait release.
 
 **Seeing it.** A train member's row carries `head_overlap.handout` with the
 reason and the line "merge train · worked after 3 pull requests outside
@@ -3208,7 +3252,14 @@ A PR merges through this tier only when all of the following hold:
   ever asked, so a head with no verdict skips with
   `contributor-lane:review-off` instead and parks at
   `085-needs-decision`: a person merges it, or the owner turns the swarm on
-  or `require_reviewer_verdict` off. A `requires_human` verdict a
+  or `require_reviewer_verdict` off. The pair is a configuration
+  contradiction, so the hive reports it on its own dashboard as a config
+  error (alert `config-review-verdict-without-dispatch`) at boot, after
+  every `hive.yaml` reload and after every config save, naming both
+  settings and the fix; the held rows read "waiting for a review that is
+  switched off" with the same fix, and the review-stall fleet report keeps
+  firing until the pair is resolved. Neither setting is changed for the
+  owner (hivecommons/hive#25484). A `requires_human` verdict a
   trusted merger answered on the head clears this gate; on a PR no diff
   fence trips, the lane itself records a trusted merger's typed
   `/hive decision approve` posted after the head as that answer (the same

@@ -265,6 +265,21 @@ func (s *Server) stageTrackerLedgerClaim(repo string, number int) *claims.Claim 
 	return &c
 }
 
+// dropEndedOwnClaim blanks a claim the last enumeration read from this hive's
+// own claim comment when this hive's ledger no longer holds it: the ledger
+// writes that comment, so the listing is only old, and a released issue must not
+// go on reading as claimed (hivecommons/hive#26624). Another hive's claim and an
+// assignee stay: no ledger here speaks for them.
+func (s *Server) dropEndedOwnClaim(repo string, issue github.Issue, hiveID string) github.Issue {
+	if issue.ClaimedBy == "" || issue.ClaimKind == "" || issue.ClaimHive == "" || stageTrackerForeignHive(issue.ClaimHive, hiveID) != "" ||
+		s.claimsLedger() == nil || s.stageTrackerLedgerClaim(repo, issue.Number) != nil {
+		return issue
+	}
+	issue.ClaimedBy, issue.ClaimKind, issue.ClaimHive = "", "", ""
+	issue.ClaimStartedAt, issue.ClaimExpiresAt = nil, nil
+	return issue
+}
+
 // stageTrackerLiveIssueClaim is the live claim Activity Detail renders for an
 // issue, read from the claim record rather than from the stage labels
 // (hivecommons/hive#24247). The worker ledger is authoritative - it carries
