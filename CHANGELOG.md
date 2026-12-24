@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.401.0)
+
+### Added
+
+- The Substrate sandbox runtime now records the actors it creates and, on the first kick after a hive restart, deletes the actors and templates an earlier hive process left behind (crashed kicks and unresumable `snapshot_on_idle` snapshots), so they no longer accumulate on the cluster ([#26155](https://github.com/hivecommons/hive/issues/26155)).
+
+### Fixed
+
+- Every issue-lane role's role-work lane (the scanner's included) now offers the pull requests parked at stage/070-fixing that need remediation — changes requested, conflicts, needs-rebase or red checks, each row carrying the head, failing reason, review summary and push access — and the scanner's lane also takes back claimed-stage issues whose claim lapsed, read through the claim registry's own TTL and the hub's presence rather than a second clock, where it previously answered `items: 0` while scanner seats idled beside twelve stalled PRs. Every 070 row the lane does not offer is accounted for as withheld with its own reason — infrastructure reds, unpushable forks, an engaged or human author, holds, rows something else owns, and a fixer's standing nothing-to-push or superseded record at the same head ([#25979](https://github.com/hivecommons/hive/issues/25979)) — except a row whose current head a lane worker just pushed and released, which is left out of both lists while CI and the re-review settle that head, as on every other lane — offerable work is ordered end-user and external contributors first, then priority label (the board-derived rows now carry `priority: true` like every other lane row), then oldest, and a claim on a fixing PR is exclusive across every issue role and the CI queue lane so two workers cannot hold one branch. Human-authored PRs stay withheld until an operator adopts them (a clanker author counts only when the login is registered on this hive, so an attribution trailer pasted into a stranger's PR body does not make it fixable), the hive's own PRs stay on the rework path ([#26253](https://github.com/hivecommons/hive/pull/26253)), and `bin/scanner-worker.sh`'s REST poll defaults to every lane-only source so a default deployment's scanner seats reach the new work ([#25807](https://github.com/hivecommons/hive/pull/25807)).
+- A pull request that came through the contributor relay is no longer closed or parked as "didn't come through the relay" once its author's last claim ends. The clanker-requested policy asked the relay ledger with the repository's bare configured name while the ledger stores `owner/name`, so the lookup never matched on a hive that lists its repositories by bare name ([#26564](https://github.com/hivecommons/hive/issues/26564)).
+
 ## 2026-12-24 (v6.400.0)
 
 ### Added
