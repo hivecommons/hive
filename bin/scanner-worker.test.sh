@@ -238,9 +238,20 @@ lane() {
 
 count_requests() {
   # count_requests <method> <regex matched against path and body>
+  # The body's `instance` field is dropped before matching. Every claim,
+  # renew, release and presence POST embeds the worker's instance id
+  # `<runner hostname>-worker-<id>`, and the self-hosted runners are named
+  # `...-runner-<random>`: a needle like 'acme/widget.*64' matched the
+  # instance of a perfectly legal claim for #63 whenever the runner name
+  # happened to contain "64" (runners 64vzg and jwr64 failed case 12,
+  # runner 792zc failed case 20, all on 2026-12-24). Matching only the
+  # fields the needles mean — repo, number, outcome — keeps the assertions
+  # independent of which runner picked up the suite. The instance itself
+  # stays in the requests file: the case that proves claims carry it greps
+  # the file directly.
   local method="$1" needle="$2"
   jq -r --arg m "$method" --arg n "$needle" \
-    'select((.method == $m) and (((.path // "") + " " + ((.body // {})|tostring))|test($n))) | .method' \
+    'select((.method == $m) and (((.path // "") + " " + ((.body // {})|del(.instance)|tostring))|test($n))) | .method' \
     "$requests" 2>/dev/null | wc -l | tr -d ' '
 }
 
