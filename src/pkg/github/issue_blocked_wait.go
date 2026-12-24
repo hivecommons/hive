@@ -114,7 +114,7 @@ func blockedWaitMarker(text string) (BlockedWait, bool) {
 // links, no emphasis, no @mentions, no long dashes, cut at a word past max.
 func PlainOneLine(text string, max int) string {
 	text = defangMentions(markdownLinkRE.ReplaceAllString(stripMarkerComments(text), "$1"))
-	text = strings.NewReplacer("**", "", "`", "", "—", "-", "–", "-").Replace(text)
+	text = strings.NewReplacer("**", "", "`", "", "\u2014", "-", "\u2013", "-").Replace(text)
 	text = strings.Trim(strings.Join(strings.Fields(text), " "), " .-*#>")
 	if r := []rune(text); max > 0 && len(r) > max {
 		text = string(r[:max])
