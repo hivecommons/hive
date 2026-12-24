@@ -249,6 +249,9 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		if !s.parkUnmoved(ctx, it, v.detail) {
 			return false
 		}
+		// The ledger says this needs-human is the hive's own, so the
+		// adjudicator's clearance can lift it (liftStallFallbackNeedsHuman).
+		store.NoteStallFallback(key, simpleUnmovedReason, it.Head, string(simpleUnmovedAction), config.SimpleWorkflowMaxUnmovedTurns, now)
 		store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
 		if standing {
 			claims.changeNoWork(repo, it.Number, rec, func(k string, cur clankerLaneNoWork) {
