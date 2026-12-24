@@ -2,6 +2,13 @@ package delegatedecision
 
 import "strings"
 
+// How a comment that leaves the step to the owner opens. OwnerStep and
+// KeptParkComment read them back.
+const (
+	recommendLead = "hive recommends: "
+	ownerStepLead = "owner action required: "
+)
+
 // LeavesToOwner reports a decision that changes nothing by itself: what it
 // names is the owner's to do. A button must offer that step, never the
 // decision, or pressing it does nothing (hivecommons/hive#26177).
@@ -22,7 +29,7 @@ func OwnerStep(d Decision) string {
 		return "say which of the options it offers to build"
 	}
 	text := strings.TrimSpace(d.Text)
-	for _, lead := range []string{"hive recommends: ", "owner action required: "} {
+	for _, lead := range []string{recommendLead, ownerStepLead} {
 		text = strings.TrimPrefix(text, lead)
 	}
 	text = strings.TrimSuffix(text, "; owner to confirm")
@@ -35,5 +42,5 @@ func OwnerStep(d Decision) string {
 // KeptParkComment reports a comment that recorded a decision left to the
 // owner. It decided nothing, so it never answers a later click.
 func KeptParkComment(body string) bool {
-	return strings.HasPrefix(body, "hive recommends: ") || strings.HasPrefix(body, "owner action required: ")
+	return strings.HasPrefix(body, recommendLead) || strings.HasPrefix(body, ownerStepLead)
 }
