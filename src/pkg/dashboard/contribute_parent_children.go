@@ -30,20 +30,40 @@ type contributeTrackerHold struct {
 	// are still open rather than because the enumerator flagged it
 	// (is_tracker: label, title prefix or a child list in the body).
 	openSubIssues int
+	// partiallyAddressed is set when the candidate is held because a merged
+	// pull request already covered part of it (hive/partially-addressed):
+	// the row renders as a tracker (github.RendersAsTracker), so the offer
+	// path must not hand it out either — the remaining scope is a person's
+	// to name (hivecommons/hive#26491).
+	partiallyAddressed bool
 }
 
 // contributeTrackerHoldFor is the single tracker rule of the contributor
 // offer path. selectTask (assignment) and admissionQueueSnapshot (the queue
 // projection and its Withheld list) both call it, so the two cannot disagree
 // about what a tracker is. It reads only the candidate's own row: the
-// enumerator's is_tracker flag, unchanged, and the children the enumeration
-// put on it. No GitHub call.
+// enumerator's is_tracker flag, unchanged, the children the enumeration
+// put on it, and the hive/partially-addressed label the close-on-merge sweep
+// puts on an issue whose merged pull request covered only part of it. No
+// GitHub call.
+//
+// The partially-addressed case closes the gap between what the board draws
+// and what the queue offers (hivecommons/hive#26491): RendersAsTracker
+// (github/tracker_progress.go) already reads the label as a tracker — the
+// stage row carries the tracker tag — while this rule did not, so an issue
+// whose every covering pull request merged with a non-closing reference was
+// handed out again on the next cycle. A standing owner direction still makes
+// it work (trackerHoldFor), and a person clears it by removing the label or
+// closing the issue.
 func contributeTrackerHoldFor(issue map[string]any) contributeTrackerHold {
 	if isTracker, _ := issue["is_tracker"].(bool); isTracker {
 		return contributeTrackerHold{held: true}
 	}
 	if open := childrenFromIssueMap(issue).Open(); open > 0 {
 		return contributeTrackerHold{held: true, openSubIssues: open}
+	}
+	if hasLabelFold(stringSliceFromAny(issue["labels"]), ghpkg.PartiallyAddressedLabel) {
+		return contributeTrackerHold{held: true, partiallyAddressed: true}
 	}
 	return contributeTrackerHold{}
 }
@@ -70,11 +90,15 @@ func openSubIssuesPhrase(open int) string {
 // withheldTrackerItem is the Withheld row for a tracker refusal. A flagged
 // tracker keeps the plain label it always had; a parent held for its open
 // children says how many are open, which is what tells a maintainer when it
-// will be offered again.
+// will be offered again; an issue held for a merged partial pull request
+// says what a person must do to hand it back.
 func withheldTrackerItem(c withheldCandidate, hold contributeTrackerHold) AdmissionWithheldItem {
 	item := newWithheldItem(c, withheldReasonTracker)
-	if hold.openSubIssues > 0 {
+	switch {
+	case hold.openSubIssues > 0:
 		item.Detail = fmt.Sprintf("%s: %s", withheldReasonLabel(withheldReasonTracker), openSubIssuesPhrase(hold.openSubIssues))
+	case hold.partiallyAddressed:
+		item.Detail = fmt.Sprintf("%s: a merged pull request covered part of this issue; a person says what is left (remove %s, or close it)", withheldReasonLabel(withheldReasonTracker), ghpkg.PartiallyAddressedLabel)
 	}
 	return item
 }
