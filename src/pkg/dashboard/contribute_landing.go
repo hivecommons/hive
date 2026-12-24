@@ -6248,7 +6248,7 @@ function clankerAgentRoleGrantControl(c,cid){
   var granted={};grants.forEach(function(r){granted[r]=true;});
   var addOpts=adminGrantableAgentRoles.filter(function(r){return !granted[r];}).map(function(r){return '<option value="'+esc(r)+'">'+esc(r)+'</option>';}).join('');
   var add=addOpts?('<select class="agent-role-add" title="Grant a privileged agent role" data-cid="'+cid+'" data-role="agent-role-add"><option value="">+ grant</option>'+addOpts+'</select>'):'';
-  var tip='A relay that asks for a role itself (HIVE_AGENT_ROLE) needs this per-contributor grant for that role, scanner, quality and outreach included, plus hive allow-listing; privileged roles also require trusted+ tier. Owner Acting as assignments of scanner, quality and outreach need no grant. Supervisor is never delegatable.';
+  var tip='These per-contributor grants cover owner Acting as assignments of privileged roles (ci-maintainer, sec-check, architect, hive-doctor), which also require trusted+ tier. A relay that asks for a role itself (HIVE_AGENT_ROLE) is not covered by them: on a configured hub it needs the role in hub.clanker_agent_roles and a hub.clanker_agent_grants entry for its login since #26319. Scanner, quality and outreach need no per-contributor grant; supervisor is never delegatable.';
   return '<div class="agent-role-grants"><span class="agent-role-grants__label">Agent roles</span><span class="info-affordance"><button type="button" class="hv-btn btn-icon btn-sm info-btn" tabindex="-1" aria-label="How agent-role grants work" title="'+tip+'">&#9432;</button></span>'+chips+add+'</div>';
 }
 function updateContributorAgentRoleGrants(cid,removeRole,addRole){

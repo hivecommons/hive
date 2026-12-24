@@ -8290,6 +8290,7 @@ const roleRejectLogWindow = 10 * time.Minute
 // logRoleClaimRejected logs an expected trust-tier role rejection at Info (it is
 // a policy decision, not a hub error) and at most once per (user, role) per
 // roleRejectLogWindow. The authorization decision is unchanged.
+
 // rejectRoleClaim is the one refusal sequence for a role claim: the auth_failed
 // frame, the log line, the audit row and the policy-violation close.
 func (h *ContributeWSHub) rejectRoleClaim(conn *websocket.Conn, profile *ContributorProfile, role, reason string) {
