@@ -17208,14 +17208,44 @@ function ownerActionMarker(reason) {
   return '<!-- hive:blocked-on kind=owner-action' + (r ? ` reason="${r}"` : '') + ' -->';
 }
 
+// OUTSIDE_EVENT_MARKER_RE (hivecommons/hive#26504): the task prompt asks the
+// agent to leave `<!-- hive:blocked-on kind=outside-event ... -->` on the
+// first line of its comment when the wait is an outside event nobody in the
+// project can bring about. The sweep follows the NEWEST marker-bearing
+// comment, so a relay marker posted after it would override it.
+const OUTSIDE_EVENT_MARKER_RE = /<!--\s*hive:blocked-on\s+kind=outside-event\b/;
+
+// commentsCarryOutsideEventMarker says whether any comment on the task issue
+// already carries the outside-event marker. Best-effort: a read that fails
+// reports false, so the relay falls back to posting its own marker.
+function commentsCarryOutsideEventMarker(task, env) {
+  if (!task || !task.repo || !(task.number > 0)) return false;
+  try {
+    const out = execSync(
+      `gh api ${shellQuote(`repos/${task.repo}/issues/${task.number}/comments`)} --jq '.[].body' 2>&1`,
+      { encoding: 'utf8', timeout: 20000, env });
+    return OUTSIDE_EVENT_MARKER_RE.test(out);
+  } catch (_) {
+    return false;
+  }
+}
+
 // postOwnerActionMarker leaves the owner-action marker on a `blocked` verdict
 // that names no PR or issue. The label is applied through the same hive
 // identity the sweep treats as "the hive's own", so the label's actor cannot
 // tell a relay's deliberate block from a defect; this comment can. With it the
 // sweep keeps the label until a person lifts it and the row reads Needs human
-// with the reason. Throws on a gh failure (markIssueLabel logs it).
+// with the reason. A comment that already carries the outside-event marker
+// (the agent left it per the task prompt, hivecommons/hive#26504) wins: the
+// sweep follows the newest marker, so nothing is posted and the row reads
+// "Waiting on an outside event" instead. Throws on a gh failure (markIssueLabel
+// logs it).
 function postOwnerActionMarker(issueURL, reason, env, task) {
   if (BLOCKED_REASON_NAMES_TARGET.test(String(reason || ''))) return;
+  if (commentsCarryOutsideEventMarker(task, env)) {
+    console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict on ${task.repo}#${task.number} waits on an outside event the agent already marked (hive:blocked-on kind=outside-event) — keeping that marker instead of posting an owner-action one (hivecommons/hive#26504)`);
+    return;
+  }
   const text = String(reason || '').replace(/\s+/g, ' ').trim();
   const followUp = fileSiblingFollowUp(task, text, env);
   if (followUp) {

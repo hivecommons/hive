@@ -108,6 +108,9 @@ type SubstrateOptions struct {
 	SnapshotOnIdle     bool
 	AllowHosts         []string
 	PolicyProfile      string
+	// LedgerFile is where created actors are recorded so a later hive process
+	// can reclaim the ones this one leaves behind; empty disables it.
+	LedgerFile string
 	// Logger receives cleanup diagnostics that do not fail the kick; nil
 	// means slog.Default().
 	Logger *slog.Logger
@@ -285,6 +288,8 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		now = l.now
 	}
 	kicks := l.kickRecord()
+	ledger := substrateLedgerFor(l.Options.LedgerFile, l.Options.logger())
+	ledger.reclaim(ctx, control, l.Options.logger())
 	name := substrateActorName(spec.Name, now())
 	ref := &substrateapi.ObjectRef{Atespace: l.Options.atespace(), Name: name}
 
@@ -336,14 +341,16 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 	// resumed actor keeps the one its original kick created (the suspend in
 	// cleanupActor no longer deletes it — a resumed actor still references
 	// its template).
-	cleanupTemplate := func() { _ = control.DeleteActorTemplate(live(), ref) }
+	cleanupTemplate := func() error { return control.DeleteActorTemplate(live(), ref) }
 
 	if resumed {
 		kick = kicks.begin(spec.Name, SubstrateActorInfo{Name: name, Atespace: ref.Atespace, State: SubstrateStateResuming, Resumed: true})
 	} else {
+		ledger.add(ref, l.Options.logger())
 		tpl := l.actorTemplate(ref, image)
 		brokerTemplate(tpl, spec.Broker)
 		if _, err := control.CreateActorTemplate(ctx, tpl); err != nil {
+			ledger.remove(ref, l.Options.logger())
 			return res, fmt.Errorf("substrate: creating actor template %s: %w", name, err)
 		}
 		created, err := control.CreateActor(ctx, &substrateapi.Actor{
@@ -352,7 +359,12 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 			WorkerSelector: substrateSelector(l.Options.WorkerSelector),
 		})
 		if err != nil {
-			cleanupTemplate()
+			// A failed template delete keeps the entry: the actor is gone,
+			// and the next start's reclaim retries the template (NotFound
+			// counts as gone).
+			if substrateGone(cleanupTemplate()) {
+				ledger.remove(ref, l.Options.logger())
+			}
 			return res, fmt.Errorf("substrate: creating actor %s: %w", name, err)
 		}
 		uid = created.GetMetadata().GetUid()
@@ -364,8 +376,8 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 	// suspended instead, and the agent's next kick resumes it above, so only
 	// the latest snapshot per agent is retained: the one it replaces is
 	// deleted, together with its template. The Control API has no
-	// ListActors, so actors left by an earlier hive process are not
-	// reclaimed.
+	// ListActors, so the ledger (substrate_ledger.go) is how a restarted
+	// hive finds and deletes the actors an earlier process left.
 	resumeTook := false
 	cleanupActor := func() {
 		if resumed && !resumeTook {
@@ -401,17 +413,25 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 						l.Options.logger().Warn("substrate: deleting superseded suspended actor",
 							"agent", spec.Name, "actor", prev.Name, "atespace", prev.Atespace, "error", err)
 					} else {
-						// Its per-kick template went with it.
-						_ = control.DeleteActorTemplate(live(), prevRef)
+						// Its per-kick template went with it; a failed
+						// template delete keeps the entry for the next start.
+						if substrateGone(control.DeleteActorTemplate(live(), prevRef)) {
+							ledger.remove(prevRef, l.Options.logger())
+						}
 					}
 				}
 				return
 			}
 		}
-		_ = control.DeleteActor(live(), ref)
+		delErr := control.DeleteActor(live(), ref)
 		kicks.update(kick, func(i *SubstrateActorInfo) { i.State, i.Done = SubstrateStateDeleting, true })
 		kicks.forgetSuspended(spec.Name, name)
-		cleanupTemplate()
+		tplErr := cleanupTemplate()
+		if delErr == nil && substrateGone(tplErr) {
+			// A failed delete — actor or template — stays in the ledger for
+			// the next start.
+			ledger.remove(ref, l.Options.logger())
+		}
 	}
 
 	// Phase 3 (#17933): bind the broker to this incarnation of the actor

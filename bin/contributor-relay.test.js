@@ -36,7 +36,7 @@ const RELAY_PATH = path.join(__dirname, 'contributor-relay.js');
 // bash and no WebSocket are ever touched.
 // ---------------------------------------------------------------------------
 
-function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, sessionProbeTimeout = false, newSessionFails = false, newSessionError = null, gitStatus = '', gitReplies = null, ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
+function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, sessionProbeTimeout = false, newSessionFails = false, newSessionError = null, gitStatus = '', gitReplies = null, ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null, issueComments = null } = {}) {
   const commands = [];
   const tmuxNewSessions = [];
   // #7924: how many `gh issue edit` calls fail before one succeeds — models a
@@ -198,6 +198,14 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     if (/gh api .*--jq \.sub_issues_summary/.test(cmd)) {
       if (subIssuesSummary instanceof Error) throw subIssuesSummary;
       return subIssuesSummary ? `${JSON.stringify(subIssuesSummary)}\n` : 'null\n';
+    }
+    // #26504: `gh api repos/…/issues/N/comments --jq '.[].body'` is how the
+    // relay checks whether the agent's own comment already carries the
+    // outside-event blocked-on marker. `issueComments` is the joined comment
+    // bodies gh prints; an Error models gh missing, offline or refused.
+    if (/gh api .*\/issues\/\d+\/comments/.test(cmd)) {
+      if (issueComments instanceof Error) throw issueComments;
+      return issueComments || '';
     }
     if (/gh issue edit/.test(cmd) && issueEditFailuresLeft > 0) {
       issueEditFailuresLeft--;
@@ -22711,6 +22719,29 @@ test('#22573 an owner-action block naming a managed sibling repo files a follow-
       assert.strictEqual(cmds.filter(c => /gh issue create/.test(c)).length, 0, why);
       assert.ok(cmds.some(c => c.includes('kind=owner-action')), why);
     }
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#26504 a blocked verdict on an issue whose comments carry the outside-event marker keeps it instead of posting an owner-action one', () => {
+  const relay = loadRelay({ issueComments: '<!-- hive:blocked-on kind=outside-event reason="the first outside usage report" recheck="2027-06-15T00:00:00Z" -->\nBlocked: waiting on the first outside usage report' });
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on the first outside usage report');
+    const cmds = relay.__commands.slice(before);
+    assert.ok(cmds.some(c => /gh api .*foo\/bar\/issues\/7\/comments/.test(c)), 'the relay read the issue comments first');
+    assert.strictEqual(cmds.filter(c => /gh issue comment/.test(c)).length, 0, 'no owner-action marker over the agent\'s outside-event one');
+    assert.strictEqual(cmds.filter(c => /gh issue create/.test(c)).length, 0, 'no sibling follow-up for a wait nobody can work');
+    assert.strictEqual(cmds.filter(c => /gh issue edit/.test(c)).length, 1, 'the blocked label is still applied');
+    // A read that fails is best-effort: the owner-action marker stands.
+    const failing = loadRelay({ issueComments: new Error('Command failed: gh api') });
+    failing.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const beforeFail = failing.__commands.length;
+    failing.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on the first outside usage report');
+    const failCmds = failing.__commands.slice(beforeFail);
+    assert.ok(failCmds.some(c => /gh issue comment/.test(c) && c.includes('kind=owner-action')), 'a failed read falls back to the owner-action marker');
+    teardown(failing);
   } finally { console.log = log; teardown(relay); }
 });
 

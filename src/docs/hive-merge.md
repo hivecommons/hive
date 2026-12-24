@@ -2348,6 +2348,25 @@ proof, merge, discard and ejection is one `merge train stack` log line with the
 base's running totals: `rounds` (CI cycles), `merged`, `refs_built`,
 `refs_wasted`, `ejected` and `heads_pushed`, which counts branch updates the
 hive made to a stacked pull request and must stay 0.
+
+The same numbers are on the dashboard, so following a stack needs no log
+([#26342](https://github.com/hivecommons/hive/issues/26342)). The Activity
+Monitor's **Merge queue** popover carries one block per base with a stack:
+each ref being tested with its member and what its checks say, the
+repository's required checks, and the base's totals — members merged per CI
+cycle, refs built, refs wasted, members ejected, and heads pushed to stacked
+pull requests. The totals name the two numbers to compare with the
+one-at-a-time refresh: merges per CI cycle (1 there) and heads per merged
+pull request (at least one refresh head there; 0 here, and it must stay 0).
+A base whose repository turned the setting off keeps its block with its
+totals until the ledger is empty, marked `stacking off`.
+
+The eight settings are on **Settings → Auto-merge → Merge train**: the
+per-repository opt-in with its required checks and depth, the hive-wide
+depth, the stacks per repository, the one re-run of a failed ref, the proof
+timeout and the read interval. A repository left on with no check named is
+refused on save, exactly as hive.yaml is refused at load.
+
 ### Merge trains seen early: every open head compared
 
 The merge train above starts at the merge queue: a pull request has a place
@@ -2673,9 +2692,18 @@ that same lane, so they follow it too. The rule is one function, `github.DecideM
 `github.ArrangeMergeTrainHandout`, fed by the facts the stage-tracker build leaves
 in memory; a hand-out point that has no facts younger than ten minutes (or than
 two tracker cache lifetimes, `dashboard.stage_tracker.cache_ttl_s`, when that
-is longer) hands out as before. It does not yet order the hive's own fixer, the fix queue's
-stored order, or the branch-update and merge slot
-([#26258](https://github.com/hivecommons/hive/issues/26258)).
+is longer) hands out as before. It does not yet order the fix queue's stored
+order, or the branch-update and merge slot
+([#26258](https://github.com/hivecommons/hive/issues/26258)). The hive's own
+fixer and the contributor nudge (the fix queue's entry point) follow the rule
+too ([#26289](https://github.com/hivecommons/hive/pull/26289)): they read the
+member's seat from the stage record instead of the tracker's facts, so a
+waiting member whose only problem is its base gets no fixer rebase and no fix
+task, a rebase the train itself requested still dispatches, and the same
+`train_member_max_wait_minutes` bound releases a seat that waited too long.
+The priority exemption is the lane's: the engine's paths cannot see stars or
+end-user issues, so a priority member's rebase waits for its front, a worker
+the lane hands it to, or the max-wait release.
 
 **Seeing it.** A train member's row carries `head_overlap.handout` with the
 reason and the line "merge train · worked after 3 pull requests outside
@@ -3189,7 +3217,14 @@ A PR merges through this tier only when all of the following hold:
   ever asked, so a head with no verdict skips with
   `contributor-lane:review-off` instead and parks at
   `085-needs-decision`: a person merges it, or the owner turns the swarm on
-  or `require_reviewer_verdict` off. A `requires_human` verdict a
+  or `require_reviewer_verdict` off. The pair is a configuration
+  contradiction, so the hive reports it on its own dashboard as a config
+  error (alert `config-review-verdict-without-dispatch`) at boot, after
+  every `hive.yaml` reload and after every config save, naming both
+  settings and the fix; the held rows read "waiting for a review that is
+  switched off" with the same fix, and the review-stall fleet report keeps
+  firing until the pair is resolved. Neither setting is changed for the
+  owner (hivecommons/hive#25484). A `requires_human` verdict a
   trusted merger answered on the head clears this gate; on a PR no diff
   fence trips, the lane itself records a trusted merger's typed
   `/hive decision approve` posted after the head as that answer (the same

@@ -838,9 +838,22 @@ func cardSHAHoldReason(reason string, cfg *config.Config) bool {
 // cardBlockedReason says what a filtered blocked row waits on, from the
 // facts the enumeration recorded on it (setBlockedRowFacts).
 func cardBlockedReason(w github.RepoWorkIssue) string {
+	outsideReason, outsideBlocked := github.ParseBlockedOutsideEventReason(w.Reason)
 	switch {
 	case len(w.BlockedOn) > 0:
 		return "Blocked on " + strings.Join(w.BlockedOn, ", ") + "; check they are still open and moving."
+	case outsideBlocked:
+		// An outside event is nobody's turn, not the owner's: say so, and
+		// name the recheck date when the marker carries one — that is when
+		// the hive re-triages it (hivecommons/hive#26504).
+		line := "Waiting on an outside event"
+		if r := strings.TrimSpace(outsideReason); r != "" {
+			line += ": " + r
+		}
+		if !w.RecheckAfter.IsZero() {
+			return line + ". The hive rechecks it after " + w.RecheckAfter.UTC().Format(cardClockFormat) + "."
+		}
+		return line + "."
 	case !strings.EqualFold(strings.TrimSpace(w.Reason), cardFilteredBlockedNoFacts):
 		return w.Reason
 	case w.OpenBlockedBy > 0:
@@ -944,6 +957,14 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandQueued, code, "It is not waiting on a reviewer right now; it comes back to the review lane on its own.")
 	case withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		return cardBand(cardBandNotWork, code, "This reviewer cannot record a verdict on it, so it is not offered to them.")
+	case fixingWithheldTaken:
+		return cardBand(cardBandWorking, code, "Someone is already fixing it.")
+	case fixingWithheldHeld:
+		return cardBand(cardBandHumanHold, code, "A maintainer put a hold label on it; it moves when the hold is released.")
+	case fixingWithheldSharedCI, fixingWithheldBaseRed, fixingWithheldCINotReady:
+		return cardBand(cardBandQueued, code, "No push can repair its red right now; it comes back to the fixing lane on its own.")
+	case fixingWithheldInfraGate, fixingWithheldForkUnpushable, fixingWithheldAuthorEngaged, fixingWithheldHumanAuthor, fixingWithheldBotAuthor, fixingWithheldNoFixableSignal:
+		return cardBand(cardBandNotWork, code, "It is not a fix the hive's workers can make, so the fixing lane does not offer it.")
 	case withheldReasonPRSuperseded:
 		return cardBand(cardBandDecide, code, "A fixer reported it as superseded by a merged pull request; close it or say what is left.")
 	case withheldReasonPRNoWorkNeeded:
@@ -976,6 +997,12 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandNotWork, code, "Its repository is not on GitHub, and contributor credentials come from the GitHub App, so the contributor queue does not offer it.")
 	case contributorAdmissionReasonHeld:
 		return cardBand(cardBandHumanHold, code, "A maintainer put a hold label on it; it moves when the hold is released.")
+	case filterOperatorHold:
+		// The admission ladder's gate 0: an operator parked the issue with
+		// #queue-hold (the same park the queueHeld verdict above reports when
+		// the stash still carries it), so it reads as a person's hold, never
+		// as unexplained.
+		return cardBand(cardBandHumanHold, code, "An operator parked it with #queue-hold; lifting the hold is a person's decision.")
 	case contributorAdmissionReasonAwaitingTriage:
 		// Reporter trust: the reporter is not trusted, so the queue waits for
 		// a maintainer's triage. The ownership decision owns whether that is

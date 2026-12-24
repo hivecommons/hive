@@ -221,6 +221,10 @@ func TestCardBlockedReasonUsesTheRecordedFacts(t *testing.T) {
 	counted.OpenBlockedBy = 2
 	recheck := base
 	recheck.RecheckAfter = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	outside := base
+	outside.Reason = "blocked outside-event: the first outside usage report"
+	outsideRecheck := outside
+	outsideRecheck.RecheckAfter = time.Date(2027, 6, 15, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name string
 		w    github.RepoWorkIssue
@@ -230,6 +234,8 @@ func TestCardBlockedReasonUsesTheRecordedFacts(t *testing.T) {
 		{"named reason", named, "blocked on octo/demo#7"},
 		{"open blocked-by count", counted, "GitHub lists 2 open blockers."},
 		{"recheck after", recheck, "The hive rechecks it after 2026-12-01 09:00Z."},
+		{"outside event", outside, "Waiting on an outside event: the first outside usage report."},
+		{"outside event with recheck", outsideRecheck, "Waiting on an outside event: the first outside usage report. The hive rechecks it after 2027-06-15 00:00Z."},
 		{"nothing recorded", base, "Labelled blocked; nothing records what it waits on. Check the blocker is still real."},
 	} {
 		if got := cardBlockedReason(tc.w); got != tc.want {
@@ -284,12 +290,24 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		withheldReasonReviewRedCI:                   cardBandQueued,
 		withheldReasonReviewOwnPR:                   cardBandNotWork,
 		withheldReasonReviewNotGranted:              cardBandNotWork,
+		fixingWithheldTaken:                         cardBandWorking,
+		fixingWithheldHeld:                          cardBandHumanHold,
+		fixingWithheldSharedCI:                      cardBandQueued,
+		fixingWithheldBaseRed:                       cardBandQueued,
+		fixingWithheldCINotReady:                    cardBandQueued,
+		fixingWithheldInfraGate:                     cardBandNotWork,
+		fixingWithheldForkUnpushable:                cardBandNotWork,
+		fixingWithheldAuthorEngaged:                 cardBandNotWork,
+		fixingWithheldHumanAuthor:                   cardBandNotWork,
+		fixingWithheldBotAuthor:                     cardBandNotWork,
+		fixingWithheldNoFixableSignal:               cardBandNotWork,
 		withheldReasonPRSuperseded:                  cardBandDecide,
 		withheldReasonPRNoWorkNeeded:                cardBandToClose,
 		withheldReasonMergeTrainWaits:               cardBandQueued,
 		withheldReasonAdjudicated:                   cardBandDecide,
 		withheldReasonInPodAdjudicator:              cardBandWorking,
 		contributorAdmissionReasonHeld:              cardBandHumanHold,
+		filterOperatorHold:                          cardBandHumanHold,
 		contributorAdmissionReasonAwaitingTriage:    cardBandWaitingOnItem,
 		filterUnsupportedForge:                      cardBandNotWork,
 	}

@@ -459,6 +459,14 @@ func (s *HubServer) registerSaaSRoutes() {
 	// owner-or-admin check, exactly like visibility/auto-upgrade above — the
 	// gate is the security boundary, not just the hidden UI affordance.
 	s.mux.HandleFunc("PUT /api/saas/hives/{id}/name", s.requireAuth(s.handleRenameHive))
+	// Fleet charter override (hivecommons/hive#26148, RFC #5691 slice 1).
+	// Admin-only: the override is the hub operator's edit right; the spoke's
+	// own charter lives in its project config where only the hive owner can
+	// change it. Works for any registry row — hosted, BYO or self-service —
+	// because the override is stored on the registry entry, not the SaaS
+	// record.
+	s.mux.HandleFunc("PUT /api/saas/hives/{id}/charter", s.requireAdmin(s.handleSetHiveCharter))
+	s.mux.HandleFunc("DELETE /api/saas/hives/{id}/charter", s.requireAdmin(s.handleDeleteHiveCharter))
 	s.mux.HandleFunc("POST /api/saas/hives/{id}/agents/{agent}/restarts/reset", s.requireAuth(s.handleResetAgentRestarts))
 	// Move a hive between forges (github.com <-> a GitHub Enterprise host).
 	// requireAuth plus an inner owner-or-admin check, exactly like

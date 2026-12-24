@@ -431,6 +431,8 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		// Nobody in the hive may claim it while its marker refuses the
 		// filer (hivecommons/hive#24141).
 		return decisionForFiledForHelp(it, held)
+	case stageTrackerFinishedParent(it):
+		return decisionForFinishedParent(it, held)
 	case it.Kind == "issue" && it.issueChurnReason != "":
 		// Withheld for issue_churn: a maintainer moves it, so the row
 		// leads with the close; the churn-triaged label stays a GitHub
