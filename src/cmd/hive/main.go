@@ -2554,6 +2554,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		return automerge.NativeMergeQueuePolicy{Enabled: q.Enabled, Repos: q.RepoSet(), Bases: q.BaseSet(),
 			SkipCurrentBaseGate: q.SkipCurrentBaseGate, ProbeTTL: q.EffectiveProbeTTL()}
 	}
+	autoMergeOpts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
+		t := b.cfg.AutoMerge.TrainPullRequest
+		return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(),
+			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
+	}
 	autoMergeOpts.IntegrationSelfAllowed = func() bool {
 		return b.cfg.AutoMerge.SelfAuthoredAutoMergeAllowed(b.cfg.ACMMLevel)
 	}
@@ -2667,6 +2672,10 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// of a contributor PR whose head would not replay onto the base
 	// (hivecommons/hive#15307), with RequestedBy naming it.
 	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(b.cfg) }
+	// hub.priority_items: the merge train orders by the classifier the
+	// hand-out lanes read. Resolved lazily, like ContributorNudge above:
+	// b.dashSrv is nil here, and PriorityItemClassifier is safe on nil.
+	autoMergeOpts.PriorityItems = func() *github.PriorityItemClassifier { return b.dashSrv.PriorityItemClassifier() }
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.
 	autoMergeOpts.HotspotRecorder = hotspotRecorder{store: hotspotStore()}
@@ -2971,7 +2980,12 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
-	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }})
+	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }, hub: func() config.HubConfig {
+		if b.cfg == nil {
+			return config.HubConfig{}
+		}
+		return b.cfg.Hub
+	}})
 	github.SetPriorityItemSource(func() (*github.PriorityItemClassifier, string) {
 		return b.dashSrv.PriorityItemClassifier(), b.cfg.Project.Org
 	})

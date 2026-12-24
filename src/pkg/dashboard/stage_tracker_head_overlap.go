@@ -85,8 +85,12 @@ type StageTrackerHeadOverlap struct {
 // StageTrackerHeadOverlapPair is one related pull request.
 type StageTrackerHeadOverlapPair struct {
 	Number int `json:"number"`
-	// Level is same-lines, same-file-unknown-lines or same-file.
+	// Level is conflict, same-lines, same-file-unknown-lines or same-file.
 	Level string `json:"level"`
+	// Measured is true when Level is a trial merge's answer (git's own,
+	// against the base tip the mirror last fetched) rather than a
+	// prediction from the file lists.
+	Measured bool `json:"measured,omitempty"`
 	// Files are the first shared paths, the ones behind Level first;
 	// FilesTotal counts them all.
 	Files      []string `json:"files,omitempty"`
@@ -168,8 +172,9 @@ type StageTrackerHeadOverlapConsolidation struct {
 	SameLinePairs      int      `json:"same_line_pairs"`
 	SameIssues         []int    `json:"same_issues,omitempty"`
 	SameAuthorKind     string   `json:"same_author_kind,omitempty"`
-	// TrialMerge is "not-run" until a trial merge of the members together
-	// exists.
+	// TrialMerge is "clean" or "conflict" when the members were merged
+	// together on the local mirror (a trial measured against the base tip
+	// the mirror last fetched), "not-run" until one is.
 	TrialMerge string `json:"trial_merge"`
 }
 

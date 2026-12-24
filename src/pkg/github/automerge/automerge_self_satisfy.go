@@ -292,7 +292,7 @@ func selfSatisfyExcludedLabel(labels []string) string {
 			return label
 		case strings.HasPrefix(name, selfSatisfyDoNotMergePref):
 			return label
-		case name == "hold", name == "needs-human", name == "conflicts-with-open-pr",
+		case name == "hold", name == "needs-human",
 			name == strings.ToLower(hgithub.HumanMergePathLabel),
 			name == strings.ToLower(stagelabels.NeedsDecision.Label()),
 			name == strings.ToLower(stagelabels.IssueNeedsDecision.Label()),

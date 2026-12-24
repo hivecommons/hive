@@ -456,8 +456,8 @@ type taskPromptRepoHints struct {
 	DraftFirst bool
 	// UnparkDecision is the standing accepted un-park decision on the issue
 	// (github.Issue.UnparkDecision, hivecommons/hive#23238): non-empty only
-	// when the accepted un-park reply is newer than any later maintainer
-	// comment.
+	// while the accepted un-park reply stands: a later maintainer decision
+	// command or explicit withdrawal empties it, other comments do not.
 	UnparkDecision string
 }
 

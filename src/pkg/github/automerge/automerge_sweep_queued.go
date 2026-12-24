@@ -272,7 +272,7 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 		return effects.Result{Provenance: mergeResult.GetSHA()}, nil
 	})
 	if err != nil {
-		if reason, ok := mergeGateSkipReason(err); ok {
+		if reason, ok := c.mergeGateRefusalReason(ctx, owner, repo, number, headSHA, err); ok {
 			return AutoMergeSweepEvent{}, reason, nil
 		}
 		if c.requiredChecksExpected(attempt, err) {

@@ -435,3 +435,166 @@ assert.ok(!strip.includes('ham-human-reason'), 'Triage needed · since 8m alread
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 }
+
+// hivecommons/hive#26579: the stage engine leaves an issue carrying
+// hive/likely-done without a stage on purpose (stageengine issueStage,
+// "merged PR awaiting confirmation"), so no stage-label pass will ever
+// place it and the 000-new narration is false for its row.
+func TestStageTrackerLikelyDoneIssueIsNotNew(t *testing.T) {
+	now := time.Date(2026, 12, 23, 19, 9, 0, 0, time.UTC)
+	row := StageTrackerItem{Kind: "issue", Stage: 0, Labels: []string{"hive/likely-done", "good first issue", "kind/bug"}}
+	if stageTrackerIsNew(row, false) {
+		t.Fatal("stageTrackerIsNew = true for an issue carrying hive/likely-done; want false: the stage engine leaves it without a stage on purpose")
+	}
+	if n := stageTrackerNewState(row, false, nil, FrontendGovernor{}, automerge.SweepState{}, now); n != nil {
+		t.Fatalf("stageTrackerNewState = %+v for an issue carrying hive/likely-done; want nil", n)
+	}
+}
+
+// hive/verified-open cancels hive/likely-done (ownershipLikelyDone), so the
+// row stays 000-new (hivecommons/hive#26579). Passes without the fix too.
+func TestStageTrackerLikelyDoneWithVerifiedOpenIsStillNew(t *testing.T) {
+	now := time.Date(2026, 12, 23, 19, 9, 0, 0, time.UTC)
+	row := StageTrackerItem{Kind: "issue", Stage: 0, Labels: []string{"hive/likely-done", "hive/verified-open", "good first issue", "kind/bug"}}
+	if !stageTrackerIsNew(row, false) {
+		t.Fatal("stageTrackerIsNew = false for an issue carrying hive/likely-done and hive/verified-open; want true: verified-open cancels likely-done")
+	}
+	n := stageTrackerNewState(row, false, nil, FrontendGovernor{}, automerge.SweepState{}, now)
+	if n == nil || n.NextMover != StageTrackerMoverHive || n.Text != "New · waiting for the stage-label pass (→ 010 actionable), then the scanner" {
+		t.Fatalf("issue carrying hive/likely-done and hive/verified-open = %+v, want the plain 000-new narration", n)
+	}
+}
+
+// Only issue rows change: a pull request that carries the label keeps its
+// 000-new narration (hivecommons/hive#26579). Passes without the fix too.
+func TestStageTrackerLikelyDonePRRowUnchanged(t *testing.T) {
+	now := time.Date(2026, 12, 23, 19, 9, 0, 0, time.UTC)
+	pr := StageTrackerItem{Kind: "pr", Stage: 0, Labels: []string{"hive/likely-done"}}
+	if !stageTrackerIsNew(pr, false) {
+		t.Fatal("stageTrackerIsNew = false for a pull request carrying hive/likely-done; want true: only issue rows change")
+	}
+	n := stageTrackerNewState(pr, false, nil, FrontendGovernor{}, automerge.SweepState{}, now)
+	if n == nil || n.NextMover != StageTrackerMoverHive || n.Text != "New · waiting for the stage-label pass (→ 050 review pending)" {
+		t.Fatalf("pull request carrying hive/likely-done = %+v, want the plain 000-new PR narration", n)
+	}
+}
+
+// An issue the reporter-trust gate still holds keeps its triage narration
+// whatever done labels it wears (hivecommons/hive#26579). Passes without
+// the fix too.
+func TestStageTrackerLikelyDoneTriagePendingRowUnchanged(t *testing.T) {
+	now := time.Date(2026, 12, 23, 19, 9, 0, 0, time.UTC)
+	rows := map[string]StageTrackerItem{
+		"reporter_triage bucket": {Kind: "issue", Stage: 0, Bucket: "reporter_triage", Labels: []string{"hive/likely-done", "kind/bug"}},
+		"needs-triage modifier":  {Kind: "issue", Stage: 0, Labels: []string{"hive/likely-done", "needs-triage"}, Modifiers: []string{modNeedsTriage}},
+	}
+	for name, row := range rows {
+		n := stageTrackerNewState(row, false, nil, FrontendGovernor{}, automerge.SweepState{}, now)
+		if n == nil || n.NextMover != StageTrackerMoverMaintainer || n.Text != stageTrackerTriageNeededCaption || !n.TriagePending() {
+			t.Errorf("likely-done issue, %s = %+v, want the triage narration unchanged", name, n)
+		}
+	}
+}
+
+// The row from the real builder: an actionable-list issue that carries
+// hive/likely-done and has no stage label and no stage record must not read
+// "New · waiting for the stage-label pass …". Its caption says what it waits
+// for and a maintainer is the actor (hivecommons/hive#26579).
+func TestStageTrackerLikelyDoneIssueCaption(t *testing.T) {
+	now := time.Date(2026, 12, 23, 19, 9, 0, 0, time.UTC)
+	s, store := stageTrackerFixture(t, now)
+	created := now.Add(-20 * time.Hour)
+	s.statusMu.Lock()
+	s.status.Repos[0].ActionableIssues = append(s.status.Repos[0].ActionableIssues,
+		github.Issue{Number: 26312, Title: "Shared CI: a test shard is failing", Author: "pat", AuthorIsHuman: true, Labels: []string{"hive/likely-done", "good first issue", "kind/bug"}, CreatedAt: created, UpdatedAt: created},
+		github.Issue{Number: 26313, Title: "A plain new issue", Author: "pat", AuthorIsHuman: true, Labels: []string{"good first issue", "kind/bug"}, CreatedAt: created, UpdatedAt: created})
+	s.statusMu.Unlock()
+
+	resp := s.buildStageTracker(s.status, store, now)
+
+	// The control row: the same issue without the label is still 000-new.
+	plain := trackerItem(t, resp, "issue", 26313)
+	if plain.New == nil || plain.StageSlug != StageTrackerNewSlug || !strings.HasPrefix(plain.Caption, "New · waiting for the stage-label pass (→ 010 actionable), then the scanner") {
+		t.Fatalf("control issue #26313 without the label: stage_slug %q caption %q new %+v, want 000-new", plain.StageSlug, plain.Caption, plain.New)
+	}
+
+	it := trackerItem(t, resp, "issue", 26312)
+	if it.New != nil || it.StageSlug == StageTrackerNewSlug {
+		t.Fatalf("issue #26312 carries hive/likely-done but its row is 000-new (stage_slug %q); want no new block and the likely-done caption", it.StageSlug)
+	}
+	const want = "Likely done · a merged PR awaits confirmation — close it, or say what is left"
+	if it.Caption != want {
+		t.Fatalf("issue #26312 caption = %q, want %q", it.Caption, want)
+	}
+	if strings.Contains(it.Caption, "waiting for the stage-label pass") {
+		t.Fatalf("issue #26312 caption still promises a stage-label pass: %q", it.Caption)
+	}
+	if it.Stage != 0 || it.Actor != StageTrackerMoverMaintainer {
+		t.Fatalf("issue #26312 stage %d actor %q, want stage 0 (no stage is derived for it) and actor %q", it.Stage, it.Actor, StageTrackerMoverMaintainer)
+	}
+}
+
+// The row the likely-done caption stamps is the maintainer's move, so it
+// carries the maintainer's lead: a decision whose leading option is Close
+// as completed, exactly as a churn-withheld issue gets
+// (decisionForIssueChurn). Without it the row broke the documented
+// invariant that a row the server marks as the maintainer's move yields an
+// inline lead (activity-monitor.md, "The row's lead action, inline"), and
+// the SPA's picker logged its development-host warning on every such row
+// (hivecommons/hive#26579).
+func TestStageTrackerLikelyDoneIssueDecision(t *testing.T) {
+	now := time.Date(2026, 12, 23, 19, 9, 0, 0, time.UTC)
+	s, store := stageTrackerFixture(t, now)
+	created := now.Add(-20 * time.Hour)
+	s.statusMu.Lock()
+	s.status.Repos[0].ActionableIssues = append(s.status.Repos[0].ActionableIssues,
+		github.Issue{Number: 26312, Title: "Shared CI: a test shard is failing", Author: "pat", AuthorIsHuman: true, Labels: []string{"hive/likely-done", "good first issue", "kind/bug"}, CreatedAt: created, UpdatedAt: created},
+		github.Issue{Number: 26313, Title: "A plain new issue", Author: "pat", AuthorIsHuman: true, Labels: []string{"good first issue", "kind/bug"}, CreatedAt: created, UpdatedAt: created})
+	s.statusMu.Unlock()
+
+	resp := s.buildStageTracker(s.status, store, now)
+
+	it := trackerItem(t, resp, "issue", 26312)
+	d := it.DecisionNeeded
+	if d == nil {
+		t.Fatal("issue #26312 (likely done) carries no decision; want the maintainer's close lead")
+	}
+	if len(d.Options) == 0 || !d.Options[0].Lead || d.Options[0].Action != decisionActionCloseIssue || !d.Options[0].Enabled {
+		t.Fatalf("issue #26312 decision options = %+v, want a leading enabled Close as completed", d.Options)
+	}
+	if !strings.Contains(d.Question, "likely done") || !strings.Contains(d.Question, "Close it, or say what is left") {
+		t.Fatalf("issue #26312 question = %q, want the confirmation ask", d.Question)
+	}
+	// The alternative the caption names is an option too, not just prose.
+	if !slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionDirection }) {
+		t.Fatalf("issue #26312 decision options = %+v, want a say-what-is-left (direction) option", d.Options)
+	}
+	// The control row: a plain 000-new issue asks nobody for a decision.
+	if plain := trackerItem(t, resp, "issue", 26313); plain.DecisionNeeded != nil {
+		t.Fatalf("control issue #26313 decision = %+v, want none", plain.DecisionNeeded)
+	}
+}
+
+// A held, blocked or covered likely-done row keeps its own caption and gets
+// no likely-done decision: the unlabelled-copy check in
+// applyStageTrackerLikelyDone answers "would this row otherwise be new",
+// and a row that would not — it is held, blocked, or an open pull request
+// covers it — is not the row the likely-done narration describes
+// (hivecommons/hive#26579).
+func TestStageTrackerLikelyDoneHeldBlockedCoveredRowsUnchanged(t *testing.T) {
+	now := time.Date(2026, 12, 23, 19, 9, 0, 0, time.UTC)
+	rows := map[string]StageTrackerItem{
+		"held":                  {Kind: "issue", Stage: 0, Labels: []string{"hive/likely-done"}, Hold: &StageTrackerHold{By: "pat"}, Modifiers: []string{modHold}},
+		"blocked":               {Kind: "issue", Stage: 0, Labels: []string{"hive/likely-done"}, BlockedOn: []string{"#1"}, Modifiers: []string{modBlocked}},
+		"covered by an open PR": {Kind: "issue", Stage: 0, Labels: []string{"hive/likely-done"}, LinkedPRs: []StageTrackerLinkedPR{{Number: 15223}}},
+	}
+	for name, it := range rows {
+		applyStageTrackerLikelyDone(&it, false)
+		if it.Caption != "" || it.Actor == StageTrackerMoverMaintainer || it.likelyDone {
+			t.Errorf("%s likely-done row rewritten: caption %q actor %q likelyDone %v", name, it.Caption, it.Actor, it.likelyDone)
+		}
+		if d := stageTrackerDecisionNeededAt(it, nil, "", now); d != nil {
+			t.Errorf("%s likely-done row decision = %+v, want none", name, d)
+		}
+	}
+}

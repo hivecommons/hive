@@ -152,6 +152,7 @@ func TestOpsDecisionsGlossesEveryEventKind(t *testing.T) {
 		decisionAbandoned,
 		decisionResumeRejected,
 		decisionLeaseExpired,
+		decisionNoEvidenceRelease,
 		decisionRefused,
 		decisionHandedBack,
 	} {

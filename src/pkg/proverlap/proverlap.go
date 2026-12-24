@@ -10,8 +10,12 @@
 // its cost follows the number of changed files, not the number of
 // pull-request pairs.
 //
-// Two heads on the same base are related at one of three levels:
+// Two heads on the same base are related at one of four levels:
 //
+//   - LevelConflict: a trial merge says they do not merge. Each head is
+//     merged onto the current base tip and the two results are merged with
+//     each other (TrialMerger, trialmerge.go); git's answer is exact for
+//     textual conflicts. This is the only measured level.
 //   - LevelLines: they change the same lines of a file, or lines within
 //     Options.AdjacentLines of each other. Git cannot merge both without a
 //     conflict, so whichever merges second has to rebase.
@@ -27,7 +31,10 @@
 // pull requests cut from different base commits can therefore be off by the
 // lines the base gained between them in that file, which is why LevelLines
 // is a prediction and a trial merge (`git merge-tree`) is the only exact
-// answer.
+// answer. A pair whose trial merge was made carries Pair.Measured, and a
+// trial merge that says the two heads do merge lowers the relation to
+// LevelFile with Pair.Measured set: the prediction is then known wrong, not
+// unknown.
 package proverlap
 
 import (
@@ -35,10 +42,16 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // Levels of relation between two heads, strongest first.
 const (
+	// LevelConflict is a trial merge's answer: the two heads, each already
+	// merged onto the base tip the trial was made against, do not merge with
+	// each other. Only a measurement sets it.
+	LevelConflict    = "conflict"
 	LevelLines       = "same-lines"
 	LevelFileUnknown = "same-file-unknown-lines"
 	LevelFile        = "same-file"
@@ -69,6 +82,14 @@ const DefaultConsolidationMinFileSharePct = 50
 // members together was made. This package compares file lists; a trial
 // merge needs the commits.
 const TrialMergeNotRun = "not-run"
+
+// TrialMergeClean and TrialMergeConflict are Consolidation.TrialMerge when
+// the members were merged together on the local mirror: git merged them, or
+// did not.
+const (
+	TrialMergeClean    = "clean"
+	TrialMergeConflict = "conflict"
+)
 
 // Reasons a train is reported as a consolidation candidate.
 const (
@@ -131,21 +152,43 @@ type Options struct {
 	GroupBy string
 	// Standing returns a pull request's standing; nil orders by number.
 	Standing func(number int) Standing
+	// OrdinaryAfter is the starvation guard among a train's NOT-ready
+	// members (hub.priority_items.ordinary_after, hivecommons/hive#26260):
+	// how many priority members lead before one ordinary member follows,
+	// so an ordinary member still reaches the front while priority items
+	// keep arriving. Zero or less keeps the plain sort: every priority
+	// member precedes every ordinary one. Ready members lead regardless.
+	OrdinaryAfter int
 	// ConsolidationMinFileSharePct is the share of a train's files, in
 	// percent, that at least two members must change before members by one
 	// kind of author count as a consolidation candidate. Zero or less means
 	// DefaultConsolidationMinFileSharePct.
 	ConsolidationMinFileSharePct int
+	// TrialMerge, when set, reports the measured trial merge of two pull
+	// requests' heads: conflict is git's answer for the two heads, each
+	// already merged onto the base tip the measurement was made against, and
+	// ok is false when no trial merge of the pair was made. A pair with a
+	// measurement relates at LevelConflict or, when git merged the two,
+	// LevelFile, and Pair.Measured says so.
+	TrialMerge func(a, b int) (conflict, ok bool)
+	// TrainTrial, when set, reports the measured trial merge of one train's
+	// members together: conflict is git's answer, ok false when no trial of
+	// that train was made. It fills Consolidation.TrialMerge.
+	TrainTrial func(members []int) (conflict, ok bool)
 }
 
 // Pair is one other pull request a head is related to.
 type Pair struct {
 	With  int    `json:"with"`
 	Level string `json:"level"`
+	// Measured is true when Level is a trial merge's answer rather than a
+	// prediction from the file lists.
+	Measured bool `json:"measured,omitempty"`
 	// Files are the shared paths, the ones behind Level first.
 	Files []string `json:"files"`
 	// LevelFiles is how many of Files are at Level; the rest are shared at a
-	// weaker level.
+	// weaker level. A measured pair's verdict covers the whole merge, so for
+	// one it is all of them.
 	LevelFiles int `json:"level_files"`
 }
 
@@ -172,9 +215,9 @@ type PR struct {
 	// request to another.
 	Train *Seat `json:"train,omitempty"`
 	// RebaseAfter are the train members ahead of this one whose merge is
-	// expected to make this head conflict (LevelLines), in merge order.
-	// MayRebaseAfter are those ahead where it cannot be told
-	// (LevelFileUnknown).
+	// expected to make this head conflict (LevelLines, or LevelConflict
+	// when a trial merge measured it), in merge order. MayRebaseAfter are
+	// those ahead where it cannot be told (LevelFileUnknown).
 	RebaseAfter    []int `json:"rebase_after,omitempty"`
 	MayRebaseAfter []int `json:"may_rebase_after,omitempty"`
 	// ForcesRebaseOf are the members behind this one that its merge is
@@ -213,7 +256,8 @@ type Consolidation struct {
 	SameIssues     []int  `json:"same_issues,omitempty"`
 	SameAuthorKind string `json:"same_author_kind,omitempty"`
 	// TrialMerge is the result of merging every member together onto the
-	// base: TrialMergeNotRun here.
+	// base: TrialMergeClean, TrialMergeConflict, or TrialMergeNotRun when
+	// no trial of the train was made (Options.TrainTrial, nil here).
 	TrialMerge string `json:"trial_merge"`
 	// Candidate is true when Reasons is not empty.
 	Candidate bool     `json:"candidate"`
@@ -230,12 +274,14 @@ type Report struct {
 // levelRank orders levels strongest first.
 func levelRank(level string) int {
 	switch level {
-	case LevelLines:
+	case LevelConflict:
 		return 0
-	case LevelFileUnknown:
+	case LevelLines:
 		return 1
+	case LevelFileUnknown:
+		return 2
 	}
-	return 2
+	return 3
 }
 
 // rangesRelate reports whether any range of a lies within gap lines of any
@@ -282,8 +328,9 @@ func keyOf(a, b int) pairKey {
 }
 
 type pairFiles struct {
-	level string
-	files map[string]string // path -> level
+	level    string
+	measured bool
+	files    map[string]string // path -> level
 }
 
 // Analyze compares the heads of one repository. Heads with a different Base
@@ -301,6 +348,7 @@ func Analyze(heads []Head, opts Options) Report {
 	if standing == nil {
 		standing = func(int) Standing { return Standing{} }
 	}
+	trialMerge, trainTrial := opts.TrialMerge, opts.TrainTrial
 	byNumber := map[int]Head{}
 	for _, h := range heads {
 		if h.Number > 0 {
@@ -366,6 +414,24 @@ func Analyze(heads []Head, opts Options) Report {
 		}
 	}
 
+	// A measurement replaces the prediction for the pair: conflict is git's
+	// answer, and a clean trial merge lowers the relation to LevelFile, the
+	// level that says git merges both and only a branch update is needed.
+	// The per-path levels stay the prediction; the verdict is the whole
+	// heads', not one file's.
+	if trialMerge != nil {
+		for _, k := range pairOrder {
+			if conflict, ok := trialMerge(k.lo, k.hi); ok {
+				p := pairs[k]
+				p.measured = true
+				p.level = LevelFile
+				if conflict {
+					p.level = LevelConflict
+				}
+			}
+		}
+	}
+
 	// Union the pairs that group into trains; the lowest number roots one.
 	parent := map[int]int{}
 	var find func(int) int
@@ -409,20 +475,21 @@ func Analyze(heads []Head, opts Options) Report {
 			continue
 		}
 		sort.SliceStable(ms, func(a, b int) bool { return leads(ms[a], ms[b], standing) })
+		ms = arrangeTrainMembers(ms, standing, opts.OrdinaryAfter)
 		id := byNumber[root].Base + "#" + strconv.Itoa(root)
 		train := Train{ID: id, Base: byNumber[root].Base, Members: append([]int(nil), ms...)}
-		train.Consolidation = consolidationOf(ms, byNumber, standing, opts.ConsolidationMinFileSharePct, level)
+		train.Consolidation = consolidationOf(ms, byNumber, standing, opts.ConsolidationMinFileSharePct, level, trainTrial)
 		report.Trains = append(report.Trains, train)
 		for pos, n := range ms {
 			pr := report.PRs[n]
 			pr.Train = &Seat{ID: id, Position: pos + 1, Size: len(ms), Members: append([]int(nil), ms...)}
 			for other, m := range ms {
 				switch l := level(n, m); {
-				case other < pos && l == LevelLines:
+				case other < pos && (l == LevelLines || l == LevelConflict):
 					pr.RebaseAfter = append(pr.RebaseAfter, m)
 				case other < pos && l == LevelFileUnknown:
 					pr.MayRebaseAfter = append(pr.MayRebaseAfter, m)
-				case other > pos && l == LevelLines:
+				case other > pos && (l == LevelLines || l == LevelConflict):
 					pr.ForcesRebaseOf = append(pr.ForcesRebaseOf, m)
 				}
 			}
@@ -437,7 +504,7 @@ func Analyze(heads []Head, opts Options) Report {
 
 // pairOf builds the Pair one side of a relation reports.
 func pairOf(with int, p *pairFiles) Pair {
-	out := Pair{With: with, Level: p.level}
+	out := Pair{With: with, Level: p.level, Measured: p.measured}
 	for path := range p.files {
 		out.Files = append(out.Files, path)
 	}
@@ -448,12 +515,37 @@ func pairOf(with int, p *pairFiles) Pair {
 		}
 		return out.Files[a] < out.Files[b]
 	})
+	if p.measured {
+		// The verdict is the whole heads', so every shared file is behind it.
+		out.LevelFiles = len(out.Files)
+		return out
+	}
 	for _, path := range out.Files {
 		if p.files[path] == p.level {
 			out.LevelFiles++
 		}
 	}
 	return out
+}
+
+// arrangeTrainMembers applies the starvation guard to a train's members
+// once leads has sorted them: the ready members keep their lead, and the
+// not-ready tail is arranged by ghpkg.ArrangePriorityItems with
+// ordinaryAfter, the one interleave the hand-out lanes use
+// (hub.priority_items.ordinary_after, hivecommons/hive#26260), so an
+// ordinary member still reaches the front of its train instead of waiting
+// behind every priority member. ordinaryAfter <= 0 returns ms as it came:
+// the sort already put every priority member first.
+func arrangeTrainMembers(ms []int, standing func(int) Standing, ordinaryAfter int) []int {
+	cut := 0
+	for cut < len(ms) && standing(ms[cut]).Ready {
+		cut++
+	}
+	if cut >= len(ms)-1 || ordinaryAfter <= 0 {
+		return ms
+	}
+	rest := ghpkg.ArrangePriorityItems(ms[cut:], func(n int) bool { return standing(n).Priority > 0 }, ordinaryAfter)
+	return append(ms[:cut:cut], rest...)
 }
 
 // leads reports whether pull request a merges before b: ready first, then
@@ -479,12 +571,21 @@ func leads(a, b int, standing func(int) Standing) bool {
 const percent = 100
 
 // consolidationOf builds a train's consolidation signal. level returns the
-// relation between two members, "" when they share no file.
-func consolidationOf(members []int, heads map[int]Head, standing func(int) Standing, minSharePct int, level func(a, b int) string) Consolidation {
+// relation between two members, "" when they share no file; trainTrial, when
+// not nil, reports the measured trial merge of the members together.
+func consolidationOf(members []int, heads map[int]Head, standing func(int) Standing, minSharePct int, level func(a, b int) string, trainTrial func([]int) (bool, bool)) Consolidation {
 	if minSharePct <= 0 {
 		minSharePct = DefaultConsolidationMinFileSharePct
 	}
 	out := Consolidation{Members: len(members), TrialMerge: TrialMergeNotRun}
+	if trainTrial != nil {
+		if conflict, ok := trainTrial(members); ok {
+			out.TrialMerge = TrialMergeClean
+			if conflict {
+				out.TrialMerge = TrialMergeConflict
+			}
+		}
+	}
 	touched := map[string]int{}
 	for _, n := range members {
 		seen := map[string]bool{}
@@ -508,7 +609,7 @@ func consolidationOf(members []int, heads map[int]Head, standing func(int) Stand
 		for j := i + 1; j < len(members); j++ {
 			switch level(members[i], members[j]) {
 			case "":
-			case LevelLines:
+			case LevelLines, LevelConflict:
 				out.Pairs++
 				out.SameLinePairs++
 			default:

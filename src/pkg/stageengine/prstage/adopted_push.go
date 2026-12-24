@@ -37,6 +37,11 @@ type AdoptedPushFacts struct {
 	// holds for the item ("App lacks workflows permission").
 	Escalation string
 	Capability string
+	// PersonPRGuard: the PR was opened by an account that is not one of the
+	// hive's own and carries no merge-method/merge label, so the person's-PR
+	// push guard (src/crux/proxy/push_person_pr.go) refuses every hive lane
+	// push to its head branch.
+	PersonPRGuard bool
 	// Adopted: the stage store says the hive took this PR on (a live
 	// adoption, an escalated one at this head, or a refused re-home).
 	Adopted bool
@@ -66,6 +71,8 @@ func (f AdoptedPushFacts) Refusal() string {
 		return "the adoption stalled because the PR changes .github/workflows/ (" + f.Escalation + ")"
 	case f.Capability != "":
 		return "the hive's fixer reported it cannot push: " + f.Capability
+	case f.PersonPRGuard:
+		return "the hive's push guard refuses hive pushes to a person's PR branch unless the PR carries the merge-method/merge label"
 	}
 	return ""
 }
