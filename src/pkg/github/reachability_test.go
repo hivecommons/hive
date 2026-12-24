@@ -23,8 +23,12 @@ func reachTokenStepErr(cause error) error {
 	return fmt.Errorf("all 2 repos failed to enumerate (last error: getting app token: creating installation token: %w)", cause)
 }
 
+func reachDialErr(errno syscall.Errno) error {
+	return &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", errno)}
+}
+
 func reachRefused() error {
-	return &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	return reachDialErr(syscall.ECONNREFUSED)
 }
 
 func newReachTestTracker(threshold int) (*ReachabilityTracker, *bytes.Buffer) {
@@ -103,6 +107,17 @@ func TestTrackerIgnoresNonReachabilityErrors(t *testing.T) {
 	}
 }
 
+// TestTrackerCountsNoRoute pins that a routing failure counts as unreachable
+// outside the App-token step too: GitHub never answered.
+func TestTrackerCountsNoRoute(t *testing.T) {
+	tr, _ := newReachTestTracker(1)
+	tr.Observe(reachTestHost, fmt.Errorf("listing issues: %w", reachDialErr(syscall.EHOSTUNREACH)))
+	st := tr.Status(reachTestHost)
+	if st == nil || st.Classification != string(ReachClassNoRoute) {
+		t.Fatalf("status = %+v, want unreachable with class %q", st, ReachClassNoRoute)
+	}
+}
+
 func TestTrackerNilSafe(t *testing.T) {
 	var tr *ReachabilityTracker
 	tr.Observe(reachTestHost, errors.New("x"))
@@ -121,6 +136,10 @@ func TestClassify(t *testing.T) {
 		{"dns string", errors.New("dial tcp: lookup github.ibm.com: no such host"), ReachClassDNS},
 		{"refused typed", reachTokenStepErr(reachRefused()), ReachClassConnectionRefused},
 		{"refused string", errors.New("dial tcp 129.34.104.21:443: connect: connection refused"), ReachClassConnectionRefused},
+		{"no route typed", reachTokenStepErr(reachDialErr(syscall.EHOSTUNREACH)), ReachClassNoRoute},
+		{"no route string", errors.New("dial tcp 4.249.131.166:443: connect: no route to host"), ReachClassNoRoute},
+		{"network unreachable typed", reachDialErr(syscall.ENETUNREACH), ReachClassNoRoute},
+		{"network unreachable string", errors.New("dial tcp 4.249.131.166:443: connect: network is unreachable"), ReachClassNoRoute},
 		{"timeout deadline", fmt.Errorf("post: %w", context.DeadlineExceeded), ReachClassTimeout},
 		{"timeout string", errors.New("dial tcp 1.2.3.4:443: i/o timeout"), ReachClassTimeout},
 		{"tls string", errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority"), ReachClassTLS},

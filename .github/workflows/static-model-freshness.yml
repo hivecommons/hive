@@ -18,8 +18,9 @@ name: Static model list freshness
 #
 # Scheduled workflows only run from the default branch, so this job is the
 # only place the report can run. It reports on every line that ships the lists,
-# one section per line: v5 (still ships the lists and still writes :latest) and
-# the default branch (v6: candidate/edge plus the stable/latest promotion). A
+# one section per line: v5 (still ships the lists and publishes only v5-latest,
+# #25615/#25245) and the default branch (v6: candidate plus the stable/latest
+# promotion; edge is built from v7). A
 # single hardcoded checkout used to freeze the report on v5 after the
 # v6 cutover, so drift on the branch new work lands on went unreported (#23822).
 #
@@ -54,9 +55,9 @@ env:
   TRACKING_LABEL: static-model-freshness
   TRACKING_TITLE: 'Static model lists: weekly freshness report'
   # Extra line reported during the transition: v5 still ships the lists and
-  # still writes :latest until a v5-side change lands (#25245). The default
-  # branch (v6: candidate/edge plus the stable+latest promotion) is added from
-  # the event so a cutover needs no edit.
+  # publishes only v5-latest (it stopped writing :latest with #25615, #25245).
+  # The default branch (v6: candidate plus the stable+latest promotion; edge
+  # is built from v7) is added from the event so a cutover needs no edit.
   EXTRA_REPORT_BRANCH: v5
 
 jobs:

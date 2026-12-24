@@ -269,12 +269,18 @@ type HeartbeatGPUSummary struct {
 }
 
 type HeartbeatPayload struct {
-	HiveID                       string                          `json:"hive_id"`
-	Org                          string                          `json:"org"`
-	Repos                        []string                        `json:"repos"`
-	PrimaryRepo                  string                          `json:"primary_repo"`
-	ProjectName                  *string                         `json:"project_name"`
-	Description                  *string                         `json:"description,omitempty"`
+	HiveID      string   `json:"hive_id"`
+	Org         string   `json:"org"`
+	Repos       []string `json:"repos"`
+	PrimaryRepo string   `json:"primary_repo"`
+	ProjectName *string  `json:"project_name"`
+	Description *string  `json:"description,omitempty"`
+	// Charter is the spoke's project.charter scope statement
+	// (hivecommons/hive#26148, RFC #5691 slice 1). Pointer like Description:
+	// nil (older spokes, cached beats) preserves the stored value; an
+	// explicit string — empty included — is the spoke's current truth. Keep
+	// in step with spoke.HeartbeatPayload.Charter.
+	Charter                      *string                         `json:"charter,omitempty"`
 	AIAuthor                     string                          `json:"ai_author,omitempty"`
 	AIAuthorEffective            string                          `json:"ai_author_effective,omitempty"`
 	GitHubAPIURL                 string                          `json:"github_api_url,omitempty"`
@@ -431,6 +437,16 @@ func validatedHeartbeatDescription(description *string) string {
 	return strings.TrimSpace(*description)
 }
 
+// validatedHeartbeatCharter is the charter twin of
+// validatedHeartbeatDescription: an invalid spoke-reported charter is
+// dropped, never rejected, so the rest of the heartbeat still lands.
+func validatedHeartbeatCharter(charter *string) string {
+	if charter == nil || config.ValidateSpokeCharter(*charter) != nil {
+		return ""
+	}
+	return strings.TrimSpace(*charter)
+}
+
 // HeartbeatSkinApply is one skin apply result a spoke reports.
 type HeartbeatSkinApply struct {
 	ID      string `json:"id"`
@@ -556,9 +572,10 @@ type HeartbeatResponse struct {
 	// skips its drain for this instruction only.
 	UpgradeInterrupt bool `json:"upgrade_interrupt,omitempty"`
 	// UpgradeChannelTag names the release channel whose tag already carries
-	// UpgradeTo (or a newer build), so a channel-following spoke rolls once on
-	// that tag instead of pinning to the SHA tag (#17978). Empty keeps the
-	// pin. Decoded by spoke.HeartbeatResponse.UpgradeChannelTag.
+	// UpgradeTo (or a newer build). Spokes pin the roll to the target's
+	// immutable per-SHA image either way (#26212); the hint stays on the wire
+	// for older spokes, which roll once on the channel tag (#17978), and for
+	// logging. Decoded by spoke.HeartbeatResponse.UpgradeChannelTag.
 	UpgradeChannelTag  string   `json:"upgrade_channel_tag,omitempty"`
 	HubGitHash         string   `json:"hub_git_hash,omitempty"`
 	LatestSHA          string   `json:"latest_sha,omitempty"`

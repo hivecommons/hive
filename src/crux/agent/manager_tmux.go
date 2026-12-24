@@ -633,6 +633,26 @@ func (m *Manager) captureVisiblePaneForAgentContext(ctx context.Context, agent *
 	return term.CaptureVisiblePane(agent), nil
 }
 
+// paneForegroundCommander is implemented by terminals that can name the
+// process currently in the foreground of a pane. Like
+// visiblePaneContextCapturer it is a separate, optional interface so the
+// exported TerminalSession stays unchanged; a terminal without it answers
+// "unknown" and callers treat that as no evidence (#26528).
+type paneForegroundCommander interface {
+	PaneForegroundCommand(agent *AgentProcess) string
+}
+
+// paneForegroundCommandForAgent names the pane's foreground process, or ""
+// when the terminal cannot (unknown). Caller holds m.mu (read or write); the
+// underlying tmux display-message is no more blocking than the pane captures
+// the same callers already make.
+func (m *Manager) paneForegroundCommandForAgent(agent *AgentProcess) string {
+	if c, ok := m.terminalSession().(paneForegroundCommander); ok {
+		return c.PaneForegroundCommand(agent)
+	}
+	return ""
+}
+
 func (m *Manager) tmuxSessionHasAttachedClientForAgent(agent *AgentProcess) bool {
 	return m.terminalSession().SessionAttached(agent)
 }
