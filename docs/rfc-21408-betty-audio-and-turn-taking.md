@@ -118,7 +118,7 @@ Which work covers which path, following the correction:
 | Path | Audio reaches hive through | Noise and speech detection | End of turn | Barge-in |
 |---|---|---|---|---|
 | Discord | Quorum's Discord receive path | RNNoise then the energy gate, in Quorum ([#21487](https://github.com/hivecommons/hive/issues/21487)) | Quorum's silence window; the RFC names the Discord segmenter as a first consumer of C once it clears the bar | [#21473](https://github.com/hivecommons/hive/issues/21473) |
-| Meet, Teams | Vexa bots (Vexa segments) | Inside Vexa, out of scope | C1 sidecar ([#21411](https://github.com/hivecommons/hive/issues/21411)) | [#21473](https://github.com/hivecommons/hive/issues/21473) |
+| Meet, Teams | Vexa bots (Vexa segments) | Inside Vexa, out of scope | would be the C1 sidecar, undeployed ([#21411](https://github.com/hivecommons/hive/issues/21411)) | [#21473](https://github.com/hivecommons/hive/issues/21473) |
 | Zoom | The desktop companion | Silero VAD and RNNoise in the companion (Spike A) | C2 in the companion ([#21472](https://github.com/hivecommons/hive/issues/21472)) | [#21473](https://github.com/hivecommons/hive/issues/21473) |
 
 ## Status by spike
@@ -212,7 +212,7 @@ merged 2026-12-04, under `tools/smart-turn/` in quorum. Tracked by
 [#21472](https://github.com/hivecommons/hive/issues/21472) is closed: the
 port it asked for is merged, and it is the Q2-decided placement. The model
 runs in quorum-companion in Rust (`ort`, with the ONNX Runtime library
-bundled and loaded on macOS, Windows and Linux),
+bundled and loaded on macOS, Windows and Linux), merged as
 [quorum-companion#94](https://github.com/hivecommons/quorum-companion/pull/94),
 hooked at the companion's early transcription point
 (`QUORUM_COMPANION_EARLY_MS`) behind the off-by-default `smart_turn` toggle

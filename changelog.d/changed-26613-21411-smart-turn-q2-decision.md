@@ -1,1 +1,1 @@
-- Record the decided smart-turn Q2 placement (companion, off by default) (#26613)
+- The Betty audio RFC's open Q2 (where smart-turn runs) is decided and recorded: end-of-turn detection runs in the desktop companion behind its off-by-default `smart_turn` toggle, nothing is added for Discord until consented real speech has been scored, and the merged sidecar stays undeployed tooling ([#21411](https://github.com/hivecommons/hive/issues/21411)).
