@@ -57,32 +57,36 @@ func (h *ContributeWSHub) simpleWorkflow() bool {
 // board's caption alike. A pull request that needs a push is offered whoever
 // opened it. What is not offered is waiting on a person (Needs decision, On
 // hold), is in CI or Review, or has a live holder. One that waits on a decision
-// may still be offered for its conflict alone (workflow_simple_rebase.go).
+// may still be offered for its conflict or its red checks alone
+// (workflow_simple_rebase.go).
 func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
 	skip := authorOwnedLaneVerdict{skip: true}
-	held := func(detail string) authorOwnedLaneVerdict {
-		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: detail}
-	}
 	if stageTrackerSentinelHeld(it) || slices.Contains(it.Modifiers, modDraft) || slices.Contains(it.Modifiers, modUnauthorized) {
 		return skip
 	}
-	rebaseOnly := s.simpleRebaseOnly(it)
-	if simpleParked(it) && !rebaseOnly {
+	parkedFix := s.simpleParkedFix(it)
+	if simpleParked(it) && parkedFix == "" {
 		return skip
 	}
-	needsFix, inRework := rebaseOnly || simpleNeedsFix(it), slices.Contains(simpleReworkStages, it.Stage)
+	needsFix, inRework := parkedFix != "" || simpleNeedsFix(it), slices.Contains(simpleReworkStages, it.Stage)
 	if !needsFix && !inRework {
 		return skip
 	}
 	if it.OnHold || slices.Contains(it.Modifiers, modHold) {
 		return authorOwnedLaneVerdict{withheldReason: contributorAdmissionReasonHeld, detail: simpleHeldHold}
 	}
+	// A live holder is on the same job the row would be offered for.
+	held := func(detail string) authorOwnedLaneVerdict {
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: detail, parkedFix: parkedFix}
+	}
 	if it.FromFork && (!it.MaintainerCanModify || !s.authorOwnedReworkItem(it) && !s.hiveAuthoredReworkItem(it)) {
 		// The push credential's limit, unchanged: no worker pushes a fork it
 		// has no right to, and no credentialed session is handed a stranger's
 		// branch. A same-repository branch was pushed by somebody who already
 		// has write access.
-		return held(simpleHeldFork)
+		// Deliberately not held(): nobody is coming for this branch, so the
+		// verdict carries no parkedFix and the row keeps asking its question.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldFork}
 	}
 	// Live holders. A lane or relay claim is marked on the row by the listing
 	// and refused by the claim itself.
@@ -112,9 +116,9 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		}
 	}
 	if finding := s.simplePRFinding(it, claims); finding != "" {
-		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, rebaseOnly: rebaseOnly}
+		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix}
 	}
-	return authorOwnedLaneVerdict{admitted: true, rebaseOnly: rebaseOnly}
+	return authorOwnedLaneVerdict{admitted: true, parkedFix: parkedFix}
 }
 
 // simpleNeedsFix reports a pull request whose current head needs a push: it
@@ -225,11 +229,15 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(it.Repo)
 		rec, standing := s.simpleSettlePRFinding(it, labelled, now)
 		v := s.simpleReworkLaneVerdict(it, claims)
-		if v.rebaseOnly {
+		if v.parkedFix != "" {
 			// The row asks its own question already: its turns still count, and
 			// once they are spent the head is pinned without a second question.
 			labelled = true
 			if v.admitted {
+				s.logParkedFix(it, v.parkedFix)
+			}
+			if v.withheldReason != completionVerdictNeedsDecision {
+				// On offer, or a worker has it: the count runs on.
 				return false
 			}
 		}

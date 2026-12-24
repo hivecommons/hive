@@ -63,7 +63,7 @@ A claim means a worker is on the issue now. A worker's claim ends, and the issue
 - the worker has sent no progress for the task for 15 minutes;
 - 30 minutes passed with no pull request, commit or comment by the holder on the issue (`governor.claims.no_evidence_release_s`).
 
-A pull request that waits on your decision is offered to nobody, except when it conflicts with its base and the hive or an owner opened it. A worker then merges the base in and changes nothing else; the question stays.
+A pull request that waits on your decision is offered to nobody, except for the one mechanical job its head needs before any answer could let it merge, when the hive or an owner opened it: a conflict with its base, or a red check. A worker then merges the base in, or makes the failing checks green, and changes nothing else. See [A parked pull request with a red check or a conflict](#a-parked-pull-request-with-a-red-check-or-a-conflict).
 
 This rule never ends a person's claim. It lasts its own time (`governor.claims.human_ttl_s`, 4 hours) unless renewed. After the same 30 minutes without a pull request the row asks "alice claimed this 10h ago with no PR. Release it?" with a **Release** button. An author who assigns an issue to themself within a minute of filing it has not claimed it, and a claim you release stays released while the old assignment is still on the issue.
 
@@ -101,13 +101,28 @@ The umbrella rules of `hub.contribute_umbrella` also keep an issue back; see the
 
 "Let hive decide" on a tracker says how many child issues are still open. It closes when the last one does.
 
+## A parked pull request with a red check or a conflict
+
+A pull request can wait on your decision and be red, or in conflict, at the same time. No answer of yours could let it merge until that is fixed, so the hive does not wait for you to say so:
+
+- **Workers are offered that one job.** The title they see starts with `CI only: make the failing checks green, change nothing else` or `Rebase only: merge the base in and resolve conflicts, change nothing else`. A conflict comes first; the checks are looked at once the branch merges cleanly.
+- **The row reads *PR in progress · red, decision deferred*** (or *conflicts, decision deferred*) and asks you nothing while a worker can move it. Its details say which question is kept.
+- **Your question is kept.** Nothing is approved, `needs-human` and `stage/085-needs-decision` stay on, and no comment is posted. When the head is green and up to date the row is back in Review with **Needs decision** and the same question. A reviewer's question comes back this way. A security hand-off and an owner-only question are never deferred (next bullets), and an untrusted author's pull request is never offered in the first place.
+- **The loop guard still ends it.** After 5 worker turns on one head with no new commit the offer stops and the row asks its question again, red or not. A new commit, or your decision, starts the count over.
+- **A park that is a person's alone gets no red-check job.** That is a security hand-off (the security review returned `requires_human`, a sentinel flag even when it is only a notice, a park reason that names security or the sentinel) and anything **Let hive decide** keeps for the owner (an owner-only subject such as a token, secret or permission, a change to the hive's own policy, `needs-owner`, `human-only`). No worker pushes a fix for a red check onto such a branch before the person answers, and the row keeps asking, red or not. Its conflict is still offered as `Rebase only:`, as it was before this setting existed, and the row asks all the while. Whether to offer the red-check job here too is an open question for the owner in [#26750](https://github.com/hivecommons/hive/issues/26750).
+- **What is never offered:** a pull request with a sentinel alert, on hold, in draft, adopted by the hive, in a merge train, opened by somebody other than the hive or an owner, or parked for a reason that says the job already defeated the fixer or is nobody's to fix (`rebase-failed-twice`, `fixer-exhausted:`, `hive-superseder-hard-stop:`, `fork-guard:`); any one of the four keeps back both jobs. A fork nobody here can push is held as before and keeps asking. The check that `needs-human` itself keeps red (`native-queue-policy`) is not a red check here.
+
+`hub.simple_parked_fix` (default `true`, simple workflow only) switches the red-check offer and the deferred row. Set it to `false` with `PUT /api/config/governor/hub` and `{"simple_parked_fix": false}` to keep a parked pull request with a red check off every lane until you answer; a conflict is still offered as a rebase, and the row keeps asking.
+
+Each time the hive starts offering a parked head this way it logs one line: `parked pull request offered for a mechanical fix without a person`, with `repo`, `number`, `head`, `instruction` and `kept_question`.
+
 ## What still keeps an item back
 
 - **The push credential.** A worker needs push access, its own or a key lent by `hub.contribute_fix_lent_push`. Nobody is handed an outside contributor's fork; the hive's adoption carries those.
 - **Work the hive itself has in hand:** its fixer on the head, a rebase it was handed, or a maintainer's rebase-then-merge.
 - **A decision for the owner.** An issue with two pull requests closed without merging, or two merged ones that were not marked as covering part of it (`issue_churn`), asks the owner to close it or give it back. `hive: churn-triaged` or a decision gives it back.
 - **A finished issue.** On a partly done issue, `hive/likely-done`, `hive/already-done`, `hive/covered-by-pr` or `hive/verify-close` asks the owner to close it, unless a direction was given after the last merge.
-- **A pull request parked for your decision** (`stage/085-needs-decision`). While it waits for you a red check on it is not offered to a fixer; the row shows the question instead. Its conflict is offered as a rebase alone when the hive or an owner opened it.
+- **A pull request parked for your decision** (`stage/085-needs-decision`). It is offered for nothing but a conflict or a red check, and only when the hive or an owner opened it; with `hub.simple_parked_fix: false` a red check is not offered either. The section above, [A parked pull request with a red check or a conflict](#a-parked-pull-request-with-a-red-check-or-a-conflict), says what that does and does not change.
 - **Drafts**, and an issue flagged as a tracker or with open sub-issues, whose sub-issues are the work.
 - **A `blocked` label** on an issue, or on an issue an approved pull request links.
 - **The first minutes of an owner's new issue** (`governor.claims.contributor_grace_s`, 15 minutes). A negative value in `hive.yaml` turns it off.

@@ -34,6 +34,8 @@ type hubSettingsBody struct {
 	ContributeFixLentPushMinTier *string `json:"contribute_fix_lent_push_min_tier"`
 	// WorkflowMode is hub.workflow_mode: simple or detailed.
 	WorkflowMode *string `json:"workflow_mode"`
+	// SimpleParkedFix is hub.simple_parked_fix.
+	SimpleParkedFix *bool `json:"simple_parked_fix"`
 	// Priority items (hivecommons/hive#26224). The two lists are slices, not
 	// pointers: a key the request does not carry decodes to nil and leaves
 	// the config untouched, and an emptied list restores the default.
@@ -134,6 +136,10 @@ func (b hubSettingsBody) prepare(ann *config.ContributeAnnouncement) (func(*conf
 		}
 		steps = append(steps, func(h *config.HubConfig) { h.WorkflowMode = v })
 	}
+	if b.SimpleParkedFix != nil {
+		v := *b.SimpleParkedFix
+		steps = append(steps, func(h *config.HubConfig) { h.SimpleParkedFix = &v })
+	}
 	priorityItems, priorityErr := b.preparePriorityItems()
 	if priorityErr != nil {
 		return nil, priorityErr
@@ -195,6 +201,8 @@ func (s *Server) hubSettingsResponse(cfg *config.Config) map[string]interface{} 
 		"contribute_fix_lent_push_min_tier": h.FixLentPushMinTier(),
 
 		"workflow_mode": h.EffectiveWorkflowMode(),
+		// Resolved: false in detailed mode, whatever is stored.
+		"simple_parked_fix": h.SimpleParkedFixEnabled(),
 
 		// Priority items (hivecommons/hive#26224), resolved.
 		"priority_items_enabled":            h.PriorityItemsEnabled(),
@@ -214,6 +222,7 @@ func (s *Server) hubSettingsResponse(cfg *config.Config) map[string]interface{} 
 			"contribute_fix_lent_push":          config.DefaultFixLentPushMode,
 			"contribute_fix_lent_push_min_tier": config.DefaultFixLentPushMinTier,
 			"workflow_mode":                     config.DefaultWorkflowMode,
+			"simple_parked_fix":                 config.DefaultSimpleParkedFix,
 		},
 	}
 }

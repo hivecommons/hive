@@ -766,6 +766,11 @@ type StageTrackerItem struct {
 	// ConflictsWithBase is baseConflict for readers of the payload: a row that
 	// waits on a decision names that wait instead of its conflict.
 	ConflictsWithBase bool `json:"conflicts_with_base,omitempty"`
+	// ParkedFix is set on a pull request that waits on a decision while workers
+	// are offered, or hold, the one mechanical job its head needs: "rebase" or
+	// "ci" (hub.simple_parked_fix). The row then reads PR in progress with the
+	// decision deferred; the question and its label are untouched.
+	ParkedFix string `json:"parked_fix,omitempty"`
 	// lastPushAt and lastProgressAt are the stage record's newest head change
 	// and newest activity; `work` is judged on them.
 	lastPushAt, lastProgressAt time.Time
