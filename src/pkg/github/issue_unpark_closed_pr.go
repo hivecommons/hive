@@ -37,7 +37,9 @@ func (c *Client) closedPRRefsInText(ctx context.Context, owner, repo, text strin
 		if err != nil || pr == nil {
 			continue
 		}
-		if pr.GetMergedAt() != nil {
+		// GetMergedAt returns a value Timestamp in go-github v72, so the
+		// merged check is IsZero, not a nil compare.
+		if !pr.GetMergedAt().IsZero() {
 			// A merged PR is a direction that was followed, not one that is
 			// gone; cautioning it would tell the owner to distrust a merge
 			// that happened (the hivecommons/hive#26664 review).
