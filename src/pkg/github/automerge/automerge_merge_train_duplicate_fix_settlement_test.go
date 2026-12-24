@@ -192,7 +192,9 @@ func TestDuplicateFixSupersededPRAt072WithoutNudgeDespiteOlderReason(t *testing.
 	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "spawn", Online: true}, adoptPolicy())
 	defer done()
 	h.sink.presence = &ContributorPresence{Registered: true, Online: true}
-	h.api.issueComments = map[int][]map[string]any{
+	// The adopt harness serves issue comments from its own handler, which
+	// runs ahead of the stage API's.
+	h.adopt.issueComments = map[int][]map[string]any{
 		15473: {dupFixNotice(15470, 15469)},
 	}
 	h.observe(adoptPR(15473, "aaa", "role/contributor", "author/clanker"), "check-failing:unit")
