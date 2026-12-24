@@ -138,7 +138,7 @@ and start a fresh model.
   held move is written only after its debounce window, and a pod's save
   never drops the peer pod's newer persisted record — and its
   expected-fail rows preserve four pre-fix witnesses (the shadow-writing
-  legacy comparator, and the stores before #16881, #16980 and #22943)
+  legacy comparator, and the guards before #16881, #16980 and #22943)
   plus the pre-#26008 lost update (#25959) and one accepted tradeoff: the
   no-lock merge race on volumes where the flock cannot be taken. The
   second half of [#26019](https://github.com/hivecommons/hive/issues/26019),

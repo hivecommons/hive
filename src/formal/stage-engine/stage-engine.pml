@@ -229,15 +229,19 @@ active proctype Pods() {
 byte head = 1;
 bool ci = GREEN;              /* the PR's CI */
 byte verdict = PENDING;       /* the review swarm's verdict */
-bool park = false;            /* a needs-decision / needs-human label */
+bool park = false;            /* a needs-decision / needs-human label
+                               * (Facts.Park — outside PRFacts, so not
+                               * flap evidence) */
 bool admitted = false;        /* the automerge lane admitted the head */
 bool soakDone = false;        /* the pre-merge soak window elapsed */
-bool flaky = false;           /* the owning lane could not judge the head
-                               * this pass (a transient mergeable_state
-                               * unknown): the derivation falls back a
-                               * rung — LaneFact.Err/Reason are stripped
-                               * from the flap evidence, so this flip is
-                               * invisible to it (#16880) */
+bool flaky = false;           /* the owning lane's Reason flips to a
+                               * transient `base-refresh:` preparation
+                               * reason this pass, Err unset: the
+                               * derivation falls back to 050 while
+                               * stageWriteEvidence, which blanks only
+                               * LaneFact.Reason, sees no change (#16880).
+                               * A LaneFact.Err flip is NOT modeled: Err
+                               * is evidence, so it disarms the guard */
 bool merged = false;          /* the PR merged: the terminal fact */
 
 byte mode = ENFORCE;
@@ -267,11 +271,13 @@ bool pendArmed = false;
 byte pendStage; byte pendSince;
 
 /* stageWriteEvidence: the PR facts the reversal guard compares — CI,
- * verdict, park label and admission. Soak progress and the lane's own
- * mood (flaky) are deliberately NOT evidence: clock-driven soak progress
- * and a lane's transient opinion must not disarm the guard. */
+ * verdict and admission (it marshals only PRFacts). The park label lives
+ * on Facts.Park, outside PRFacts, so it is not evidence either. Soak
+ * progress and the lane's Reason (flaky) are deliberately NOT evidence:
+ * clock-driven soak progress and a lane's transient reason must not
+ * disarm the guard. */
 inline compute_evid() {
-    evid = ci + 2 * verdict + 6 * park + 12 * admitted
+    evid = ci + 2 * verdict + 12 * admitted
 }
 
 /* AuthorBlocked: a move INTO the repair rung is never dampened. */
@@ -338,10 +344,11 @@ inline damp_query(from, to, refuse) {
  * rung is recorded only while fewer than MAXFLAPS corridor moves sit in
  * the window — the 4th must have been refused. */
 inline damp_record(from, to) {
-    if
-    :: dampHead != head -> dampHead = head; dampN = 0
-    :: else -> skip
-    fi;
+    /* recordDampenerTransitionLocked only re-points the head; it never
+     * wipes the history (only isDampenedLocked does, and it is skipped for
+     * a move into the repair rung) — so a move into 070 on a new head
+     * appends to the old head's history, as in Go. */
+    dampHead = head;
     dampFrom[dampN] = from; dampTo[dampN] = to; dampAt[dampN] = now;
     dampN++;
 #ifdef MON_DAMPEN
@@ -373,6 +380,11 @@ inline observe(dd) {
     if
     :: dd == NONE ->
         recHad = false; recStage = NONE
+#ifdef DAMP_GUARD
+        ;
+        /* forgetStageLocked resets the dampener and its head */
+        dampN = 0; dampHead = 0
+#endif
     :: else ->
 #ifdef DAMP_GUARD
         sup2 = false;
@@ -606,7 +618,7 @@ active proctype Engine() {
     admitted = true; soakDone = true;
     do
     :: pass(); check_all()
-    :: flaky = !flaky                      /* the lane's opinion flips on an
+    :: flaky = !flaky                      /* the lane's reason flips on an
                                               unchanged head and evidence */
     :: tick()
     :: now >= HORIZON -> break

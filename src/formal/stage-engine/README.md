@@ -37,10 +37,10 @@ code or the model changed and a human must re-check. Either divergence
 exits nonzero. CI runs this via `.github/workflows/formal-verify.yml`
 (reporting-only, not a required check). The expected verdicts below were
 pinned with an equivalent exhaustive exploration of the model's
-transition system (the author's environment had no Spin; a breadth-first
-enumeration of the same step set confirmed each row's verdict and that
-the dampener history never exceeds 4 of its 12 slots); the workflow's
-Spin runs are authoritative and report the current state counts.
+transition system and then confirmed with Spin 6.5.1 (an injected
+`assert(dampN <= 4)` also holds over the `p3` state space, so the
+dampener history never exceeds 4 of its 12 slots); the workflow's Spin
+runs are authoritative and report the current state counts.
 
 Per the formal-verification workstream's rule
 ([ROADMAP.md](../../../ROADMAP.md), v5): **changes to the modeled
@@ -53,21 +53,22 @@ protocol update this model in the same PR.**
 | `pass()` | `reconciler.Reconcile` (`pkg/stageengine/reconciler.go`): derive, then the guards in their order — the reversal guard, the record observe, the debounce, the write. The per-Ref lock, `ReconcileBatch`'s dedupe and the anomaly metrics are ordering/telemetry with no protocol effect on one item |
 | `mode` / `mode = SHADOW` | `ModeShadow` / `SetMode` (`pkg/stageengine/mode.go`): shadow derives and counts without observing or writing — the operator's pause |
 | `derive(dd, tt)` | a reduced `ClassifyStage` (`pkg/stageengine/derive_pr_classify.go`) over `ci`/`verdict`/`park`/`admitted`/`soakDone`/`merged`: merged → terminal None, park → 085, red or rejected → 070 fixing, green+approved → 080/095/100 by admission and soak, else 050 |
-| `flaky` | a lane that could not judge the head this pass (a transient `mergeable_state` unknown): the derivation falls back a rung while `stageWriteEvidence` — which strips `LaneFact.Err`/`Reason` — sees no change. This is the #16880 flap shape |
-| `compute_evid()` | `stageWriteEvidence` (`pkg/stageengine/writer.go`): CI, verdict, park label, admission. Soak progress and the lane's mood are deliberately not evidence — clock-driven progress and a transient lane opinion must not disarm the guard |
+| `flaky` | the owning lane's `Reason` flips to a transient `base-refresh:` preparation reason with `Err` unset (`derive_pr_classify.go`: the `base-refresh:` prefix derives 050 review-pending): the derivation falls back to 050 while `stageWriteEvidence` — which blanks only `LaneFact.Reason` — sees no change. This is the evidence-invariant #16880 flap shape. Not modeled, deliberately: a `StageReasonMergeableUnknown` lane abstains (empty verdict, nothing written), and a `LaneFact.Err` flip changes the evidence (`Err` is marshaled), so it disarms `suppressStageFlap` — the #16881 guard does not cover an Err-driven flap; only the dampener (P3) bounds that one |
+| `compute_evid()` | `stageWriteEvidence` (`pkg/stageengine/writer.go`): it marshals only `PRFacts` — modeled as CI, verdict, admission. The park label lives on `Facts.Park` (`facts.go`), outside `PRFacts`, so it is not evidence. Soak progress (`SoakElapsed`) and the lane's `Reason` are deliberately not evidence — clock-driven progress and a transient lane reason must not disarm the guard |
 | flap check in `pass()` | `suppressStageFlap` (`writer.go`): stale memory (head moved, evidence changed, window elapsed) disarms; a terminal decision disarms; the exact reversal (`d == last.from && last.to != d`) is suppressed and the record returns to `last.to` |
 | `flapArmed`…`flapAt` | `stageWriteTransition` in `reconciler.writes`, armed by `rememberStageWrite` only after a successful, non-debounced write that moved between two stages; a no-op write arms nothing |
 | `FLAP = 1` | `stageFlapWindow` = 15 min (`writer.go`); one tick is 15 production minutes |
 | `observe(dd)` | `Store.ObserveProgressHead` (`pkg/stagelabels/store.go`): stage None forgets the record; behind it the dampener; then the record move |
 | `damp_query` | `isDampenedLocked` (`store.go`): prune the window, count the corridor's recorded moves either direction, refuse at `transitionDampenerMaxFlaps` (3); a head change wipes the history; `AuthorBlocked` (a move into 070/071/072) is never refused |
-| `damp_record` | `recordDampenerTransition` (`store.go`): append the move (no prune; the query prunes) |
+| `damp_record` | `recordDampenerTransitionLocked` (`store.go`): re-point the head and append the move — no prune and no head wipe (only the query wipes, and the query is skipped for a move into the repair rung, so a move into 070 on a new head appends to the old head's history) |
+| `dd == NONE` in `observe` | `forgetStageLocked` (`store.go`): forgets the record and resets the dampener history and its head |
 | `dampFrom/dampTo/dampAt` | `Store.dampener` — in-memory only: a process restart forgets it, acceptable inside the 30-minute window |
 | `DWIN = 2`, `MAXFLAPS = 3` | `transitionDampenerWindow` = 30 min, `transitionDampenerMaxFlaps` = 3 (`store.go`) |
 | `hold_move` | `holdStageMove` (`pkg/stageengine/debounce.go`): never held for a terminal decision, a move into 100, a move away from an approval stage (080/095/100 — `approvalStage`), or a PR with no stage label yet; the desired stage must hold for the window; a different desired stage re-arms |
 | `DBW = 1` | `governor.labels.stage.debounce` (#22943), modeled at one tick; runs without `-DMON_DEBOUNCE` model the default hive where the window is 0 and no move is ever held |
 | `pendArmed`/`pendStage`/`pendSince` | `pendingStageMove` in `reconciler.pendingMoves` — per item, survives a head change, forgotten by a suppressed or shadow pass |
 | terminal bypass | `d.Terminal` disarms the flap guard, `stage == None` returns before the dampener, and the debounce never holds a terminal move — so `merged` lands on the first pass that sees it |
-| `push()` | a fix push mints a new head: disarms the flap memory, wipes the dampener history |
+| `push()` | a fix push mints a new head: disarms the flap memory; the dampener history is wiped by the next dampener query on the new head (not by a move into the repair rung, which skips the query) |
 | `xwstage` / `xobserve(p)` | the item's true stage and a pod's sweep observing it (`ObserveProgressHead` sets `LastSeen = now`) |
 | `xmerge_into(p)` | `mergeFromDiskLocked` (`pkg/stagelabels/store_xprocess.go`): per key the newer observation wins; a pod that never held the key adopts the disk's copy |
 | `xsave(p)` | `Store.Save` with `lockStore`'s cross-process flock taken: read-merge-replace under the lock, through `pkg/atomicfile` (unique temp name, fsync, rename, directory sync) |
@@ -81,7 +82,10 @@ and forgets the pending debounce move, but keeps the label it found (the
 record and the label only diverge while a debounce holds); a suppressed
 reversal pulls the record back to the last *written* stage; a move into
 the repair rung is never dampened and a move away from an approval stage
-is never debounced; the dampener history is per head and in-memory only;
+is never debounced; the dampener history is in-memory only and wiped
+only when a query sees a new head, so a move into the repair rung on a
+new head joins the old head's history (over-refusal only — P3 holds a
+fortiori);
 and the debounce's pending move is per item, so it survives a push.
 
 ## Properties
