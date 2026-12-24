@@ -316,7 +316,7 @@ const (
 	DefaultAgentTTL = 2 * time.Hour
 	// DefaultContributorTTL matches the relay task lease (wsTaskTimeout) so a
 	// contributor's claim and lease expire together.
-	DefaultContributorTTL = 30 * time.Minute
+	DefaultContributorTTL = 15 * time.Minute
 	// DefaultExternalTTL is the hold an outside bot gets.
 	DefaultExternalTTL = 4 * time.Hour
 	// DefaultMaxTTL clamps any requested TTL.
