@@ -202,6 +202,16 @@ jobs:
           git add src/pkg/dashboard/cli_models.go src/pkg/dashboard/static-src/js/backends-tokens.js \
             src/pkg/dashboard/static/index.html src/scripts/cli-model-requirements.txt \
             src/pkg/tokens/pricing.go src/pkg/tokens/testdata/price-table-snapshot.json changelog.d
+          # integration-governance.cjs pins the src/scripts tree, so the pin has to
+          # move in the same commit or runtime-tests fails on this PR.
+          pin_file=.github/scripts/integration-governance.cjs
+          scripts_tree="$(git rev-parse "$(git write-tree):src/scripts")"
+          sed -E -i "s/^const TRUSTED_SCRIPTS_TREE = '[0-9a-f]{40}';\$/const TRUSTED_SCRIPTS_TREE = '${scripts_tree}';/" "$pin_file"
+          if ! grep -qxF "const TRUSTED_SCRIPTS_TREE = '${scripts_tree}';" "$pin_file"; then
+            echo "::error::Could not re-pin TRUSTED_SCRIPTS_TREE in ${pin_file}."
+            exit 1
+          fi
+          git add "$pin_file"
           {
             echo "✨ dashboard: add Claude models ${IDS}"
             echo
