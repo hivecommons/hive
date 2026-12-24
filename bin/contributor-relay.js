@@ -57,8 +57,16 @@
 //                           reports the effort the CLI records (omp's
 //                           `:level`, codex's turn_context effort or config.toml
 //                           model_reasoning_effort), else "default" (#21723).
-//   HIVE_AGENT_ROLE       — optional spoke agent role to claim (scanner,
-//                           quality, outreach, etc.; hub-enforced)
+//   HIVE_AGENT_ROLE       — optional spoke agent role to claim (any role the
+//                           hub enables). Since #26319 a configured hub
+//                           admits a self-claimed role only through the
+//                           ClanKeR gate: the role must be listed in
+//                           hub.clanker_agent_roles and the login must hold
+//                           a hub.clanker_agent_grants grant for that same
+//                           role, else the hub refuses the connection with
+//                           a reason naming the missing setting (see
+//                           src/docs/contributor-relay.md, "Acting as a
+//                           spoke agent role")
 //   HIVE_AGENT_SESSION     — tmux session name for the agent (default: contributor)
 //   HIVE_CONTRIBUTOR_TEAM_METADATA — opt in to sending privacy-bounded OS/distro/
 //                           kernel/agent team metadata for sub-leaderboards.
