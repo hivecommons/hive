@@ -72,6 +72,10 @@ type verdictCitationAudit struct {
 // caller's, so the classification is testable without the forge.
 func auditVerdictCitations(anchors diffAnchors, complete bool, v evidence.Verdict) verdictCitationAudit {
 	var a verdictCitationAudit
+	// The completeness of the anchors is part of the classification's own
+	// evidence: record it here so a struct built by the pure function says
+	// what it was classified against, not just what it counted.
+	a.filesComplete = complete
 	for _, f := range v.Findings {
 		path := strings.TrimSpace(f.Path)
 		if path == "" || path == reviewEvidenceGeneralPath {
@@ -207,7 +211,6 @@ func (c *Client) auditRulingCitations(ctx context.Context, owner, name string, n
 		}
 		for i, v := range u.verdicts {
 			u.audit[i] = auditVerdictCitations(checked, filesComplete, v)
-			u.audit[i].filesComplete = filesComplete
 		}
 	}
 }
