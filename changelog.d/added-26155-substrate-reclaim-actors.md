@@ -1,0 +1,1 @@
+- The Substrate sandbox runtime now records the actors it creates and, on the first kick after a hive restart, deletes the actors and templates an earlier hive process left behind (crashed kicks and unresumable `snapshot_on_idle` snapshots), so they no longer accumulate on the cluster ([#26155](https://github.com/hivecommons/hive/issues/26155)).

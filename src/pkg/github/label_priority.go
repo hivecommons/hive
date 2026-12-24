@@ -177,12 +177,18 @@ func BeadPriority(priority string) int {
 	return labelPriorityRank(priority)
 }
 
-// effectivePriorityLabels returns the tier-0 membership labels: the mapped
-// labels when governor.labels.priority is set and non-empty, otherwise the
-// legacy HIVE_ACTIONABLE_PRIORITY_LABELS source. An explicitly empty
-// mapping ranks nothing, so membership falls back to the legacy source
+// EffectivePriorityLabels returns the tier-0 membership labels as a slice:
+// the mapped labels when governor.labels.priority is set and non-empty,
+// otherwise the legacy HIVE_ACTIONABLE_PRIORITY_LABELS source. An explicitly
+// empty mapping ranks nothing, so membership falls back to the legacy source
 // exactly as priority_order: [] does today.
-func effectivePriorityLabels() map[string]struct{} {
+//
+// It is the exported form of the set ActionableIssueRankOf reads, so a caller
+// that must answer "does this item carry a priority label?" (the role-work
+// lane's ordering key) cannot answer it against a different label set —
+// ActionablePriorityLabels alone reads only the env override and silently
+// disagrees with the rank on a hive with governor.labels.priority set.
+func EffectivePriorityLabels() []string {
 	labelPriority.RLock()
 	set, entries := labelPriority.set, labelPriority.entries
 	labelPriority.RUnlock()
@@ -191,9 +197,25 @@ func effectivePriorityLabels() map[string]struct{} {
 		for _, entry := range entries {
 			labels = append(labels, entry.Label)
 		}
-		return makeLabelSet(labels)
+		return labels
 	}
-	return makeLabelSet(ActionablePriorityLabels())
+	return append([]string(nil), ActionablePriorityLabels()...)
+}
+
+// IssueHasPriorityLabel reports whether labels name one of the effective
+// tier-0 priority labels. It is the membership test ActionableIssueRankOf's
+// tier reads (the same set, the same case-insensitive normalising match),
+// exported so an offer surface that must answer "does this row carry a
+// priority label?" — the role-work lane's ordering key — reuses the one rule
+// instead of rebuilding it against EffectivePriorityLabels and silently
+// drifting from the tier.
+func IssueHasPriorityLabel(labels []string) bool {
+	return issueHasAnyLabel(labels, effectivePriorityLabels())
+}
+
+// effectivePriorityLabels returns the tier-0 membership labels as a set.
+func effectivePriorityLabels() map[string]struct{} {
+	return makeLabelSet(EffectivePriorityLabels())
 }
 
 // effectivePriorityOrder returns the labels that rank issues inside tier

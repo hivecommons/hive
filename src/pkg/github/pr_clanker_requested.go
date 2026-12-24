@@ -109,6 +109,7 @@ func (c *Client) isParkTextContributor(login string) bool {
 // task's lease, so a relay PR is never parked (or closed) after its task ends
 // (hivecommons/hive#23935). nil knows no relay PRs; the live-claim predicate
 // installed through SetRelayContributor keeps working on its own.
+// The predicate always receives the repository as "owner/name".
 func (c *Client) SetRelayPR(fn func(repo string, number int, login string) bool) {
 	if c == nil {
 		return
@@ -125,7 +126,11 @@ func (c *Client) isRelayPR(repo string, number int, login string) bool {
 	c.reporterTrustMu.RLock()
 	fn := c.relayPR
 	c.reporterTrustMu.RUnlock()
-	if fn != nil && fn(repo, number, login) {
+	// The relay ledger stores a PR under "owner/name" (it reads that from
+	// the PR's URL). The poll passes the repository as the hive lists it,
+	// which is usually the bare name, so qualify it before asking
+	// (hivecommons/hive#26564).
+	if fn != nil && fn(c.clankerRepoKey(repo), number, login) {
 		return true
 	}
 	// The live-claim predicate alone still answers when no combined
