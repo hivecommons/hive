@@ -788,6 +788,9 @@ func (h *ContributeWSHub) issueNeedsHumanTriage(candidate contributorAdmissionCa
 	// direction count toward the next hold (hivecommons/hive#25980).
 	if ok {
 		churn = churn.Since(candidate.directionAt)
+		if h.simpleWorkflow() {
+			churn = churn.WithoutPartialMerges(candidate.labels)
+		}
 	}
 	if !ok || !churn.NeedsHumanTriage() {
 		return ghpkg.IssueChurn{}, false

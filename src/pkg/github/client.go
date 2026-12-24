@@ -367,6 +367,11 @@ type Client struct {
 	// exists nothing is "released in the ledger".
 	issueClaimLedgerHive  func() string
 	contributorTaskActive func(repo string, number int, now time.Time) bool
+	// humanClaimLabelRecord / humanClaimLabelRelease are the claim ledger's
+	// side of a hand-applied `hive/claimed-by-human` (SetHumanClaimLabelHooks,
+	// claim_label_reconcile.go).
+	humanClaimLabelRecord  func(repo string, number int, claim HumanClaim) bool
+	humanClaimLabelRelease func(repo string, number int, by string, at time.Time) bool
 	// issueClaimCommit is the atomic claim gate for a `claim` request
 	// (issue_request_watcher.go, SetIssueClaimCommit). It records the claim
 	// in the hub's issue-claim ledger BEFORE any forge label is written, so
@@ -1981,14 +1986,14 @@ func (p PullRequest) FailingGatingChecks() []string {
 	// A known required set is authoritative: its failures are the gate, and
 	// an ignorable name inside it still never gates.
 	if f := p.Protection; f != nil && f.RequiredChecksKnown && len(f.FailingRequiredChecks) > 0 {
-		return nonIgnorableChecks(f.FailingRequiredChecks)
+		return withoutHeldPolicyChecks(p.Labels, nonIgnorableChecks(f.FailingRequiredChecks))
 	}
 	// The required set is unknown, or known and fully reported with nothing
 	// required failing: filter the observed failures by name.
 	if p.OnlyNonRequiredChecksFailing() {
 		return nil
 	}
-	return nonIgnorableChecks(p.FailingChecks)
+	return withoutHeldPolicyChecks(p.Labels, nonIgnorableChecks(p.FailingChecks))
 }
 
 // nonIgnorableChecks drops the checks isIgnorableCICheck treats as advisory
@@ -2254,10 +2259,13 @@ type HoldItem struct {
 	// HeadSHA and Author are populated for Type=="pr" holds (both come free
 	// with the PR list response — no extra API call). The hold guard (#5589)
 	// snapshots HeadSHA while a PR sits hold-gated so a branch that moves
-	// before the hold lifts can be forced back through review. Always empty
-	// for Type=="issue".
+	// before the hold lifts can be forced back through review. HeadSHA is
+	// always empty for Type=="issue"; a held issue carries its reporter, so
+	// the activity monitor's Author filters can find it.
 	HeadSHA string `json:"head_sha,omitempty"`
 	Author  string `json:"author,omitempty"`
+	// AuthorIsHuman mirrors Issue.AuthorIsHuman for a held issue.
+	AuthorIsHuman bool `json:"author_is_human,omitempty"`
 	// CreatedAt and ReviewClass exist so the hold list — the human review
 	// queue at ACMM L5 hold-gated — can be ordered class-then-age
 	// (SortHoldItemsForReview, #6183). Both are omitted from the JSON when
@@ -2779,6 +2787,8 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 				Repo:                     repo,
 				Title:                    issue.GetTitle(),
 				Type:                     "issue",
+				Author:                   safeGetLogin(issue.GetUser()),
+				AuthorIsHuman:            c.isHumanAuthor(issue.GetUser()),
 				CreatedAt:                issue.GetCreatedAt().Time,
 				URL:                      issue.GetHTMLURL(),
 				Labels:                   labels,
@@ -5664,7 +5674,7 @@ func IsTrackerIssue(title string, labels []string, body string) bool {
 	// tracking issue is the incremental shape by construction: its children
 	// carry the work, and it re-offers after every one of them merges until a
 	// human closes it. utah#24 was handed to a contributor that way.
-	if trackerTitlePrefix(title) {
+	if trackerTitlePrefix(title) || trackerTitleNamedRe.MatchString(title) {
 		return true
 	}
 	for _, l := range labels {
@@ -5707,6 +5717,12 @@ func trackerLabel(label string) bool {
 	}
 	return trackerLabelNames[l]
 }
+
+// trackerTitleNamedRe matches a title whose closing clause is the issue's own
+// name for itself: "Upstream candidates - the single tracker"
+// (hivecommons/hive#26175). A title that only uses the word on the way to its
+// subject ("Follow-ups tracker: the remaining slices") does not match.
+var trackerTitleNamedRe = regexp.MustCompile(`(?i)(?:\s[-\x{2013}\x{2014}]|:)\s+(?:the|a)\s+(?:(?:single|one|only|standing|shared)\s+)?tracker\s*$`)
 
 // trackerTitlePrefix reports whether a title opens with a bracketed tracker
 // marker. Emoji-prefixed titles are covered because the marker is looked for
@@ -6785,7 +6801,7 @@ func repoWorkIssueFromIssue(issue Issue, bucket, reason string) RepoWorkIssue {
 		ClaimContext:             issue.ClaimContext,
 		Children:                 issue.Children,
 		TrackerProgress:          progress,
-		IsTracker:                RendersAsTracker(issue.IsTracker, issue.Labels, progress),
+		IsTracker:                RendersAsTracker(issue.IsTracker, progress),
 		Advisory:                 IssueAdvisoryFromBody(issue.Body),
 		SpekUmbrella:             spekmarker.IsUmbrella(issue.Body),
 		BundleDirective:          ParseBundleDirective(issue.Body),
@@ -6840,7 +6856,7 @@ func (c *Client) repoWorkIssue(repo string, issue *gh.Issue, labels []string, bu
 		CreatedAt:       issue.GetCreatedAt().Time,
 		UpdatedAt:       issue.GetUpdatedAt().Time,
 		URL:             issue.GetHTMLURL(),
-		IsTracker:       RendersAsTracker(isTracker(issue.GetTitle(), labels, issue.GetBody()), labels, nil), // progress != nil implies isTracker (same task-list threshold)
+		IsTracker:       RendersAsTracker(isTracker(issue.GetTitle(), labels, issue.GetBody()), nil), // progress != nil implies isTracker (same task-list threshold)
 		TrackerProgress: progress,
 		Bucket:          bucket,
 		Reason:          reason,

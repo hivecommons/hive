@@ -103,7 +103,7 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			sourceLabel(ref.SourceType), ref.URL)
 	}
 	if hints.Forge == config.ForgeForgejo {
-		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host, hints.UnparkDecision) +
+		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host, hints.issueHint()) +
 			" When the PR resolves the issue, include 'Closes " + shortIssueRef(issueRef) + "' in its body; use 'Refs " + shortIssueRef(issueRef) + "' only for partial work." +
 			artifactCommitTrailers(issueRef)
 	}
@@ -459,18 +459,29 @@ type taskPromptRepoHints struct {
 	// while the accepted un-park reply stands: a later maintainer decision
 	// command or explicit withdrawal empties it, other comments do not.
 	UnparkDecision string
+	// RemainderAsk is set on an issue merged pull requests already did part of
+	// (partialRemainderAsk).
+	RemainderAsk string
+}
+
+// issueHint is what the assigning hive knows about the issue beyond its text:
+// the maintainer's decision, then what is asked of a partly done one.
+func (h taskPromptRepoHints) issueHint() string {
+	out := ""
+	for _, line := range []string{ghpkg.UnparkDecisionInstruction(h.UnparkDecision), h.RemainderAsk} {
+		if line != "" {
+			out += " " + line
+		}
+	}
+	return out
 }
 
 // Forgejo credentials are delivered asynchronously to a separate private
 // cache; the relay substitutes its actual path when dispatching this prompt.
-func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, unparkDecision string) string {
+func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, decisionHint string) string {
 	branch := "the repository's required target branch (consult AGENTS.md and CONTRIBUTING; use its default branch only if neither specifies one)"
 	if strings.TrimSpace(base) != "" {
 		branch = fmt.Sprintf("%q", base)
-	}
-	decisionHint := ""
-	if line := ghpkg.UnparkDecisionInstruction(unparkDecision); line != "" {
-		decisionHint = " " + line
 	}
 	repoURL := strings.TrimRight(host, "/") + "/" + ref.Repo
 	return fmt.Sprintf(
@@ -684,10 +695,7 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 	if companions := config.CompanionCheckoutInstruction(repoFull, hints.Host, config.PlanCompanionCheckouts("$HIVE_WORKSPACE_DIR", repoFull, hints.Companions)); companions != "" {
 		checkoutHint += companions + " "
 	}
-	decisionHint := ""
-	if line := ghpkg.UnparkDecisionInstruction(hints.UnparkDecision); line != "" {
-		decisionHint = " " + line
-	}
+	decisionHint := hints.issueHint()
 
 	return fmt.Sprintf(
 		"You are a contributor to the %s hive. Work on issue %s: \"%s\".%s%s "+

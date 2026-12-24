@@ -75,7 +75,7 @@ run p1_no_double_lease     pass ""                    "$SAFETY" ""
 run p2_backoff_no_abandon  pass "-DMON_RECONNECT"     "$SAFETY" ""
 
 # --- pre-fix witnesses expected to FAIL ------------------------------------
-# #7773: release cooldown (10m) lapses while the resume lease (30m) is still
+# #7773: release cooldown (10m) lapses while the resume lease (15m) is still
 # live, so another contributor can receive the same issue.
 run w_7773_cooldown_lt_lease fail "-DBUG_COOLDOWN_LEASE" "$SAFETY" ""
 # #7838: instant read-fail release books abandoned_disconnect before the relay's

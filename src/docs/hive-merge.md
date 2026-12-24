@@ -1762,7 +1762,11 @@ other is a train of one and is never queued behind another train's front:
   requires up-to-date branches, `base-refresh:github-requires-current-branch`
   ("GitHub requires an up-to-date branch on this base, so one pull request
   refreshes per base tip"). `base-refresh:queued-behind#N` is kept for a
-  pull request that shares a file with #N, or whose files cannot be read.
+  pull request that shares a file with #N, or whose files cannot be read;
+- on a base that `auto_merge.train_pull_request` serves, ready pull requests
+  form one train whatever files they change (see "The train pull request"
+  below), and one that skipped its refresh for a train pull request that was
+  then not built carries `base-refresh:train-pr-not-built` for a pass.
 
 A front that is already green and reviewed on its refresh holds only the
 members of its own train (the pull requests that share a build-affecting
@@ -1878,7 +1882,10 @@ state are also evaluated from the other lanes' full passes, in priority class
 order and then oldest first, at most
 `auto_merge.merge_train.requeue_turns_per_pass` per pass, because their own
 lane's full pass comes round far less often
-([#26371](https://github.com/hivecommons/hive/issues/26371)).
+([#26371](https://github.com/hivecommons/hive/issues/26371)). One that waits for
+the slot itself (`base-refresh:refresh-slots-in-use` or
+`base-refresh:github-requires-current-branch`) gets the same turn once no pull
+request holds the slot.
 
 Ownership and first-admission FIFO tickets live in `/data/base-preparation/`,
 with per-destination file locking and atomic durable snapshots. An update
@@ -1896,6 +1903,10 @@ former owner retains its ticket, original priority and attempt deduplication.
 Pending ownership remains bounded by the existing review-pending dwell (its
 default when stall detection is disabled), so a genuinely hung owner yields to
 successors.
+Every full pass of the trusted-author and contributor lanes also settles the line:
+a waiting ticket leaves when it expires or its pull request is no longer open on
+that base (merged by Tide or a person included), and a front past its window gives
+the slot up when others wait. This does not depend on any orchestration mode.
 Ordinary waiting tickets are removed when their head changes or stops qualifying;
 yielded owners retain their tickets through pending CI/review observations.
 Admission provenance prevents a different lane's non-admission from revoking
@@ -2086,7 +2097,10 @@ activation are not prerequisites for detection and are not made by this change.
 
 Every lane groups its candidates on one base whose changed files overlap
 into a **merge train** (`auto_merge.merge_train.*`, [#15117](https://github.com/hivecommons/hive/issues/15117))
-and merges one front at a time; the siblings park at stage/080 with lane
+— the exception is a base that `auto_merge.train_pull_request` serves, where
+the ready pull requests of a lane ride one train whatever files they touch
+("The train pull request" below) — and merges one front at a time; the
+siblings park at stage/080 with lane
 reason `merge-train:queued-behind#<front>:<pos>/<size>:…` and, the moment
 the front merges, the incoming front is update-branched (`behind`) and a
 conflicting sibling is handed to the rebase resolver (`dirty`), so the next
@@ -2118,7 +2132,11 @@ green, approved, soaking or waiting on a sweep — leads; a head the lane has
 not evaluated since it was pushed comes next (so it is evaluated and
 sorted); a head still at CI / Review trails; a blocked head (red required
 check, terminal hold) trails everything and never fronts. Within a tier the
-old tiebreak holds (clean-mergeable first, then oldest, then number). The
+old tiebreak holds (clean-mergeable first, then oldest, then number), except
+on a base that `auto_merge.train_pull_request` serves, where the members its
+batch carries lead whatever files they touch: they come before the tiebreak,
+so the pull requests the train pull request lands front the train and a
+ready same-file sibling outside the batch waits behind them. The
 order is recomputed every pass, so a member that turns green moves up and
 one that turns red moves back. The front of a train is therefore always a
 ready member when the train has one; a train whose every member is still
@@ -2455,7 +2473,9 @@ pass no longer holds a pull request for the label.
 connected by these relations: the connected components of the relation
 `group_by` selects (`lines`, the default: the two levels that can force a
 rebase; `files`: all three). Pull requests with disjoint file sets are in
-separate trains, and a repository has as many trains as it has such sets. A
+separate trains, and a repository has as many trains as it has such sets; the
+exception is a base that `auto_merge.train_pull_request` serves, where the
+ready pull requests of a lane ride one train. A
 new pull request that relates to members of two trains joins them into one,
 which keeps the lower id; when a merge or a push removes the only relation
 between two parts of a train they are two trains again on the next
@@ -2567,6 +2587,17 @@ head: the current-base refresh a behind member would otherwise pay is the
 merge the train branch already made, and it is tested on exactly the tree
 the base will have. One CI cycle lands `k` members instead of one.
 
+**Which pull requests are ready.** On a served base a pull request is ready
+once every gate of its merge lane passed on its current head, including one
+that only waits for a base-refresh slot
+(`base-refresh:refresh-slots-in-use`, `base-refresh:queued-behind#<n>`). Two
+or more ready pull requests in the same lane form one train there, whether
+or not they change the same files. A pull request still in its soak is not
+ready. A behind head whose train pull request could not be built is not
+merged as it is: it waits at `base-refresh:train-pr-not-built` and takes the
+ordinary refresh on a later pass
+([#26719](https://github.com/hivecommons/hive/issues/26719)).
+
 **No repository CI change is needed.** The train branch is an ordinary
 branch and the train pull request an ordinary pull request: the base's own
 `pull_request`-triggered workflows report their checks on it. A repository
@@ -2576,9 +2607,13 @@ whose workflows also need to run on the branch itself can add
 **What the hive checks itself.** GitHub evaluates only the train pull
 request, so the hive verifies every member's per-head policy before the
 build and again before the merge: open, not a draft, no hold label, no
-open change request, its head unchanged, and its own required checks
-green. A member that fails any of these leaves the batch and the train
-pull request is rebuilt without it.
+open change request, its head unchanged, its own required checks green,
+the CI-awareness merge gate, and in the self-authored lane the approval
+desk — the last two because those lanes ask them only after the point a
+waiting member is evaluated to, so the batch asks them for every member
+([#26719](https://github.com/hivecommons/hive/issues/26719)). A member
+that fails any of these leaves the batch and the train pull request is
+rebuilt without it.
 
 **While it is open.** One train pull request per base, whatever train
 built it: any other merge on the base would void the proof, so every pull
@@ -2612,7 +2647,8 @@ hive adopts the open pull request back from GitHub.
 
 **Where it does not run.** The native merge queue wins wherever
 `auto_merge.native_merge_queue` serves the base; a base GitHub refuses
-direct merges on as merge-queue-only is not served; a repository that
+direct merges on as merge-queue-only is not served; a repository whose
+merges go through the hive's serialized lane is not served; a repository that
 does not allow merge commits cannot land one (GitHub would not mark the
 members merged) and is not served. Per-member DCO and changelog policy is
 the hive's to check (above), but the base's own checks must also be able
@@ -2622,6 +2658,12 @@ guard, a DCO gate that does not exclude the App's merge commits) cannot
 use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 left for a person or closes when its checks fail.
+
+**Why was none built?** Each lane pass logs one INFO line per base the
+setting covers, `train pull request: pass`, with `served` and
+`not_served_why`, the `front`, the `ready` members and the `decision`, for
+example `not built: fewer than two pull requests passed every gate of this
+lane`.
 
 **Cost.** One CI run per batch when green (`ceil(N/k)` for a train of N),
 plus about log2(k) per broken batch; one pull request and one merge
@@ -2638,6 +2680,34 @@ landing would void the proof), exactly as they wait behind a front today.
 | `auto_merge.train_pull_request.max_builds` | `8` | Builds (bisection included) one train may spend before the base drains one front at a time. |
 | `auto_merge.train_pull_request.proof_ttl` | `90m` | How long a train pull request may wait for its checks. |
 | `auto_merge.train_pull_request.check_every` | `3m` | How often an open train pull request is re-read. |
+
+**Turning it on.** The seven settings can be changed without editing
+`hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
+the dashboard under **Settings → Features → Auto-merge → Merge train → Train
+pull request**, or through the owner-only settings API. A save applies on the
+merge lanes' next pass, with no restart, and is kept across restarts. For one
+repository and one base with two pull requests per train pull request:
+
+```
+PUT /api/config/auto-merge
+{"train_pull_request": {"enabled": true, "repos": ["owner/repo"], "bases": ["owner/repo#main"], "batch_size": 2}}
+```
+
+A key left out keeps its value; `repos` and `bases` are each replaced whole,
+and `[]` clears one. An empty `repos` list means every watched repository,
+and an empty `bases` list every base of those repositories without a native
+merge queue. The save is refused with nothing changed when a value is out of
+range, a repository is not in `project.repos`, a base belongs to a repository
+that a non-empty `repos` leaves out, or a listed base is one
+`auto_merge.native_merge_queue` serves, because the train pull request would
+never run there. `GET /api/config/governor` returns the values in effect
+under `auto_merge.train_pull_request`.
+
+Know two things first. While a train pull request is open, the base's other
+pull requests wait behind it. And a merge on the base by anything else, for
+example a merge bot that acts on labels, voids it: the hive closes it and
+builds and tests it again from the new tip. On a base where such a bot merges
+often, a train pull request may never finish.
 
 ### Outside merge trains first
 

@@ -38,7 +38,7 @@ assertion is about ordering, not wall-clock magnitude.
 | Model | Production constant |
 |---|---|
 | `RELEASE_COOLDOWN = 10` | `failedTaskCooldownMinutes = 10` |
-| `LEASE_TTL = 30` | `wsTaskTimeout = 30 * time.Minute`; `leaseTTL = wsTaskTimeout` |
+| `LEASE_TTL = 15` | `wsTaskTimeout = 15 * time.Minute`; `leaseTTL = wsTaskTimeout` |
 | `RECONNECT_BACKOFF = 1` | `BASE_RECONNECT_DELAY_MS = 1000` |
 | `RELEASE_GRACE = 2` | intended #7838 design: abnormal disconnect release waits longer than the first reconnect attempt and re-runs the re-adoption guard |
 
@@ -48,7 +48,7 @@ assertion is about ordering, not wall-clock magnitude.
 |---|---|---|---|
 | P1 | `p1_no_double_lease` | pass | No two contributors hold valid credentials backed by unexpired leases for the same issue. This encodes the #7781 intended fix for #7773: an unexpired lease is an in-flight exclusion for every other identity. |
 | P2 | `p2_backoff_no_abandon` | pass | A relay reconnecting within its first backoff window is never booked `abandoned_disconnect`. This encodes the intended #7838 grace: release is delayed, then the existing re-adoption guard is re-run. |
-| W7773 | `w_7773_cooldown_lt_lease` | fail | Pre-fix witness: after a drop, the 10-minute release cooldown lapses while the 30-minute lease is still resumable, so contributor 1 can be assigned the same issue. |
+| W7773 | `w_7773_cooldown_lt_lease` | fail | Pre-fix witness: after a drop, the 10-minute release cooldown lapses while the 15-minute lease is still resumable, so contributor 1 can be assigned the same issue. |
 | W7838 | `w_7838_instant_release` | fail | Pre-fix witness: the hub books `abandoned_disconnect` immediately on read-fail, before the relay's first reconnect attempt at `BASE_RECONNECT_DELAY_MS`. |
 
 ## Abstractions

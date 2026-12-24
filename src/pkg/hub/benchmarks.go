@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -75,6 +76,11 @@ type BenchmarksPublishState struct {
 	RecordCount      int            `json:"record_count"`
 	Hives            map[string]int `json:"hives,omitempty"`
 	Enabled          bool           `json:"enabled"`
+	// LastContact is the UTC date (YYYY-MM-DD) each hive hash last had a batch
+	// accepted, including the empty check-in an idle spoke sends. A day, not a
+	// time: the endpoint is public and an exact time could be matched to a
+	// heartbeat to name an anonymous hive.
+	LastContact map[string]string `json:"last_contact,omitempty"`
 }
 
 type benchmarksHub struct {
@@ -182,7 +188,17 @@ func (s *HubServer) handleBenchmarksIngest(w http.ResponseWriter, r *http.Reques
 	}
 	hubBenchmarks.mu.Lock()
 	hubBenchmarks.load()
-	hubBenchmarks.state.LastIngestAt = time.Now().UTC().Format(time.RFC3339)
+	now := time.Now().UTC()
+	if len(p.Records) > 0 {
+		hubBenchmarks.state.LastIngestAt = now.Format(time.RFC3339)
+	}
+	// A batch whose every record was refused is a broken export, not contact.
+	if len(p.Records) == 0 || rejected < len(p.Records) {
+		if hubBenchmarks.state.LastContact == nil {
+			hubBenchmarks.state.LastContact = map[string]string{}
+		}
+		hubBenchmarks.state.LastContact[hash] = now.Format(time.DateOnly)
+	}
 	for _, f := range stored {
 		hubBenchmarks.pending[f] = true
 	}
@@ -485,6 +501,7 @@ func (s *HubServer) handleBenchmarksStatus(w http.ResponseWriter, _ *http.Reques
 	hubBenchmarks.mu.Lock()
 	hubBenchmarks.load()
 	st := hubBenchmarks.state
+	st.LastContact = maps.Clone(st.LastContact) // encoded after the lock is released
 	st.PendingFiles = len(hubBenchmarks.pending)
 	hubBenchmarks.mu.Unlock()
 	st.Repo = benchmarksTargetRepo()

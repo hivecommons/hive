@@ -945,7 +945,7 @@ func (h *ContributeWSHub) renewLease(identity, taskID string, now time.Time) err
 		}
 	}
 	// #8380: the worker claim travels with the lease — renew it too, outside
-	// leaseMu, so a task that outlives the 30m claim TTL stays visibly held.
+	// leaseMu, so a task that outlives the 15m claim TTL stays visibly held.
 	if renewed != nil && renewed.number > 0 {
 		h.renewClaimForLease(identity, renewed.repo, renewed.number)
 	}
@@ -1610,7 +1610,7 @@ func (h *ContributeWSHub) isStagePlaceholderIdentity(identity string) bool {
 // when a spec run is started, or the lease the hub executor advances to
 // `implement` after plan approval. leaseTTL is sized for a relay working a
 // task, not for a stage waiting on a taker — before this, a run whose
-// implement stage found no ready contributor within 30 minutes was pruned
+// implement stage found no ready contributor within 15 minutes was pruned
 // with its lease, silently vanishing from /api/runs and the offer pool while
 // its approved plan epic lived on. Returns how many leases were extended.
 //
@@ -1692,8 +1692,8 @@ func (h *ContributeWSHub) pruneExpiredLeases(now time.Time) int {
 	// (hivecommons/hive#13579): the relay is not coming back inside the
 	// re-adoption window, so nothing should keep hive agents off the issue.
 	for _, l := range expired {
-		if l.identity != "" && l.key != "" {
-			h.releaseClaimForLease(l.identity, l.key, claims.ReasonLeaseExpired)
+		if l.identity != "" && l.key != "" && h.releaseClaimForLeaseRevision(l.identity, l.key, claims.ReasonLeaseExpired, nil) > 0 {
+			h.simpleBookVanishedTurn(l.key, now)
 		}
 	}
 	return dropped

@@ -278,6 +278,16 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 	if hold := reworkTrainWithhold(it, defects); hold != "" {
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: hold}
 	}
+	if rec, exhausted, _ := claims.noProgressAt(role, it.Repo, it.Number, it.Head); exhausted {
+		// The lane already spent its turns on this head and none of them
+		// pushed (hivecommons/hive#25999). The release answer reports the
+		// bound for every issue role's lane, this one included, so the
+		// verdict must withhold what the answer says the lane withholds:
+		// without this leg a hive-authored rework row kept being handed to
+		// worker after worker on the same head while the answer claimed
+		// the lane had stopped offering it.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonNoProgress, detail: clankerLaneNoProgressDetail(rec)}
+	}
 	return authorOwnedLaneVerdict{admitted: true}
 }
 

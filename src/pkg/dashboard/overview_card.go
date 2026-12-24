@@ -929,7 +929,7 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandQueued, code, reason)
 	case contributorAdmissionReasonOwnerGrace:
 		return cardBand(cardBandQueued, code, "An owner or maintainer filed it moments ago and gets the first claim.")
-	case withheldReasonInFlight, withheldReasonOwnerWorking, contributorAdmissionReasonIssueClaim, withheldReasonAssignedToOther:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonHumanClaim, contributorAdmissionReasonIssueClaim, withheldReasonAssignedToOther:
 		return cardBand(cardBandWorking, code, "Someone is already on it.")
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
 		return cardBand(cardBandCoveredByPR, code, "An open PR"+cardClaimPRRef(item)+" already covers it; follow the PR.")
@@ -951,6 +951,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandToClose, code, "An agent found no work needed; close it or say what is left.")
 	case completionVerdictNeedsDecision:
 		return cardBand(cardBandDecide, code, "An agent needs a maintainer decision before it can go on.")
+	case withheldReasonNoProgress:
+		return cardBand(cardBandDecide, code, "Clanker turns on its current head ended without a push; it waits for a new head or your decision.")
 	case withheldReasonReviewSettled:
 		return cardBand(cardBandDecide, code, "It is already reviewed: the aggregate verdict is recorded and it waits on the merge decision.")
 	case withheldReasonReviewStage, withheldReasonReviewRedCI:

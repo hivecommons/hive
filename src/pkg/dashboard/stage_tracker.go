@@ -631,12 +631,24 @@ type StageTrackerItem struct {
 	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
 	// issue the contributor queue withholds for issue_churn.
 	issueChurnReason string
+	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
+	// worker will be offered again: the sentence the owner is asked with.
+	workerFinding string
+	// remainderDone is set with it when the worker says nothing is left of a
+	// partly done issue: the row offers Close and "Say what is left".
+	remainderDone bool
 	// likelyDone is set by applyStageTrackerLikelyDone on the one row it
 	// captions: an issue the hive marked likely done that would otherwise
 	// read 000-new (hivecommons/hive#26579). The decision dispatch reads it
 	// (decisionForLikelyDoneIssue) so the row the caption calls the
 	// maintainer's move carries the maintainer's lead action.
 	likelyDone bool
+	// decisionRecorded is set by stageTrackerApplyRecordedDecision: a
+	// person's decision stands on this issue, so the row does not ask.
+	decisionRecorded bool
+	// personClaimStall is how long a person's claim may go without a pull
+	// request before the row asks about it; 0 leaves the claimed stage's dwell.
+	personClaimStall time.Duration
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>
@@ -751,9 +763,28 @@ type StageTrackerItem struct {
 	// for (stage_tracker_real_blocker.go).
 	baseConflict bool
 	noChangeWait string
+	// ConflictsWithBase is baseConflict for readers of the payload: a row that
+	// waits on a decision names that wait instead of its conflict.
+	ConflictsWithBase bool `json:"conflicts_with_base,omitempty"`
+	// ParkedFix is set on a pull request that waits on a decision while workers
+	// are offered, or hold, the one mechanical job its head needs: "rebase" or
+	// "ci" (hub.simple_parked_fix). The row then reads PR in progress with the
+	// decision deferred; the question and its label are untouched.
+	ParkedFix string `json:"parked_fix,omitempty"`
 	// lastPushAt and lastProgressAt are the stage record's newest head change
 	// and newest activity; `work` is judged on them.
 	lastPushAt, lastProgressAt time.Time
+	// What `work.review` is judged on besides the review track
+	// (stage_tracker_work_review.go): the red checks the review lane refuses
+	// this head for, a person's newest review of it, and whether this hive
+	// asks no reviewer, so a person must review.
+	reviewRefusedChecks []string
+	personReview        stageTrackerHolder
+	reviewByPerson      bool
+	// blockedWait is what a `blocked` issue says it waits for, blockedWhy the
+	// sentence made of it (stage_tracker_blocked_why.go).
+	blockedWait github.BlockedWait
+	blockedWhy  string
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
@@ -870,6 +901,13 @@ type StageTrackerItem struct {
 	// Simple is the row's one resolved answer to which column it is in and
 	// whether a person must decide it (stage_tracker_consistency.go).
 	Simple *StageTrackerSimple `json:"simple,omitempty"`
+	// nextStep / nextStepMoved / nextStepAnswer are the early-stage row's
+	// answer to "is the next step being taken?" (stage_tracker_next_step.go).
+	// hiveID tells this hive's own pause label from another hive's.
+	nextStep       *trackerNextStep
+	nextStepMoved  *nextStepMove
+	nextStepAnswer string
+	hiveID         string
 	// Work is who is working on the item right now, or why nobody counts as
 	// doing so (stage_tracker_work.go). On an issue it is its covering PR's.
 	Work *StageTrackerWork `json:"work,omitempty"`

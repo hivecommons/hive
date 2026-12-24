@@ -89,17 +89,19 @@ function load() {
     ['tracker-words-stage', ['stageTrackerDefaultFilter']],
     ['tracker-motion', ['stageTrackerViewSignature']],
     ['tracker-filter-render', ['renderStageTracker']],
-    ['tracker-filter-state', ['stageTrackerLabelChipHtml', 'stageTrackerYourTurnChipHtml', 'stageTrackerStarredChipHtml', 'stageTrackerLabelsHtml']],
+    ['tracker-filter-state', ['stageTrackerLabelChipHtml', 'stageTrackerYourTurnChipHtml', 'stageTrackerStageChipsHtml', 'stageTrackerStarredChipHtml', 'stageTrackerLabelsHtml']],
+    ['tracker-row-simple', ['stageTrackerSimpleState', 'stageTrackerSimpleSubject', 'stageTrackerSimpleAge']],
     ['tracker-actions', ['stageTrackerIsPhoneSheet']],
     ['tracker-merged', ['stageTrackerMergingHoldRelease']],
   ]) {
     for (const name of names) vm.runInContext(fn(file, name), ctx);
   }
-  for (const name of ['STAGE_TRACKER_MS_PER_HOUR', 'STAGE_TRACKER_AGE_MS', 'STAGE_TRACKER_SORTS', 'STAGE_TRACKER_ACTED_FILTERS', 'STAGE_TRACKER_PAGE_SIZES', 'STAGE_TRACKER_DEFAULT_PAGE_SIZE', 'STAGE_TRACKER_ATTENTION_STAGES', 'STAGE_TRACKER_LABEL_CHIP_LIMIT']) {
+  for (const name of ['STAGE_TRACKER_MS_PER_HOUR', 'STAGE_TRACKER_AGE_MS', 'STAGE_TRACKER_SORTS', 'STAGE_TRACKER_ACTED_FILTERS', 'STAGE_TRACKER_PAGE_SIZES', 'STAGE_TRACKER_DEFAULT_PAGE_SIZE', 'STAGE_TRACKER_ATTENTION_STAGES', 'STAGE_TRACKER_LABEL_CHIP_LIMIT', 'STAGE_TRACKER_ON_HOLD_TIP']) {
     const declaration = source(name === 'STAGE_TRACKER_ACTED_FILTERS' ? 'tracker-row-acted' : 'tracker-words-stage').match(new RegExp('const ' + name + ' = [^\\n]+'));
     assert.ok(declaration, name);
     vm.runInContext(declaration[0], ctx);
   }
+  vm.runInContext(source('tracker-row-simple').match(/const STAGE_TRACKER_SIMPLE_COLUMNS = \[[\s\S]*?\];|const STAGE_TRACKER_SIMPLE_(?:MARKERS|DECISION_WORD|DATE_CHARS) = .*;/g).join('\n'), ctx);
   vm.runInContext(source('tracker-filter'), ctx);
   vm.runInContext(`const STAGE_TRACKER_WAITING_TOOLTIP_MAX = 5; const STAGE_TRACKER_WAIT_KIND_WORDS = {}; const STAGE_TRACKER_YOUR_TURN_WORD = 'Your turn';`, ctx);
   return { ctx, document, timers, element, badge: id => elements.get(id), remove: id => elements.delete(id),
