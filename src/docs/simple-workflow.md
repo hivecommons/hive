@@ -42,7 +42,7 @@ Send `"detailed"` to go back. Simple mode does not change any other setting, so 
 
 ## The one loop guard
 
-Five worker turns in a row with no new commit send an item to Needs decision. The hive adds `needs-human` and one comment with the reason "workers could not move this". A new commit starts the count over, and so does sending the item back.
+Five worker turns in a row with no new commit send an item to Needs decision. The hive adds `needs-human` and one comment with the reason "workers could not move this". A new commit starts the count over, and so does sending the item back. A hand-out that is dropped before a worker gets it, because the conflict is already gone, is not a turn.
 
 An issue counts the turns that ended without a pull request. A worker that says an issue is blocked, or needs a decision, sends it there at once.
 
