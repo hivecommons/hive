@@ -75,8 +75,13 @@ func allValues(vals []string, ok func(string) bool) bool {
 
 // searchIsLookup reports whether an issue-search query looks something up
 // rather than enumerating open issues: it carries at least one search term, or
-// it is confined to pull requests or closed items.
+// it is confined to pull requests or closed items. A query with an unbalanced
+// double quote is no lookup (fail closed): the forge may split it differently,
+// so what looks like a term here could be qualifiers there.
 func searchIsLookup(q string) bool {
+	if strings.Count(q, `"`)%2 != 0 {
+		return false
+	}
 	var term, pr, issue, closed, open, boolean bool
 	for _, tok := range splitSearchQuery(q) {
 		switch {

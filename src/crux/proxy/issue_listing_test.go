@@ -41,6 +41,7 @@ func TestRESTListsOpenIssues(t *testing.T) {
 		{"search without q", "GET", "/search/issues", "", true},
 		{"search PR or issue", "GET", "/search/issues", search("repo:o/r (is:pr OR is:issue)"), true},
 		{"search spaced qualifier value", "GET", "/search/issues", search(`repo:o/r label:"help wanted"`), true},
+		{"search with an unbalanced quote", "GET", "/search/issues", search(`x" repo:o/r is:open`), true},
 		{"search with terms", "GET", "/search/issues", search(`"proxy gate" repo:o/r type:issue`), false},
 		{"search closed", "GET", "/search/issues", search("repo:o/r is:closed"), false},
 		{"search PRs", "GET", "/search/issues", search("repo:o/r type:pr state:open author:me"), false},

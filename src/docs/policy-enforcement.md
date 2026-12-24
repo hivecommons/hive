@@ -20,7 +20,7 @@ which of those rules a component of the hive enforces, and which are advice.
 
 | Rule in the policy text | Enforced by default | Opt-in |
 |---|---|---|
-| Do not run `gh issue list` / `gh pr list` | `gh` wrapper, for that command (contributor agents, and any agent listing its own items with `--author`, are exempt) | see the next row |
+| Do not run `gh issue list` / `gh pr list` | `gh` wrapper, for that command (exempt: contributor agents, any agent listing its own items with `--author`, `gh pr list --state merged` without `--search`, and the exact open-PR lookup `hive-baseline-check.sh` makes) | see the next row |
 | Do not list open issues any other way (`gh api`, `curl`) | no, advice | `read_surface.block_issue_listing` (proxy) |
 | Do not list open pull requests with `gh api` or `curl` | no, advice | none: `hive-baseline-check.sh` needs that read |
 | Do not use `gh search` to find work | no, advice | `read_surface.block_issue_listing` refuses an issue search without search terms, unless it is confined to pull requests or closed items |
@@ -48,9 +48,9 @@ read_surface:
 - **Refused:** `GET` on the REST issue collections (`/repos/{owner}/{repo}/issues`,
   `/repositories/{id}/issues`, `/orgs/{org}/issues`, `/issues`, `/user/issues`)
   unless `state=closed`; `GET /search/issues` with nothing but qualifiers, unless
-  they confine it to pull requests (`is:pr`) or closed items (`is:closed`); and
-  any GraphQL query that selects an `issues` connection or `search`, whatever its
-  arguments.
+  they confine it to pull requests (`is:pr`) or closed items (`is:closed`); any
+  `GET /search/issues` with an unbalanced double quote; and any GraphQL query that
+  selects an `issues` connection or `search`, whatever its arguments.
 - **Still works:** one issue by number with its comments, closed issues over REST
   (`gh api "repos/<owner/repo>/issues?state=closed"`), pull request listings, and
   `gh search issues --repo <owner/repo> "<key terms>"`, the duplicate lookup the
