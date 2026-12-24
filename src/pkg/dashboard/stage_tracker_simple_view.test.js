@@ -74,7 +74,7 @@ test('a row that needs nothing has no pill, no button and one lit chevron', () =
   }
 });
 
-test('Needs decision and its two buttons come together or not at all', () => {
+test('Needs decision comes with something to press, or not at all', () => {
   const app = load();
   const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'gate:confirm-sentinel', why: '@owner should confirm the choice' });
   assert.equal(pills(html).length, 1);
