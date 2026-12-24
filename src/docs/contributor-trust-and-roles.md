@@ -189,8 +189,10 @@ against the same account's ordinary relays. Before
 applied to both, so a fleet of granted runners under one login was held to
 that login's `max_concurrent` (5 for `trusted` and `merger`) and the rest sat
 idle on `concurrency_limit` with work queued. An owner-assigned relay working
-a delegated role is still metered by its tier, and so is a runner whose grant
-was revoked. If a granted login should not be able to
+a delegated role is still metered by its tier. A runner whose grant is revoked
+is not moved onto tier metering: the hive closes it with `Clanker grant revoked`
+and, since [#26319](https://github.com/hivecommons/hive/issues/26319), refuses
+it at reconnect too if it asks for the role itself. If a granted login should not be able to
 run an unbounded fleet, give its grant a `max_runners`.
 
 The cap is enforced where the hive can count. The relay count covers

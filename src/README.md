@@ -224,7 +224,7 @@ overlay write those lists as **The Commons**, with a rank order and `ranked`,
 `spread` or `neediest` routing between tasks. A relay that asks
 for a role with `HIVE_AGENT_ROLE` is admitted only when the role is in
 `hub.clanker_agent_roles` and the login holds a `hub.clanker_agent_grants`
-entry; otherwise it is refused at connect. Owners can still assign a spoke role
+entry; otherwise a configured hub refuses it at connect. Owners can still assign a spoke role
 with **Acting as**, profile-level grant chips, and
 `hub.contribute_delegatable_roles`.
 
