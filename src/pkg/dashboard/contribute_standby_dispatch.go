@@ -344,6 +344,7 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 	canPush := h.contributorCanPush(item.Repo, c.profile.GitHubUsername)
 	hints := h.taskPromptRepoHints(item.Repo)
 	hints.UnparkDecision = item.UnparkDecision
+	hints.RemainderAsk = item.RemainderAsk
 	prompt := buildTaskPromptForContributorWithHints(ref, item.Title, canPush, h.writingGuideSection(), hints)
 	task := ghpkg.Issue{Repo: item.Repo, Number: item.Number, Title: item.Title, Labels: item.Labels, UnparkDecision: item.UnparkDecision}
 	if policy := strings.TrimSpace(h.roleKickPrompt(lane, task)); policy != "" {

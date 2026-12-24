@@ -197,6 +197,10 @@ func staleClaimAdmission(ladder *admissionLadder, hub *ContributeWSHub, it Stage
 	if hub == nil || key == "" {
 		return w, false
 	}
+	if detail, refused := hub.partialRemainderRefusal(it.Repo, it.Number, it.Labels); refused {
+		w.Reason, w.Detail = withheldReasonPartiallyAddressed, detail
+		return w, true
+	}
 	// Gate 2, the remembered live-gate refusal (#23488): the live assign gate
 	// refused this issue on a recent forge read and the remembered refusal is
 	// still in force, so the ladder skips it everywhere else and the takeover

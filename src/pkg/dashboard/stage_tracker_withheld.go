@@ -96,18 +96,32 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 	hub := s.laneAdmissionHub()
 	ladder := hub.newAdmissionLadder(time.Now(), status.Repos)
 	refusals := map[string]AdmissionWithheldItem{}
+	// paused are the issues the lane skips for a reason that asks nobody
+	// anything: only their caption says so.
+	paused := map[string]string{}
+	laneClaims := s.clankerLaneClaims()
 	for _, repo := range status.Repos {
 		if len(repo.ActionableIssues) == 0 {
 			continue
 		}
 		refusal := ladder.repoRefusal(repo)
 		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
-			// classifyCandidate applies the repository-level refusal first
-			// (the whole repository is withheld; every issue says so) and
-			// then the per-issue ladder, so the board reads the same
-			// classification as the queue and the lane.
-			res := ladder.classifyCandidate(repo, issue, ref, refusal)
+			// The same answer the lane's listing and claim read.
+			res := ladder.issueOffer(repo, issue, ref, refusal)
 			if res.withheld == nil {
+				why := ""
+				switch {
+				case res.heldItem != nil:
+					why = withheldReasonLabel(filterOperatorHold)
+				case laneClaims.settledFor(clankerRoleScanner, repo.Full, ref.Number, ""):
+					why = withheldReasonLabel(withheldReasonSettledAfterPush)
+				default:
+					return
+				}
+				paused[strings.ToLower(repo.Full)+"#"+strconv.Itoa(ref.Number)] = why
+				if name := strings.ToLower(strings.TrimSpace(repo.Name)); name != "" {
+					paused[name+"#"+strconv.Itoa(ref.Number)] = why
+				}
 				return
 			}
 			w := *res.withheld
@@ -117,7 +131,7 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 			}
 		})
 	}
-	if len(refusals) == 0 {
+	if len(refusals)+len(paused) == 0 {
 		return
 	}
 	for i := range items {
@@ -131,15 +145,23 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 			w, ok = refusals[strings.ToLower(strings.TrimSpace(qualify(it.Repo)))+"#"+strconv.Itoa(it.Number)]
 		}
 		if !ok {
+			if why := paused[key]; why != "" {
+				stageTrackerNotOnOffer(it, why)
+			}
 			continue
 		}
+		why := nonEmpty(w.Detail, withheldReasonLabel(w.Reason))
+		if isConvergenceWithheldReason(w.Reason) {
+			why = "" // its caption already names the blockers
+		}
+		stageTrackerNotOnOffer(it, why)
 		// A row that already says why it is parked keeps its own story: the
 		// hold pill, the human gate, the enumeration bucket and the advisory
 		// note are each a stronger, row-specific signal than the ladder's.
 		// A dependency refusal is the convergence surface's own vocabulary —
 		// its caption already names the blockers — so it is left to it.
 		if it.Hold != nil || it.NeedsHuman || it.OnHold || it.Bucket != "" || it.Advisory != nil ||
-			isConvergenceWithheldReason(w.Reason) {
+			isConvergenceWithheldReason(w.Reason) || w.Reason == withheldReasonBlocked {
 			continue
 		}
 		it.Withheld = &StageTrackerWithheld{

@@ -145,8 +145,9 @@ const (
 	// withheldReasonMetaTracker: the issue is a standing tracker
 	// (`meta-tracker`); its children carry the work.
 	withheldReasonMetaTracker = "meta_tracker"
-	// withheldReasonPartiallyAddressed: the hive marked the issue
-	// partially-addressed, so the remainder is a person's decision.
+	// withheldReasonPartiallyAddressed: merged pull requests did part of the
+	// issue and a person has to say what is left, or close it
+	// (partialRemainderRefusal).
 	withheldReasonPartiallyAddressed = "partially_addressed"
 	// withheldReasonSettledAfterPush: the item was released after a push and
 	// its head has not moved, so CI/review own it until the settle window

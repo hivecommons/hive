@@ -832,6 +832,7 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		in = client.withTrackerRemainderCovered(ctx, in, key, now, logger)
 		if in.RemainderCovered {
 			marks.mark(in)
+			in.RemainderCovered = !partialRemainderIsWork(in.Title, in.Labels, in.Body, in.Children)
 		}
 		if closed, commented := handleMergedPRIssueStage(ctx, client, in, logger); closed {
 			res.MergedPRIssuesClosed++

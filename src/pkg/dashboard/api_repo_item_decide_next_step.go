@@ -17,6 +17,7 @@ import (
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/hooks"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/worksource"
 )
 
 // "Let hive decide" on an issue whose next step nobody is taking
@@ -24,10 +25,12 @@ import (
 // which: the issue moved (its blocker is done, its stale claim is released,
 // the verified work is closed, the proposal is accepted), or one sentence says
 // what the owner must do. It never lifts a hold, merges or touches a pull
-// request, and it moves nothing that touches security or credentials.
+// request, and it moves no issue that asks for a credential or
+// security change.
 
-// nextStepSecurityAsk replaces a move on an issue that touches security.
-const nextStepSecurityAsk = "it touches security or credentials, so read it and approve or close it yourself"
+// nextStepSecurityAsk replaces a move on an issue that asks to grant, change or
+// expose a credential or a security control (delegatedecision.TouchesSecurity).
+const nextStepSecurityAsk = "it asks for a change to a credential or a security control, so read it and approve or close it yourself"
 
 // nextStepAskMaxRunes bounds text quoted from the issue or a rule in an answer.
 const nextStepAskMaxRunes = 300
@@ -142,19 +145,37 @@ func nextStepPolicyAsk(d delegatedecision.Decision) string {
 	return ghpkg.PlainOneLine(delegatedecision.OwnerStep(d), nextStepAskMaxRunes)
 }
 
+// workerBlockedReport is the blocker the last worker reported on the issue, ""
+// when none stands.
+func (s *Server) workerBlockedReport(repo string, number int) string {
+	if s.contributeHub == nil {
+		return ""
+	}
+	key := worksource.Ref{Repo: s.canonicalLaneRepo(repo), Number: number}.Key()
+	if rec, ok := s.contributeHub.noWorkVerdictRecordKey(key); ok && rec.Blocked && !rec.RecordedAt.Before(s.contributeHub.simpleDecidedAtKey(key)) {
+		return workerFindingText(rec.Reason)
+	}
+	return ""
+}
+
+func isOrAre(items []string) string {
+	if len(items) > 1 {
+		return " are"
+	}
+	return " is"
+}
+
 func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, bodies []string, cannot func(string) nextStepDecision) (nextStepDecision, error) {
 	if stageTrackerHasLabel(row.Labels, ghpkg.BlockedLabel) && !stageTrackerHasLabel(in.Labels, ghpkg.BlockedLabel) {
 		return nextStepAlreadyUnblocked("the label is no longer on the issue"), nil
 	}
-	wait := ghpkg.ReadBlockedWait(in.Repo, in.Body, bodies)
+	wait := ghpkg.ReadBlockedWait(in.Repo, in.Body, bodies, s.workerBlockedReport(in.Repo, in.Number))
 	// The board's own blockers, GitHub's "blocked by" links among them, are
 	// read live like the rest: the board can lag.
 	for _, on := range row.BlockedOn {
 		repo, number, _ := strings.Cut(on, "#")
 		if n, err := strconv.Atoi(number); err == nil {
-			if ref := (ghpkg.BlockedRef{Repo: nonEmpty(repo, in.Repo), Number: n}); !slices.Contains(wait.Refs, ref) {
-				wait.Refs = append(wait.Refs, ref)
-			}
+			wait.AddRef(in.Repo, ghpkg.BlockedRef{Repo: nonEmpty(repo, in.Repo), Number: n})
 		}
 	}
 	if len(wait.Refs) > nextStepBlockersMax {
@@ -169,16 +190,16 @@ func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem
 		}
 		switch state {
 		case ghpkg.BlockedRefOpen:
-			open = append(open, ref.String())
+			open = append(open, ref.From(in.Repo))
 		case ghpkg.BlockedRefUnmerged:
-			unmerged = append(unmerged, ref.String())
+			unmerged = append(unmerged, ref.From(in.Repo))
 		default:
-			done = append(done, ref.String())
+			done = append(done, ref.From(in.Repo))
 		}
 	}
 	switch {
 	case len(open) > 0:
-		return cannot("it stays blocked until " + strings.Join(open, " and ") + " is done; unblock it if it should not wait"), nil
+		return cannot("it stays blocked until " + strings.Join(open, " and ") + isOrAre(open) + " done; unblock it if it should not wait"), nil
 	case len(unmerged) > 0:
 		return cannot("it waited for " + strings.Join(unmerged, " and ") + ", which closed without merging; unblock it if the work is still wanted"), nil
 	case wait.Event != "":
@@ -189,7 +210,7 @@ func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem
 		return nextStepAlreadyUnblocked("everything it waited on is done"), nil
 	}
 	return nextStepDecision{liftBlocked: true, Decision: delegatedecision.MoveForward(delegatedecision.RuleBlockerResolved,
-		"unblocked: "+strings.Join(done, " and ")+" is done", "everything the issue waited on is done")}, nil
+		"unblocked: "+strings.Join(done, " and ")+isOrAre(done)+" done", "everything the issue waited on is done")}, nil
 }
 
 // nextStepAlreadyUnblocked answers a board that is behind GitHub: there is
@@ -268,7 +289,7 @@ func nextStepAsk(row StageTrackerItem, kind string) string {
 			}
 			return "it tracks " + strconv.Itoa(c.Total) + " child issues and " + strconv.Itoa(c.Open()) + " are still open; it moves when they close, or close it now"
 		}
-		return "it is a tracker, not work an agent can take; file what is left as its own issue, or close or hold this one"
+		return "it is a tracker that names no child issues, so nothing tells the hive when it is finished; close it, or put it on hold"
 	case nextStepFiltered:
 		why := ghpkg.PlainOneLine(row.BucketReason, nextStepAskMaxRunes)
 		if why == "" {
@@ -280,7 +301,7 @@ func nextStepAsk(row StageTrackerItem, kind string) string {
 	case nextStepTriage:
 		return "a maintainer has not accepted it; approve it, or close it"
 	case nextStepRemainder:
-		return "it was worked on before and nobody has said what is left; say what is left, approve it to hand it out as it is, or close it"
+		return "nobody has said what is left of it; say what is left, approve it to hand it out as it is, or close it"
 	case nextStepLikelyDone:
 		return "a merged pull request may have finished it; close it, or approve it if work is left"
 	case nextStepWithheld:

@@ -27,8 +27,14 @@ func (s *Server) stageTrackerApplyRecordedDecision(it *StageTrackerItem, rec sta
 		return false
 	}
 	if s != nil && s.deps != nil && s.deps.IssueChurn != nil {
-		if churn, ok := s.deps.IssueChurn(repoFull, it.Number); ok && churn.Since(at).NeedsHumanTriage() {
-			return false
+		if churn, ok := s.deps.IssueChurn(repoFull, it.Number); ok {
+			churn = churn.Since(at)
+			if s.simpleWorkflow() {
+				churn = churn.WithoutPartialMerges(it.Labels)
+			}
+			if churn.NeedsHumanTriage() {
+				return false
+			}
 		}
 	}
 	it.Modifiers = slices.DeleteFunc(slices.Clone(it.Modifiers), func(m string) bool { return m == modNeedsDecision || m == modNeedsHuman })
