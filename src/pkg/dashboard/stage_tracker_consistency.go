@@ -57,6 +57,7 @@ const (
 	conflictRuleApprovedRed       = "approved-but-ci-red"
 	conflictRuleConflictInReview  = "conflict-shown-in-review"
 	conflictRuleStalledInReview   = "stalled-in-review"
+	conflictRuleUnworked          = "pr-in-progress-but-nobody-working"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -138,6 +139,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			it.DecisionNeeded = decisionForOwed(*it, simple.Why)
 		}
 		it.Simple = &simple
+		if stageTrackerInProgressUnworked(*it, simple) {
+			rules = append(rules, conflictRuleUnworked)
+		}
 		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = it
 		}
@@ -166,11 +170,18 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 // needs a decision, then the furthest along. A hold on the issue itself holds
 // the row, a PR drawn under another issue is decided on that issue's row, and
 // a PR the issue is only blocked on is not its work: the issue stays blocked.
+// It also copies each listed PR's `work` to its nested mirror, and the lead
+// PR's to the issue.
 func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrackerItem) {
 	order := []string{simpleStageMerge, simpleStageReview, simpleStageCI, simpleStagePR}
 	var lead *StageTrackerSimple
+	var leadWork *StageTrackerWork
 	leadOwn := false
-	for _, lp := range it.LinkedPRs {
+	for i := range it.LinkedPRs {
+		if row := listed(it.LinkedPRs[i].Number); row != nil {
+			it.LinkedPRs[i].Work = row.Work
+		}
+		lp := it.LinkedPRs[i]
 		if !stageTrackerHumanGateOpenLinkedPR(lp) {
 			continue
 		}
@@ -202,7 +213,7 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 			better = slices.Index(order, state.Stage) < slices.Index(order, lead.Stage)
 		}
 		if better {
-			lead, leadOwn = &state, own
+			lead, leadOwn, leadWork = &state, own, lp.Work
 		}
 	}
 	if lead == nil {
@@ -211,7 +222,7 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
 		lead.NeedsDecision, lead.Marker, lead.Why = false, simpleMarkerHold, own.Why
 	}
-	it.Simple = lead
+	it.Simple, it.Work = lead, leadWork
 }
 
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits

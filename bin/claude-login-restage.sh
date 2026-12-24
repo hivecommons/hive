@@ -180,11 +180,17 @@ claude_restage_once() {
 }
 
 # claude_restage_watch <host> <staged> <interval-seconds> [warn-seconds] :
-# loop claude_restage_once until killed. Run in the background by the
-# launcher, which kills it before removing the staging directory.
+# loop claude_restage_once until killed, or until the launcher that started
+# it is gone. Run in the background by the launcher, which kills it before
+# removing the staging directory. A launcher that dies without finishing its
+# EXIT trap (SIGKILL, or a Ctrl-C that lands during the trap) cannot do that,
+# so each pass first checks that the launcher is still alive (#26598). In the
+# launcher's background subshell "$$" is still the launcher's own PID, not
+# the subshell's.
 claude_restage_watch() {
-  local host="$1" staged="$2" interval="$3" warn="${4:-600}"
+  local host="$1" staged="$2" interval="$3" warn="${4:-600}" launcher="$$"
   while sleep "$interval"; do
+    kill -0 "$launcher" 2>/dev/null || return 0
     claude_restage_once "$host" "$staged" "$(( warn * 1000 ))"
   done
 }
