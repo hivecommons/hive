@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.405.2)
+
+### Fixed
+
+- Simple workflow: a pull request that waits on a person's decision and has a red check on its head is now offered to workers for that check alone, without anybody pressing **Let hive decide** first. The owner was pressing it only to be told "send it back with one instruction: make CI green, nothing else". The worker's title starts with `CI only:`, the same way a parked conflict is offered as `Rebase only:`, and the Activity Monitor row reads *PR in progress · red, decision deferred* (or *conflicts, decision deferred*) instead of asking. Nothing is approved and the question is kept: `needs-human` stays on, and the row asks again once the head is green and up to date, or after 5 worker turns with no new commit. A park that is a person's alone (a security hand-off, a sentinel flag, an owner-only or hive-policy question, `needs-owner`, `human-only`) is not offered this job and keeps asking as before. A hold, a draft, an adopted pull request, a stranger's pull request and a red check that already defeated the fixer are left as they were too. New setting `hub.simple_parked_fix` (default on, simple workflow only); `consistency.by_rule` counts such rows as `needs-decision-while-mechanical-fix-offered`, and each automatic hand-out logs one line with the instruction and the kept question ([#26750](https://github.com/hivecommons/hive/issues/26750)).
+
 ## 2026-12-24 (v6.405.1)
 
 ### Fixed
