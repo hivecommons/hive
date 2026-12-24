@@ -44,6 +44,29 @@ func TestDelegatedConfirmedCloseActs(t *testing.T) {
 	}
 }
 
+// The operator confirmed the issue's plan, not each nested PR's: the
+// per-PR fan-out never carries that confirmation, so a person's
+// already-fixed PR under the issue is only recommended, never closed.
+func TestDelegatedFanOutChosenDoesNotConfirmNestedPRs(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true, prLabels: []string{"author/human", "stage/085-needs-decision"}, prBody: "Fixes #42", fixedIssueClosedBy: 41}
+	srv := newDelegatedServer(t, mock)
+	job := decodeDelegatedJob(t, postDelegated(t, srv, 7, "writer", `{"type":"issue","prs":[9,8],"chosen":"Let hive do that · previewed close-superseded"}`, nil))
+	if len(job.Items) != 2 {
+		t.Fatalf("items = %+v (want the per-PR fan-out)", job.Items)
+	}
+	for _, it := range job.Items {
+		if it.Decision == nil || it.Decision.Verdict != delegatedecision.VerdictRecommendOnly || it.Decision.Rule != delegatedecision.RuleAlreadyFixed {
+			t.Fatalf("item #%d decision = %+v, want already-fixed recommend-only", it.Number, it.Decision)
+		}
+		if it.Result == nil || it.Result.Action != rowActionRecommended {
+			t.Fatalf("item #%d result = %+v", it.Number, it.Result)
+		}
+	}
+	if len(mock.edits) != 0 {
+		t.Fatalf("a fan-out must not close a person's PR on the issue's confirmation: edits=%v", mock.edits)
+	}
+}
+
 // Every rule that leaves the step to the owner previews that step with a
 // button that takes it, and a repeated click says it again.
 func TestDelegatedOwnerSteps(t *testing.T) {

@@ -490,6 +490,10 @@ func (s *Server) runDelegatedDecisionPerPR(ctx context.Context, key, repoFull st
 	items := make([]delegatedDecisionItem, 0, len(prs))
 	prReq := req
 	prReq.PRs = nil
+	// The operator confirmed the issue's plan, not each PR's: a nested
+	// person-authored PR whose issue a merged PR already fixed still only
+	// gets its close recommended, never taken on that confirmation.
+	prReq.Chosen = ""
 	for _, pr := range prs {
 		item := delegatedDecisionItem{Number: pr, Type: "pr", Status: delegatedJobStatusDone}
 		prKey := delegatedJobKey(repoFull, pr)
