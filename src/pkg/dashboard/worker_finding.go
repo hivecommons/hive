@@ -124,13 +124,20 @@ func (s *Server) itemDecidedAt(repo string, number int) time.Time {
 	return at
 }
 
-// simpleDecidedAtKey is itemDecidedAt for a stage-record or work-item key.
+// simpleDecidedAtKey is when the state workers report on last changed, for a
+// stage-record or work-item key: a person's decision, or the merge of a pull
+// request that did part of the issue. What workers reported before it no longer
+// counts, so each partial merge puts the rest on offer once.
 func (h *ContributeWSHub) simpleDecidedAtKey(key string) time.Time {
 	ref, ok := worksource.ParseKey(key)
 	if !ok || !ref.IsGitHubIssue() {
 		return time.Time{}
 	}
-	return h.server.itemDecidedAt(ref.Repo, ref.Number)
+	at := h.server.itemDecidedAt(ref.Repo, ref.Number)
+	if merged := h.partialMergedAt(ref); merged.After(at) {
+		at = merged
+	}
+	return at
 }
 
 // simpleCountSinceDecision is rq without the turns a person's decision ended.
@@ -354,11 +361,15 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			}
 		case "issue":
 			waits := it.Stage == stagelabels.Actionable.Number() || it.Stage == stagelabels.Excluded.Number() || it.Stage == stagelabels.None.Number()
-			if s.contributeHub == nil || !waits || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it) {
+			// Asking the owner moves the issue to 045; on a partly done one the
+			// question stays "is anything left?".
+			asked := it.Stage == stagelabels.IssueNeedsDecision.Number() && issuePartlyDone(it.Labels)
+			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it) {
 				continue
 			}
-			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok {
-				finding, done = rec.issueFinding(), !rec.Blocked && !rec.NeedsDecision
+			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) {
+				finding, done = rec.remainderFinding(it.Labels), rec.saysDone()
+				it.remainderDone = done && issuePartlyDone(it.Labels)
 			}
 		}
 		if finding == "" {
@@ -378,6 +389,9 @@ func decisionForWorkerFinding(it StageTrackerItem, finding string, done bool) *S
 	delegate := decisionDelegateOption(false, "The hive decides under its policy, or says why it leaves it to you")
 	direction := decisionOption(decisionActionDirection, "Send back", true, "")
 	direction.Consequence = "Records your direction; workers are offered it again"
+	if it.remainderDone {
+		direction.Label = "Say what is left"
+	}
 	if it.Kind == "issue" {
 		closeOpt := decisionOption(decisionActionCloseIssue, "Close as completed", true, "")
 		closeOpt.Consequence = "Closes this issue as completed, attributed to you"
@@ -447,7 +461,7 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 		// close the issue itself.
 		return "", false
 	}
-	return rec.issueFinding(), true
+	return rec.remainderFinding(it.Labels), true
 }
 
 // noteSuperseded copies the forge check's result onto the record.

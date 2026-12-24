@@ -634,6 +634,9 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// remainderDone is set with it when the worker says nothing is left of a
+	// partly done issue: the row offers Close and "Say what is left".
+	remainderDone bool
 	// likelyDone is set by applyStageTrackerLikelyDone on the one row it
 	// captions: an issue the hive marked likely done that would otherwise
 	// read 000-new (hivecommons/hive#26579). The decision dispatch reads it

@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -167,7 +166,7 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 		column  string // the lit chevron afterwards
 	}{
 		{name: "blocked, its blocker closed", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, fixedIssueClosedBy: 41, priorComments: []string{"<!-- hive:blocked-on issue=testorg/testrepo#42 -->"}},
-			rule: delegatedecision.RuleBlockerResolved, says: "testorg/testrepo#42 is done", removed: "blocked", column: simpleStageActionable},
+			rule: delegatedecision.RuleBlockerResolved, says: "unblocked: #42 is done", removed: "blocked", column: simpleStageActionable},
 		{name: "blocked, its blocker still open", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, issueBody: "This is blocked until #42 lands."},
 			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "waiting for #42 to be done", column: simpleStageOpen},
 		{name: "a dormant tracker names its event", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, priorComments: []string{`<!-- hive:blocked-on kind=owner-action reason="the first outside report" -->`}},
@@ -181,7 +180,17 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 		}, mock: &repoItemDecisionMock{issueLabels: []string{"stage/045-needs-decision"}},
 			rule: delegatedecision.CannotDecideRule(nextStepParked), says: "workflow", column: simpleStageOpen},
 		{name: "a resolved blocker on an issue that mentions credentials", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, fixedIssueClosedBy: 41, issueBody: "Blocked on #42. The bridge holds the credentials."},
-			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: nextStepSecurityAsk, column: simpleStageOpen},
+			rule: delegatedecision.RuleBlockerResolved, says: "#42 is done", removed: "blocked", column: simpleStageActionable},
+		{name: "blocked, one open blocker in two spellings", edit: func(it *StageTrackerItem) {
+			blocked(it)
+			it.BlockedOn = []string{"testrepo#42"}
+		}, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, priorComments: []string{"<!-- hive:blocked-on issue=testorg/testrepo#42 -->"}},
+			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "waiting for #42 to be done", column: simpleStageOpen},
+		{name: "an instruction that mentions waiting is no blocker", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, issueBody: "If your task instructions say not to wait for CI, that applies only after the PR is open. A test waits for CI."},
+			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "blocked, and nobody recorded why", column: simpleStageOpen},
+		{name: "a tracker that names no children", edit: func(it *StageTrackerItem) {
+			it.Withheld = &StageTrackerWithheld{Reason: withheldReasonTracker, Short: "tracker"}
+		}, rule: delegatedecision.CannotDecideRule(nextStepTracker), says: "names no child issues", column: simpleStageActionable},
 		{name: "a dependency GitHub still lists", edit: func(it *StageTrackerItem) {
 			it.Stage, it.BlockedOn = 5, []string{"testorg/testrepo#42"}
 		}, rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "waiting for #42 to be done", column: simpleStageOpen},
@@ -444,7 +453,7 @@ func TestNextStepPlanNamesWhatThePressDoes(t *testing.T) {
 func TestNextStepBoundsTheBlockersItReads(t *testing.T) {
 	var refs strings.Builder
 	for n := 0; n <= nextStepBlockersMax; n++ {
-		refs.WriteString("Blocked on #" + strconv.Itoa(1000+n) + ".\n")
+		refs.WriteString(github.BlockedOnMarker("testorg/testrepo", 1000+n) + "\n")
 	}
 	row := nextStepIssue(func(it *StageTrackerItem) { it.Stage, it.Modifiers = 5, []string{modBlocked} })
 	cannot := func(ask string) nextStepDecision {

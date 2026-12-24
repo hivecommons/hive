@@ -73,11 +73,40 @@ A claim that was kept because its issue is `hive/partially-addressed` ends once 
 
 A required check that is red only because the pull request wears `needs-human` (`native-queue-policy`) is not a failure: the pull request stays on offer to reviewers and is not offered to fixers. The label still blocks the merge.
 
+## The rest of a partly done issue
+
+A merged pull request that says `Refs` or `Part of` does part of an issue, and the hive labels the issue `hive/partially-addressed`. What is left is ordinary work. The issue goes back on offer once for every such merge, and the worker is told:
+
+> Part of this issue is done (merged: #40, #41). Work out what is left from the issue's text and the owner's latest direction, then do it. If nothing is left, say so in one sentence and stop.
+
+The offer ends in one of three ways:
+
+- A new pull request opens.
+- A worker says nothing is left. The row asks "A worker says nothing is left. Close it?" with **Close** and **Say what is left**.
+- A worker names a blocker. The row says what it waits for.
+
+Workers that report nothing are counted as above, so the issue is not offered in a loop. Merged partial pull requests are progress and do not count as churn. In the detailed workflow the issue waits until a person gives a direction or takes the label off.
+
+## What a tracker is
+
+A tracker lists work and is not handed out. An issue is one only when:
+
+- it has child issues: GitHub sub-issues, or children the hive recorded;
+- its body has a task list with three or more issue links;
+- it has a tracker label: `meta-tracker`, `tracker`, `tracking` or `epic`;
+- its title opens with `[tracker]` or `[epic]`, or ends by calling the issue "the tracker" ("... - the single tracker"); or
+- it carries the marker of a published Spek RFC.
+
+The umbrella rules of `hub.contribute_umbrella` also keep an issue back; see the contributor relay page. A merged pull request that did part of an issue does not make it a tracker.
+
+"Let hive decide" on a tracker says how many child issues are still open. It closes when the last one does.
+
 ## What still keeps an item back
 
 - **The push credential.** A worker needs push access, its own or a key lent by `hub.contribute_fix_lent_push`. Nobody is handed an outside contributor's fork; the hive's adoption carries those.
 - **Work the hive itself has in hand:** its fixer on the head, a rebase it was handed, or a maintainer's rebase-then-merge.
-- **A decision for the owner.** An issue that several pull requests already merged or closed on (`issue_churn`) asks the owner to close it or give it back.
+- **A decision for the owner.** An issue with two pull requests closed without merging, or two merged ones that were not marked as covering part of it (`issue_churn`), asks the owner to close it or give it back. `hive: churn-triaged` or a decision gives it back.
+- **A finished issue.** On a partly done issue, `hive/likely-done`, `hive/already-done`, `hive/covered-by-pr` or `hive/verify-close` asks the owner to close it, unless a direction was given after the last merge.
 - **A pull request parked for your decision** (`stage/085-needs-decision`). While it waits for you a red check on it is not offered to a fixer; the row shows the question instead. Its conflict is offered as a rebase alone when the hive or an owner opened it.
 - **Drafts**, and an issue flagged as a tracker or with open sub-issues, whose sub-issues are the work.
 - **A `blocked` label** on an issue, or on an issue an approved pull request links.
