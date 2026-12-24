@@ -71,7 +71,8 @@ func TestStageTrackerNextStepStuck(t *testing.T) {
 		}, ""},
 		{"owner grace, outlived", withheld(contributorAdmissionReasonOwnerGrace), nextStepWithheld},
 		{"new", func(it *StageTrackerItem) { it.Stage, it.CreatedAt = 0, nextStepAgo(time.Minute) }, ""},
-		{"never placed", func(it *StageTrackerItem) { it.Stage = 0 }, nextStepUnplaced},
+		{"no stage yet, but on offer", func(it *StageTrackerItem) { it.Stage = 0 }, ""},
+		{"never placed", func(it *StageTrackerItem) { it.Stage, it.Bucket = 0, "other" }, nextStepUnplaced},
 		{"worker's fresh claim", claimed(claimantKindClanker, time.Hour), ""},
 		{"worker's stale claim", claimed(claimantKindClanker, 24*time.Hour), nextStepClaim},
 		{"person's stale claim", claimed(claimantKindPerson, 24*time.Hour), nextStepClaim},
@@ -293,6 +294,15 @@ func TestNextStepAnswerIsOutrun(t *testing.T) {
 	it.LastOperatorAction = &StageTrackerOperatorAction{Action: operatorActionLetHiveDecide, Outcome: operatorActionOutcomeApplied, At: time.Now(),
 		Rule: delegatedecision.CannotDecideRule(nextStepTracker), Detail: "old"}
 	if s := consistencyApply(it).Items[0].Simple; s.Answer != "" || !s.NeedsDecision {
+		t.Fatalf("simple = %+v", s)
+	}
+}
+
+// A worker who took the issue after it was released is shown as working.
+func TestNextStepReleasedThenClaimed(t *testing.T) {
+	it := nextStepIssue(func(it *StageTrackerItem) { it.Stage, it.StageSince = 20, nextStepAgo(time.Minute) })
+	it.LastOperatorAction = &StageTrackerOperatorAction{Action: operatorActionLetHiveDecide, Outcome: operatorActionOutcomeApplied, At: time.Now().Add(-10 * time.Minute), Rule: delegatedecision.RuleStaleClaim}
+	if s := consistencyApply(it).Items[0].Simple; s.Stage != simpleStageClaimed || s.Fact != "" || s.NeedsDecision {
 		t.Fatalf("simple = %+v", s)
 	}
 }
