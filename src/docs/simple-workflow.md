@@ -65,7 +65,7 @@ A claim means a worker is on the issue now. A worker's claim ends, and the issue
 
 A pull request that waits on your decision is offered to nobody, except when it conflicts with its base and the hive or an owner opened it. A worker then merges the base in and changes nothing else; the question stays.
 
-The hive never ends a person's claim by itself. After the same 30 minutes without a pull request the row asks "alice claimed this 10h ago with no PR. Release it?" with a **Release** button. An author who assigns an issue to themself within ten minutes of filing it has not claimed it, and a claim you release stays released while the old assignment is still on the issue.
+This rule never ends a person's claim. It lasts its own time (`governor.claims.human_ttl_s`, 4 hours) unless renewed. After the same 30 minutes without a pull request the row asks "alice claimed this 10h ago with no PR. Release it?" with a **Release** button. An author who assigns an issue to themself within ten minutes of filing it has not claimed it, and a claim you release stays released while the old assignment is still on the issue.
 
 The hive's own agents follow the same 30 minutes. For them a claim, a start comment, a pull request or a commit that names the issue counts; other comments do not, because the hive posts under the same login. An issue a kick only lists stays on offer to every worker until the agent claims it.
 
@@ -78,7 +78,7 @@ A required check that is red only because the pull request wears `needs-human` (
 - **The push credential.** A worker needs push access, its own or a key lent by `hub.contribute_fix_lent_push`. Nobody is handed an outside contributor's fork; the hive's adoption carries those.
 - **Work the hive itself has in hand:** its fixer on the head, a rebase it was handed, or a maintainer's rebase-then-merge.
 - **A decision for the owner.** An issue that several pull requests already merged or closed on (`issue_churn`) asks the owner to close it or give it back.
-- **A pull request parked for your decision** (`stage/085-needs-decision`). While it waits for you its conflict or red check is not offered to a fixer; the row shows the question instead.
+- **A pull request parked for your decision** (`stage/085-needs-decision`). While it waits for you a red check on it is not offered to a fixer; the row shows the question instead. Its conflict is offered as a rebase alone when the hive or an owner opened it.
 - **Drafts**, and an issue flagged as a tracker or with open sub-issues, whose sub-issues are the work.
 - **A `blocked` label** on an issue, or on an issue an approved pull request links.
 - **The first minutes of an owner's new issue** (`governor.claims.contributor_grace_s`, 15 minutes). A negative value in `hive.yaml` turns it off.

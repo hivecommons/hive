@@ -84,7 +84,7 @@ func (h *ContributeWSHub) claimNoEvidenceWindow() time.Duration {
 	return h.server.deps.Config.Governor.Claims.EffectiveNoEvidenceRelease()
 }
 
-// personClaimWindow is the same window for a person's claim, which the hive
+// personClaimWindow is the same window for a person's claim, which this rule
 // never ends: past it the row asks (stage_tracker_next_step.go).
 func (s *Server) personClaimWindow() time.Duration {
 	if s == nil {
@@ -156,7 +156,8 @@ func (h *ContributeWSHub) connectionsWorkingClaimItem(c claims.Claim, now time.T
 
 // releaseEvidencelessClaims releases a contributor claim that its holder's
 // presence has kept alive past the no-evidence window with no sign of work on
-// the item, and returns how many it released. Safe to call every cleanup tick:
+// the item, and a hive agent's claim past the same window
+// (releaseQuietAgentClaim), and returns how many it released. Safe to call every cleanup tick:
 // a claim inside the window, with evidence, paused or parked, or whose holder
 // is not working the item is skipped, and the release only ever drops the
 // exact claim revision that was observed.
