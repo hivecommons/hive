@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -192,5 +193,60 @@ func TestDiffEntriesOrdersByAbsoluteDelta(t *testing.T) {
 	got := diffEntries(map[string]int64{"a": 10, "b": 5, "same": 3}, map[string]int64{"a": 11, "b": 0, "c": 7, "same": 3})
 	if len(got) != 3 || got[0].Key != "c" || got[1].Key != "b" || got[2].Key != "a" {
 		t.Fatalf("entries = %+v", got)
+	}
+}
+
+// TestSourceDiffRebuildsEnvAtEachRun proves the ccusage env is re-derived at
+// every parallel run rather than frozen at SetSourceDiff: a per-agent home
+// created after boot (crux provisions one at every agent launch) is in the
+// CLAUDE_CONFIG_DIR the next ccusage run gets, so its usage is not reported as
+// a current-only delta.
+func TestSourceDiffRebuildsEnvAtEachRun(t *testing.T) {
+	home := t.TempDir()
+	shared := filepath.Join(home, ".claude", "projects")
+	if err := os.MkdirAll(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := NewCollector(t.TempDir(), nil)
+	c.SetClaudeSessionsDir(shared)
+	if err := c.SetSourceDiff(SourceDiffSettings{
+		Mode:         "hybrid",
+		Path:         "/usr/local/bin/ccusage",
+		Version:      "20.0.20",
+		ParallelDiff: []string{"claude"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	src, ok := c.diff.sources["claude"].(*ccusageSource)
+	if !ok {
+		t.Fatalf("claude source = %T", c.diff.sources["claude"])
+	}
+	var gotEnv []string
+	src.run = func(_ context.Context, _ string, args, env []string, _ int) ([]byte, error) {
+		if len(args) == 1 && args[0] == "--version" {
+			return []byte("20.0.20\n"), nil
+		}
+		gotEnv = append([]string(nil), env...)
+		return nil, errors.New("stop after capturing env")
+	}
+
+	late := filepath.Join(home, "agents", "late", ".claude", "projects")
+	if err := os.MkdirAll(late, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.runSourceDiff(map[string]*AggregateSummary{})
+
+	want := "CLAUDE_CONFIG_DIR=" + shared + "," + late
+	found := false
+	for _, e := range gotEnv {
+		if e == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("env at run = %v, want entry %q", gotEnv, want)
+	}
+	if rep := c.SourceDiff(); rep == nil || c.diff.running {
+		t.Fatalf("run must store a report and clear running, got %+v running=%v", rep, c.diff.running)
 	}
 }

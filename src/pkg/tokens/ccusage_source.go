@@ -21,9 +21,9 @@ import (
 //	ccusage <backend> session --json --offline
 //
 // and maps each session into the same SessionSummary rows Hive's scanners
-// produce. It is behind tokens.source.mode, which defaults to current, and the
-// collector does not run it yet: the report-only parallel run (stage 3) is its
-// first caller.
+// produce. It is behind tokens.source.mode, which defaults to current, and its
+// only caller is the report-only parallel run (stage 3, source_diff.go), whose
+// results are never merged into the collector's totals.
 //
 // Subprocess hardening, per the design's security section:
 //   - no shell: the binary is exec'd directly with fixed arguments, and only
@@ -112,6 +112,15 @@ func NewCCUsageSource(backend, path, version string, env []string) (Source, erro
 }
 
 func (s *ccusageSource) Name() string { return s.backend }
+
+// setEnv replaces the environment the next scan runs the binary with. The
+// parallel run calls it before every scan so agent homes created since the
+// last run are covered; a nil env keeps the current one.
+func (s *ccusageSource) setEnv(env []string) {
+	if env != nil {
+		s.env = env
+	}
+}
 
 func (s *ccusageSource) Scan() (*AggregateSummary, error) {
 	run := s.run

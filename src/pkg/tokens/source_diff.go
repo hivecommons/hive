@@ -21,11 +21,14 @@ import (
 // Both sides must read the same session trees, or the deltas measure
 // directory layout rather than parser agreement. The scanners read the shared
 // home (/data/home) plus every per-agent home beside it (#17031), while the
-// hive server process runs with its own HOME, so SetSourceDiff points the
-// ccusage binary at the scanner trees through the per-backend environment it
-// understands (CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_DATA_DIR or HOME); see
-// sourceDiffEnv for what each backend gets and where the alignment is best
-// effort.
+// hive server process runs with its own HOME, so the ccusage binary is pointed
+// at the scanner trees through the per-backend environment it understands
+// (CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_DATA_DIR or HOME); see sourceDiffEnv
+// for what each backend gets and where the alignment is best effort. The
+// scanners re-glob the per-agent homes on every scan and agents get fresh
+// homes at launch, so that environment is rebuilt at every run
+// (scanSourceDiff), not frozen at boot: a home created after boot is read by
+// both sides instead of showing up as a current-only delta.
 
 // sourceDiffInterval spaces ccusage runs. The collector scans every 30s, but a
 // ccusage run re-reads every transcript, so the report refreshes on a slower
@@ -285,7 +288,7 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 			cur = &AggregateSummary{}
 		}
 		bd := BackendSourceDiff{Backend: name, Current: diffTotals(cur)}
-		cc, err := sources[name].Scan()
+		cc, err := c.scanSourceDiff(name, sources[name])
 		if err != nil {
 			bd.Error = err.Error()
 			c.logger.Warn("ccusage parallel-run failed", "backend", name, "error", err)
@@ -307,6 +310,28 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 	c.diff.lastRun = time.Now()
 	c.diff.running = false
 	c.diff.mu.Unlock()
+}
+
+// sourceEnvSetter is a Source whose subprocess environment can be replaced
+// between scans; the ccusage source implements it.
+type sourceEnvSetter interface {
+	setEnv(env []string)
+}
+
+// scanSourceDiff scans one parallel-run source, first re-deriving its
+// environment from the session trees present now, so per-agent homes created
+// after SetSourceDiff are covered by the ccusage side too. Only the parallel
+// run scans these sources, one run at a time (diff.running), so updating the
+// env here does not race a scan.
+func (c *Collector) scanSourceDiff(name string, src Source) (*AggregateSummary, error) {
+	if es, ok := src.(sourceEnvSetter); ok {
+		env, err := c.sourceDiffEnv(name)
+		if err != nil {
+			return nil, err
+		}
+		es.setEnv(env)
+	}
+	return src.Scan()
 }
 
 // currentByBackend splits the collector's aggregate into one aggregate per
