@@ -479,6 +479,7 @@ governor.rotation.fallback_ladder[].model # TODO #21342
 governor.rotation.providers.<key>.backends[] # TODO #11854
 governor.rotation.providers.<key>.class # TODO #11854
 governor.rotation.providers.<key>.monthly_allowance # TODO #11854
+governor.rotation.providers.<key>.pool_id # TODO #11854 (fleet headroom quota-pool identity, #26148)
 governor.sensing.cli_exclude_patterns[] # TODO #11854
 governor.sensing.gh_rate_patterns[] # TODO #11854
 governor.sensing.login_patterns[] # TODO #11854

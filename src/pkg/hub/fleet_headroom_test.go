@@ -264,7 +264,11 @@ func TestFleetHeadroomHeartbeatFlow(t *testing.T) {
 	// endpoint aggregates them by pool key.
 	beatFleetHeadroom(t, srv, "fleet-hive-b", reading)
 	rec = httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, reqWithUser(http.MethodGet, "/api/saas/admin/fleet-headroom", "", hubAdminUsername))
+	// The heartbeat legs above run with an empty secret (open heartbeats), but
+	// requireAdmin resolves the caller from the signed session cookie, which
+	// only verifies against testHubSecret — serve with it restored (the
+	// registry_charter_test.go serveWithSessionKey pattern).
+	serveWithSessionKey(srv, rec, reqWithUser(http.MethodGet, "/api/saas/admin/fleet-headroom", "", hubAdminUsername))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("fleet-headroom status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -288,9 +292,11 @@ func TestFleetHeadroomHeartbeatFlow(t *testing.T) {
 		t.Error("binding pace missing from admin response")
 	}
 
-	// The admin gate: a non-admin caller is refused.
+	// The admin gate: a non-admin caller is refused. Served with the session
+	// key too, so the refusal comes from the admin gate itself, not from a
+	// cookie that fails to verify under the empty heartbeat secret.
 	rec = httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, reqWithUser(http.MethodGet, "/api/saas/admin/fleet-headroom", "", "somebody"))
+	serveWithSessionKey(srv, rec, reqWithUser(http.MethodGet, "/api/saas/admin/fleet-headroom", "", "somebody"))
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("non-admin status = %d, want 403", rec.Code)
 	}
