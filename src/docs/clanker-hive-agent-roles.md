@@ -1824,7 +1824,12 @@ with its `ready`; a relay that closes or is handed work stops counting at
 once. A `ready` with `fix_only` — the steady state of a relay that has used
 up its task batch — is an ask for rework only: its contributor waits on
 rework alone, so only a rework item can be reserved for it, and its queued
-fixes are filtered by whose turn it is like any other hand-out. A lane worker
+fixes are filtered by whose turn it is like any other hand-out. A reviewer
+relay's `ready` is an ask on the reviewer lane for heads in repositories its
+repository scope and its `review.external_verdicts` grant cover; a head kept
+for another reviewer is passed over, and a head kept for its own author is
+released when that author's relay asks and cannot take it
+([#26271](https://github.com/hivecommons/hive/issues/26271)). A lane worker
 asks when it lists the lane with its `instance`
 (`bin/scanner-worker.sh` sends `instance` and `sources` on its idle poll,
 `bin/reviewer-farm.sh` sends `instance` alone on the reviewer lane); a
@@ -1920,8 +1925,9 @@ a login with one or two farm workers is no longer outrun by a login with many.
 A reviewer login waits only for heads in repositories its verdict grant
 covers, and a review is never kept for the pull request's author (its own PR
 is withheld from it, so a turn reserved for it is released by its next
-listing or by the turn bound). The websocket path (`offerClankerReviewTask`,
-a relay holding the reviewer role) is not rotated yet; see the same issue.
+listing, by a decline from the relay, or by the turn bound). The websocket
+path (`offerClankerReviewTask`, a relay holding the reviewer role) rotates the
+same way, under the same `contribute.contributor_round_robin` setting.
 
 What a worker's row in All agents holds is decided by the lane claim
 ledger, not by its last heartbeat: `GET /api/clankers/roster` pairs each
