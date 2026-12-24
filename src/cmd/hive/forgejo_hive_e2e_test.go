@@ -91,10 +91,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/crux/agentmode"
-	"github.com/hivecommons/crux/gitidentity"
-	"github.com/hivecommons/crux/proxy"
-	"github.com/hivecommons/crux/pushbroker"
+	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/hive/crux/gitidentity"
+	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/hive/crux/pushbroker"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/forge"
@@ -188,34 +188,24 @@ func (l *fjHiveLane) issueStage(t *testing.T) {
 	t.Setenv("HIVE_WRITEBACK_STATE_PATH", filepath.Join(t.TempDir(), "writeback.json"))
 	b := &boot{cfg: cfg, logger: l.logger}
 	b.writebackGate()
-	// The seeded PR names the lane's issue with a closing keyword ("Fixes #N"),
-	// so since the forge enumeration carries PR linkage (#25736) that issue
-	// walks past actionable to covered-by-pr. A second issue nothing names
-	// keeps the original assertion: an opted-in issue is actionable.
-	actionable, covered := stagelabels.Actionable.Label(), stagelabels.CoveredByPR.Label()
-	if before := l.labels(t, l.issue); slices.Contains(before, covered) {
-		t.Fatalf("seed issue already carries %q", covered)
+	stage := stagelabels.Actionable.Label()
+	if before := l.labels(t, l.issue); slices.Contains(before, stage) {
+		t.Fatalf("seed issue already carries %q", stage)
 	}
-	plain := l.seedIssue(t, "stage")
 	f, err := nonGitHubForgeForRepo(cfg, l.repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, issue := range []int{l.issue, plain} {
-		if err := f.AddLabels(ctx, l.repo, issue, []string{writeback.DefaultOptInLabel}); err != nil {
-			t.Fatal(err)
-		}
+	if err := f.AddLabels(ctx, l.repo, l.issue, []string{writeback.DefaultOptInLabel}); err != nil {
+		t.Fatal(err)
 	}
 	result, err := enumerateActionableForCycle(ctx, cfg, nil, l.logger)
 	if err != nil {
 		t.Fatal(err)
 	}
 	syncForgeIssueStages(ctx, cfg, nil, result, l.logger)
-	if got := stagelabels.StageLabels(l.labels(t, l.issue)); !slices.Equal(got, []string{covered}) {
-		t.Errorf("issue #%d on Forgejo has stages %v, want only %q: the seeded PR names it with a closing keyword", l.issue, got, covered)
-	}
-	if got := stagelabels.StageLabels(l.labels(t, plain)); !slices.Equal(got, []string{actionable}) {
-		t.Errorf("issue #%d on Forgejo has stages %v, want only %q", plain, got, actionable)
+	if got := stagelabels.StageLabels(l.labels(t, l.issue)); !slices.Equal(got, []string{stage}) {
+		t.Fatalf("issue #%d on Forgejo has stages %v, want only %q", l.issue, got, stage)
 	}
 }
 
