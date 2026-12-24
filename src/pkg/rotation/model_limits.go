@@ -12,6 +12,9 @@ import (
 // here add it back for a caller that knows which model it runs
 // (hivecommons/hive#26668).
 
+// claudeModelFamilies holds the four Claude family words. pkg/modelfamily's
+// cliAliasFamilies keys the same four for the CLI aliases; keep the two in
+// step — a family missing here silently stops holding its agents.
 var claudeModelFamilies = []string{"fable", "haiku", "opus", "sonnet"}
 
 // claudeModelFamily is the one Claude family name contains as a whole word
@@ -60,6 +63,10 @@ func (r HeadroomResponse) ForModel(model string) HeadroomResponse {
 	return r
 }
 
+// modelLimitReached reports whether h's limit for model alone is used up,
+// past the same threshold that marks a provider exhausted. An empty model
+// (none configured, or a caller that must not filter by model) never
+// reaches it, which is how nextBackend's model-less callers opt out.
 func (m *Manager) modelLimitReached(h Headroom, model string) bool {
 	return h.ProbeErr == nil && h.modelLimitUsed(model) >= m.cfg.EffectiveThreshold()
 }
