@@ -11,11 +11,12 @@ import (
 // hivecommons/hive#26660: a quota window that limits one model must not hold a
 // relay that runs another model.
 //
-// The test takes the relay's real evaluateContributorQuota, relayQuotaStatus
-// and quotaWindowAppliesToModel out of bin/contributor-relay.js and runs them
-// under node with fixed settings (reserve 20%, no override, no budget, no peer).
+// The tests take the relay's real evaluateContributorQuota, relayQuotaStatus,
+// quotaWindowAppliesToModel and probeQuotaRecovery out of
+// bin/contributor-relay.js and run them under node with fixed settings
+// (reserve 20%, no override, no budget, no peer).
 
-// quotaScopeStubs are the parts of the relay those three functions use.
+// quotaScopeStubs are the parts of the relay those functions use.
 const quotaScopeStubs = `
 let BACKEND = '';
 let MODEL = '';
@@ -33,6 +34,7 @@ const QUOTA_AUTH_MODE_API_KEY = 'api_key';
 const RELAY_BUDGET = null;
 const CONTRIBUTOR_CONFIG_DIR = '';
 const relayBudget = { budgetCapReached: () => false };
+const quotaWindowScope = require('./lib/quota-window-scope.js');
 const readContributorQuotaReading = () => reading;
 const readQuotaOverride = () => null;
 const quotaPauseOverrideActive = () => false;
@@ -85,20 +87,59 @@ for (const [name, backend, model, limits, admit, left] of cases) {
 process.exit(wrong ? 1 : 0);
 `
 
-func quotaScopeRelayFunction(t *testing.T, src, name string) string {
-	t.Helper()
-	start := strings.Index(src, "\nfunction "+name+"(")
-	if start < 0 {
-		t.Fatalf("bin/contributor-relay.js has no function %s", name)
-	}
-	end := strings.Index(src[start:], "\n}\n")
-	if end < 0 {
-		t.Fatalf("could not find the end of %s", name)
-	}
-	return src[start : start+end+len("\n}\n")]
-}
+// quotaRecoveryStubs are the parts of the relay probeQuotaRecovery uses. The
+// hold is armed (quotaRecoveryRequired) with the refusal in the past
+// (quotaExhaustedAt 0) and a pane that shows no exhaustion banner, so the only
+// thing that can keep it armed is a window the filter should have left out.
+const quotaRecoveryStubs = `
+let BACKEND = '';
+let MODEL = '';
+let reading = null;
+let quotaExhaustedAt = 0;
+let currentTask = null;
+let released = 0;
+let rearmed = 0;
+const quotaRecoveryRequired = true;
+const quotaWindowScope = require('./lib/quota-window-scope.js');
+const readContributorQuotaReading = () => reading;
+const quotaWindowReserve = () => 20;
+const paneQuotaExhaustion = () => null;
+const capturePaneText = () => '';
+const quitLiveCLI = () => {};
+const relaunchCLI = () => {};
+const releaseQuotaHold = () => { released++; };
+const armQuotaRecoveryProbe = () => { rearmed++; };
+`
 
-func TestRelayQuotaGuardSkipsAnotherModelsWindow(t *testing.T) {
+const quotaRecoveryCases = `
+const healthy = { id: 'weekly_all', kind: 'weekly', pct_remaining: 50 };
+const scoped = (model) => ({ id: 'scoped', kind: 'weekly_scoped', pct_remaining: 0, scope: { model } });
+// [name, backend, model, windows, releases]
+const cases = [
+  ['Codex beside another model\'s empty window', 'codex', 'gpt-6-astra', [healthy, scoped('gpt-5.6-luna')], true],
+  ['Opus beside an empty Fable window', 'claude', 'claude-opus-5-5', [healthy, scoped('Fable')], true],
+  ['the running model\'s own empty window', 'codex', 'gpt-6-astra', [healthy, scoped('gpt-6-astra')], false],
+  ['only another model\'s window', 'codex', 'gpt-6-astra', [scoped('gpt-5.6-luna')], false],
+];
+let wrong = 0;
+for (const [name, backend, model, limits, releases] of cases) {
+  BACKEND = backend;
+  MODEL = model;
+  reading = { state: 'available', captured_at: new Date().toISOString(), limits };
+  released = 0;
+  rearmed = 0;
+  probeQuotaRecovery();
+  if (releases ? released === 1 : rearmed === 1) continue;
+  wrong++;
+  console.log(name + ': released=' + released + ' rearmed=' + rearmed + ', want release=' + releases);
+}
+process.exit(wrong ? 1 : 0);
+`
+
+// quotaScopeRunRelayJS runs the named relay functions between `stubs` and
+// `cases` under node, resolving ./lib/ from bin/ as the relay itself does.
+func quotaScopeRunRelayJS(t *testing.T, names []string, stubs, cases, failMessage string) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node unavailable: the relay's quota guard was not executed")
@@ -111,14 +152,27 @@ func TestRelayQuotaGuardSkipsAnotherModelsWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := "(function (require) {\n" + quotaScopeStubs
-	for _, name := range []string{"quotaWindowAppliesToModel", "evaluateContributorQuota", "relayQuotaStatus"} {
-		script += quotaScopeRelayFunction(t, string(raw), name)
+	script := "(function (require) {\n" + stubs
+	for _, name := range names {
+		script += funcSourceJS(t, string(raw), name)
 	}
-	// require must resolve ./lib/ from bin/, as it does in the relay.
-	script += quotaScopeCases + "})(require('module').createRequire(process.argv[1]));\n"
+	script += cases + "})(require('module').createRequire(process.argv[1]));\n"
 	out, err := exec.Command(node, "-e", script, relay).CombinedOutput()
 	if err != nil {
-		t.Fatalf("the quota guard counted the wrong windows (%v): %s", err, strings.ReplaceAll(strings.TrimSpace(string(out)), "\n", "; "))
+		t.Fatalf("%s (%v): %s", failMessage, err, strings.ReplaceAll(strings.TrimSpace(string(out)), "\n", "; "))
 	}
+}
+
+func TestRelayQuotaGuardSkipsAnotherModelsWindow(t *testing.T) {
+	quotaScopeRunRelayJS(t,
+		[]string{"quotaWindowAppliesToModel", "evaluateContributorQuota", "relayQuotaStatus"},
+		quotaScopeStubs, quotaScopeCases,
+		"the quota guard counted the wrong windows")
+}
+
+func TestRelayQuotaRecoveryProbeSkipsAnotherModelsWindow(t *testing.T) {
+	quotaScopeRunRelayJS(t,
+		[]string{"contributorReadingCapturedAtMs", "probeQuotaRecovery"},
+		quotaRecoveryStubs, quotaRecoveryCases,
+		"the quota recovery probe counted the wrong windows")
 }

@@ -2871,8 +2871,11 @@ The relay preserves the displayed reset information in its failure reason and
 operator log. A clock time such as `10:21 PM` has no established timezone, so
 this hold does **not** expire on a guessed deadline or the generic fallback.
 It survives CLI relaunches and hub reconnects, even if the new pane looks idle.
-A fresh quota reading captured after the refusal, with every window above its
-reserve, releases it. Without a quota reader, verify that the configured model
+A fresh quota reading captured after the refusal, with every window that counts
+for the configured model above its reserve, releases it — a window scoped to
+another model does not keep the hold armed
+([#26660](https://github.com/hivecommons/hive/issues/26660)). Without a quota
+reader, verify that the configured model
 can run again, then restart the contributor relay explicitly. The relay never
 selects the suggested model or purchases credits.
 
@@ -3353,11 +3356,11 @@ not "fix" an adapter back to a source that was deliberately rejected:
 
   A `weekly_scoped` window limits one model (`scope.model`, such as `Fable`).
   The reading carries that name, and the relay leaves the window out of the
-  guard and of the reported percentage when `AGENT_MODEL` is another Claude
-  family (Fable, Haiku, Opus, Sonnet; the version does not matter). It still
-  counts when the window names no model or an unknown one, when no model is
-  set, when the alias runs two models (`opusplan`), and when the reading has no
-  other window
+  guard, of the reported percentage and of the recovery check when
+  `AGENT_MODEL` is another Claude family (Fable, Haiku, Opus, Sonnet; the
+  version does not matter). It still counts when the window names no model or
+  an unknown one, when no model is set, when the alias runs two models
+  (`opusplan`), and when the reading has no other window
   ([#26660](https://github.com/hivecommons/hive/issues/26660)).
 
 - **Agy** — the `/usage` command's structured print-mode envelope, rather than

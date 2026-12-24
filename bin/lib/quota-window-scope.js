@@ -34,7 +34,11 @@ function codexModel(name) {
 
 const MODEL_KEY = { claude: claudeFamily, codex: codexModel };
 
-function windowAppliesToModel(window, backend, model) {
+// scopeMatchesModel reports whether `window`'s scope (when this file can read
+// it) names `model`. Not named after the relay's agy id-prefix rule
+// (`quotaWindowAppliesToModel` in bin/contributor-relay.js): the two filters
+// run back-to-back in the same loops and answer different questions.
+function scopeMatchesModel(window, backend, model) {
   const scope = window && window.scope && window.scope.model;
   const key = MODEL_KEY[backend];
   if (typeof scope !== 'string' || !key) return true;
@@ -48,7 +52,7 @@ function windowAppliesToModel(window, backend, model) {
 // not proof of headroom.
 function windowsForModel(limits, backend, model) {
   if (!Array.isArray(limits)) return limits || [];
-  const applicable = limits.filter((window) => windowAppliesToModel(window, backend, model));
+  const applicable = limits.filter((window) => scopeMatchesModel(window, backend, model));
   return applicable.length > 0 ? applicable : limits;
 }
 
