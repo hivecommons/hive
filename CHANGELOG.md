@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.400.0)
+
+### Added
+
+- The hive's own fixer and the contributor nudge now follow the merge-train hand-out rule of [#26363](https://github.com/hivecommons/hive/issues/26363): a merge-train member waiting its turn behind a front is not handed a rebase whose only cause is its base — the fixer's conflict sweep does not dispatch one, and the nudge keeps the member out of the fix queue — because the train rebases the member when it reaches the front and a worker's rebase would only go stale on the next sibling merge ([#26263](https://github.com/hivecommons/hive/issues/26263)). A rebase the train itself requested through the shared attempts ledger still dispatches, a seat that waited past `auto_merge.pr_overlap.train_member_max_wait_minutes` is released the same way the lanes release it, and a pull request no train seats is rebased exactly as before.
+- Container-mode contributor relays can now keep themselves up to date: with `HIVE_RELAY_AUTO_UPDATE=1`, `just contribute-hive` checks for a newer contributor image every 15 minutes, lets the relay finish its current task, then restarts it on the new image, fast-forwarding the hive checkout first when it has no local changes (a checkout with local changes is left as it is). Before, that switch only updated local-mode relays, and a container relay stayed on the image it was launched with until someone restarted it ([#26601](https://github.com/hivecommons/hive/issues/26601)).
+
+### Changed
+
+- Reviewer farm: `bin/reviewer-farm.sh` now names its worker's `instance` when it lists the reviewer lane for new work, so the hive's contributor round-robin (`contribute.contributor_round_robin`) counts its idle workers as waiting and deals review heads in turn across reviewer logins instead of to whichever login has the most workers. A worker whose `HIVE_REVIEWER_FARM_POLL_SEC` is not shorter than the hive's turn bound polls at the hive's `rotation.retry_after_s` instead; the default 60 s poll is kept ([#26271](https://github.com/hivecommons/hive/issues/26271)).
+- The hive and contributor images now ship Claude Code 2.1.357 (was 2.1.337), brought over from v5. Versions from 2.1.354 on know Claude Opus 5.6 and Sonnet 5.6; the dashboard's Claude model list gains them in a separate change ([#26637](https://github.com/hivecommons/hive/issues/26637)).
+
+### Fixed
+
+- The duplicate-PR sweep now finishes a close it announced but could not complete (retrying the label and close on later sweeps through the same write-back gate the announcement passed, leaving alone a PR a person reopened after the announcement or whose announced keeper has since closed, and ignoring a notice that was not posted by one of the hive's own accounts so that PR resolves fresh), picks the surviving pull request by readiness — merge labels, a trusted approving head review, green checks, a green mergeable fresh head, then age, with the more complete diff only breaking a tie between same-aged PRs — instead of always keeping the older one, so a second-account approval or a padded diff no longer wins the pick, never picks a PR that still owes an announced close as the keeper, and no longer treats the same fix on two different base branches as a duplicate (#26367).
+- The contributor launcher's Claude re-stage watcher now stops by itself when the launcher that started it is gone. Before, a launcher that was killed, or interrupted again during its cleanup, left the watcher running: it kept copying each refreshed host access token into a staging directory no container used, and printed its re-stage line into the next relay's terminal ([#26598](https://github.com/hivecommons/hive/issues/26598)).
+- A parent issue the hive split into child issues is now closed when a merged pull request closed every child; the `consolidate` marker the hive writes on such parents used to prevent it. A parent the hive will not close by itself (auto-close is off, a label forbids it, or a child closed without a pull request) now shows Needs decision, "All N child issues are closed. Close this tracker?", with Close first (#26631).
+- The adjudicator lane no longer offers a pull request that a fixer or a reviewer holds. Such a row is withheld as `in_flight`, names its holder, and does not count in `offerable_total`, so adjudicator workers stop polling for work every claim refuses (#26634).
+
 ## 2026-12-24 (v6.399.0)
 
 ### Added
