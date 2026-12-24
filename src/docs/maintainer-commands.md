@@ -354,15 +354,17 @@ the strict `/hive decision` shape, and on a PR a newer comment that only reads
 as assent in prose (`approved`, `lgtm`, `go ahead`) or names an option is not
 read as the answer, so it never hides an older `/hive decision`. On a PR
 carrying the `stage/085-needs-decision` label — whatever parked it — or on a
-head whose review verdict asks one, such a plain comment from someone who may
+head (at 085 or re-staged to `stage/070-fixing`, e.g. for a conflict) whose
+review verdict still asks one, such a plain comment from someone who may
 answer (a person other than the hive, with write access or above, whom the
 lane trusts to merge) gets one reply naming the exact forms the hive reads
 (`/hive decision …`, or a GitHub **Approve** / **changes requested** review on
 that head), so the person learns the prose was not recorded; the reply is
 posted at most once per comment, nothing is recorded from the prose, and a
 `/hive decision` (or a review) posted later still wins
-([#26482](https://github.com/hivecommons/hive/issues/26482)). The gate is the
-085 label alone, not the park's cause, so the reply also fires on an 085 park
+([#26482](https://github.com/hivecommons/hive/issues/26482)). The gate at 085 is
+the label alone, not the park's cause (at 070 an open question is required, so
+an ordinary fixing PR stays silent), so the reply also fires on an 085 park
 that owes something other than a review question (a fork guard, a workflow
 approval, a merge refusal, …): there the named decision forms answer no
 question and clear nothing — the park's own entry comment names its remedy —

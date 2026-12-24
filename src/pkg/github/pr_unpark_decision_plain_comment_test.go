@@ -47,8 +47,8 @@ func TestSweepIssueUnparkCommandsPlainCommentOnParkedPRGetsCommandFormReply(t *t
 			t.Fatalf("reply missing %q:\n%s", want, reply)
 		}
 	}
-	// A contributor's PR does not record a non-approve decision, so the
-	// reply does not offer that form there.
+	// The hive does not author this PR, so the reply does not offer the
+	// send-back form (an adopted PR is not looked up here, to spare the fetch).
 	if strings.Contains(reply, "<your instructions>") {
 		t.Fatalf("reply offers the send-back form on a PR the hive does not own:\n%s", reply)
 	}
@@ -156,18 +156,36 @@ func TestRenderPRPlainDecisionCommentReplyForms(t *testing.T) {
 }
 
 // A PR re-staged to 070 for its rebase with the question still open (the
-// asked path is not computed there) still gets the plain-comment reply.
+// sweep's asked path is not computed there; the reply looks it up) still gets the plain-comment reply.
 func TestSweepIssueUnparkCommandsPlainCommentOnFixingPRGetsReply(t *testing.T) {
 	pr := parkedPR(42, "hive[bot]", []string{stagelabels.Fixing.Label(), "author/hive"}, humanComment(71, "clubanderson", "Yes, go ahead."))
 	c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, map[string]string{"clubanderson": "admin"})
 	result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{
 		HumanChangeRequests: review.NewHumanChangeRequests(""),
 		TrustedMerger:       trustedMergerSet("clubanderson"),
+		PRDecisionAsked:     newAskedVerdicts(map[int]string{42: liveDecisionHead}).fn,
 	})
 	if err != nil {
 		t.Fatalf("sweep: %v", err)
 	}
 	if result.Replies != 1 || len(rec.posted[42]) != 1 {
 		t.Fatalf("result = %+v posted = %v, want one reply", result, rec.posted[42])
+	}
+}
+
+// An ordinary fixing PR (no open question) stays silent on a plain comment.
+func TestSweepIssueUnparkCommandsPlainCommentOnOrdinaryFixingPRIsSilent(t *testing.T) {
+	pr := parkedPR(43, "hive[bot]", []string{stagelabels.Fixing.Label(), "author/hive"}, humanComment(72, "clubanderson", "Looks fine to me."))
+	c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, map[string]string{"clubanderson": "admin"})
+	result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{
+		HumanChangeRequests: review.NewHumanChangeRequests(""),
+		TrustedMerger:       trustedMergerSet("clubanderson"),
+		PRDecisionAsked:     newAskedVerdicts(map[int]string{}).fn,
+	})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if result.Replies != 0 || len(rec.posted[43]) != 0 {
+		t.Fatalf("result = %+v posted = %v, want silence", result, rec.posted[43])
 	}
 }

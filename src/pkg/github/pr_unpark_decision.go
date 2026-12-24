@@ -370,11 +370,19 @@ func (c *Client) replyPRPlainDecisionComment(ctx context.Context, owner, repo st
 		return false, nil
 	}
 	// Only a PR with an open question: the asked path (a review verdict
-	// asking a person to decide on the head), the 085 park label, or the
-	// 070 fixing label (a conflicting head the question was re-staged to,
-	// where the asked path is not computed but the question is still open).
+	// asking a person to decide on the head) or the 085 park label. A PR at
+	// 070 (the general fixing stage: red checks, requested changes, a
+	// conflict) is admitted only when the verdict still asks a question on
+	// it, as on a conflicting head the question was re-staged to; the label
+	// alone says nothing about a question, so a plain fixing PR stays silent.
 	labels := issueLabelNames(issue.Labels)
-	if asked.head == "" && !labelPresent(labels, PRNeedsDecisionStageLabel) && !labelPresent(labels, stagelabels.Fixing.Label()) {
+	if asked.head == "" && !labelPresent(labels, PRNeedsDecisionStageLabel) && labelPresent(labels, stagelabels.Fixing.Label()) {
+		asked = prOpenDecisionQuestion(opts, owner, repo, issue.GetNumber())
+		if asked.head != "" && asked.at.After(cutoff) {
+			cutoff = asked.at
+		}
+	}
+	if asked.head == "" && !labelPresent(labels, PRNeedsDecisionStageLabel) {
 		return false, nil
 	}
 	selfAuthored := c.isHiveAccount(issue.GetUser()) || labelPresent(labels, authorkind.Hive.Label())
