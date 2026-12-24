@@ -334,16 +334,21 @@ line that names a decision without recording one (`Decision:` with no text,
 and gets a reply telling the commenter to use `/hive decision <text>`. PRs keep
 the strict `/hive decision` shape, and on a PR a newer comment that only reads
 as assent in prose (`approved`, `lgtm`, `go ahead`) or names an option is not
-read as the answer, so it never hides an older `/hive decision`. On a PR with
-an open decision question — parked at `stage/085-needs-decision`, or a head
-whose review verdict asks one — such a plain comment from someone who may
+read as the answer, so it never hides an older `/hive decision`. On a PR
+carrying the `stage/085-needs-decision` label — whatever parked it — or on a
+head whose review verdict asks one, such a plain comment from someone who may
 answer (a person other than the hive, with write access or above, whom the
 lane trusts to merge) gets one reply naming the exact forms the hive reads
 (`/hive decision …`, or a GitHub **Approve** / **changes requested** review on
 that head), so the person learns the prose was not recorded; the reply is
 posted at most once per comment, nothing is recorded from the prose, and a
 `/hive decision` (or a review) posted later still wins
-([#26482](https://github.com/hivecommons/hive/issues/26482)).
+([#26482](https://github.com/hivecommons/hive/issues/26482)). The gate is the
+085 label alone, not the park's cause, so the reply also fires on an 085 park
+that owes something other than a review question (a fork guard, a workflow
+approval, a merge refusal, …): there the named decision forms answer no
+question and clear nothing — the park's own entry comment names its remedy —
+but the reply still tells the commenter the prose was not recorded.
 The on-demand `/hive help` workflow uses the same first-line command shape, is
 ignored for bot comments, and allows `triage`, `write`, `maintain`, or `admin`
 because it only posts reference text and changes no labels.

@@ -86,10 +86,10 @@ func (c *Engine) stageHeadDirty(key string, obs stageObservation) bool {
 // reading: the gate reason stands where "conflicting" would have, under
 // the same rule humanConflict applies to the lane's own reason — the stage
 // reason for any author (a decision the classifier chose over the gate
-// keeps outranking the conflict, hivecommons/hive#14607; since
+// used to outrank the conflict, hivecommons/hive#14607, but since
 // hivecommons/hive#26482 a conflict the classifier can spell outranks the
-// pending decision instead, so this is the shape where the old ordering
-// survives: a conflict invisible to the classifier), and for a
+// pending decision, so what still hides a conflict behind a decision
+// reason is one the classifier could not spell), and for a
 // person's own PR also the lane's reason (hivecommons/hive#15202).
 func stageGatedConflict(obs stageObservation, dirty bool) bool {
 	if !dirty {
