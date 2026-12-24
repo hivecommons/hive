@@ -339,7 +339,7 @@
       const wait = document.getElementById('activity-monitor-waiting');
       if (wait) wait.setAttribute('aria-pressed', f.waitingOnYou ? 'true' : 'false');
       const dir = document.getElementById('activity-monitor-dir');
-      if (dir) { dir.textContent = f.dir === 'asc' ? '↑' : '↓'; dir.setAttribute('title', (f.dir === 'asc' ? 'Ascending — click for descending' : 'Descending — click for ascending') + STAGE_TRACKER_DIR_TIER_NOTE); }
+      if (dir) { dir.textContent = f.dir === 'asc' ? '↑' : '↓'; dir.setAttribute('title', (f.dir === 'asc' ? 'Ascending — click for descending' : 'Descending — click for ascending') + (f.sort === 'progress' ? STAGE_TRACKER_PROGRESS_DIR_NOTE : STAGE_TRACKER_DIR_TIER_NOTE)); }
       const reset = document.getElementById('activity-monitor-reset');
       if (reset) reset.hidden = !stageTrackerFilterActive(f);
       stageTrackerSyncCompact(f);

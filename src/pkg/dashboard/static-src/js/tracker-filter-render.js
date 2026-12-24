@@ -187,7 +187,7 @@
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
-      const sorted = simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
+      const sorted = f.sort === 'progress' ? stageTrackerProgressSort(visible, d, f.dir, stages) : simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
       // Starred rows lead the list without narrowing filters or grouping.
       // Shared-PR contiguity still keeps secondary rows with their primary.

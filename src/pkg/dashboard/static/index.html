@@ -12255,7 +12255,7 @@ html[data-ff="phone"] .hive-row-menu {
         <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Asks for your decision, stalled, held, draft, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
         <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items the hive is waiting on you for: a decision asked at 045 / 085, a triage, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. The same set as the sidebar badge, the topbar pill and the Overview tile.">Your turn</button>
         <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: the row says Needs decision and no earlier answer is still being carried out. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
-        <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option><optgroup label="Column — its rows first (or click a column header)" id="activity-monitor-sort-columns"></optgroup></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
+        <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="progress">Most progressed first</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option><optgroup label="Column — its rows first (or click a column header)" id="activity-monitor-sort-columns"></optgroup></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
         <label class="ham-repo-filter"><span>Group</span><select id="activity-monitor-group" class="ham-select" data-change-action="hamGroup" data-arg-types="v" title="Group rows under one collapsible header per repository or per contributor"><option value="none">None</option><option value="repo">Repo</option><option value="contributor">Contributor</option></select></label>
         <label class="ham-repo-filter"><span>Per page</span><select id="activity-monitor-size" class="ham-select" data-change-action="hamFilter" data-arg0="size" data-arg-types="s,v"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select></label>
         <button type="button" class="ham-chip ham-reset" id="activity-monitor-reset" data-action="hamFilter" data-arg0="reset" hidden>Clear filters</button>
@@ -26397,7 +26397,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Label families a chip row is built from, in display order; other
     // labels follow when at least two items carry them.
     const STAGE_TRACKER_LABEL_FAMILIES = ['stage/', 'needs-', 'author/', 'role/', 'hold', 'on-hold', 'do-not-merge', 'hive-pause/'];
-    const STAGE_TRACKER_SORTS = ['furthest', 'waiting', 'newest', 'number', 'finisher', 'column'];
+    const STAGE_TRACKER_SORTS = ['furthest', 'progress', 'waiting', 'newest', 'number', 'finisher', 'column'];
     // Attention tiers within a column (stageTrackerAttentionTier; same
     // values as Go): the pills that sink a row, and the direction button's
     // note that the arrow never flips the tier.
@@ -26406,6 +26406,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_TIER_SUNK = 2;
     const STAGE_TRACKER_SUNK_MODS = ['hold', 'draft'];
     const STAGE_TRACKER_DIR_TIER_NOTE = ' · Attention-first within each column; arrow flips age order';
+    const STAGE_TRACKER_PROGRESS_DIR_NOTE = ' · Flips to least progressed first; oldest first within a stage either way';
     // Repo chip + group-by-repo. The chip before an item's number names its
     // repo (short name; owner/repo in the tooltip; click = the Repo filter)
     // and is shown always / only when the payload spans several repos
@@ -34463,7 +34464,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const wait = document.getElementById('activity-monitor-waiting');
       if (wait) wait.setAttribute('aria-pressed', f.waitingOnYou ? 'true' : 'false');
       const dir = document.getElementById('activity-monitor-dir');
-      if (dir) { dir.textContent = f.dir === 'asc' ? '↑' : '↓'; dir.setAttribute('title', (f.dir === 'asc' ? 'Ascending — click for descending' : 'Descending — click for ascending') + STAGE_TRACKER_DIR_TIER_NOTE); }
+      if (dir) { dir.textContent = f.dir === 'asc' ? '↑' : '↓'; dir.setAttribute('title', (f.dir === 'asc' ? 'Ascending — click for descending' : 'Descending — click for ascending') + (f.sort === 'progress' ? STAGE_TRACKER_PROGRESS_DIR_NOTE : STAGE_TRACKER_DIR_TIER_NOTE)); }
       const reset = document.getElementById('activity-monitor-reset');
       if (reset) reset.hidden = !stageTrackerFilterActive(f);
       stageTrackerSyncCompact(f);
@@ -35101,6 +35102,56 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return !!(shown && item.head === shown.head && p.head_sha === shown.ticketHead && p.state === shown.ticketState
         && p.role === shown.role && (!item.base_ref || item.base_ref === shown.base));
     }
+    /* ---- "Most progressed first" ------------------------------------------
+       The Sort menu's order by the stage a row resolved to (item.simple.stage,
+       settled by the server), so the Simple and the Detailed view agree. */
+    // Pure: each row's merge train, by row key: { key, place }. The lanes'
+    // trains carry a position; a base-refresh group (tracker-preparation.js)
+    // is in ticket order. Read from this payload, not from the last render.
+    function stageTrackerProgressTrains(items, data, stages) {
+      const out = new Map();
+      for (const it of items) {
+        const rt = stageTrackerRowTrain(it);
+        if (rt) out.set(stageTrackerItemKey(it), { key: stageTrackerTrainKey(it), place: Number(rt.mt.position) || Infinity });
+      }
+      stageTrackerPreparationVisualModel(data, items, items, stages).forEach((group, i) => {
+        group.members.filter(m => m.row).forEach((m, place) => {
+          const key = stageTrackerItemKey(m.row.host);
+          if (!out.has(key)) out.set(key, { key: 'preparation:' + i, place: place + 1 });
+        });
+      });
+      return out;
+    }
+    // Pure: latest stage first, in a stage the oldest first, in the merge
+    // queue by place in the train first. A train stays one block, front first,
+    // at its most progressed member's stage. dir 'asc' reverses the stages
+    // only. Rows on hold come last either way.
+    function stageTrackerProgressSort(items, data, dir, stages) {
+      const trains = stageTrackerProgressTrains(items, data, stages);
+      const keyed = items.map(item => {
+        const state = stageTrackerSimpleState(item);
+        const held = state.marker === 'hold' ? 1 : 0;
+        const train = held ? undefined : trains.get(stageTrackerItemKey(item));
+        return {
+          item, train, held,
+          stage: STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage),
+          place: state.stage === STAGE_TRACKER_SIMPLE_MERGE && train ? train.place : Infinity,
+          at: stageTrackerSimpleAge(stageTrackerSimpleSubject(item, data.items)).ms || Infinity,
+        };
+      });
+      const by = (a, b) => (a === b ? 0 : a < b ? -1 : 1);
+      keyed.sort((a, b) => (a.held - b.held) || (b.stage - a.stage) || by(a.place, b.place) || by(a.at, b.at) || (a.item.number - b.item.number));
+      const blocks = [], ofTrain = new Map();
+      for (const k of keyed) {
+        const block = k.train && ofTrain.get(k.train.key);
+        if (block) { block.rows.push(k); continue; }
+        const fresh = { held: k.held, stage: k.stage, rows: [k] };
+        blocks.push(fresh);
+        if (k.train) ofTrain.set(k.train.key, fresh);
+      }
+      if (dir === 'asc') blocks.sort((a, b) => (a.held - b.held) || (a.stage - b.stage));
+      return blocks.flatMap(b => (b.rows.length > 1 ? b.rows.sort((x, y) => by(x.train.place, y.train.place)) : b.rows).map(k => k.item));
+    }
     // Forge-owned queues are observations, not seats in Hive's preparation
     // train and not pipeline rows. This module never moves or mutates items.
     //
@@ -35705,7 +35756,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
-      const sorted = simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
+      const sorted = f.sort === 'progress' ? stageTrackerProgressSort(visible, d, f.dir, stages) : simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
       // Starred rows lead the list without narrowing filters or grouping.
       // Shared-PR contiguity still keeps secondary rows with their primary.
