@@ -3057,9 +3057,12 @@ contribute-hive backend="" mode="docker": check-version
       OMP_SYNC_PID=""
       CLAUDE_RESTAGE_PID=""
       # #26601: both are set here, not only in the opt-in auto-update block
-      # below, because cleanup_container reads them on every exit path and
-      # the recipe runs under `set -u`: an unassigned IMAGE_UPDATE_PID made
-      # every launch (auto-update off) fail in the cleanup trap.
+      # below, because the recipe runs under `set -u` and each has a reader
+      # on a path a launch with auto-update off still takes: the cleanup
+      # trap reads IMAGE_UPDATE_PID on every exit, and the post-stop restart
+      # check below reads IMAGE_UPDATE_MARKER. An unassigned
+      # IMAGE_UPDATE_PID made every launch (auto-update off) fail in the
+      # cleanup trap.
       IMAGE_UPDATE_MARKER=""
       IMAGE_UPDATE_PID=""
       cleanup_container() {
