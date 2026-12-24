@@ -2,10 +2,12 @@ package dashboard
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -59,6 +61,16 @@ type StageTrackerWork struct {
 	// push, comment, review or check change; absent when never recorded.
 	LastPushAt     *time.Time `json:"last_push_at,omitempty"`
 	LastProgressAt *time.Time `json:"last_progress_at,omitempty"`
+	// Review is the same answer for the Review chevron
+	// (stage_tracker_work_review.go). The fields below are set on it alone:
+	// Finished with its Done of Total perspectives, the red Checks reviewers
+	// refuse the head for, and Why, what a finished review still waits on.
+	Review   *StageTrackerWork `json:"review,omitempty"`
+	Finished bool              `json:"finished,omitempty"`
+	Done     int               `json:"done,omitempty"`
+	Total    int               `json:"total,omitempty"`
+	Checks   []string          `json:"checks,omitempty"`
+	Why      string            `json:"why,omitempty"`
 }
 
 // stageTrackerHolder is one candidate for the item's worker.
@@ -121,6 +133,12 @@ func stageTrackerPersonPushed(it StageTrackerItem) bool {
 // claim ledger. A reviewer is not one of them.
 func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayload, workers map[string]stageTrackerWorker) []stageTrackerHolder {
 	numbers := []int{it.Number}
+	// An issue answers for the pull request it waits on, listed or not.
+	for _, lp := range it.LinkedPRs {
+		if it.Kind == "issue" && stageTrackerHumanGateOpenLinkedPR(lp) {
+			numbers = append(numbers, lp.Number)
+		}
+	}
 	for _, li := range it.LinkedIssues {
 		if li.Via == "" && li.Number > 0 {
 			numbers = append(numbers, li.Number)
@@ -171,20 +189,61 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 	return out
 }
 
-// stageTrackerApplyWork sets `work` on every open PR, and on the issues that
-// read "PR in progress" before a PR is linked. stageTrackerRidePR copies a
-// PR's answer to the issue it is drawn under.
+// stageTrackerApplyWork sets `work` on every open PR, on the nested mirror of
+// a PR the board does not list, and on every issue at "PR in progress" (one
+// whose pull request is not linked yet, is elsewhere or is gone).
+// stageTrackerRidePR copies a PR's answer to the issue it is drawn under.
 func (s *Server) stageTrackerApplyWork(items []StageTrackerItem, status *StatusPayload, now time.Time) {
 	workers := stageTrackerWorkersFromStatus(status)
+	work := func(it StageTrackerItem) *StageTrackerWork {
+		out := stageTrackerWorkOf(it, s.stageTrackerHoldersOf(it, status, workers), now)
+		if it.Kind == "pr" {
+			out.Review = stageTrackerReviewWorkOf(s.stageTrackerReviewersOf(it, status, workers, now))
+		}
+		return out
+	}
+	listed := map[string]bool{}
+	key := func(repo string, number int) string { return strings.ToLower(repo) + "#" + strconv.Itoa(number) }
+	for i := range items {
+		if items[i].Kind == "pr" {
+			listed[key(items[i].Repo, items[i].Number)] = true
+		}
+	}
 	for i := range items {
 		it := &items[i]
 		if it.Stage >= stageTrackerHumanGateTerminal {
 			continue
 		}
-		if it.Kind == "pr" || (len(it.LinkedPRs) == 0 && it.Stage == stagelabels.PRInProgress.Number()) {
-			it.Work = stageTrackerWorkOf(*it, s.stageTrackerHoldersOf(*it, status, workers), now)
+		if stageTrackerCoverMerged(*it) && it.Claimant == nil {
+			it.Claimant = stageTrackerIssueClaimant(stageTrackerClaimInputs{Ledger: s.stageTrackerLedgerClaim(it.Repo, it.Number), HiveID: s.configuredHiveID()})
+		}
+		if it.Kind == "pr" || it.Stage == stagelabels.PRInProgress.Number() || it.Stage == stagelabels.CoveredByPR.Number() {
+			it.Work = work(*it)
+		}
+		for j := range it.LinkedPRs {
+			if lp := &it.LinkedPRs[j]; it.Kind == "issue" && stageTrackerHumanGateOpenLinkedPR(*lp) && !listed[key(it.Repo, lp.Number)] {
+				lp.Work = work(stageTrackerLinkedPRRow(it.Repo, *lp))
+			}
 		}
 	}
+}
+
+// stageTrackerLinkedPRRow is a nested pull request as the row it would be: what
+// the resolver reads of one the board does not list.
+func stageTrackerLinkedPRRow(repo string, lp StageTrackerLinkedPR) StageTrackerItem {
+	return StageTrackerItem{Repo: repo, Number: lp.Number, Kind: "pr", Stage: lp.Stage, Head: lp.Head, Modifiers: lp.Modifiers,
+		Author: lp.Author, AuthorKind: lp.AuthorKind,
+		CIActivity: lp.CIActivity, ReviewActivity: lp.ReviewActivity, CodeActivity: lp.CodeActivity, MergeBlocker: lp.MergeBlocker,
+		MidFlight: lp.MidFlight, DecisionNeeded: lp.DecisionNeeded, HumanGate: lp.HumanGate, Work: lp.Work}
+}
+
+// stageTrackerCoverMerged reports an issue left at 040 with nothing in
+// progress: every item it lists was answered by a merged pull request, none is
+// open, and the issue is still open. Its stage label keeps it from being
+// offered as new work; the row must not claim a pull request is under way.
+func stageTrackerCoverMerged(it StageTrackerItem) bool {
+	return it.Kind == "issue" && it.Stage == stagelabels.CoveredByPR.Number() && stageengine.ReasonIsRemainderCovered(it.Reason) &&
+		it.BlockedOnPR == nil && !it.WaitingOnPR && !it.Mirrored && !slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR)
 }
 
 // stageTrackerInProgressUnworked is the consistency rule: the row reads "PR in

@@ -1,6 +1,6 @@
-// The "PR in progress" chevron says whether somebody is on the item
-// (tracker-work-mark.js, from the server's `work` field): a filled dot while
-// somebody is, a struck hollow ring when nobody is, and the reason in the
+// The "PR in progress" and "Review" chevrons say whether somebody is on the item
+// (tracker-work-mark.js, from the server's `work` field and its `review`): a
+// filled dot while somebody is, pause bars when nobody is, and the reason in the
 // hover. Runs the shipped Simple row and the shipped Detailed strip.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -68,6 +68,50 @@ for (const [view, render] of Object.entries(views)) {
     assert.ok(!render(PR).includes('ham-work-mark'));
   });
 }
+
+// ---- the Review chevron ----
+const REVIEW = Object.assign({}, PR, { stage: 50, lit: 50, head: 'abc1234', simple: { stage: 'Review' } });
+const reviewCases = [
+  ['a clanker reviewing', { active: true, kind: 'clanker', login: 'sam', since: ago(1) }, 'Reviewing it now: sam (clanker), for 1h.'],
+  ['a person reviewing', { active: true, kind: 'person', login: 'ann', since: ago(0) }, 'Reviewing it now: ann (person).'],
+  ['waiting for a reviewer', { active: false, idle: 'no-reviewer', since: ago(40 / 60) }, 'No reviewer is on this. Waiting for a free reviewer for 40m.'],
+  ['asked, not started', { active: false, idle: 'no-reviewer', login: 'reviewer-2', since: ago(2) }, 'No reviewer is on this. reviewer-2 was asked 2h ago and has not started.'],
+  ['a red check', { active: false, idle: 'red-check', checks: ['native-queue-policy'] }, 'Reviewers will not take this head: check native-queue-policy is red.'],
+  ['two red checks', { active: false, idle: 'red-check', checks: ['build', 'lint'] }, 'Reviewers will not take this head: checks build, lint are red.'],
+  ['finished, a decision owed', { active: false, idle: 'decision', finished: true, done: 5, total: 5 }, 'Review is finished (5/5). Waiting on your decision.'],
+  ['not reviewed, a decision owed', { active: false, idle: 'decision' }, 'No reviewer is on this. Waiting on your decision.'],
+  ['finished, waits on something else', { active: false, idle: 'reviewed', finished: true, done: 5, total: 5, why: 'Waiting for a merge train slot' }, 'Review is finished (5/5). Waiting for a merge train slot.'],
+  ['CI first', { active: false, idle: 'ci' }, 'No reviewer is on this. Reviewers start once CI reports.'],
+  ['no reviewer here', { active: false, idle: 'person' }, 'No reviewer is on this. A person must review it.'],
+];
+const reviewViews = {
+  Simple: item => lit(ctx.stageTrackerSimpleRowHtml(item, [], { nowMs: NOW, items: [] })),
+  Detailed: item => ctx.stageTrackerActivityTrackHtml(Object.assign({}, item, { review_activity: { head: item.head, state: 'reviewing', caption: 'Review 1/5', active: true, observed_at: ago(0) } }), 'review', { number: 50, state: 'active' }, false, NOW, { lead: item.lead || 'review' }),
+};
+for (const [view, render] of Object.entries(reviewViews)) {
+  test(view + ': the lit Review chevron carries one of the same two marks', () => {
+    // Nobody works on the PR itself: that answer must not leak into Review.
+    for (const [name, review, line] of reviewCases) {
+      const chevron = render(Object.assign({}, REVIEW, { work: { active: !review.active, idle: 'nobody', review } }));
+      const marks = chevron.match(/class="ham-work-mark [^"]*"/g) || [];
+      assert.deepEqual(marks, ['class="ham-work-mark ' + (review.active ? 'ham-work-active' : 'ham-work-idle') + '"'], name);
+      assert.ok(chevron.includes('aria-label="' + line + '"'), name + ': ' + chevron);
+      assert.ok(/^<li[^>]* title="([^"]*)"/.exec(chevron)[1].startsWith(line), name + ': the chevron hover leads with it');
+    }
+    assert.ok(!render(Object.assign({}, REVIEW, { work: { active: false, idle: 'nobody' } })).includes('ham-work-mark'), 'an older server has no answer for Review');
+  });
+}
+test('Detailed: a Review track that is not lit has no mark', () => {
+  const review = { active: false, idle: 'no-reviewer' };
+  assert.ok(!reviewViews.Detailed(Object.assign({}, REVIEW, { lead: 'ci', work: { active: false, review } })).includes('ham-work-mark'));
+});
+test('the idle mark is two bars in tokens, not a ring', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
+  const idle = css.match(/\.ham-work-idle::before[^}]*\}/)[0];
+  assert.match(idle, /::before, \.ham-work-idle::after/);
+  assert.match(idle, /background: var\(--amber\)/);
+  assert.ok(!/border:|rotate/.test(idle));
+});
 
 test('a nested pull request keeps its own answer', () => {
   assert.match(src('tracker-row-layout'), /work: lp\.work \|\| null/);

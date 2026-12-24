@@ -20,6 +20,7 @@
     ];
     const STAGE_TRACKER_SIMPLE_MERGE = 'Merge queue';
     const STAGE_TRACKER_SIMPLE_PR = 'PR in progress';
+    const STAGE_TRACKER_SIMPLE_REVIEW = 'Review';
     // Merge queue stages whose own name says more than the column's.
     const STAGE_TRACKER_SIMPLE_WORDS = { 95: 'Soaking', 100: 'Merging', 110: 'Merged' };
     const STAGE_TRACKER_SIMPLE_MARKERS = { hold: 'On hold', blocked: 'Blocked' };
@@ -197,10 +198,11 @@
       const words = stageTrackerSimpleWords(state, subject, seated ? train.place : 0);
       const notes = stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       const prKeys = stageTrackerRowPRKeys(item);
-      // Is somebody on it? Asked of the PR in progress column alone; the mark
+      // Is somebody on it? Asked of PR in progress and of Review; the mark
       // takes the column icon's place, so the words keep their room.
-      const worked = state.stage === STAGE_TRACKER_SIMPLE_PR && typeof stageTrackerWorkLine === 'function';
-      const work = { line: worked ? stageTrackerWorkLine(item, nowMs) : '', mark: worked ? stageTrackerWorkMarkHtml(item, nowMs) : '' };
+      const review = state.stage === STAGE_TRACKER_SIMPLE_REVIEW;
+      const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR) && typeof stageTrackerWorkLine === 'function';
+      const work = { line: worked ? stageTrackerWorkLine(item, nowMs, review) : '', mark: worked ? stageTrackerWorkMarkHtml(item, nowMs, review) : '' };
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(subject, state) + notes)}</div>

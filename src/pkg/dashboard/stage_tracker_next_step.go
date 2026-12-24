@@ -109,6 +109,8 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 		return stuck(nextStepTracker, nextStepTrackerWhy(it))
 	case it.Stage == stagelabels.Excluded.Number() || it.Stage == 0 && it.Bucket == repoWorkBucketFiltered:
 		return stuck(nextStepFiltered, "The hive's filters leave this issue out")
+	case stageTrackerCoverMerged(it):
+		return stuck(nextStepRemainder, "Its pull requests are merged, and nobody has said what is left")
 	case it.Withheld != nil && it.Withheld.Reason == contributorAdmissionReasonOwnerGrace:
 		if !settled {
 			return nil
@@ -136,6 +138,12 @@ func stageTrackerNextStepColumn(it StageTrackerItem) string {
 	}
 	if it.LiveHolder != nil {
 		return simpleStageClaimed
+	}
+	if stageTrackerCoverMerged(it) {
+		if it.Claimant != nil {
+			return simpleStageClaimed
+		}
+		return simpleStageActionable
 	}
 	switch column := simpleStageFor(it.Stage, false); column {
 	case simpleStageOpen, simpleStageActionable, simpleStageClaimed:

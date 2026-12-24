@@ -63,6 +63,9 @@ const (
 	conflictRuleNextStepNoControl = "early-stage-stuck-without-control"
 	conflictRuleMergeBlocked      = "merge-queue-but-blocked"
 	conflictRuleUnworked          = "pr-in-progress-but-nobody-working"
+	conflictRuleUnreviewed        = "review-but-nobody-reviewing"
+	conflictRuleWorkUnanswered    = "pr-in-progress-without-work-answer"
+	conflictRuleReviewUnanswered  = "review-without-work-answer"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -152,6 +155,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	}
 	hiveID := s.configuredHiveID()
 	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
+	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		it.hiveID = hiveID
@@ -170,20 +174,32 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			rules = append(rules, conflictRuleUnworked)
 		}
 		if it.Kind == "pr" {
+			stageTrackerReviewIdle(*it, simple)
+		}
+		if stageTrackerInReviewUnreviewed(*it, simple) {
+			rules = append(rules, conflictRuleUnreviewed)
+		}
+		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = it
 		}
-		if len(rules) == 0 || simple.Marker == simpleMarkerHold {
+		conflicts[i], held[i] = rules, simple.Marker == simpleMarkerHold
+	}
+	for i := range resp.Items {
+		if it := &resp.Items[i]; it.Kind == "issue" {
+			stageTrackerRidePR(it, func(number int) *StageTrackerItem { return prs[key(it.Repo, number)] })
+		}
+	}
+	for i, rules := range conflicts {
+		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
+			rules = append(rules, rule)
+		}
+		if len(rules) == 0 || held[i] {
 			continue
 		}
 		resp.Consistency.Rows++
 		resp.Consistency.Resolved += len(rules)
 		for _, rule := range rules {
 			resp.Consistency.ByRule[rule]++
-		}
-	}
-	for i := range resp.Items {
-		if it := &resp.Items[i]; it.Kind == "issue" {
-			stageTrackerRidePR(it, func(number int) *StageTrackerItem { return prs[key(it.Repo, number)] })
 		}
 	}
 	stageTrackerAlignWaiting(resp)
@@ -216,14 +232,13 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 		if !own && it.BlockedOnPR != nil && it.BlockedOnPR.Number == lp.Number {
 			continue
 		}
-		pr := StageTrackerItem{Repo: it.Repo, Number: lp.Number, Kind: "pr", Stage: lp.Stage, Head: lp.Head, Modifiers: lp.Modifiers,
-			CIActivity: lp.CIActivity, ReviewActivity: lp.ReviewActivity, CodeActivity: lp.CodeActivity, MergeBlocker: lp.MergeBlocker,
-			MidFlight: lp.MidFlight, DecisionNeeded: lp.DecisionNeeded, HumanGate: lp.HumanGate}
 		var state StageTrackerSimple
 		if row := listed(lp.Number); row != nil && row.Simple != nil {
 			state = *row.Simple
 		} else {
+			pr := stageTrackerLinkedPRRow(it.Repo, lp)
 			state, _ = stageTrackerResolveRow(pr)
+			stageTrackerReviewIdle(pr, state)
 		}
 		state.PR = lp.Number
 		if !own {
@@ -249,7 +264,10 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
 		lead.NeedsDecision, lead.Marker, lead.Why = false, simpleMarkerHold, own.Why
 	}
-	it.Simple, it.Work = lead, leadWork
+	it.Simple = lead
+	if leadWork != nil {
+		it.Work = leadWork
+	}
 }
 
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
@@ -393,6 +411,11 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		}
 	case it.LiveHolder != nil:
 		out.Stage = simpleStageClaimed
+	case stageTrackerCoverMerged(it):
+		out.Stage, ready = stageTrackerNextStepColumn(it), it.Claimant == nil
+		if out.Stage == "" { // held: the marker says so
+			out.Stage = simpleStageActionable
+		}
 	default:
 		ready = stage != stagelabels.Claimed.Number()
 	}

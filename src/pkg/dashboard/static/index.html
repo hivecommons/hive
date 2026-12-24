@@ -2639,8 +2639,8 @@
     .ham-work-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; box-sizing: border-box; width: 14px; height: 14px; margin-left: var(--sp-1); border-radius: var(--r-pill); background: var(--surface-0); }
     .ham-work-mark::before { content: ''; display: block; box-sizing: border-box; border-radius: var(--r-pill); }
     .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
-    .ham-work-idle::before { width: 11px; height: 11px; border: 1.5px solid var(--red); }
-    .ham-work-idle::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 1.5px; background: var(--red); transform: translate(-50%, -50%) rotate(-45deg); }
+    .ham-work-idle { gap: 2px; }
+    .ham-work-idle::before, .ham-work-idle::after { content: ''; display: block; width: 2.5px; height: 8px; border-radius: var(--r-pill); background: var(--amber); }
     .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
@@ -28999,7 +28999,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const evidenceLink = ownsPR && evidenceURL ? `<a href="${esc(evidenceURL)}" target="_blank" rel="noopener noreferrer" aria-label="${esc('Open current-head ' + name + ' evidence')}">${icon}${word}</a>` : icon + word;
       const routeState = (sg.state || 'todo') + (sg.detour ? ' detoured' : '');
       const hold = item.hold;
-      const fullTip = (current ? 'Current pipeline phase · ' : '') + name + ': ' + tip +
+      // Whether anybody is reviewing leads the hover, and wears a mark.
+      const reviewLine = lit && kind === 'review' && typeof stageTrackerWorkLine === 'function' ? stageTrackerWorkLine(item, nowMs, true) : '';
+      const fullTip = (reviewLine ? reviewLine + ' · ' : '') + (current ? 'Current pipeline phase · ' : '') + name + ': ' + tip +
         (matches && a.actor ? ' · actor ' + a.actor : '') +
         (codeNote || contextWord ? ' · ' + (codeNote || contextWord) : '') +
         (hold ? ' · ' + (hold.pill || 'Held by @' + hold.by) + (hold.reason ? ' · ' + hold.reason : '') : '') +
@@ -29010,7 +29012,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // The demoted track's note sits outside the copy span: inactive
       // chevrons carry no words, only this muted queued note.
       const queuedHtml = queuedNote ? `<span class="ham-track-note">${esc(queuedNote)}</span>` : '';
-      const copy = `<span class="ham-chevron-copy ham-track-state${lit ? '' : ' ham-track-verdict'}">${evidenceLink}</span>${queuedHtml}${personIco}`;
+      const copy = `<span class="ham-chevron-copy ham-track-state${lit ? '' : ' ham-track-verdict'}">${evidenceLink}</span>${queuedHtml}${personIco}${reviewLine ? stageTrackerWorkMarkHtml(item, nowMs, true) : ''}`;
       return `<li class="ham-seg ham-activity-track ${cls}${current ? ' ham-current' : ''}" data-track="${kind}"${stalled ? ' data-stalled="true"' : ''}${queued ? ' data-queued="true"' : ''} data-route-state="${esc(routeState)}" data-activity-state="${esc(state)}" data-display-state="${known ? 'known' : 'unknown'}"${verdict ? ` data-verdict="${verdict}"` : ''}${current ? ' aria-current="step"' : ''}${active ? ' data-motion="active"' : ''}${ownsPR ? ` title="${esc(fullTip)}"` : ''} aria-label="${esc(fullTip)}"><span class="ham-chevron-info config-info" tabindex="0" title="" aria-label="${esc(fullTip)}" aria-describedby="${esc(tipID)}">${copy}<span id="${esc(tipID)}" class="config-tooltip ham-chevron-tip" role="tooltip">${esc(fullTip)}${decided ? `<span class="ham-track-context">${decided}</span>` : ''}</span></span></li>`;
     }
 
@@ -29783,33 +29785,52 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return !!(rm && (rm.state === 'approved' || rm.state === 'rebasing' || rm.state === 'ci-pending'));
     }
     /* ---- Is somebody on it? ------------------------------------------------
-       The lit "PR in progress" chevron carries one small still mark, drawn
-       from the server's `work` field (stage_tracker_work.go): a filled dot
-       while somebody is working on the item, a struck, hollow ring when nobody
-       is. The two differ in shape, and neither moves, so they do not read as
-       the stripes of a decision in flight. Who, or why nobody, is the hover. */
-    // Pure: the hover's one plain line. '' without the field (an older server).
-    function stageTrackerWorkLine(item, nowMs) {
-      const w = item && item.work;
+       The lit "PR in progress" chevron and the lit "Review" chevron carry one
+       small still mark each, drawn from the server's `work` field
+       (stage_tracker_work.go) and its `review` (who is reviewing): a filled dot
+       while somebody is on it, pause bars when nobody is. The two differ in
+       shape, and neither moves, so they do not read as the stripes of a
+       decision in flight. Who, or why nobody, is the hover. */
+    // Pure: the hover's one plain line. review: the Review chevron's. '' without
+    // the field (an older server).
+    function stageTrackerWorkLine(item, nowMs, review) {
+      const w = item && item.work && (review ? item.work.review : item.work);
       if (!w) return '';
       const ago = at => { const ms = Date.parse(at || ''); return ms ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - ms) : ''; };
       const since = ago(w.since), push = ago(w.last_push_at), progress = ago(w.last_progress_at);
-      const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
       const who = String(w.login || '') + (w.kind ? ' (' + w.kind + ')' : '');
-      if (w.active) return 'Working on it now: ' + who + (since && since !== 'now' ? ', for ' + since : '') + '.' + last;
+      const lasting = since && since !== 'now' ? ', for ' + since : '';
+      if (review) return w.active ? 'Reviewing it now: ' + who + lasting + '.' : stageTrackerReviewIdleLine(w, since);
+      const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
+      if (w.active) return 'Working on it now: ' + who + lasting + '.' + last;
       const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
       if (w.idle !== 'no-push') return draft + 'No one is working on this.' + last;
       // A push made since the worker took it: held, but gone quiet.
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
       return draft + 'Held by ' + who + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
     }
-    // Pure: the mark, '' without the field. The dot and the struck ring are
-    // drawn by the .ham-work-* classes in tracker.css, so no hand-written
-    // chart markup leaves charts.js (svg_ratchet_test.go).
-    function stageTrackerWorkMarkHtml(item, nowMs) {
-      const line = stageTrackerWorkLine(item, nowMs);
+    // Pure: why nobody is reviewing, in one line.
+    function stageTrackerReviewIdleLine(w, since) {
+      const nobody = 'No reviewer is on this. ';
+      const checks = Array.isArray(w.checks) ? w.checks : [];
+      const finished = 'Review is finished' + (Number(w.total) ? ' (' + (Number(w.done) || 0) + '/' + Number(w.total) + ')' : '') + '. ';
+      switch (w.idle) {
+        case 'decision': return (w.finished ? finished : nobody) + 'Waiting on your decision.';
+        case 'reviewed': return (finished + (w.why ? String(w.why).replace(/\.$/, '') + '.' : '')).trim();
+        case 'red-check': return 'Reviewers will not take this head: ' + (checks.length === 1 ? 'check ' + checks[0] + ' is red.' : 'checks ' + checks.join(', ') + ' are red.');
+        case 'ci': return nobody + 'Reviewers start once CI reports.';
+        case 'person': return nobody + 'A person must review it.';
+      }
+      if (w.login) return nobody + String(w.login) + ' was asked' + (since && since !== 'now' ? ' ' + since + ' ago' : '') + ' and has not started.';
+      return nobody + 'Waiting for a free reviewer' + (since && since !== 'now' ? ' for ' + since : '') + '.';
+    }
+    // Pure: the mark, '' without the field. The dot and the bars are CSS
+    // (.ham-work-mark in tracker.css), so the page gains no hand-written chart
+    // markup and the colours stay design tokens.
+    function stageTrackerWorkMarkHtml(item, nowMs, review) {
+      const line = stageTrackerWorkLine(item, nowMs, review);
       if (!line) return '';
-      const active = !!item.work.active;
+      const active = !!(review ? item.work.review : item.work).active;
       return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" title="${esc(line)}" aria-label="${esc(line)}"></span>`;
     }
     /* ---- Workflow-model columns (hivecommons/hive#17620, RFC phase 2) -----
@@ -31703,6 +31724,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     ];
     const STAGE_TRACKER_SIMPLE_MERGE = 'Merge queue';
     const STAGE_TRACKER_SIMPLE_PR = 'PR in progress';
+    const STAGE_TRACKER_SIMPLE_REVIEW = 'Review';
     // Merge queue stages whose own name says more than the column's.
     const STAGE_TRACKER_SIMPLE_WORDS = { 95: 'Soaking', 100: 'Merging', 110: 'Merged' };
     const STAGE_TRACKER_SIMPLE_MARKERS = { hold: 'On hold', blocked: 'Blocked' };
@@ -31880,10 +31902,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const words = stageTrackerSimpleWords(state, subject, seated ? train.place : 0);
       const notes = stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       const prKeys = stageTrackerRowPRKeys(item);
-      // Is somebody on it? Asked of the PR in progress column alone; the mark
+      // Is somebody on it? Asked of PR in progress and of Review; the mark
       // takes the column icon's place, so the words keep their room.
-      const worked = state.stage === STAGE_TRACKER_SIMPLE_PR && typeof stageTrackerWorkLine === 'function';
-      const work = { line: worked ? stageTrackerWorkLine(item, nowMs) : '', mark: worked ? stageTrackerWorkMarkHtml(item, nowMs) : '' };
+      const review = state.stage === STAGE_TRACKER_SIMPLE_REVIEW;
+      const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR) && typeof stageTrackerWorkLine === 'function';
+      const work = { line: worked ? stageTrackerWorkLine(item, nowMs, review) : '', mark: worked ? stageTrackerWorkMarkHtml(item, nowMs, review) : '' };
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(subject, state) + notes)}</div>
