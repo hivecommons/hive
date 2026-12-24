@@ -29,7 +29,7 @@ func TestLaneReworkDroppedHandoutIsNotAWorkerTurn(t *testing.T) {
 	simpleMode(s, true)
 
 	fixPRStates(hub, nil) // the PR state read is the stubbed one: open
-	mergeable := "clean" // GitHub reads the same head as no longer conflicting
+	mergeable := "clean"  // GitHub reads the same head as no longer conflicting
 	reads := map[int]int{}
 	hub.fixPRReadHook = func(_ context.Context, _ string, number int) (*gh.PullRequest, error) {
 		reads[number]++
