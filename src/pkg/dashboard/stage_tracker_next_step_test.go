@@ -3,8 +3,10 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -125,10 +127,10 @@ func TestStageTrackerNextStepUncontrolled(t *testing.T) {
 	if !stageTrackerNextStepUncontrolled(it, StageTrackerSimple{Stage: simpleStageOpen}) {
 		t.Fatal("a stuck row that asks nothing must be counted")
 	}
-	if !stageTrackerNextStepUncontrolled(it, StageTrackerSimple{NeedsDecision: true}) {
+	if !stageTrackerNextStepUncontrolled(it, StageTrackerSimple{NeedsDecision: true, nextStep: it.nextStep}) {
 		t.Fatal("a stuck row whose decision offers nothing must be counted")
 	}
-	if !stageTrackerNextStepUncontrolled(it, StageTrackerSimple{NeedsDecision: true, Answer: "x"}) {
+	if !stageTrackerNextStepUncontrolled(it, StageTrackerSimple{NeedsDecision: true, nextStep: it.nextStep, Answer: "x"}) {
 		t.Fatal("an answered row with no owner action must be counted")
 	}
 }
@@ -167,6 +169,11 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 			it.Stage, it.Reason, it.Blocker = 0, "parked on a person: stage/045-needs-decision", &StageTrackerBlocker{Kind: string(blocker.CapabilityWorkflowsPermission)}
 		}, mock: &repoItemDecisionMock{issueLabels: []string{"stage/045-needs-decision"}},
 			rule: delegatedecision.CannotDecideRule(nextStepParked), says: "workflow", column: simpleStageOpen},
+		{name: "a resolved blocker on an issue that mentions credentials", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, fixedIssueClosedBy: 41, issueBody: "Blocked on #42. The bridge holds the credentials."},
+			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: nextStepSecurityAsk, column: simpleStageOpen},
+		{name: "a dependency GitHub still lists", edit: func(it *StageTrackerItem) {
+			it.Stage, it.BlockedOn = 5, []string{"testorg/testrepo#42"}
+		}, rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "it stays blocked until testorg/testrepo#42", column: simpleStageOpen},
 		{name: "the hive's gate label", edit: func(it *StageTrackerItem) {
 			it.Stage, it.Labels, it.Modifiers = 5, []string{"decision-needed"}, []string{modHold}
 		}, mock: &repoItemDecisionMock{issueLabels: []string{"decision-needed"}},
@@ -350,5 +357,57 @@ func TestNextStepAlreadyUnblocked(t *testing.T) {
 	job := decodeDelegatedJob(t, postDelegated(t, srv, 7, "writer", `{"type":"issue"}`, nil))
 	if job.Decision == nil || job.Decision.Rule != delegatedecision.RuleBlockerResolved || len(mock.comments)+len(mock.removed) != 0 {
 		t.Fatalf("job=%+v comments=%v removed=%v", job.Decision, mock.comments, mock.removed)
+	}
+}
+
+// A hold placed since the board was built stops the decision, in any of its
+// spellings; the hive's own question does not.
+func TestNextStepLiveHoldWins(t *testing.T) {
+	for label, wantStopped := range map[string]bool{"hold": true, "hive-pause/h1": true, "do-not-merge": true, "decision-needed": false} {
+		srv := newDelegatedServer(t, &repoItemDecisionMock{})
+		resp := consistencyApply(nextStepIssue(func(it *StageTrackerItem) { it.Stage, it.Modifiers = 5, []string{modBlocked} }))
+		srv.stageTrackerCache.items, srv.stageTrackerCache.generatedAt = resp.Items, time.Now()
+		_, asks := srv.nextStepRowFor(delegatedecision.Input{Repo: "testorg/testrepo", Number: 7, Kind: delegatedecision.KindIssue, Labels: []string{"blocked", label}})
+		if asks == wantStopped {
+			t.Errorf("%s: asks=%v", label, asks)
+		}
+	}
+}
+
+// A churned issue its own lane already asks about keeps that ask, and is not
+// counted as a row without a control.
+func TestNextStepYieldsToTheChurnAsk(t *testing.T) {
+	it := nextStepIssue(func(it *StageTrackerItem) {
+		it.issueChurnReason, it.NeedsHuman, it.WaitingOnYou, it.WaitKind = "3 merged pull requests", true, true, waitKindOther
+		it.Withheld = &StageTrackerWithheld{Reason: contributorAdmissionReasonIssueChurn, Short: "churn"}
+	})
+	it.DecisionNeeded = decisionForIssueChurn(it, false)
+	resp := consistencyApply(it)
+	s := resp.Items[0].Simple
+	if !s.NeedsDecision || s.nextStep != nil || s.Approve == "" || resp.Consistency.ByRule[conflictRuleNextStepNoControl] != 0 {
+		t.Fatalf("simple = %+v, consistency = %+v", s, resp.Consistency)
+	}
+}
+
+// The dashboard's list of rules whose outcome is one sentence matches
+// delegatedecision.IsEarlyStageRule.
+func TestEarlyStageRulesMatchTheSimpleView(t *testing.T) {
+	src, err := os.ReadFile("static-src/js/tracker-row-simple.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`STAGE_TRACKER_SIMPLE_SENTENCE_RE = /(.+)/;`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("STAGE_TRACKER_SIMPLE_SENTENCE_RE not found")
+	}
+	js := regexp.MustCompile(string(m[1]))
+	rules := []string{delegatedecision.CannotDecideRule(nextStepBlocked), "default-approve", "hive-policy"}
+	for _, e := range delegatedecision.Glossary() {
+		rules = append(rules, e.Slug)
+	}
+	for _, rule := range rules {
+		if js.MatchString(rule) != delegatedecision.IsEarlyStageRule(rule) {
+			t.Errorf("%q: the Simple view and IsEarlyStageRule disagree", rule)
+		}
 	}
 }

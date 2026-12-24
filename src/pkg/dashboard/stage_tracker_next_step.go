@@ -225,23 +225,13 @@ func stageTrackerPersonHold(it StageTrackerItem) bool {
 	if !stageTrackerOnHold(it) {
 		return false
 	}
-	gate := false
-	for _, l := range it.Labels {
-		lower := strings.ToLower(strings.TrimSpace(l))
-		switch {
-		case ghpkg.IsHiveGateLabel(l):
-			gate = true
-		case strings.HasPrefix(lower, ghpkg.HiveHoldLabelPrefix):
-			// Only this hive's own pause holds the issue; another hive's is
-			// stale here, as holdLabels reads it.
-			if it.ownPauseLabel != "" && strings.EqualFold(lower, it.ownPauseLabel) {
-				return true
-			}
-		case strings.HasPrefix(lower, "do-not-merge"), containsAnyHoldLabel(lower, holdLabelSpellings):
-			return true
-		}
-	}
-	return !gate
+	return personHoldLabel(it.Labels, it.hiveID) || !slices.ContainsFunc(it.Labels, ghpkg.IsHiveGateLabel)
+}
+
+// personHoldLabel reports a hold among labels that is not one of the hive's
+// own gate labels: holdLabels' vocabulary, less the questions.
+func personHoldLabel(labels []string, hiveID string) bool {
+	return slices.ContainsFunc(holdLabels(labels, hiveID), func(l string) bool { return !ghpkg.IsHiveGateLabel(l) })
 }
 
 // StageTrackerSimpleAction is one button of a row whose answer is the
@@ -378,6 +368,9 @@ func stageTrackerNextStepUncontrolled(it StageTrackerItem, simple StageTrackerSi
 	}
 	if !simple.NeedsDecision {
 		return true
+	}
+	if simple.nextStep == nil {
+		return false // the lane that raised it asks in its own words
 	}
 	if simple.Answer != "" {
 		return len(simple.Actions) == 0

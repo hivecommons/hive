@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/hooks"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -62,9 +63,9 @@ func (s *Server) nextStepRow(repoFull string, number int) (StageTrackerItem, boo
 }
 
 // nextStepRowFor is the row for a decision on in, for the decision and its
-// preview alike. A `hold` that landed since the board was built wins.
+// preview alike. A person's hold that landed since the board was built wins.
 func (s *Server) nextStepRowFor(in delegatedecision.Input) (StageTrackerItem, bool) {
-	if in.Kind != delegatedecision.KindIssue || stageTrackerHasLabel(in.Labels, delegatedecision.LabelHold) {
+	if in.Kind != delegatedecision.KindIssue || personHoldLabel(in.Labels, s.configuredHiveID()) {
 		return StageTrackerItem{}, false
 	}
 	return s.nextStepRow(in.Repo, in.Number)
@@ -119,7 +120,7 @@ func (s *Server) decideNextStep(ctx context.Context, row StageTrackerItem, in de
 	if err != nil {
 		return d, false, err
 	}
-	if !d.KeepsPark && (delegatedecision.OwnerOnly(in) || strings.TrimSpace(in.HumanOnly) != "") {
+	if !d.KeepsPark && (delegatedecision.TouchesSecurity(in) || strings.TrimSpace(in.HumanOnly) != "") {
 		d = cannot(nextStepSecurityAsk)
 	}
 	return d, true, nil
@@ -139,16 +140,20 @@ func nextStepPolicyAsk(d delegatedecision.Decision) string {
 }
 
 func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, bodies []string, cannot func(string) nextStepDecision) (nextStepDecision, error) {
-	if len(row.BlockedOn) > 0 {
-		return cannot("it stays blocked until " + strings.Join(row.BlockedOn, " and ") + " closes; unblock it if it should not wait"), nil
-	}
 	if stageTrackerHasLabel(row.Labels, ghpkg.BlockedLabel) && !stageTrackerHasLabel(in.Labels, ghpkg.BlockedLabel) {
-		// The board is behind GitHub: the label is already off.
-		d := delegatedecision.MoveForward(delegatedecision.RuleBlockerResolved, "already unblocked", "the label is no longer on the issue")
-		d.Actions = nil
-		return nextStepDecision{Decision: d}, nil
+		return nextStepAlreadyUnblocked("the label is no longer on the issue"), nil
 	}
 	wait := ghpkg.ReadBlockedWait(in.Repo, in.Body, bodies)
+	// The board's own blockers, GitHub's "blocked by" links among them, are
+	// read live like the rest: the board can lag.
+	for _, on := range row.BlockedOn {
+		repo, number, _ := strings.Cut(on, "#")
+		if n, err := strconv.Atoi(number); err == nil {
+			if ref := (ghpkg.BlockedRef{Repo: nonEmpty(repo, in.Repo), Number: n}); !slices.Contains(wait.Refs, ref) {
+				wait.Refs = append(wait.Refs, ref)
+			}
+		}
+	}
 	var open, unmerged, done []string
 	for _, ref := range wait.Refs {
 		state, err := s.deps.GHClient.BlockedRefStateOf(ctx, ref)
@@ -174,10 +179,18 @@ func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem
 	case len(done) == 0:
 		return cannot("nothing on the issue says what it waits for; unblock it, or put it on hold"), nil
 	case !stageTrackerHasLabel(in.Labels, ghpkg.BlockedLabel):
-		return cannot("GitHub still lists an open blocker on it; remove that link if it no longer applies"), nil
+		return nextStepAlreadyUnblocked("everything it waited on is done"), nil
 	}
 	return nextStepDecision{liftBlocked: true, Decision: delegatedecision.MoveForward(delegatedecision.RuleBlockerResolved,
 		"unblocked: "+strings.Join(done, " and ")+" is done", "everything the issue waited on is done")}, nil
+}
+
+// nextStepAlreadyUnblocked answers a board that is behind GitHub: there is
+// nothing left to lift, and nothing to post.
+func nextStepAlreadyUnblocked(why string) nextStepDecision {
+	d := delegatedecision.MoveForward(delegatedecision.RuleBlockerResolved, "already unblocked", why)
+	d.Actions = nil
+	return nextStepDecision{Decision: d}
 }
 
 func (s *Server) decideNextStepClaim(row StageTrackerItem, in delegatedecision.Input, comments []*gh.IssueComment, bodies []string, now time.Time, cannot func(string) nextStepDecision) nextStepDecision {
@@ -310,7 +323,7 @@ func (s *Server) nextStepOutcome(ctx context.Context, in delegatedecision.Input,
 func (s *Server) executeNextStep(ctx context.Context, in delegatedecision.Input, d nextStepDecision, list delegatedCommentsFn, user string) ([]string, error) {
 	var notes []string
 	if d.claim != nil {
-		if err := s.releaseStaleClaim(*d.claim, user, delegatedecision.RulePlain(d.Rule)); err != nil {
+		if err := s.releaseStaleClaim(ctx, *d.claim, user, delegatedecision.RulePlain(d.Rule)); err != nil {
 			return nil, err
 		}
 		notes = append(notes, "claim released")
@@ -334,7 +347,7 @@ func (s *Server) executeNextStep(ctx context.Context, in delegatedecision.Input,
 
 // releaseStaleClaim drops a worker's claim and stops the worker, then keeps
 // the issue off the queue for the usual short pause after a release.
-func (s *Server) releaseStaleClaim(c claims.Claim, user, why string) error {
+func (s *Server) releaseStaleClaim(ctx context.Context, c claims.Claim, user, why string) error {
 	l := s.claimsLedger()
 	if l == nil {
 		return errors.New("issue claims are not enabled on this hive")
@@ -363,6 +376,10 @@ func (s *Server) releaseStaleClaim(c claims.Claim, user, why string) error {
 		h.bookReleaseCooldown(c.Repo, c.Issue)
 	}
 	s.AuditLog(user, "claim_release", claimReleaseAuditDetail(c, reason), "")
+	if s.deps.HookFire != nil {
+		s.deps.HookFire(ctx, hooks.Payload{Transition: hooks.TransitionIssueReleased, Repo: c.Repo, Actor: user,
+			Attrs: map[string]string{"issue": strconv.Itoa(c.Issue), "holder": c.Holder, "kind": string(c.Kind)}})
+	}
 	return nil
 }
 

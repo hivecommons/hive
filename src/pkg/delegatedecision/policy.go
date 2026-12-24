@@ -694,6 +694,17 @@ func OwnerOnly(in Input) bool {
 	return secretsRE.MatchString(in.headline())
 }
 
+// touchesSecurityRE is the wider net for TouchesSecurity: a mention, not an ask.
+var touchesSecurityRE = regexp.MustCompile(`(?i)\b(?:security|vulnerabilit(?:y|ies)|CVE-\d+|credentials?|secrets?)\b`)
+
+// TouchesSecurity reports an issue whose title, labels or opening lines so
+// much as name security or credentials. OwnerOnly parks an issue and so needs
+// an ask; this one only keeps the hive from moving an issue by itself.
+func TouchesSecurity(in Input) bool {
+	opening := in.headline() + "\n" + strings.Join(in.Labels, "\n") + "\n" + firstLines(in.Body, 12)
+	return OwnerOnly(in) || secretsRE.MatchString(opening) || touchesSecurityRE.MatchString(opening)
+}
+
 func firstLines(s string, n int) string {
 	lines := strings.Split(s, "\n")
 	if len(lines) > n {
