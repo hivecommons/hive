@@ -49,6 +49,9 @@ type sweepMemory struct {
 	// branches.
 	strictBasesMu sync.Mutex
 	strictBases   map[string]time.Time
+	// trainPR is the open train pull requests and their cooldowns
+	// (automerge_train_pull_request.go), under its own lock.
+	trainPR trainPRState
 }
 
 // sweepMemoryStateName is the name the memory is kept under on the client

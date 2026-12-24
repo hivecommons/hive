@@ -9,6 +9,7 @@
   const near = (a, b) => Math.abs(a - b) <= tolerance;
   const visible = el => el && el.getClientRects().length && getComputedStyle(el).display !== 'none';
   const rect = el => el.getBoundingClientRect();
+  const overflows = copy => [copy, ...copy.querySelectorAll('.ham-chevron-fit')].some(el => visible(el) && el.scrollHeight > rect(el).height + tolerance);
   const assert = (ok, label) => { if (!ok) failures.push(label); };
   const settleScroll = async (control, name) => {
     const maxFrames = 12;
@@ -247,6 +248,8 @@
       return lines * parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) +
         (border === undefined ? parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth) : border);
     };
+    // Words too long for the line are clamped, or give way to their short form
+    // (.ham-chevron-fit), which clips them itself.
     let rowLines = 0, expectedHeight = cellBudget(columns[0], 1, 2 * lineWidth);
     for (const cell of columns) {
       for (const copy of cell.querySelectorAll('.ham-chevron-copy, .cue-acting-cap')) {
@@ -260,7 +263,7 @@
     assert(near(Math.max(...heights), expectedHeight), name + 'chevron height is one text line + padding, not a two-line box: ' +
       JSON.stringify({ measured: Math.max(...heights), expected: expectedHeight }));
     coverage.singleLineRows++;
-    if (strip.querySelector('.ham-chevron-copy') && [...strip.querySelectorAll('.ham-chevron-copy')].some(c => visible(c) && c.scrollHeight > rect(c).height + tolerance)) coverage.clampedRows++;
+    if (strip.querySelector('.ham-chevron-copy') && [...strip.querySelectorAll('.ham-chevron-copy')].some(overflows)) coverage.clampedRows++;
     const ci = strip.querySelector('[data-track="ci"]');
     const review = strip.querySelector('[data-track="review"]');
     const current = columns.filter(cell => !cell.classList.contains('cap') &&
@@ -320,7 +323,7 @@
         const bounds = rect(copy);
         assert(style.whiteSpace === 'normal' && style.overflowWrap === 'anywhere', name + 'text wraps, including unbroken handles');
         assert(bounds.height <= lineHeight + tolerance, name + 'maximum one visible text line');
-        if (copy.scrollHeight > bounds.height + tolerance) coverage.wrapped++;
+        if (overflows(copy)) coverage.wrapped++;
         assert(bounds.left >= rect(cell).left + parseFloat(getComputedStyle(cell).paddingLeft) - tolerance, name + 'text clears the left chevron notch');
         assert(bounds.right <= rect(cell).right - parseFloat(getComputedStyle(cell).paddingRight) + tolerance, name + 'text clears the right chevron point');
         // Centred as before the two-line budget: the glyphs sit centred in

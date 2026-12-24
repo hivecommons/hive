@@ -2163,7 +2163,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			forkStalled := hadPrev && prevRec.AdoptionEscalated(obs.HeadSHA) &&
 				prevRec.AdoptEscalatedReason == stagelabels.LaneReasonAdoptionStalledPrefix+adoptStallForkRehomeRefused
 			if hadPrev && !prevRec.AdoptionLive(obs.HeadSHA) && prevRec.ForkRehomeRefused(obs.HeadSHA) &&
-				(verdict.Stage == stagelabels.ReturnedToContributor || forkStalled) {
+				stageengine.ForkEscalationApplies(verdict, forkStalled) {
 				// A fork PR the hive declined to adopt waits with its author
 				// for the 072 dwell, then goes to a person - unless the hive
 				// can move it itself (escalateUnadoptableFork supersedes it).
@@ -2726,7 +2726,17 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				adoptionRetry = true
 			}
 		}
-		if dup := mergeTrainDuplicateOf(obs.Reason); dup > 0 && (want.Stage == stagelabels.ReturnedToContributor || want.Stage == stagelabels.NeedsAuthor) {
+		dup := mergeTrainDuplicateOf(obs.Reason)
+		if dup == 0 && (want.Stage == stagelabels.ReturnedToContributor || want.Stage == stagelabels.NeedsAuthor) {
+			// The lane reason can predate the settlement: a red-CI loser
+			// was parked with check-failing before the duplicate-fix sweep
+			// resolved its pair, and the reason keeps saying that until the
+			// next lane pass records the duplicate-of hold. The sweep's
+			// superseded notice on the PR is the same verdict, read once
+			// per head (hivecommons/hive#26367, pluk 714).
+			dup = c.duplicateFixSupersededOnHead(ctx, obs)
+		}
+		if dup > 0 && (want.Stage == stagelabels.ReturnedToContributor || want.Stage == stagelabels.NeedsAuthor) {
 			// A duplicate held out of the merge queue
 			// (hivecommons/hive#15469) is parked with its author as
 			// superseded: no "fix your CI" nudge, no adoption — there is

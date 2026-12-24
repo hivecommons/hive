@@ -108,11 +108,7 @@ func BlockedSentence(repo string, w BlockedWait, now time.Time) string {
 func blockedRefsSentence(repo string, w BlockedWait) string {
 	names := make([]string, 0, len(w.Refs))
 	for _, r := range w.Refs {
-		if name := "#" + strconv.Itoa(r.Number); r.Repo == "" || strings.EqualFold(r.Repo, repo) {
-			names = append(names, name)
-		} else {
-			names = append(names, r.Repo+name)
-		}
+		names = append(names, r.From(repo))
 	}
 	if w.Chain && len(names) > 1 {
 		if len(names) > blockedSentenceMaxRefs {
@@ -171,5 +167,5 @@ func BlockedWaitOf(repo, body, reason string) BlockedWait {
 			return BlockedWait{Until: until}
 		}
 	}
-	return ReadBlockedWait(repo, body, nil)
+	return ReadBlockedWait(repo, body, nil, "")
 }

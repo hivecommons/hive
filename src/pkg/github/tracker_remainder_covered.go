@@ -144,3 +144,14 @@ func trackerCovered(items []trackerItem, explicit bool, body string) bool {
 	}
 	return true
 }
+
+// partialRemainderIsWork reports an issue the covered rest must not keep at
+// 040: a merged pull request covered part of it and it is no tracker
+// (RendersAsTracker). trackerSignal is wider than that definition (a `roadmap`
+// or `audit` label is enough), and the pull requests that reference an
+// ordinary issue are not the list of its work: hivecommons/crux#289 rested at
+// "PR in progress" with no pull request open. What is left goes back to the
+// workers, who say so when it is nothing.
+func partialRemainderIsWork(title string, labels []string, body string, children *IssueChildren) bool {
+	return issueHasLabel(labels, PartiallyAddressedLabel) && !RendersAsTracker(isTracker(title, labels, body), children)
+}

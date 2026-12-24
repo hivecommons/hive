@@ -78,6 +78,9 @@ var clientSetterAllowlist = map[string]string{
 		"startRequestRelays installs the merge train's last tested-tree check on whichever client " +
 		"the merge relay runs on, and every rebuilt client re-arms the relays (armRequestRelays), " +
 		"so the gate is reinstalled alongside the merge authorizer it guards (#26341)",
+	"SetOpenTrain": "not a hook: the merge engine records the open train pull request here. The engine's " +
+		"own session lives on the same client (SharedState), so a rebuilt client starts without both " +
+		"and the next lane pass reads the open train pull request back from GitHub (#26761)",
 	"SetSandboxSpoolRelays": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
 		"startRequestRelays installs the sandbox spool's issue authorizer and topic handler on whichever " +
 		"client the review relay (which drains the spool) runs on, and every rebuilt client re-arms the " +

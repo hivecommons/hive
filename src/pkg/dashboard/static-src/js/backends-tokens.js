@@ -53,8 +53,10 @@
     // (#18753) from Anthropic's models overview and the Claude Code
     // changelog: Fable 5.2, Fable 5.1, Haiku 5.5 and the `fable` alias.
     const CLAUDE_CLI_MODELS = [
+      { value: 'claude-opus-5-6', label: 'Opus 5.6' },
       { value: 'claude-opus-5-5', label: 'Opus 5.5' },
       { value: 'claude-opus-5', label: 'Opus 5' },
+      { value: 'claude-sonnet-5-6', label: 'Sonnet 5.6' },
       { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
       { value: 'claude-sonnet-5', label: 'Sonnet 5' },
       { value: 'claude-fable-5-2', label: 'Fable 5.2' },

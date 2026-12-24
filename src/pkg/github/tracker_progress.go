@@ -2,9 +2,20 @@ package github
 
 import "strings"
 
-// RendersAsTracker is the display-only tracker predicate, not a parent-close signal.
-func RendersAsTracker(isTracker bool, labels []string, progress *IssueChildren) bool {
-	return isTracker || progress != nil || issueHasLabel(labels, PartiallyAddressedLabel)
+// RendersAsTracker reports whether a row is a tracker: a list of work that no
+// agent is handed as one task. The definition, which every surface shares:
+//
+//   - IsTrackerIssue says so: a tracker label (`meta-tracker`, `tracker`,
+//     `tracking`, `epic`), a title that names the issue a tracker, a task list
+//     of trackerTaskListMin or more issue links, or the Spek umbrella marker; or
+//   - it has child issues: GitHub sub-issues, recorded children or that same
+//     task list (progress).
+//
+// A merged pull request that covered part of an issue
+// (hive/partially-addressed) does not make it one: what is left is ordinary
+// work (hivecommons/hive#26711). It is not a parent-close signal.
+func RendersAsTracker(isTracker bool, progress *IssueChildren) bool {
+	return isTracker || progress != nil
 }
 
 // TrackerTaskProgress counts issue-delegating checklist entries, not ordinary

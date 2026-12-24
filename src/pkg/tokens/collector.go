@@ -251,6 +251,9 @@ type Diagnostics struct {
 	LastCodexScanError   string `json:"last_codex_scan_error,omitempty"`
 	LastSandboxScanError string `json:"last_sandbox_scan_error,omitempty"`
 	LiveCaptureEnabled   bool   `json:"live_capture_enabled,omitempty"`
+	// SourceDiff is the last report-only ccusage parallel run (#26111 stage 3);
+	// nil unless tokens.source runs it. It changes no total.
+	SourceDiff *SourceDiffReport `json:"source_diff,omitempty"`
 }
 
 const (
@@ -314,6 +317,9 @@ type Collector struct {
 	// reads the live /data/token-summary.json on a hive host and tests see
 	// production data instead of a clean initial state (#4585).
 	loadOnce sync.Once
+
+	// diff is the report-only ccusage parallel run (source_diff.go).
+	diff sourceDiffState
 }
 
 func NewCollector(sessionsDir string, logger *slog.Logger) *Collector {
@@ -610,6 +616,7 @@ func (c *Collector) scan() {
 	c.mu.Unlock()
 
 	c.saveSnapshot(agg)
+	c.maybeRunSourceDiff(agg)
 }
 
 // noteClaudeTreeErr logs a Claude session tree's scan error when it differs
@@ -635,8 +642,10 @@ func (c *Collector) noteClaudeTreeErr(dir string, err error) {
 
 func (c *Collector) Diagnostics() Diagnostics {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.diagnostics
+	d := c.diagnostics
+	c.mu.RUnlock()
+	d.SourceDiff = c.SourceDiff()
+	return d
 }
 
 func (c *Collector) Summary() *AggregateSummary {

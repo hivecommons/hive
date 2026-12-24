@@ -155,6 +155,11 @@ type ContributorLimitWindow struct {
 	PctRemaining int    `json:"pct_remaining"`
 	ResetEpoch   int64  `json:"reset_epoch,omitempty"`
 	ResetsAt     string `json:"resets_at,omitempty"`
+	// Scope is {"model": <name>} on a window that limits one model only, as the
+	// provider names it ("Fable", "gpt-5.6-luna"). Absent on an account-wide
+	// window. The relay leaves out a window for a model it does not run
+	// (hivecommons/hive#26660).
+	Scope map[string]string `json:"scope,omitempty"`
 }
 
 // ContributorReading is the JSON document bin/contributor-relay.js reads. The
@@ -239,6 +244,9 @@ func contributorLimitWindows(windows []LimitWindow) []ContributorLimitWindow {
 		if !w.ResetAt.IsZero() {
 			lw.ResetEpoch = w.ResetAt.UnixMilli()
 			lw.ResetsAt = w.ResetAt.UTC().Format(time.RFC3339)
+		}
+		if model := w.Scope[codexScopeModelKey]; model != "" {
+			lw.Scope = map[string]string{codexScopeModelKey: model}
 		}
 		limits = append(limits, lw)
 	}

@@ -1,0 +1,1 @@
+- A closed or merged item opened in the delegated-decision preview is now logged at info instead of warn, so the expected not-open answer no longer raises a runtime self-report (#26746).

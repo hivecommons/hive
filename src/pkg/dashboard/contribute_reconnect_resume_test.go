@@ -155,7 +155,7 @@ func TestReconnectResume_RenewalPreservesTheMatchTuple(t *testing.T) {
 	before := *hub.leaseForLocked("c-fence", "ct-fence")
 	hub.leaseMu.Unlock()
 
-	renewedAt := now.Add(20 * time.Minute)
+	renewedAt := now.Add(12 * time.Minute)
 	hub.renewLease("c-fence", "ct-fence", renewedAt)
 
 	hub.leaseMu.Lock()

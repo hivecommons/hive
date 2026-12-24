@@ -40,6 +40,7 @@
       // option carries the filer's name; this is the fallback and the
       // confirmation-settings name.
       'decide:release-filed-for-help': 'Let the filer work on it',
+      'decide:give-back-to-agents': 'Give it back to agents',
       'open:filed-for-help-setting': 'Release such issues after a wait…',
       'wf-dispatch': 'Send to agent',
       // Both decision ids are the one adopt offer; they share the one word
@@ -592,6 +593,19 @@
       const after = pr ? ' The merge gate then stops holding ' + stageTrackerRefOf(it) + ' for it on its next pass.' : ' ' + filer + ' may claim it on its next pass.';
       return { title: 'Let ' + filer + ' work on this', message: 'Remove the filed-for-help marker from ' + issue + ' as ' + who + '? ' + filer + ' filed it without --claim, which kept ' + filer + ' off it. A note naming you is posted on the issue.' + after, confirmLabel: 'Let ' + filer + ' work on it' };
     }
+    // Pure: the confirm of "Give it back to agents"
+    // (hivecommons/hive#26501): the churn hold lifts — `hive:
+    // churn-triaged` is applied and a note naming the operator is posted —
+    // so the hive offers the issue to agents again on its next pass. The
+    // alternative, Close, is wrong whenever work is left.
+    function stageTrackerGiveBackConfirm(items, who) {
+      const list = (items || []).filter(Boolean);
+      const refs = list.map(stageTrackerRefOf).join(', ');
+      if (list.length > 1) {
+        return { title: 'Give these back to agents (' + list.length + ')', message: 'Lift the churn hold from ' + refs + ' as ' + who + '? Several pull requests already merged or closed on each, so the hive withholds them until a maintainer says what is left. `hive: churn-triaged` is applied to each and a note naming you is posted; the hive offers each to agents again on its next pass.', confirmLabel: 'Give them back to agents' };
+      }
+      return { title: 'Give it back to agents', message: 'Lift the churn hold from ' + refs + ' as ' + who + '? Several pull requests already merged or closed on it, so the hive withholds it until a maintainer says what is left. `hive: churn-triaged` is applied and a note naming you is posted; the hive offers it to agents again on its next pass.', confirmLabel: 'Give it back to agents' };
+    }
     /* ---- The viewer's own PR watches (hivecommons/hive#25219) ------------
        A watch is per operator, so it never rides the shared
        /api/stage-tracker body: the SPA loads GET /api/pr-follow once for
@@ -697,17 +711,23 @@
       if (!url) return '';
       return /\/pull\/\d+\/?$/.test(url) ? url.replace(/\/$/, '') + '/files' : url;
     }
-    // Pure: an owner's "Release claim…" on an issue whose claim the ledger
-    // holds (hivecommons/hive#24823). It releases whoever holds it, with a
-    // reason, through DELETE /api/claims with force, the request `hivectl
-    // unclaim --force` sends. Owners only: nobody else sees it, and the
-    // endpoint refuses a forced release from anyone else.
+    // Pure: "Release claim…" (hivecommons/hive#24823), through DELETE
+    // /api/claims with force, the request `hivectl unclaim --force` sends. It
+    // follows that endpoint's bar: a hive owner releases anybody's claim, a
+    // person their own, and only a claim the hive's ledger holds. A row at
+    // Claimed always lists it, greyed with the reason when it is not on offer;
+    // elsewhere it is an owner's alone.
     function stageTrackerClaimReleaseAction(item, ctx) {
       const c = item && item.claimant;
-      if (!ctx || !ctx.owner || ctx.authPending || !item || item.kind !== 'issue' || !c || c.source !== 'claim-ledger') return null;
-      if (String(item.state || '').toLowerCase() === 'closed') return null;
+      if (!ctx || !item || item.kind !== 'issue' || !c || String(item.state || '').toLowerCase() === 'closed') return null;
+      const ledger = c.source === 'claim-ledger';
+      const owner = !!ctx.owner && !ctx.authPending;
+      const claimed = !!item.simple && item.simple.stage === 'Claimed';
+      if (!claimed && !(owner && ledger)) return null;
       const who = c.login || c.agent || c.session || c.kind || 'its holder';
-      return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: true, why: '' };
+      const mine = !ctx.authPending && !!ctx.login && c.kind === 'person' && String(ctx.login).toLowerCase() === String(c.login || '').toLowerCase();
+      const why = owner || mine ? (ledger ? '' : 'The hive did not record this claim: ' + (c.source === 'assignee' || c.source === 'claim-comment' ? 'take ' + who + ' off the issue on GitHub' : 'it ends when ' + who + ' stops working on the issue')) : ctx.user && !ctx.authPending ? 'Needs the owner role' : STAGE_TRACKER_WHY_WRITE;
+      return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: !why, why };
     }
     function stageTrackerRowActions(item, ctx) {
       ctx = ctx || {};
@@ -2984,6 +3004,8 @@
           return (await stageTrackerAsk(id, 'confirm', { title: 'Close advisory', message: stageTrackerAdvisoryCloseMessage(items, refs, who), confirmLabel: 'Close' })) ? {} : null;
         case 'decide:release-filed-for-help':
           return (await stageTrackerAsk(id, 'confirm', stageTrackerFiledForHelpReleaseConfirm(items, who))) ? {} : null;
+        case 'decide:give-back-to-agents':
+          return (await stageTrackerAsk(id, 'confirm', stageTrackerGiveBackConfirm(items, who))) ? {} : null;
         case 'decide:close-deferred': {
           const v = await stageTrackerAsk(id, 'prompt', { title: 'Close deferred PR', label: stageTrackerDeferralCloseMessage(items, refs, who) + ' Comment (optional):', placeholder: 'Why this is closed', confirmLabel: 'Close', danger: true });
           return v == null ? null : { comment: v };
@@ -3011,8 +3033,12 @@
           // The reason is required and recorded in the claim ledger comment
           // and the audit log, so this prompt is never skipped; its
           // confirm button is the confirmation.
-          const holders = items.map(it => { const c = it.claimant || {}; return c.login || c.agent || c.session || c.kind || 'its holder'; });
-          const v = await hivePrompt({ title: 'Release claim — ' + refs, label: 'Release the claim ' + holders.join(', ') + ' holds on ' + refs + ' as ' + who + '? The issue becomes free for the next pass, and the claim ledger comment and the audit log record your reason. Reason', placeholder: 'e.g. the work merged in another PR', confirmLabel: 'Release claim', danger: true, validate: x => String(x || '').trim() ? true : 'A reason is required to release a claim.' });
+          const holders = items.map(it => {
+            const c = it.claimant || {};
+            const f = typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(it, Date.now()) : null;
+            return f ? f.who + ' (' + f.kind + ')' + (f.age && f.age !== 'now' ? ', held for ' + f.age + ',' : '') : c.login || c.agent || c.session || c.kind || 'its holder';
+          });
+          const v = await hivePrompt({ title: 'Release claim — ' + refs, label: 'Release the claim of ' + holders.join(' and ') + ' on ' + refs + ' as ' + who + '? The issue becomes free for the next pass, and the claim ledger comment and the audit log record your reason. Reason', placeholder: 'e.g. the work merged in another PR', confirmLabel: 'Release claim', danger: true, validate: x => String(x || '').trim() ? true : 'A reason is required to release a claim.' });
           if (v == null) return null;
           const reason = String(typeof v === 'object' ? v.value : v).trim();
           return reason ? { comment: reason } : null;
@@ -3132,7 +3158,7 @@
     const STAGE_TRACKER_ACTING_CAPTIONS = {
       'hold': 'Holding…', 'release': 'Releasing hold…', 'watch': 'Watching…', 'unwatch': 'Unwatching…', 'sha-waive': 'Waiving SHA requirement…', 'sha-restore': 'Restoring SHA requirement…', 'retry': 'Re-evaluating…', 'wf-dispatch': 'Sending to the agent…', 'needs-human': 'Marking needs-human…', 'accept-triage': 'Accepting triage…', 'claim:release': 'Releasing claim…',
       'blocker:handoff': 'Handing to workflows lane…', 'blocker:recheck': 'Checking App permissions…', 'blocker:close-partial': 'Closing as partial…',
-      'decide:delegate': 'Hive deciding…', 'decide:delegate:preview': 'Asking the hive…', 'decide:delegate-all': 'Hive deciding each PR…', 'decide:delegate:rerun': 'Hive deciding again…', 'decide:approve': 'Approving…', 'decide:direction': 'Recording direction…', 'decide:close-superseded': 'Closing…', 'decide:close-wontfix': 'Closing…', 'decide:close-read': 'Closing…', 'decide:close-deferred': 'Closing…', 'decide:close-issue': 'Closing…', 'decide:release-filed-for-help': 'Handing back to its filer…',
+      'decide:delegate': 'Hive deciding…', 'decide:delegate:preview': 'Asking the hive…', 'decide:delegate-all': 'Hive deciding each PR…', 'decide:delegate:rerun': 'Hive deciding again…', 'decide:approve': 'Approving…', 'decide:direction': 'Recording direction…', 'decide:close-superseded': 'Closing…', 'decide:close-wontfix': 'Closing…', 'decide:close-read': 'Closing…', 'decide:close-deferred': 'Closing…', 'decide:close-issue': 'Closing…', 'decide:release-filed-for-help': 'Handing back to its filer…', 'decide:give-back-to-agents': 'Giving it back to agents…',
       'decide:merge-now': 'Merging…', 'decide:queue-merge': 'Recording approval…',
       'decide:adopt': 'Adopting…', 'decide:adopt-now': 'Adopting now…', 'decide:reroute': 'Rerouting…', 'decide:release-queue': 'Releasing to the queue…',
       'gate:decide': 'Sending your decision…', 'gate:request-changes': 'Requesting changes…', 'gate:confirm-sentinel': 'Confirming safe…',
@@ -3140,7 +3166,7 @@
     const STAGE_TRACKER_ACTION_WORDS = {
       adopted: 'adopted', approved: 'approved', dispatched: 'sent to its agent', recommended: 'recommendation only', closed: 'closed', directed: 'direction recorded', refused: 'refused', 'decided-each': 'decided per PR',
       merged: 'merged', 'queued-for-merge': 'queued for merge — hive merges it on its next pass once CI is green', [STAGE_TRACKER_ACTION_REBASE_QUEUED]: 'rebase queued, merge to follow',
-      held: 'held', released: 'hold released', watched: 'watching', unwatched: 'no longer watching', 'released-to-queue': 'released to the fix queue (unclaimed)', 'sha-waived': 'SHA requirement waived', 'sha-restored': 'SHA requirement restored', 'sentinel-confirmed': 'sentinel confirmed safe', rescanned: 'rescanned', 'triage-accepted': 'triage accepted', 'needs-human': 'marked needs-human', rerouted: 'rerouted', [STAGE_TRACKER_ACTION_NOOP]: 'no change',
+      held: 'held', released: 'hold released', watched: 'watching', unwatched: 'no longer watching', 'released-to-queue': 'released to the fix queue (unclaimed)', 'sha-waived': 'SHA requirement waived', 'sha-restored': 'SHA requirement restored', 'sentinel-confirmed': 'sentinel confirmed safe', rescanned: 'rescanned', 'triage-accepted': 'triage accepted', 'needs-human': 'marked needs-human', rerouted: 'rerouted', 'given-back-to-agents': 'given back to agents', [STAGE_TRACKER_ACTION_NOOP]: 'no change',
       [STAGE_TRACKER_ACTION_NO_EFFECT]: 'no effect yet', 'released-to-filer': 'released to its filer',
     };
     // Once the server has answered, a terminal action's caption says so
@@ -3153,7 +3179,7 @@
     }
     // The ledger name of a row action id (the inverse of the badge's
     // STAGE_TRACKER_ACTED_OPTION_ID), for a failure noted on the client.
-    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', watch: 'watch', unwatch: 'unwatch', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
+    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'decide:give-back-to-agents': 'give-back-to-agents', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', watch: 'watch', unwatch: 'unwatch', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
     // A failed or refused action is noted on the row at once, so the
     // history badge turns red and its hover's first line names the reason
     // — the server's ledger only sees 5xx and refused answers, and a
@@ -3436,7 +3462,7 @@
           if (capEl && capEl.parentNode !== host) { capEl.remove(); capEl = null; }
           if (host && !capEl) { capEl = document.createElement('span'); capEl.className = 'cue-acting-cap'; capEl.setAttribute('role', 'status'); const sp = document.createElement('span'); sp.className = 'toast-spinner cue-acting-spin'; capEl.appendChild(sp); capEl.appendChild(document.createTextNode('')); host.appendChild(capEl); }
           if (actingHover && host && host !== strip) actingHover([host], cap);
-          if (capEl) { capEl.lastChild.nodeValue = cap; if (!actingHover) capEl.title = cap; capEl.setAttribute('aria-label', cap); capEl.setAttribute('tabindex', '0'); }
+          if (capEl) { capEl.lastChild.nodeValue = cap; capEl.setAttribute('data-short', (typeof stageTrackerChevronShort === 'function' && stageTrackerChevronShort(cap)) || cap); if (!actingHover) capEl.title = cap; capEl.setAttribute('aria-label', cap); capEl.setAttribute('tabindex', '0'); }
         } else {
           n.classList.remove('cue-acting');
           if (capEl) capEl.remove();
@@ -3614,6 +3640,15 @@
         // (stageTrackerLeadActions). A stuck filed-for-help issue sits at
         // 010 with no decision target, so the generic decide:* mapping
         // below found nothing to act on (hivecommons/hive#25435).
+        const seen = {};
+        items = items.map(it => { const dec = stageTrackerServerOption(it, id) ? stageTrackerDecisionOf(it) : null; return dec ? dec.item : null; })
+          .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+        if (!items.length) { stageTrackerNothingToActOn(id, rows); return { toasts: [], pending: [] }; }
+      } else if (id === 'decide:give-back-to-agents') {
+        // "Give it back to agents" acts on the churn-withheld issue whose
+        // decision card offers it (hivecommons/hive#26501): like a stuck
+        // filed-for-help issue it sits at 010 with no parked PR, so the
+        // generic decide:* mapping finds nothing to act on.
         const seen = {};
         items = items.map(it => { const dec = stageTrackerServerOption(it, id) ? stageTrackerDecisionOf(it) : null; return dec ? dec.item : null; })
           .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));

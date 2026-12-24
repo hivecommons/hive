@@ -19,8 +19,9 @@ import (
 const stageTrackerActingHideRule = `.cue-acting > .ham-strip-row > .ham-strip > .ham-seg.active:not(.cap) > :not(.cue-acting-cap) { display: none; }`
 
 // stageTrackerActingPlateRule is the plate: page surface under page text,
-// above the stripes and the pulse overlay, wrapping within two lines.
-const stageTrackerActingPlateRule = `.ham-seg.active > .cue-acting-cap { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-chevron-text-lines); line-clamp: var(--ham-chevron-text-lines); position: relative; z-index: 1; margin-left: 0; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); font-weight: var(--fw-medium); line-height: var(--ham-chevron-line-height); overflow: hidden; white-space: normal; overflow-wrap: anywhere; }`
+// above the stripes and the pulse overlay, one line, whose short form (data-short)
+// shows when the caption does not fit.
+const stageTrackerActingPlateRule = `.ham-seg.active > .cue-acting-cap { display: inline-flex; flex-wrap: wrap; align-content: flex-start; gap: 0; height: calc(var(--ham-chevron-line-height) * 1em); position: relative; z-index: 1; margin-left: 0; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); font-weight: var(--fw-medium); line-height: var(--ham-chevron-line-height); overflow: hidden; white-space: nowrap; }`
 
 // wcagMinContrastAA is the WCAG 2.x AA ratio for normal text.
 const wcagMinContrastAA = 4.5

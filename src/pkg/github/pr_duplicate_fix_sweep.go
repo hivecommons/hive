@@ -310,6 +310,72 @@ func duplicateFixEscalationKeeper(body string) int {
 	return 0
 }
 
+// DuplicateFixSupersededBy reports the keeper PR the duplicate-fix sweep's
+// superseded notice on owner/repo#number named: superseded is true only
+// when one of the hive's own accounts posted the sweep's marker there AND
+// the notice is a superseded flavour — every flavour opens with
+// "Superseded by #<keeper>", while the escalation flavour announces no
+// keeper and parks the pair for the owner, so it settles nothing here. The
+// merge train's claim-conflict gate and the 07x interrupt guard read it so
+// a pair the sweep already settled is not re-decided
+// (hivecommons/hive#26367): the settled keeper is admitted rather than
+// parked behind its own loser, and the settled loser is held out behind
+// its keeper — parked with its author, out of review and branch refresh —
+// instead of waiting on a person at 085.
+//
+// The notice gets the same two refusals finishAnnouncedDuplicateFixClose
+// already applies before it may direct a close, because this read directs
+// the stronger merge path: a hive that cannot name its own accounts leaves
+// the pair unsettled rather than act on a notice it cannot attribute (the
+// legacy any-author fallback of markerAuthorTrusted must not let one
+// untrusted comment park a PR out of review and admit its rival past the
+// 085 gate), and the keeper is re-read from the forge before its name
+// parks anything — one that closed without merging since the announcement
+// may have been the wrong pick, and the loser may be the issue's only
+// remaining fix. The refusal and void paths log only when the Client carries
+// a logger: the automerge Engine's transport is built logger-less in tests
+// (newAutoMergeSweepClient passes nil, as every automerge harness does), and
+// a refused settlement must settle nothing without taking the process down.
+func (c *Client) DuplicateFixSupersededBy(ctx context.Context, owner, repo string, number int) (keeper int, superseded bool, err error) {
+	if c == nil {
+		return 0, false, nil
+	}
+	notice, err := c.findDuplicateFixComment(ctx, owner, repo, number)
+	if err != nil {
+		return 0, false, err
+	}
+	if notice == nil {
+		return 0, false, nil
+	}
+	if !c.knowsOwnAccounts() || !c.isHiveAccount(notice.GetUser()) {
+		if c.logger != nil {
+			c.logger.Info("duplicate-fix settlement: notice authorship not verified against the hive's own accounts, settling nothing",
+				slog.String("repo", owner+"/"+repo), slog.Int("pr", number))
+		}
+		return 0, false, nil
+	}
+	keeper = duplicateFixAnnouncedKeeper(notice.GetBody())
+	if keeper <= 0 {
+		return 0, false, nil
+	}
+	keeperPR, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repo, keeper)
+	if err != nil {
+		if c.logger != nil {
+			c.logger.Warn("duplicate-fix settlement: could not read the named keeper, settling nothing",
+				slog.String("repo", owner+"/"+repo), slog.Int("pr", number), slog.Int("keeper", keeper), slog.String("error", err.Error()))
+		}
+		return 0, false, nil
+	}
+	if keeperPR != nil && !strings.EqualFold(keeperPR.GetState(), "open") {
+		if c.logger != nil {
+			c.logger.Info("duplicate-fix settlement: the named keeper is no longer open, settling nothing",
+				slog.String("repo", owner+"/"+repo), slog.Int("pr", number), slog.Int("keeper", keeper))
+		}
+		return 0, false, nil
+	}
+	return keeper, true, nil
+}
+
 // duplicateFixSupersededByRe reads the keeper PR number out of any
 // superseded notice ("Superseded by #<n>", every flavour's opening).
 var duplicateFixSupersededByRe = regexp.MustCompile(`Superseded by #(\d+)`)
