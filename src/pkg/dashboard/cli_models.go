@@ -273,8 +273,9 @@ func setCopilotSDKHelperPathForTest(t interface {
 // claude-sonnet-5-5 added per the Claude Code 2.1.284 changelog (#9804).
 // Refreshed 2026-11-17 (#18753) from Anthropic's models overview and the
 // Claude Code changelog: claude-fable-5-2 (2.1.321), claude-fable-5-1
-// (2.1.257), claude-haiku-5-5 (2.1.293) and the bare `fable` alias, all
-// accepted by the pinned 2.1.326. Keep it in sync with CLAUDE_CLI_MODELS in
+// (2.1.257), claude-haiku-5-5 (2.1.293) and the bare `fable` alias.
+// claude-opus-5-6 and claude-sonnet-5-6 added 2026-12-24 (#26767), first
+// accepted by the pinned 2.1.357. Keep it in sync with CLAUDE_CLI_MODELS in
 // static/index.html. Both the canonical ids AND the bare aliases the CLI
 // accepts are included.
 var claudeStaticModels = []string{
@@ -534,7 +535,7 @@ var geminiStaticModels = []string{
 }
 
 // claudePinnedCLIModels is the closed model set accepted by the Claude Code
-// version pinned in src/Dockerfile (2.1.326 as of #18753). The Anthropic
+// version pinned in src/Dockerfile (2.1.357 as of #26638). The Anthropic
 // account catalog can list models that the installed CLI refuses with
 // "version X or newer is required"; intersecting live and fallback lists with
 // this set keeps the dashboard from offering a value this image cannot launch
