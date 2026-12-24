@@ -165,7 +165,7 @@ func TestPlanClaimConflictsUnreadableOrUnattributedSettlementKeepsHold(t *testin
 			"so the hive is asking the owner to pick rather than closing either.",
 		"user": map[string]any{"login": testHiveAppBotLogin, "type": "Bot"},
 	}
-	plan = setUp(map[int][]map[string]any{15793: {escalation}})
+	plan = setUp(map[int][]map[string]any{15793: {escalation}}, false)
 	if h, held := plan.claimConflictOf(15793); !held || h.Other != 15783 {
 		t.Fatalf("an escalation notice settles nothing: %+v held=%v", h, held)
 	}
@@ -174,7 +174,7 @@ func TestPlanClaimConflictsUnreadableOrUnattributedSettlementKeepsHold(t *testin
 		"body": hgithub.RenderDuplicateFixRelayComment(15783, 15773),
 		"user": map[string]any{"login": "mallory", "type": "User"},
 	}
-	plan = setUp(map[int][]map[string]any{15793: {forged}})
+	plan = setUp(map[int][]map[string]any{15793: {forged}}, false)
 	if h, held := plan.claimConflictOf(15793); !held || h.Other != 15783 {
 		t.Fatalf("a forged marker must not settle the pair: %+v held=%v", h, held)
 	}
