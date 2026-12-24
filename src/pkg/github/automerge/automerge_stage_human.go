@@ -239,7 +239,11 @@ var humanConflictReasons = map[string]bool{"conflicting": true, "not-mergeable":
 
 // humanConflict reports a head that does not merge cleanly. The stage reason
 // is what classifyStage chose; for a hive or clanker PR a decision-requested
-// verdict outranks the conflict (hivecommons/hive#14607). A person's own PR
+// verdict used to outrank the conflict (hivecommons/hive#14607), but since
+// hivecommons/hive#26482 a conflict the classifier can spell outranks the
+// pending decision, so what still hides a conflict behind the decision
+// reason is one the classifier could not spell (the gated path's cached
+// dirty state, automerge_stage_gated_conflict.go). A person's own PR
 // is different: the conflict is theirs to fix, so the lane's own reason
 // (kept in LaneReason) still counts (hivecommons/hive#15202).
 func humanConflict(obs stageObservation) bool {

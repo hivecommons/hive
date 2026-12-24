@@ -584,6 +584,11 @@ func (s *HubServer) registerSaaSRoutes() {
 	// Admin-gated: the readings expose subscription usage of the operators'
 	// accounts.
 	s.mux.HandleFunc("GET /api/saas/admin/fleet-headroom", s.requireAdmin(s.handleFleetHeadroom))
+	// GitHub App installation budget pressure (hivecommons/hive#26148, RFC
+	// #5691 slice 3): the spokes' reported installation rate-limit readings
+	// aggregated by App/installation ID. Admin-gated for the same reason as
+	// fleet-headroom: the readings expose the operators' installation usage.
+	s.mux.HandleFunc("GET /api/saas/admin/fleet-app-budget", s.requireAdmin(s.handleFleetAppBudget))
 	// The effective LFX Insights project set and where each entry came from
 	// (affiliation_lfx_projects.go, #20968). Admin-only: it names the
 	// fleet's public repos that matched.
