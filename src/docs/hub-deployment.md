@@ -813,6 +813,8 @@ The hub now compares those lists and reports any repo claimed by more than one s
 
 - A **warning** fleet alert (`repo-overlap`) is raised on *both* hives in the pair, naming the other spoke and the shared repos. Either operator can act, and alerting on only one would read as that hive being at fault rather than the pair being ambiguous.
 
+What tells you which spoke of the pair *should* keep the repo is its **charter** ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 1): the one-line `project.charter` scope statement in each spoke's config, shown beside the hive in the fleet view. A hub operator who needs to settle the overlap can re-scope or retire a charter fleet-side (`PUT`/`DELETE` on `/api/saas/hives/{id}/charter`) without waiting for a spoke redeploy; the endpoints are listed in the [hub SaaS API reference](api-reference/hub-saas.md).
+
 Matching is deliberate about what counts as the same repo, because two spokes are configured separately and so are the pair most likely to spell one repo differently:
 
 | Compared | Rule |

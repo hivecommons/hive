@@ -54,6 +54,9 @@ on:
       - 'src/scripts/check-security-docs-rot.sh'
       - 'src/scripts/check-api-reference-citations.sh'
       - 'src/scripts/test-check-api-reference-citations.sh'
+      - 'src/scripts/check-roadmap-lines.sh'
+      - 'src/scripts/test-check-roadmap-lines.sh'
+      - '.github/release-lines.yml'
       - 'src/pkg/dashboard/**'
       - 'src/pkg/hub/**'
       - '.github/workflows/**'
@@ -79,6 +82,9 @@ on:
       - 'src/scripts/check-security-docs-rot.sh'
       - 'src/scripts/check-api-reference-citations.sh'
       - 'src/scripts/test-check-api-reference-citations.sh'
+      - 'src/scripts/check-roadmap-lines.sh'
+      - 'src/scripts/test-check-roadmap-lines.sh'
+      - '.github/release-lines.yml'
       - 'src/pkg/dashboard/**'
       - 'src/pkg/hub/**'
       - '.github/workflows/**'
@@ -175,3 +181,36 @@ jobs:
       # exactly the links that are broken in production (#5309).
       - name: Check wiki vault links against the deployed flat layout
         run: python3 src/scripts/check-docs-links.py src/deploy/data/wiki --vault-root
+
+  # The operator line-status tables in src/docs/roadmap.md and ROADMAP.md are
+  # asserted against .github/release-lines.yml and docker.yml's channel rows
+  # (#26017). The same drift was hand-fixed four times (#8167, #7599, #8251,
+  # #22896) with nothing red; after the 2026-12-11 re-cut the docs-tree table
+  # told operators `stable` followed v5 while the channels had moved to v6.
+  # This turns the next release-line cut that forgets the docs into a build
+  # failure instead of a stale-docs incident.
+  #
+  # DEFAULT BRANCH ONLY, deliberately. The published operator roadmap is the
+  # default branch's, and the older lines (v5) carry their own older roadmap
+  # text and manifest; running the gate there would go red on state this
+  # repository has chosen not to reconcile on that branch. The condition
+  # compares against repository.default_branch rather than naming `v6`, so a
+  # future re-cut does not have to edit it.
+  roadmap-lines:
+    name: roadmap line status matches release config
+    if: >-
+      github.event_name == 'push' && github.ref_name == github.event.repository.default_branch ||
+      github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Self-test first: it proves the checker still FAILS on every drift
+      # class it exists for, so the step below cannot pass for the wrong
+      # reason (a checker that quietly stopped detecting anything).
+      - name: Self-test the roadmap drift checker
+        run: bash src/scripts/test-check-roadmap-lines.sh
+
+      - name: Check roadmap line status against the release configuration
+        run: bash src/scripts/check-roadmap-lines.sh

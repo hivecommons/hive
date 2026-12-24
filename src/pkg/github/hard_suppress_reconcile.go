@@ -253,7 +253,7 @@ func (c *Client) hardSuppressLiftReason(ctx context.Context, owner, repo string,
 // counts as marked: a cross-reference cannot settle it.
 func (scan blockedSweepScan) namedBlockers(body string) ([]blockedOnRef, bool) {
 	switch {
-	case scan.owner || scan.artifact != "":
+	case scan.owner || scan.outside || scan.artifact != "":
 		return nil, true
 	case len(scan.refs) > 0:
 		return scan.refs, true
@@ -261,7 +261,7 @@ func (scan blockedSweepScan) namedBlockers(body string) ([]blockedOnRef, bool) {
 		return []blockedOnRef{{repo: scan.prRepo, number: scan.pr, issue: scan.issue}}, true
 	}
 	refs := parseBlockedOnRefs(body)
-	return refs, len(refs) > 0 || blockedOwnerMarkerRE.MatchString(body) || blockedArtifactMarkerRE.MatchString(body)
+	return refs, len(refs) > 0 || blockedOwnerMarkerRE.MatchString(body) || blockedArtifactMarkerRE.MatchString(body) || blockedOutsideMarkerRE.MatchString(body)
 }
 
 // blockersAllClosed returns the "owner/repo#N" refs of the issue's native

@@ -47,6 +47,22 @@ type ClaimsConfig struct {
 	// negative turns the reaper off. Human and agent claims are never
 	// reaped.
 	LivenessGraceS int `yaml:"liveness_grace_s,omitempty" json:"liveness_grace_s,omitempty"`
+	// NoEvidenceReleaseS is how long, in seconds, a relay contributor's
+	// issue claim may be kept alive by its holder's presence alone — the
+	// connection is live, its current task IS the item, the lease keeps
+	// renewing on task_progress — while NOTHING on the item shows work: no
+	// pull request behind the claim, no open pull request by the holder
+	// covering the issue. A relay that parks an issue for hours of empty
+	// progress pings keeps every other producer off it, which is the
+	// failure this window bounds (hivecommons/hive#26491: a scanner
+	// worker's claim on an alert issue was renewed for 20 hours with no
+	// branch, no PR and no comment). Past the window the claim is released
+	// and the item enters the reclaim cooldown for that holder, exactly as
+	// for a task the wedged-task backstop reclaimed. The clock runs from
+	// the claim's ClaimedAt, which a renewal does not move, so pinging
+	// cannot reset it; evidence (a pull request) lifts the rule for good.
+	// 0 → DefaultClaimNoEvidenceRelease (2h); negative turns the rule off.
+	NoEvidenceReleaseS int `yaml:"no_evidence_release_s,omitempty" json:"no_evidence_release_s,omitempty"`
 	// Comment posts claim / takeover / release comments on the GitHub issue.
 	// Nil defaults to on when claims are enabled.
 	Comment *bool `yaml:"comment,omitempty" json:"comment,omitempty"`
@@ -132,6 +148,28 @@ const DefaultContributorGrace = 15 * time.Minute
 // the whole point is to free an issue long before an abandoned claim lapses,
 // while still never touching a holder that is merely reconnecting.
 const DefaultClaimLivenessGrace = 5 * time.Minute
+
+// DefaultClaimNoEvidenceRelease is the no_evidence_release_s default: two
+// hours. It is deliberately far longer than any legitimate quiet stretch at
+// the START of a task (reading the repository, planning) and than the
+// 30-minute lease window itself: the rule exists for the claim that is kept
+// alive by presence alone across many task lifetimes, not for a worker that
+// has not pushed yet. An operator whose relays legitimately run longer
+// before their first push raises it; the evidence (a pull request) lifts the
+// rule entirely.
+const DefaultClaimNoEvidenceRelease = 2 * time.Hour
+
+// EffectiveNoEvidenceRelease returns no_evidence_release_s with the default
+// applied; 0 means the rule is off.
+func (c ClaimsConfig) EffectiveNoEvidenceRelease() time.Duration {
+	switch {
+	case c.NoEvidenceReleaseS < 0:
+		return 0
+	case c.NoEvidenceReleaseS == 0:
+		return DefaultClaimNoEvidenceRelease
+	}
+	return time.Duration(c.NoEvidenceReleaseS) * time.Second
+}
 
 // EffectiveContributorGrace returns contributor_grace_s with the default
 // applied; 0 means the grace is off.

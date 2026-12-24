@@ -1808,6 +1808,15 @@
     .ham-simple .ham-seg.active { animation: none; }
     .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
     .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    /* Is somebody on it? (tracker-work-mark.js) A filled dot or a struck
+       hollow ring on the lit PR in progress chevron, on its own plate. The
+       shapes are CSS (no hand-written chart markup; svg_ratchet_test.go):
+       ::before is the dot or the ring, ::after the idle ring's strike. */
+    .ham-work-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; box-sizing: border-box; width: 14px; height: 14px; margin-left: var(--sp-1); border-radius: var(--r-pill); background: var(--surface-0); }
+    .ham-work-mark::before { content: ''; display: block; box-sizing: border-box; border-radius: var(--r-pill); }
+    .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
+    .ham-work-idle::before { width: 11px; height: 11px; border: 1.5px solid var(--red); }
+    .ham-work-idle::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 1.5px; background: var(--red); transform: translate(-50%, -50%) rotate(-45deg); }
     .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
