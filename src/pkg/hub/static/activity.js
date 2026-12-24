@@ -128,7 +128,7 @@ function activityUnappliedKeys(filter) {
   if (f.filedBy) out.push('am.filedBy');
   if (ACTIVITY_AUTHOR_QUERY.test(f.q.trim())) out.push('am.q');
   if (f.needsHuman) out.push('am.needsHuman');
-  if (f.onHold) out.push('am.onHold');
+  if (f.stages.length) out.push('am.stages');
   if (f.attention) out.push('am.attention');
   if (f.age !== 'any') out.push('am.age');
   if (f.acted !== 'any') out.push('am.acted');

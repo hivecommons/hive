@@ -4,8 +4,9 @@
     // `?filter=waiting-on-you`; it is never an `am.*` key.
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'stages', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_LISTS = ['stages', 'labels'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it
     // carries no `am.*` parameter. Values go through
@@ -19,7 +20,7 @@
       for (const k of STAGE_TRACKER_URL_KEYS) {
         const v = p.get(STAGE_TRACKER_URL_PREFIX + k);
         if (v === null) continue;
-        if (k === 'labels') raw.labels = v.split(',').map(l => l.trim()).filter(Boolean);
+        if (STAGE_TRACKER_URL_LISTS.indexOf(k) >= 0) raw[k] = v.split(',').map(l => l.trim()).filter(Boolean);
         else if (STAGE_TRACKER_URL_BOOLS.indexOf(k) >= 0) raw[k] = v === '1' || v === 'true';
         else raw[k] = v;
       }
@@ -40,7 +41,7 @@
       const f = stageTrackerNormalizeFilter(filter);
       const d = stageTrackerDefaultFilter();
       for (const k of STAGE_TRACKER_URL_KEYS) {
-        if (k === 'labels') { if (f.labels.length) url.searchParams.set(STAGE_TRACKER_URL_PREFIX + k, f.labels.join(',')); continue; }
+        if (STAGE_TRACKER_URL_LISTS.indexOf(k) >= 0) { if (f[k].length) url.searchParams.set(STAGE_TRACKER_URL_PREFIX + k, f[k].join(',')); continue; }
         if (f[k] === d[k]) continue;
         url.searchParams.set(STAGE_TRACKER_URL_PREFIX + k, STAGE_TRACKER_URL_BOOLS.indexOf(k) >= 0 ? '1' : String(f[k]));
       }
@@ -276,13 +277,13 @@
         // stageTrackerNormalizeFilter, which migrates it to the Your turn
         // filter (the chip is retired, hivecommons/hive#24141 P0-3).
         case 'needsHuman': f.needsHuman = value === 'toggle' ? !f.needsHuman : !!value; break;
-        case 'onHold': f.onHold = value === 'toggle' ? !f.onHold : !!value; break;
+        case 'stage': f.stages = f.stages.indexOf(value) >= 0 ? f.stages.filter(s => s !== value) : f.stages.concat(value); break;
         case 'starred': f.starred = value === 'toggle' ? !f.starred : !!value; break;
         case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
-        // The dialog's Clear button counts the Your turn and On hold chips
+        // The dialog's Clear button counts the Your turn and stage chips
         // in what it clears (stageTrackerLabelDialogData selected), so the
         // reset covers both, not just the labels.
-        case 'labelsClear': f.labels = []; f.onHold = false; f.starred = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
+        case 'labelsClear': f.labels = []; f.stages = []; f.starred = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
         case 'page': f.page = value === 'prev' ? f.page - 1 : value === 'next' ? f.page + 1 : Number(value) || 1; break;
         case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
       }
@@ -464,10 +465,11 @@
       if (typeof STAGE_TRACKER_YOUR_TURN_FILTERS === 'undefined') return '';
       return `<div class="ham-yourturn-filters" role="group" aria-label="Your turn by kind">${STAGE_TRACKER_YOUR_TURN_FILTERS.map(x => `<button type="button" class="ham-chip ham-yourturn-filter" data-ux-tier="beginner" data-action="hamYourTurnFilter" data-arg0="${esc(x.id)}" aria-pressed="${kind === x.id ? 'true' : 'false'}">${esc(x.label)}</button>`).join('')}</div>`;
     }
-    function stageTrackerOnHoldChipHtml(oh) {
-      if (!oh) return '';
-      const tip = (oh.on ? 'Remove the On hold filter. ' : '') + STAGE_TRACKER_ON_HOLD_TIP;
-      return `<button type="button" class="ham-chip ham-on-hold-chip" data-action="hamFilter" data-arg0="onHold" data-arg1="toggle" aria-pressed="${oh.on ? 'true' : 'false'}" title="${esc(tip)}">⏸ On hold<span class="ham-chip-n">${oh.count}</span></button>`;
+    function stageTrackerStageChipsHtml(stages) {
+      return (stages || []).map(c => {
+        const tip = c.name === STAGE_TRACKER_SIMPLE_MARKERS.hold ? STAGE_TRACKER_ON_HOLD_TIP : c.name === STAGE_TRACKER_SIMPLE_DECISION_WORD ? 'Only rows that wait for your answer' : 'Only rows whose lit chevron is ' + c.name;
+        return `<button type="button" class="ham-chip ham-stage-chip" data-ux-tier="beginner" data-action="hamFilter" data-arg0="stage" data-arg1="${esc(c.name)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove this stage filter. ' : '') + tip)}">${esc(c.name)}<span class="ham-chip-n">${c.count}</span></button>`;
+      }).join('');
     }
     function stageTrackerStarredChipHtml(st) {
       if (!st || (!st.count && !st.on)) return '';
@@ -475,14 +477,14 @@
       return `<button type="button" class="ham-chip ham-starred-chip" data-ux-tier="intermediate" data-action="hamFilter" data-arg0="starred" data-arg1="toggle" aria-pressed="${st.on ? 'true' : 'false'}" title="${esc(tip)}">★ Starred<span class="ham-chip-n">${st.count}</span></button>`;
     }
     function stageTrackerLabelsHtml(facets) {
-      // The Your turn and On hold facets are standing controls (objects
-      // even at zero, like the needsHuman facet before them), so this row
+      // The Your turn chip and the nine stage chips are standing controls
+      // (present even at zero), so this row
       // always renders — the chips exist at zero by design; only a payload
       // with no facet objects at all could hide it.
-      if (!facets.chips.length && !facets.yourTurn && !facets.onHold) return '';
+      if (!facets.chips.length && !facets.yourTurn && !facets.stages) return '';
       return stageTrackerYourTurnChipHtml(facets.yourTurn)
         + stageTrackerYourTurnFiltersHtml(facets.filter)
-        + stageTrackerOnHoldChipHtml(facets.onHold)
+        + stageTrackerStageChipsHtml(facets.stages)
         + stageTrackerStarredChipHtml(facets.starred)
         + facets.chips.map(stageTrackerLabelChipHtml).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
@@ -493,7 +495,7 @@
     // In-app modal (config-overlay recipe), never a native prompt.
     function stageTrackerLabelDialogHtml(data) {
       return `<div class="ham-label-dialog-tools"><input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" value="${esc(data.query)}" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w"><span class="ham-count">${esc(stageTrackerLabelDialogCountText(data))}</span><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear"${data.selected ? '' : ' disabled'} title="Clear every label filter">Clear</button></div>`
-        + (data.yourTurn || data.onHold ? `<div class="ham-labels ham-label-dialog-facets">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerOnHoldChipHtml(data.onHold)}</div>` : '')
+        + (data.yourTurn || data.stages ? `<div class="ham-labels ham-label-dialog-facets">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerStageChipsHtml(data.stages)}</div>` : '')
         + `<div class="ham-labels ham-label-dialog-list" role="group" aria-label="All labels">${stageTrackerLabelDialogListHtml(data)}</div>`;
     }
     function stageTrackerLabelDialogListHtml(data) {
@@ -503,12 +505,12 @@
       return (data.rows.length === data.total ? data.total + ' labels' : data.rows.length + ' of ' + data.total + ' labels') + ' · ' + data.selected + ' selected';
     }
     // Redraw the open dialog. While the filter box has focus only the list,
-    // the count, the Clear button and the Your turn / On hold chips are
+    // the count, the Clear button and the Your turn / stage chips are
     // patched so a poll-driven render never steals the caret.
     function stageTrackerRenderLabelDialog() {
       const body = document.getElementById('activity-monitor-labels-body');
       if (!body || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
-      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count);
+      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count, _hamStars, _stageTrackerFilterCtx);
       const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
       const q = document.getElementById('activity-monitor-labels-q');
       if (!q || document.activeElement !== q) { setIfChanged(body, stageTrackerLabelDialogHtml(data)); return; }
@@ -519,9 +521,12 @@
       const clear = body.querySelector('.ham-label-dialog-tools .hv-btn');
       if (clear) clear.disabled = !data.selected;
       const nh = body.querySelector('.ham-label-dialog-facets');
-      if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerOnHoldChipHtml(data.onHold));
+      if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerStageChipsHtml(data.stages));
     }
     var _stageTrackerLabelDialogReturnFocus = null;
+    // The context of the last render (clock, viewer, stages, items), so the
+    // open dialog counts with the same one as the list.
+    var _stageTrackerFilterCtx = null;
     function openStageTrackerLabelDialog() {
       if (document.getElementById('activity-monitor-labels-overlay')) return;
       _stageTrackerLabelDialogReturnFocus = document.activeElement;

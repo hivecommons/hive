@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -151,6 +152,14 @@ func TestStageTrackerResolveRow(t *testing.T) {
 			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerHold},
 		{name: "a claimed issue is the worker's",
 			item: StageTrackerItem{Repo: "acme/api", Number: 8, Kind: "issue", Stage: 20, NeedsHuman: true}, stage: simpleStageClaimed, rule: conflictRuleNoDecisionControl},
+		{name: "parked on a person before any review began (hive#26343)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(85, "unknown", reviewStateNotStarted)
+				it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
+				return it
+			}(), stage: simpleStageReview, decision: true},
+		{name: "a review that has not started is still owed when nobody is asked",
+			item: consistencyPR(50, "passing", reviewStateNotStarted), stage: simpleStageReview},
 		{name: "blocked on another issue",
 			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, marker: simpleMarkerBlocked},
 	}
@@ -240,6 +249,28 @@ func TestStageTrackerIssueRidesItsPR(t *testing.T) {
 	}
 }
 
+// An issue speaks for the pull request drawn on its own row, and never for one
+// it is only blocked on.
+func TestStageTrackerIssueRidesItsOwnPR(t *testing.T) {
+	ci := consistencyPR(50, "running", "reviewing")
+	ci.NestedUnder = 3
+	review := consistencyPR(50, "passing", "reviewing")
+	review.Number, review.NestedUnder = 8, 4
+	fixing := consistencyPR(70, "passing", "changes_requested")
+	fixing.Number, fixing.NestedUnder = 9, 4
+	both := StageTrackerItem{Repo: "acme/api", Number: 3, Kind: "issue", Stage: 40,
+		LinkedPRs: []StageTrackerLinkedPR{{Number: 7, Stage: 50, DrawnUnder: 3}, {Number: 8, Stage: 50, DrawnUnder: 4}}}
+	blocked := StageTrackerItem{Repo: "acme/api", Number: 5, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked},
+		BlockedOnPR: &StageTrackerBlockedOnPR{Repo: "acme/api", Number: 9}, LinkedPRs: []StageTrackerLinkedPR{{Number: 9, Stage: 70, DrawnUnder: 4}}}
+	resp := consistencyApply(both, blocked, ci, review, fixing)
+	if s := resp.Items[0].Simple; s.PR != 7 || s.Stage != simpleStageCI {
+		t.Fatalf("issue = %+v, want its own PR #7 in CI, not #8 drawn under another issue", s)
+	}
+	if s := resp.Items[1].Simple; s.PR != 0 || s.Stage != simpleStageOpen || s.Marker != simpleMarkerBlocked || s.Why != "Waits on PR #9" {
+		t.Fatalf("blocked issue = %+v, want Open and Blocked, not the stage of the PR it waits for", s)
+	}
+}
+
 // A decision the resolver has to add carries both answers the row offers.
 func TestStageTrackerOwedDecisionHasBothAnswers(t *testing.T) {
 	d := decisionForOwed(StageTrackerItem{Kind: "issue"}, "why")
@@ -263,5 +294,13 @@ func TestStageTrackerOwedDecisionKeepsTheQuestionAsked(t *testing.T) {
 	}
 	if len(asked.Options) != 1 {
 		t.Fatalf("the original decision was changed: %+v", asked)
+	}
+}
+
+// A held issue keeps who filed it, so the Author filters find it.
+func TestHeldIssueKeepsItsAuthor(t *testing.T) {
+	issue, ok := frontendIssue(github.HoldItem{Repo: "acme/api", Number: 3, Type: "issue", Author: "reporter", AuthorIsHuman: true})
+	if !ok || issue.Author != "reporter" || !issue.AuthorIsHuman {
+		t.Fatalf("held issue = %+v, want its reporter kept", issue)
 	}
 }

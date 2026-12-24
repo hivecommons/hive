@@ -1641,8 +1641,6 @@
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
     .ham-yourturn-filters .ham-yourturn-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
-    .ham-on-hold-chip { color: var(--text-muted); font-weight: 600; }
-    .ham-on-hold-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text); }
     .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
     .ham-label-dialog-tools .ham-input { flex: 1 1 14rem; }
     .ham-label-dialog .ham-labels { margin-bottom: var(--sp-2); }
@@ -12244,12 +12242,12 @@ html[data-ff="phone"] .hive-row-menu {
         </span>
         <label class="ham-repo-filter"><span>Repo</span><select id="activity-monitor-repo" class="ham-select" data-change-action="hamFilter" data-arg0="repo" data-arg-types="s,v"><option value="">All repos</option></select></label>
         <input id="activity-monitor-q" class="ham-input" type="search" placeholder="Search #, title, or author:login…" autocomplete="off" spellcheck="false" aria-label="Search by number, title, or author:login" data-input-action="hamFilter" data-arg0="q" data-arg-types="s,w">
-        <label class="ham-repo-filter"><span>Since</span><select id="activity-monitor-age" class="ham-select" data-change-action="hamFilter" data-arg0="age" data-arg-types="s,v" title="Which clock the window reads. Opened: the item's own age, since it was opened (created_at) — the default, and the one that does not move when the stage label is rewritten. In stage: how long it has sat in its CURRENT stage (stage_since), so old work that just moved can read as young. An item with no readable timestamp for the chosen clock is excluded."><option value="any">Any age</option><option value="1h">Opened over 1 hour</option><option value="1d">Opened over 1 day</option><option value="1w">Opened over 1 week</option><option value="stage-1h">In stage over 1 hour</option><option value="stage-1d">In stage over 1 day</option><option value="stale">Past the stage dwell</option></select></label>
-        <label class="ham-repo-filter"><span>Author</span><select id="activity-monitor-author" class="ham-select" data-change-action="hamFilter" data-arg0="author" data-arg-types="s,v"><option value="any">Any author</option><option value="human">Human</option><option value="clanker">Clanker</option><option value="hive">Hive</option></select></label>
-        <label class="ham-repo-filter"><span>Filed by</span><select id="activity-monitor-filed-by" class="ham-select" data-ux-tier="beginner" data-change-action="hamFilter" data-arg0="filedBy" data-arg-types="s,v"><option value="">Anyone</option></select></label>
-        <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Stalled, held, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
+        <label class="ham-repo-filter"><span>Since</span><select id="activity-monitor-age" class="ham-select" data-change-action="hamFilter" data-arg0="age" data-arg-types="s,v" title="Older than: the age at the end of the row, an issue since it was opened, a pull request since its first commit. In stage: how long the row has been in its current stage. A row with no readable date for the chosen clock is left out."><option value="any">Any age</option><option value="1h">Older than 1 hour</option><option value="1d">Older than 1 day</option><option value="1w">Older than 1 week</option><option value="stage-1h">In stage over 1 hour</option><option value="stage-1d">In stage over 1 day</option><option value="stale">Past the stage dwell</option></select></label>
+        <label class="ham-repo-filter"><span>Author type</span><select id="activity-monitor-author" class="ham-select" title="What kind of account opened the issue or its pull request: a person, a contributor's clanker, or the hive" data-change-action="hamFilter" data-arg0="author" data-arg-types="s,v"><option value="any">Any author</option><option value="human">Human</option><option value="clanker">Clanker</option><option value="hive">Hive</option></select></label>
+        <label class="ham-repo-filter"><span>Filed by</span><select id="activity-monitor-filed-by" class="ham-select" title="The account that opened the issue or its pull request" data-ux-tier="beginner" data-change-action="hamFilter" data-arg0="filedBy" data-arg-types="s,v"><option value="">Anyone</option></select></label>
+        <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Asks for your decision, stalled, held, draft, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
         <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items the hive is waiting on you for: a decision asked at 045 / 085, a triage, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. The same set as the sidebar badge, the topbar pill and the Overview tile.">Your turn</button>
-        <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: parked on a person, no action recorded yet. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
+        <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: the row says Needs decision and no earlier answer is still being carried out. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
         <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option><optgroup label="Column — its rows first (or click a column header)" id="activity-monitor-sort-columns"></optgroup></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
         <label class="ham-repo-filter"><span>Group</span><select id="activity-monitor-group" class="ham-select" data-change-action="hamGroup" data-arg-types="v" title="Group rows under one collapsible header per repository or per contributor"><option value="none">None</option><option value="repo">Repo</option><option value="contributor">Contributor</option></select></label>
         <label class="ham-repo-filter"><span>Per page</span><select id="activity-monitor-size" class="ham-select" data-change-action="hamFilter" data-arg0="size" data-arg-types="s,v"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select></label>
@@ -26429,7 +26427,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SHARED_COLLAPSED_KEY = 'hive.tracker.shared.collapsed';
     var _stageTrackerSharedCollapsed = {};
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, starred: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', stages: [], labels: [], needsHuman: false, onHold: false, starred: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     var _stageTrackerFilter = stageTrackerDefaultFilter();
     // Type-to-filter text of the "all labels" dialog (not persisted).
@@ -30218,10 +30216,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       root.querySelectorAll('.ham-row-result[data-ham-row-result-until]').forEach(el => { if (Number(el.getAttribute('data-ham-row-result-until')) <= nowMs) { el.remove(); n++; } });
       return n;
     }
-    // Pure: the Decisions filter. awaiting = parked on a person with no
-    // action recorded yet (or the last one failed / was overtaken without
-    // moving it); acted = any action recorded; stuck = acted and still at
-    // the same stage past the window.
+    // Pure: the Decisions filter. awaiting = the row says Needs decision and
+    // no earlier answer is still being carried out (one that failed, got
+    // stuck or was overtaken leaves the row asking again); acted = any action
+    // recorded; stuck = acted and still at the same stage past the window.
     function stageTrackerActedMatches(item, mode, nowMs) {
       if (!mode || mode === 'any') return true;
       const src = stageTrackerActedSource(item);
@@ -30229,7 +30227,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       switch (mode) {
         case 'acted': return !!src;
         case 'stuck': return state === 'stuck';
-        case 'awaiting': return !!stageTrackerDecisionTarget(item) && (!src || state === 'failed');
+        case 'awaiting': return !!(item.simple && item.simple.needs_decision) && ['waiting', 'pending', 'executing'].indexOf(state) < 0;
       }
       return true;
     }
@@ -33246,13 +33244,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // How old an item is for the Since filter, in MILLISECONDS, on the basis
     // its value names: a `stage-` value reads stage_since (time in the
-    // current stage), every other value reads created_at (item age, since it
-    // was opened). Returns -1 when the chosen basis has no readable
+    // current stage), every other value reads the age the row shows
+    // (stageTrackerSimpleAge: an issue since it was opened, a PR since its
+    // first commit). Returns -1 when the chosen basis has no readable
     // timestamp; the caller excludes such a row rather than guessing, so a
     // missing created_at cannot make an item look young or old.
     function stageTrackerAgeMs(item, ageKey, nowMs) {
       const inStage = String(ageKey || '').indexOf('stage-') === 0;
-      const at = Date.parse((inStage ? item.stage_since : item.created_at) || '') || 0;
+      const at = inStage ? Date.parse(item.stage_since || '') || 0 : stageTrackerSimpleAge(item).ms;
       return at > 0 ? nowMs - at : -1;
     }
 
@@ -33330,8 +33329,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       f.repo = typeof f.repo === 'string' ? f.repo : '';
       f.q = typeof f.q === 'string' ? f.q : '';
       f.labels = Array.isArray(f.labels) ? f.labels.filter(l => typeof l === 'string' && l).map(l => l.toLowerCase()) : [];
+      // Stage chips name the row's resolved stage. A raw stage/NNN label or
+      // the old On hold flag, saved or in an old link, becomes its chip.
+      const stageNames = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue', 'Needs decision', 'On hold'];
+      const stageOfLabel = { '000': 0, '005': 0, '010': 1, '015': 1, '017': 1, '018': 1, '020': 2, '030': 3, '040': 3, '045': 7, '050': 5, '060': 6, '070': 3, '071': 3, '072': 3, '074': 3, '080': 6, '085': 7, '090': 6, '095': 6, '100': 6 };
+      const wanted = (Array.isArray(f.stages) ? f.stages : []).concat(f.onHold ? ['On hold'] : [], f.labels.map(l => stageNames[stageOfLabel[(/^stage\/(\d{3})/.exec(l) || [])[1]]]));
+      f.stages = stageNames.filter(n => wanted.indexOf(n) >= 0);
+      f.labels = f.labels.filter(l => !/^stage\/\d/.test(l));
+      f.onHold = false;
       f.needsHuman = !!f.needsHuman;
-      f.onHold = !!f.onHold;
       f.starred = !!f.starred;
       f.waitingOnYou = !!f.waitingOnYou;
       // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
@@ -33359,7 +33365,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.onHold || f.starred || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.stages.length > 0 || f.starred || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
@@ -33369,95 +33375,137 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // waitingOnYou, which lives on the compact bar, not in the sheet.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.onHold ? 1 : 0) + (f.starred ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + f.stages.length + (f.starred ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
     }
 
-    // Does one item pass the narrowing filters? ctx.nowMs anchors the age
-    // test; ctx.stages supplies the dwell for the "stale" age.
-    function stageTrackerMatches(item, f, ctx) {
+    // Pure: the one stage a row is in, for the stage chips: On hold, else
+    // Needs decision, else the lit chevron. Every row is in exactly one.
+    function stageTrackerRowStage(item) {
+      const s = stageTrackerSimpleState(item);
+      if (s.marker === 'hold') return STAGE_TRACKER_SIMPLE_MARKERS.hold;
+      return s.needs_decision ? STAGE_TRACKER_SIMPLE_DECISION_WORD : s.stage;
+    }
+
+    // Does one row pass the narrowing filters? members is everything drawn on
+    // the row (stageTrackerRowSet): who, which label and which number match on
+    // any of them, while stage and age are the ones the row itself shows.
+    // ctx.nowMs anchors the age test; ctx.stages supplies the dwell for the
+    // "stale" age; ctx.items finds the PR an issue row speaks for.
+    function stageTrackerMatches(item, f, ctx, members) {
       ctx = ctx || {};
+      members = members || [item];
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
-      if (f.waitingOnYou && !item.waiting_on_you) return false;
-      if (f.waitingOnYou && f.yourTurnKind !== 'all' && typeof stageTrackerYourTurnMatch === 'function' && !stageTrackerYourTurnMatch(item, f.yourTurnKind)) return false;
+      if (f.stages && f.stages.length && f.stages.indexOf(stageTrackerRowStage(item)) < 0) return false;
+      if (f.waitingOnYou && !members.some(m => m.waiting_on_you && (f.yourTurnKind === 'all' || typeof stageTrackerYourTurnMatch !== 'function' || stageTrackerYourTurnMatch(m, f.yourTurnKind)))) return false;
       if (f.repo && item.repo !== f.repo) return false;
       const q = f.q.trim().toLowerCase();
       const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
       if (f.filedBy || authorQuery) {
-        const filer = String(item.author || '').toLowerCase();
         const viewer = String(ctx.viewerLogin || '').toLowerCase();
-        if (!filer) return false;
-        if (f.filedBy && filer !== (f.filedBy === '@me' ? viewer : f.filedBy)) return false;
-        if (authorQuery && filer !== (authorQuery[1] === '@me' ? viewer : authorQuery[1].replace(/^@/, ''))) return false;
+        const filed = login => !!login && members.some(m => String(m.author || '').toLowerCase() === login);
+        if (f.filedBy && !filed(f.filedBy === '@me' ? viewer : f.filedBy)) return false;
+        if (authorQuery && !filed(authorQuery[1] === '@me' ? viewer : authorQuery[1].replace(/^@/, ''))) return false;
       }
       if (f.q && !authorQuery) {
         const num = q.replace(/^#/, '');
-        const byNumber = /^\d+$/.test(num) && String(item.number) === num;
-        const byTitle = String(item.title || '').toLowerCase().indexOf(q) >= 0;
+        const byNumber = /^\d+$/.test(num) && members.some(m => String(m.number) === num);
+        const byTitle = members.some(m => String(m.title || '').toLowerCase().indexOf(q) >= 0);
         const byLinked = (Array.isArray(item.linked_prs) ? item.linked_prs : []).some(lp => (/^\d+$/.test(num) && String(lp.number) === num) || String(lp.title || '').toLowerCase().indexOf(q) >= 0);
         const byIssue = (Array.isArray(item.linked_issues) ? item.linked_issues : []).some(li => (/^\d+$/.test(num) && String(li.number) === num) || String(li.title || '').toLowerCase().indexOf(q) >= 0);
         if (!byNumber && !byTitle && !byLinked && !byIssue) return false;
       }
       if (f.labels.length) {
-        const have = new Set((Array.isArray(item.labels) ? item.labels : []).map(l => String(l).toLowerCase()));
+        const have = stageTrackerLabelsOn(members);
         const byFamily = {};
         f.labels.forEach(l => { const fam = stageTrackerLabelFamily(l) || l; (byFamily[fam] = byFamily[fam] || []).push(l); });
         for (const fam in byFamily) if (!byFamily[fam].some(l => have.has(l))) return false;
       }
       // needsHuman needs no branch here: stageTrackerNormalizeFilter
       // migrates it to waitingOnYou, which the line above already applies.
-      if (f.onHold && !stageTrackerItemOnHold(item)) return false;
-      if (f.starred && !stageTrackerItemStarred(item, ctx && ctx.starred)) return false;
-      if (f.author !== 'any' && (item.author_kind || '') !== f.author) return false;
-      if (f.attention && !stageTrackerNeedsAttention(item)) return false;
-      if (f.acted !== 'any' && !stageTrackerActedMatches(item, f.acted, Number(ctx.nowMs) || Date.now())) return false;
+      if (f.starred && !members.some(m => stageTrackerItemStarred(m, ctx.starred))) return false;
+      if (f.author !== 'any' && !members.some(m => (m.author_kind || '') === f.author)) return false;
+      if (f.attention && !(item.simple && item.simple.needs_decision) && !members.some(stageTrackerNeedsAttention)) return false;
+      if (f.acted !== 'any' && !(f.acted === 'awaiting' ? [item] : members).some(m => stageTrackerActedMatches(m, f.acted, Number(ctx.nowMs) || Date.now()))) return false;
       if (f.age !== 'any') {
         const nowMs = Number(ctx.nowMs) || Date.now();
-        const since = stageTrackerWaitSince(item);
+        // The clocks of the item the row shows: an issue's covering PR.
+        const subject = stageTrackerSimpleSubject(item, ctx.items);
+        const since = stageTrackerWaitSince(subject);
         if (f.age === 'stale') {
-          const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
-          const st = (ctx.stages || []).find(x => Number(x.number) === (Number(item.stage) || 0)) || {};
+          const stalled = members.some(m => (Array.isArray(m.modifiers) ? m.modifiers : []).indexOf('stalled') >= 0);
+          const st = (ctx.stages || []).find(x => Number(x.number) === (Number(subject.stage) || 0)) || {};
           const dwellMs = (Number(st.dwell_seconds) || 0) * 1000;
-          if (!(mods.indexOf('stalled') >= 0 || (dwellMs > 0 && since > 0 && nowMs - since > dwellMs))) return false;
+          if (!(stalled || (dwellMs > 0 && since > 0 && nowMs - since > dwellMs))) return false;
         } else {
-          // A fixed-window value keeps rows OLDER than its threshold ("Opened
-          // over 1 hour", "In stage over 1 day") on the basis the VALUE names
+          // A fixed-window value keeps rows OLDER than its threshold ("Older
+          // than 1 hour", "In stage over 1 day") on the basis the VALUE names
           // (stageTrackerAgeMs): item age for bare keys, current-stage time
           // for `stage-` keys. Both sides are milliseconds. A row whose basis
           // timestamp is unreadable has age −1 and is excluded, as is a
           // future timestamp; neither can be claimed to be over the window.
-          const ageMs = stageTrackerAgeMs(item, f.age, nowMs);
+          const ageMs = stageTrackerAgeMs(subject, f.age, nowMs);
           if (!(ageMs >= 0 && ageMs > STAGE_TRACKER_AGE_MS[f.age])) return false;
         }
       }
       return true;
     }
 
-    // Rows for the current filter. Outside the Pull requests view a PR that
-    // is nested under a listed issue is drawn as that issue's sub-row only.
+    // Pure: the lowercase labels on any of a row's members.
+    function stageTrackerLabelsOn(members) {
+      const have = new Set();
+      members.forEach(m => (Array.isArray(m.labels) ? m.labels : []).forEach(l => have.add(String(l).toLowerCase())));
+      return have;
+    }
+
+    // The rows of a kind tab before any filter, each { item, members }:
+    // members is the item plus what is drawn on its row instead of on one of
+    // its own. Filters then choose among these rows, so shown + filtered out
+    // is always the length of this list and no filter can add a row.
+    // Outside the Pull requests view a PR that is nested under a listed issue
+    // is a member of that issue's row.
     // A `blocked` review-backlog issue (review_note_of = its source PR) is
     // never a row of its own while that PR is open: it folds under the PR's
     // row (one muted "N review notes blocked on this PR" line), or, when the
     // PR is not drawn in this view, into the lowest-numbered note of its
     // group, so a PR with eight notes costs the count one row, not eight.
     // A standing meta issue is never a row (stageTrackerIsStandingMeta).
+    function stageTrackerRowSet(items, kind) {
+      const key = (type, repo, number) => type + '|' + repo + '#' + Number(number);
+      const list = (items || []).filter(it => it && !stageTrackerIsStandingMeta(it));
+      const issues = new Set(kind === 'pr' ? [] : list.filter(it => it.kind === 'issue').map(it => key('issue', it.repo, it.number)));
+      const drawnPRs = new Set(kind === 'issue' ? [] : list.filter(it => it.kind === 'pr').map(it => key('pr', it.repo, it.number)));
+      const host = it => it.kind === 'pr' && it.nested_under && issues.has(key('issue', it.repo, it.nested_under)) ? key('issue', it.repo, it.nested_under) : '';
+      const lead = {};
+      list.filter(stageTrackerIsReviewNote).forEach(it => {
+        const k = key('pr', it.repo, it.review_note_of);
+        if (!drawnPRs.has(k) && !(Number(it.number) >= lead[k])) lead[k] = Number(it.number);
+      });
+      const noteHost = it => {
+        const k = key('pr', it.repo, it.review_note_of);
+        return drawnPRs.has(k) ? k : key('issue', it.repo, lead[k]);
+      };
+      const rows = [], at = {}, folded = [];
+      list.forEach(it => {
+        const own = key(it.kind, it.repo, it.number);
+        const under = host(it) || (stageTrackerIsReviewNote(it) ? noteHost(it) : own);
+        if (under !== own) { folded.push({ it, own, under }); return; }
+        if (kind !== 'all' && it.kind !== kind) return;
+        at[own] = { item: it, members: [it] };
+        rows.push(at[own]);
+      });
+      // PRs first, so a review note finds the row its PR is drawn on.
+      folded.sort((x, y) => (x.it.kind === 'pr' ? 0 : 1) - (y.it.kind === 'pr' ? 0 : 1)).forEach(m => {
+        if (!at[m.under]) return;
+        at[m.under].members.push(m.it);
+        at[m.own] = at[m.under];
+      });
+      return rows;
+    }
+
+    // Rows for the current filter.
     function stageTrackerVisible(items, filter, ctx) {
       const f = stageTrackerNormalizeFilter(filter || _stageTrackerFilter);
-      const rows = (items || []).filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
-      if (f.kind === 'pr') return rows;
-      const issues = new Set(rows.filter(it => it.kind === 'issue').map(it => it.repo + '#' + it.number));
-      const out = rows.filter(it => !(it.kind === 'pr' && it.nested_under && issues.has(it.repo + '#' + it.nested_under)));
-      const drawnPRs = new Set(rows.filter(it => it.kind === 'pr').map(it => it.repo + '#' + it.number));
-      const lead = {};
-      for (const it of out) {
-        if (!stageTrackerIsReviewNote(it)) continue;
-        const k = it.repo + '#' + it.review_note_of;
-        if (!(k in lead) || Number(it.number) < lead[k]) lead[k] = Number(it.number);
-      }
-      return out.filter(it => {
-        if (!stageTrackerIsReviewNote(it)) return true;
-        const k = it.repo + '#' + it.review_note_of;
-        return !drawnPRs.has(k) && lead[k] === Number(it.number);
-      });
+      return stageTrackerRowSet(items, f.kind).filter(r => stageTrackerMatches(r.item, f, ctx, r.members)).map(r => r.item);
     }
 
     // Row counts for the Repo filter's options. Each option is counted with
@@ -33881,32 +33929,43 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // label facet model begin
-    // Label chips: every label on any item that can be a row (never a
-    // standing meta issue, stageTrackerIsStandingMeta), stage/NNN first by
-    // number then the rest alphabetically (stageTrackerLabelCompare). The
-    // row shows the first STAGE_TRACKER_LABEL_CHIP_LIMIT plus every selected
-    // label; `all` is the complete list the "+N more" dialog offers, so no
-    // label is ever out of reach. `yourTurn` and `onHold` are the
-    // synthetic facets. The former 🙋 needsHuman facet is retired with its
-    // chip (hivecommons/hive#24141 P0-3): the filter migrates to Your turn
-    // in stageTrackerNormalizeFilter, and stageTrackerItemNeedsHuman stays
-    // only as the row predicate (the strip's blocker note).
-    function stageTrackerLabelFacets(items, f, yourTurnCount, stars) {
+    // The chips under the toolbar, each counted in rows. A chip's number is
+    // the rows the list shows once it is the choice of its own group (the
+    // stages, or its label family) with every other filter as it is, so
+    // alone it is exactly the rows it selects. Your turn is the exception: it
+    // shows the one number the pill, the badge and the Overview tile show.
+    // `stages` is the nine stage chips in workflow order (the first seven are
+    // the chevrons); they replace the raw stage/NNN labels, which can lag
+    // the row. Labels sort by stageTrackerLabelCompare: the row shows the
+    // first STAGE_TRACKER_LABEL_CHIP_LIMIT plus every selected one, and `all`
+    // is the complete list the "+N more" dialog offers. A selected label no
+    // row carries any more stays listed, at 0, so it can be cleared.
+    function stageTrackerLabelFacets(items, f, yourTurnCount, stars, ctx) {
       f = stageTrackerNormalizeFilter(f);
-      items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
-      const counts = {};
-      items.forEach(it => (Array.isArray(it.labels) ? it.labels : []).forEach(l => { const k = String(l).toLowerCase(); counts[k] = (counts[k] || 0) + 1; }));
-      const all = Object.keys(counts).sort(stageTrackerLabelCompare);
-      const shown = all.slice(0, STAGE_TRACKER_LABEL_CHIP_LIMIT);
-      f.labels.forEach(l => { if (counts[l] && shown.indexOf(l) < 0) shown.push(l); });
-      shown.sort(stageTrackerLabelCompare);
-      const chip = l => ({ label: l, count: counts[l], on: f.labels.indexOf(l) >= 0 });
-      // The Your turn facet is the server's own set (waiting_on_you), the
-      // same rows the badge/pill/tile count (hivecommons/hive#24141 P0-3).
-      const yourTurn = { count: yourTurnCount ?? items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
-      const onHold = { count: items.filter(stageTrackerItemOnHold).length, on: f.onHold };
-      const starred = { count: stars ? items.filter(it => it && !it.nested_under && stageTrackerItemStarred(it, stars)).length : 0, on: f.starred };
-      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, starred, filter: f };
+      const c = Object.assign({}, ctx, { starred: stars });
+      const rows = stageTrackerRowSet(items, f.kind);
+      const rowsWith = over => rows.filter(r => stageTrackerMatches(r.item, Object.assign({}, f, over), c, r.members));
+      const inStage = {};
+      rowsWith({ stages: [] }).forEach(r => { const n = stageTrackerRowStage(r.item); inStage[n] = (inStage[n] || 0) + 1; });
+      const stages = STAGE_TRACKER_SIMPLE_COLUMNS.map(col => col.name).concat(STAGE_TRACKER_SIMPLE_DECISION_WORD, STAGE_TRACKER_SIMPLE_MARKERS.hold)
+        .map(name => ({ name, count: inStage[name] || 0, on: f.stages.indexOf(name) >= 0 }));
+      const labels = new Map(rows.map(r => [r, stageTrackerLabelsOn(r.members)]));
+      const group = l => stageTrackerLabelFamily(l) || l;
+      const chosen = new Set(f.labels.map(group));
+      const bases = {};
+      const count = l => {
+        const g = chosen.has(group(l)) ? group(l) : '';
+        bases[g] = bases[g] || rowsWith({ labels: f.labels.filter(x => group(x) !== g) });
+        return bases[g].filter(r => labels.get(r).has(l)).length;
+      };
+      const names = new Set(f.labels);
+      labels.forEach(have => have.forEach(l => { if (!/^stage\/\d/.test(l)) names.add(l); }));
+      const all = Array.from(names).sort(stageTrackerLabelCompare);
+      const shown = all.filter((l, i) => i < STAGE_TRACKER_LABEL_CHIP_LIMIT || f.labels.indexOf(l) >= 0);
+      const chip = l => ({ label: l, count: count(l), on: f.labels.indexOf(l) >= 0 });
+      const yourTurn = { count: yourTurnCount ?? stageTrackerVisible(items, { waitingOnYou: true }, c).length, on: f.waitingOnYou, kind: f.yourTurnKind };
+      const starred = { count: stars ? rowsWith({ starred: true }).length : 0, on: f.starred };
+      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, stages, starred, filter: f };
     }
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a
@@ -33916,8 +33975,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const q = String(query || '').trim().toLowerCase();
       const all = facets && Array.isArray(facets.all) ? facets.all : [];
       const rows = q ? all.filter(c => c.on || c.label.indexOf(q) >= 0) : all;
-      const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.onHold && facets.onHold.on ? 1 : 0);
-      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, onHold: facets ? facets.onHold : null };
+      const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.stages ? facets.stages.filter(c => c.on).length : 0);
+      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, stages: facets ? facets.stages : null };
     }
     // label facet model end
 
@@ -33934,8 +33993,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // spells out how the row count is made ("33 issues + 4 PRs on their
     // own row") in the header and the pill tooltip, so the two pills read
     // as different views of one population rather than a disagreement.
-    function stageTrackerCountsText(page, allCount, attention, open, attentionAll, folded, standing) {
-      const filteredOut = Math.max(0, allCount - page.total);
+    // `tabRows` is how many rows the kind tab has before any other filter
+    // (default: allCount); "filtered out" is measured against it.
+    function stageTrackerCountsText(page, allCount, attention, open, attentionAll, folded, standing, tabRows) {
+      const ofRows = tabRows ?? allCount;
+      const filteredOut = Math.max(0, ofRows - page.total);
       const showing = page.total ? `showing ${page.from}–${page.to} of ${page.total}` : 'showing 0 of 0';
       const attnText = n => n ? n + ' need' + (n === 1 ? 's' : '') + ' attention' : 'nothing needs attention';
       const attn = attnText(attention);
@@ -33950,7 +34012,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const breakdown = parts.known ? `${parts.issues} ${parts.issues === 1 ? 'issue' : 'issues'} + ${parts.standalonePRs} ${parts.standalonePRs === 1 ? 'PR' : 'PRs'} on ${parts.standalonePRs === 1 ? 'its' : 'their'} own row` : '';
       return {
         showing: showing + (filteredOut ? ` (${filteredOut} filtered out)` : ''),
-        header: `${page.total}${filteredOut ? ' of ' + allCount : ''} ${rowsWord(page.total)}${breakdown ? ` (${breakdown})` : ''} · ${attn}` + (note ? ` · ${note}` : ''),
+        header: `${page.total}${filteredOut ? ' of ' + ofRows : ''} ${rowsWord(page.total)}${breakdown && ofRows === allCount ? ` (${breakdown})` : ''} · ${attn}` + (note ? ` · ${note}` : ''),
         badge: allCount,
         badgeTitle: `${allCount} ${rowsWord(allCount)}` + (breakdown ? ` (${breakdown})` : '') + ` · ${attnAll}` + (note ? ` · ${note}` : ''),
         note,
@@ -34000,8 +34062,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // `?filter=waiting-on-you`; it is never an `am.*` key.
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'stages', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_LISTS = ['stages', 'labels'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it
     // carries no `am.*` parameter. Values go through
@@ -34015,7 +34078,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       for (const k of STAGE_TRACKER_URL_KEYS) {
         const v = p.get(STAGE_TRACKER_URL_PREFIX + k);
         if (v === null) continue;
-        if (k === 'labels') raw.labels = v.split(',').map(l => l.trim()).filter(Boolean);
+        if (STAGE_TRACKER_URL_LISTS.indexOf(k) >= 0) raw[k] = v.split(',').map(l => l.trim()).filter(Boolean);
         else if (STAGE_TRACKER_URL_BOOLS.indexOf(k) >= 0) raw[k] = v === '1' || v === 'true';
         else raw[k] = v;
       }
@@ -34036,7 +34099,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const f = stageTrackerNormalizeFilter(filter);
       const d = stageTrackerDefaultFilter();
       for (const k of STAGE_TRACKER_URL_KEYS) {
-        if (k === 'labels') { if (f.labels.length) url.searchParams.set(STAGE_TRACKER_URL_PREFIX + k, f.labels.join(',')); continue; }
+        if (STAGE_TRACKER_URL_LISTS.indexOf(k) >= 0) { if (f[k].length) url.searchParams.set(STAGE_TRACKER_URL_PREFIX + k, f[k].join(',')); continue; }
         if (f[k] === d[k]) continue;
         url.searchParams.set(STAGE_TRACKER_URL_PREFIX + k, STAGE_TRACKER_URL_BOOLS.indexOf(k) >= 0 ? '1' : String(f[k]));
       }
@@ -34272,13 +34335,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // stageTrackerNormalizeFilter, which migrates it to the Your turn
         // filter (the chip is retired, hivecommons/hive#24141 P0-3).
         case 'needsHuman': f.needsHuman = value === 'toggle' ? !f.needsHuman : !!value; break;
-        case 'onHold': f.onHold = value === 'toggle' ? !f.onHold : !!value; break;
+        case 'stage': f.stages = f.stages.indexOf(value) >= 0 ? f.stages.filter(s => s !== value) : f.stages.concat(value); break;
         case 'starred': f.starred = value === 'toggle' ? !f.starred : !!value; break;
         case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
-        // The dialog's Clear button counts the Your turn and On hold chips
+        // The dialog's Clear button counts the Your turn and stage chips
         // in what it clears (stageTrackerLabelDialogData selected), so the
         // reset covers both, not just the labels.
-        case 'labelsClear': f.labels = []; f.onHold = false; f.starred = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
+        case 'labelsClear': f.labels = []; f.stages = []; f.starred = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
         case 'page': f.page = value === 'prev' ? f.page - 1 : value === 'next' ? f.page + 1 : Number(value) || 1; break;
         case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
       }
@@ -34460,10 +34523,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof STAGE_TRACKER_YOUR_TURN_FILTERS === 'undefined') return '';
       return `<div class="ham-yourturn-filters" role="group" aria-label="Your turn by kind">${STAGE_TRACKER_YOUR_TURN_FILTERS.map(x => `<button type="button" class="ham-chip ham-yourturn-filter" data-ux-tier="beginner" data-action="hamYourTurnFilter" data-arg0="${esc(x.id)}" aria-pressed="${kind === x.id ? 'true' : 'false'}">${esc(x.label)}</button>`).join('')}</div>`;
     }
-    function stageTrackerOnHoldChipHtml(oh) {
-      if (!oh) return '';
-      const tip = (oh.on ? 'Remove the On hold filter. ' : '') + STAGE_TRACKER_ON_HOLD_TIP;
-      return `<button type="button" class="ham-chip ham-on-hold-chip" data-action="hamFilter" data-arg0="onHold" data-arg1="toggle" aria-pressed="${oh.on ? 'true' : 'false'}" title="${esc(tip)}">⏸ On hold<span class="ham-chip-n">${oh.count}</span></button>`;
+    function stageTrackerStageChipsHtml(stages) {
+      return (stages || []).map(c => {
+        const tip = c.name === STAGE_TRACKER_SIMPLE_MARKERS.hold ? STAGE_TRACKER_ON_HOLD_TIP : c.name === STAGE_TRACKER_SIMPLE_DECISION_WORD ? 'Only rows that wait for your answer' : 'Only rows whose lit chevron is ' + c.name;
+        return `<button type="button" class="ham-chip ham-stage-chip" data-ux-tier="beginner" data-action="hamFilter" data-arg0="stage" data-arg1="${esc(c.name)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove this stage filter. ' : '') + tip)}">${esc(c.name)}<span class="ham-chip-n">${c.count}</span></button>`;
+      }).join('');
     }
     function stageTrackerStarredChipHtml(st) {
       if (!st || (!st.count && !st.on)) return '';
@@ -34471,14 +34535,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<button type="button" class="ham-chip ham-starred-chip" data-ux-tier="intermediate" data-action="hamFilter" data-arg0="starred" data-arg1="toggle" aria-pressed="${st.on ? 'true' : 'false'}" title="${esc(tip)}">★ Starred<span class="ham-chip-n">${st.count}</span></button>`;
     }
     function stageTrackerLabelsHtml(facets) {
-      // The Your turn and On hold facets are standing controls (objects
-      // even at zero, like the needsHuman facet before them), so this row
+      // The Your turn chip and the nine stage chips are standing controls
+      // (present even at zero), so this row
       // always renders — the chips exist at zero by design; only a payload
       // with no facet objects at all could hide it.
-      if (!facets.chips.length && !facets.yourTurn && !facets.onHold) return '';
+      if (!facets.chips.length && !facets.yourTurn && !facets.stages) return '';
       return stageTrackerYourTurnChipHtml(facets.yourTurn)
         + stageTrackerYourTurnFiltersHtml(facets.filter)
-        + stageTrackerOnHoldChipHtml(facets.onHold)
+        + stageTrackerStageChipsHtml(facets.stages)
         + stageTrackerStarredChipHtml(facets.starred)
         + facets.chips.map(stageTrackerLabelChipHtml).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
@@ -34489,7 +34553,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // In-app modal (config-overlay recipe), never a native prompt.
     function stageTrackerLabelDialogHtml(data) {
       return `<div class="ham-label-dialog-tools"><input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" value="${esc(data.query)}" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w"><span class="ham-count">${esc(stageTrackerLabelDialogCountText(data))}</span><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear"${data.selected ? '' : ' disabled'} title="Clear every label filter">Clear</button></div>`
-        + (data.yourTurn || data.onHold ? `<div class="ham-labels ham-label-dialog-facets">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerOnHoldChipHtml(data.onHold)}</div>` : '')
+        + (data.yourTurn || data.stages ? `<div class="ham-labels ham-label-dialog-facets">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerStageChipsHtml(data.stages)}</div>` : '')
         + `<div class="ham-labels ham-label-dialog-list" role="group" aria-label="All labels">${stageTrackerLabelDialogListHtml(data)}</div>`;
     }
     function stageTrackerLabelDialogListHtml(data) {
@@ -34499,12 +34563,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return (data.rows.length === data.total ? data.total + ' labels' : data.rows.length + ' of ' + data.total + ' labels') + ' · ' + data.selected + ' selected';
     }
     // Redraw the open dialog. While the filter box has focus only the list,
-    // the count, the Clear button and the Your turn / On hold chips are
+    // the count, the Clear button and the Your turn / stage chips are
     // patched so a poll-driven render never steals the caret.
     function stageTrackerRenderLabelDialog() {
       const body = document.getElementById('activity-monitor-labels-body');
       if (!body || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
-      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count);
+      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count, _hamStars, _stageTrackerFilterCtx);
       const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
       const q = document.getElementById('activity-monitor-labels-q');
       if (!q || document.activeElement !== q) { setIfChanged(body, stageTrackerLabelDialogHtml(data)); return; }
@@ -34515,9 +34579,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const clear = body.querySelector('.ham-label-dialog-tools .hv-btn');
       if (clear) clear.disabled = !data.selected;
       const nh = body.querySelector('.ham-label-dialog-facets');
-      if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerOnHoldChipHtml(data.onHold));
+      if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerStageChipsHtml(data.stages));
     }
     var _stageTrackerLabelDialogReturnFocus = null;
+    // The context of the last render (clock, viewer, stages, items), so the
+    // open dialog counts with the same one as the list.
+    var _stageTrackerFilterCtx = null;
     function openStageTrackerLabelDialog() {
       if (document.getElementById('activity-monitor-labels-overlay')) return;
       _stageTrackerLabelDialogReturnFocus = document.activeElement;
@@ -35555,6 +35622,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ctx.noteTuck = stageTrackerNoteTuckSetting();
       ctx.sharedPRs = stageTrackerSharedPRs(d.items);
       ctx.items = d.items;
+      ctx.starred = _hamStars;
+      _stageTrackerFilterCtx = ctx;
       // The Repo filter's own options, each carrying the row count it would
       // draw under every other filter in force (#HAM repo counts). Populated
       // here, not above, because the count needs the finished ctx.
@@ -35565,7 +35634,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
-      ctx.starred = _hamStars;
       const visible = stageTrackerVisible(d.items, f, ctx);
       const sorted = simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
@@ -35616,26 +35684,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
       if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(d, nowMs, f.repo);
       if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(d, nowMs);
-      // Attention is counted over the filtered set, nested PRs included.
-      const filteredAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
-      const attention = filteredAll.filter(stageTrackerNeedsAttention).length;
-      // With a Since window active, the rows, the section line and the
-      // header / sidebar count badges all read the SAME filtered set (the rows
-      // the current filter draws, before paging), so the badge can never
-      // disagree with the list under it. Without a Since window the
-      // established behavior stands: the badge is the default view's row count
-      // (stageTrackerRowCount) and the header says how many were filtered out,
-      // so a kind / repo / chip filter does not move the sidebar pill.
-      const allRows = stageTrackerFilterActive(f) && f.age === 'any' ? stageTrackerRowCount(d.items, ctx) : visible.length;
+      // Attention is counted in rows: the ones the Needs attention toggle
+      // would show on top of the filters in force.
+      const attention = stageTrackerVisible(d.items, Object.assign({}, f, { attention: true }), ctx).length;
+      // The badge is the default view's row count, whatever the filters say;
+      // the "filtered out" number is measured against the rows of the kind
+      // tab in force, so shown + filtered out is always that tab's total.
+      const allRows = stageTrackerRowCount(d.items, ctx);
+      const tabRows = stageTrackerRowSet(d.items, f.kind).length;
       // The sidebar pill, the header lead and the "of N" line come out of
       // one stageTrackerCountsText call per render, so they cannot
       // disagree: allRows is the count the pill shows (owner: rows, not
       // items — a covering PR shares its issue's row); needs-attention is the
       // warn-coloured header suffix and the pill's tooltip, counted over every
-      // item regardless of filter. The same count lands on the monitor
+      // row regardless of filter. The same count lands on the monitor
       // header's own pill, the one chrome-less views can see.
-      const attentionAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerNeedsAttention(it)).length;
-      const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items));
+      const attentionAll = stageTrackerVisible(d.items, { attention: true }, ctx).length;
+      const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items), tabRows);
       const countsStale = d.open_counts_stale_reason;
       setSectionSummary('activity-monitor-section', (countsStale ? '<span class="text-warn">Counts stale</span> · ' : '') + counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
@@ -35651,7 +35716,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
-      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count, _hamStars)));
+      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count, _hamStars, ctx)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
       if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}${phoneFresh ? freshHtml : ''}`);
