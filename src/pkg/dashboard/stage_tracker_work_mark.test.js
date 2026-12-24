@@ -39,6 +39,10 @@ const views = {
   Simple: item => ctx.stageTrackerSimpleRowHtml(item, [], { nowMs: NOW, items: [] }),
   Detailed: item => ctx.stageTrackerStripItems(item, [], null, NOW, {}),
 };
+const plain = v => v.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#10;/g, '\n').replace(/&amp;/g, '&');
+// What a chevron says, uncut, and its hover line by line.
+const textOf = chevron => plain(/<span class="ham-chevron-copy[^>]*>([\s\S]*?)<\/span>(?=<span class="(?:ham-work-mark|config-tooltip)|<\/li>|<\/span>)/.exec(chevron)[1].replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, '')).trim();
+const hoverOf = chevron => plain(/^<li[^>]* title="([^"]*)"/.exec(chevron)[1]).split('\n');
 const lit = html => /<li class="ham-seg active[^>]*>.*?<\/li>/s.exec(html)[0];
 const cases = [
   ['a clanker at work', { active: true, kind: 'clanker', login: 'sam', since: ago(1), last_push_at: ago(27) }, [], 'Working on it now: sam (clanker), for 1h. Last push 27h ago.'],
@@ -58,7 +62,7 @@ for (const [view, render] of Object.entries(views)) {
       const marks = chevron.match(/class="ham-work-mark [^"]*"/g) || [];
       assert.deepEqual(marks, ['class="ham-work-mark ' + (work.active ? 'ham-work-active' : 'ham-work-idle') + '"'], name);
       assert.ok(chevron.includes('aria-label="' + line + '"'), name + ': ' + chevron);
-      assert.ok(chevron.startsWith('<li') && /^<li[^>]* title="([^"]*)"/.exec(chevron)[1].startsWith(line), name + ': the chevron hover leads with it');
+      assert.deepEqual(hoverOf(chevron).slice(0, 2), [textOf(chevron), line], name + ': the hover is the full text, then who is on it');
       assert.ok(!/<(circle|path|svg)[^>]*(animate|spin)/.test(chevron), 'still');
     }
   });
@@ -96,7 +100,7 @@ for (const [view, render] of Object.entries(reviewViews)) {
       const marks = chevron.match(/class="ham-work-mark [^"]*"/g) || [];
       assert.deepEqual(marks, ['class="ham-work-mark ' + (review.active ? 'ham-work-active' : 'ham-work-idle') + '"'], name);
       assert.ok(chevron.includes('aria-label="' + line + '"'), name + ': ' + chevron);
-      assert.ok(/^<li[^>]* title="([^"]*)"/.exec(chevron)[1].startsWith(line), name + ': the chevron hover leads with it');
+      assert.deepEqual(hoverOf(chevron).slice(0, 2), [textOf(chevron), line], name + ': the hover is the full text, then who is on it');
     }
     assert.ok(!render(Object.assign({}, REVIEW, { work: { active: false, idle: 'nobody' } })).includes('ham-work-mark'), 'an older server has no answer for Review');
   });
@@ -115,4 +119,62 @@ test('the idle mark is two bars in tokens, not a ring', () => {
 
 test('a nested pull request keeps its own answer', () => {
   assert.match(src('tracker-row-layout'), /work: lp\.work \|\| null/);
+});
+
+// ---- the hover opens with the chevron's own text ----
+test('the hover starts with the full chevron text, with and without a work line', () => {
+  for (const [view, render] of Object.entries(views)) {
+    for (const fact of ['fix owed', 'a fact so long that no chevron on any screen would ever show the end of it']) {
+      for (const work of [undefined, { active: false, idle: 'nobody' }]) {
+        const chevron = lit(render(Object.assign({}, PR, { work, simple: { stage: 'PR in progress', fact } })));
+        const words = view === 'Simple' ? 'PR in progress · ' + fact : 'Remediating';
+        assert.equal(hoverOf(chevron)[0], words, view);
+        assert.equal(hoverOf(chevron)[1] === 'No one is working on this.', !!work, view);
+      }
+    }
+  }
+  const simple = views.Simple(PR);
+  assert.deepEqual([...simple.matchAll(/<li class="ham-seg (?:done|todo)" title="([^"]*)"/g)].map(m => m[1]), ['Open', 'Actionable', 'Claimed', 'CI', 'Review', 'Merge queue'], 'an unlit chevron names its stage');
+});
+
+// ---- on hold, blocked ----
+const held = { by: '@ann', since: '2026-12-20T08:00:00Z' };
+const parkedCases = [
+  ['hold, by whom and when', { marker: 'hold', fact: 'hold' }, held, 'hold', 'On hold since 20 Dec 2026 by ann.'],
+  ['hold, nobody recorded', { marker: 'hold', fact: 'hold' }, undefined, 'hold', 'On hold: a person parked this; the hive leaves it alone.'],
+  ['blocked', { marker: 'blocked', blocked: true, fact: 'blocked', why: 'Waiting for #194 to be done.' }, undefined, 'blocked', 'Waiting for #194 to be done.'],
+  ['blocked, asked', { needs_decision: true, blocked: true, fact: 'blocked', why: 'Waiting until 5 Feb 2027.' }, undefined, 'blocked', 'Waiting until 5 Feb 2027.'],
+  ['held and blocked', { marker: 'hold', blocked: true, fact: 'hold', why: 'x' }, held, 'hold', 'On hold since 20 Dec 2026 by ann.'],
+];
+test('a row on hold or blocked says so in its lit chevron, at any stage, with no work mark', () => {
+  const work = { active: true, kind: 'clanker', login: 'sam', review: { active: false, idle: 'no-reviewer' } };
+  for (const [name, state, hold, word, line] of parkedCases) {
+    const kind = (stage, litAt, extra) => Object.assign({}, PR, { lit: litAt, work, hold, simple: Object.assign({ stage }, state) }, extra);
+    const chevrons = {
+      'Simple Open': [views.Simple(kind('Open', 0)), 'Open · ' + word],
+      'Simple Review': [views.Simple(kind('Review', 50)), 'Review · ' + word],
+      'Detailed Open': [views.Detailed(kind('Open', 0, { stage: 0 })), 'x · ' + word],
+      'Detailed PR in progress': [views.Detailed(kind('PR in progress', 30)), 'Remediating · ' + word],
+    };
+    for (const [where, [html, words]] of Object.entries(chevrons)) {
+      const chevron = lit(html);
+      assert.equal(textOf(chevron), words, name + ' ' + where);
+      assert.deepEqual(hoverOf(chevron).slice(0, 2), [words, line], name + ' ' + where);
+      assert.ok(!chevron.includes('ham-work-mark'), name + ' ' + where + ': its own state, neither mark');
+    }
+    const track = reviewViews.Detailed(kind('Review', 50, { stage: 50, head: 'abc1234' }));
+    assert.deepEqual(hoverOf(track).slice(0, 2), ['Review · in progress · ' + word, line], name + ' Detailed Review');
+    assert.ok(track.replace(/title="[^"]*"/g, '').includes('Review · in progress · ' + word), name);
+    assert.ok(!track.includes('ham-work-mark'), name);
+  }
+});
+
+test('a blocked row says why beside its pill, with the numbers as links', () => {
+  const item = Object.assign({}, PR, { url: 'https://github.com/acme/api/issues/7' });
+  const html = state => ctx.stageTrackerSimpleMarkerHtml(item, Object.assign({ stage: 'Open', blocked: true, why: 'Waiting for #194, then acme/web#4.' }, state));
+  for (const state of [{ marker: 'blocked' }, { needs_decision: true }]) {
+    assert.match(html(state), /<span class="ham-simple-answer">Waiting for <a class="ham-ref" href="https:\/\/github\.com\/acme\/api\/issues\/194"[^>]*>#194<\/a>, then <a class="ham-ref" href="https:\/\/github\.com\/acme\/web\/issues\/4"[^>]*>acme\/web#4<\/a>\.<\/span>/);
+  }
+  const answered = html({ needs_decision: true, answer: 'Waiting for #194, then acme/web#4.', actions: [] });
+  assert.equal(answered.split('Waiting for <a').length, 2, 'the hive\'s answer is the same sentence, shown once');
 });

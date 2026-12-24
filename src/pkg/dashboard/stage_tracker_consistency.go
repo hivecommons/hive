@@ -52,20 +52,21 @@ const (
 
 // The contradictions counted in StageTrackerConsistency.ByRule.
 const (
-	conflictRuleCIUnknownPassed   = "ci-unknown-but-all-passed"
-	conflictRuleNoDecisionControl = "needs-human-without-control"
-	conflictRuleHumanAndWorker    = "needs-human-while-fix-owed"
-	conflictRuleNotYourTurn       = "waiting-on-you-but-not-your-turn"
-	conflictRuleApprovedFixOwed   = "approved-but-fix-owed"
-	conflictRuleApprovedRed       = "approved-but-ci-red"
-	conflictRuleConflictInReview  = "conflict-shown-in-review"
-	conflictRuleStalledInReview   = "stalled-in-review"
-	conflictRuleNextStepNoControl = "early-stage-stuck-without-control"
-	conflictRuleMergeBlocked      = "merge-queue-but-blocked"
-	conflictRuleUnworked          = "pr-in-progress-but-nobody-working"
-	conflictRuleUnreviewed        = "review-but-nobody-reviewing"
-	conflictRuleWorkUnanswered    = "pr-in-progress-without-work-answer"
-	conflictRuleReviewUnanswered  = "review-without-work-answer"
+	conflictRuleCIUnknownPassed    = "ci-unknown-but-all-passed"
+	conflictRuleNoDecisionControl  = "needs-human-without-control"
+	conflictRuleHumanAndWorker     = "needs-human-while-fix-owed"
+	conflictRuleNotYourTurn        = "waiting-on-you-but-not-your-turn"
+	conflictRuleApprovedFixOwed    = "approved-but-fix-owed"
+	conflictRuleApprovedRed        = "approved-but-ci-red"
+	conflictRuleConflictInReview   = "conflict-shown-in-review"
+	conflictRuleStalledInReview    = "stalled-in-review"
+	conflictRuleNextStepNoControl  = "early-stage-stuck-without-control"
+	conflictRuleMergeBlocked       = "merge-queue-but-blocked"
+	conflictRuleUnworked           = "pr-in-progress-but-nobody-working"
+	conflictRuleUnreviewed         = "review-but-nobody-reviewing"
+	conflictRuleWorkUnanswered     = "pr-in-progress-without-work-answer"
+	conflictRuleReviewUnanswered   = "review-without-work-answer"
+	conflictRuleBlockedUnexplained = "blocked-without-reason"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -115,6 +116,9 @@ type StageTrackerSimple struct {
 	// Marker is "hold" or "blocked" on a row that waits on neither the hive
 	// nor an answer.
 	Marker string `json:"marker,omitempty"`
+	// Blocked is true on a row that waits on something named by Why, whether
+	// it wears the marker or asks for a decision.
+	Blocked bool `json:"blocked,omitempty"`
 	// Why is the reason behind the decision or the marker, for its tooltip.
 	Why string `json:"why,omitempty"`
 	// Approve is the row action behind "Approve" when NeedsDecision is true;
@@ -153,6 +157,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	stageTrackerSetBlockedWhy(resp.Items, now)
 	hiveID := s.configuredHiveID()
 	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
 	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
@@ -178,6 +183,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		if stageTrackerInReviewUnreviewed(*it, simple) {
 			rules = append(rules, conflictRuleUnreviewed)
+		}
+		if simple.Blocked && github.BlockedReasonMissing(simple.Why) {
+			rules = append(rules, conflictRuleBlockedUnexplained)
 		}
 		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = it
@@ -262,7 +270,7 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 		return
 	}
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
-		lead.NeedsDecision, lead.Marker, lead.Why = false, simpleMarkerHold, own.Why
+		lead.NeedsDecision, lead.Marker, lead.Why, lead.Fact = false, simpleMarkerHold, own.Why, simpleFactHold
 	}
 	it.Simple = lead
 	if leadWork != nil {
@@ -468,6 +476,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		}
 	}
 
+	stageTrackerParkedFact(it, &out)
+
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
 	note := func(rule string, hit bool) {
@@ -615,12 +625,12 @@ func stageTrackerWaitsForTrainSlot(it StageTrackerItem) bool {
 // nothing recorded says so.
 func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 	switch {
+	case it.Kind == "issue" && it.blockedWhy != "":
+		return it.blockedWhy
 	case len(it.ChangesRequestedBy) > 0 && blocker == mergeBlockerChanges:
 		return simpleOldRequest(it)
-	case it.BlockedOnPR != nil:
-		return "Waits on PR #" + strconv.Itoa(it.BlockedOnPR.Number)
-	case len(it.BlockedOn) > 0:
-		return "Waits on issue #" + it.BlockedOn[0][strings.LastIndex(it.BlockedOn[0], "#")+1:]
+	case it.BlockedOnPR != nil || len(it.BlockedOn) > 0:
+		return github.BlockedSentence(it.Repo, github.BlockedWait{Refs: stageTrackerBlockedRefs(it)}, time.Time{})
 	case it.BlockedOwnerReason != "":
 		return it.BlockedOwnerReason
 	case it.BlockedOutsideReason != "":
@@ -629,10 +639,12 @@ func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 		return "A maintainer must " + strings.TrimSpace(it.UnauthorizedStep) + " on GitHub"
 	case it.Blocker != nil && strings.TrimSpace(it.Blocker.Short) != "":
 		return strings.TrimSpace(it.Blocker.Short)
-	case blocker == mergeBlockerPermission || blocker == mergeBlockerBlocked:
+	case blocker == mergeBlockerPermission:
 		return it.MergeBlocker.Text
-	case slices.Contains(it.Modifiers, modBlocked), slices.Contains(it.Modifiers, modUnauthorized):
-		return "Waits on something outside the hive"
+	case slices.Contains(it.Modifiers, modUnauthorized):
+		return "Waiting for a permission only a maintainer can give."
+	case blocker == mergeBlockerBlocked, slices.Contains(it.Modifiers, modBlocked):
+		return github.BlockedReasonUnknown
 	}
 	return ""
 }

@@ -33,7 +33,7 @@ the board renders it as one merge train — the front as *merge train · 1st of 
 refreshing on the new base*, a waiting pull request as *merge train · k of n* —
 never as a second queue with its own name.
 
-Every row carries `simple`: `{stage, needs_decision, fact?, marker?, why?,
+Every row carries `simple`: `{stage, needs_decision, fact?, marker?, blocked?, why?,
 approve?, answer?, actions?, pr?}`, its signals settled into one column name and one yes/no
 decision (the Simple view draws only this). `waiting_on_you` equals
 `needs_decision`, except that an issue riding its pull request leaves the wait

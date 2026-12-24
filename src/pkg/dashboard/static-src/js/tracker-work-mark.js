@@ -5,11 +5,60 @@
        while somebody is on it, pause bars when nobody is. The two differ in
        shape, and neither moves, so they do not read as the stripes of a
        decision in flight. Who, or why nobody, is the hover. */
+    // Pure: 'hold' or 'blocked' on a row nobody is meant to be on (the server's
+    // simple.marker / simple.blocked, what the pill and the On hold chip read),
+    // else ''. A hold is a person's decision, so it outranks blocked.
+    function stageTrackerParkedWord(item) {
+      const s = item && item.simple;
+      return !s ? '' : s.marker === 'hold' ? 'hold' : s.marker === 'blocked' || s.blocked ? 'blocked' : '';
+    }
+    // Pure: why a parked row is parked, in one sentence; '' on any other.
+    function stageTrackerParkedLine(item) {
+      const word = stageTrackerParkedWord(item);
+      if (word !== 'hold') return word ? String(item.simple.why || '') : '';
+      const h = item.hold || {};
+      const since = Date.parse(h.since || '');
+      const day = since ? new Date(since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
+      if (!h.by && !day) return 'On hold: a person parked this; the hive leaves it alone.';
+      return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + '.';
+    }
+    // The hover of a chevron, in lines. It opens with the chevron's own text at
+    // full length, from the very string the chevron draws, so text the strip
+    // cut off can be read; the detail follows.
+    function stageTrackerChevronHover(words, details) {
+      const lines = [String(words || '').trim()];
+      (details || []).forEach(d => { const line = String(d || '').trim(); if (line && lines.indexOf(line) < 0) lines.push(line); });
+      return lines.filter(Boolean).join('\n');
+    }
+    // While a chevron reads "Hive deciding…", its hover opens with that; ''
+    // gives the chevron its own hover back.
+    function stageTrackerActingHover(chevrons, cap) {
+      for (const li of Array.from(chevrons)) {
+        const own = cap ? li.getAttribute('title') || '' : li.getAttribute('data-ham-own-title');
+        const title = cap ? stageTrackerChevronHover(cap, own.split('\n')) : own;
+        if (cap) li.setAttribute('data-ham-own-title', own); else li.removeAttribute('data-ham-own-title');
+        if (title) li.setAttribute('title', title); else li.removeAttribute('title');
+      }
+    }
+    // Pure: that hover as a title attribute's value: esc() folds line breaks.
+    function stageTrackerHoverAttr(text) { return String(text || '').split('\n').map(line => esc(line)).join('&#10;'); }
+    // Pure: that hover as tooltip markup; the detail is its own element, so a
+    // line about a decision can stand between the two.
+    function stageTrackerChevronTipHtml(text) {
+      const at = text.indexOf('\n');
+      return at < 0 ? esc(text) : `<span class="ham-tip-first">${esc(text.slice(0, at))}&#10;</span><span class="ham-tip-rest">${stageTrackerHoverAttr(text.slice(at + 1))}</span>`;
+    }
+    // Pure: the plain text of chevron markup, without its icons.
+    function stageTrackerChevronText(html) {
+      const text = String(html || '').replace(/<(svg)\b[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>/g, '');
+      const entity = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#96': '`' };
+      return text.replace(/&(amp|lt|gt|quot|#39|#96);/g, (m, name) => entity[name]).replace(/\s+/g, ' ').trim();
+    }
     // Pure: the hover's one plain line. review: the Review chevron's. '' without
     // the field (an older server).
     function stageTrackerWorkLine(item, nowMs, review) {
       const w = item && item.work && (review ? item.work.review : item.work);
-      if (!w) return '';
+      if (!w || stageTrackerParkedWord(item)) return '';
       const ago = at => { const ms = Date.parse(at || ''); return ms ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - ms) : ''; };
       const since = ago(w.since), push = ago(w.last_push_at), progress = ago(w.last_progress_at);
       const who = String(w.login || '') + (w.kind ? ' (' + w.kind + ')' : '');
@@ -45,5 +94,5 @@
       const line = stageTrackerWorkLine(item, nowMs, review);
       if (!line) return '';
       const active = !!(review ? item.work.review : item.work).active;
-      return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" title="${esc(line)}" aria-label="${esc(line)}"></span>`;
+      return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" aria-label="${esc(line)}"></span>`;
     }

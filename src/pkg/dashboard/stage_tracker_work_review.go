@@ -174,7 +174,7 @@ func stageTrackerReviewedWaits(it StageTrackerItem, a StageTrackerActivity, simp
 // stageTrackerInReviewUnreviewed is the consistency rule: the row reads
 // "Review", no person is asked and nothing marks it, and nobody is reviewing.
 func stageTrackerInReviewUnreviewed(it StageTrackerItem, simple StageTrackerSimple) bool {
-	return it.Kind == "pr" && simple.Stage == simpleStageReview && !simple.NeedsDecision && simple.Marker == "" &&
+	return it.Kind == "pr" && simple.Stage == simpleStageReview && !simple.NeedsDecision && !simple.parked() &&
 		it.Work != nil && it.Work.Review != nil && !it.Work.Review.Active
 }
 
@@ -183,7 +183,7 @@ func stageTrackerInReviewUnreviewed(it StageTrackerItem, simple StageTrackerSimp
 // zero: the chevron would then draw neither mark.
 func stageTrackerWorkUnanswered(it StageTrackerItem) string {
 	switch {
-	case it.Simple == nil:
+	case it.Simple == nil, it.Simple.parked(): // hold and blocked are their own states
 	case it.Simple.Stage == simpleStagePR && it.Work == nil:
 		return conflictRuleWorkUnanswered
 	case it.Simple.Stage == simpleStageReview && (it.Work == nil || it.Work.Review == nil):

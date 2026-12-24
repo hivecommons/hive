@@ -358,6 +358,9 @@ func stageTrackerApplyNextStep(it StageTrackerItem, out *StageTrackerSimple) {
 		out.Why = strings.TrimSpace(d.Question)
 	}
 	if it.nextStepAnswer != "" {
+		if it.nextStepAnswer+"." == it.blockedWhy {
+			it.nextStepAnswer = it.blockedWhy // the same sentence, not a second one
+		}
 		out.Why, out.Answer, out.Approve, out.Actions = it.nextStepAnswer, it.nextStepAnswer, "", nextStepOwnerActions(step.Kind)
 	}
 }

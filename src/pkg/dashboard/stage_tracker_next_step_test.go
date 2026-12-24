@@ -168,11 +168,11 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 		{name: "blocked, its blocker closed", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, fixedIssueClosedBy: 41, priorComments: []string{"<!-- hive:blocked-on issue=testorg/testrepo#42 -->"}},
 			rule: delegatedecision.RuleBlockerResolved, says: "testorg/testrepo#42 is done", removed: "blocked", column: simpleStageActionable},
 		{name: "blocked, its blocker still open", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, issueBody: "This is blocked until #42 lands."},
-			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "it stays blocked until testorg/testrepo#42", column: simpleStageOpen},
+			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "waiting for #42 to be done", column: simpleStageOpen},
 		{name: "a dormant tracker names its event", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, priorComments: []string{`<!-- hive:blocked-on kind=owner-action reason="the first outside report" -->`}},
-			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "it stays blocked until this happens: the first outside report", column: simpleStageOpen},
+			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "waiting for the first outside report", column: simpleStageOpen},
 		{name: "blocked and nothing says why", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}},
-			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "nothing on the issue says what it waits for", column: simpleStageOpen},
+			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "blocked, and nobody recorded why", column: simpleStageOpen},
 		{name: "a resolved blocker on a credential issue is the owner's", edit: blocked, mock: &repoItemDecisionMock{issueTitle: "Rotate the deploy token", issueLabels: []string{"blocked"}, fixedIssueClosedBy: 41, issueBody: "Blocked on #42"},
 			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: nextStepSecurityAsk, column: simpleStageOpen},
 		{name: "parked on a missing permission", edit: func(it *StageTrackerItem) {
@@ -183,7 +183,7 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: nextStepSecurityAsk, column: simpleStageOpen},
 		{name: "a dependency GitHub still lists", edit: func(it *StageTrackerItem) {
 			it.Stage, it.BlockedOn = 5, []string{"testorg/testrepo#42"}
-		}, rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "it stays blocked until testorg/testrepo#42", column: simpleStageOpen},
+		}, rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "waiting for #42 to be done", column: simpleStageOpen},
 		{name: "the hive's gate label", edit: func(it *StageTrackerItem) {
 			it.Stage, it.Labels, it.Modifiers = 5, []string{"decision-needed"}, []string{modHold}
 		}, mock: &repoItemDecisionMock{issueLabels: []string{"decision-needed"}},
@@ -316,7 +316,7 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 
 // Asking again gives the same answer without a second comment.
 func TestNextStepAnswerIsPostedOnce(t *testing.T) {
-	d := delegatedecision.CannotDecide(nextStepBlocked, "nothing on the issue says what it waits for; unblock it, or put it on hold")
+	d := delegatedecision.CannotDecide(nextStepBlocked, "blocked, and nobody recorded why")
 	mock := &repoItemDecisionMock{issueLabels: []string{"blocked"}, priorComments: []string{delegatedecision.CommentBody(d, "h1", "writer")}}
 	srv := newDelegatedServer(t, mock)
 	resp := consistencyApply(nextStepIssue(func(it *StageTrackerItem) { it.Stage, it.Modifiers = 5, []string{modBlocked} }))
@@ -450,7 +450,7 @@ func TestNextStepBoundsTheBlockersItReads(t *testing.T) {
 		return nextStepDecision{Decision: delegatedecision.CannotDecide(nextStepBlocked, ask)}
 	}
 	srv := newDelegatedServer(t, &repoItemDecisionMock{})
-	d, err := srv.decideNextStepBlocked(context.Background(), row, delegatedecision.Input{Repo: "testorg/testrepo", Number: 7}, []string{refs.String()}, cannot)
+	d, err := srv.decideNextStepBlocked(context.Background(), row, delegatedecision.Input{Repo: "testorg/testrepo", Number: 7}, []string{refs.String()}, time.Now(), cannot)
 	if err != nil || d.liftBlocked || !strings.Contains(d.Text, "names 21 blockers") {
 		t.Fatalf("decision = %+v, err = %v", d, err)
 	}
@@ -522,7 +522,7 @@ func TestNextStepUnblockLiftsTheLabel(t *testing.T) {
 		{"the lifted label", func(it *StageTrackerItem) {
 			it.Stage, it.Labels, it.Modifiers = 5, []string{"blocked"}, []string{modBlocked}
 		}, "unblocked"},
-		{"a dependency GitHub lists", func(it *StageTrackerItem) { it.Stage, it.BlockedOn = 5, []string{"testorg/testrepo#42"} }, ""},
+		{"a dependency GitHub lists", func(it *StageTrackerItem) { it.Stage, it.BlockedOn = 5, []string{"testorg/testrepo#42"} }, simpleFactBlocked},
 		{"a withheld issue", func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: withheldReasonHumanOnly, Short: "owner-only"}
 		}, ""},
@@ -530,7 +530,7 @@ func TestNextStepUnblockLiftsTheLabel(t *testing.T) {
 		it := nextStepIssue(tc.edit)
 		it.LastOperatorAction = approved
 		s := consistencyApply(it).Items[0].Simple
-		if s.Fact != tc.fact || (tc.fact == "") != s.NeedsDecision {
+		if s.Fact != tc.fact || (tc.fact != "unblocked") != s.NeedsDecision {
 			t.Errorf("%s: simple = %+v, want fact %q", tc.name, s, tc.fact)
 		}
 		if tc.name == "a withheld issue" && s.Approve != "" {

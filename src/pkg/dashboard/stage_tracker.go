@@ -767,6 +767,10 @@ type StageTrackerItem struct {
 	reviewRefusedChecks []string
 	personReview        stageTrackerHolder
 	reviewByPerson      bool
+	// blockedWait is what a `blocked` issue says it waits for, blockedWhy the
+	// sentence made of it (stage_tracker_blocked_why.go).
+	blockedWait github.BlockedWait
+	blockedWhy  string
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;

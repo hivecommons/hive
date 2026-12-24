@@ -249,5 +249,5 @@ func stageTrackerCoverMerged(it StageTrackerItem) bool {
 // stageTrackerInProgressUnworked is the consistency rule: the row reads "PR in
 // progress" and nobody is working on it. A draft is expected to rest.
 func stageTrackerInProgressUnworked(it StageTrackerItem, simple StageTrackerSimple) bool {
-	return it.Kind == "pr" && simple.Stage == simpleStagePR && it.Work != nil && !it.Work.Active && !slices.Contains(it.Modifiers, modDraft)
+	return it.Kind == "pr" && simple.Stage == simpleStagePR && !simple.parked() && it.Work != nil && !it.Work.Active && !slices.Contains(it.Modifiers, modDraft)
 }
