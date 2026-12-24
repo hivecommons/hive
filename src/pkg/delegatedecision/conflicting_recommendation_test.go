@@ -54,9 +54,22 @@ func TestFactsNameConflictAndClosedPRs(t *testing.T) {
 	if !strings.Contains(conflict, "recommends option 3 while the park text recommends option 2") {
 		t.Errorf("conflict fact = %q, want the difference", conflict)
 	}
-	if !strings.Contains(closed, "#642") || !strings.Contains(closed, "closed") {
-		t.Errorf("closed-PR fact = %q, want #642 named closed", closed)
+	if want := "the recommended option names #642, which is closed"; closed != want {
+		t.Errorf("closed-PR fact = %q, want %q (the singular verb)", closed, want)
 	}
+	// Two closed PRs read back in order with the plural verb, so the
+	// is/are choice is asserted, not just executed (#17349).
+	in.RecommendedOptionClosedPRs = []int{642, 706}
+	closed = ""
+	for _, f := range in.Facts() {
+		if f.Label == "Closed PRs" {
+			closed = f.Value
+		}
+	}
+	if want := "the recommended option names #642, #706, which are closed"; closed != want {
+		t.Errorf("closed-PR fact = %q, want %q (the plural verb)", closed, want)
+	}
+	in.RecommendedOptionClosedPRs = []int{642}
 	// Without a conflict neither fact appears.
 	in.ConflictingRecommendation, in.RecommendedOptionClosedPRs = "", nil
 	for _, f := range in.Facts() {
