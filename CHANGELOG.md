@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.408.0)
+
+### Added
+
+- The Claude model dropdowns and price table now include claude-opus-5-6, claude-sonnet-5-6, which the pinned Claude Code 2.1.357 accepts.
+
+### Changed
+
+- v5 feature-freeze mechanics are wired behind the repository variable `V5_FEATURE_FREEZE`: the `freeze-gate` check fails and escalates `needs-human` any post-freeze v5 PR not labelled `security`/`agent/security`/`priority/critical-urgent`/`v5-freeze-exempt`, and `v6-topup` skips its batch forward-merge while frozen (v5→v6 movement becomes cherry-pick-only); the freeze date is 2026-12-23 per the owner decision on v5's lifecycle (#26018, tracker #26399).
+
 ## 2026-12-24 (v6.407.0)
 
 ### Added
