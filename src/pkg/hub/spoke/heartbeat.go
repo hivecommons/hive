@@ -886,6 +886,13 @@ type HeartbeatPayload struct {
 	// spoke disables provider status or has no enabled agent naming a
 	// backend; an old hub ignores it.
 	Providers []crux.ProviderStatus `json:"providers,omitempty"`
+	// ProviderHeadroom is the per-provider normalized capacity reading
+	// (RFC #5698 limit windows) for fleet-level aggregation on the hub
+	// (hivecommons/hive#26148, RFC #5691 slice 2). A locked snapshot of the
+	// last probe results, so it is cheap enough for every beat including the
+	// minimal upgrading beat. Omitted when the spoke runs no rotation
+	// manager and no headroom publisher (no signal); an old hub ignores it.
+	ProviderHeadroom []FleetProviderHeadroom `json:"provider_headroom,omitempty"`
 	// Output-freshness telemetry is optional and backward compatible: older
 	// spokes omit it, and the hub keeps the pre-existing no-write verdict.
 	LastWriteCapableKickAt string `json:"last_write_capable_kick_at,omitempty"`
@@ -1988,6 +1995,7 @@ func overlayFreshStatsAfterCollectTimeout(ctx context.Context, payload *Heartbea
 	payload.ProviderLimitHiveWide = fresh.ProviderLimitHiveWide
 	payload.ProviderLimitAgents = fresh.ProviderLimitAgents
 	payload.Providers = fresh.Providers
+	payload.ProviderHeadroom = fresh.ProviderHeadroom
 	payload.LastWriteCapableKickAt = fresh.LastWriteCapableKickAt
 	payload.LastKickDisposition = fresh.LastKickDisposition
 	payload.LastKickSkipReason = fresh.LastKickSkipReason

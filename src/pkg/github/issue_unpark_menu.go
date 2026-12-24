@@ -2,6 +2,7 @@ package github
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -71,6 +72,112 @@ type unparkMenu struct {
 	// (gfi.ClosesOnNextRun): `/hive wait-for-run` is offered, leaving it for
 	// its workflow's next run (hivecommons/hive#22381).
 	closesOnNextRun bool
+	// laterVoice is the newest comment by a person with write access,
+	// posted after the text the menu read, that offers options (lettered or
+	// numbered) or states a recommendation naming one (hivecommons/hive
+	// #26502); nil when there is none. It never replaces the menu's own
+	// options or recommendation — only the hive's own text does — but the
+	// notice and the "Let hive decide" preview say the two differ.
+	laterVoice *unparkLaterVoice
+	// numberedOptions are the labels ("1"…"9") of the numbered options the
+	// park text offers when it offers no lettered ones — the same fallback
+	// IssueDecisionOptions reads — and numberedRecommended is the option it
+	// recommends (hivecommons/hive#26502): the later-voice comparison and
+	// the caution wording must work on numbered parks too, or "Let hive
+	// decide" would keep approving an outdated recommendation there.
+	numberedOptions     []string
+	numberedRecommended string
+	// numberedOptionText maps a numbered option label to its summary, the
+	// numbered twin of optionText: the closed-PR caution reads the
+	// recommended option's summary on a numbered park too, not only on a
+	// lettered one (hivecommons/hive#26502).
+	numberedOptionText map[string]string
+	// closedPRNote says the recommended option names a same-repo PR that is
+	// closed (hivecommons/hive#26502); "" when it names none or none is
+	// closed. Callers that can read PR state fill it in; the render
+	// includes it verbatim.
+	closedPRNote string
+}
+
+// unparkLaterVoice is the newest comment by a person with write access
+// (OWNER, MEMBER or COLLABORATOR), posted after the text the menu read,
+// that offers options or states a recommendation naming one
+// (hivecommons/hive#26502). The thread may have moved past the park text,
+// so the notice and the "Let hive decide" preview show both and say they
+// differ instead of silently following the older one. Text from accounts
+// without write access never becomes a later voice.
+type unparkLaterVoice struct {
+	// author is the comment author's login; url the comment's html_url.
+	author, url string
+	// letters are the lettered options the comment lists; numbers the
+	// labels of the numbered ones. A comment lists one kind or the other.
+	letters []string
+	numbers []string
+	// recommended is the offered option label (a letter or a number) that
+	// the comment's recommendation names; "" when it names none.
+	recommended string
+	// differs is true when the comment's options or recommendation differ
+	// from the menu's.
+	differs bool
+}
+
+// optionLabels are the option labels the comment lists: its letters, else
+// its numbers.
+func (v *unparkLaterVoice) optionLabels() []string {
+	if len(v.letters) > 0 {
+		return v.letters
+	}
+	return v.numbers
+}
+
+// differsFrom reports whether the later comment's options or recommendation
+// differ from the menu's: it lists other options, or names a recommended
+// option other than the one the menu recommends. Naming an option where the
+// menu names none counts as differing; naming none where the menu names one
+// does not, because prose that merely contains the word "recommend" is not
+// a recommendation the hive can compare.
+func (v *unparkLaterVoice) differsFrom(m unparkMenu) bool {
+	if theirs := v.optionLabels(); len(theirs) > 0 && !sameUnparkOptionLabels(theirs, m.parkOptionLabels()) {
+		return true
+	}
+	return v.recommended != "" && v.recommended != m.parkRecommended()
+}
+
+// parkOptionLabels are the option labels the park text offers: the lettered
+// options when it lists any, else the numbered ones (the
+// IssueDecisionOptions fallback for parks without lettered options).
+func (m unparkMenu) parkOptionLabels() []string {
+	if len(m.options) > 0 {
+		return m.options
+	}
+	return m.numberedOptions
+}
+
+// parkRecommended is the option label the park text recommends: the lettered
+// recommendation when it lists lettered options, else the numbered one.
+func (m unparkMenu) parkRecommended() string {
+	if len(m.options) > 0 {
+		return m.recommended
+	}
+	return m.numberedRecommended
+}
+
+// sameUnparkOptionLabels reports whether a and b list the same option labels.
+func sameUnparkOptionLabels(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	count := map[string]int{}
+	for _, l := range a {
+		count[l]++
+	}
+	for _, l := range b {
+		count[l]--
+		if count[l] < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // doneRecommended reports whether `/hive done` is the recommended reply:
@@ -152,8 +259,39 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 			byID[cm.GetID()] = cm
 		}
 	}
-	for _, cm := range comments {
-		if cm == nil || !c.isHiveAccount(cm.GetUser()) {
+	// readAt is the index of the newest comment the menu's options or
+	// recommendation came from, or was voided by (a withdrawn park); -1
+	// while the body is the newest such text. laterCandidates keeps the
+	// write-access comments that may name an option; the newest one that
+	// sits after readAt and does name one becomes the menu's laterVoice.
+	readAt := -1
+	var laterCandidates []unparkLaterCandidate
+	for i, cm := range comments {
+		if cm == nil {
+			continue
+		}
+		if !c.isHiveAccount(cm.GetUser()) {
+			// A comment by a person with write access is not park text
+			// (only the hive's own comments are), but the thread it sits in
+			// may have moved past the text the menu reads: keep the ones
+			// that offer options or mention a recommendation, so the notice
+			// can say the two differ (hivecommons/hive#26502). Accounts
+			// without write access stay untrusted, as before.
+			if !trustedCommentAssociations[strings.ToUpper(strings.TrimSpace(cm.GetAuthorAssociation()))] {
+				continue
+			}
+			letters := unparkOptionLabels(cm.GetBody())
+			var numbers []string
+			if len(letters) == 0 {
+				numbers = numberedOptionLabels(cm.GetBody())
+			}
+			if len(letters) == 0 && len(numbers) == 0 && !unparkMentionsRecommendation(cm.GetBody()) {
+				continue
+			}
+			laterCandidates = append(laterCandidates, unparkLaterCandidate{
+				index: i, author: safeGetLogin(cm.GetUser()), url: cm.GetHTMLURL(),
+				letters: letters, numbers: numbers, body: cm.GetBody(),
+			})
 			continue
 		}
 		body := cm.GetBody()
@@ -189,6 +327,7 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 			m.asksDone, m.approveAnswered = false, false
 			m.options, m.optionText, m.optionSource, m.optionsFromBody = nil, nil, "", false
 			m.hasRecommendation, recommendationSource = false, ""
+			readAt = i
 			continue
 		}
 		if strings.Contains(body, unparkNoticeMarker) {
@@ -221,6 +360,7 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 					// does not carry over to the new step.
 					m.options, m.optionText, m.optionSource, m.optionsFromBody = nil, nil, "", false
 					m.hasRecommendation, recommendationSource = false, ""
+					readAt = i
 				}
 			}
 			answered = false
@@ -230,14 +370,90 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 			m.optionText = unparkOptionTexts(body)
 			m.optionSource = cm.GetHTMLURL()
 			m.optionsFromBody = false
+			readAt = i
 		}
 		if unparkMentionsRecommendation(body) {
 			m.hasRecommendation, recommendationSource = true, body
+			readAt = i
 		}
 	}
 	m.recommended = unparkRecommendedOption(recommendationSource, m.options)
 	m.ownerStep = ownerStep
+	if len(m.options) == 0 {
+		// The numbered fallback, as IssueDecisionOptions reads it: without
+		// it the later-voice comparison would be lettered-only and "Let
+		// hive decide" would keep approving an outdated recommendation on a
+		// numbered park (hivecommons/hive#26502).
+		if src, _, at := c.numberedParkSource(issueBody, comments); src != "" {
+			if opts := numberedDecisionOptions(src); len(opts) >= 2 {
+				m.numberedOptions = numberedOptionLabels(src)
+				m.numberedRecommended = numberedRecommendedOption(src, opts)
+				m.numberedOptionText = make(map[string]string, len(opts))
+				for _, o := range opts {
+					m.numberedOptionText[o.Label] = o.Summary
+				}
+			}
+			if at > readAt {
+				// The numbered park text came from that hive comment (it
+				// names no recommendation, so the loop above did not
+				// advance readAt past it): a write-access comment before it
+				// was read with the park, not after it, and only a comment
+				// past it is a later voice.
+				readAt = at
+			}
+		}
+	}
+	m.laterVoice = laterVoiceFrom(laterCandidates, readAt, m)
 	return m
+}
+
+// unparkLaterCandidate is one write-access comment the later-voice scan
+// kept; the newest one that names an option becomes the menu's laterVoice.
+type unparkLaterCandidate struct {
+	// index is the comment's position in the listing; author and url
+	// identify it, letters and numbers are the options it lists, body its
+	// full text.
+	index             int
+	author, url, body string
+	letters, numbers  []string
+}
+
+// laterVoiceFrom picks the menu's later voice from the write-access
+// candidates the scan kept: the newest one that sits after the park text
+// and names an option — it lists options, or states a recommendation that
+// names one of the options either text offers. Prose that merely mentions a
+// recommendation without naming an offered option is not a later voice, and
+// it must not mask an earlier comment that did disagree
+// (hivecommons/hive#26502).
+func laterVoiceFrom(candidates []unparkLaterCandidate, readAt int, m unparkMenu) *unparkLaterVoice {
+	for i := len(candidates) - 1; i >= 0; i-- {
+		cand := candidates[i]
+		if cand.index <= readAt {
+			// Everything from here on was read with (or voided by) the park
+			// text the menu read.
+			break
+		}
+		v := &unparkLaterVoice{author: cand.author, url: cand.url, letters: cand.letters, numbers: cand.numbers}
+		// The recommendation is parsed against the labels either text
+		// offers, so "I now recommend B" (or "option 2") names it wherever
+		// it is listed — and read from the recommendation phrase, so "A no
+		// longer works, so I recommend B" recommends B, not the first
+		// offered letter on the line.
+		if unparkMentionsRecommendation(cand.body) {
+			if v.recommended = unparkRecommendedOptionOnPhrase(cand.body, append(append([]string(nil), m.options...), cand.letters...)); v.recommended == "" {
+				offered := append(append([]string(nil), m.numberedOptions...), cand.numbers...)
+				v.recommended = numberedRecommendedOptionLabel(cand.body, offered)
+			}
+		}
+		if len(v.letters) == 0 && len(v.numbers) == 0 && v.recommended == "" {
+			// Names no option: not a later voice, and not a mask for an
+			// earlier disagreement either.
+			continue
+		}
+		v.differs = v.differsFrom(m)
+		return v
+	}
+	return nil
 }
 
 // summaryFor is the ": summary" suffix for an option bullet, or "".
@@ -254,6 +470,75 @@ func (m unparkMenu) sourceLine() string {
 		return ""
 	}
 	return fmt.Sprintf("The options are in [this comment](%s).\n", m.optionSource)
+}
+
+// laterVoiceLine is the caution the notice adds when a comment by a person
+// with write access, posted after the text the menu read, offers options or
+// a recommendation that differs (hivecommons/hive#26502): the notice shows
+// both and says they differ, so one click cannot silently follow the older
+// text. "" when there is nothing to say.
+func (m unparkMenu) laterVoiceLine() string {
+	v := m.laterVoice
+	if v == nil || !v.differs {
+		return ""
+	}
+	link := "a later comment"
+	if v.url != "" {
+		link = "[a later comment](" + v.url + ")"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "⚠️ %s by @%s (write access) ", link, v.author)
+	m.writeLaterVoiceDifference(&b, "the park text")
+	b.WriteString(". They differ; read the comment before replying: the replies below follow the older park text.")
+	return b.String() + "\n"
+}
+
+// laterVoiceConflictText is the same difference in one line, for the
+// "Let hive decide" preview and the refusal that leaves the choice to a
+// person (hivecommons/hive#26502): what the later comment says, what the
+// park text says, and the comment's URL. "" when there is no differing
+// comment.
+func (m unparkMenu) laterVoiceConflictText() string {
+	v := m.laterVoice
+	if v == nil || !v.differs {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "a later comment by @%s (write access) ", v.author)
+	m.writeLaterVoiceDifference(&b, "the park text")
+	if v.url != "" {
+		fmt.Fprintf(&b, " (%s)", v.url)
+	}
+	return b.String()
+}
+
+// writeLaterVoiceDifference appends what the later comment says and what the
+// menu read, naming the menu's source with the given phrase. When both texts
+// recommend the same option, the difference is in the option lists, so that
+// is what it names — never "recommends option B, while the park text
+// recommends option B".
+func (m unparkMenu) writeLaterVoiceDifference(b *strings.Builder, source string) {
+	v := m.laterVoice
+	park, parkRec := m.parkOptionLabels(), m.parkRecommended()
+	switch {
+	case v.recommended != "" && parkRec != "" && v.recommended != parkRec:
+		fmt.Fprintf(b, "recommends option %s, while %s recommends option %s", v.recommended, source, parkRec)
+	case v.recommended != "" && parkRec == "":
+		fmt.Fprintf(b, "recommends option %s, while %s names no recommendation", v.recommended, source)
+	case len(park) > 0:
+		fmt.Fprintf(b, "lists options %s, while %s offers %s", strings.Join(v.optionLabels(), ", "), source, strings.Join(park, ", "))
+	default:
+		fmt.Fprintf(b, "lists options %s, while %s offers none", strings.Join(v.optionLabels(), ", "), source)
+	}
+}
+
+// closedPRLine renders the caution that the recommended option names a
+// closed PR (hivecommons/hive#26502).
+func (m unparkMenu) closedPRLine() string {
+	if m.closedPRNote == "" {
+		return ""
+	}
+	return "⚠️ " + m.closedPRNote + "\n"
 }
 
 // bullets lists the commands for this menu with release execution disabled,
@@ -352,7 +637,7 @@ func renderUnparkReplies(replies []unparkReply) string {
 // as a GitHub TIP alert: a green box GitHub themes for light and dark, so
 // the replies stand out at the bottom of the issue.
 func (m unparkMenu) unparkReplyBox(title string, releaseOnApprove bool) string {
-	inner := title + "\n" + m.sourceLine() + m.bulletsFor(releaseOnApprove)
+	inner := title + "\n" + m.sourceLine() + m.laterVoiceLine() + m.closedPRLine() + m.bulletsFor(releaseOnApprove)
 	var b strings.Builder
 	b.WriteString("> [!TIP]\n")
 	for _, line := range strings.Split(strings.TrimRight(inner, "\n"), "\n") {
@@ -540,6 +825,58 @@ func unparkRecommendedOption(text string, options []string) string {
 		for _, tok := range strings.FieldsFunc(line, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 			if offered[tok] {
 				return tok
+			}
+		}
+	}
+	return ""
+}
+
+// unparkRecommendationLetterRE names a lettered option on a recommendation
+// line, anchored on the phrase the way numberedOptionRefRE anchors a number:
+// "option B", "choice C", or a bare letter right after the word
+// ("Recommendation: A.", "I recommend **B**"). A letter elsewhere in the line
+// is not the recommendation, so "A no longer works, so I recommend B"
+// recommends B; a lowercase capture ("recommend a pause") never matches the
+// uppercase offered labels. The em-dash and en-dash in the phrase's optional
+// separator are spelled \x{2014} and \x{2013} so this file keeps zero literal
+// dashes beyond the ratchet's baseline (prosefilter's emit guard).
+var unparkRecommendationLetterRE = regexp.MustCompile(`(?i)\b(?:option|choice|alternative)\s*\**\s*([A-F])\b|\brecommend\w*(?:\s+is)?\s*[:\x{2014}\x{2013}-]?\s*\**\s*([A-F])\**(?:[.):,;]|\s|$)`)
+
+// unparkRecommendedOptionOnPhrase reads the recommendation for a person's
+// later comment (hivecommons/hive#26502): like unparkRecommendedOption, but
+// the letter must sit on the recommendation phrase rather than being the
+// first offered letter on the line. First-token-wins would read "A no longer
+// works, so I recommend B" as recommending A — when the park recommends A,
+// the caution the whole feature exists for would be silently missed, and when
+// the park recommends B it would fire naming the wrong option. The same holds
+// when the dismissed option is named by word: "Option A no longer works, so I
+// recommend B" must read B. So a letter right on the phrase (the second
+// capture group) always wins, and a letter riding on an option word (the
+// first group, "I recommend option C") counts only past a recommend word:
+// before it, "Option A no longer works" names the option being dismissed,
+// not the one chosen.
+func unparkRecommendedOptionOnPhrase(text string, options []string) string {
+	if len(options) == 0 {
+		return ""
+	}
+	offered := map[string]bool{}
+	for _, opt := range options {
+		offered[opt] = true
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if !unparkMentionsRecommendation(line) {
+			continue
+		}
+		matches := unparkRecommendationLetterRE.FindAllStringSubmatchIndex(line, -1)
+		for _, m := range matches {
+			if m[4] >= 0 && offered[line[m[4]:m[5]]] {
+				return line[m[4]:m[5]]
+			}
+		}
+		recAt := strings.LastIndex(strings.ToLower(line), "recommend")
+		for _, m := range matches {
+			if m[2] >= 0 && m[0] > recAt && offered[line[m[2]:m[3]]] {
+				return line[m[2]:m[3]]
 			}
 		}
 	}

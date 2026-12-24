@@ -2726,7 +2726,17 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				adoptionRetry = true
 			}
 		}
-		if dup := mergeTrainDuplicateOf(obs.Reason); dup > 0 && (want.Stage == stagelabels.ReturnedToContributor || want.Stage == stagelabels.NeedsAuthor) {
+		dup := mergeTrainDuplicateOf(obs.Reason)
+		if dup == 0 && (want.Stage == stagelabels.ReturnedToContributor || want.Stage == stagelabels.NeedsAuthor) {
+			// The lane reason can predate the settlement: a red-CI loser
+			// was parked with check-failing before the duplicate-fix sweep
+			// resolved its pair, and the reason keeps saying that until the
+			// next lane pass records the duplicate-of hold. The sweep's
+			// superseded notice on the PR is the same verdict, read once
+			// per head (hivecommons/hive#26367, pluk 714).
+			dup = c.duplicateFixSupersededOnHead(ctx, obs)
+		}
+		if dup > 0 && (want.Stage == stagelabels.ReturnedToContributor || want.Stage == stagelabels.NeedsAuthor) {
 			// A duplicate held out of the merge queue
 			// (hivecommons/hive#15469) is parked with its author as
 			// superseded: no "fix your CI" nudge, no adoption — there is

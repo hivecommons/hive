@@ -16751,6 +16751,10 @@
                     "enum": ["", "simple", "detailed"],
                     "description": "hub.workflow_mode: detailed (default) keeps every hold its own setting describes; simple offers every item that needs work to all workers unless a live claim holds it. Empty restores the default."
                   },
+                  "simple_parked_fix": {
+                    "type": "boolean",
+                    "description": "hub.simple_parked_fix: in the simple workflow, offer a pull request that waits on a person's decision to workers for its red checks alone and show its row as PR in progress with the decision deferred; the question and needs-human stay, and a security hand-off or owner-only park is never offered (default true, no effect in detailed mode)."
+                  },
                   "priority_items_enabled": {
                     "type": "boolean",
                     "description": "hub.priority_items.enabled: hand out priority items first (default true)."
@@ -40391,6 +40395,57 @@
           },
           "404": {
             "description": "The wire ledger knob is off or no ledger file exists; the report does not exist."
+          }
+        }
+      }
+    },
+    "/api/cost/source-diff": {
+      "get": {
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "Report-only ccusage parallel-run diff (#26111 stage 3)",
+        "description": "The pinned ccusage version, the covered backends, the tokens.source mode and per-backend deltas between Hive's own scanners (current) and ccusage. Report-only: totals and budget input stay those of mode current. Returns 404 unless tokens.source.mode is ccusage or hybrid and one parallel run has completed.",
+        "responses": {
+          "200": {
+            "description": "SourceDiffReport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "type": "string"
+                    },
+                    "ccusage_version": {
+                      "type": "string"
+                    },
+                    "covered_backends": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "report_only": {
+                      "type": "boolean"
+                    },
+                    "generated_at_ms": {
+                      "type": "integer"
+                    },
+                    "backends": {
+                      "type": "array",
+                      "description": "BackendSourceDiff: backend, current and ccusage totals (sessions, input, output, cache_read, cache_create, total), delta_total, by_agent[] and by_model[] rows (key, current, ccusage, delta), or error when the ccusage run failed for that backend.",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "tokens.source does not run the ccusage parallel run, or no run has completed; the report does not exist."
           }
         }
       }

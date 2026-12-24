@@ -76,6 +76,7 @@ UNWIRED_ON_PURPOSE=(
   "bin/hive.sh|host CLI entry point, installed to /usr/local/bin by install.sh and exec'd by the deployed units"
   "bin/install-copilot-exec-shim.sh|host-specific operator fix; wraps the Copilot platform binary through the glibc loader (#17729)"
   "bin/kick-outcome-tracker.sh|governor end-of-tick runtime; reads live kick and outcome state"
+  "bin/lib/contributor-commit-msg.sh|run in CI only by the Go test suite src/pkg/config/contributor_commit_hook_test.go, which installs and runs the hook in a scratch repository; installed at container launch by bin/contributor-agent.sh through configure_container_commit_hook (bin/lib/git-identity.sh); no workflow step, Justfile target, hook or shell suite names it"
   "bin/notify.sh|sourced notification library for the runtime scripts above; no standalone behaviour"
   "bin/nous-install.sh|operator supply-chain install into /opt/nous at a pinned commit (#8104)"
   "bin/nous-runner.sh|strategist runtime helper; invokes the real Nous framework at /opt/nous"

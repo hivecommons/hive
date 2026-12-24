@@ -27,8 +27,9 @@ import (
 //
 // The same amend removes AI tool attribution from the message
 // (hivecommons/hive#20620): a Co-authored-by naming Claude, Copilot or another
-// AI tool, and a "Generated with" footer. A human co-author and every
-// Signed-off-by stay, and only a HEAD the lane authored is touched (a
+// AI tool, a "Generated with" footer, and a Signed-off-by naming an AI tool
+// (hivecommons/hive#26730). A human co-author and every other Signed-off-by
+// stay, and only a HEAD the lane authored is touched (a
 // person's commit is theirs to word). Its switch is
 // prosefilter.AIAttributionEnv. An older outgoing commit that still carries
 // such a line is handled afterwards by cleanOutgoingAttribution.
@@ -66,7 +67,7 @@ func (b *Broker) rewriteHeadCommitMessage(ctx context.Context) (amended bool, er
 	}
 	removed := 0
 	if attribution && b.headIsLanes(ctx, string(raw)) {
-		clean, removed = prosefilter.StripAIAttribution(clean)
+		clean, removed = prosefilter.StripLaneAttribution(clean)
 	}
 	if clean == msg {
 		return false, nil

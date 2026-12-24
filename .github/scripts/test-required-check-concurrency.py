@@ -47,6 +47,8 @@ REQUIRED_CONTEXTS = {
     "changelog-fragment-guard",
     "verify PR contents",
     "Sign-off survives the squash",
+    # Listed ahead of branch protection: #26399 marks it required on v5.
+    "freeze-gate",
 }
 
 PR_EVENTS = ("pull_request", "pull_request_target")
@@ -405,6 +407,7 @@ class RequiredCheckConcurrency(unittest.TestCase):
         for file, context in (
             ("dco-squash-attribution.yml", "Sign-off survives the squash"),
             ("changelog-fragment-guard.yml", "changelog-fragment-guard"),
+            ("v5-freeze-gate.yml", "freeze-gate"),
         ):
             self.assertIn(context, audited.get(file, []), file)
 

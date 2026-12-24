@@ -40,12 +40,11 @@ func perAgentSessionTrees(sharedDir, rel string) []SessionTree {
 		return nil
 	}
 	trees := []SessionTree{{Dir: sharedDir}}
-	rel = filepath.FromSlash(rel)
-	clean := filepath.Clean(sharedDir)
-	if !strings.HasSuffix(clean, string(filepath.Separator)+rel) {
+	home := SharedHomeOfDir(sharedDir, rel)
+	if home == "" {
 		return trees
 	}
-	home := filepath.Clean(strings.TrimSuffix(clean, string(filepath.Separator)+rel))
+	rel = filepath.FromSlash(rel)
 	matches, err := filepath.Glob(filepath.Join(home, perAgentHomesDirName, "*", rel))
 	if err != nil {
 		return trees
@@ -71,6 +70,24 @@ func perAgentSessionTrees(sharedDir, rel string) []SessionTree {
 		trees = append(trees, SessionTree{Dir: m, Agent: agent})
 	}
 	return trees
+}
+
+// SharedHomeOfDir derives the shared HOME a session-state directory lives
+// under: with rel ".claude/projects", "<home>/.claude/projects" maps to
+// "<home>". It returns "" when sharedDir is empty or not in the <home>/rel
+// layout, so each caller decides its own fallback. The ccusage parallel run
+// hands the derived home to the binary as HOME (source_diff.go), and the
+// Gemini scanner derives its shared home from the Claude one with it.
+func SharedHomeOfDir(sharedDir, rel string) string {
+	if sharedDir == "" {
+		return ""
+	}
+	clean := filepath.Clean(sharedDir)
+	suffix := string(filepath.Separator) + filepath.FromSlash(rel)
+	if strings.HasSuffix(clean, suffix) {
+		return strings.TrimSuffix(clean, suffix)
+	}
+	return ""
 }
 
 // ClaudeSessionTrees returns the configured claude_sessions_dir plus every
