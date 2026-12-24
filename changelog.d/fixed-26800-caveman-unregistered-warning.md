@@ -1,1 +1,0 @@
-- A Claude agent whose caveman plugin is registered by the launch's own repair no longer logs `caveman plugin is not registered after install` or raises `caveman_plugin_missing`; both now appear only when the repair fails, and the warning is no longer also self-reported as `unclassified_error_repeated` ([#26800](https://github.com/hivecommons/hive/issues/26800)).
