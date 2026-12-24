@@ -9,6 +9,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -72,5 +73,21 @@ func TestStageTrackerReviewPendingSwarmOffIsNotInProgress(t *testing.T) {
 	on.Review.RequireApproval, on.Review.FanOut = true, true
 	if got := build(on); got.State != "reviewing" || got.Caption != "Review 0/5 · in progress" {
 		t.Fatalf("swarm on: review track = state %q caption %q", got.State, got.Caption)
+	}
+}
+
+// A head held at contributor-lane:review-off reads as a review that is
+// switched off, with the one-line fix, not as ordinary review wait
+// (hivecommons/hive#25484).
+func TestReviewOffHeldRowNamesSwitchedOffReviewAndFix(t *testing.T) {
+	for name, got := range map[string]string{
+		"caption":  humanizeStageReason(stageengineprstage.ContributorLaneReasonReviewOff),
+		"decision": decisionPlainReason(stageengineprstage.ContributorLaneReasonReviewOff),
+	} {
+		for _, want := range []string{"waiting for a review that is switched off", "review.require_approval: true", "auto_merge.contributor_lane.require_reviewer_verdict: false"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s %q missing %q", name, got, want)
+			}
+		}
 	}
 }

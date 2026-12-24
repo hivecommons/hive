@@ -234,14 +234,6 @@ auto_merge.merge_train.max_concurrent_refreshes # disjoint merge-train fronts re
 auto_merge.merge_train.refreshed_seat_window # how long a train seat follows a head the hive refreshed (#26252, #26258); yaml-only
 auto_merge.merge_train.skip_disjoint_refresh # merge as tested when the base moved only in files the PR does not touch (#26258); yaml-only
 auto_merge.merge_train.requeue_turns_per_pass # hive-authored PRs behind a gone front re-evaluated per lane pass (#26371); yaml-only
-auto_merge.merge_train.stack.check_every # how often a stack's refs and base are read (#26315); yaml-only
-auto_merge.merge_train.stack.depth # merge-train members tested at once on throwaway refs (#26315); yaml-only
-auto_merge.merge_train.stack.max_per_repo # bases of one repository with a stack at the same time (#26315); yaml-only
-auto_merge.merge_train.stack.proof_timeout # how long a ref may wait for its required checks (#26315); yaml-only
-auto_merge.merge_train.stack.repos[].depth # per-repository stack depth (#26315); yaml-only
-auto_merge.merge_train.stack.repos[].repo # repository that opted in to stack testing (#26315); yaml-only
-auto_merge.merge_train.stack.repos[].required_checks[] # checks that prove a ref (#26315); yaml-only
-auto_merge.merge_train.stack.rerun_failed # test a failed ref once more before ejecting its member (#26315); yaml-only
 auto_merge.branch_updates.merge_ready_only_on_strict_base # strict bases update only merge-ready PRs, one at a time (#26219); yaml-only
 auto_merge.ci_rerun.enabled # opt-in bounded CI re-runs on heads nobody will push to (#26368, #26370); yaml-only
 auto_merge.ci_rerun.max_per_head # how often one workflow run is re-run per head (#26368, #26370); yaml-only
@@ -677,6 +669,7 @@ planning.plan_labels[] # TODO #11854
 project.agent_issue_decision_policy # TODO #12851
 project.agents_md_max_bytes # TODO #11854
 project.agents_md_pin # TODO #24005 (remote AGENTS.md pin; edited in hive.yaml, Settings control pending)
+project.charter # spoke scope line; yaml-only beside repos/primary_repo by design (#26148), hub override is the fleet-side edit
 project.checkouts_dir # TODO #11854
 project.style_max_bytes # TODO #14575
 project.issue_filter.agent_proposal.labels[] # agent proposal gate; yaml-only (#15329)
