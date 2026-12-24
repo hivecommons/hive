@@ -35,6 +35,7 @@ vm.runInContext([shortAgo, src('tracker-row-simple'), src('tracker-row-strip'), 
   'var stageTrackerSegments = item => [0, 10, 20, 30, 80].map(number => ({ number, short: number === 30 ? "Remediating" : "x", label: "PR in progress", state: number === item.lit ? "active" : "done" }));'].join('\n'), ctx);
 
 const PR = { repo: 'acme/api', kind: 'pr', number: 7, title: 't', stage: 70, lit: 30, modifiers: [], simple: { stage: 'PR in progress', fact: 'fix owed' } };
+vm.runInContext("function formatDashboardDate(value, options) { return new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: 'UTC' }, options)).format(new Date(value)); }", ctx);
 const views = {
   Simple: item => ctx.stageTrackerSimpleRowHtml(item, [], { nowMs: NOW, items: [] }),
   Detailed: item => ctx.stageTrackerStripItems(item, [], null, NOW, {}),
@@ -140,11 +141,11 @@ test('the hover starts with the full chevron text, with and without a work line'
 // ---- on hold, blocked ----
 const held = { by: '@ann', since: '2026-12-20T08:00:00Z' };
 const parkedCases = [
-  ['hold, by whom and when', { marker: 'hold', fact: 'hold' }, held, 'hold', 'On hold since 20 Dec 2026 by ann.'],
+  ['hold, by whom and when', { marker: 'hold', fact: 'hold' }, held, 'hold', 'On hold since Dec 20, 2026 by ann.'],
   ['hold, nobody recorded', { marker: 'hold', fact: 'hold' }, undefined, 'hold', 'On hold: a person parked this; the hive leaves it alone.'],
   ['blocked', { marker: 'blocked', blocked: true, fact: 'blocked', why: 'Waiting for #194 to be done.' }, undefined, 'blocked', 'Waiting for #194 to be done.'],
   ['blocked, asked', { needs_decision: true, blocked: true, fact: 'blocked', why: 'Waiting until 5 Feb 2027.' }, undefined, 'blocked', 'Waiting until 5 Feb 2027.'],
-  ['held and blocked', { marker: 'hold', blocked: true, fact: 'hold', why: 'x' }, held, 'hold', 'On hold since 20 Dec 2026 by ann.'],
+  ['held and blocked', { marker: 'hold', blocked: true, fact: 'hold', why: 'x' }, held, 'hold', 'On hold since Dec 20, 2026 by ann.'],
 ];
 test('a row on hold or blocked says so in its lit chevron, at any stage, with no work mark', () => {
   const work = { active: true, kind: 'clanker', login: 'sam', review: { active: false, idle: 'no-reviewer' } };

@@ -29813,7 +29813,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (word !== 'hold') return word ? String(item.simple.why || '') : '';
       const h = item.hold || {};
       const since = Date.parse(h.since || '');
-      const day = since ? new Date(since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
+      const day = !since ? '' : typeof formatDashboardDate === 'function'
+        ? formatDashboardDate(since, { day: 'numeric', month: 'short', year: 'numeric' }) : new Date(since).toISOString().slice(0, 10);
       if (!h.by && !day) return 'On hold: a person parked this; the hive leaves it alone.';
       return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + '.';
     }
