@@ -2098,9 +2098,12 @@ kick: pull requests that are escalated, authored by the hive, and carry none of
 `reviewer-passed`, `reviewer-recommend-close` or `reviewer-handoff`, oldest
 first. `GET /api/contribute/role-work?role=adjudicator` lists them.
 `offerable_total` is the lane's demand and the number to size a pool on: every
-pull request waiting for a farm adjudicator, including the ones farm workers
-hold a claim on at that moment (each still needs the worker that holds it). It
-is a count of lane items, not a match on board text. `lane_total` adds the withheld rows.
+pull request waiting for a farm adjudicator, including the ones another
+adjudicator holds a claim on at that moment (each still needs the worker that
+holds it) but not the ones a fixing lane, a relay, the hive's own fixer or a
+reviewer holds — those are withheld as `in_flight` under "One pull request,
+one worker" below. It is a count of lane items, not a match on board text.
+`lane_total` adds the withheld rows.
 
 After a restart the lane is empty, with a `reason` that says so, until the
 hive's first eval cycle has written the work list; claims answer `not_in_lane`
