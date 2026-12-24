@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -152,6 +151,12 @@ func (lc *admissionLadder) withholdRefusal(repo FrontendRepo, issue map[string]a
 // assignment path. It is a pure classification over the snapshot state —
 // nothing is leased, claimed, minted or written.
 //
+// staleClaimAdmission (stalled_claim_lane.go) re-runs this ladder's
+// per-issue gates for a board row that no longer sits in the actionable
+// band, so it has no enumeration envelope to run the whole ladder on: a
+// per-issue gate added here must be mirrored there by hand, or the
+// scanner's stale-claim takeover will offer a row the ladder refuses.
+//
 // Gate order (deliberately unchanged from the queue sweep):
 //
 // A standing owner direction on the issue (standingDirectionAt, #25980)
@@ -239,18 +244,7 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		return admissionOutcome{withheld: &w}
 	}
 	if hold, isActive := lc.active[itemKey]; isActive {
-		// A person's claim is its own reason (hivecommons/hive#25982): the
-		// hold is theirs to release, and no agent is working the issue.
-		if strings.HasPrefix(hold, humanClaimHoldPrefix) {
-			w := newWithheldItem(cand, withheldReasonHumanClaim)
-			w.Detail = withheldReasonLabel(withheldReasonHumanClaim) + ": " + hold
-			// The holder, when the hold names one (the label of a hub with
-			// no ledger does not).
-			w.ClaimedBy, _ = claims.ParseHumanClaimReason(hold)
-			return admissionOutcome{withheld: &w}
-		}
-		w := newWithheldItem(cand, withheldReasonInFlight)
-		w.Detail = withheldReasonLabel(withheldReasonInFlight) + ": " + hold
+		w := withheldHoldItem(cand, hold)
 		return admissionOutcome{withheld: &w}
 	}
 	labels := stringSliceFromAny(issue["labels"])
@@ -367,6 +361,15 @@ func withheldFilteredKey(reason string) string {
 	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		// Not offered to this reviewer at all: the head is out of the review
 		// lane, or a verdict on it would be refused. Same class as above.
+		return filterExcluded
+	case fixingWithheldTaken:
+		// A stage-070 pull request somebody is fixing right now.
+		return filterInFlight
+	case fixingWithheldSharedCI, fixingWithheldBaseRed, fixingWithheldInfraGate, fixingWithheldCINotReady,
+		fixingWithheldForkUnpushable, fixingWithheldAuthorEngaged, fixingWithheldHumanAuthor, fixingWithheldBotAuthor,
+		fixingWithheldHeld, fixingWithheldNoFixableSignal:
+		// A stage-070 pull request no fixer may take: not the hive's to
+		// repair, or nothing on it to repair yet.
 		return filterExcluded
 	case withheldReasonMergeTrainWaits:
 		// A train member waiting for its front is not offered to any worker

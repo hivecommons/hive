@@ -17,6 +17,7 @@ there unless you are looking for one of the pages below.
 - [Inference backends](inference-backends.md) — routing agents through OpenAI-compatible model gateways.
 - [Running Goose unattended at scale with Hive](goose-at-scale.md)
 - [Hive Hub — Backup & Disaster Recovery](HUB_DISASTER_RECOVERY.md)
+- [Sharing one credential directory across spokes](constellation-shared-credentials.md) — when constellation spokes may draw on one provider account, and the `pool_id`, RWO/PVC and concurrent-refresh rules that follow.
 - [Runs](runs.md) — how a run is represented as a staged task lease.
 - [Readiness-first preparation](readiness-preparation.md)
 - [Outreach anti-spam and deduplication ruleset](outreach-antispam.md)
