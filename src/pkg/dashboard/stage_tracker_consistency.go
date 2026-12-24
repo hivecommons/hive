@@ -48,6 +48,9 @@ const (
 	simpleFactDraft     = "draft"
 	simpleFactPassed    = "passed"
 	simpleFactTrainSlot = "waits for merge train slot"
+	// simpleFactDeferred follows "red" or "conflicts" on a pull request that
+	// waits on a decision while workers are offered that one job.
+	simpleFactDeferred = "decision deferred"
 )
 
 // The contradictions counted in StageTrackerConsistency.ByRule.
@@ -72,6 +75,10 @@ const (
 	// An Actionable issue is on offer to workers or asks a person; this one is
 	// neither.
 	conflictRuleActionableIdle = "actionable-but-not-offered-or-asking"
+	// A pull request parked on a decision is on offer for a mechanical fix: it
+	// both waits on a person and is somebody's work. The row reads PR in
+	// progress with the decision deferred.
+	conflictRuleDecisionDeferred = "needs-decision-while-mechanical-fix-offered"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -423,7 +430,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	worked := it.LiveHolder != nil || slices.Contains(simpleCodeWorked, code.State)
 	// Without a known required set the row's CI state stays "unknown" beside a
 	// red check; a red one the merge policy counts is still a push somebody owes.
-	red := ci.State == "failing" || (ci.State == "unknown" && slices.ContainsFunc(ci.ChecksFailing, func(name string) bool { return !github.IsIgnorableCICheck(name) }))
+	red := stageTrackerActivityRed(ci)
+	// Workers are offered the head's mechanical job while the decision waits:
+	// the row is theirs until the head is green and up to date.
+	deferred := pr && it.ParkedFix != "" && (conflict || red)
 	question := stageTrackerRowQuestion(it, review, conflict || red || worked)
 	fixStage := slices.Contains([]int{trackerNumberFixing, trackerNumberNeedsAuthor, trackerNumberReturned, trackerNumberAdopted}, stage)
 	// A fix nobody is coming to make is not a worker's: the hive gave up on
@@ -432,7 +442,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// another way: a human claim, an admission, maintainer_policy=never).
 	// Neither is a pull request parked on a decision: no lane offers it to a
 	// fixer or a reviewer until a person answers (hivecommons/hive#26002).
-	parked := pr && !worked && stage == trackerNumberNeedsDecision && ci.State != "running" && ci.State != "queued" && stageTrackerOffersDecision(it.DecisionNeeded) &&
+	parked := pr && !worked && !deferred && stage == trackerNumberNeedsDecision && ci.State != "running" && ci.State != "queued" && stageTrackerOffersDecision(it.DecisionNeeded) &&
 		(it.Decided == nil || (it.Decided.Effect != decidedEffectPending && it.Decided.Effect != decidedEffectDeferred))
 	// A parked pull request's conflict does not move it out of its decision.
 	laneConflict := conflict && !parked
@@ -462,6 +472,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	case pr && laneConflict:
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
 	case pr && red && !stranded:
+		out.Stage, out.Fact = simpleStagePR, simpleFactRed
+	case deferred:
+		// Stranded for another reason; the offer still makes it a worker's.
 		out.Stage, out.Fact = simpleStagePR, simpleFactRed
 	case fixOwed:
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
@@ -542,6 +555,12 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	}
 
 	stageTrackerParkedFact(it, &out)
+	if deferred && !terminal && out.Stage == simpleStagePR && !out.NeedsDecision && out.Marker == "" {
+		out.Fact += ", " + simpleFactDeferred
+		if out.Why == "" {
+			out.Why = parkedFixDeferredWhy(it)
+		}
+	}
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
@@ -562,6 +581,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	note(conflictRuleConflictInReview, conflict && (approved || inReview || stage == trackerNumberNeedsDecision))
 	note(conflictRuleMergeBlocked, pr && queuedButBlocked)
 	note(conflictRuleStalledInReview, inReview && slices.Contains(it.Modifiers, modStalled))
+	note(conflictRuleDecisionDeferred, deferred && !terminal)
 	return out, rules
 }
 

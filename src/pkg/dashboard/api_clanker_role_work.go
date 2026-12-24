@@ -282,6 +282,8 @@ type clankerRoleWorkItem struct {
 	// RebaseOnly marks a pull request that waits on a decision and is offered
 	// for its conflict alone; the title starts with the ask.
 	RebaseOnly bool `json:"rebase_only,omitempty"`
+	// CIOnly is the same for its red checks alone (hub.simple_parked_fix).
+	CIOnly bool `json:"ci_only,omitempty"`
 	// residentFixer marks a row whose claimed_by is the hive's resident
 	// fixer (markResidentFixerHolders), so a relay's idle answer can name
 	// that reason apart from another worker's claim. Never serialised.

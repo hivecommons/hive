@@ -123,8 +123,9 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 		// problem is its base is marked so the shared order puts it after
 		// rework with a defect of its own.
 		item.HiveAuthored = s.hiveAuthoredLaneRow(it)
-		if verdict.rebaseOnly {
-			item.RebaseOnly, item.Title = true, rebaseOnlyTitle(it.Title)
+		if verdict.parkedFix != "" {
+			item.RebaseOnly, item.CIOnly = verdict.parkedFix == parkedFixRebase, verdict.parkedFix == parkedFixCI
+			item.Title = parkedFixTitle(verdict.parkedFix, it.Title)
 			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
 		}
 		item.BaseOnly = baseOnlyLast && stageTrackerReworkDefects(it).baseOnly()
@@ -189,8 +190,9 @@ type authorOwnedLaneVerdict struct {
 	withheldReason string
 	detail         string
 	skip           bool
-	// rebaseOnly: a parked row, offered for its conflict alone.
-	rebaseOnly bool
+	// parkedFix: a parked row, offered for this one mechanical job alone
+	// (parkedFixRebase or parkedFixCI). A live holder's verdict carries it too.
+	parkedFix string
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {

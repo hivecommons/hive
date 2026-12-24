@@ -147,6 +147,7 @@ type Server struct {
 	etagEvictions etagEvictionWindow
 
 	nativeQueueTracker  nativeQueueTrackerRuntime
+	parkedFixes         parkedFixLog       // heads whose automatic mechanical send-back was logged
 	ask                 askRuntime         // Ask AI help asker, built on first use (#19183)
 	buzzsaw             buzzsawRuntime     // Buzzsaw CI panel cache (#24523)
 	consoleDiag         consoleDiagRuntime // contributor console diagnostics store, opened on first use (#22612)

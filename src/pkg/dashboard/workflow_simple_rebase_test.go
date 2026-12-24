@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,7 @@ func TestParkedPullRequestIsOfferedForItsConflictAlone(t *testing.T) {
 		"the hive's own":              {nil, true},
 		"an owner's":                  {func(it *StageTrackerItem) { it.Author, it.AuthorKind = laneReworkAuthor, "" }, true},
 		"no conflict":                 {func(it *StageTrackerItem) { it.ConflictsWithBase = false }, false},
-		"red, no conflict":            {func(it *StageTrackerItem) { it.ConflictsWithBase, it.Reason = false, "check-failing:unit" }, false},
+		"a recorded red, no check":    {func(it *StageTrackerItem) { it.ConflictsWithBase, it.Reason = false, "check-failing:unit" }, false},
 		"a stranger's":                {func(it *StageTrackerItem) { it.Author, it.AuthorKind = "stranger", "" }, false},
 		"a fork nobody here can push": {func(it *StageTrackerItem) { it.FromFork = true }, false},
 		"on hold":                     {func(it *StageTrackerItem) { it.Modifiers = append(it.Modifiers, modHold) }, false},
@@ -57,7 +58,7 @@ func TestParkedPullRequestIsOfferedForItsConflictAlone(t *testing.T) {
 			if len(items) == 1 != tc.offered {
 				t.Fatalf("items = %+v, want offered = %v", items, tc.offered)
 			}
-			if tc.offered && (!items[0].RebaseOnly || !strings.HasPrefix(items[0].Title, rebaseOnlyAsk)) {
+			if tc.offered && (!items[0].RebaseOnly || items[0].CIOnly || !strings.HasPrefix(items[0].Title, rebaseOnlyAsk)) {
 				t.Fatalf("item = %+v, want the rebase-only ask in its title", items[0])
 			}
 		})
@@ -96,5 +97,172 @@ func TestParkedRebaseStopsWhenItsTurnsAreSpent(t *testing.T) {
 	s.stageTrackerApplyWorkerFindings(items, time.Now())
 	if items[0].workerFinding != "" {
 		t.Fatalf("the row's own question was replaced by %q", items[0].workerFinding)
+	}
+}
+
+// parkedQuestion is the question a reviewer left for a person.
+const parkedQuestion = "Who signs off on the new scope?"
+
+// parkedRed is a hive pull request that waits on a person's answer to a
+// reviewer's question and has a red check on its head.
+func parkedRed(edit func(*StageTrackerItem)) StageTrackerItem {
+	return simplePR(func(it *StageTrackerItem) {
+		it.Title, it.Author, it.AuthorKind = "Fix the thing", hiveReworkBot, authorKindHive
+		it.Stage, it.Reason = stagelabels.NeedsDecision.Number(), stagelabels.LaneReasonReviewerQuestion
+		it.Labels, it.Modifiers = []string{"needs-human"}, []string{modNeedsHuman}
+		it.CIActivity = &StageTrackerActivity{Head: it.Head, State: "failing", ChecksTotal: 2, ChecksFailed: 1, ChecksFailing: []string{"unit"}}
+		it.ReviewActivity = &StageTrackerActivity{Head: it.Head, State: reviewStateNotStarted}
+		it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
+		it.DecisionNeeded = &StageTrackerDecision{Question: parkedQuestion, Options: []StageTrackerDecisionOption{decisionOption(decisionActionDirection, "Give direction", true, "")}}
+		if edit != nil {
+			edit(it)
+		}
+	})
+}
+
+// The owner asked why a parked pull request with red CI did not go back to PR
+// in progress by itself. It does now, for that job alone.
+func TestParkedPullRequestIsOfferedForItsRedChecksAlone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(*StageTrackerItem)
+		off  bool
+		job  string
+	}{
+		"the hive's own": {nil, false, parkedFixCI},
+		"an owner's":     {func(it *StageTrackerItem) { it.Author, it.AuthorKind = laneReworkAuthor, "" }, false, parkedFixCI},
+		"a security hand-off": {func(it *StageTrackerItem) {
+			it.Reason = "reviewer-verdict:requires_human: security review routed to a person"
+		}, false, parkedFixCI},
+		"conflicting too: rebase first": {func(it *StageTrackerItem) { it.ConflictsWithBase = true }, false, parkedFixRebase},
+		"the setting is off":            {nil, true, ""},
+		"green":                         {func(it *StageTrackerItem) { it.CIActivity = &StageTrackerActivity{Head: it.Head, State: "passing"} }, false, ""},
+		"red on an older head":          {func(it *StageTrackerItem) { it.CIActivity.Head = "older" }, false, ""},
+		"only an ignorable check": {func(it *StageTrackerItem) {
+			it.CIActivity.State, it.CIActivity.ChecksFailing = "unknown", []string{"tide"}
+		}, false, ""},
+		"a stranger's":           {func(it *StageTrackerItem) { it.Author, it.AuthorKind = "stranger", "" }, false, ""},
+		"the red beat the fixer": {func(it *StageTrackerItem) { it.Reason = stagelabels.LaneReasonFixerExhaustedPrefix + "unit" }, false, ""},
+		"a fork-guarded check":   {func(it *StageTrackerItem) { it.Reason = stagelabels.LaneReasonForkGuardPrefix + "unit" }, false, ""},
+		"a security alert":       {func(it *StageTrackerItem) { it.SentinelAlert = true }, false, ""},
+		"on hold":                {func(it *StageTrackerItem) { it.Modifiers = append(it.Modifiers, modHold) }, false, ""},
+		"adopted":                {func(it *StageTrackerItem) { it.AdoptedBy = 9 }, false, ""},
+		"a draft":                {func(it *StageTrackerItem) { it.Modifiers = append(it.Modifiers, modDraft) }, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := hiveReworkTestServer(t, nil)
+			simpleMode(s, true)
+			if tc.off {
+				off := false
+				s.deps.Config.Hub.SimpleParkedFix = &off
+			}
+			// The lane reads the published payload, not the build's own fields.
+			raw, err := json.Marshal(parkedRed(tc.edit))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var it StageTrackerItem
+			if err := json.Unmarshal(raw, &it); err != nil {
+				t.Fatal(err)
+			}
+			items, _ := s.authorOwnedReworkLaneItems([]StageTrackerItem{it}, true, "scanner", map[string]bool{}, time.Now())
+			if len(items) == 1 != (tc.job != "") {
+				t.Fatalf("items = %+v, want job %q", items, tc.job)
+			}
+			if tc.job == "" {
+				return
+			}
+			got := items[0]
+			if got.CIOnly != (tc.job == parkedFixCI) || got.RebaseOnly != (tc.job == parkedFixRebase) || !strings.HasPrefix(got.Title, parkedFixAsk(tc.job)) {
+				t.Fatalf("item = %+v, want the %s-only ask in its title", got, tc.job)
+			}
+			if strings.Contains(got.Title, parkedQuestion) {
+				t.Fatalf("the worker was handed the person's question: %q", got.Title)
+			}
+		})
+	}
+}
+
+// The row of such a pull request reads PR in progress with the decision
+// deferred, asks nobody while a worker can move it, and asks its own question
+// again when the head is green, when the setting is off, and when the turns are
+// spent. Nothing on the way removes the question or approves anything.
+func TestParkedRedRowDefersItsQuestionAndAsksItAgain(t *testing.T) {
+	fake := &stallFallbackGH{}
+	s := stallFallbackServer(t, fake)
+	simpleMode(s, true)
+	store := stagelabels.NewStore("", nil)
+	s.stageStore = store
+	s.deps.OwnerLogin = func(login string) bool { return login == "owner" }
+	red := parkedRed(func(it *StageTrackerItem) {
+		it.Repo, it.Number, it.Author, it.AuthorKind = "myorg/repo1", 7, "owner", ""
+	})
+	key := stagelabels.Key(red.Repo, red.Number)
+	store.Observe(key, stagelabels.NeedsDecision, red.Reason)
+	row := func(it StageTrackerItem) (StageTrackerItem, StageTrackerSimple, []string) {
+		items := []StageTrackerItem{it}
+		s.stageTrackerApplyWorkerFindings(items, time.Now())
+		simple, rules := stageTrackerResolveRow(items[0])
+		return items[0], simple, rules
+	}
+	asks := func(name string, it StageTrackerItem) {
+		t.Helper()
+		got, simple, _ := row(it)
+		if got.ParkedFix != "" || !simple.NeedsDecision || simple.Stage != simpleStageReview || !strings.Contains(simple.Why, parkedQuestion) {
+			t.Fatalf("%s: parked_fix = %q row = %+v, want Review asking %q", name, got.ParkedFix, simple, parkedQuestion)
+		}
+		if got.DecisionNeeded == nil || got.DecisionNeeded.Question != parkedQuestion || got.workerFinding != "" {
+			t.Fatalf("%s: the row's own question was replaced: %+v / %q", name, got.DecisionNeeded, got.workerFinding)
+		}
+	}
+
+	got, simple, rules := row(red)
+	if got.ParkedFix != parkedFixCI || simple.Stage != simpleStagePR || simple.NeedsDecision || simple.Fact != simpleFactRed+", "+simpleFactDeferred {
+		t.Fatalf("parked_fix = %q row = %+v, want PR in progress, red, decision deferred", got.ParkedFix, simple)
+	}
+	if !strings.Contains(simple.Why, parkedQuestion) || !slices.Contains(rules, conflictRuleDecisionDeferred) {
+		t.Fatalf("why = %q rules = %v, want the kept question and %s", simple.Why, rules, conflictRuleDecisionDeferred)
+	}
+	if got.DecisionNeeded == nil || got.DecisionNeeded.Question != parkedQuestion || !slices.Contains(got.Labels, "needs-human") {
+		t.Fatalf("the question or its label was dropped: %+v %v", got.DecisionNeeded, got.Labels)
+	}
+
+	asks("green again", parkedRed(func(it *StageTrackerItem) {
+		it.Repo, it.Number, it.Author, it.AuthorKind = red.Repo, red.Number, "owner", ""
+		it.CIActivity = &StageTrackerActivity{Head: it.Head, State: "passing"}
+	}))
+	off := false
+	s.deps.Config.Hub.SimpleParkedFix = &off
+	asks("the setting is off", red)
+	s.deps.Config.Hub.SimpleParkedFix = nil
+
+	// The loop guard: turns that end without a new commit stop the offer, with
+	// no write and no second question.
+	turns := func(n int) {
+		store.SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: red.Head, Count: n, At: time.Now(), PushChecked: true})
+		s.applyStallFallbackItems(context.Background(), []StageTrackerItem{red}, store, time.Now())
+	}
+	offered := func() bool { return s.simpleReworkLaneVerdict(red, s.clankerLaneClaims()).admitted }
+	turns(1)
+	if rec, _ := store.Get(key); !offered() || rec.ReworkRequeue.Count != 1 {
+		t.Fatalf("after one turn: offered = %v count = %d, want it offered and counted", offered(), rec.ReworkRequeue.Count)
+	}
+	turns(config.SimpleWorkflowMaxUnmovedTurns)
+	if offered() || len(fake.record()) != 0 {
+		t.Fatalf("after the last turn: offered = %v writes = %v, want neither", offered(), fake.record())
+	}
+	asks("the turns are spent", red)
+}
+
+// One line per head says what was sent back and what was kept.
+func TestParkedFixIsLoggedOncePerHead(t *testing.T) {
+	var log parkedFixLog
+	if !log.first("o/r#1", "aaa") || log.first("o/r#1", "aaa") || !log.first("o/r#1", "bbb") || !log.first("o/r#2", "bbb") {
+		t.Fatal("want one line per pull request head")
+	}
+	if got := parkedFixKept(StageTrackerItem{Reason: " reviewer-verdict:requires_human "}); got != "reviewer-verdict:requires_human" {
+		t.Fatalf("kept = %q, want the recorded park reason", got)
+	}
+	if got := parkedFixKept(StageTrackerItem{}); got != parkedFixKeptUnnamed {
+		t.Fatalf("kept = %q", got)
 	}
 }
