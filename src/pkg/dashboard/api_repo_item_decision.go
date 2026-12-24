@@ -513,8 +513,15 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 	// whose verified-done label is already gone keeps Approve on the
 	// ordinary path.
 	if itemType == "issue" && decision == repoItemDecisionApprove {
-		issue, _, err := gh.GoGitHub().Issues.Get(ctx, owner, repoName, number)
+		issue, resp, err := gh.GoGitHub().Issues.Get(ctx, owner, repoName, number)
 		if err != nil {
+			// The same not-found answer the close-issue branch below gives:
+			// an operator clicking Approve on a just-deleted issue reads
+			// "issue not found", not a bad gateway.
+			if resp != nil && resp.StatusCode == http.StatusNotFound {
+				jsonError(w, "issue not found", http.StatusNotFound)
+				return
+			}
 			jsonError(w, err.Error(), http.StatusBadGateway)
 			return
 		}

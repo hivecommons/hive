@@ -224,8 +224,9 @@ decision is recorded, and asks again only when something newer raises the
 question: a pull request opened after it, a later park, or a later verdict.
 When the pending question is whether to close an issue the hive verified as
 done, both close it as completed. The lit step on the row says what came of
-the click: "released to agents", "owner must choose an option", or "decision
-not applied".
+the click — one of "released to agents", "decided, still held: \<the hold\>",
+"hive is deciding", "decision not applied", "owner must decide", or "owner
+must choose an option".
 
 The direction is spent once something newer than it covers the issue: a pull
 request opened after the direction (open or merged), or a `no_work_needed`

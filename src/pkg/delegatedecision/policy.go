@@ -147,12 +147,18 @@ const (
 	// RuleAdvisoryResolved: every item of the advisory's checklist is
 	// resolved; the delegate closes it as completed.
 	RuleAdvisoryResolved = "advisory-resolved"
-	// RuleVerifiedDone: the row asks whether to close an issue the hive
-	// already verified as done; the delegate closes it as completed.
-	RuleVerifiedDone = "verified-done"
 	// RuleAdvisoryInProgress: items remain open; the hive's sweep is
 	// working them, so the delegate writes nothing and keeps it open.
 	RuleAdvisoryInProgress = "advisory-in-progress"
+)
+
+// Verified-done rule name (#26500): not an advisory rule — the pending
+// question is whether to close an issue the hive already verified as done,
+// so the delegate closes it instead of answering the issue body's options.
+const (
+	// RuleVerifiedDone: the row asks whether to close an issue the hive
+	// already verified as done; the delegate closes it as completed.
+	RuleVerifiedDone = "verified-done"
 )
 
 // Mid-flight rule names (hivecommons/hive#18889): a head whose checks have

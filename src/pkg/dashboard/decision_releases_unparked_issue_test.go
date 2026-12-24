@@ -276,8 +276,9 @@ func TestApproveClosesVerifiedDoneIssue(t *testing.T) {
 }
 
 // The reroute reads the issue's labels from GitHub: a stale row that still
-// shows a verified-done label the issue no longer carries does not turn Approve into a close — the issue may
-// no longer be done, so Approve records a direction instead.
+// shows a verified-done label the issue no longer carries does not turn
+// Approve into a close — the issue may no longer be done, so Approve
+// records a direction instead.
 func TestApproveOnStaleVerifiedDoneRowRecordsDirection(t *testing.T) {
 	mock := &repoItemDecisionMock{}
 	srv := newRepoItemDecisionServer(t, mock)
@@ -327,6 +328,8 @@ func TestDecidedRowReadsDifferently(t *testing.T) {
 			action: delegated(operatorActionOutcomeApplied, delegatedecision.VerdictClose, delegatedecision.RuleVerifiedDone)},
 		{name: "options, none recommended", ownership: parked, wantFact: simpleFactOwnerChooses,
 			action: delegated(operatorActionOutcomeApplied, delegatedecision.VerdictRefused, delegatedecision.RuleCompetingOptions)},
+		{name: "left to the owner", ownership: parked, wantFact: simpleFactOwnerDecides,
+			action: delegated(operatorActionOutcomeApplied, delegatedecision.VerdictRecommendOnly, delegatedecision.RuleHumanOnly)},
 		{name: "could not apply", ownership: parked, wantFact: simpleFactNotApplied,
 			action: delegated(operatorActionOutcomeFailed, "", "")},
 		{name: "still deciding", ownership: parked, wantFact: simpleFactDeciding,
@@ -386,4 +389,44 @@ func TestDecidedRowReadsDifferently(t *testing.T) {
 			}
 		})
 	}
+
+	// The sixth word: the direction stands, but the ONE admission ladder
+	// still withholds the row for a reason it does not answer — here a live
+	// contributor claim. On a real board stageTrackerApplyWithheld stamps
+	// that refusal on the built row; the table's server wires no ladder
+	// refusal, so the stamp is replicated and the row resolved again.
+	t.Run("decided, still held", func(t *testing.T) {
+		s := newFullServer(t)
+		s.operatorActionStore = newOperatorActionStore(filepath.Join(t.TempDir(), "actions.json"))
+		store := stagelabels.NewStore("", nil)
+		s.stageStore = store
+		key := stagelabels.Key("testorg/testrepo", number)
+		store.Observe(key, stagelabels.Actionable, "actionable")
+		store.NoteDirection(key, at, false)
+		if err := s.operatorActions().Record("testorg/testrepo", number, approved); err != nil {
+			t.Fatal(err)
+		}
+		status := &StatusPayload{Repos: []FrontendRepo{{
+			Name: "testrepo", Full: "testorg/testrepo",
+			ActionableIssues: []any{github.Issue{Repo: "testorg/testrepo", Number: number, Title: "work", State: "open",
+				Labels: []string{stagelabels.Actionable.Label(), "triage/accepted", github.PartiallyAddressedLabel}}},
+			Ownership: map[string]Ownership{ownershipKey(ownershipKindIssue, number): parked},
+		}}}
+		for _, it := range s.buildStageTracker(status, store, time.Now()).Items {
+			if it.Number != number {
+				continue
+			}
+			if it.Simple == nil || it.Simple.NeedsDecision || it.Simple.Fact != simpleFactReleased {
+				t.Fatalf("simple = %+v, want the released row first", it.Simple)
+			}
+			it.Withheld = &StageTrackerWithheld{Reason: contributorAdmissionReasonIssueClaim, Short: "claimed by @bob", Detail: "Claimed by @bob."}
+			simple, _ := stageTrackerResolveRow(it)
+			want := "decided, still held: claimed by @bob"
+			if simple.Fact != want || simple.NeedsDecision {
+				t.Fatalf("simple = %+v, want fact %q and no ask", simple, want)
+			}
+			return
+		}
+		t.Fatalf("no row for #%d", number)
+	})
 }
