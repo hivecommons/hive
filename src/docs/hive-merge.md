@@ -2635,7 +2635,9 @@ adapter all refuse; a relay request stays queued without spending an
 attempt), does not update a member's branch, and does not offer a member or
 the train pull request itself as rework or fix work. A push or a merge by a
 person or another bot is outside its control and voids the train, and so
-does a person's own merge from the dashboard.
+does a person's own merge from the dashboard. The merge relay is held back
+for members only: when it merges another pull request on the same base, the
+base moves and the train is rebuilt.
 
 **Title and body.** The title starts with the weightiest type among the
 members' own titles (breaking, feature, fix, docs, other) and gives their

@@ -249,7 +249,6 @@ func (c *Engine) trainPRSessionFor(key string) *trainPRSession {
 
 func (c *Engine) trainPRSetSession(key string, s *trainPRSession) {
 	stored := *s
-	c.publishOpenTrain(key, s)
 	st := &c.memory().trainPR
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -257,6 +256,9 @@ func (c *Engine) trainPRSetSession(key string, s *trainPRSession) {
 		st.sessions = map[string]*trainPRSession{}
 	}
 	st.sessions[key] = &stored
+	// Under the lock, so two lanes on one base cannot leave the client's
+	// record and the session apart.
+	c.publishOpenTrain(key, &stored)
 }
 
 // trainPRTouchSession records when the session's pull request was read.
@@ -270,11 +272,11 @@ func (c *Engine) trainPRTouchSession(key string, number int, at time.Time) {
 }
 
 func (c *Engine) trainPRClearSession(key string) {
-	c.publishOpenTrain(key, nil)
 	st := &c.memory().trainPR
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	delete(st.sessions, key)
+	c.publishOpenTrain(key, nil)
 }
 
 func (c *Engine) trainPRCooldownUntil(key string) time.Time {

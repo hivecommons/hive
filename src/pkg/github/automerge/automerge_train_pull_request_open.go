@@ -25,7 +25,8 @@ type trainHoldTransport interface {
 }
 
 // publishOpenTrain tells the client which train pull request is open on the
-// session key's base; a nil session clears it.
+// session key's base; a nil session clears it. The caller holds the train
+// state's lock; the client's own lock is taken inside it, never the reverse.
 func (c *Engine) publishOpenTrain(key string, s *trainPRSession) {
 	t, ok := c.transport.(trainHoldTransport)
 	if !ok {

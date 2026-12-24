@@ -362,8 +362,9 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 		return AutoMergeSweepEvent{}, "", false, nil
 	}
 	if hold := c.trainPRHoldReason(owner, repo, number, ""); hold != "" {
-		// Before the base's refresh slot is taken for a refresh a member of
-		// an open train pull request must not get.
+		// A new head on a member voids its open train pull request
+		// (hivecommons/hive#26761). Asked before admission, so the member
+		// does not take the base's refresh slot.
 		return AutoMergeSweepEvent{}, hold, true, nil
 	}
 	if c.trainPRBypassCurrentBase(ctx, owner, repo, baseBranch, number) {
