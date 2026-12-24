@@ -302,6 +302,12 @@ func TestHumanClaimLabelHooks_Record(t *testing.T) {
 	if !ok || c.Kind != claims.KindHuman || c.Holder != ownerLogin || !c.ClaimedAt.Equal(labelledAt) {
 		t.Fatalf("ledger = %+v (held=%v), want the labeler's human claim dated by the label", c, ok)
 	}
+	// One application of the label is one TTL from when it was applied, not
+	// from when the sweep recorded it.
+	ttl, _, _, _ := cfg.Governor.Claims.EffectiveTTLs()
+	if off := c.ExpiresAt.Sub(labelledAt.Add(ttl)).Abs(); off > time.Minute {
+		t.Fatalf("ExpiresAt = %v, want one human TTL after the label at %v", c.ExpiresAt, labelledAt.Add(ttl))
+	}
 	// Recorded already: the label stands and the claim is left as it is.
 	if !record("o/r", 5, fresh) {
 		t.Fatal("a label whose claim is already held must be kept")
@@ -312,7 +318,6 @@ func TestHumanClaimLabelHooks_Record(t *testing.T) {
 
 	// A lapsed label, a signal that is not a forge claim, an unparseable
 	// reason and a missing ledger all record nothing and let the label go.
-	ttl, _, _, _ := cfg.Governor.Claims.EffectiveTTLs()
 	lapsed := fresh
 	lapsed.At = time.Now().Add(-ttl - time.Minute)
 	notForge := fresh

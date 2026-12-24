@@ -333,7 +333,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) || handLabelClaimLapsed(cfg, human, time.Now()) {
 				return "", nil
 			}
-			recordForgeHumanClaim(ledger, req.Repo, req.Issue, human)
+			recordForgeHumanClaim(ledger, cfg, req.Repo, req.Issue, human)
 			return human.Reason, nil
 		}
 		if req.Kind != claims.KindContributor {
@@ -363,7 +363,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			// records the person's claim: record it here. A held issue's
 			// claim is recorded when the release drops the contributor
 			// (dashboard contributorReleasedForHumanClaim).
-			recordForgeHumanClaim(ledger, req.Repo, req.Issue, human)
+			recordForgeHumanClaim(ledger, cfg, req.Repo, req.Issue, human)
 		}
 		return human.Reason, nil
 	})
@@ -429,6 +429,18 @@ func handLabelClaimLapsed(cfg *config.Config, human github.HumanClaim, now time.
 	return ttl > 0 && !now.Before(human.At.Add(ttl))
 }
 
+// handLabelClaimTTL is what remains of a hand-applied label's one human claim
+// TTL, so the ledger claim recorded from it expires when the label lapses
+// (handLabelClaimLapsed) and not a full TTL after it was recorded. 0, the
+// ledger's default for the kind, for every other signal.
+func handLabelClaimTTL(cfg *config.Config, human github.HumanClaim, now time.Time) time.Duration {
+	if !human.Label || human.At.IsZero() || cfg == nil {
+		return 0
+	}
+	ttl, _, _, _ := cfg.Governor.Claims.EffectiveTTLs()
+	return max(human.At.Add(ttl).Sub(now), 0)
+}
+
 // humanClaimLabelHooks returns the claim ledger's side of a hand-applied
 // hive/claimed-by-human for github.Client.SetHumanClaimLabelHooks
 // (hivecommons/hive#25982). The ledger is resolved per call because it is
@@ -454,7 +466,7 @@ func humanClaimLabelHooks(ledger func() *claims.Ledger, cfg *config.Config) (rec
 		if _, held := l.Lookup(repo, issue); held {
 			return true
 		}
-		res, err := l.Claim(claims.Request{Repo: repo, Issue: issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: human.At})
+		res, err := l.Claim(claims.Request{Repo: repo, Issue: issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: human.At, TTL: handLabelClaimTTL(cfg, human, time.Now())})
 		if err != nil {
 			slog.Warn("[claims] hand-applied human claim label not recorded in the ledger", "repo", repo, "issue", issue, "holder", login, "error", err)
 			return false
@@ -496,12 +508,12 @@ func humanClaimLabelHooks(ledger func() *claims.Ledger, cfg *config.Config) (rec
 // (hivecommons/hive#22182, hivecommons/hive#22377). A claim read from the
 // ledger is not recorded again, so a refusal never renews it. A KindHuman
 // request skips the admission check, so this does not recurse.
-func recordForgeHumanClaim(ledger *claims.Ledger, repo string, issue int, human github.HumanClaim) {
+func recordForgeHumanClaim(ledger *claims.Ledger, cfg *config.Config, repo string, issue int, human github.HumanClaim) {
 	login, ok := claims.ParseHumanClaimReason(human.Reason)
 	if !ok || !human.Forge {
 		return
 	}
-	if _, err := ledger.Claim(claims.Request{Repo: repo, Issue: issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: human.At}); err != nil {
+	if _, err := ledger.Claim(claims.Request{Repo: repo, Issue: issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: human.At, TTL: handLabelClaimTTL(cfg, human, time.Now())}); err != nil {
 		slog.Warn("[claims] forge human claim not recorded in the ledger", "repo", repo, "issue", issue, "holder", login, "reason", human.Reason, "error", err)
 	}
 }
