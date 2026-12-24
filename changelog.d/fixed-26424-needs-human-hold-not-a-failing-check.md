@@ -1,1 +1,0 @@
-- A PR labelled `needs-human` on a repository that runs `native-queue-policy` now parks for a person at `stage/085-needs-decision` instead of going to `stage/070-fixing` on `check-failing:native-queue-policy`; agents were being handed fix tasks for a check that is red only because of the label ([#26424](https://github.com/hivecommons/hive/issues/26424)).

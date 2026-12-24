@@ -729,7 +729,10 @@ A change takes effect on the next lane build (an issue lane is rebuilt at most
 every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 
 The hive's own agents are kicked with the same order: priority items lead its
-issue list. Not covered yet: the hive fixer's kick order and the merge and
+issue list. The merge train reads the mark too: among the ready pull requests
+waiting on a base, a priority item leads an ordinary one
+(`mergeTrainPriorityClass`, see `hive-merge.md`); the train has no
+`ordinary_after` guard. Not covered yet: the hive fixer's kick order and the
 branch-update order do not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
@@ -1402,6 +1405,9 @@ there is one.
   refusal tells the agent to stop and print `HIVE_VERDICT: no_work_needed`
   naming the covering pull request, which is the outcome the relay reports.
   `HIVE_PR_COVER_CHECK=off` in the agent's environment switches it off.
+  Before that check the wrapper also asks the hive whether the worker's claim
+  is still live (`pr_open_claim_refused`); see the pull-request open ask in
+  [contributor-relay.md](contributor-relay.md).
 
 The check applies to a pull request into the issue's own repository. A pull
 request into another repository is not judged (it cannot be told from one

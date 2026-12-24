@@ -993,6 +993,12 @@ var rateLimitSubstrings = []string{
 	// log it as their error attribute once per pass until the reset, and it
 	// crossed the repeat threshold unclassified (hivecommons/hive#26218).
 	"github pacing: request refused below the github api critical reserve",
+	// The transport's own WARN for the same stand-down (apibudget_reserve.go
+	// logShedOnce, once per caller per minute until the reset). #26218
+	// classified the refusal string callers log, but the shed notice itself
+	// still crossed the threshold unclassified on a hive that already had
+	// that fix (hivecommons/hive#26600).
+	"github api budget below the critical reserve: only enumeration may spend until the reset",
 	// No trailing space: the MTTR skip WARN ends at "reserve" and carries the
 	// floor as an attribute (hivecommons/hive#21714).
 	"github rest budget below reserve",

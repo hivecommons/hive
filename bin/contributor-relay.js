@@ -308,6 +308,21 @@ function clearTaskFooter() {
 }
 // A previous relay may have died without cleanup.
 clearTaskFooter();
+// Where the agent-side gh wrapper (bin/gh-wrapper.sh,
+// _contributor_pr_create_claim_ask) leaves its pull-request open asks for
+// this relay to answer (hivecommons/hive#26375). A relay worker opens its
+// pull request itself, so immediately before the create the wrapper asks the
+// hive for permission for the task's issue; the relay is the authenticated
+// party (its WebSocket), so the wrapper drops one JSON request here and waits
+// for the matching `.result` file. Derived from the SAME stable inputs the
+// footer file uses (uid + tmux session) so a restarted relay re-derives the
+// same directory its pane's agents still write to, and exported into the
+// children's environment so they need not derive it at all. The wrapper's
+// fallback derivation mirrors this one exactly.
+const PR_ASK_DIR = process.env.HIVE_PR_ASK_DIR || path.join(
+  '/tmp', `hive-contributor-pr-ask-${process.getuid()}-${createHash('sha256').update(TMUX_SESSION).digest('hex')}`
+);
+process.env.HIVE_PR_ASK_DIR = PR_ASK_DIR;
 // The GitHub login this contributor pushes and opens PRs as — exported by
 // contributor-agent.sh, which defaults it to the literal string "unknown" when
 // registration did not supply one. Used to decide whether a PR seen in the pane
@@ -372,6 +387,28 @@ const HUBS_SEEN_FILE = process.env.HIVE_HUBS_SEEN_FILE || path.join(CONTRIBUTOR_
 const RELAY_STATUS_FILE = process.env.HIVE_RELAY_STATUS_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'relay-status.json');
 const relaySession = randomUUID();
 const relayStartedAt = new Date().toISOString();
+// The pull-request ask directory is created here, with a marker file naming
+// this relay, so the gh wrapper can tell a relay that answers asks from one
+// that predates them (hivecommons/hive#26375): no marker, no channel, and
+// the wrapper's create goes ahead without waiting on an answer that cannot
+// come. The directory must also be THIS relay's own (prAskDirUsable below):
+// the /tmp name is predictable, and a directory another local user
+// pre-created is not a channel to answer asks from (review on
+// hivecommons/hive#26388). Skipped in test mode so an in-process test relay
+// never answers a real wrapper's asks on this machine.
+if (process.env.HIVE_RELAY_TEST_MODE !== '1') {
+  if (prAskDirUsable(PR_ASK_DIR)) {
+    try {
+      fs.writeFileSync(path.join(PR_ASK_DIR, 'relay.json'),
+        JSON.stringify({ pid: process.pid, session: relaySession, at: relayStartedAt }) + '\n',
+        { mode: 0o600 });
+    } catch (e) {
+      console.error(`WARNING: cannot mark the pull request ask directory ${PR_ASK_DIR}: ${e.message} — the gh wrapper will open pull requests without the claim ask`);
+    }
+  } else {
+    console.error(`WARNING: the pull request ask directory ${PR_ASK_DIR} is not a directory owned by this user with no group or other permissions; refusing to answer asks in it — the gh wrapper will open pull requests without the claim ask`);
+  }
+}
 // `hivectl relay drain|resume` (hivecommons/hive#24535) write this file beside
 // the status file; see checkRelayControl.
 const RELAY_CONTROL_FILE = process.env.HIVE_RELAY_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-control.json');
@@ -5288,6 +5325,186 @@ refreshCommonsStatusTimer();
 
 function currentTaskHub() {
   return (currentTask && currentTask._hub) || hubs[activeHubIndex];
+}
+
+// ── Pull-request open permission asks (hivecommons/hive#26375) ───────────────
+//
+// The gh wrapper writes one request file into PR_ASK_DIR right before a
+// contributor's `gh pr create` into its task's repository. The relay answers
+// it from the HIVE, not from GitHub: it asks the hub that assigned the
+// current task (pr_open_ask over this relay's authenticated WebSocket) and
+// the hub answers from the claim it holds — yes only while this worker's
+// claim is live, and once per issue. A refused wrapper stops its agent and
+// reports no_work_needed.
+//
+// An unreachable hive is not permission for a worker whose claim has lapsed:
+// the hub's lease on a task is a progress lease, reclaimed after
+// HUB_LEASE_TTL_MS without a task_progress frame (wsTaskTimeout on the hub
+// side), so once the hub has been unreachable that long the claim is
+// certainly gone and the relay refuses on its own. Within that window the
+// lease is still re-adoptable, so a brief outage does not block the create.
+const PR_OPEN_ASK_CAP = 'pr_open_ask_v1';
+const PR_ASK_POLL_MS = 500;
+const PR_ASK_HUB_TIMEOUT_MS = 10000;
+// Requests older than this are leftovers no wrapper is waiting for anymore.
+const PR_ASK_SWEEP_MS = 60000;
+const HUB_LEASE_TTL_MS = 30 * 60 * 1000;
+// prAskPending maps the seq of an in-flight pr_open_ask to its resolver.
+const prAskPending = new Map();
+// prAskInFlight holds the ask files a scan is already answering, so the
+// PR_ASK_POLL_MS poll does not read the same request twice while its answer
+// is still awaited (the hub round-trip takes up to PR_ASK_HUB_TIMEOUT_MS): a
+// second read would send a second pr_open_ask for one create and leave an
+// orphan `.result` file the wrapper already consumed its answer from.
+const prAskInFlight = new Set();
+
+// prAskDirUsable reports whether dir is a directory this relay may trust with
+// ask files and answers: present (created when absent), a real directory —
+// not a symlink — owned by this uid, with no group or other bits. The /tmp
+// name is predictable (uid + tmux session hash) and mkdirSync's mode does not
+// apply to a directory that already exists, so another local user can
+// pre-create it world-writable; a relay that read asks from such a directory
+// would answer attacker-planted files and, writing `<ask>.result.<pid>.tmp`
+// with writeFileSync, follow a planted symlink into this user's files
+// (review on hivecommons/hive#26388). An unusable directory is not a channel:
+// no marker is written and no ask is answered, so the wrapper fails open.
+function prAskDirUsable(dir) {
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = fs.lstatSync(dir);
+    return st.isDirectory() && !st.isSymbolicLink() &&
+      st.uid === process.getuid() && (st.mode & 0o077) === 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+// askHubPROpen sends one pr_open_ask and resolves the hub's answer, or null
+// when the hub cannot be asked (socket down, hub without the capability) or
+// did not answer in time.
+function askHubPROpen(hub, task, repo, number) {
+  return new Promise((resolve) => {
+    if (!hub || !hub.ws || !WebSocket || hub.ws.readyState !== WebSocket.OPEN || !hubAdvertises(hub, PR_OPEN_ASK_CAP)) {
+      resolve(null);
+      return;
+    }
+    const seq = nextSeq();
+    const timer = setTimeout(() => {
+      prAskPending.delete(seq);
+      resolve(null);
+    }, PR_ASK_HUB_TIMEOUT_MS);
+    prAskPending.set(seq, { resolve, timer });
+    sendTo(hub, {
+      type: 'pr_open_ask',
+      seq,
+      task_id: task.task_id,
+      task_gen: task.task_gen,
+      repo,
+      number,
+    });
+  });
+}
+
+// answerPrAsk decides one wrapper ask for repo#number.
+async function answerPrAsk(repo, number) {
+  const task = currentTask;
+  if (!task || String(task.repo || '').trim().toLowerCase() !== repo.toLowerCase() ||
+      Number(task.number) !== number) {
+    return { allowed: false, reason: `this relay holds no live task for ${repo}#${number}: the claim has lapsed or was revoked` };
+  }
+  const hub = task._hub || hubs[activeHubIndex];
+  const answer = await askHubPROpen(hub, task, repo, number);
+  if (answer) return answer;
+  // The hive could not be asked. Not permission once the claim must have
+  // lapsed hub-side; within the lease window the create goes ahead.
+  const sinceContact = hub ? Date.now() - (hub.lastPong || 0) : Infinity;
+  if (sinceContact > HUB_LEASE_TTL_MS) {
+    return { allowed: false, reason: `the hive has been unreachable for ${Math.round(sinceContact / 60000)} minutes: the claim has lapsed and an unreachable hive is not permission to open a pull request` };
+  }
+  return { allowed: true, reason: '' };
+}
+
+// scanPrAskDir answers every pending request file in PR_ASK_DIR. Each request
+// is `ask-<unique>.json`; the answer lands beside it as
+// `ask-<unique>.json.result` and the request file is removed. A request whose
+// file has gone (already answered) or that is too old to have a waiter is
+// dropped, and so is an orphan `.result` the wrapper never consumed. An
+// unusable ask directory (prAskDirUsable) is not scanned at all.
+async function scanPrAskDir() {
+  if (!prAskDirUsable(PR_ASK_DIR)) return;
+  let names;
+  try {
+    names = fs.readdirSync(PR_ASK_DIR);
+  } catch (_) {
+    return; // not readable: no wrapper has asked
+  }
+  for (const name of names) {
+    // An answer whose request file is gone was consumed by its wrapper; one
+    // left behind by a relay that died between write and unlink is swept by
+    // age so the directory cannot fill with orphans, and so is a leftover
+    // write temp from a relay that died mid-answer.
+    if (name.startsWith('ask-') && (name.endsWith('.json.result') || /\.json\.result\.\d+\.tmp$/.test(name))) {
+      const stale = path.join(PR_ASK_DIR, name);
+      try {
+        if (Date.now() - fs.statSync(stale).mtimeMs > PR_ASK_SWEEP_MS) fs.unlinkSync(stale);
+      } catch (_) {}
+      continue;
+    }
+    if (!name.startsWith('ask-') || !name.endsWith('.json') || name.endsWith('.result.json')) continue;
+    const file = path.join(PR_ASK_DIR, name);
+    if (prAskInFlight.has(file)) continue;
+    let req = null;
+    try {
+      req = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (_) {
+      req = null;
+    }
+    try {
+      const stat = fs.statSync(file);
+      if (!req || Date.now() - stat.mtimeMs > PR_ASK_SWEEP_MS) {
+        fs.unlinkSync(file);
+        continue;
+      }
+    } catch (_) {
+      continue;
+    }
+    const repo = String((req && req.repo) || '').trim();
+    const number = Number(req && req.number) || 0;
+    prAskInFlight.add(file);
+    try {
+      let answer;
+      if (!req || repo.indexOf('/') < 0 || number <= 0) {
+        answer = { allowed: false, reason: 'the ask names no issue' };
+      } else {
+        answer = await answerPrAsk(repo, number);
+      }
+      const result = `${file}.result`;
+      const tmp = `${result}.${process.pid}.tmp`;
+      try {
+        // 'wx' (O_EXCL): the write refuses a name that already exists, so a
+        // planted symlink at the tmp name cannot be followed into this
+        // user's files (review on hivecommons/hive#26388); this scan is the
+        // only writer in the validated directory.
+        fs.writeFileSync(tmp, JSON.stringify(answer) + '\n', { mode: 0o600, flag: 'wx' });
+        fs.renameSync(tmp, result);
+      } catch (e) {
+        console.error(`Cannot answer the pull request open ask ${name}: ${e.message}`);
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        continue; // leave the request: the wrapper's timeout fails open
+      }
+      try { fs.unlinkSync(file); } catch (_) {}
+    } finally {
+      prAskInFlight.delete(file);
+    }
+  }
+}
+
+let prAskTimer = null;
+if (process.env.HIVE_RELAY_TEST_MODE !== '1') {
+  prAskTimer = setInterval(() => {
+    scanPrAskDir().catch(err => console.error('Error answering a pull request open ask:', err));
+  }, PR_ASK_POLL_MS);
+  if (typeof prAskTimer.unref === 'function') prAskTimer.unref();
 }
 
 function commonsRankWeight(index) {
@@ -19064,6 +19281,18 @@ function handleMessage(data, hub) {
       receiveFixPushCredential(hub, msg);
       break;
 
+    case 'pr_open_ask_result': {
+      // hivecommons/hive#26375: the hub's answer to this relay's pr_open_ask.
+      // Correlated by seq; a result nothing waits for is dropped.
+      const pending = prAskPending.get(msg.seq);
+      if (pending) {
+        prAskPending.delete(msg.seq);
+        clearTimeout(pending.timer);
+        pending.resolve({ allowed: msg.allowed === true, reason: String(msg.reason || '') });
+      }
+      break;
+    }
+
     case 'token_refresh':
       if (!currentTask || currentTaskHub() !== hub) {
         console.log(`Ignoring token_refresh from ${hub.url} — it does not own the active task`);
@@ -20092,6 +20321,13 @@ if (CHECK_ADMISSION) {
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    // Pull-request open permission asks (hivecommons/hive#26375).
+    PR_ASK_DIR,
+    PR_OPEN_ASK_CAP,
+    HUB_LEASE_TTL_MS,
+    answerPrAsk,
+    scanPrAskDir,
+    prAskDirUsable,
     // Operator contract (#25060 follow-up): a pushed head ends the task.
     captureTaskForgeBaseline,
     endOfTurnHeadOutcome,

@@ -120,10 +120,12 @@ type Deps struct {
 	Linear            LinearResolver
 	PullRequests      PRCreator
 	// RepoPRRefusal is the per-repo open-PRs gate CreatePR asks first: why a
-	// new PR may not open in repo, or "" when it may. The callback request
-	// names no agent, so a workflow_only repo refuses here (fail closed).
-	// Nil allows every repo.
-	RepoPRRefusal func(repo string) string
+	// new PR may not open in repo for agent, or "" when it may. agent is the
+	// hive agent the request names (empty when the caller names none), so a
+	// workflow_only repo can compare it with the hand-offs the hive recorded
+	// for that agent (hivecommons/hive#26375); an agentless request still
+	// refuses there (fail closed). Nil allows every repo.
+	RepoPRRefusal func(repo, agent string) string
 	// Policy and RepoAutoMerge back the policy routes (#14138 stage 4);
 	// Policy nil means the capability is absent. RepoAutoMerge nil with a
 	// Policy answers the per-repo call not_configured.
@@ -440,7 +442,7 @@ func (c *Capabilities) CreatePR(ctx context.Context, req callback.CreatePRReques
 		return callback.CreatePRResponse{}, callback.ErrNotConfigured
 	}
 	if c.deps.RepoPRRefusal != nil {
-		if reason := c.deps.RepoPRRefusal(req.Repo); reason != "" {
+		if reason := c.deps.RepoPRRefusal(req.Repo, strings.TrimSpace(req.Agent)); reason != "" {
 			return callback.CreatePRResponse{}, fmt.Errorf("%w: pull request refused: %s", callback.ErrForbidden, reason)
 		}
 	}

@@ -21,6 +21,9 @@ var escalationRuntime = struct {
 	d     *escalate.Dispatcher
 	email *escalate.EmailSink
 	key   *escalationRuntimeKey
+	// dashboardURL is linked from escalations that have no page of their own.
+	// Empty when no address reachable from a phone or inbox is known.
+	dashboardURL string
 }{}
 
 // escalationRuntimeKey is every input that shapes the dispatcher and its
@@ -47,6 +50,9 @@ func newEscalationRuntimeKey(cfg *config.Config, notifier *notify.Notifier) *esc
 func configureEscalationDispatcher(ctx context.Context, cfg *config.Config, notifier *notify.Notifier, audit crux.AuditSink, logger *slog.Logger) {
 	escalationRuntime.Lock()
 	defer escalationRuntime.Unlock()
+	// Set ahead of the unchanged-key return: a reload can move the dashboard
+	// without touching any sink.
+	escalationRuntime.dashboardURL = escalationDashboardURL(cfg)
 	var key *escalationRuntimeKey
 	if cfg != nil {
 		key = newEscalationRuntimeKey(cfg, notifier)
@@ -66,6 +72,25 @@ func configureEscalationDispatcher(ctx context.Context, cfg *config.Config, noti
 		escalationRuntime.d.Stop()
 	}
 	escalationRuntime.d, escalationRuntime.email, escalationRuntime.key = d, email, key
+}
+
+// escalationDashboardURL is the configured dashboard origin, or "" when only
+// the loopback fallback is left, which a paged person cannot open.
+func escalationDashboardURL(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	u := resolveSpokeDashboardURL(cfg, nil)
+	if u == fmt.Sprintf("http://localhost:%d", cfg.Dashboard.Port) {
+		return ""
+	}
+	return u
+}
+
+func currentEscalationDashboardURL() string {
+	escalationRuntime.RLock()
+	defer escalationRuntime.RUnlock()
+	return escalationRuntime.dashboardURL
 }
 
 // buildEscalationDispatcher returns nil when no sink is configured. A new
@@ -168,7 +193,7 @@ func emitAgentPauseEscalation(event crux.PauseTransitionEvent) {
 	}
 	title := logscrub.ScrubString(fmt.Sprintf("Agent paused: %s", event.Agent))
 	body := logscrub.ScrubString(fmt.Sprintf("trigger=%s\nreason=%s\nby=%s", event.Trigger, event.Reason, event.By))
-	d.Dispatch(escalate.Event{Severity: escalate.SeverityPage, Title: title, Body: body})
+	d.Dispatch(escalate.Event{Severity: escalate.SeverityPage, Title: title, Body: body, Link: currentEscalationDashboardURL()})
 }
 
 func emitBudgetExhaustedEscalation(detail string) {
@@ -178,5 +203,5 @@ func emitBudgetExhaustedEscalation(detail string) {
 	}
 	title := logscrub.ScrubString("Governor budget exhausted: kicks stopped")
 	body := logscrub.ScrubString(detail)
-	d.Dispatch(escalate.Event{Severity: escalate.SeverityPage, Title: title, Body: body})
+	d.Dispatch(escalate.Event{Severity: escalate.SeverityPage, Title: title, Body: body, Link: currentEscalationDashboardURL()})
 }
