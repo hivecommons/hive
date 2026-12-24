@@ -101,15 +101,27 @@ func (s *Server) delegatedLeftBehind(ctx context.Context, repoFull string, numbe
 	if err != nil {
 		return ""
 	}
-	closed = slices.DeleteFunc(closed, func(f string) bool { return slices.Contains(landed, f) })
-	if len(closed) == 0 {
+	return delegatedLeftBehindText(closed, landed, merged)
+}
+
+func delegatedLeftBehindText(closed, landed []*gh.CommitFile, merged int) string {
+	var left []string
+	for _, f := range closed {
+		// A file the merged one renamed landed under its new name.
+		if !slices.ContainsFunc(landed, func(l *gh.CommitFile) bool {
+			return l.GetFilename() == f.GetFilename() || l.GetPreviousFilename() == f.GetFilename()
+		}) {
+			left = append(left, f.GetFilename())
+		}
+	}
+	if len(left) == 0 {
 		return ""
 	}
 	// A filename is the closed PR's author's own string, and each name is
 	// wrapped in backticks inside a comment posted under the hive's name:
 	// strip the characters that would break out of that code span.
-	for i, f := range closed {
-		closed[i] = strings.Map(func(r rune) rune {
+	for i, f := range left {
+		left[i] = strings.Map(func(r rune) rune {
 			if r == '`' || r == '\n' || r == '\r' {
 				return -1
 			}
@@ -117,24 +129,22 @@ func (s *Server) delegatedLeftBehind(ctx context.Context, repoFull string, numbe
 		}, f)
 	}
 	more := ""
-	if n := len(closed) - delegatedLeftBehindMax; n > 0 {
-		closed, more = closed[:delegatedLeftBehindMax], fmt.Sprintf(" and %d more", n)
+	if n := len(left) - delegatedLeftBehindMax; n > 0 {
+		left, more = left[:delegatedLeftBehindMax], fmt.Sprintf(" and %d more", n)
 	}
-	return "\n\nIt also changed files that #" + strconv.Itoa(merged) + " did not: `" + strings.Join(closed, "`, `") + "`" + more + ". Open a new pull request for them if they are still wanted."
+	return "\n\nIt also changed files that #" + strconv.Itoa(merged) + " did not: `" + strings.Join(left, "`, `") + "`" + more + ". Open a new pull request for them if they are still wanted."
 }
 
-func (s *Server) delegatedPRFiles(ctx context.Context, repoFull string, number int) ([]string, error) {
+func (s *Server) delegatedPRFiles(ctx context.Context, repoFull string, number int) ([]*gh.CommitFile, error) {
 	owner, repo, _ := strings.Cut(repoFull, "/")
-	var out []string
+	var out []*gh.CommitFile
 	opts := &gh.ListOptions{PerPage: delegatedDecisionGatherLimit}
 	for {
 		files, resp, err := s.deps.GHClient.GoGitHub().PullRequests.ListFiles(ctx, owner, repo, number, opts)
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range files {
-			out = append(out, f.GetFilename())
-		}
+		out = append(out, files...)
 		if resp == nil || resp.NextPage == 0 {
 			return out, nil
 		}

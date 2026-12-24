@@ -718,7 +718,7 @@ func ownerOnlyDecision(in Input, rationale string) Decision {
 		action = "verify the repository's branch protection and answer the reviewer's question before releasing the hold"
 		rationale = "a repository administrator must verify branch protection"
 	}
-	text := "owner action required: " + action
+	text := ownerStepLead + action
 	return Decision{
 		Verdict: VerdictOwnerOnly, Rule: "owner-only", Text: text, Rationale: rationale, KeepsPark: true,
 		Actions: []Action{
@@ -732,7 +732,7 @@ func ownerOnlyDecision(in Input, rationale string) Decision {
 // delegate decision and no agent can answer, so approving it only sends it
 // to an agent that claims it and drops it again (hivecommons/hive#19229).
 func humanOnlyDecision(ref, why string) Decision {
-	text := "owner action required: " + ref + " needs a person (" + why + "); read it yourself, then decide it or close it"
+	text := ownerStepLead + ref + " needs a person (" + why + "); read it yourself, then decide it or close it"
 	return Decision{
 		Verdict: VerdictRecommendOnly, Rule: RuleHumanOnly, Text: text, KeepsPark: true,
 		Rationale: "the ask is a person's alone (" + why + "); a default approve would hand it to an agent that cannot act on it",
@@ -911,7 +911,7 @@ func approveIssue(rule, text, rationale string) Decision {
 }
 
 func recommendOnly(rule, rationale, recommendation string) Decision {
-	text := "hive recommends: " + recommendation + "; owner to confirm"
+	text := recommendLead + recommendation + "; owner to confirm"
 	return Decision{
 		Verdict: VerdictRecommendOnly, Rule: rule, Text: text, Rationale: rationale, KeepsPark: true,
 		Actions: []Action{{Kind: ActionRecommendOnly, Text: text}},
@@ -1427,7 +1427,7 @@ func ApplyRails(d Decision, r Rails) Decision {
 		// recommendation comment.
 		out.Verdict = VerdictRecommendOnly
 		out.KeepsPark = true
-		out.Actions = []Action{{Kind: ActionRecommendOnly, Text: "hive recommends: " + d.Text + "; owner to confirm"}}
+		out.Actions = []Action{{Kind: ActionRecommendOnly, Text: recommendLead + d.Text + "; owner to confirm"}}
 	}
 	return out
 }

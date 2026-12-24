@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	gh "github.com/google/go-github/v72/github"
+
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 )
 
@@ -129,5 +131,19 @@ func TestDelegatedOwnerSteps(t *testing.T) {
 				t.Fatalf("a repeated click answers %+v", res)
 			}
 		})
+	}
+}
+
+func TestDelegatedLeftBehindText(t *testing.T) {
+	file := func(name, previous string) *gh.CommitFile {
+		return &gh.CommitFile{Filename: gh.Ptr(name), PreviousFilename: gh.Ptr(previous)}
+	}
+	landed := []*gh.CommitFile{file("a.go", ""), file("new.go", "old.go")}
+	if got := delegatedLeftBehindText([]*gh.CommitFile{file("a.go", ""), file("old.go", "")}, landed, 41); got != "" {
+		t.Fatalf("everything landed, got %q", got)
+	}
+	got := delegatedLeftBehindText([]*gh.CommitFile{file("a.go", ""), file("probe`.sh", "")}, landed, 41)
+	if !strings.Contains(got, "that #41 did not: `probe.sh`.") {
+		t.Fatalf("got %q", got)
 	}
 }
