@@ -40,11 +40,14 @@ var CCUsageBackends = map[string]bool{
 // TokenSourceConfig is `tokens.source:`. It selects where token usage is read
 // from. Leaving it out means mode current: Hive's scanners only.
 //
-// This release validates the block and ships the ccusage source behind it,
-// but the collector does not consume it yet: every mode reports the same
-// totals as current. The report-only parallel run (stage 3 of #26111) is its
-// first consumer, and per-backend cutover (stage 4) the first that changes
-// totals.
+// Totals do not depend on this block yet: every mode reports the same totals
+// as current. In mode ccusage or hybrid the collector runs the backends in
+// ccusage.parallel_diff through ccusage next to Hive's scanners and reports the
+// deltas in diagnostics (stage 3 of #26111, report-only). The ccusage side
+// reads the same session trees the scanners read, pointed there through the
+// per-backend environment (CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_DATA_DIR or
+// HOME), so the deltas measure parser agreement rather than directory layout.
+// Per-backend cutover (stage 4) is the first stage that changes totals.
 type TokenSourceConfig struct {
 	// Mode is current (the default), ccusage or hybrid.
 	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`

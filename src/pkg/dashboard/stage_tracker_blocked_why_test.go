@@ -77,3 +77,11 @@ func TestStageTrackerParkedRowsOweNoWorkAnswer(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/forager#380: the same blocker under two spellings is one.
+func TestStageTrackerBlockedWhyNamesABlockerOnce(t *testing.T) {
+	it := StageTrackerItem{Repo: "hivecommons/forager", Number: 380, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"forager#354", "hivecommons/forager#354"}}
+	if why := consistencyApply(it).Items[0].Simple.Why; why != "Waiting for #354 to be done." {
+		t.Errorf("why = %q", why)
+	}
+}

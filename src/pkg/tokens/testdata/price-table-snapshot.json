@@ -77,6 +77,12 @@
     "CacheReadPerMTok": 0.2,
     "CacheWritePerMTok": 5
   },
+  "claude-opus-5-6": {
+    "InputPerMTok": 4,
+    "OutputPerMTok": 20,
+    "CacheReadPerMTok": 0.2,
+    "CacheWritePerMTok": 5
+  },
   "claude-sonnet-4-5": {
     "InputPerMTok": 3,
     "OutputPerMTok": 15,
@@ -96,6 +102,12 @@
     "CacheWritePerMTok": 2.5
   },
   "claude-sonnet-5-5": {
+    "InputPerMTok": 2,
+    "OutputPerMTok": 10,
+    "CacheReadPerMTok": 0.1,
+    "CacheWritePerMTok": 2.5
+  },
+  "claude-sonnet-5-6": {
     "InputPerMTok": 2,
     "OutputPerMTok": 10,
     "CacheReadPerMTok": 0.1,

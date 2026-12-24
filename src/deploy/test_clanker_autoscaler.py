@@ -13,7 +13,8 @@ live fleet on 2026-12-22 (#26122):
   16 of 20 reviewers busy with 41 on offer       it still wanted more
 
 One test class per rule: single owner, lane sanity bound, hold on a bad read,
-bounded steps, utilisation, the adjudicator's lane, shipped defaults, "every line names its input",
+bounded steps, utilisation, busy workers are demand (#26731), the adjudicator's
+lane, shipped defaults, "every line names its input",
 a fresh service-account token per request, and least-privilege manifests.
 No network and no cluster: the hive and the Kubernetes API are fakes.
 """
@@ -647,7 +648,7 @@ class Utilisation(Harness):
         self.assertIn("lane offerable_total=200", scanner)
         reviewer = self.role_line(log, "reviewer")
         self.assertIn("20 -> 20 (no change", reviewer)
-        self.assertIn("scale-up to 41 BLOCKED by utilisation: 16 of 20 reviewer workers busy", reviewer)
+        self.assertIn("scale-up to 57 BLOCKED by utilisation: 16 of 20 reviewer workers busy", reviewer)
         self.assertIn("80% < 85%", reviewer)
 
     def test_scale_up_once_the_pool_is_busy(self):
@@ -680,14 +681,23 @@ class Utilisation(Harness):
         self.assertIn("HELD by down-cooldown", self.role_line(log, "scanner"))
 
     def test_busy_workers_are_never_scaled_away(self):
+        # 20 busy scanners with nothing on offer keep all 20; 18 busy
+        # reviewers of 20 lose only the 2 idle ones. The lane alone would
+        # want 0 here (#26731) and shrink both pools under their in-flight
+        # work.
         kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20})
         state = self.mod.new_state()
-        hive = self.hive(scanner=(20, 20), reviewer=(18, 20), scanner_lane=20, reviewer_lane=3)
-        self.round(kube, hive, state, NOW)
+        hive = self.hive(scanner=(20, 20), reviewer=(18, 20), scanner_lane=0, reviewer_lane=0)
+        first = self.round(kube, hive, state, NOW)
+        self.assertIn("20 -> 20 (no change", self.role_line(first, "scanner"))
+        self.assertIn("busy=20; want=20", self.role_line(first, "scanner"))
+        self.assertIn("20 -> 18 HELD by down-streak (1/2 rounds", self.role_line(first, "reviewer"))
         log = self.round(kube, hive, state, NOW + 90)
         self.assertEqual(kube.patched, [("clanker-reviewer", 18)])
-        self.assertIn("scale-down to 3 limited to 18: 18 of 20 reviewer workers busy",
-                      self.role_line(log, "reviewer"))
+        reviewer = self.role_line(log, "reviewer")
+        self.assertIn("DECISION reviewer: scale DOWN 20 -> 18", reviewer)
+        self.assertIn("busy=18; want=18", reviewer)
+        self.assertEqual(kube.replicas["clanker-scanner"], 20)
 
     def test_unknown_utilisation_is_said_and_not_gated(self):
         kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20})
@@ -727,6 +737,85 @@ class Utilisation(Harness):
             {"reviewer": {"total": 20, "busy": 16, "by_transport": {"external": {"total": 20, "busy": 16}}}})
         self.assertEqual(want, 41)
         self.assertEqual(note, "utilisation: 16 of 20 reviewer workers busy (external 16/20)")
+
+
+class BusyWorkersAreDemand(Harness):
+    """#26731: the scanner lane held 28 items of which 3 were on offer, the
+    rest in flight with 20+ workers holding claims; the autoscaler wanted 1
+    to 3 scanners and the pool shrank under the work it was doing, holding
+    size only after a minimum of 26 was set by hand. Busy workers are demand
+    now: want = busy + the share of the items on offer, and a hand-set
+    minimum is no longer needed."""
+
+    roles = "scanner"
+
+    def hive(self, busy, total, offerable):
+        return FakeHive(
+            status={"timestamp": FRESH, "clankerAgents": roster(scanner=(busy, total))},
+            lanes={"scanner": {"offerable_total": offerable, "generated_at": FRESH}})
+
+    def test_twenty_busy_and_none_on_offer_want_twenty_not_zero(self):
+        sig, _ = self.sense(self.hive(20, 20, 0))
+        want, reason, mode = self.mod.want_for("scanner", sig)
+        self.assertEqual((want, mode), (20, self.mod.MODE_LANE))
+        self.assertIn("busy=20; want=20; min=1; max=100", reason)
+
+    def test_busy_plus_the_share_of_the_items_on_offer(self):
+        # 5 busy and 12 on offer, one item per replica: 5 + 12 = 17.
+        sig, _ = self.sense(self.hive(5, 7, 12))
+        want, reason, _ = self.mod.want_for("scanner", sig)
+        self.assertEqual(want, 17)
+        self.assertIn("busy=5; want=17", reason)
+
+    def test_the_pool_does_not_shrink_under_in_flight_work(self):
+        # The evidence round: 20 busy, 3 on offer, pool of 26. The lane alone
+        # wanted 3; busy + offerable wants 23, so only the idle share is a
+        # scale-down - after the streak, never below the busy workers.
+        kube = FakeKube({"clanker-scanner": 26})
+        state = self.mod.new_state()
+        hive = self.hive(20, 26, 3)
+        first = self.round(kube, hive, state, NOW)
+        scanner = self.role_line(first, "scanner")
+        self.assertIn("26 -> 23 HELD by down-streak (1/2 rounds", scanner)
+        self.assertIn("busy=20; want=23", scanner)
+        second = self.round(kube, hive, state, NOW + 90)
+        self.assertIn("DECISION scanner: scale DOWN 26 -> 23", self.role_line(second, "scanner"))
+        self.assertEqual(kube.replicas["clanker-scanner"], 23)
+
+    def test_the_ceiling_still_bounds_the_busy_term(self):
+        sig, _ = self.sense(self.hive(150, 150, 0))
+        want, reason, _ = self.mod.want_for("scanner", sig)
+        self.assertEqual(want, 100, "clamped to SCANNER_MAX")
+        self.assertIn("busy=150; want=100; min=1; max=100", reason)
+        mod = load({"ROLES": "scanner", "SCANNER_MAX": "24"})
+        mod.hive_get = self.hive(30, 30, 0)
+        self.assertEqual(mod.want_for("scanner", mod.sense(now=NOW))[0], 24,
+                         "a configured ceiling still bounds the pool")
+
+    def test_no_busy_and_nothing_on_offer_leaves_the_floor(self):
+        sig, _ = self.sense(self.hive(0, 5, 0))
+        want, reason, _ = self.mod.want_for("scanner", sig)
+        self.assertEqual(want, 1, "MIN_REPLICAS is a hard floor")
+        self.assertIn("busy=0; want=1", reason)
+
+    def test_a_refused_lane_keeps_the_busy_workers(self):
+        # No NEW work is measurable on a refused lane, but the workers
+        # holding live claims are not removed mid-item.
+        hive = FakeHive(status={"timestamp": FRESH, "clankerAgents": roster(scanner=(20, 20))},
+                        lanes={"scanner": http_error(409)})
+        sig, _ = self.sense(hive)
+        want, reason, mode = self.mod.want_for("scanner", sig)
+        self.assertEqual((want, mode), (20, self.mod.MODE_LANE))
+        self.assertIn("lane refused: no measurable demand; busy=20", reason)
+
+    def test_a_role_with_no_roster_rows_counts_no_busy_workers(self):
+        # Unknown utilisation is not unknown demand: with no roster rows the
+        # busy term is 0 and the lane alone sizes the pool, as before.
+        hive = FakeHive(lanes={"scanner": {"offerable_total": 9, "generated_at": FRESH}})
+        sig, _ = self.sense(hive)
+        want, reason, _ = self.mod.want_for("scanner", sig)
+        self.assertEqual(want, 9)
+        self.assertIn("busy=0; want=9", reason)
 
 
 class FreshServiceAccountToken(unittest.TestCase):
@@ -789,7 +878,9 @@ class AdjudicatorLane(Harness):
         want, reason, mode = self.mod.want_for("adjudicator", sig)
         self.assertEqual((want, mode), (3, self.mod.MODE_LANE))
         self.assertEqual(
-            reason, "lane offerable_total=3 /1 per replica; stage-tracker needs_adjudication=3 seen but not used")
+            reason,
+            "lane offerable_total=3 /1 per replica; stage-tracker needs_adjudication=3 seen but not used; "
+            "busy=0; want=3; min=1; max=6")
         kube = FakeKube({"clanker-adjudicator": 1})
         line = self.role_line(self.round(kube, hive), "adjudicator")
         self.assertIn("DECISION adjudicator: scale UP 1 -> 3", line)
@@ -861,7 +952,8 @@ class AdjudicatorLane(Harness):
             self.assertEqual((want, mode), (1, self.mod.MODE_LANE))
             self.assertEqual(
                 reason,
-                "lane refused: no measurable demand; stage-tracker needs_adjudication=3 seen but not used")
+                "lane refused: no measurable demand; busy=0; "
+                "stage-tracker needs_adjudication=3 seen but not used")
         kube = FakeKube({"clanker-adjudicator": 4})
         state = self.mod.new_state()
         self.round(kube, hive, state, NOW)
@@ -1033,12 +1125,14 @@ class EveryLineNamesItsInput(Harness):
         self.assertIn("utilisation: 20 of 20 scanner workers busy", self.role_line(log, "scanner"))
         self.assertIn("lane offerable_total=42 /1 per replica; stage-tracker needs_review=45; took 42; velocity=27.0/h",
                       self.role_line(log, "reviewer"))
+        self.assertIn("busy=20; want=62; min=1; max=100", self.role_line(log, "reviewer"))
         # total=120 (withheld rows included) must not size the pool: the
         # offerable depth 35 does, ceil(35/4)=9.
-        self.assertIn("9 -> 9 (no change; lane offerable_total=35 /4 per replica)",
+        self.assertIn("9 -> 9 (no change; lane offerable_total=35 /4 per replica; busy=0; want=9; min=1; max=12)",
                       self.role_line(log, "architect"))
         self.assertIn(
-            "1 -> 1 (no change; lane offerable_total=0 /1 per replica; stage-tracker needs_adjudication=0 seen but not used)",
+            "1 -> 1 (no change; lane offerable_total=0 /1 per replica; stage-tracker needs_adjudication=0 seen but not used; "
+            "busy=0; want=1; min=1; max=12)",
             self.role_line(log, "adjudicator"))
         summary = [line for line in log.splitlines() if "round 1 board:" in line]
         self.assertEqual(len(summary), 1)

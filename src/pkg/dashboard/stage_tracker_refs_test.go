@@ -39,8 +39,8 @@ func TestStageTrackerRefsAndTrackerMetadata(t *testing.T) {
 		t.Fatalf("tracker = %+v", issue)
 	}
 	partial := trackerItem(t, resp, "issue", 10)
-	if !partial.IsTracker || partial.Children != nil {
-		t.Fatalf("partial label classification differs from work details: %+v", partial)
+	if partial.IsTracker || partial.Umbrella != "" || partial.Children != nil {
+		t.Fatalf("a partly done issue reads as a tracker, or its classification differs from work details: %+v", partial)
 	}
 	released := trackerItem(t, resp, "issue", 11)
 	if released.ClaimReference {

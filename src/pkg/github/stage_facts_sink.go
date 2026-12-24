@@ -203,7 +203,7 @@ func (c *Client) enrichStageFacts(ctx context.Context, f stageengine.Facts) (sta
 	// sweep re-derives it. The verdict is the one the sweep's evidence read
 	// cached; no API call of its own.
 	if f.Issue != nil && f.Issue.Bucket == stageengine.BucketActionable {
-		f.Issue.RemainderCovered = trackerCoveredVerdict(f.Ref.Key())
+		f.Issue.RemainderCovered = trackerCoveredVerdict(f.Ref.Key()) && !partialRemainderIsWork(issue.GetTitle(), f.Labels, issue.GetBody(), nil)
 	}
 	if f.Issue != nil {
 		// Who filed it, from the same fresh read: an out-of-cycle fact
