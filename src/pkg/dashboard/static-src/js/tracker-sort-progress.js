@@ -1,7 +1,6 @@
     /* ---- "Most progressed first" ------------------------------------------
        The Sort menu's order by the stage a row resolved to (item.simple.stage,
        settled by the server), so the Simple and the Detailed view agree. */
-    const STAGE_TRACKER_PROGRESS_DIR_NOTE = ' · Flips to least progressed first; oldest first within a stage either way';
     // Pure: each row's merge train, by row key: { key, place }. The lanes'
     // trains carry a position; a base-refresh group (tracker-preparation.js)
     // is in ticket order. Read from this payload, not from the last render.
@@ -27,9 +26,10 @@
       const trains = stageTrackerProgressTrains(items, data, stages);
       const keyed = items.map(item => {
         const state = stageTrackerSimpleState(item);
-        const train = trains.get(stageTrackerItemKey(item));
+        const held = state.marker === 'hold' ? 1 : 0;
+        const train = held ? undefined : trains.get(stageTrackerItemKey(item));
         return {
-          item, train, held: state.marker === 'hold' ? 1 : 0,
+          item, train, held,
           stage: STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage),
           place: state.stage === STAGE_TRACKER_SIMPLE_MERGE && train ? train.place : Infinity,
           at: stageTrackerSimpleAge(stageTrackerSimpleSubject(item, data.items)).ms || Infinity,

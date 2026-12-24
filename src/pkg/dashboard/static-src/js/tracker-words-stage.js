@@ -107,6 +107,7 @@
     const STAGE_TRACKER_TIER_SUNK = 2;
     const STAGE_TRACKER_SUNK_MODS = ['hold', 'draft'];
     const STAGE_TRACKER_DIR_TIER_NOTE = ' · Attention-first within each column; arrow flips age order';
+    const STAGE_TRACKER_PROGRESS_DIR_NOTE = ' · Flips to least progressed first; oldest first within a stage either way';
     // Repo chip + group-by-repo. The chip before an item's number names its
     // repo (short name; owner/repo in the tooltip; click = the Repo filter)
     // and is shown always / only when the payload spans several repos

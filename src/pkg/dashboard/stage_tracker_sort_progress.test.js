@@ -65,6 +65,9 @@ test('a merge train stays one block, front first, at its most progressed member'
   const items = [row(20, 'Review', '01'), row(1, 'CI', '20', seat(1)), row(2, 'Merge queue', '05', seat(3)), row(3, 'Merge queue', '10', seat(2)), row(30, 'Open', '01'), row(40, 'Merge queue', '01')];
   assert.equal(order(app, items), '1,3,2,40,20,30');
   assert.equal(order(app, items, 'asc'), '30,20,1,3,2,40');
+  // On hold it leaves the block for the end of the list.
+  items[3].simple.marker = 'hold';
+  assert.equal(order(app, items), '1,2,40,20,30,3');
 });
 
 test('a base-refresh train is a block too, in ticket order, and the later passes keep it', () => {
