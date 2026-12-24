@@ -3680,6 +3680,17 @@ contribute-hive-instance profile backend="" mode="docker":
       HIVE_CONTRIBUTOR_INSTANCE="${PROFILE}" \
       just contribute-hive "{{backend}}" "{{mode}}"
 
+# Run COUNT copies of one saved relay in the background, each in its own
+# container. Run it again with another number to scale; 0 stops them all.
+contribute-relays profile count="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export HIVE_JUSTFILE="{{justfile()}}"
+    if [[ "{{count}}" == "0" ]]; then
+      exec ./bin/hivectl-bootstrap.sh relay stop "{{profile}}"
+    fi
+    exec ./bin/hivectl-bootstrap.sh relay start "{{profile}}" --count "{{count}}"
+
 # Check hub status and your contributor profile
 contribute-status instance="":
     #!/usr/bin/env bash
@@ -3941,6 +3952,10 @@ contribute-k8s-brokered namespace="hive-clanker":
 #        HIVE_K8S_ISOLATION=hardened just contribute-k8s   (opt-in locked-down pod and
 #                                                       default-deny NetworkPolicy;
 #                                                       src/docs/clanker-isolation.md)
+#        HIVE_K8S_ISOLATION=hardened HIVE_K8S_EGRESS_FQDN_POLICY=cilium \
+#            just contribute-k8s                            (also name the egress hosts
+#                                                       exactly in a CiliumNetworkPolicy,
+#                                                       for Cilium clusters; #26332)
 #
 # Unlike the earlier config-only generator, this now ALSO emits a Deployment that
 # actually RUNS the contributor relay in HEADLESS mode (kubestellar/hive#2660,
@@ -4054,6 +4069,80 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
         echo "ERROR: HIVE_K8S_EGRESS_CIDRS must be a comma-separated list of CIDR blocks (e.g. 140.82.112.0/20,203.0.113.7/32)." >&2
         exit 1
       fi
+      # Opt-in host-name egress policy (#26332): a CiliumNetworkPolicy naming
+      # the destinations exactly, for Cilium clusters. Off unless asked for;
+      # mutually exclusive with the address-block list.
+      ISO_FQDN_POLICY="${HIVE_K8S_EGRESS_FQDN_POLICY:-}"
+      case "$ISO_FQDN_POLICY" in
+        "") ;;
+        "$K8S_ISO_FQDN_POLICY") ;;
+        *)
+          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY='${ISO_FQDN_POLICY}' is not supported. Leave it unset, or set it to: ${K8S_ISO_FQDN_POLICY}" >&2
+          exit 1
+          ;;
+      esac
+      if [[ -n "$ISO_FQDN_POLICY" && -n "${HIVE_K8S_EGRESS_CIDRS:-}" ]]; then
+        echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY and HIVE_K8S_EGRESS_CIDRS are mutually exclusive:" >&2
+        echo "  name the hosts, or list their address blocks." >&2
+        exit 1
+      fi
+      ISO_FQDN_HOSTS=""
+      if [[ -n "$ISO_FQDN_POLICY" ]]; then
+        # The relay's destinations by NAME: the hive, GitHub, and the model
+        # endpoint. The model endpoint is ANTHROPIC_BASE_URL / a litellm
+        # HIVE_LITELLM_ENDPOINT when set, api.anthropic.com for a plain
+        # claude backend; goose and cline choose their provider's host from
+        # their own configuration, so their host must be named through
+        # HIVE_K8S_EGRESS_FQDN_HOSTS. An address literal or an in-cluster
+        # name cannot be named by an FQDN rule; those belong in
+        # HIVE_K8S_EGRESS_CIDRS.
+        ISO_FQDN_MODEL_HOSTS="$({ k8s_iso_url_host "${HIVE_LITELLM_ENDPOINT:-}"; k8s_iso_url_host "${ANTHROPIC_BASE_URL:-}"; } | sort -u | tr '\n' ',')"
+        ISO_FQDN_MODEL_HOSTS="${ISO_FQDN_MODEL_HOSTS%,}"
+        if [[ -z "$ISO_FQDN_MODEL_HOSTS" && "$BACKEND" == "claude" ]]; then
+          ISO_FQDN_MODEL_HOSTS="api.anthropic.com"
+        fi
+        if [[ -n "${HIVE_K8S_EGRESS_FQDN_HOSTS:-}" ]]; then
+          ISO_FQDN_MODEL_HOSTS="${ISO_FQDN_MODEL_HOSTS:+${ISO_FQDN_MODEL_HOSTS},}${HIVE_K8S_EGRESS_FQDN_HOSTS}"
+        fi
+        if [[ -z "$ISO_FQDN_MODEL_HOSTS" ]]; then
+          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name the model endpoint of backend '${BACKEND}'." >&2
+          echo "  Set ANTHROPIC_BASE_URL / HIVE_LITELLM_ENDPOINT, or name the provider host in" >&2
+          echo "  HIVE_K8S_EGRESS_FQDN_HOSTS (comma-separated), or use HIVE_K8S_EGRESS_CIDRS." >&2
+          exit 1
+        fi
+        # The hive hosts: HIVE_HUB may name more than one hub
+        # (comma-separated, one registration token per hub in the same
+        # order — see bin/contributor-relay.js), and every hub's host is
+        # named. Unset, the relay dials the default public hive
+        # ({{hive_hub}}), so that host is named instead. A HIVE_HUB entry
+        # this cannot read a host from is refused — the helper names the
+        # entry on stderr: with the knob on the standard policy carries no
+        # address rule, so a hive the FQDN policy does not name is a hive
+        # the pod cannot reach, silently.
+        ISO_FQDN_HUB_HOSTS="$(k8s_iso_url_hosts "${HIVE_HUB:-{{hive_hub}}}")" || {
+          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name every hub HIVE_HUB lists:" >&2
+          echo "  every entry must be an http(s)/ws(s) URL. Set HIVE_HUB to the hubs the relay" >&2
+          echo "  will dial, or use HIVE_K8S_EGRESS_CIDRS." >&2
+          exit 1
+        }
+        if [[ -z "${ISO_FQDN_HUB_HOSTS//$'\n'/}" ]]; then
+          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name the hive host:" >&2
+          echo "  HIVE_HUB='${HIVE_HUB:-}' is not an http(s)/ws(s) URL. Set HIVE_HUB to the hub the relay" >&2
+          echo "  will dial, or use HIVE_K8S_EGRESS_CIDRS." >&2
+          exit 1
+        fi
+        ISO_FQDN_HOSTS="$( { printf '%s\n' "$ISO_FQDN_HUB_HOSTS"; printf '%s\n' github.com api.github.com; k8s_iso_print_list "$ISO_FQDN_MODEL_HOSTS"; } | sort -u | tr '\n' ',')"
+        ISO_FQDN_HOSTS="${ISO_FQDN_HOSTS%,}"
+        while IFS= read -r ISO_FQDN_HOST; do
+          [[ -n "$ISO_FQDN_HOST" ]] || continue
+          if ! k8s_iso_valid_host "$ISO_FQDN_HOST"; then
+            echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name '${ISO_FQDN_HOST}':" >&2
+            echo "  an FQDN rule needs a dotted DNS name of a destination outside the cluster." >&2
+            echo "  Use HIVE_K8S_EGRESS_CIDRS for an address or in-cluster destination instead." >&2
+            exit 1
+          fi
+        done < <(k8s_iso_print_list "$ISO_FQDN_HOSTS")
+      fi
       case "${HIVE_K8S_READONLY_ROOT:-1}" in
         1|0) ISO_READONLY_ROOT="${HIVE_K8S_READONLY_ROOT:-1}" ;;
         *) echo "ERROR: HIVE_K8S_READONLY_ROOT must be 1 (default) or 0." >&2; exit 1 ;;
@@ -4063,11 +4152,17 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
         echo "      still shares the node's kernel. Set HIVE_K8S_RUNTIME_CLASS (e.g. gvisor, kata-qemu) for a" >&2
         echo "      sandboxed runtime." >&2
       fi
-      if [[ -z "${HIVE_K8S_EGRESS_CIDRS:-}" ]]; then
+      if [[ -n "$ISO_FQDN_POLICY" ]]; then
+        echo "NOTE: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY}: the pod's external destinations are named" >&2
+        echo "      exactly (${ISO_FQDN_HOSTS//,/ }) in a CiliumNetworkPolicy, and the standard NetworkPolicy" >&2
+        echo "      carries no address rule. This is enforced only where Cilium is the network plugin;" >&2
+        echo "      anywhere else the pod's egress fails closed. Its DNS selector assumes k8s-app=kube-dns." >&2
+      elif [[ -z "${HIVE_K8S_EGRESS_CIDRS:-}" ]]; then
         echo "NOTE: HIVE_K8S_EGRESS_CIDRS is unset. A NetworkPolicy cannot name hosts, so the generated policy" >&2
         echo "      allows public addresses on the worker's ports and blocks every private, node and metadata" >&2
         echo "      address. Set HIVE_K8S_EGRESS_CIDRS to the blocks of your hive, GitHub and model endpoint" >&2
-        echo "      for an exact list (required when any of them has a private address)." >&2
+        echo "      for an exact list (required when any of them has a private address), or set" >&2
+        echo "      HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} on a Cilium cluster to name the hosts." >&2
       fi
     fi
 
@@ -4388,7 +4483,9 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
 
     # ── NetworkPolicy (isolation option only) ──
     # Default deny in both directions for the contributor pod. Egress is
-    # cluster DNS plus the ports of the hive, GitHub and the model endpoint.
+    # cluster DNS plus the ports of the hive, GitHub and the model endpoint —
+    # as an address rule, or, when HIVE_K8S_EGRESS_FQDN_POLICY names them, as
+    # a Cilium host-name policy and no address rule at all.
     if [[ "$ISOLATION" == "hardened" ]]; then
       ISO_PORTS=()
       while IFS= read -r p; do ISO_PORTS+=("$p"); done < <(k8s_iso_ports "${HIVE_HUB:-}" "${HIVE_LITELLM_ENDPOINT:-}" "${ANTHROPIC_BASE_URL:-}")
@@ -4416,7 +4513,15 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
       YAML+="  ingress: []"$'\n'
       YAML+="  egress:"$'\n'
       YAML+="$(k8s_iso_dns_rule "    " "$ISO_DNS_NS")"$'\n'
-      YAML+="$(k8s_iso_external_rule "    " "${HIVE_K8S_EGRESS_CIDRS:-}" "${ISO_PORTS[@]}")"
+      if [[ -n "$ISO_FQDN_POLICY" ]]; then
+        # The host-name policy below carries the destinations; the standard
+        # policy keeps DNS and carries no address rule, so nothing broader
+        # than the named hosts is allowed anywhere.
+        ISO_FQDN_PORTS="$(printf '%s,' "${ISO_PORTS[@]}")"
+        YAML+="$(k8s_iso_cilium_policy "" "$NS" "${DEPLOYMENT_NAME}-isolation-fqdn" "hive-contributor" "relay" "$ISO_DNS_NS" "$ISO_FQDN_HOSTS" "${ISO_FQDN_PORTS%,}")"
+      else
+        YAML+="$(k8s_iso_external_rule "    " "${HIVE_K8S_EGRESS_CIDRS:-}" "${ISO_PORTS[@]}")"
+      fi
     fi
 
     # ── Output ──

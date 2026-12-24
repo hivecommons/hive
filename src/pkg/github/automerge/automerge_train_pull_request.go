@@ -193,13 +193,19 @@ type trainPRMemberRef struct {
 	Head string `json:"head"`
 }
 
-// trainPRState is the engine's in-memory train-pull-request bookkeeping.
+// trainPRState is the in-memory train-pull-request bookkeeping. It lives in
+// the sweep memory every engine over one client shares: the one-shot sweeps
+// build a new engine per pass, and a cooldown or a proof clock kept on the
+// engine was forgotten with it (hivecommons/hive#26719).
 type trainPRState struct {
 	mu sync.Mutex
 	// sessions maps owner/repo#base to its open train pull request.
 	sessions map[string]*trainPRSession
 	// cooldowns maps owner/repo#base to when it may try again.
 	cooldowns map[string]time.Time
+	// adoptionAsked marks the bases whose open train pull requests this
+	// process already listed.
+	adoptionAsked map[string]bool
 }
 
 func (c *Engine) trainPRPolicy() TrainPullRequestPolicy {
@@ -226,40 +232,68 @@ func trainPRSessionKey(owner, repo, base string) string {
 	return strings.ToLower(owner+"/"+repo) + "#" + base
 }
 
+// trainPRSessionFor returns a copy of the base's open session: engines on
+// other goroutines share the stored one, so a change goes back through
+// trainPRSetSession or trainPRTouchSession.
 func (c *Engine) trainPRSessionFor(key string) *trainPRSession {
-	c.trainPRState.mu.Lock()
-	defer c.trainPRState.mu.Unlock()
-	return c.trainPRState.sessions[key]
+	st := &c.memory().trainPR
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s := st.sessions[key]
+	if s == nil {
+		return nil
+	}
+	out := *s
+	return &out
 }
 
 func (c *Engine) trainPRSetSession(key string, s *trainPRSession) {
-	c.trainPRState.mu.Lock()
-	defer c.trainPRState.mu.Unlock()
-	if c.trainPRState.sessions == nil {
-		c.trainPRState.sessions = map[string]*trainPRSession{}
+	stored := *s
+	st := &c.memory().trainPR
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.sessions == nil {
+		st.sessions = map[string]*trainPRSession{}
 	}
-	c.trainPRState.sessions[key] = s
+	st.sessions[key] = &stored
+	// Under the lock, so two lanes on one base cannot leave the client's
+	// record and the session apart.
+	c.publishOpenTrain(key, &stored)
+}
+
+// trainPRTouchSession records when the session's pull request was read.
+func (c *Engine) trainPRTouchSession(key string, number int, at time.Time) {
+	st := &c.memory().trainPR
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if s := st.sessions[key]; s != nil && s.Number == number {
+		s.LastRead = at
+	}
 }
 
 func (c *Engine) trainPRClearSession(key string) {
-	c.trainPRState.mu.Lock()
-	defer c.trainPRState.mu.Unlock()
-	delete(c.trainPRState.sessions, key)
+	st := &c.memory().trainPR
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	delete(st.sessions, key)
+	c.publishOpenTrain(key, nil)
 }
 
 func (c *Engine) trainPRCooldownUntil(key string) time.Time {
-	c.trainPRState.mu.Lock()
-	defer c.trainPRState.mu.Unlock()
-	return c.trainPRState.cooldowns[key]
+	st := &c.memory().trainPR
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.cooldowns[key]
 }
 
 func (c *Engine) trainPRSetCooldown(key string, until time.Time) {
-	c.trainPRState.mu.Lock()
-	defer c.trainPRState.mu.Unlock()
-	if c.trainPRState.cooldowns == nil {
-		c.trainPRState.cooldowns = map[string]time.Time{}
+	st := &c.memory().trainPR
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.cooldowns == nil {
+		st.cooldowns = map[string]time.Time{}
 	}
-	c.trainPRState.cooldowns[key] = until
+	st.cooldowns[key] = until
 }
 
 // trainPRServesBase reports whether the train pull request may run on
@@ -268,28 +302,44 @@ func (c *Engine) trainPRSetCooldown(key string, until time.Time) {
 // not refused direct merges on it as merge-queue-only, and the base is
 // not in a cooldown.
 func (c *Engine) trainPRServesBase(owner, repo, base string) bool {
+	return c.trainPRNotServedWhy(owner, repo, base) == ""
+}
+
+// trainPRNotServedWhy names the first condition that keeps the train pull
+// request off owner/repo#base, "" when the base is served.
+func (c *Engine) trainPRNotServedWhy(owner, repo, base string) string {
 	if c == nil || c.observeOnly {
-		return false
+		return "observe-only"
 	}
 	full := owner + "/" + repo
 	if !c.trainPRPolicy().baseAllowed(full, base) {
-		return false
+		return "not in auto_merge.train_pull_request"
+	}
+	// A serialized repository merges through its lane, which returns before
+	// the train pull request's routing: a head let past the current-base
+	// gate for one would be merged untested on the tip. The strategy is asked
+	// under both spellings of the repository, as the lanes use either.
+	if qualified, _ := c.serializedLane(full); qualified {
+		return "the serialized lane merges the repository"
+	}
+	if bare, _ := c.serializedLane(repo); bare {
+		return "the serialized lane merges the repository"
 	}
 	// Where the native queue is enabled the queue owns the base: its
 	// merge groups already test stacked entries with no new heads.
 	if c.nativeQueuePolicy().baseAllowed(full, base) {
-		return false
+		return "the native merge queue serves the base"
 	}
 	// A base GitHub refuses direct merges on as merge-queue-only needs a
 	// queue the hive cannot use; a train pull request would be refused
 	// the same way.
 	if c.mergeQueueBaseKnown(owner, repo, base) {
-		return false
+		return "GitHub accepts only merge-queue merges on the base"
 	}
 	if until := c.trainPRCooldownUntil(trainPRSessionKey(owner, repo, base)); until.After(c.clock()) {
-		return false
+		return "cooling down until " + until.UTC().Format(time.RFC3339)
 	}
-	return true
+	return ""
 }
 
 // ---- pure planning ----
@@ -457,16 +507,48 @@ func trainPRPlanFromContext(ctx context.Context) *mergeTrainPlan {
 // PR does not front a train, or the train has no batch of two or more
 // ready members. Otherwise it returns the park reason every member of
 // the base's trains carries while a train pull request is open, or the
-// one-pass reason after it merged.
+// one-pass reason after it merged. A head that reached the merge point only
+// through trainPRBypassCurrentBase never gets "": it is behind a base that
+// requires current heads, so with no train pull request to test it on the
+// tip it waits a pass for its ordinary refresh (hivecommons/hive#26719).
 func (c *Engine) tryTrainPullRequest(ctx context.Context, pr *gh.PullRequest) (string, error) {
+	reason, err := c.routeTrainPullRequest(ctx, pr)
+	plan := trainPRPlanFromContext(ctx)
+	if plan == nil || pr == nil {
+		return reason, err
+	}
+	number := pr.GetNumber()
+	if reason == "" && err == nil && plan.trainPRBypassed[number] {
+		reason = trainPRNotBuiltReason
+	}
+	decision := reason
+	switch {
+	case err != nil:
+		decision = "failed: " + err.Error()
+	case reason == "":
+		decision = "not built: #" + strconv.Itoa(number) + " goes on to the ordinary merge"
+	}
+	plan.noteTrainPRDecision(pr.GetBase().GetRef(), decision)
+	return reason, err
+}
+
+// routeTrainPullRequest is tryTrainPullRequest's routing.
+func (c *Engine) routeTrainPullRequest(ctx context.Context, pr *gh.PullRequest) (string, error) {
 	if c == nil || pr == nil || c.observeOnly {
 		return "", nil
 	}
 	plan := trainPRPlanFromContext(ctx)
+	base := pr.GetBase().GetRef()
 	if plan == nil {
+		// A merge path that carries no plan (a refresh slot owner's turn)
+		// builds nothing, but it must not land on a base an open train pull
+		// request is being tested on.
+		owner, repo := prBaseRepo(pr)
+		if s := c.trainPRSessionFor(trainPRSessionKey(owner, repo, base)); s != nil && c.trainPRServesBase(owner, repo, base) {
+			return trainPROpenReason(s.Number, 0, len(s.Members)), nil
+		}
 		return "", nil
 	}
-	base := pr.GetBase().GetRef()
 	if !c.trainPRServesBase(plan.owner, plan.repo, base) {
 		return "", nil
 	}
@@ -548,6 +630,7 @@ func (c *Engine) trainPRAdopt(ctx context.Context, owner, repo, base string) *tr
 		c.debug("train pull request: adoption listing failed", "repo", owner+"/"+repo, "base", base, "error", err)
 		return nil
 	}
+	c.noteTrainPRAdoptionAsked(trainPRSessionKey(owner, repo, base))
 	// Newest first: the marker of the latest attempt is the session.
 	sort.Slice(prs, func(i, j int) bool { return prs[i].GetNumber() > prs[j].GetNumber() })
 	for _, pr := range prs {
@@ -599,6 +682,7 @@ func (c *Engine) trainPRBuild(ctx context.Context, plan *mergeTrainPlan, g *merg
 		}
 		if !eligible {
 			c.info("train pull request: member left the batch before the build", "repo", plan.displayRepo, "pr", m.PR, "reason", reason)
+			c.trainPRUnseatMember(plan, m, reason)
 			break
 		}
 		keep = append(keep, m)
@@ -639,6 +723,7 @@ func (c *Engine) trainPRBuild(ctx context.Context, plan *mergeTrainPlan, g *merg
 		_, err := t.MergeIntoTrainBranch(ctx, full, branch, m.Head, message)
 		if errors.Is(err, hgithub.ErrTrainBranchConflict) {
 			c.info("train pull request: member conflicts with the combined tree and leaves the batch", "repo", plan.displayRepo, "pr", m.PR)
+			c.trainPRUnseatMember(plan, m, "conflicts-with-train")
 			break
 		}
 		if err != nil {
@@ -661,8 +746,12 @@ func (c *Engine) trainPRBuild(ctx context.Context, plan *mergeTrainPlan, g *merg
 		Branch: branch, Base: g.Base, BaseSHA: baseSHA, HeadSHA: headSHA,
 		Members: merged, Builds: builds, BuiltAt: c.clock(), LastRead: c.clock(),
 	}
-	title := "🚂 hive train onto " + g.Base + ": " + trainPRMemberNumbers(merged)
-	body := trainPRBody(plan.displayRepo, s)
+	members := make([]*gh.PullRequest, 0, len(merged))
+	for _, m := range merged {
+		members = append(members, plan.trainPRMembers[m.PR])
+	}
+	title := trainPRTitle(g.Base, members)
+	body := trainPRBody(plan.displayRepo, s, members)
 
 	// The pull request itself is journaled: an ambiguous open is adopted
 	// back by number rather than duplicated.
@@ -720,19 +809,25 @@ func trainPRMemberKey(members []trainPRMemberRef) string {
 // trainPRBody is the train pull request's body: what it is, the members
 // with their pinned heads, and the marker a restarted hive adopts the
 // session from.
-func trainPRBody(displayRepo string, s *trainPRSession) string {
+func trainPRBody(displayRepo string, s *trainPRSession, members []*gh.PullRequest) string {
 	var b strings.Builder
 	b.WriteString("One pull request for the merge train on `")
 	b.WriteString(s.Base)
 	b.WriteString("` (")
 	b.WriteString(displayRepo)
 	b.WriteString("): the members' exact heads merged onto the base tip in train order, tested once here, and merged with a merge commit so GitHub marks every member merged. No member branch gets a new head.\n\n")
-	for _, m := range s.Members {
+	for i, m := range s.Members {
 		b.WriteString("## #")
 		b.WriteString(strconv.Itoa(m.PR))
 		b.WriteString("\n\nHead `")
 		b.WriteString(m.Head)
 		b.WriteString("`.\n\n")
+		if i < len(members) {
+			if issues := trainPRLinkedIssues(members[i], displayRepo); issues != "" {
+				b.WriteString(issues)
+				b.WriteString("\n\n")
+			}
+		}
 	}
 	b.WriteString(trainPRMarker(s))
 	b.WriteString("\n")
@@ -752,6 +847,7 @@ func (c *Engine) trainPRMemberEligible(ctx context.Context, plan *mergeTrainPlan
 	if err != nil {
 		return false, "", err
 	}
+	plan.noteTrainPRMember(pr)
 	if pr.GetState() != "open" {
 		return false, "closed", nil
 	}
@@ -782,6 +878,25 @@ func (c *Engine) trainPRMemberEligible(ctx context.Context, plan *mergeTrainPlan
 	if !st.Green {
 		return false, "checks-" + st.Reason, nil
 	}
+	// Two lanes ask CI awareness only after the point a waiting member is
+	// evaluated to, so the batch asks it for every member.
+	if reason, err := c.ciAwarenessMergeGate(ctx, plan.owner, plan.repo, pr, m.Head); err != nil {
+		return false, "", err
+	} else if reason != "" {
+		return false, reason, nil
+	}
+	if plan.lane == stageLaneSelf {
+		// The self-authored lane asks the approval desk after the
+		// current-base gate, so a member that waited there was never put
+		// to it.
+		if allow, reason := c.consultApprovalDesk(ctx, hgithub.ApprovalDeskRequest{
+			Kind: hgithub.ApprovalDeskKindSelfMerge, Repo: plan.displayRepo, Number: m.PR,
+			Author: hgithub.SafeGetLogin(pr.GetUser()), Title: pr.GetTitle(), Labels: labelNames(pr.Labels),
+			ChecksGreen: true, HeadSHA: m.Head,
+		}); !allow {
+			return false, reason, nil
+		}
+	}
 	return true, "", nil
 }
 
@@ -809,6 +924,7 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 		return "", err
 	}
 	s.LastRead = c.clock()
+	c.trainPRTouchSession(key, s.Number, s.LastRead)
 
 	if pr.GetMerged() {
 		c.trainPRFinish(ctx, plan, s, pr.GetMergeCommitSHA())
@@ -825,7 +941,13 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 		c.trainPRVoid(ctx, plan, s)
 		return c.trainPRRebuild(ctx, plan, g, s.Builds+1)
 	}
-	if pr.GetBase().GetSHA() != s.BaseSHA {
+	// The branch's own tip: GitHub keeps a pull request's base.sha at the tip
+	// of its last push, so it never shows that the base moved since.
+	tip, err := t.ReadBranchSHA(ctx, full, s.Base)
+	if err != nil {
+		return "", err
+	}
+	if tip != s.BaseSHA && !c.trainPRBaseMovedByChangelog(ctx, plan, s) {
 		c.info("train pull request: the base moved under the proof; voiding and rebuilding from the new tip", "repo", plan.displayRepo, "pr", s.Number)
 		c.trainPRVoid(ctx, plan, s)
 		return c.trainPRRebuild(ctx, plan, g, s.Builds+1)
@@ -1096,6 +1218,10 @@ func (c *Engine) trainPRBypassCurrentBase(ctx context.Context, owner, repo, base
 	}
 	for _, m := range batch {
 		if m.PR == number {
+			if plan.trainPRBypassed == nil {
+				plan.trainPRBypassed = map[int]bool{}
+			}
+			plan.trainPRBypassed[number] = true
 			return true
 		}
 	}

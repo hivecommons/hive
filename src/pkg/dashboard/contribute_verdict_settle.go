@@ -111,6 +111,7 @@ func (h *ContributeWSHub) settleIssueFromVerdictWithEvidence(repo string, number
 	}
 	ctx, cancel := context.WithTimeout(ctx, verdictSettleTimeout)
 	defer cancel()
+	var refused []string
 	for _, ref := range refs {
 		res, err := verify(ctx, repo, number, ref, dispatchedAt)
 		if err != nil {
@@ -128,6 +129,7 @@ func (h *ContributeWSHub) settleIssueFromVerdictWithEvidence(repo string, number
 		if !res.Settled {
 			h.logger.Info("[contribute-ws] verdict settle: reference does not settle the issue",
 				"repo", repo, "number", number, "ref", ref.String(), "reason", res.Reason)
+			refused = append(refused, ref.String()+": "+res.Reason)
 			continue
 		}
 		claim := res.Claim
@@ -198,7 +200,7 @@ func (h *ContributeWSHub) settleIssueFromVerdictWithEvidence(repo string, number
 		return ""
 	}
 	if alreadyDone {
-		h.markAlreadyDoneUnverified(repo, number, reporter, reason, evidence, dispatchedAt)
+		h.markAlreadyDoneUnverifiedChecked(repo, number, reporter, reason, evidence, dispatchedAt, alreadyDoneCheckedText(refused))
 		return verdictDispositionAlreadyDoneUnverified
 	}
 	return ""
@@ -287,7 +289,7 @@ func (h *ContributeWSHub) removeUnverifiedAlreadyDoneLabel(ctx context.Context, 
 // label means verified, and hive/likely-done means an API-verified merged PR
 // (the claim-label sync removes it from any issue without one). It reports
 // whether it posted the comment; one already on the issue is left alone.
-func (h *ContributeWSHub) noteAlreadyDoneUnverified(ctx context.Context, repo string, number int, reporter string, hold time.Duration) (bool, error) {
+func (h *ContributeWSHub) noteAlreadyDoneUnverified(ctx context.Context, repo string, number int, reporter string, hold time.Duration, checked string) (bool, error) {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
 		return false, ghpkg.ErrNoGitHubClient
 	}
@@ -299,9 +301,13 @@ func (h *ContributeWSHub) noteAlreadyDoneUnverified(ctx context.Context, repo st
 	if r := strings.TrimSpace(reporter); r != "" {
 		who = "contributor " + r
 	}
+	checkedNote := ""
+	if c := strings.TrimSpace(checked); c != "" {
+		checkedNote = "The hive checked what the report cited and did not accept it as proof: " + c + ". "
+	}
 	body := fmt.Sprintf("Hive: %s reports this issue may already be resolved, but cited no PR or commit the hive could verify, so it is not labelled `%s`. "+
-		"It is withheld from contributor offers for up to %d days (new activity on the issue lifts that hold sooner); a maintainer should confirm whether work remains.",
-		who, label, int(hold.Hours()/24))
+		"%sIt is withheld from contributor offers for up to %d days (new activity on the issue lifts that hold sooner); a maintainer should confirm whether work remains.",
+		who, label, checkedNote, int(hold.Hours()/24))
 	ok, err := h.server.deps.GHClient.IssueCommentsContain(ctx, repo, number, body)
 	if err != nil || ok {
 		return false, err

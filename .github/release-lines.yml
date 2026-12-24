@@ -206,6 +206,12 @@ pinned:
   # Post-freeze intake gate for v4 (#7693, runbook §2). It watches PRs into
   # the ONE line the accepted freeze policy (#6346) applies to; v2 is sunset
   # and takes no PRs, and v5/v6 are exactly where non-critical work is sent.
+  # (The workflow itself lives only on the v4/v5 branches; this comment is the
+  # record of why its branch filter named one line.)
+  # Post-freeze intake gate for v5 (#26399; policy #26018, Option A). It
+  # watches PRs into the ONE line the accepted freeze policy applies to;
+  # v6 and v7 are exactly where non-critical work is sent.
+  v5-freeze-gate.yml: [-v6, -v7]
   # Automated v5 -> v6 forward-merge cadence (#7563, Track 7). Its only branch
   # filter is the `push` trigger naming the line whose MOVEMENT it reacts to —
   # v5, the source of every v6 top-up. v4 is excluded for the same reason as

@@ -2693,6 +2693,14 @@ func accountWide(w LimitWindow) bool {
 	return true
 }
 
+// AccountWide reports whether w limits the whole account rather than one
+// model or feature: a scoped window (a model-class cap) constrains only the
+// matching scope, so a consumer asking "can this provider serve at all" must
+// ignore it — a scoped 100% limit once read as total exhaustion and parked an
+// 11-agent fleet while the unscoped models answered normally
+// (hivecommons/hive#26148, RFC #5691 slice 2, reusing RFC #5698's rule).
+func (w LimitWindow) AccountWide() bool { return accountWide(w) }
+
 // lowestPctRemaining scans the readings match admits and returns the lowest
 // one, false when none counts. One reading counts only when it measured
 // something (headroomReading).
