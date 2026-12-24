@@ -438,7 +438,13 @@ test('a task\'s uncommitted leftovers are stashed for the next task on that chec
     broker.state.bundle = mkBundle({ repo: 'org/repo' });
     const result = await waitFor(() => broker.state.results[0], 'the result POST');
     assert.equal(result.code, 0, 'the task itself must complete');
-    const stashList = git(['stash', 'list']).stdout || '';
+    // The stash runs after the result POST is answered, so it is waited for,
+    // not assumed: the broker records the result before the runner hears the
+    // 200 that ends the report.
+    const stashList = await waitFor(() => {
+      const out = git(['stash', 'list']).stdout || '';
+      return /hive leftover task-1/.test(out) ? out : null;
+    }, 'the leftover stash');
     assert.ok(/hive leftover task-1/.test(stashList), `the leftover must be stashed, got: ${stashList.trim()}`);
     assert.ok(!fs.existsSync(path.join(repo, 'leftover.txt')), 'the working tree must be clean for the next task');
   } finally {
@@ -461,6 +467,10 @@ test('a checkout that is not a git repository neither breaks the run nor reports
     broker.state.bundle = mkBundle({ repo: 'org/repo' });
     const result = await waitFor(() => broker.state.results[0], 'the result POST');
     assert.equal(result.code, 0, 'the task itself must complete');
+    // The log line is emitted after the result POST is answered (the stash
+    // runs past the report), so it is waited for, not assumed.
+    await waitFor(() => (/could not read .*status to stash leftovers/.test(runner.output()) ? true : null),
+      'the failed-stash log line');
     assert.ok(/could not read .*status to stash leftovers/.test(runner.output()),
       'the failed leftover stash must be named in the log, not reported as success');
   } finally {
