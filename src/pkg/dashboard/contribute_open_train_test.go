@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"log/slog"
 	"testing"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 func TestOpenTrainMemberIsNotOfferedAsRework(t *testing.T) {
 	const head = "abc"
 	s, _ := hiveReworkTestServer(t, nil)
-	s.deps.GHClient = github.NewClientForTest("http://127.0.0.1:0", "org", nil, slog.New(slog.DiscardHandler))
 	now := time.Now()
 	ci := stageTrackerCIActivity(github.PullRequest{HeadSHA: head, CIActivity: &github.PRCIActivity{
 		Head: head, Source: "github-check-runs", ObservedAt: &now,
