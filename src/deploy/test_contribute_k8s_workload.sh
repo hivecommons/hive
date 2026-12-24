@@ -266,6 +266,29 @@ fi
 contains "refusal names HIVE_HUB" "$(cat "$FQDN_BADHUB_HOME/err")" "HIVE_HUB"
 rm -rf "$FQDN_BADHUB_HOME"
 
+# One schemeless entry in a comma-separated HIVE_HUB must refuse the whole
+# generation too, not name the readable hubs and drop it: the relay dials
+# every hub in the list, so the dropped hub is a hub the pod cannot reach,
+# silently — the same outcome the all-schemeless refusal above exists to
+# prevent (review note on #26359).
+FQDN_MIXEDHUB_HOME="$(mktemp -d)"
+mkdir -p "$FQDN_MIXEDHUB_HOME/.config/hive" "$FQDN_MIXEDHUB_HOME/.claude"
+sed 's|^HIVE_HUB=.*|HIVE_HUB=wss://hive.example.io:3001/contribute,second.example.org:3001|' \
+  "$FAKE_HOME/.config/hive/contributor.env" > "$FQDN_MIXEDHUB_HOME/.config/hive/contributor.env"
+cp "$FAKE_HOME/.config/hive/gh-auth.env" "$FQDN_MIXEDHUB_HOME/.config/hive/"
+printf '%s' '{"claudeAiOauth":{"accessToken":"placeholder-claude-oauth","refreshToken":"placeholder-claude-refresh"}}' \
+  > "$FQDN_MIXEDHUB_HOME/.claude/.credentials.json"
+if (cd "$REPO_ROOT" && HOME="$FQDN_MIXEDHUB_HOME" ANTHROPIC_API_KEY="" HIVE_K8S_ISOLATION=hardened \
+  HIVE_K8S_EGRESS_FQDN_POLICY=cilium just contribute-k8s hive-contributor >"$FQDN_MIXEDHUB_HOME/out" 2>"$FQDN_MIXEDHUB_HOME/err"); then
+  echo "  FAIL: FQDN policy accepted a HIVE_HUB with a schemeless entry"
+  FAIL=$((FAIL + 1))
+else
+  echo "  PASS: FQDN policy refuses a HIVE_HUB with a schemeless entry"
+  PASS=$((PASS + 1))
+fi
+contains "refusal names the schemeless hub entry" "$(cat "$FQDN_MIXEDHUB_HOME/err")" "second.example.org:3001"
+rm -rf "$FQDN_MIXEDHUB_HOME"
+
 # An empty value is indistinguishable from unset.
 FQDN_EMPTY="$(cd "$REPO_ROOT" && HOME="$FAKE_HOME" ANTHROPIC_API_KEY="" HIVE_K8S_ISOLATION=hardened \
   HIVE_K8S_EGRESS_FQDN_POLICY="" just contribute-k8s hive-contributor 2>/dev/null)"
