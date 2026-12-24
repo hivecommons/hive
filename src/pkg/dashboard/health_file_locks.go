@@ -53,3 +53,74 @@ func fileLockStatus(entries []filelock.Status, now time.Time) (status, detail st
 	}
 	return "", "", false
 }
+
+// Reason codes the health endpoints that need no sign-in give for a lock
+// file. They stand in for the absolute path and the raw error text, which
+// only the signed-in health summary carries (#26437).
+const (
+	fileLockReasonBusy          = "busy"
+	fileLockReasonReplaceFailed = "replace_failed"
+	fileLockReasonReplaced      = "replaced"
+)
+
+// publicFileLock is one lock file's entry on the health endpoints that need
+// no sign-in (GET /api/health and GET /api/health/deep). It has the file's
+// base name and a reason code. It has no path and no error text.
+type publicFileLock struct {
+	File         string  `json:"file"`
+	Reason       string  `json:"reason"`
+	Busy         bool    `json:"busy"`
+	BusySeconds  float64 `json:"busy_seconds,omitempty"`
+	BusySince    string  `json:"busy_since,omitempty"`
+	Timeouts     int     `json:"timeouts"`
+	Takeovers    int     `json:"takeovers"`
+	LastTakeover string  `json:"last_takeover,omitempty"`
+}
+
+// publicFileLockHealth is fileLockHealth for the health endpoints that need
+// no sign-in.
+func publicFileLockHealth(now time.Time) (status, detail string, locks []publicFileLock, ok bool) {
+	return publicFileLockStatus(filelock.Health(), now)
+}
+
+// publicFileLockStatus is fileLockStatus for the health endpoints that need
+// no sign-in: the same status and the same wording, with the reason code in
+// place of a failed replacement's error text, and entries without a path.
+func publicFileLockStatus(entries []filelock.Status, now time.Time) (status, detail string, locks []publicFileLock, ok bool) {
+	scrubbed := make([]filelock.Status, 0, len(entries))
+	locks = make([]publicFileLock, 0, len(entries))
+	for _, entry := range entries {
+		locks = append(locks, publicFileLock{File: entry.File, Reason: publicFileLockReason(entry), Busy: entry.Busy,
+			BusySeconds: entry.BusySeconds, BusySince: entry.BusySince, Timeouts: entry.Timeouts,
+			Takeovers: entry.Takeovers, LastTakeover: entry.LastTakeover})
+		// fileLockStatus does not read Path today; clear it anyway so a
+		// later change to its wording cannot put the path back here.
+		entry.Path = ""
+		if entry.TakeoverError != "" {
+			entry.TakeoverError = fileLockReasonReplaceFailed
+		}
+		scrubbed = append(scrubbed, entry)
+	}
+	status, detail, ok = fileLockStatus(scrubbed, now)
+	if !ok {
+		return "", "", nil, false
+	}
+	return status, detail, locks, true
+}
+
+// publicFileLockReason is the reason code of one lock entry: busy first, then
+// a failed replacement, then any replacement the counter records. It uses if
+// statements rather than a tagless switch so coverage counts its conditions
+// (the cover tool leaves case expressions outside every block).
+func publicFileLockReason(entry filelock.Status) string {
+	if entry.Busy {
+		return fileLockReasonBusy
+	}
+	if entry.TakeoverError != "" {
+		return fileLockReasonReplaceFailed
+	}
+	if entry.Takeovers > 0 {
+		return fileLockReasonReplaced
+	}
+	return ""
+}
