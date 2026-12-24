@@ -11,6 +11,47 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.403.9)
+
+### Changed
+
+- Activity Monitor: a Claimed row shows who holds the issue and for how long, with a green dot or pause bars for whether anything is moving, and **Release claim** in its **⋯** menu for a hive owner or the person who holds it; and a chevron too narrow for *Open · blocked* reads *Blocked*, so the word that matters is never cut off ([#26716](https://github.com/hivecommons/hive/issues/26716)).
+
+### Fixed
+
+- A draft pull request left by an ended relay task no longer keeps the worker's claim on its issue. The hub now records such a pull request as never-merge when the task completes, so the issue is offered again instead of sitting at `stage/030-pr-in-progress` with nobody working on it ([#26587](https://github.com/hivecommons/hive/issues/26587)).
+- An issue is no longer taken off the queue when a worker answers "no work needed" and names an open draft pull request: a draft does not cover its issue, so the hive can hand the issue out again to finish the draft ([#26640](https://github.com/hivecommons/hive/issues/26640)).
+- An approved, green pull request no longer drops from `stage/090-ready-for-human-merge` to `stage/060-reviewed` because Prow's `prow/lgtm` status is pending: when that status is not a required check, the stage no longer reads it as a check that is still running (#26676).
+- Clanker autoscaler: the wanted size of a role's pool now counts the workers holding a live claim, not only the items on offer, so a pool no longer shrinks under the work it is doing. The scanner lane could hold 28 items of which 3 were on offer with 20+ claims held and the autoscaler asked for 1 to 3 scanners, holding its size only after a minimum of 26 was set by hand; the want is now busy + the share of the items on offer, bounded by the role's minimum and maximum, scale-down removes idle workers first, and each decision line names the numbers it used (busy, on offer, wanted, min, max) ([#26731](https://github.com/hivecommons/hive/issues/26731)).
+
+## 2026-12-24 (v6.403.8)
+
+### Fixed
+
+- A fork pull request the hive could not take over no longer flips between `stage/085-needs-decision` and `stage/090-ready-for-human-merge` once it is approved and green: the stage pass and the re-derive now share one rule, and a pull request that is ready to merge stays at 090 (#26677).
+
+## 2026-12-24 (v6.403.7)
+
+### Changed
+
+- Every Actionable issue is now either on offer to workers or asks you something: an idle hive agent's claim ends after the same 30 minutes as a relay worker's, an issue a kick only lists stays on offer, and in the simple workflow two workers in a row without a pull request ask you what to do. A person's claim asks "Release it?" after that time and stays released once you do, and a parked pull request in conflict is offered for the rebase alone (#26654).
+
+### Fixed
+
+- The train pull request now opens when two or more pull requests are ready: one that only waits for a base-refresh slot counts as ready, ready pull requests need not share a file, and each lane pass logs why a train pull request was or was not built. A behind head whose train pull request was not built is no longer merged without its refresh. ([#26719](https://github.com/hivecommons/hive/issues/26719))
+
+## 2026-12-24 (v6.403.6)
+
+### Fixed
+
+- A relay worker's claim now ends after 15 minutes without a progress report, or 30 minutes without a pull request, commit or comment on the issue, and an author assigning themself while filing an issue is no longer read as a claim, so idle issues go back on offer ([#26654](https://github.com/hivecommons/hive/issues/26654)).
+
+## 2026-12-24 (v6.403.5)
+
+### Fixed
+
+- An issue that a merged pull request did part of is no longer treated as a tracker. In the simple workflow it goes back on offer once per merged pull request, with the job stated for the worker; when a worker says nothing is left, the row asks to close it, and merged partial pull requests no longer count as churn. "Let hive decide" also names a blocker only when a marker, a worker's report or the issue says so, names each blocker once, and leaves an issue to the owner for security only when it asks for a change to a credential or a security control. A row the scanner lane withholds no longer says it is waiting for the scanner ([#26711](https://github.com/hivecommons/hive/issues/26711)).
+
 ## 2026-12-24 (v6.403.4)
 
 ### Fixed

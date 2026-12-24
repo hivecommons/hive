@@ -53,7 +53,21 @@ One report is enough. The item goes to Needs decision with the worker's sentence
 
 The hive adds `needs-human` and one comment with the same sentence. A pull request goes back on offer when it gets a new commit. Under `no_work_needed` it also goes back when a reviewer asks for changes, it starts to conflict, or a check ends differently; under `superseded` or `not_writable` those signals change nothing, and the report stands until the head moves — a new review, conflict or check result does not alter what the worker found. Either goes back on offer when you decide, or take `needs-human` off.
 
-A worker that reports nothing is counted: five turns in a row with no new commit (on an issue, no pull request) send the item there too, and a worker that vanishes with the claim counts as one. A new commit, or any decision you record, starts the count over; only turns after your last decision count.
+A worker that reports nothing is counted: five turns in a row with no new commit send a pull request there too, and two workers in a row that leave no pull request send an issue there. A worker that vanishes with the claim counts as one. A new commit, or any decision you record, starts the count over; only turns after your last decision count.
+
+## Claimed is a short state
+
+A claim means a worker is on the issue now. A worker's claim ends, and the issue goes back on offer, when:
+
+- the worker is gone for 5 minutes, or connected and busy elsewhere for 2 minutes;
+- the worker has sent no progress for the task for 15 minutes;
+- 30 minutes passed with no pull request, commit or comment by the holder on the issue (`governor.claims.no_evidence_release_s`).
+
+A pull request that waits on your decision is offered to nobody, except when it conflicts with its base and the hive or an owner opened it. A worker then merges the base in and changes nothing else; the question stays.
+
+This rule never ends a person's claim. It lasts its own time (`governor.claims.human_ttl_s`, 4 hours) unless renewed. After the same 30 minutes without a pull request the row asks "alice claimed this 10h ago with no PR. Release it?" with a **Release** button. An author who assigns an issue to themself within a minute of filing it has not claimed it, and a claim you release stays released while the old assignment is still on the issue.
+
+The hive's own agents follow the same 30 minutes. For them a claim, a start comment, a pull request or a commit that names the issue counts; other comments do not, because the hive posts under the same login. An issue a kick only lists stays on offer to every worker until the agent claims it.
 
 A claim that was kept because its issue is `hive/partially-addressed` ends once every covering pull request has merged and its holder is not working on it.
 
@@ -93,7 +107,7 @@ The umbrella rules of `hub.contribute_umbrella` also keep an issue back; see the
 - **Work the hive itself has in hand:** its fixer on the head, a rebase it was handed, or a maintainer's rebase-then-merge.
 - **A decision for the owner.** An issue with two pull requests closed without merging, or two merged ones that were not marked as covering part of it (`issue_churn`), asks the owner to close it or give it back. `hive: churn-triaged` or a decision gives it back.
 - **A finished issue.** On a partly done issue, `hive/likely-done`, `hive/already-done`, `hive/covered-by-pr` or `hive/verify-close` asks the owner to close it, unless a direction was given after the last merge.
-- **A pull request parked for your decision** (`stage/085-needs-decision`). While it waits for you its conflict or red check is not offered to a fixer; the row shows the question instead.
+- **A pull request parked for your decision** (`stage/085-needs-decision`). While it waits for you a red check on it is not offered to a fixer; the row shows the question instead. Its conflict is offered as a rebase alone when the hive or an owner opened it.
 - **Drafts**, and an issue flagged as a tracker or with open sub-issues, whose sub-issues are the work.
 - **A `blocked` label** on an issue, or on an issue an approved pull request links.
 - **The first minutes of an owner's new issue** (`governor.claims.contributor_grace_s`, 15 minutes). A negative value in `hive.yaml` turns it off.

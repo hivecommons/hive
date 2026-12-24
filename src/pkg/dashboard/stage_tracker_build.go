@@ -263,8 +263,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		personRefused := hasRec && it.Kind == "pr" && stagelabels.AdoptBlockedOwnersPR(rec.AdoptionBlocked(it.Head))
 		if personRefused || (stage == stagelabels.ReturnedToContributor && it.Kind == "pr" && it.AuthorKind != authorKindHuman) {
 			if it.Adoption = stageTrackerAdoption(*it, rec, hasRec, presence, maintainerPolicy, adoptionClock, now, s.stageTrackerPoolOffered(*it)); it.Adoption != nil {
+				s.stageTrackerApplyLaneNoProgress(it)
 				it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
 			}
+		}
+		if it.Adoption == nil && stage == stagelabels.Fixing {
+			s.stageTrackerApplyLaneNoProgress(it)
 		}
 		it.Push = stageTrackerPushFor(*it, stage, rec, hasRec, pushStaleAfter, now)
 		pushed := it.Push != nil && (it.Push.State == pushStatePushed || it.Push.State == pushStateChecking)
@@ -574,6 +578,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
 		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
 		it.baseConflict = prConflictsWithBase(pr)
+		it.ConflictsWithBase = it.baseConflict
 		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
 		it.linkedIssueNotPlanned = stageTrackerPRLinkedIssueNotPlanned(pr)
 		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed)

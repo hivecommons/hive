@@ -23,11 +23,8 @@ func TestMarkListedHoldsWithoutClaiming(t *testing.T) {
 	if _, ok := l.LastAttempt("o/r", 5); ok {
 		t.Fatal("a kick listing counted as a claim attempt")
 	}
-	if keys := l.HeldKeys("relay#s"); !keys["o/r#5"] {
-		t.Fatalf("listing not excluded for a relay contributor: %v", keys)
-	}
-	if keys := l.HeldKeys("scanner"); keys["o/r#5"] {
-		t.Fatal("listing excluded for the agent it was listed to")
+	if keys := l.HeldKeys("relay#s"); keys["o/r#5"] {
+		t.Fatalf("a listing withheld the issue from a worker: %v", keys)
 	}
 	if _, ok := l.MarkListed("o/r", 5, "quality"); ok {
 		t.Fatal("a second agent's kick displaced a live listing")
@@ -36,9 +33,6 @@ func TestMarkListedHoldsWithoutClaiming(t *testing.T) {
 	*now = now.Add(DefaultListedTTL)
 	if _, ok := l.Listed("o/r", 5); ok {
 		t.Fatal("listing still holds after DefaultListedTTL")
-	}
-	if keys := l.HeldKeys(""); keys["o/r#5"] {
-		t.Fatal("lapsed listing still excluded")
 	}
 	if li, ok := l.MarkListed("o/r", 5, "quality"); !ok || li.Holder != "quality" {
 		t.Fatalf("lapsed listing not replaced: %+v %v", li, ok)
@@ -195,17 +189,21 @@ func TestEndKickReleasesOnlyItsUnclaimedListings(t *testing.T) {
 	if err := l.EndKick("scanner", kickAt, endedAt); err != nil {
 		t.Fatal(err)
 	}
-	keys := l.HeldKeys("")
-	if !keys["o/r#1"] || keys["o/r#2"] || !keys["o/r#3"] || !keys["o/r#4"] {
-		t.Fatalf("holds after turn end = %v, want claim #1, other agent's #3 and newer kick's #4", keys)
+	if keys := l.HeldKeys(""); len(keys) != 1 || !keys["o/r#1"] {
+		t.Fatalf("holds after turn end = %v, want only claim #1", keys)
+	}
+	for n, want := range map[int]bool{2: false, 3: true, 4: true} {
+		if _, listed := l.Listed("o/r", n); listed != want {
+			t.Fatalf("#%d listed = %v after turn end, want %v", n, listed, want)
+		}
 	}
 	reloaded, err := New(l.path, DefaultPolicy(), Hooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	reloaded.SetNow(func() time.Time { return *now })
-	if reloaded.HeldKeys("")["o/r#2"] {
-		t.Fatal("restarting restored the released listing hold")
+	if _, listed := reloaded.Listed("o/r", 2); listed {
+		t.Fatal("restarting restored the released listing")
 	}
 	if res, started, err := reloaded.ClaimOnStart("o/r", 2, "scanner", false); err != nil || !started || res.Outcome != OutcomeClaimed {
 		t.Fatalf("late start = %+v, %v, %v", res, started, err)

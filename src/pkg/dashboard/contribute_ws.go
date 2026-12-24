@@ -43,10 +43,10 @@ const (
 	// worker cannot hold an issue forever. It is deliberately CONSERVATIVE (option 4
 	// in the issue: manual operator recovery is the primary path, auto-expiry is only
 	// the backstop) so a task that is legitimately "working slowly" — but still
-	// reporting progress — is never falsely reclaimed. Matches the relay's own
-	// 30-minute MAX_TASK_DURATION_MS watchdog so the hub backstop fires no earlier
-	// than the relay's own give-up point.
-	wsTaskTimeout = 30 * time.Minute
+	// reporting progress — is never falsely reclaimed. A relay reports every two
+	// minutes, so fifteen minutes of silence means nobody is on the task
+	// (hivecommons/hive#26654). The relay mirrors it as HUB_LEASE_TTL_MS.
+	wsTaskTimeout = 15 * time.Minute
 	// wsTokenTTL is how long a minted scoped GitHub token stays valid. It must
 	// match the token_expires_at we advertise to the relay so both sides agree
 	// on when the token dies.
@@ -1789,6 +1789,15 @@ func (c *ContributorConnection) modelSourceInfo() advisorInfo {
 }
 
 type ContributeWSHub struct {
+	// workSigns is the no-evidence rule's memory of the last sign of work per
+	// claim (claims_evidence.go; after a failed forge read it holds that
+	// function's synthetic retry timestamp instead, which is not a sign and
+	// can lie in the future); itemActivity overrides the forge read in
+	// tests, nil means deps.GHClient.
+	workSignsMu  sync.Mutex
+	workSigns    map[string]time.Time
+	itemActivity func(ctx context.Context, repo string, number int, since time.Time) ([]ghpkg.IssueEvent, error)
+
 	// verdictDisproofs memoizes recordedVerdictDisproved's forge read, and
 	// verdictDisproofRead replaces that read in tests (nil in production).
 	// hivecommons/hive#26207.

@@ -23,6 +23,77 @@
       if (!h.by && !day) return 'On hold: a person parked this; the hive leaves it alone.';
       return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + '.';
     }
+    // ---- who holds a Claimed row, and for how long ----
+    const STAGE_TRACKER_CLAIM_KINDS = { person: 'person', clanker: 'clanker', 'hive-agent': 'hive agent' };
+    // Pure: { who, kind, age }: age counts from when the claim was taken
+    // (claimant.since); a renewal does not move it. null when nobody is named.
+    function stageTrackerClaimFacts(item, nowMs) {
+      const c = item && item.claimant;
+      const who = c && String((c.kind === 'hive-agent' ? c.agent || c.login : c.login) || '').replace(/^@/, '');
+      if (!who) return null;
+      const since = Date.parse(c.since || '');
+      return { who, kind: STAGE_TRACKER_CLAIM_KINDS[c.kind] || String(c.kind || ''), age: since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '' };
+    }
+    // Pure: "Claimed by sam (clanker) 3h ago. No pull request yet."
+    function stageTrackerClaimLine(item, nowMs) {
+      const f = stageTrackerClaimFacts(item, nowMs);
+      return f ? 'Claimed by ' + f.who + (f.kind ? ' (' + f.kind + ')' : '') + (f.age ? ' ' + (f.age === 'now' ? 'just now' : f.age + ' ago') : '') + '. No pull request yet.' : '';
+    }
+    // ---- when a chevron is too narrow for its words ----
+    // "<Stage> · <qualifier>" never loses the qualifier: a chevron that cannot
+    // hold all of it shows the qualifier alone, since its place in the strip and
+    // the column header already name the stage. The browser decides which fits
+    // (.ham-chevron-fit, tracker.css); the hover has the whole text.
+    const STAGE_TRACKER_CHEVRON_STAGES = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue'];
+    // Words too long for a narrow chevron, said shorter. The facts are the
+    // server's (simpleFact* in stage_tracker_consistency.go and
+    // stage_tracker_recorded_decision.go).
+    const STAGE_TRACKER_CHEVRON_SHORT = {
+      'waits for merge train slot': 'Waiting', 'released to agents': 'Released', 'claim released': 'Released', 'hive is deciding': 'Deciding',
+      'decision not applied': 'Not applied', 'owner must decide': 'Decide', 'owner must choose an option': 'Choose', 'Queued for merge': 'Queued',
+      'Hive deciding…': 'Deciding', 'Asking the hive…': 'Asking…', 'Hive deciding each PR…': 'Deciding', 'Hive deciding again…': 'Deciding', 'Releasing claim…': 'Releasing…', 'Releasing hold…': 'Releasing…',
+    };
+    // Pure: what a narrow chevron shows instead of `words`; '' when they have no
+    // shorter form. parked: the row's hold or blocked, which outranks the rest.
+    // live: the qualifier is a countdown that ticks in place, so the words before
+    // it stand in.
+    function stageTrackerChevronShort(words, parked, live) {
+      const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+      if (parked) return cap(parked);
+      const text = String(words || '').trim();
+      const count = /^(?:CI|Review) (\d+\/\d+)/.exec(text);
+      if (count) return count[1];
+      const parts = text.split(' · ');
+      const staged = parts.length > 1 && !live && STAGE_TRACKER_CHEVRON_STAGES.indexOf(parts[0]) >= 0;
+      const said = staged ? parts[1] : parts[0];
+      if (said.indexOf('decided, still held') === 0) return 'Held';
+      // A train member keeps its place beside its count: "85/86 · 1st".
+      const place = staged && /^\d+(?:st|nd|rd|th)$/.test(parts[2] || '') ? ' · ' + parts[2] : '';
+      const short = (STAGE_TRACKER_CHEVRON_SHORT[said] || cap(said)) + place;
+      return short === text ? '' : short;
+    }
+    // Pure: chevron markup that gives way to its short form. words is the plain
+    // text of html. The short form is an attribute, so whatever reads the
+    // chevron's text (hover, screen reader, motion) keeps reading all of it.
+    function stageTrackerChevronFitHtml(words, html, parked) {
+      const short = stageTrackerChevronShort(words, parked, /data-ham-until/.test(html));
+      return short ? `<span class="ham-chevron-fit" data-short="${esc(short)}"><span class="ham-chevron-full">${html}</span></span>` : html;
+    }
+    // The holder's face for the chevron: a person's or a clanker's GitHub
+    // avatar (a clanker's with the robot on its corner), the hive's own mark for its
+    // agent. The chevron's hover names them, so the face has no title.
+    function stageTrackerClaimFaceHtml(item) {
+      const c = item && item.claimant;
+      const f = stageTrackerClaimFacts(item, 0);
+      if (!f) return '';
+      const kind = { clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human';
+      const label = f.who + ' (' + f.kind + ')';
+      const face = kind !== 'hive' && typeof clankerFace === 'function'
+        ? clankerFace(kind, f.who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
+        : stageTrackerIcon(kind, 'ham-ico', label);
+      return `<span class="ham-claim-who" data-claim-kind="${esc(String(c.kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+    }
+    const STAGE_TRACKER_CLAIM_FACE_PX = 14;
     // The hover of a chevron, in lines. It opens with the chevron's own text at
     // full length, from the very string the chevron draws, so text the strip
     // cut off can be read; the detail follows.
