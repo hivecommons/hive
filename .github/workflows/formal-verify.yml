@@ -2,8 +2,9 @@ name: Formal Verify
 
 # Exhaustively re-verifies the Spin models of the escalation + reviewer-lane
 # lifecycle (src/formal/escalation/), contributor lease/reconnect protocol
-# (src/formal/contribute-lease/) and the clanker lane claim store
-# (src/formal/lane-claims/) whenever the modeled Go code or the models
+# (src/formal/contribute-lease/), the clanker lane claim store
+# (src/formal/lane-claims/) and the stage engine's write path
+# (src/formal/stage-engine/) whenever the modeled Go code or the models
 # themselves change. Reporting-only: this check is intentionally NOT required.
 # The run fails when a property that must hold is violated, or when a
 # documented counterexample (known design gap) can no longer be reproduced —
@@ -19,6 +20,9 @@ on:
       - 'src/pkg/dashboard/api_clanker_role_work.go'
       - 'src/pkg/dashboard/clanker_lane_claims_ledger.go'
       - 'src/pkg/dashboard/clanker_lane_claims_gone.go'
+      - 'src/pkg/stageengine/**'
+      - 'src/pkg/stagelabels/**'
+      - 'src/pkg/atomicfile/lock.go'
       - 'bin/contributor-relay.js'
       - 'src/formal/**'
       - '.github/workflows/formal-verify.yml'
@@ -53,3 +57,6 @@ jobs:
 
       - name: Verify lane claim store model
         run: bash src/formal/lane-claims/run.sh
+
+      - name: Verify stage engine write-path model
+        run: bash src/formal/stage-engine/run.sh
