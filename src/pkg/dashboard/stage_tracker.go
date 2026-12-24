@@ -625,6 +625,9 @@ type StageTrackerItem struct {
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
 	filedForHelpStuckReason string
+	// finishedParentWhy is set on a parent issue whose children are all closed
+	// and that the hive leaves open: the reason, in the owner's words.
+	finishedParentWhy string
 	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
 	// issue the contributor queue withholds for issue_churn.
 	issueChurnReason string
