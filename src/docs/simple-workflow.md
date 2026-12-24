@@ -51,7 +51,7 @@ One report is enough. The item goes to Needs decision with the worker's sentence
 | `no_work_needed` | Nothing to change at this head | Nothing left to do. The hive closes it when it can verify the merged pull request, otherwise the row offers Close |
 | `blocked` | | The next step is a person's, or is outside the repository |
 
-The hive adds `needs-human` and one comment with the same sentence. A pull request goes back on offer when it gets a new commit, a reviewer asks for changes, it starts to conflict, or a check ends differently. Either goes back on offer when you decide, or take `needs-human` off.
+The hive adds `needs-human` and one comment with the same sentence. A pull request goes back on offer when it gets a new commit. Under `no_work_needed` it also goes back when a reviewer asks for changes, it starts to conflict, or a check ends differently; under `superseded` or `not_writable` those signals change nothing, and the report stands until the head moves — a new review, conflict or check result does not alter what the worker found. Either goes back on offer when you decide, or take `needs-human` off.
 
 A worker that reports nothing is counted: five turns in a row with no new commit (on an issue, no pull request) send the item there too, and a worker that vanishes with the claim counts as one. A new commit, or any decision you record, starts the count over; only turns after your last decision count.
 
