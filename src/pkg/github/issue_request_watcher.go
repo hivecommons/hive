@@ -2470,8 +2470,8 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 	// A canonical-subject match is only as specific as the stem left after
 	// stripping: every "Review backlog (<perspective>): …" title canonicalises
 	// to the same stem, so FoldMatch gates it like a file-set or component
-	// twin (#13906). An exact-title match is the same finding and stays
-	// unguarded.
+	// twin (#13906). The scan already applies that rule; this is a backstop.
+	// An exact-title match is the same finding and stays unguarded.
 	if err == nil && scan.subject != nil && req.FoldMatch != nil &&
 		!issueshape.SameTitle(scan.subject.GetTitle(), title) &&
 		!req.FoldMatch(scan.subject.GetTitle(), scan.subject.GetBody()) {
@@ -3026,10 +3026,10 @@ func isUbiquitousFileRef(p string) bool {
 // exact (whitespace-trimmed) title match, falling back to a canonical subject
 // match so a finding re-filed with a different model-authored qualifier is
 // recognised as the same finding. Exact matches win; otherwise the OLDEST
-// canonical match is returned so repeats consolidate onto the original issue
-// rather than the newest copy. When wantFiles is non-empty the same pass also
-// records the oldest open issue (bot- or human-filed) whose
-// file-reference set equals wantFiles (#9376). Issues that cannot take a
+// canonical match that foldMatch accepts (any, when it is nil) is returned so
+// repeats consolidate onto the original issue, not the newest copy. When
+// wantFiles is non-empty the same pass also records the oldest open issue (bot-
+// or human-filed) whose file-reference set equals it (#9376). Issues that cannot take a
 // fold (see foldTargetEligible) are skipped for the file-set, pair and
 // component matches, except that a request that is itself a decision park
 // may still take the file-set fold into its own lane's parked twin
