@@ -6,7 +6,6 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/relaystats"
-	"github.com/hivecommons/hive/pkg/fleetreport"
 )
 
 func TestClassifySandboxFailure(t *testing.T) {
@@ -54,18 +53,15 @@ func TestClassifySandboxFailureMintMessageStable(t *testing.T) {
 	if class != crux.ClassForgeUnreachable {
 		t.Fatalf("class = %q, want %q", class, crux.ClassForgeUnreachable)
 	}
-	spec, ok := fleetreport.Classes[crux.ClassForgeUnreachable]
-	if !ok {
-		t.Fatalf("class %q missing from the fleetreport allow-list", crux.ClassForgeUnreachable)
+	// The keyword is pinned on the consumer side by
+	// pkg/fleetreport TestForgeUnreachableKeywordMatchesSandboxMintMessage;
+	// crux may not import pkg/fleetreport (the Crux outbound ratchet).
+	if !strings.Contains(strings.ToLower(msg), forgeUnreachableMessageKeyword) {
+		t.Fatalf("message %q lacks keyword %q", msg, forgeUnreachableMessageKeyword)
 	}
-	lower := strings.ToLower(msg)
-	for _, kw := range spec.Keywords {
-		if strings.Contains(lower, kw) {
-			return
-		}
-	}
-	t.Fatalf("message %q carries no ClassForgeUnreachable keyword %v", msg, spec.Keywords)
 }
+
+const forgeUnreachableMessageKeyword = "github host unreachable"
 
 func TestSandboxFailureDiagnosticsCarriesRelayCountsAndBoundsTail(t *testing.T) {
 	relaystats.Reset()
