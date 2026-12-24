@@ -11,6 +11,71 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.405.2)
+
+### Fixed
+
+- Simple workflow: a pull request that waits on a person's decision and has a red check on its head is now offered to workers for that check alone, without anybody pressing **Let hive decide** first. The owner was pressing it only to be told "send it back with one instruction: make CI green, nothing else". The worker's title starts with `CI only:`, the same way a parked conflict is offered as `Rebase only:`, and the Activity Monitor row reads *PR in progress · red, decision deferred* (or *conflicts, decision deferred*) instead of asking. Nothing is approved and the question is kept: `needs-human` stays on, and the row asks again once the head is green and up to date, or after 5 worker turns with no new commit. A park that is a person's alone (a security hand-off, a sentinel flag, an owner-only or hive-policy question, `needs-owner`, `human-only`) is not offered this job and keeps asking as before. A hold, a draft, an adopted pull request, a stranger's pull request and a red check that already defeated the fixer are left as they were too. New setting `hub.simple_parked_fix` (default on, simple workflow only); `consistency.by_rule` counts such rows as `needs-decision-while-mechanical-fix-offered`, and each automatic hand-out logs one line with the instruction and the kept question ([#26750](https://github.com/hivecommons/hive/issues/26750)).
+
+## 2026-12-24 (v6.405.1)
+
+### Fixed
+
+- Commits made in a contributor container carry one sign-off, for the account they are pushed as, and no co-author line for a coding tool. Claude Code's own attribution is off in the container's settings, a commit hook removes stray trailers and refuses a commit made as the tool itself, and the hub no longer lets its own agents push a coding tool's sign-off. ([#26730](https://github.com/hivecommons/hive/issues/26730))
+
+## 2026-12-24 (v6.405.0)
+
+### Added
+
+- With `tokens.source.mode` set to `ccusage` or `hybrid`, the collector now runs the pinned, offline ccusage source next to Hive's own scanners (`tokens.source.ccusage.parallel_diff`) and reports the differences in token diagnostics and at `GET /api/cost/source-diff`, with the ccusage version, covered backends and mode; for claude, codex and gemini the ccusage side reads the same shared and per-agent session trees Hive's scanners read (via `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GEMINI_DATA_DIR`, re-derived at every run so agent homes created after boot are covered), so those deltas measure parser agreement rather than directory layout; for copilot, ccusage reads Copilot's OTEL exports rather than the session-state tree Hive scans, so copilot deltas compare different recording surfaces and are not by themselves evidence of parser agreement; totals and budget input do not change, mode stays `current` by default, and the image now bundles the pinned ccusage binary (#26111, stage 3).
+
+## 2026-12-24 (v6.404.0)
+
+### Added
+
+- Review evidence bundles now carry a report-only checked-ruling audit: each finding a recorded reviewer verdict cites is checked against the PR diff the verdict was recorded for, and the counts and failures land in the bundle's `ruling_audit` block (off with `evidence.ruling_audit: false`), so a ruling that rests on a location the change does not have is visible to the operator reading the evidence — it never gates a verdict or a merge (hivecommons/hive#26175).
+
+### Fixed
+
+- A closed or merged item opened in the delegated-decision preview is now logged at info instead of warn, so the expected not-open answer no longer raises a runtime self-report (#26746).
+
+## 2026-12-24 (v6.403.10)
+
+### Fixed
+
+- A pull request on the scanner lane is no longer handed to worker after worker on the same head when none of them pushes. Measured on the hive's own hive: three farm workers claimed one author-owned rework PR at one head within 22 minutes, each finished without a push, and two left a long comment for the author. The lane now counts a turn released without a new head against the head it was claimed at; after `hub.clanker_lane_no_progress_cap` such turns (default 2) the head is withheld as `no_progress`, the claim endpoint refuses it, and the tracker row says the shared lane stopped offering it and that a person decides (`adoption.lane_no_progress`; a hive-authored `stage/070-fixing` rework row, which carries no adoption pill, tells it in its caption). The bound covers the hive's own rework rows (`contribute.hive_authored_rework`) as well as owner-authored ones, and a claim of a row the lane withholds now answers `not_in_lane` with `withheld_reason` (`owner_working`, `in_flight`, `no_progress`), the same code its withheld row carries. A worker that may not push to the branch can say so with the release outcome `not_writable` and what the head still owes, which withholds it at once (a release carrying the older `reason: not_writable` spelling withholds it the same way); `bin/scanner-worker.sh`'s prompt limits such a turn to one marker comment per head. A new head starts from zero, and the count survives a restart. ([#25999](https://github.com/hivecommons/hive/issues/25999))
+- A Claude contributor container no longer sits out with `CLI LOGIN EXPIRED` after the host refreshes its Claude login in the middle of a task. The refresh revokes the access token the container's CLI was using, and the relay used to wait for a person although the launcher had already re-staged a valid token; it now restarts the CLI on the re-staged login and asks for work again ([#26604](https://github.com/hivecommons/hive/issues/26604)).
+- The train pull request (`auto_merge.train_pull_request`) can now build on a base for the first time. Before each build the hive deletes a train branch that may be left over from a lost session; GitHub answers that delete with `422 Reference does not exist` when there is no such branch, the hive read it as a build failure, and the base was then not served for an hour, at every attempt. A train branch that does not exist now counts as already gone; a delete GitHub really refuses still fails the build (#26743).
+
+## 2026-12-24 (v6.403.9)
+
+### Changed
+
+- Activity Monitor: a Claimed row shows who holds the issue and for how long, with a green dot or pause bars for whether anything is moving, and **Release claim** in its **⋯** menu for a hive owner or the person who holds it; and a chevron too narrow for *Open · blocked* reads *Blocked*, so the word that matters is never cut off ([#26716](https://github.com/hivecommons/hive/issues/26716)).
+
+### Fixed
+
+- A draft pull request left by an ended relay task no longer keeps the worker's claim on its issue. The hub now records such a pull request as never-merge when the task completes, so the issue is offered again instead of sitting at `stage/030-pr-in-progress` with nobody working on it ([#26587](https://github.com/hivecommons/hive/issues/26587)).
+- An issue is no longer taken off the queue when a worker answers "no work needed" and names an open draft pull request: a draft does not cover its issue, so the hive can hand the issue out again to finish the draft ([#26640](https://github.com/hivecommons/hive/issues/26640)).
+- An approved, green pull request no longer drops from `stage/090-ready-for-human-merge` to `stage/060-reviewed` because Prow's `prow/lgtm` status is pending: when that status is not a required check, the stage no longer reads it as a check that is still running (#26676).
+- Clanker autoscaler: the wanted size of a role's pool now counts the workers holding a live claim, not only the items on offer, so a pool no longer shrinks under the work it is doing. The scanner lane could hold 28 items of which 3 were on offer with 20+ claims held and the autoscaler asked for 1 to 3 scanners, holding its size only after a minimum of 26 was set by hand; the want is now busy + the share of the items on offer, bounded by the role's minimum and maximum, scale-down removes idle workers first, and each decision line names the numbers it used (busy, on offer, wanted, min, max) ([#26731](https://github.com/hivecommons/hive/issues/26731)).
+
+## 2026-12-24 (v6.403.8)
+
+### Fixed
+
+- A fork pull request the hive could not take over no longer flips between `stage/085-needs-decision` and `stage/090-ready-for-human-merge` once it is approved and green: the stage pass and the re-derive now share one rule, and a pull request that is ready to merge stays at 090 (#26677).
+
+## 2026-12-24 (v6.403.7)
+
+### Changed
+
+- Every Actionable issue is now either on offer to workers or asks you something: an idle hive agent's claim ends after the same 30 minutes as a relay worker's, an issue a kick only lists stays on offer, and in the simple workflow two workers in a row without a pull request ask you what to do. A person's claim asks "Release it?" after that time and stays released once you do, and a parked pull request in conflict is offered for the rebase alone (#26654).
+
+### Fixed
+
+- The train pull request now opens when two or more pull requests are ready: one that only waits for a base-refresh slot counts as ready, ready pull requests need not share a file, and each lane pass logs why a train pull request was or was not built. A behind head whose train pull request was not built is no longer merged without its refresh. ([#26719](https://github.com/hivecommons/hive/issues/26719))
+
 ## 2026-12-24 (v6.403.6)
 
 ### Fixed

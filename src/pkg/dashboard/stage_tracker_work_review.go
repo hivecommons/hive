@@ -187,6 +187,8 @@ func stageTrackerWorkUnanswered(it StageTrackerItem) string {
 	case it.Simple == nil, it.Simple.parked(): // hold and blocked are their own states
 	case it.Simple.Stage == simpleStagePR && it.Work == nil:
 		return conflictRuleWorkUnanswered
+	case it.Simple.Stage == simpleStageClaimed && it.Work == nil:
+		return conflictRuleClaimUnanswered
 	case it.Simple.Stage == simpleStageReview && (it.Work == nil || it.Work.Review == nil):
 		return conflictRuleReviewUnanswered
 	}

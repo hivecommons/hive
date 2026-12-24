@@ -238,17 +238,20 @@ lane() {
 
 count_requests() {
   # count_requests <method> <regex matched against path and body>
-  # The body's `instance` field is dropped before matching. Every claim,
-  # renew, release and presence POST embeds the worker's instance id
-  # `<runner hostname>-worker-<id>`, and the self-hosted runners are named
-  # `...-runner-<random>`: a needle like 'acme/widget.*64' matched the
-  # instance of a perfectly legal claim for #63 whenever the runner name
-  # happened to contain "64" (runners 64vzg and jwr64 failed case 12,
-  # runner 792zc failed case 20, all on 2026-12-24). Matching only the
-  # fields the needles mean — repo, number, outcome — keeps the assertions
-  # independent of which runner picked up the suite. The instance itself
-  # stays in the requests file: the case that proves claims carry it greps
-  # the file directly.
+  # hivecommons/hive#26664: the body's `instance` field is dropped before
+  # matching. Every claim, renew, release and presence POST embeds the
+  # worker's instance id `<runner hostname>-worker-<id>`, and the
+  # self-hosted runners are named `...-runner-<random>`: a needle like
+  # 'acme/widget.*64' matched the instance of a perfectly legal claim for
+  # #63 whenever the runner name happened to contain "64" (runners 64vzg
+  # and jwr64 failed case 12, runner 792zc failed case 20, all on
+  # 2026-12-24). Matching only the fields the needles mean — repo, number,
+  # outcome — keeps the assertions independent of which runner picked up
+  # the suite. The instance itself stays in the requests file: the case
+  # that proves claims carry it greps the file directly, and case 12 pins
+  # an instance host containing the withheld row's number so a revert of
+  # the del() fails that case positively instead of flaking on an unlucky
+  # runner name.
   local method="$1" needle="$2"
   jq -r --arg m "$method" --arg n "$needle" \
     'select((.method == $m) and (((.path // "") + " " + ((.body // {})|del(.instance)|tostring))|test($n))) | .method' \
@@ -914,7 +917,14 @@ lane <<'JSON'
   {"repo":"acme/widget","number":64,"reason":"operator_hold","short":"operator hold"}
 ]}
 JSON
+# The instance host deliberately contains the withheld row's number: the
+# claim the worker rightfully makes for #63 embeds instance
+# pod-64-worker-*, so if count_requests ever stopped dropping `instance`,
+# the needle below would match that legal claim and fail this case (the
+# 2026-12-24 flake, hivecommons/hive#26664) instead of resurfacing only on
+# runners whose random name happens to collide.
 env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_LANE_CLAIM_INSTANCE_HOST=pod-64 \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case12/ledger" \
   "$WORKER" run --once >"$tmp/case12/out.log" 2>&1
 if [[ "$(cat "$INVOCATIONS")" == "acme/widget#63" && "$(count_requests POST 'acme/widget.*64')" == "0" ]]; then
@@ -1464,6 +1474,54 @@ if [[ "$(count_requests POST 'acme/widget.*79')" == "0" ]]; then
   ok "a fix-queue row (fix_ci with no stage) is never claimed by the default REST poll"
 else
   bad "the default REST poll claimed a fix-queue row the websocket owns"
+fi
+
+# ── 21. a turn that may not push says so, and the release carries it ────────
+# hivecommons/hive#25999: a rework turn that cannot push the head branch
+# reports `not_writable` with the sentence of what is still owed (#26624's
+# outcome word; the worker-side `reason` spelling this branch first wired was
+# folded into it on the v6 merge), so the hive stops offering the head to
+# workers that cannot act on it.
+state="$(instance case21)"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":67,"claim_key":"k67","source":"rework_author_owned"}
+]}
+JSON
+STUB_OUTCOME="not_writable the head still owes the marker comment" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case21/ledger" \
+  "$WORKER" run --once >"$tmp/case21/out.log" 2>&1
+if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
+          | .body | select(.number == 67 and .outcome == "not_writable" and .reason == "the head still owes the marker comment" and (has("superseded_by")|not))' \
+  "$requests" >/dev/null 2>&1; then
+  ok "a turn that may not push releases with outcome not_writable and its reason"
+else
+  bad "the not-writable turn did not release with outcome not_writable and its reason"
+fi
+if [[ ! -e "$state/turn-outcome" ]]; then
+  ok "the turn's outcome file is removed once it is read"
+else
+  bad "the turn's outcome file was left behind for the next turn"
+fi
+
+# ── 22. a stale outcome file never speaks for a later turn ───────────────────
+state="$(instance case22)"
+mkdir -p "$state"
+printf 'not_writable\n' >"$state/turn-outcome"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":68,"claim_key":"k68","source":"rework_author_owned"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case22/ledger" \
+  "$WORKER" run --once >"$tmp/case22/out.log" 2>&1
+if [[ "$(count_requests POST 'acme/widget.*68.*completed')" == "1" && "$(count_requests POST 'acme/widget.*68.*not_writable')" == "0" ]]; then
+  ok "an outcome file left by an earlier turn is not sent as this turn's reason"
+else
+  bad "a stale outcome file leaked into this turn's release"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

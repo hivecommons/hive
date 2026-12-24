@@ -447,6 +447,8 @@ type mergeTrainPlan struct {
 	// decided about one, per base (tryTrainPullRequest).
 	trainPRBypassed  map[int]bool
 	trainPRDecisions map[string]string
+	// trainPRMembers is the members as a train build last read them.
+	trainPRMembers map[int]*gh.PullRequest
 }
 
 // group returns the train number rides in, if any.
@@ -552,6 +554,7 @@ func mergeTrainCandidate(prefilterReason string) bool {
 // train, so a failed read never blocks a merge the lane would have made.
 func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, repo string, prs []*gh.PullRequest, prefilter func(*gh.PullRequest) string) *mergeTrainPlan {
 	plan := &mergeTrainPlan{lane: lane, displayRepo: displayRepo, owner: owner, repo: repo, byNumber: map[int]*mergeTrainGroup{}, candidates: map[int]*mergeTrainGroup{}}
+	c.driveTrainPRs(ctx, plan, prs)
 	c.mergeTrainStackPlan(ctx, plan, prs)
 	c.observePROverlap(ctx, displayRepo, owner, repo, prs)
 	if !c.mergeTrainPolicyNow().Enabled || c == nil || c.gh == nil || c.observeOnly {

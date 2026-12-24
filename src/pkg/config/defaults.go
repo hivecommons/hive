@@ -36,6 +36,12 @@ const (
 	// single slow renewal round trip would lose a claim that is still being
 	// worked, which reads as duplicate work rather than as recovery.
 	MinClankerLaneClaimTTLS = 15
+	// DefaultClankerLaneNoProgressCap is how many lane turns may end on one
+	// head of a pull request without a push before the lane stops offering
+	// that head, when hub.clanker_lane_no_progress_cap is unset. Two leaves
+	// room for one turn lost to a transient failure and still stops the
+	// third identical turn.
+	DefaultClankerLaneNoProgressCap = 2
 	// DefaultClankerLaneHolderBootGraceS is how long after process start a
 	// lane claim holder's missing presence proves nothing, when
 	// hub.clanker_lane_holder_boot_grace_s is unset. Five minutes covers a
