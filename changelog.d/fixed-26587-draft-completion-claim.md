@@ -1,1 +1,0 @@
-- A draft pull request left by an ended relay task no longer keeps the worker's claim on its issue. The hub now records such a pull request as never-merge when the task completes, so the issue is offered again instead of sitting at `stage/030-pr-in-progress` with nobody working on it ([#26587](https://github.com/hivecommons/hive/issues/26587)).
