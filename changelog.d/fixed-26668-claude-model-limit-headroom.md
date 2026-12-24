@@ -1,0 +1,1 @@
+- A used-up weekly limit for one Claude model (Fable) no longer makes the whole Claude plan look exhausted ([#26668](https://github.com/hivecommons/hive/issues/26668)): agents that run Opus or Sonnet are no longer moved or paused by provider rotation, and their lanes keep scaling and reviewing. Agents and lanes that run the limited model are still held.

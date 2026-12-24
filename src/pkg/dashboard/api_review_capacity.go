@@ -127,6 +127,9 @@ func (s *Server) reviewCapacityNow(dispatch review.DispatchState) reviewCapacity
 		// agentRoutesTTL), so both read the lane's providers the same way.
 		in.ReviewerProviders = s.reviewerUsageProviders(s.currentAgentRoutes())
 		if cfg := s.deps.Config; cfg != nil {
+			// The reviewer lane's own guard counts a limit for the lane
+			// agent's model too (hivecommons/hive#26668).
+			in.Headroom = in.Headroom.ForModel(cfg.Agents[cfg.ReviewerAutoscaleAgent()].Model)
 			in.MaxParallelReviews = cfg.Review.EffectiveMaxParallelReviews()
 			names, _ := cfg.Review.EffectivePerspectives()
 			in.PerspectivesPerHead = len(names)
