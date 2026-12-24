@@ -171,6 +171,9 @@ func TestSweepIssueUnparkCommandsPlainCommentOnFixingPRGetsReply(t *testing.T) {
 	if result.Replies != 1 || len(rec.posted[42]) != 1 {
 		t.Fatalf("result = %+v posted = %v, want one reply", result, rec.posted[42])
 	}
+	if !strings.Contains(rec.posted[42][0], "asked on head `e653b6d`") {
+		t.Fatalf("posted = %v, want the reply to name the asked head", rec.posted[42])
+	}
 }
 
 // An ordinary fixing PR (no open question) stays silent on a plain comment.
@@ -187,5 +190,37 @@ func TestSweepIssueUnparkCommandsPlainCommentOnOrdinaryFixingPRIsSilent(t *testi
 	}
 	if result.Replies != 0 || len(rec.posted[43]) != 0 {
 		t.Fatalf("result = %+v posted = %v, want silence", result, rec.posted[43])
+	}
+}
+
+// A fixing PR whose question was already answered stays silent too: the 070
+// gate is the open question itself, and a recorded decision closes it, so the
+// reply stops firing from the pass that recorded the answer.
+func TestSweepIssueUnparkCommandsPlainCommentOnFixingPRWithAnsweredQuestionIsSilent(t *testing.T) {
+	store := review.NewHumanChangeRequests("")
+	if err := store.Record(review.HumanChangeRequest{
+		Repo:     "org/repo",
+		Number:   44,
+		HeadSHA:  liveDecisionHead,
+		Source:   review.HumanChangeRequestSourceDecision,
+		SourceID: 91,
+		Actor:    "clubanderson",
+		Body:     "/hive decision approve",
+		Kind:     review.HumanChangeRequestKindApprove,
+	}); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	pr := parkedPR(44, "hive[bot]", []string{stagelabels.Fixing.Label(), "author/hive"}, humanComment(73, "clubanderson", "Yes, go ahead."))
+	c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, map[string]string{"clubanderson": "admin"})
+	result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{
+		HumanChangeRequests: store,
+		TrustedMerger:       trustedMergerSet("clubanderson"),
+		PRDecisionAsked:     newAskedVerdicts(map[int]string{44: liveDecisionHead}).fn,
+	})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if result.Replies != 0 || len(rec.posted[44]) != 0 {
+		t.Fatalf("result = %+v posted = %v, want silence once the question is answered", result, rec.posted[44])
 	}
 }
