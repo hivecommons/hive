@@ -3609,11 +3609,11 @@ func (s *Store) forgetStageLocked(key string, r Record) {
 	// The answered-direction mark outlives the stage like the lift does:
 	// an issue that derives no stage for a while (likely-done, blocked)
 	// must not come back offering a direction that was already worked.
-	if r.UnblockedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
+	if r.UnblockedAt.IsZero() && r.BlockerClosedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
 		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 	} else {
-		s.items[key] = Record{UnblockedAt: r.UnblockedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
+		s.items[key] = Record{UnblockedAt: r.UnblockedAt, BlockerClosedAt: r.BlockerClosedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
 	}
 	s.resetDampenerLocked(key)
 	delete(s.dampenerHead, key)
