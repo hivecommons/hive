@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -337,6 +339,31 @@ func TestHumanClaimLabelHooks_Record(t *testing.T) {
 	noLedger, noLedgerRelease := humanClaimLabelHooks(func() *claims.Ledger { return nil }, cfg)
 	if noLedger("o/r", 7, fresh) || noLedgerRelease("o/r", 7, ownerLogin, time.Now()) {
 		t.Fatal("hooks acted with no ledger")
+	}
+}
+
+// A ledger write failure must not cost the person their only claim signal:
+// the label stays and the next sweep tries again.
+func TestHumanClaimLabelHooks_RecordKeepsLabelWhenLedgerWriteFails(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ledger")
+	ledger, err := claims.New(filepath.Join(dir, "claims.json"), claims.DefaultPolicy(), claims.Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A file where the ledger's directory belongs fails every write.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 6, Holder: "someone", Kind: claims.KindHuman}); err == nil {
+		t.Fatal("fixture: the ledger write did not fail")
+	}
+	record, _ := humanClaimLabelHooks(func() *claims.Ledger { return ledger }, &config.Config{})
+	label := github.HumanClaim{Reason: claims.HumanClaimReason("hive/claimed-by-human label", ownerLogin), At: time.Now().Add(-time.Minute), Forge: true, Label: true}
+	if !record("o/r", 5, label) {
+		t.Fatal("the label was given up although its claim was never recorded")
 	}
 }
 

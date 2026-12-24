@@ -449,8 +449,10 @@ func handLabelClaimTTL(cfg *config.Config, human github.HumanClaim, now time.Tim
 // record registers the labeler as the issue's claim holder, dated by the
 // label, so the board names who holds the issue and every lane reads the
 // hold from the ledger. It answers false, so the sweep removes the label,
-// when the label's claim has lapsed (handLabelClaimLapsed) or could not be
-// recorded; an issue someone already holds keeps its label.
+// when the label's claim has lapsed (handLabelClaimLapsed) or names no
+// person; an issue someone already holds keeps its label, and so does one
+// whose ledger write failed: the label is then the only record of the claim,
+// and the next sweep tries again.
 //
 // release ends the person's claim when the label was taken off by hand by the
 // holder or by a hive owner (an owner override, audited through the ledger's
@@ -468,8 +470,8 @@ func humanClaimLabelHooks(ledger func() *claims.Ledger, cfg *config.Config) (rec
 		}
 		res, err := l.Claim(claims.Request{Repo: repo, Issue: issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: human.At, TTL: handLabelClaimTTL(cfg, human, time.Now())})
 		if err != nil {
-			slog.Warn("[claims] hand-applied human claim label not recorded in the ledger", "repo", repo, "issue", issue, "holder", login, "error", err)
-			return false
+			slog.Warn("[claims] hand-applied human claim label not recorded in the ledger; keeping the label", "repo", repo, "issue", issue, "holder", login, "error", err)
+			return true
 		}
 		return res.Outcome.Changed()
 	}
