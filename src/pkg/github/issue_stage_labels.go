@@ -984,7 +984,10 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 	// each issue before writing so a stage a claim hook placed since the
 	// list payload was fetched is replaced, not joined
 	// (hivecommons/hive#12512), heals duplicates, and IssueItem clamps the
-	// stage to the issue stages (hivecommons/hive#12451).
+	// stage to the issue stages (hivecommons/hive#12451). The one stage it
+	// does not replace is a stage/045-needs-decision placed since the
+	// payload was fetched: that park is kept and the write is dropped
+	// (Outcome.ParkKept, hivecommons/hive#26577).
 	facts := make([]stageengine.Facts, 0, len(pending))
 	for _, p := range pending {
 		facts = append(facts, p.facts)
@@ -1053,6 +1056,12 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		}
 		if logger != nil && (out.Changed() || err != nil) {
 			logger.Info("issue stage labels reconciled", "repo", in.Repo, "issue", in.Number, "stage", out.Stage.String(), "added", out.Added, "removed", out.Removed, "healed", out.Healed, "clamped", out.Clamped, "wanted", out.Wanted.String(), "reason", reason, "bucket", in.Bucket)
+		}
+		if logger != nil && err == nil && out.ParkKept {
+			// The issue was parked on a person after this pass read it:
+			// nothing was written, and the next pass derives from the park
+			// label (hivecommons/hive#26577).
+			logger.Info("issue stage labels: kept a decision park placed after this pass read the issue", "repo", in.Repo, "issue", in.Number, "stage", out.Stage.String(), "wanted", out.Wanted.String(), "reason", reason, "bucket", in.Bucket)
 		}
 		// A regression between the issue's OWN stages (a claim or kick that
 		// lapsed without a PR) is the hive's failure and gets the one-line

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
@@ -299,6 +300,21 @@ func TestAdjudicationClaimExclusivity(t *testing.T) {
 	claims.Claim("ci-maintainer", adjTestRepo, 13, string(clankerLaneCIQueue), "dave#w1")
 	if rec := adjPost(t, s, "claim", "alice", 13, nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "dave") {
 		t.Fatalf("claim under a live fix = %d %s, want 409 naming dave", rec.Code, rec.Body.String())
+	}
+	// The listing says the same as those claims: only alice's own row is offered,
+	// and the other two are withheld with who holds them.
+	resp := adjList(t, s, "bob")
+	if len(resp.Items) != 1 || resp.Items[0].Number != 11 || resp.OfferableTotal != 1 || s.adjudicationLaneDemand(time.Now()) != 1 {
+		t.Fatalf("listing offers what nobody can claim: items=%+v offerable=%d", resp.Items, resp.OfferableTotal)
+	}
+	held := map[int]string{}
+	for _, w := range resp.Withheld {
+		if w.Reason == withheldReasonInFlight {
+			held[w.Number] = w.ClaimedBy
+		}
+	}
+	if held[12] != "carol#w1" || held[13] != "dave#w1" {
+		t.Fatalf("withheld = %+v, want #12 by carol and #13 by dave", resp.Withheld)
 	}
 	blocked, _, unlock := s.lockLaneFixClaim(clankerLaneCIQueue, "ci-maintainer", adjTestRepo, 11, "erin#w1")
 	unlock()

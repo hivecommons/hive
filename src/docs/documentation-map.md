@@ -52,7 +52,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [v6 readiness bar](v6-readiness.md) - what the `v6` line must demonstrate before any build from it reaches operators through a release channel.
 - [v6 readiness live-exercise runbook](v6-readiness-runbook.md) - **Maintainer:** the live exercises that finish the v6 readiness bar on a real hive.
 - [Forge operation readiness bar](forge-readiness.md) - the per-forge conformance and live-exercise checklist that separates "adapters available" from "complete hive operation", and the proving-exercise-or-adapter-only decision it feeds ([#26029](https://github.com/hivecommons/hive/issues/26029)).
-- [Stable soak and promotion policy (v5 line)](stable-soak-policy.md) — **Release maintainer:** normal promotion gates, emergency checklist, closure evidence, and per-image rollback ledger.
+- [Stable soak and promotion policy (v6 line)](stable-soak-policy.md) — **Release maintainer:** normal promotion gates, emergency checklist, closure evidence, and per-image rollback ledger.
 - [HiveCommons migration tracker](hivecommons-migration.md) — phased org/package migration status, operator promises, and sequenced closeout checklist.
 - [v4 → v5 forward-port sync policy](v5-sync-policy.md) — proposed cadence, ownership, merge-commit top-up procedure, and the PR/review contract for keeping `v5` topped up with `v4`; protects the v5 GA bar from unbounded drift.
 - [v4 feature-freeze execution runbook](v4-freeze-runbook.md) — **Release maintainer / migration record:** declare the freeze, redirect work, and carry eligible fixes forward.
@@ -71,6 +71,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [OpenBao Transit as the spoke keystore](integrations/openbao.md) — **Opt-in:** `HIVE_KEYSTORE_PROVIDER=openbao` seals the spoke's secrets at rest through an OpenBao transit engine; the `HIVE_OPENBAO_*` variables, token and Kubernetes auth, rotation, the refuse-to-boot failure mode and a dev-mode walkthrough.
 - [Hive Labels and Control Signals](labels-and-control-signals.md) — authoritative operator reference for labels, holds, approvals, contributor skip labels, planning labels, and dashboard bands. The old [Hive issue labels](issue-labels.md) page redirects here.
 - [Central stage engine implementation plan](stage-engine-plan.md) — the ADR-0025 rollout plan for `pkg/stageengine`: the PR sequence, shadow→enforce gates, and the facts/deriver/writer seams the issue and PR sweeps share.
+- [RFC: a consistent, predictable issue-to-merge stage ladder](../../docs/rfc-25721-consistent-issue-to-merge-ladder.md) — proposed contract over the 20 current `stage/*` labels (plus 2 retired spellings): the owner of each stage, the one event that moves it, the authority rules for the duplicate-meaning labels, and the invariants a test must pin (RFC [#25721](https://github.com/hivecommons/hive/issues/25721)).
 - [GitHub webhooks: cadence, patch and reconcile](webhooks.md) — configure event-driven updates, understand snapshot accuracy, and diagnose fallback to polling.
 - [Agent-first GUI](agent-first-gui.md) — the RFC phase-1 `/ask` canvas: typed and spoken ask, composable result cards, the guardrails phase 1 keeps, and the RFC questions left open (#23416).
 - [Spoke dashboard](dashboard.md) — the static dashboard FAQ panel contract: not ACMM-gated, no JS/fetch, grouped L1-L6/runs/contributors/claims/cost help, and guarded config-key references.
@@ -116,7 +117,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [v2 → v4 migration](migration-v2-v4.md) — upgrading a v2 deployment: the config is compatible unmodified, and what actually changes is the image tag, the published `7681` port, and the Compose/Kubernetes security settings.
 - [v4 → v5 migration](migration-v4-v5.md) — upgrading a v4 deployment (v4 reached EOL on 2026-12-21): channel/tag changes, additive config deltas, Kubernetes/Compose/Podman rollout steps, verification, and digest rollback.
 - [v5 → v6 migration](migration-v5-v6.md) — moving a deployment off `v5-latest` or a v5 short-SHA tag before v5's end of life on 2027-02-05: channel/tag changes, config compatibility, rollout, verification, and rollback.
-- [Major-version upgrade guide](../../UPGRADE.md) — preparing for v4 → v5 and future major-version boundaries.
+- [Major-version upgrade guide](../../UPGRADE.md) — operator steps for major-version boundaries: v5 → v6 (the current line; the release channels have followed v6 since the 2026-12-12 re-cut), v4 → v5, and earlier hops.
 - [Dashboard route and health checks](health-checks.md) — `dashboard-route-rbac.yaml`, `route_exists`, listener probes, and alert behavior.
 - [Fleet health: the verdict and remediation hints](fleet-health.md) — read green/amber/red/unknown health states and choose the matching recovery action.
 - [Fleet drift signals](fleet-drift-signals.md) — interpret deviation badges and identify whether the owner or hub operator must act.
@@ -198,6 +199,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Contributor MCP trust tiers](contributor-mcp-trust.md) — the trust tiers, claim and filing caps, kill switch, public-endpoint rate limits and audit log the contributor MCP will enforce on external agents once its claim/submit tools (#25286) wire the policy in; nothing calls it yet.
 - [ClankeR isolation](clanker-isolation.md) — **v6, opt-in:** a locked-down Kubernetes worker pod with a default-deny network policy, and a brokered reviewer worker whose credentials live in a separate pod from the process that runs model output.
 - [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md) — **v6:** role eligibility checks, role work lanes and claiming, the CI lane, the reviewer verdict path and hive doctor reporting, and how the hive records a contributor-run role.
+- [Simple workflow](simple-workflow.md): **v6 operator:** the five issue-to-merge rules of `hub.workflow_mode: simple`, the holds it switches off, and what still keeps an item back.
 - [Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md) — **v6 operator:** the short path to one working reviewer and one working scanner, the limits that bound throughput (replicas, `max_runners`, tier limits, verdict grants and rate limits), day-to-day operation, and a troubleshooting table.
 - [Clanker autoscaler](clanker-autoscaler.md) — **v6:** sizing a fleet of ClankeR worker Deployments on Kubernetes: the single-owner rule (no KEDA `ScaledObject` or HPA on a managed Deployment), hold on a bad read, the utilisation gate, bounded scale-up steps, and every knob.
 - [Credly badges](credly-badges.md) — planned integration design; currently a placeholder mapping only.
@@ -313,6 +315,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [What Hive is](what-is-hive.md) — product fit, hosting choices, concepts, permission levels, related projects, and community entry points.
 - [Architecture](architecture.md) — process model, governor loop, guardrails, hub/spoke, and walkthrough.
 - [Integration orchestration](integration-orchestration.md) - **Developer/design:** authoring admission above coordinated preparation and GitHub's native queue; not a merge engine, and every existing guard stays authoritative.
+- [Lock helper NFS test plan](filelock-nfs-test-plan.md) — **Developer/test plan:** the `pkg/filelock` cases not yet run on a shared NFS volume (a client that disappears while holding a lock, clock skew between machines, the other state stores under contention), with setup, how to run the journal cases with the `locktest` harness (the store cases in section 3 wait on harness roles that do not exist yet), and what must hold for each to pass.
 - [Automatic repo ACMM onboarding reconciler](design/repo-acmm-onboarding.md) — proposed design for per-repo ACMM targets, gap-to-work reconciliation, human hand-off, waivers, and anti-gaming controls (RFC #6235).
 - [Hive federation design](../../docs/federation-design.md) — the multi-hive registry: live `/api/hives` endpoints, project onboarding, contributor flow across hubs, and what remains future design work.
 - [Public roadmap](roadmap.md) — available foundations, current/future direction, release-line status, completed work, and dated decision evidence. Not a delivery promise.
@@ -333,7 +336,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Customers enrichment](customers-enrichment.md) - public affiliation (gitdm, crowd.dev) and activity (devstats) for confirmed customers; enrichment defaults off, with what each source sends.
 - [Design documents](design/README.md) — browse records labelled shipped, partly shipped, design-only, or historical; proposals are not current behavior.
 - [Discord reaction-consensus issue promotion](design/discord-issue-promotion.md) — proposed design for turning Discord reaction consensus into an audited Hive label write that composes with `project.issue_filter.require_labels` (RFC #6239).
-- [GitHub @-mention triggers](design/github-mention-triggers.md) — **v6 development branch only:** summon agents from issues/PRs with the existing permission guards; not a v5 feature.
+- [GitHub @-mention triggers](design/github-mention-triggers.md) — **v6 line only:** summon agents from issues/PRs with the existing permission guards; not a v5 feature.
 - [Podman Compose-provider selection spike](podman-compose-provider-spike.md) — why `podman compose` must name its provider explicitly, and which provider needs no Docker tooling.
 - [Sourcing token metering from ccusage behind a tokens.Source seam](design/token-metering-ccusage.md) — accepted design for ccusage-backed token metering with attribution preservation, Bob fallback, and cutover diagnostics (RFC #6234; implementation tracked in #26111).
 - [Trajectory review](trajectory-review.md) — trajectory safety lane and review signals.

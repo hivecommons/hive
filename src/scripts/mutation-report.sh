@@ -326,8 +326,18 @@ while IFS= read -r pkg; do
     echo "::warning::mutation budget of ${budget}s exhausted while running $pkg"
     printf '%s\tcut short (partial, no report)\n' "$pkg" >> "$budgeted"
     # Keep the survivors gremlins already printed: it writes its report only at
-    # the end, so a cut-short run would otherwise lose them (#24259).
+    # the end, so a cut-short run would otherwise lose them (#24259). Results
+    # gremlins streams after its own "Shutting down gracefully..." line are not
+    # survivors: they are the mutants still in flight when the budget ended the
+    # run, whose test process died of the same signal. gremlins maps any test
+    # exit code but 1 to a verdict and only 2 to NOT_VIABLE, so a signal-killed
+    # run (exit 143) prints as LIVED even though no test concluded — on
+    # hivecommons/hive#26512 both "survivors" of a cut-short run were mutants
+    # the same tests had killed on the two previous heads. Stop the scrape at
+    # the marker; a gremlins killed before printing one keeps every LIVED line,
+    # as before.
     sed -E 's/\x1b\[[0-9;]*m//g' "$log" 2>/dev/null \
+      | sed -n '/^Shutting down gracefully\.\.\./q;p' \
       | sed -nE 's/^[[:space:]]*LIVED[[:space:]]+([A-Z_]+)[[:space:]]+at[[:space:]]+(.+):([0-9]+):([0-9]+)[[:space:]]*$/\2\t\3\t\1/p' \
       | jq -Rn '[inputs | split("\t") | {file: .[0], line: (.[1] | tonumber), type: .[2], status: "LIVED"}]
                 | {files: (group_by(.file) | map({file_name: .[0].file, mutations: .}))}' \

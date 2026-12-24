@@ -14,6 +14,11 @@ project:
     - repo-two
   ai_author: your-bot-user               # Login agents author as. Leave unset on App-authenticated hives (the App bot is used). Never a maintainer's own login: Hive treats this account as itself and ignores its /hive commands.
   primary_repo: repo-one                 # Main repo for priority routing
+  # Optional: this spoke's charter — one plain-text line (max 200 chars, no
+  # markup or links) naming the kind of work it owns in a multi-spoke fleet,
+  # e.g. "OS, images, installers, and packaging". Reported to the hub on every
+  # heartbeat and shown beside the hive in the hub's fleet view (#26148).
+  # charter: OS, images, installers, and packaging
   # plain_text_agent_footer: true       # Omit emoji from agent attribution footers (default: false)
   # agent_issue_decision_policy: resolve # resolve (default) lets Hive-authored issues stay actionable for non-risk engineering choices; escalate parks every --needs-decision request
   # Optional: host-local directory holding one checkout per repo, as
@@ -1743,6 +1748,23 @@ knowledge:
 #   # HIVE_WIRE_USAGE_LEDGER. See docs/operator-reference/runtime-and-quota.md.
 #   wire_ledger:
 #     enabled: false
+#   # Where token usage is read from (#26111). current (the default) keeps
+#   # Hive's own scanners. ccusage and hybrid read the listed backends through
+#   # a pinned, bundled ccusage binary, always run with --offline. This release
+#   # validates the block only: no mode changes totals until per-backend
+#   # cutover lands (the parallel-run diff reports deltas without changing
+#   # them). Bob has no ccusage adapter. The design doc's example block
+#   # predates this release: `agy` has no focused ccusage command in 20.0.20
+#   # (it stays out of `backends` until one exists) and there is no `offline`
+#   # knob — Hive always runs ccusage with `--offline`. See
+#   # docs/design/token-metering-ccusage.md.
+#   source:
+#     mode: current            # current | ccusage | hybrid
+#     ccusage:
+#       path: /usr/local/bin/ccusage
+#       version: "20.0.20"     # the binary must report exactly this version
+#       backends: [claude, copilot, codex, goose, pi, gemini, opencode, kilo]
+#       parallel_diff: [claude, copilot]
 
 # Data directories — all persistent state
 data:

@@ -1244,13 +1244,6 @@ const duplicateFixSweepInterval = 15 * time.Minute
 // while keeping the per-repo checklist search cheap.
 const dedupeActionSweepInterval = 30 * time.Minute
 
-// overlapLabelSweepInterval is the minimum spacing between sweeps that clear
-// a stale conflicts-with-open-pr label (hivecommons/hive#21222). It reads only
-// PRs already carrying the label, so it is cheap enough to run on the
-// supersession cadence and close the gap the workflow's events leave when a
-// sibling turns DIRTY.
-const overlapLabelSweepInterval = 15 * time.Minute
-
 // sharedCIRerunInterval is the minimum spacing between shared-CI rerun
 // sweeps. Each pass lists recently closed issues per repo and only walks open
 // PRs when a [shared-ci] incident closed inside the lookback window, so it
@@ -1534,6 +1527,9 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 	}
 	applyStageDriverOptions(&opts, cfg, live, logger)
 	opts.ScanCommitClosingKeywords = true
+	// hub.priority_items: the same classifier the engine loop's merge train
+	// reads (TestStageDriversWirePriorityItems). Safe on a nil server.
+	opts.PriorityItems = dashSrv.PriorityItemClassifier
 	// hivecommons/hive#12436: the contribute hub is the stage-072 nudge sink
 	// (relay fix-pr tasks). Guarded so a nil hub never becomes a typed-nil
 	// interface.
@@ -1552,6 +1548,10 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		opts.NativeMergeQueue = func() automerge.NativeMergeQueuePolicy {
 			q := cfg.AutoMerge.NativeMergeQueue
 			return automerge.NativeMergeQueuePolicy{Enabled: q.Enabled, Repos: q.RepoSet(), Bases: q.BaseSet(), SkipCurrentBaseGate: q.SkipCurrentBaseGate, ProbeTTL: q.EffectiveProbeTTL()}
+		}
+		opts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
+			t := cfg.AutoMerge.TrainPullRequest
+			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
 		}
 	}
 	return opts
@@ -1730,10 +1730,13 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 }
 
 // runDuplicateFixSweepIfDue resolves same-issue duplicate open PRs
-// (hivecommons/hive#14799) at most once per duplicateFixSweepInterval: the
-// earlier green-or-pending PR stays, the later hive PR is closed as
-// duplicate-of:<keeper>, a person's later PR gets the comment only, and the
-// earlier-red-later-green case is parked for the owner. It follows the
+// (hivecommons/hive#14799, hivecommons/hive#26367) at most once per
+// duplicateFixSweepInterval: on each base line the most ready PR stays
+// (merge labels, head approval, green checks, a green mergeable fresh head,
+// the more complete diff, then the older), every other hive PR is closed as
+// duplicate-of:<keeper>, a person's PR gets the comment only, a close the
+// sweep announced but could not finish is retried, and the rare
+// keeper-red-loser-green case is parked for the owner. It follows the
 // pre-dispatch guard's switch: scanner.skip_issues_with_open_pr off turns
 // this off too, since both exist to keep one issue on one PR.
 func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
@@ -1798,41 +1801,6 @@ func runDedupeActionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 	}
 	if result.Rows > 0 {
 		logger.Info("dedupe-action sweep complete", "checklists", result.Checklists, "rows", result.Rows, "closed", result.Closed, "commented", result.Commented, "escalated", result.Escalated, "suppressed", result.Suppressed, "skipped", result.Skipped)
-	}
-}
-
-// runOverlapLabelSweepIfDue clears a stale conflicts-with-open-pr label when
-// every sibling the overlap comment names is closed, merged or unmergeable
-// (hivecommons/hive#21222): a green PR must not stay parked behind a sibling
-// that cannot land. The label itself is informational; removing it lets the
-// normal approval path proceed.
-func runOverlapLabelSweepIfDue(ctx context.Context, ghClient *github.Client, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
-	if ghClient == nil {
-		return
-	}
-	now := time.Now()
-	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < overlapLabelSweepInterval {
-		return
-	}
-	if lastRun != nil {
-		*lastRun = now
-	}
-	result, err := ghClient.SweepOverlapLabels(ctx, github.OverlapLabelSweepOptions{
-		MaxActions: github.DefaultOverlapLabelSweepMaxActions,
-		Audit: func(event github.OverlapLabelEvent) {
-			if dashSrv == nil {
-				return
-			}
-			detail := fmt.Sprintf("repo=%s, pr=%d, action=%s, reason=%s", event.Repo, event.Number, event.Action, event.Reason)
-			dashSrv.AuditLogRecord("system", github.OverlapLabelSweepAuditPrefix+event.Action, detail, "", event.Repo, event.Number)
-		},
-	})
-	if err != nil {
-		logger.Warn("overlap-label sweep failed", "error", err)
-		return
-	}
-	if result.Scanned > 0 {
-		logger.Info("overlap-label sweep complete", "scanned", result.Scanned, "cleared", len(result.Cleared), "kept", result.Kept)
 	}
 }
 

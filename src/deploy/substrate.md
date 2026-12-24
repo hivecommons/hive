@@ -83,12 +83,22 @@ Then create the pieces hive's runtime depends on, in Substrate terms:
   `podidentity.podcert.ate.dev/identity` (→ `router_client_bundle`) plus the
   router CA (→ `router_ca_file`). The authentication guide upstream has the
   volume stanza.
-- **A digest-pinned sandbox image** containing `crux` (for the
-  `substrate-bridge` entrypoint: `crux substrate-bridge` serves the in-actor
-  bridge on `$HIVE_SUBSTRATE_BRIDGE_PORT`, which the actor template sets from
-  `bridge_port`) and the agent CLI, set as `sandbox.substrate.image`; tags
-  are refused at boot and at kick. Publishing it is tracked in
-  [#26155](https://github.com/hivecommons/hive/issues/26155).
+- **A digest-pinned sandbox image** containing `crux` and the agent CLIs, set
+  as `sandbox.substrate.image`; tags are refused at boot and at kick. The
+  published `ghcr.io/hivecommons/hive-contributor` image is that image: CI
+  builds it (`src/Dockerfile.contributor`) with `/usr/local/bin/crux`, the
+  agent CLIs, `git` and a `dev`-writable `/workspace`, and the default
+  `bridge_command` (`crux substrate-bridge`) serves the in-actor bridge on
+  `$HIVE_SUBSTRATE_BRIDGE_PORT`, which the actor template sets from
+  `bridge_port`. Resolve the digest of the release you run and pin it:
+
+  ```shell
+  docker buildx imagetools inspect ghcr.io/hivecommons/hive-contributor:<tag> --format '{{.Manifest.Digest}}'
+  # sandbox.substrate.image: ghcr.io/hivecommons/hive-contributor@sha256:<digest>
+  ```
+
+  Use the tag of the hive release you deploy (`vX.Y.Z`) so the bridge and
+  the hive that drives it speak the same protocol.
 - **Egress**: hive writes its own `EgressPolicy` per actor (`github.com`,
   `api.github.com`, `allow_hosts`). Do **not** also configure Substrate's
   credential injection for GitHub: actors run credential-free and hive

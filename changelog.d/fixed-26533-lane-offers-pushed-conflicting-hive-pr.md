@@ -1,1 +1,0 @@
-- The shared rework lane now offers a hive-authored pull request that conflicts with its base even while its last push is still shown as "pushed", so a conflicting hive PR at 070 is no longer left for hours with no worker ([#26533](https://github.com/hivecommons/hive/issues/26533)).

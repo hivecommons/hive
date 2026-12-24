@@ -838,9 +838,22 @@ func cardSHAHoldReason(reason string, cfg *config.Config) bool {
 // cardBlockedReason says what a filtered blocked row waits on, from the
 // facts the enumeration recorded on it (setBlockedRowFacts).
 func cardBlockedReason(w github.RepoWorkIssue) string {
+	outsideReason, outsideBlocked := github.ParseBlockedOutsideEventReason(w.Reason)
 	switch {
 	case len(w.BlockedOn) > 0:
 		return "Blocked on " + strings.Join(w.BlockedOn, ", ") + "; check they are still open and moving."
+	case outsideBlocked:
+		// An outside event is nobody's turn, not the owner's: say so, and
+		// name the recheck date when the marker carries one — that is when
+		// the hive re-triages it (hivecommons/hive#26504).
+		line := "Waiting on an outside event"
+		if r := strings.TrimSpace(outsideReason); r != "" {
+			line += ": " + r
+		}
+		if !w.RecheckAfter.IsZero() {
+			return line + ". The hive rechecks it after " + w.RecheckAfter.UTC().Format(cardClockFormat) + "."
+		}
+		return line + "."
 	case !strings.EqualFold(strings.TrimSpace(w.Reason), cardFilteredBlockedNoFacts):
 		return w.Reason
 	case w.OpenBlockedBy > 0:

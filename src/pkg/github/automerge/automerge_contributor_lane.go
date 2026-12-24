@@ -1977,6 +1977,12 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		return AutoMergeSweepEvent{}, reason, err
 	}
 
+	// A base with no usable native queue may land the train's ready
+	// members as one train pull request instead (hivecommons/hive#26268).
+	if reason, err := c.tryTrainPullRequest(ctx, eval.pr); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
+
 	attempt := mergeAttempt{owner: owner, repo: repo, base: eval.pr.GetBase().GetRef(), number: number, head: headSHA, state: eval.pr.GetMergeableState(), method: method}
 	if refused := c.knownMergeRefusal(attempt); refused != "" {
 		return AutoMergeSweepEvent{}, refused, nil
@@ -1996,7 +2002,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		return effects.Result{Provenance: mergeResult.GetSHA()}, nil
 	})
 	if err != nil {
-		if reason, ok := mergeGateSkipReason(err); ok {
+		if reason, ok := c.mergeGateRefusalReason(ctx, owner, repo, number, headSHA, err); ok {
 			return AutoMergeSweepEvent{}, reason, nil
 		}
 		if c.requiredChecksExpected(attempt, err) {

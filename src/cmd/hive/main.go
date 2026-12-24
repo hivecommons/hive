@@ -878,6 +878,9 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	for _, warning := range config.ReviewHeadsWarnings(b.cfg) {
 		b.logger.Warn("review heads config", "issue", warning)
 	}
+	if msg := reviewOffVerdictConfigError(b.cfg); msg != "" {
+		b.logger.Warn("review config contradiction — owner action required", "issue", msg)
+	}
 	startupRepoTargetIssue := config.ValidateRepoTargets(b.cfg)
 	if startupRepoTargetIssue != nil {
 		b.logger.Warn("repo target misconfigured — owner action required",
@@ -977,7 +980,7 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 		// termination grace, and a cycle still evaluating PRs when the
 		// process is killed leaves no close record (hivecommons/hive#24638).
 		evalCancel()
-		b.preShutdownHooks.run()
+		b.preShutdownHooks.run(b.logger)
 		cancel()
 	}()
 	return true
@@ -1247,6 +1250,7 @@ func (b *boot) wireBootClosures() {
 			WebhookWake:             b.webhookWakeFunc(),
 			SweepNudge:              b.sweepNudgeFunc(),
 			BasePreparation:         b.basePreparationReader(),
+			MergeTrainStacks:        b.mergeTrainStackReader(),
 			ApplyWebhookItems:       b.applyWebhookItemsFunc(),
 			WebhookDelivery:         b.webhookDeliveryFunc(),
 			EvalLoop:                b.evalLoopStatusFunc(),
@@ -2553,6 +2557,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		return automerge.NativeMergeQueuePolicy{Enabled: q.Enabled, Repos: q.RepoSet(), Bases: q.BaseSet(),
 			SkipCurrentBaseGate: q.SkipCurrentBaseGate, ProbeTTL: q.EffectiveProbeTTL()}
 	}
+	autoMergeOpts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
+		t := b.cfg.AutoMerge.TrainPullRequest
+		return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(),
+			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
+	}
 	autoMergeOpts.IntegrationSelfAllowed = func() bool {
 		return b.cfg.AutoMerge.SelfAuthoredAutoMergeAllowed(b.cfg.ACMMLevel)
 	}
@@ -2666,6 +2675,10 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// of a contributor PR whose head would not replay onto the base
 	// (hivecommons/hive#15307), with RequestedBy naming it.
 	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(b.cfg) }
+	// hub.priority_items: the merge train orders by the classifier the
+	// hand-out lanes read. Resolved lazily, like ContributorNudge above:
+	// b.dashSrv is nil here, and PriorityItemClassifier is safe on nil.
+	autoMergeOpts.PriorityItems = func() *github.PriorityItemClassifier { return b.dashSrv.PriorityItemClassifier() }
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.
 	autoMergeOpts.HotspotRecorder = hotspotRecorder{store: hotspotStore()}
@@ -2959,6 +2972,9 @@ func (b *boot) bootDashboard() { b.bootDashboardWith(defaultBootDashboardDeps())
 // persistence enables injected; see bootDashboardDeps.
 func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv = deps.newServer(b.cfg.Dashboard.Port, b.cfg.Dashboard.AuthToken, b.logger)
+	// Report a contributor lane that requires a verdict review dispatch can
+	// never produce as a config error on load (hivecommons/hive#25484).
+	b.syncConfigContradictionAlerts()
 	// The dashboard server now exists, so the clanker-requested policy's
 	// mode-entry state and safety-limit seed can be reconciled for a client
 	// configured earlier in boot (#23935).
@@ -2970,7 +2986,12 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
-	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }})
+	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }, hub: func() config.HubConfig {
+		if b.cfg == nil {
+			return config.HubConfig{}
+		}
+		return b.cfg.Hub
+	}})
 	github.SetPriorityItemSource(func() (*github.PriorityItemClassifier, string) {
 		return b.dashSrv.PriorityItemClassifier(), b.cfg.Project.Org
 	})
@@ -4765,6 +4786,7 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 			b.logger.Info("github token client rebuilt after config reload")
 		}
 
+		b.syncConfigContradictionAlerts()
 		b.refreshDashboard()
 		return prevACMMLevel, nextACMMLevel
 	}
@@ -4772,7 +4794,13 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	config.SetSaveObserver(b.configWatcher.SkipNext)
 	// A save's own write is skipped above, so no reload republishes the
 	// sweeps' config copy after it; every successful save does it instead.
-	config.SetAfterSaveObserver(b.requestSweepConfigPublish)
+	// Every save also re-checks the config contradictions, so a dashboard or
+	// API save that creates or resolves one updates the banner at once
+	// (hivecommons/hive#25484).
+	config.SetAfterSaveObserver(func() {
+		b.requestSweepConfigPublish()
+		b.syncConfigContradictionAlerts()
+	})
 	b.dashSrv.SetSkipReloadFunc(b.configWatcher.SkipNext)
 	// A save that refuses to overwrite a file edited on disk asks for a
 	// reload, so the edit reaches memory even if no watch event arrived
@@ -5398,7 +5426,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 // bootLaunch starts the dashboard listener and Discord bot, writes the
 // hive_restart audit marker, marks the pod Ready, and launches the
 // persistent agents in the background.
-func (b *boot) bootLaunch() { b.bootLaunchWith(defaultBootLaunchDeps()) }
+func (b *boot) bootLaunch() { b.bootLaunchWith(defaultBootLaunchDeps(b.logger)) }
 
 func dashboardChatAllowedUsers(cfg *config.Config) []string {
 	if cfg == nil {
@@ -5883,6 +5911,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				Org:               b.cfg.Project.Org,
 				ProjectName:       b.cfg.Project.Name,
 				Description:       new(b.cfg.Project.Description),
+				Charter:           new(b.cfg.Project.Charter),
 				AIAuthor:          b.cfg.Project.AIAuthor,
 				AIAuthorEffective: b.cfg.EffectiveAIAuthor(),
 				StartedAt:         b.processStartedAt.UTC().Format(time.RFC3339),
@@ -6393,6 +6422,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						PrimaryRepo: b.cfg.Project.PrimaryRepo,
 						ProjectName: b.cfg.Project.Name,
 						Description: new(b.cfg.Project.Description),
+						// Same cheap config read as Description beside it, so
+						// even this minimal beat carries the charter rather
+						// than nil-ing the hub's stored value (#26148).
+						Charter: new(b.cfg.Project.Charter),
 						// Same verbatim-rebuild rule as the identity fields
 						// above: the tunnel state is two cheap reads, so even
 						// this minimal beat carries it rather than blanking it
@@ -7145,6 +7178,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					PrimaryRepo: b.cfg.Project.PrimaryRepo,
 					ProjectName: b.cfg.Project.Name,
 					Description: new(b.cfg.Project.Description),
+					Charter:     new(b.cfg.Project.Charter),
 					// The hub rebuilds the registry entry from each payload
 					// verbatim, so the fresh overlay carries the tunnel state
 					// too rather than blanking it (#24407).
@@ -7362,7 +7396,14 @@ func (b *boot) bootLanes() {
 // blocks on the governor ticker until the context is canceled. Its ticker
 // defers are real defers: it is the last call in main(), so they fire at
 // the same moment they always did.
-func (b *boot) runLoop() { b.runLoopWith(defaultRunLoopDeps()) }
+//
+// The guard attributes a panic in the loop the same way the background loops
+// are attributed (#26055): logged with the loop's name, then re-panicked, so
+// the process-death policy and runLoopWith's real defers are unchanged.
+func (b *boot) runLoop() {
+	defer recoverBackgroundLoop(b.logger, "governor-run-loop")
+	b.runLoopWith(defaultRunLoopDeps())
+}
 
 // runLoopWith is runLoop with its timers and per-tick IO injected; see
 // runLoopDeps.

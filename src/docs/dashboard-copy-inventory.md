@@ -51,6 +51,7 @@ The new hover, verbatim (title line omitted):
 | Other `decisionFor*` delegate / retry / close / resolve consequences (10 strings) | ⋯ menu hints | 112 | 66 | word budget in `TestStageTrackerDecisionForHumanMerge` |
 | `delegatedHumanMergeOutcome` rationale | "Let hive decide" outcome | 43 | 11 + fix line | `TestDelegatedDecisionReadyForHumanMergeAnswersWithMergeOptions` |
 | `StageTrackerLiveHolder.Name` / `stageTrackerLiveHolderDetail` (new, `stage_tracker_live_holder.go`; the live-holder hover on a held 070/072 row) | chevron tooltip, code-activity detail | — | ≈ 15 ("Live holder: @alice's scanner clanker, role scanner, instance …, holding since … (evidence: role-work-claim).") | `TestStageTrackerLiveHolderReadsRemediatingNotAuthorOwned` (no author-owned or waiting wording on a held row) |
+| `stageTrackerApplyLiveHolderIdentity` `stage_actor.why` (new, `stage_tracker_live_holder.go`; a held 070/072 row's actor names the live holder, not the PR author, [#25986](https://github.com/hivecommons/hive/issues/25986)) | chevron actor hover, issue rows riding the PR | 3 ("@author must act", the author's wait on a row somebody else works) | 6 ("@alice's scanner clanker is remediating it") | `TestStageTrackerLiveHolderIsTheChevronIdentityNotTheAuthor`, `TestStageTrackerApplyLiveHolderIdentity` |
 
 ## SPA builders (`static-src/js`)
 
@@ -59,6 +60,7 @@ The new hover, verbatim (title line omitted):
 | `stageTrackerDecisionPopHtml` (`tracker-actions.js`) | chip popover / chevron popover | question + blocker + N buttons + legend + meta + stage echo (≈ 384 on #15315) | question + 1 button + "More ⋯" + meta (≤ 40), Details collapsed | `TestStageTrackerDecisionPopoverContent` (≤ 40 visible words, no duplicate sentence, banned-jargon list, no `a.b.c` keys) |
 | `stageTrackerSayOnce` (new) | popover Details | — | — | same |
 | `stageTrackerStripItems` 090 chevron tip (`tracker-row-strip.js`) | chevron `title` / popover Details | word + reason + stage description + actor (≈ 70) | word + reason + actor (≈ 20) | `TestStageTrackerSentinelLane…` whyTip case |
+| `stageTrackerActorFaceLabel` (new, `tracker-row.js`; the chevron face's hover / accessible name) and the live-holder words of `STAGE_TRACKER_CLAIMANT_SOURCE` | chevron actor face `title`, chevron hover *Held by:* line | 3 ("Next move: clanker" on a face that showed the PR author) | 4 ("Remediating: @alice's scanner clanker"); evidence in words ("role-work claim", "worker presence", "live roster") | `stage_tracker_live_holder_face.test.js` via `TestStageTrackerLiveHolderFaceJS` |
 | `stageTrackerTooltip` author line | row tooltip | `@x (author/clanker, inferred)` | `@x (agent, inferred)`; duplicate lines dropped | `TestStageTrackerRows` |
 | `stageTrackerDCOCaveat` | confirm dialogs | 55 | 46 | `TestStageTrackerReauthor…` in `stage_tracker_row_actions_test.go` |
 | Confirm: Approve and let hive merge (lead) | dialog | 62 | 49 | same |
@@ -154,6 +156,19 @@ mapped at the display layer.
 | Go `humanizeStageReason` (`stage_tracker_caption.go`) | row caption, feed | *waiting for admission to final base preparation* / *preparing the current base; …* | *waiting for admission to the merge train* / *refreshing on the new base; …* | `TestBasePreparationCaptionNeverAdvertisesReady` |
 | Go `stageTrackerPreparation` (`stage_tracker_preparation.go`) | queue `message`, ticket `detail` | *Preparation unknown: …* / *No recorded preparation tickets* / *Head changed; current preparation unverified* | *Merge train unknown: …* / *No recorded merge-train tickets* / *Head changed; current ticket not yet confirmed* | `TestStageTrackerPreparationLifecycle`, `TestStageTrackerPreparationRendering` |
 
+## Merge train stacks on the Merge queue popover (hivecommons/hive#26342)
+
+The stack's running totals lived only in the log; the popover now carries
+them, one block per base, beside the trains (`stageTrackerQueuePopHtml`
+draws them from `GET /api/stage-tracker`'s `merge_train_stacks`, which
+projects the same durable ledgers the lanes write —
+`stage_tracker_merge_train_stack.go`).
+
+| Builder | Reaches | Before | After | Held by |
+|---|---|---|---|---|
+| `stageTrackerTrainStacksPopHtml` (`tracker-queue.js`) | Merge queue popover | — (log lines only) | heading *(merge sign) repo → base · merge train stack · stacking off · checks: build, test · paused: why*; one row per ref *1. #42 · hive-train/main/9/1 · required checks passed, merges when the ones ahead have merged* / *waiting for required check build* / *required checks running*; foot *6 members merged in 4 CI cycles (1.5 per cycle; one at a time: 1) · 10 refs built · 3 wasted · 1 members ejected · 0 heads pushed to stacked pull requests (must stay 0; one at a time: at least one refresh head per merged pull request)* | `TestStageTrackerMergeTrainStacksProjectsLedgerWithSettings`, `TestStageTrackerMergeTrainStacksOptedOutAndPaused` |
+| `stageTrackerQueueSync` stack count (`tracker-queue.js`) | Merge queue chip, chip hover | — | *2 · 1 stack* after the train-PR count, *0 · 1 stack* with no train (the separator is unconditional — without it the count glued to the train digits as *01 stack*); hover adds *· 1 base tested as a stack*; the chip stays visible with no train while a base is tested as a stack | `TestStageTrackerMergeQueueChipNode` (the four-argument wiring; the count string itself has no test) |
+
 ## Contribute page model label (hivecommons/hive#25990)
 
 The Contribute page's fleet card, run history and both Live Activity views
@@ -219,3 +234,27 @@ Left for a follow-up under the same issue: the ⋯ decision consequences and
 |---|---|---:|---|
 | `stageTrackerRowSay` with `STAGE_TRACKER_ROW_SAY_NEW` (`tracker-motion.js`) | a visually hidden `.ham-row-say` word on a row that just arrived, removed when its flash ends; screen readers only, nothing visible | *new* (1) | `TestStageTrackerRowMovementWiring`, `stage_tracker_row_movement.test.js` |
 | `stageTrackerRowSay` with `STAGE_TRACKER_ROW_SAY_GONE` | the same hidden word on a row held before it leaves the list | *removed* (1) | same |
+
+## The Simple row view (hivecommons/hive#26567)
+
+The Activity Monitor opens in a **Simple** view (a per-browser choice,
+`hive.tracker.view`; hub default in ⚙ → Rows). A row is one lit chevron with
+at most one short fact, one pill at most, and an age; the Detailed row sits
+behind the history icon's expander. The server settles the row
+(`stageTrackerResolveRow` → the `simple` payload) and the renderer derives
+nothing.
+
+| Builder | Reaches | Words | Held by |
+|---|---|---:|---|
+| Go `stageTrackerResolveRow` → `StageTrackerSimple` (`stage_tracker_consistency.go`; the `simple` payload per row) | every Simple-row word below, via the chevron word, fact, marker and `why` | column name (≤ 3) + at most one fact: *conflicts*, *red*, *passed*, *12/14* (1) | `TestStageTrackerResolveRow`, `TestStageTrackerResolveRowCoversEveryState` |
+| Go `simpleSignOffQuestion` / `simpleOfflineQuestion` (same file) | the `why` behind a needs-decision row whose verdict recorded no question of its own | 7 / 10 | — (the resolver's paths run under `TestStageTrackerResolveRowCoversEveryState`; no test asserts the words) |
+| Go `unparkedIssueApproval` (`stage_tracker_consistency.go`) | the reply and row result when Approve lands on an issue that needs a person but wears no parking label | *go with the recommendation* (4) | rides `handleUnparkedIssueDirection`, covered by `TestRepoItemDecisionDirectionOnUnparkedIssueIsRecorded` for a typed direction; the Approve fallback itself has no test |
+| `stageTrackerSimpleWords` + `STAGE_TRACKER_SIMPLE_COLUMNS` / `STAGE_TRACKER_SIMPLE_WORDS` (`tracker-row-simple.js`) | the lit chevron's word: the column, or the merge-queue word that says more (*Soaking · 4m left*, *Merging*, *Merged*), plus at most one fact | ≤ 5 | `stage_tracker_simple_view.test.js` (*a row that needs nothing…*, *the merge queue may carry one fact…*) |
+| `stageTrackerWorkLine` / `stageTrackerWorkMarkHtml` (`tracker-work-mark.js`) | the hover of the lit PR in progress chevron and of its mark, both views | one line: *Working on it now: sam (clanker), for 1h. Last push 27h ago.* / *No one is working on this. Last push 27h ago.* / *Held by sam (clanker) for 35h with no push.*; *Draft.* leads on a draft nobody works on | `stage_tracker_work_mark.test.js` (*the lit PR in progress chevron names who is on it, or that nobody is*) |
+| `stageTrackerSimpleMarkerHtml` + `STAGE_TRACKER_SIMPLE_MARKERS` / `STAGE_TRACKER_SIMPLE_DECISION_WORD` | the row's only pill and only two buttons, which come and go together: *On hold*, *Blocked* (plain markers, no buttons) / *Needs decision* + *Approve* + *Let hive decide* | 2 + 1 + 3 | same (*Needs decision and its two buttons come together or not at all*) |
+| `stageTrackerSimpleClip` (`STAGE_TRACKER_SIMPLE_WHY_MAX`) | the pill's tooltip: the server's `why`, whitespace-collapsed, leading attribution stripped, clipped at 90 characters | ≤ 90 characters | same (*Needs decision and its two buttons…* asserts the stripped `why` in the tooltip `title`) |
+| `stageTrackerSimpleAge` | the age at the row's end and its tooltip: *3d* + *issue opened 2026-12-20* / *PR first commit …* / *PR opened …* | 1 + ≤ 4 | same (*age: the issue, the first commit, or when the PR was opened*) |
+| `stageTrackerSimpleRows` train header | one line above each run of merge-train members: *Merge train · 12 PRs · front #26031* | ≤ 8 | same (*a merge train is one header line over members with no pill*) |
+| `stageTrackerSimpleToastLine` + `STAGE_TRACKER_SIMPLE_OUTCOMES` | the toast after a button runs: one line *crux#299: approved*, the long text behind a *details* expander, never a status code | ≤ 8 | same (*toasts are one line and never a status code*) |
+| `hamView` / `stageTrackerSimpleSyncToolbar` / `stageTrackerSimpleSettingsHtml` | the toolbar's **Simple** / **Detailed** buttons, the default sort word *Oldest first*, and ⚙ → Rows *Default view* (Simple / Detailed) | 1 each + 2 | the view choice by the same test (*Simple is the default; the browser choice wins over the hub default*); the settings markup itself has no test |
+| `stageTrackerSimpleDetailHtml` | the expander's own words: the `why` and *In this stage for 4m* above the unchanged Detailed row | ≤ why + 5 | same (*everything else is behind the expander*) |

@@ -182,6 +182,9 @@ func stageTrackerBlockedOnPR(it *StageTrackerItem, body, reason string, baseURL 
 		if stageTrackerBlockedOwner(it, reason) {
 			return
 		}
+		if stageTrackerBlockedOutside(it, body, reason) {
+			return
+		}
 		stageTrackerBlockedOnIssue(it, body, reason)
 		return
 	}
@@ -310,6 +313,15 @@ func stageTrackerModifiers(labels []string, hiveID string, rec stagelabels.Recor
 	}
 	return shown, deferred
 }
+
+// reviewOffHeldCaption is the held-row wording for contributor-lane:review-off:
+// the lane requires a verdict while review dispatch is off, a configuration
+// contradiction rather than ordinary review wait, so the row names it and the
+// one-line fix the dashboard's config-error banner gives (hivecommons/hive#25484).
+const reviewOffHeldCaption = "waiting for a review that is switched off: " + reviewOffConfigFix
+
+// reviewOffConfigFix is the one-line remedy for the review-off contradiction.
+const reviewOffConfigFix = "set review.require_approval: true, or auto_merge.contributor_lane.require_reviewer_verdict: false"
 
 // noVerdictClause is the bare no-verdict clause; stageTrackerCaption swaps
 // in "awaiting review of head <sha7>" when the item's head is known.
@@ -440,7 +452,7 @@ func humanizeStageReason(reason string) string {
 	case "contributor-lane:no-verdict":
 		return noVerdictClause
 	case stageengineprstage.ContributorLaneReasonReviewOff:
-		return "needs a reviewer verdict, but this hive's review swarm is off, so none will be requested"
+		return reviewOffHeldCaption
 	case "contributor-lane:no-claim":
 		return "no verified claim links this PR to an issue"
 	case "contributor-lane:claim-tier-untrusted":

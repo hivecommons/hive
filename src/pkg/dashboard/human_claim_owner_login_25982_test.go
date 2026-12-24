@@ -294,7 +294,12 @@ func TestPreemptIssueCoveredByHandPR_ReleasesSessionUnderTheAuthorsLogin(t *test
 	if n := hub.PreemptIssueCoveredByPR("myorg/repo1", 25951, 25964, humanClaimOwner); n != 0 {
 		t.Fatalf("the session's own PR released %d sessions, want 0", n)
 	}
-	// The owner's hand-opened PR under the same login releases it.
+	// The owner's hand-opened PR under the same login releases it, even when
+	// the hive granted the session the pull-request open (#26375): the grant
+	// says the session may open a PR, not that this one is its own.
+	if allowed, reason := hub.askPROpenPermission(session, "myorg/repo1", 25951, time.Now()); !allowed {
+		t.Fatalf("ask refused: %q", reason)
+	}
 	if n := hub.PreemptIssueCoveredByHandPR("myorg/repo1", 25951, 25957, humanClaimOwner); n != 1 {
 		t.Fatalf("the owner's hand-opened PR released %d sessions, want 1", n)
 	}

@@ -29,6 +29,29 @@ import (
 // the "author-owned" 072 shape; holder installs the live evidence.
 func liveHolderFixture(t *testing.T, now time.Time, number, stage int, adoptBlocked bool, holder func(*Server)) (*Server, *stagelabels.Store, *StatusPayload) {
 	t.Helper()
+	return liveHolderFixtureBy(t, now, liveHolderFixtureAuthor, number, stage, adoptBlocked, holder)
+}
+
+// liveHolderFixtureAuthor is the fixture PR's default author: the same login
+// the holders below work under, as in the rows #25460 measured.
+const liveHolderFixtureAuthor = "clubanderson"
+
+// liveHolderFixtureBy is liveHolderFixture with the PR's author named, so a
+// row can be held by a worker under a different login than its author
+// (hivecommons/hive#25986).
+func liveHolderFixtureBy(t *testing.T, now time.Time, author string, number, stage int, adoptBlocked bool, holder func(*Server)) (*Server, *stagelabels.Store, *StatusPayload) {
+	t.Helper()
+	return liveHolderFixtureAuthored(t, now, author, "author/clanker", number, stage, adoptBlocked, holder)
+}
+
+// liveHolderFixtureAuthored is liveHolderFixtureBy with the PR's author
+// label named too, so a row can be human-authored (author/human) while a
+// clanker holder works it — the shape the #25989 review asked about, where
+// the row keeps its Needs-human count and its human ask must keep its
+// owner. extraLabels ride the PR (e.g. "needs-human" to pin the ask on the
+// row whatever its CI activity says).
+func liveHolderFixtureAuthored(t *testing.T, now time.Time, author, authorLabel string, number, stage int, adoptBlocked bool, holder func(*Server), extraLabels ...string) (*Server, *stagelabels.Store, *StatusPayload) {
+	t.Helper()
 	s := newTestServer()
 	clock := now
 	store := stagelabels.NewStore("", func() time.Time { return clock })
@@ -51,11 +74,12 @@ func liveHolderFixture(t *testing.T, now time.Time, number, stage int, adoptBloc
 	clock = now
 	status := minimalPayload()
 	status.HiveID = "hive"
+	labels := append([]string{stageByNumber(stage).Label(), authorLabel, "role/contributor"}, extraLabels...)
 	status.Repos = []FrontendRepo{{
 		Name: "hive", Full: "hivecommons/hive",
 		OpenPrs: []any{FrontendPR{PullRequest: github.PullRequest{
-			Number: number, Title: "Reclassify work", Author: "clubanderson", HeadSHA: "feed",
-			Labels: []string{stageByNumber(stage).Label(), "author/clanker", "role/contributor"},
+			Number: number, Title: "Reclassify work", Author: author, HeadSHA: "feed",
+			Labels: labels,
 		}}},
 	}}
 	s.UpdateStatus(status)

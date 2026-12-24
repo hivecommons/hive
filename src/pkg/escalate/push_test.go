@@ -198,3 +198,27 @@ func TestParseRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+func TestNtfyActionButtonOnlyOpensALink(t *testing.T) {
+	for _, tc := range []struct{ link, want string }{
+		{"https://github.com/o/r/pull/1", `[{"action":"view","label":"Open on GitHub","url":"https://github.com/o/r/pull/1"}]`},
+		{"https://hive.example/runs/42", `[{"action":"view","label":"Open dashboard","url":"https://hive.example/runs/42"}]`},
+		{"", ""},
+		{"/runs/42", ""},
+		{"javascript:alert(1)", ""},
+		{"https://%zz", ""},
+	} {
+		var got string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("Actions")
+		}))
+		err := (&NtfySink{URL: srv.URL}).Deliver(context.Background(), Event{Severity: SeverityPage, Title: "t", Link: tc.link})
+		srv.Close()
+		if err != nil {
+			t.Fatalf("link %q: %v", tc.link, err)
+		}
+		if got != tc.want {
+			t.Errorf("link %q: Actions = %q, want %q", tc.link, got, tc.want)
+		}
+	}
+}

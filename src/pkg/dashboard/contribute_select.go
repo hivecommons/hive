@@ -114,7 +114,11 @@ const (
 	// listed and granted) but the role has no work lane a Clanker can be handed,
 	// so there is nothing to assign. Distinct from no_matching_work: the answer
 	// is about the ROLE, not the current queue, and the Message names the
-	// reason (clanker_role_lanes.go). hivecommons/hive#25060.
+	// reason (clanker_role_lanes.go). hivecommons/hive#25060. Since #26207 it
+	// also answers a producer role with no work lane ("nothing due"), and
+	// coverage counts it as idle like no_matching_work (idleRunKey): the hub
+	// will never hand such a relay anything, so it must not keep a
+	// contributor_first lane covered while it stays connected.
 	taskUnavailableRoleNoLane = "agent_role_no_work_lane"
 	// taskUnavailableFailureStreak (kubestellar/hive#6450): this identity's last
 	// contributorFailureStreakThreshold assignments each failed within
@@ -610,6 +614,15 @@ func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) (handed *WS
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg
 	}
+	// hivecommons/hive#26207: a producer role with no work lane has nothing
+	// due from either queue. It is answered here, before the selection lock
+	// and the board scan, and is never offered issue or fix work.
+	if msg := h.producerNothingDueGate(c); msg != nil {
+		return msg
+	}
+	if c != nil && c.selectionCancelled.Load() {
+		return nil
+	}
 	// hivecommons/hive#26131: Drain mode holds producers. A relay whose role
 	// is `produces` is handed nothing, issue or rework, until it ends.
 	if msg := h.producerDrainGate(c); msg != nil {
@@ -881,11 +894,15 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// claim — the scoped-token mint and the push-permission lookup — run AFTER
 	// the unlock below (hivecommons/hive#7775). They used to run inside this
 	// section, which serialized every contributor's `ready` behind one
-	// contributor's GitHub latency; and because handleReady runs on the
-	// connection's read goroutine, a contributor queued behind a few slow
-	// selections stopped reading the hub's pongs, was hung up on by the
-	// heartbeat loop, and then had an assignment committed to its dead socket.
-	// The claim itself (currentTask, the lease, the rate-window slot) IS the
+	// contributor's GitHub latency; and before #26207, when handleReady still
+	// ran on the connection's read goroutine, a contributor queued behind a
+	// few slow selections stopped reading the hub's pongs, was hung up on by
+	// the heartbeat loop, and then had an assignment committed to its dead
+	// socket. Selection now runs on the connection's worker (ws_inbox.go)
+	// with the read loop left free for liveness frames, and the
+	// selectionCancelled check below gives the lock straight back when the
+	// socket dies while its request waits. The claim itself (currentTask, the
+	// lease, the rate-window slot) IS the
 	// reservation other selections see, so it can safely be decorated unlocked
 	// and rolled back if the decoration fails.
 	h.selectMu.Lock()
@@ -897,6 +914,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 	}
 	defer unlock()
+
+	// hivecommons/hive#26207: this connection closed while its request waited
+	// for the lock. Give the lock straight back instead of scanning the board
+	// for a socket nobody reads; nothing has been claimed yet.
+	if c != nil && c.selectionCancelled.Load() {
+		return nil
+	}
 
 	if h.server == nil {
 		// No server reference — the hub cannot read status or config, so there is
@@ -2112,6 +2136,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	gateCtx, gateCancel := context.WithTimeout(context.Background(), assignGatePassBudget)
 	defer gateCancel()
 	chosenIdx := -1
+	// chosenDraft is the ended hive task's draft that covers the chosen
+	// issue, when there is one (hivecommons/hive#26549).
+	var chosenDraft *unfinishedDraft
 	noGitHubClient := false
 	// The hive's one priority-items classifier, for the round-robin: a
 	// priority item is never kept for another contributor's turn.
@@ -2138,8 +2165,29 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		reason, err := h.assignGateRefusal(gateCtx, cand.repoFull, cand.number, cand.ref)
 		if err == nil && reason == "" {
-			chosenIdx = i
-			break
+			// An ended hive task's draft is unfinished work, not fresh work
+			// (hivecommons/hive#26549): tell the worker to finish it, or
+			// do not hand the issue out. Nothing is committed yet, so a
+			// refusal needs no rollback.
+			draft, draftVerdict, draftErr := h.unfinishedDraftFor(gateCtx, cand.repoFull, cand.number, cand.forge, ownUsername, time.Now())
+			if draftErr == nil && draftVerdict == unfinishedDraftCannotPush {
+				// This relay only: other relays are still offered the issue.
+				h.bookReclaimCooldown(identityOf(c), cand.ref.Key())
+				filtered[filterReclaimCooldown]++
+				h.logger.Info("[contribute-ws] skip: the issue's unfinished draft is on a branch this relay cannot push to",
+					"repo", cand.repoFull, "number", cand.number, "pr", draft.Number)
+				continue
+			}
+			if draftErr == nil && draftVerdict != unfinishedDraftFresh {
+				chosenIdx = i
+				chosenDraft = draft
+				break
+			}
+			if draftErr != nil {
+				err = draftErr
+			} else {
+				reason = unfinishedDraftFreshReason(*draft)
+			}
 		}
 		if errors.Is(err, ghpkg.ErrNoGitHubClient) {
 			noGitHubClient = true
@@ -2559,6 +2607,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	hints.UnparkDecision = chosen.unparkDecision
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, canPush, guide, hints)
+	if chosenDraft != nil {
+		prompt += unfinishedDraftPromptSection(chosen.repoFull, *chosenDraft)
+	}
 	if chosen.bundle != nil {
 		prompt += bundleTaskPromptSection(chosen.repoFull, chosen.number, *chosen.bundle)
 	}

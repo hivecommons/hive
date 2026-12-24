@@ -293,7 +293,7 @@ func (c *Client) reparkDecisionRefusal(ctx context.Context, repo string, number 
 	if !ok {
 		return "", false, false, nil
 	}
-	if hasNewerDifferentDecisionCommand(comments, at, decision) {
+	if c.hasNewerDifferentDecisionCommand(comments, at, decision) {
 		return "", false, true, nil
 	}
 	return fmt.Sprintf("a maintainer already decided on %s#%d (recorded by Hive: %q) and `%s` is applied; "+
@@ -372,11 +372,20 @@ func (c *Client) lastRecordedUnparkDecision(comments []*gh.IssueComment) (decisi
 }
 
 // hasNewerDifferentDecisionCommand reports whether a `/hive decision` whose
-// text differs from recorded was posted after the recorded reply.
-func hasNewerDifferentDecisionCommand(comments []*gh.IssueComment, after time.Time, recorded string) bool {
+// text differs from recorded was posted after the recorded reply, or the
+// direction was explicitly withdrawn after it (hivecommons/hive#26503):
+// either way the recorded decision no longer stands, so a park asking for a
+// decision goes through.
+func (c *Client) hasNewerDifferentDecisionCommand(comments []*gh.IssueComment, after time.Time, recorded string) bool {
 	for _, cm := range comments {
 		if cm == nil || !cm.GetCreatedAt().Time.After(after) {
 			continue
+		}
+		// A withdrawal counts only from a human maintainer, as the
+		// standing-direction reader requires. The decision-command branch
+		// below is unchanged and does not check the author.
+		if c.humanMaintainerComment(cm.GetUser(), cm.GetAuthorAssociation()) && directionWithdrawalComment(cm.GetBody()) {
+			return true
 		}
 		cmd, ok := parseUnparkCommand(cm.GetBody())
 		if !ok || cmd.Kind != unparkCommandDecision {

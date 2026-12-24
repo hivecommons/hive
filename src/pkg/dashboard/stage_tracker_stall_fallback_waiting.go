@@ -1,10 +1,12 @@
 package dashboard
 
 import (
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/escalation"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // stallFallbackAlreadyAsksPerson reports a tracker row the needs-human stall
@@ -50,4 +52,23 @@ func stallFallbackWaitsOnActiveCI(it StageTrackerItem, reason string, now time.T
 		return false
 	}
 	return now.Sub(*a.Since) <= trackerCheckStuckAfter()
+}
+
+// stallFallbackAnsweredByApproval reports whether a person approved the row's
+// current head after it had already stalled on class: asking again for the
+// same reason on the same head would undo their answer
+// (hivecommons/hive#26560). A reason first seen after the approval is a new
+// question and still escalates, as does any reason on a new head.
+func (s *Server) stallFallbackAnsweredByApproval(it StageTrackerItem, rec stagelabels.Record, class string) bool {
+	org := ""
+	if s.deps != nil && s.deps.Config != nil {
+		org = s.deps.Config.Project.Org
+	}
+	approval, ok := decisionAnswerLookup(org)(it.Repo, it.Number, it.Head)
+	if !ok || !approval.IsApproval() {
+		return false
+	}
+	return slices.ContainsFunc(rec.History, func(hop stagelabels.Hop) bool {
+		return stagelabels.ReasonClass(hop.Reason) == class && (hop.Head == "" || hop.Head == it.Head) && !hop.At.After(approval.RecordedAt)
+	})
 }
