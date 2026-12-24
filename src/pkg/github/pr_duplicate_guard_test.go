@@ -1086,3 +1086,125 @@ func TestCloseSupersededAtCreateFailures(t *testing.T) {
 		})
 	}
 }
+
+// raceCreateServer is a GitHub stand-in for the create race: it serves the
+// lookups createPR makes (per-head PRs, head commit trees, the open and
+// closed PR lists, the issue) and, on POST /pulls, adds the created PR to the
+// open list the way GitHub would, so a later check sees it. Every per-head
+// lookup is slowed down to widen the check-then-create window: without the
+// per-repository create lock, two concurrent callers both sit in their checks
+// while the other's PR does not exist yet, and both create.
+type raceCreateServer struct {
+	mu      sync.Mutex
+	created int
+	open    []map[string]any
+}
+
+func (s *raceCreateServer) start(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		enc := func(v any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(v)
+		}
+		path := r.URL.Path
+		switch {
+		case r.Method == "GET" && strings.HasSuffix(path, "/comments"):
+			fmt.Fprint(w, `[]`)
+		case r.Method == "POST" && strings.HasSuffix(path, "/comments"):
+			fmt.Fprint(w, `{"id":1}`)
+		case r.Method == "GET" && strings.HasSuffix(path, "/pulls") && r.URL.Query().Get("head") != "":
+			time.Sleep(150 * time.Millisecond)
+			fmt.Fprint(w, `[]`)
+		case r.Method == "GET" && strings.HasSuffix(path, "/pulls"):
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if r.URL.Query().Get("state") == "closed" {
+				fmt.Fprint(w, `[]`)
+				return
+			}
+			enc(s.open)
+		case r.Method == "POST" && strings.HasSuffix(path, "/pulls"):
+			var req struct{ Title, Head, Base, Body string }
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			s.mu.Lock()
+			s.created++
+			num := 100 + s.created
+			pr := map[string]any{
+				"number": num, "title": req.Title, "body": req.Body,
+				"html_url": fmt.Sprintf("https://github.com/o/r/pull/%d", num),
+				"head":     map[string]any{"ref": req.Head, "sha": "sha-" + req.Head},
+				"base":     map[string]any{"ref": req.Base},
+				"user":     map[string]any{"login": "hive[bot]"},
+			}
+			s.open = append(s.open, pr)
+			s.mu.Unlock()
+			enc(pr)
+		case r.Method == "GET" && strings.Contains(path, "/git/ref/heads/"):
+			head := strings.TrimPrefix(path, "/repos/o/r/git/ref/heads/")
+			enc(map[string]any{"ref": "refs/heads/" + head, "object": map[string]any{"sha": "sha-" + head}})
+		case r.Method == "GET" && strings.Contains(path, "/git/commits/"):
+			sha := path[strings.LastIndex(path, "/")+1:]
+			enc(map[string]any{"sha": sha, "tree": map[string]any{"sha": "tree-" + sha}})
+		case r.Method == "GET" && strings.Contains(path, "/issues/"):
+			enc(map[string]any{"number": 42, "state": "open"})
+		case r.Method == "GET" && path == "/repos/o/r":
+			enc(map[string]any{"name": "r", "default_branch": "main"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// hivecommons/hive#26367: the dedupe checks and the create are one step.
+// createPR is reachable from the request-file watcher, the agent-runtime
+// callback server and the publishing passes, so two of them can run
+// concurrently in one hive; both used to pass the checks — the other's PR did
+// not exist yet — and both opened, which is the duplicate pair the checks
+// exist to prevent. The per-repository create lock serialises them: one
+// request opens the PR, the other is redirected to it.
+func TestCreatePR_ConcurrentSameIssueRequestsOpenOnePR(t *testing.T) {
+	s := &raceCreateServer{}
+	srv := s.start(t)
+	c := NewClientForTest(srv.URL, "o", nil, prTestLogger())
+	c.SetAppBotLogin("hive[bot]")
+
+	const workers = 2
+	var wg sync.WaitGroup
+	results := make([]CreatePRResult, workers)
+	errs := make([]error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			head := fmt.Sprintf("fix-%d", i)
+			results[i], errs[i] = c.CreatePR(context.Background(), "o/r", head, "main", "fix: the thing", "Closes #42")
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("CreatePR %d: %v", i, err)
+		}
+	}
+	s.mu.Lock()
+	created := s.created
+	s.mu.Unlock()
+	if created != 1 {
+		t.Fatalf("%d PRs created, want 1: the check and the create must be one step", created)
+	}
+	opened, redirected := 0, 0
+	for _, res := range results {
+		if res.IsDuplicate() || res.AlreadyExisted {
+			redirected++
+		} else {
+			opened++
+		}
+	}
+	if opened != 1 || redirected != 1 {
+		t.Fatalf("%d requests opened and %d were redirected, want 1 and 1", opened, redirected)
+	}
+}
