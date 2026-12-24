@@ -651,7 +651,8 @@ release `outcome: "not_writable"` with what the head still owes as the
 owed>` outcome-file line, which the prompt asks for after at most one marker
 comment `<!-- hive:rework-not-writable head=SHA -->` per head, into that
 release); a release carrying the older `reason: not_writable` spelling on a
-`completed` or `failed` outcome withholds the head at once the same way.
+`completed` or `failed` outcome withholds the head at once the same way, under
+`no_progress` rather than the outcome spelling's `pr_no_work_needed`.
 
 Two release outcomes say that no push is coming for a pull request, and the
 hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
@@ -871,8 +872,8 @@ registry. The contract that client implements, for every role's lane
 4. **Release.** The holder releases explicitly on success, failure and
    abort, so the item is immediately offerable again — except a rework head
    the lane has given up on: after the no-progress bound above, or one
-   `not_writable` release, the head is withheld as `no_progress` and a claim
-   of it answers `not_in_lane` until the head moves.
+   release with `reason: not_writable`, the head is withheld as `no_progress`
+   and a claim of it answers `not_in_lane` until the head moves.
 5. **Timeout.** The claim is a lease: renewed by the holder's heartbeat at a
    third of the TTL the hub granted, and when the holder disappears the
    lease lapses and ANY runner may take the item. On the review lane a dead
