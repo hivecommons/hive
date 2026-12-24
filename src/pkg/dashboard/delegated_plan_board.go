@@ -195,19 +195,8 @@ func (s *Server) delegatedBoardPRInput(repoFull string, row ghpkg.PullRequest, r
 
 	in.DiffEmpty = row.DiffSizeKnown && row.DiffChangedFiles == 0 && row.DiffAdditions == 0 && row.DiffDeletions == 0
 	in.Conflicting = strings.EqualFold(row.MergeableState, "dirty") || row.Mergeable == ghpkg.MergeableNo
-	checksKnown := true
-	switch {
-	case len(row.FailingChecks) > 0:
-		in.RedChecks = append([]string(nil), row.FailingChecks...)
-	case row.CIStatus == "success":
-		in.CIGreen = true
-	case row.CIStatus == "pending" || row.CIChecksRunning:
-		in.CIPending = true
-	case row.CIStatus == "failure":
-		// Red, with no check named.
-	default:
-		checksKnown = false
-	}
+	ci, checksKnown := delegatedBoardCI(row)
+	in.CIGreen, in.CIPending, in.RedChecks = ci.green, ci.pending, ci.red
 	in.ForkGuardChecks = s.delegatedForkGuard(repoFull, row.Number, in.HeadSHA, push.Fork, in.RedChecks)
 	in.SentinelReason = s.delegatedSentinelReason(repoFull, row.Number, in.HeadSHA, req.SentinelReason)
 	if in.Question != "" {
@@ -231,6 +220,30 @@ func (s *Server) delegatedBoardPRInput(repoFull string, row ghpkg.PullRequest, r
 		}
 	}
 	return unread
+}
+
+// delegatedBoardCI is delegatedHeadCIOf from the board's row, and whether the
+// row knows its checks at all. A row whose every failing check is one
+// needs-human alone keeps red has no CI failure: its status reads "failure"
+// only because of that check, so it is pending while checks run and green
+// otherwise.
+func delegatedBoardCI(row ghpkg.PullRequest) (delegatedHeadCIState, bool) {
+	red := ghpkg.WithoutHeldPolicyChecks(row.Labels, row.FailingChecks)
+	heldOnly := len(row.FailingChecks) > 0 && len(red) == 0
+	switch {
+	case len(red) > 0:
+		return delegatedHeadCIState{red: append([]string(nil), red...)}, true
+	case row.CIStatus == "success":
+		return delegatedHeadCIState{green: true}, true
+	case row.CIStatus == "pending" || row.CIChecksRunning:
+		return delegatedHeadCIState{pending: true}, true
+	case heldOnly:
+		return delegatedHeadCIState{green: true}, true
+	case row.CIStatus == "failure":
+		// Red, with no check named.
+		return delegatedHeadCIState{}, true
+	}
+	return delegatedHeadCIState{}, false
 }
 
 // delegatedBoardCompeting is delegatedCompeting from the board: the open PRs

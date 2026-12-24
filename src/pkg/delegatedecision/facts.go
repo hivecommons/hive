@@ -203,6 +203,16 @@ func (in Input) Facts() []Fact {
 	if r := strings.TrimSpace(in.RecommendedOption); r != "" {
 		add("Recommended option", r, FactInfo)
 	}
+	if c := strings.TrimSpace(in.ConflictingRecommendation); c != "" {
+		add("Recommendation conflict", c, FactBlocks)
+	}
+	if len(in.RecommendedOptionClosedPRs) > 0 {
+		verb := "is"
+		if len(in.RecommendedOptionClosedPRs) > 1 {
+			verb = "are"
+		}
+		add("Closed PRs", "the recommended option names "+refList(in.RecommendedOptionClosedPRs)+", which "+verb+" closed", FactInfo)
+	}
 	return out
 }
 

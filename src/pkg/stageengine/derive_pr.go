@@ -326,7 +326,7 @@ func passDecision(verdict stageVerdict, role stagelabels.Role, obs stageObservat
 		obs.Reason = autoMergeReasonHumanChangesRequested
 		human = nil
 	}
-	if !verdict.Terminal && !pass.AdoptionLive && pass.ForkEscalationReason != "" && verdict.Stage == stagelabels.ReturnedToContributor {
+	if !pass.AdoptionLive && pass.ForkEscalationReason != "" && ForkEscalationApplies(verdict, true) {
 		verdict.Stage = stagelabels.NeedsDecision
 		verdict.Rank = stageRankOwned
 		obs.Reason = pass.ForkEscalationReason
@@ -441,6 +441,23 @@ func passDecision(verdict stageVerdict, role stagelabels.Role, obs stageObservat
 // the pass; the next owned opinion is what re-evaluates it.
 func HoldsEscalation(v stageVerdict) bool {
 	return !v.Terminal && v.Rank != stageRankNone && v.Rank < stageRankOwned && v.Stage != stagelabels.None && v.Stage != stagelabels.NeedsDecision && !v.Stage.YieldsToAdoption()
+}
+
+// ForkEscalationApplies reports whether the refusal to re-home a fork PR
+// decides the stage v reads. At 072 it always may. A head already parked on
+// the refusal (parked) also keeps it on 085 and on every stage before the
+// merge gate. An opinion at or past the gate (080, 090, 095, 100) means
+// nothing is left for the author to fix, so the lane's own stage stands; a
+// weak one is still held by HoldsEscalation. The stage pass and derivePR
+// both use this rule, so they cannot answer differently for one head.
+func ForkEscalationApplies(v stageVerdict, parked bool) bool {
+	if v.Terminal {
+		return false
+	}
+	if v.Stage == stagelabels.ReturnedToContributor {
+		return true
+	}
+	return parked && (v.Stage == stagelabels.NeedsDecision || v.Stage.YieldsToAdoption())
 }
 
 // decisionFrom renders ResolveStage's answer as a Decision. The recorded

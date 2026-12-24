@@ -148,6 +148,16 @@ func competingOptionsDecision(in Input) (Decision, bool) {
 				len(in.Options), strings.Join(labels, ", ")),
 		}, true
 	}
+	if conflict := strings.TrimSpace(in.ConflictingRecommendation); conflict != "" {
+		// A person with write access recommended differently after the
+		// text the recommendation was read from: the thread moved past it,
+		// and picking either side is a person's call, not the delegate's.
+		return Decision{
+			Verdict: VerdictRefused, Rule: RuleCompetingOptions, KeepsPark: true,
+			Text:      "choose one of #" + strconv.Itoa(in.Number) + "'s options with Give direction",
+			Rationale: conflict + "; the hive does not pick between them for you",
+		}, true
+	}
 	chosen, ok := recommendedChoice(in)
 	if !ok {
 		return competingOptionsRefusal(in, labels), true

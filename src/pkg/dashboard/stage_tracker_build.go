@@ -263,8 +263,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		personRefused := hasRec && it.Kind == "pr" && stagelabels.AdoptBlockedOwnersPR(rec.AdoptionBlocked(it.Head))
 		if personRefused || (stage == stagelabels.ReturnedToContributor && it.Kind == "pr" && it.AuthorKind != authorKindHuman) {
 			if it.Adoption = stageTrackerAdoption(*it, rec, hasRec, presence, maintainerPolicy, adoptionClock, now, s.stageTrackerPoolOffered(*it)); it.Adoption != nil {
+				s.stageTrackerApplyLaneNoProgress(it)
 				it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
 			}
+		}
+		if it.Adoption == nil && stage == stagelabels.Fixing {
+			s.stageTrackerApplyLaneNoProgress(it)
 		}
 		it.Push = stageTrackerPushFor(*it, stage, rec, hasRec, pushStaleAfter, now)
 		pushed := it.Push != nil && (it.Push.State == pushStatePushed || it.Push.State == pushStateChecking)
@@ -1533,10 +1537,11 @@ func (s *Server) stageTrackerRelistStaleCI(pr github.PullRequest, now time.Time)
 // stageTrackerApplyIssueChurn rewrites an actionable issue row the
 // contributor queue withholds for issue_churn (#7995). Several pull requests
 // already merged or closed on it, so a maintainer moves it next, not the
-// scanner: they close it or add the churn-triaged label
-// (hivecommons/hive#25797). stash is the published card stash; nil, before
-// the first publish, changes nothing. It lives in this file because only the
-// card's serving files may read the card stash (TestOverviewCardSourceGuard).
+// scanner: they close it, or give it back to agents from the row's own
+// decision (hivecommons/hive#25797, #26501). stash is the published card
+// stash; nil, before the first publish, changes nothing. It lives in this
+// file because only the card's serving files may read the card stash
+// (TestOverviewCardSourceGuard).
 func stageTrackerApplyIssueChurn(it *StageTrackerItem, stash *cardStash, repoFull string) {
 	if it == nil || stash == nil || it.Kind != "issue" || it.Stage != stagelabels.Actionable.Number() {
 		return
@@ -1553,6 +1558,6 @@ func stageTrackerApplyIssueChurn(it *StageTrackerItem, stash *cardStash, repoFul
 		detail = "Several PRs already merged or closed on it"
 	}
 	it.issueChurnReason = detail
-	it.Caption = detail + " — close it if it is done, or add `" + churnTriagedMarker + "` to give it back to agents"
+	it.Caption = detail + " — close it if it is done, or give it back to agents"
 	it.Actor = "maintainer"
 }

@@ -330,8 +330,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			Summary:  strings.Join(append(checks, asks...), "; "),
 			Author:   author,
 		}
-		if row.RebaseOnly {
+		// A parked row's recorded reason is the person's question, never the
+		// worker's job.
+		switch {
+		case row.RebaseOnly:
 			item.Cause.Check, item.Summary = "", rebaseOnlyAsk
+		case row.CIOnly:
+			item.Cause.Check, item.Summary = "", ciOnlyAsk
 		}
 		if _, cached := h.fixCachedPushAccess(login, repo, row.Number); !cached && h.fixPushAccessHook == nil {
 			if accessReads >= laneReworkMaxAccessReads {

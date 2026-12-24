@@ -92,6 +92,11 @@ type PRVerification struct {
 	// token, hivecommons/hive#25717) reads it; every other check still failed
 	// closed.
 	AuthorMismatch bool
+	// NeverMerges is true when the PR cannot merge as it stands: it is a
+	// draft, or it has a do-not-merge label (prNeverMerges,
+	// hivecommons/hive#25907). The completion path copies it onto the claim
+	// it records, so a draft left by an ended task does not hold the issue.
+	NeverMerges bool
 }
 
 // VerifyReportedPR checks a client-reported PR URL against GitHub server-side
@@ -171,7 +176,7 @@ func (c *Client) VerifyReportedPR(ctx context.Context, expectedRepo, prURL, expe
 	// Merged/Title are recorded even on the negative paths below: they describe
 	// the PR that was looked up, not the verdict.
 	v := PRVerification{Author: author, BaseRepo: baseRepo, Merged: pr.GetMerged(), State: pr.GetState(), MergedAt: pr.GetMergedAt().Time, Title: pr.GetTitle(),
-		CreatedAt: pr.GetCreatedAt().Time, Body: pr.GetBody(), HeadRef: pr.GetHead().GetRef()}
+		CreatedAt: pr.GetCreatedAt().Time, Body: pr.GetBody(), HeadRef: pr.GetHead().GetRef(), NeverMerges: prNeverMerges(pr)}
 	return prVerifyAssignedAndAuthor(v, expectedRepo, expectedAuthor)
 }
 
@@ -241,6 +246,8 @@ const prVerifyGraphQLQuery = `query($owner: String!, $name: String!, $number: In
       createdAt
       body
       headRefName
+      isDraft
+      labels(first: 100) { nodes { name } }
       author { __typename login }
       baseRepository { nameWithOwner }
     }
@@ -260,6 +267,7 @@ type prVerifyGraphQLResponse struct {
 			CreatedAt   time.Time  `json:"createdAt"`
 			Body        string     `json:"body"`
 			HeadRefName string     `json:"headRefName"`
+			IsDraft     bool       `json:"isDraft"`
 			Author      *struct {
 				TypeName string `json:"__typename"`
 				Login    string `json:"login"`
@@ -267,6 +275,11 @@ type prVerifyGraphQLResponse struct {
 			BaseRepository *struct {
 				NameWithOwner string `json:"nameWithOwner"`
 			} `json:"baseRepository"`
+			Labels *struct {
+				Nodes []struct {
+					Name string `json:"name"`
+				} `json:"nodes"`
+			} `json:"labels"`
 		} `json:"pullRequest"`
 	} `json:"repository"`
 }
@@ -304,6 +317,14 @@ func prVerificationFromGraphQL(out prVerifyGraphQLResponse) (PRVerification, err
 	v.CreatedAt = pr.CreatedAt
 	v.Body = pr.Body
 	v.HeadRef = pr.HeadRefName
+	v.NeverMerges = pr.IsDraft
+	if pr.Labels != nil {
+		for _, l := range pr.Labels.Nodes {
+			if IsNeverMergeLabel(l.Name) {
+				v.NeverMerges = true
+			}
+		}
+	}
 	switch pr.State {
 	case "OPEN":
 		v.State = "open"

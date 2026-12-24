@@ -398,6 +398,8 @@ func humanizeStageReason(reason string) string {
 		// In no train with the pull request that is refreshing: it waits for
 		// the limit, not for that pull request (hivecommons/hive#26258).
 		return "merge train of one: waiting for a refresh slot, every slot on this base is in use by other merge trains"
+	case "base-refresh:train-pr-not-built":
+		return "no train pull request was built for it this pass: it goes back to the ordinary base refresh"
 	case "base-refresh:github-requires-current-branch":
 		return "merge train of one: GitHub requires an up-to-date branch on this base, so one pull request refreshes per base tip"
 	}

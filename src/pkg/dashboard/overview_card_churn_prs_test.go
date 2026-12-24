@@ -337,3 +337,21 @@ func TestIssueChurnPRsQualifyBareRepoLinks(t *testing.T) {
 		t.Errorf("compact PR = %+v, want qualified repo without expanded URL", compact[3])
 	}
 }
+
+// The your-turn decision the churn verdict now produces
+// (hivecommons/hive#26501) keeps the card's own Check if finished band,
+// with the pull requests behind the guard, rather than the decision's plain
+// Decide: the band, the export and the MCP tool are unchanged.
+func TestIssueChurnOwnershipDecisionKeepsTheChurnBand(t *testing.T) {
+	own := yourTurn(OwnershipReasonIssueChurn, "Several PRs merged or closed on it")
+	row := cardIssueRow{repoFull: cardTestRepo, issue: cardIssue(1), ownership: &own}
+	got := decideIssueCard(row, cardTestInputs(cardTestStash(1, churnItem(2, 0, "#5", "#6"))))
+	if got.Key != cardBandCheckFinished || got.ReasonCode != cardChurnReasonCode || len(got.ChurnPRs) != 2 {
+		t.Fatalf("band %q code %q churn PRs %d, want Check if finished with both PRs", got.Key, got.ReasonCode, len(got.ChurnPRs))
+	}
+	// Without a stashed verdict the decision's own band stands.
+	got = decideIssueCard(row, cardTestInputs(&cardStash{at: cardTestNow}))
+	if got.Key != cardBandDecide || got.ReasonCode != "ownership:"+OwnershipReasonIssueChurn {
+		t.Fatalf("band %q code %q, want the decision's Decide", got.Key, got.ReasonCode)
+	}
+}

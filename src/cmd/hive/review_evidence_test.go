@@ -30,16 +30,23 @@ func TestReviewEvidenceSettings(t *testing.T) {
 	if !got.Complexity || got.StaticAnalysis {
 		t.Fatalf("complexity/static analysis = %v/%v, want the defaults true/false", got.Complexity, got.StaticAnalysis)
 	}
-	if other := reviewEvidenceSettings(cfg, "o/other");other.Policy.HumanMergePaths != nil {
+	if !got.RulingAudit {
+		t.Fatal("ruling audit must default on")
+	}
+	if other := reviewEvidenceSettings(cfg, "o/other"); other.Policy.HumanMergePaths != nil {
 		t.Fatalf("other repo human merge paths = %v, want none", other.Policy.HumanMergePaths)
 	}
 
 	off := false
 	cfg.Evidence.Enabled = &off
+	cfg.Evidence.RulingAudit = &off
 	cfg.Sentinel.Label = "custom"
 	got2 := reviewEvidenceSettings(cfg, "o/r")
 	if got2.Enabled {
 		t.Fatal("evidence.enabled: false still enabled")
+	}
+	if got2.RulingAudit {
+		t.Fatal("evidence.ruling_audit: false still enabled")
 	}
 	if got2.Policy.SentinelConfigHash == got.Policy.SentinelConfigHash {
 		t.Fatal("sentinel hash did not change with the sentinel config")

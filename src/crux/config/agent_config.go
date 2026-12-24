@@ -720,6 +720,14 @@ type ProviderRotationConfig struct {
 	// states the allowance here. 0 (unset) leaves the reading an explicit
 	// unknown rather than a guessed one.
 	MonthlyAllowance int `yaml:"monthly_allowance,omitempty" json:"monthly_allowance,omitempty"`
+	// PoolID names the quota pool this provider's credential spends, for
+	// fleet-level headroom aggregation on the hub (hivecommons/hive#26148,
+	// RFC #5691 slice 2). It wins over the credential-source-derived pool
+	// identity whenever it is set: an operator who cannot derive pool
+	// identity safely from the credential source (spokes mounting the same
+	// account at different paths, or distinct accounts at the same path)
+	// states it explicitly. Empty keeps the default derivation.
+	PoolID string `yaml:"pool_id,omitempty" json:"pool_id,omitempty"`
 }
 
 // ProviderBudgetConfig tunes how long the hive keeps agent kicks suspended

@@ -208,7 +208,11 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 		}
 		if err := flight.err; err != nil {
 			failure := delegatedPlanFailureFor(err, repoFull, number, flight.attempts, time.Since(start), s.publicHiveName())
-			if s.logger != nil {
+			if s.logger != nil && failure.Reason == delegatedPlanReasonNotOpen {
+				// A row older than its merge is an expected answer, not a
+				// fault: Info keeps it out of the runtime self-report.
+				s.logger.Info("decide-delegated plan: item is not open", "repo", repoFull, "number", number, "type", itemType, "status", failure.status, "duration_ms", time.Since(start).Milliseconds())
+			} else if s.logger != nil {
 				s.logger.Warn("decide-delegated plan failed", "repo", repoFull, "number", number, "type", itemType, "reason", failure.Reason, "attempts", flight.attempts, "retryable", failure.Retryable, "status", failure.status, "duration_ms", time.Since(start).Milliseconds(), "error", err)
 			}
 			if delegatedPlanBoardStandsIn(err) && s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, delegatedPlanBoardCause(err, failure), start) {
@@ -630,6 +634,13 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 		labels := make([]string, 0, len(in.Options))
 		for _, o := range in.Options {
 			labels = append(labels, o.Label)
+		}
+		if conflict := strings.TrimSpace(in.ConflictingRecommendation); conflict != "" {
+			// A person with write access recommended differently after the
+			// text the recommendation came from (hivecommons/hive#26502):
+			// the preview says so instead of following the older text.
+			return fmt.Sprintf("Leave the choice to you: %s.", delegatedPlanPlain(conflict)),
+				[]string{"Nothing changes; " + ref + " stays waiting for you.", "Read the later comment named above before choosing; the recommendation in the park text is the older one.", "Use Give direction to name the option the hive should build."}
 		}
 		return fmt.Sprintf("Leave the choice to you: %s asks a person to choose between %d options (%s) and recommends none.", ref, len(in.Options), strings.Join(labels, ", ")),
 			[]string{"Nothing changes; " + ref + " stays waiting for you.", "Use Give direction to name the option the hive should build."}

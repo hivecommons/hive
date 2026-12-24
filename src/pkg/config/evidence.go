@@ -18,6 +18,12 @@ type EvidenceConfig struct {
 	// Complexity controls the monthly, report-only complexity snapshot of
 	// each managed repo's default branch (RFC #12062, hivecommons/hive#12363).
 	Complexity ComplexityConfig `yaml:"complexity,omitempty" json:"complexity,omitempty"`
+	// RulingAudit turns the report-only checked-ruling audit off when
+	// explicitly false. nil means on. The audit checks each finding a
+	// recorded reviewer verdict cites against the PR diff the verdict was
+	// recorded for and records the result in the bundle's ruling_audit
+	// block (hivecommons/hive#26175); it never gates anything.
+	RulingAudit *bool `yaml:"ruling_audit,omitempty" json:"ruling_audit,omitempty"`
 }
 
 // ComplexityConfig (`evidence.complexity:`) gates the monthly complexity
@@ -69,6 +75,12 @@ func (c ComplexityConfig) IsEnabled() bool {
 // IsEnabled reports whether bundles are written (default on).
 func (e EvidenceConfig) IsEnabled() bool {
 	return e.Enabled == nil || *e.Enabled
+}
+
+// RulingAuditEnabled reports whether the checked-ruling audit runs
+// (default on; it needs evidence.enabled too).
+func (e EvidenceConfig) RulingAuditEnabled() bool {
+	return e.RulingAudit == nil || *e.RulingAudit
 }
 
 // SigningKeyPath is the trimmed signing key path, empty when unset.
