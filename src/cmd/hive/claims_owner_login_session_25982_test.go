@@ -461,6 +461,59 @@ func TestHumanClaimLabelHooks_Release(t *testing.T) {
 	})
 }
 
+// The label reconciler finds a person's claim under either repo spelling the
+// ledger's writers use (HasLiveIssueClaim tries both); the hooks it hands
+// that claim to must read the same claim back, or a label a person took off
+// by hand would release nothing and the claim would run to its TTL
+// (hivecommons/hive#25982).
+func TestHumanClaimLabelHooks_RepoSpelling(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Project.Org = "o"
+	claimedAt := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	after := claimedAt.Add(30 * time.Minute)
+	label := github.HumanClaim{Reason: claims.HumanClaimReason("hive/claimed-by-human label", ownerLogin), At: claimedAt, Forge: true, Label: true}
+
+	t.Run("release finds a claim keyed by the bare repo name", func(t *testing.T) {
+		ledger := testClaimsLedger(t)
+		if _, err := ledger.Claim(claims.Request{Repo: "r", Issue: 5, Holder: ownerLogin, Kind: claims.KindHuman, ClaimedAt: claimedAt}); err != nil {
+			t.Fatal(err)
+		}
+		_, release := humanClaimLabelHooks(func() *claims.Ledger { return ledger }, cfg)
+		if !release("o/r", 5, ownerLogin, after) {
+			t.Fatal("the holder's removal did not release a claim keyed by the bare repo name")
+		}
+		if _, held := ledger.Lookup("r", 5); held {
+			t.Fatal("the claim is still held under the key it was keyed by")
+		}
+	})
+	t.Run("release finds a claim keyed qualified when asked bare", func(t *testing.T) {
+		ledger := testClaimsLedger(t)
+		if _, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 5, Holder: ownerLogin, Kind: claims.KindHuman, ClaimedAt: claimedAt}); err != nil {
+			t.Fatal(err)
+		}
+		_, release := humanClaimLabelHooks(func() *claims.Ledger { return ledger }, cfg)
+		if !release("r", 5, ownerLogin, after) {
+			t.Fatal("the holder's removal did not release a claim keyed by the qualified repo name")
+		}
+		if _, held := ledger.Lookup("o/r", 5); held {
+			t.Fatal("the claim is still held")
+		}
+	})
+	t.Run("record does not duplicate a claim held under the other spelling", func(t *testing.T) {
+		ledger := testClaimsLedger(t)
+		if _, err := ledger.Claim(claims.Request{Repo: "r", Issue: 5, Holder: ownerLogin, Kind: claims.KindHuman, ClaimedAt: claimedAt}); err != nil {
+			t.Fatal(err)
+		}
+		record, _ := humanClaimLabelHooks(func() *claims.Ledger { return ledger }, cfg)
+		if !record("o/r", 5, label) {
+			t.Fatal("a label whose claim is held under the other spelling must be kept")
+		}
+		if _, held := ledger.Lookup("o/r", 5); held {
+			t.Fatal("the claim was recorded a second time under the other spelling")
+		}
+	})
+}
+
 func TestOwnerHandOpenedPR(t *testing.T) {
 	isOwner := func(login string) bool { return strings.EqualFold(login, ownerLogin) }
 	for name, tc := range map[string]struct {

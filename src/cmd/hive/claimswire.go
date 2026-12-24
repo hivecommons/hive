@@ -441,6 +441,39 @@ func handLabelClaimTTL(cfg *config.Config, human github.HumanClaim, now time.Tim
 	return max(human.At.Add(ttl).Sub(now), 0)
 }
 
+// lookupHumanLabelClaim reads the ledger for the issue a hand-applied
+// hive/claimed-by-human was seen on, under both repo spellings the ledger's
+// writers use (hivecommons/hive#25982). The label reconciler finds a
+// person's claim under either spelling (HasLiveIssueClaim tries both, as
+// ledgerClaim does), so the hooks it hands that claim to must read the same
+// claim back: a claim keyed by the bare repo name that the hook missed by
+// its single spelling would run to its TTL although the person took the
+// label off. The claim returned carries the spelling it is keyed by, so a
+// release targets that key.
+func lookupHumanLabelClaim(l *claims.Ledger, cfg *config.Config, repo string, issue int) (claims.Claim, bool) {
+	if c, ok := l.Lookup(repo, issue); ok {
+		return c, true
+	}
+	org := ""
+	if cfg != nil {
+		org = cfg.Project.Org
+	}
+	alts := make([]string, 0, 2)
+	if i := strings.LastIndex(repo, "/"); i >= 0 {
+		alts = append(alts, repo[i+1:])
+	}
+	alts = append(alts, qualifyClaimRepo(org, repo))
+	for _, alt := range alts {
+		if alt == "" || alt == repo {
+			continue
+		}
+		if c, ok := l.Lookup(alt, issue); ok {
+			return c, true
+		}
+	}
+	return claims.Claim{}, false
+}
+
 // humanClaimLabelHooks returns the claim ledger's side of a hand-applied
 // hive/claimed-by-human for github.Client.SetHumanClaimLabelHooks
 // (hivecommons/hive#25982). The ledger is resolved per call because it is
@@ -450,9 +483,10 @@ func handLabelClaimTTL(cfg *config.Config, human github.HumanClaim, now time.Tim
 // label, so the board names who holds the issue and every lane reads the
 // hold from the ledger. It answers false, so the sweep removes the label,
 // when the label's claim has lapsed (handLabelClaimLapsed) or names no
-// person; an issue someone already holds keeps its label, and so does one
-// whose ledger write failed: the label is then the only record of the claim,
-// and the next sweep tries again.
+// person; an issue someone already holds keeps its label — under either repo
+// spelling, so a claim the ledger holds under the other one is not recorded
+// a second time — and so does one whose ledger write failed: the label is
+// then the only record of the claim, and the next sweep tries again.
 //
 // release ends the person's claim when the label was taken off by hand by the
 // holder or by a hive owner (an owner override, audited through the ledger's
@@ -465,7 +499,7 @@ func humanClaimLabelHooks(ledger func() *claims.Ledger, cfg *config.Config) (rec
 		if l == nil || !ok || !human.Forge || handLabelClaimLapsed(cfg, human, time.Now()) {
 			return false
 		}
-		if _, held := l.Lookup(repo, issue); held {
+		if _, held := lookupHumanLabelClaim(l, cfg, repo, issue); held {
 			return true
 		}
 		res, err := l.Claim(claims.Request{Repo: repo, Issue: issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: human.At, TTL: handLabelClaimTTL(cfg, human, time.Now())})
@@ -481,13 +515,13 @@ func humanClaimLabelHooks(ledger func() *claims.Ledger, cfg *config.Config) (rec
 		if l == nil || by == "" {
 			return false
 		}
-		prev, held := l.Lookup(repo, issue)
+		prev, held := lookupHumanLabelClaim(l, cfg, repo, issue)
 		if !held || prev.Kind != claims.KindHuman || !at.After(prev.ClaimedAt) {
 			return false
 		}
 		reason := claims.HumanClaimLabelRemovedReason(by)
 		if strings.EqualFold(by, prev.Holder) {
-			_, released, err := l.Release(repo, issue, prev.Holder, claims.KindHuman, reason)
+			_, released, err := l.Release(prev.Repo, issue, prev.Holder, claims.KindHuman, reason)
 			if err != nil {
 				slog.Warn("[claims] human claim not released after its label was removed", "repo", repo, "issue", issue, "by", by, "error", err)
 			}
