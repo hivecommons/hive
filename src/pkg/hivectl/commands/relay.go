@@ -63,6 +63,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
   hivectl relay stop acme-opus -o json`,
 	}
 	cmd.AddCommand(newRelayStatusCommand(env))
+	cmd.AddCommand(newRelayLogsCommand(env))
 	cmd.AddCommand(reportsResult(env, newRelayStartCommand(env)))
 	cmd.AddCommand(newRelaySuperviseCommand(env))
 	cmd.AddCommand(newRelayLaunchCommand(env))
