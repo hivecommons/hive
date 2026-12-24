@@ -1,0 +1,1 @@
+- A pending commit status that only waits for a maintainer's `/ok-to-test` no longer counts as a running check when the repository does not require it, so a reviewed, green pull request moves on from 060 to the stage that names the person's step (#26842).
