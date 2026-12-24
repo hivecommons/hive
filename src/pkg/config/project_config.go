@@ -189,6 +189,16 @@ type ProjectConfig struct {
 	// the hive sends it on register or heartbeat. Empty means none. See
 	// ValidateHiveDescription.
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
+	// Charter is the spoke's short scope statement for multi-spoke fleets
+	// (hivecommons/hive#26148, RFC #5691 slice 1): one line of plain text,
+	// at most 200 characters, describing the kind of work this spoke owns —
+	// for example "OS, images, installers, and packaging". It lives here,
+	// next to the repo list it scopes, so it cannot drift from it. The hive
+	// reports it on every heartbeat; a hub shows it beside the hive in its
+	// fleet/registry view, where it makes a repo-claim overlap warning
+	// actionable, and a hub operator may override it fleet-side without a
+	// spoke redeploy. Empty means no charter. See ValidateSpokeCharter.
+	Charter string `yaml:"charter,omitempty" json:"charter,omitempty"`
 }
 
 const (

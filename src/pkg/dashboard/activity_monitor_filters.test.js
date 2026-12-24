@@ -56,7 +56,7 @@ function drawnStage(it) {
   const state = it.simple;
   const pill = app.stageTrackerSimpleMarkerHtml(it, state).replace(/<button.*$/, '').replace(/<[^>]+>/g, '');
   if (pill === 'On hold' || pill === 'Needs decision') return pill;
-  const lit = app.stageTrackerSimpleStripHtml(state, app.stageTrackerSimpleWords(state, it, 0), id(it), false).match(/<li class="ham-seg active[^>]*>(.*?)<\/li>/)[1].replace(/<[^>]+>/g, '');
+  const lit = app.stageTrackerSimpleStripHtml(state, app.stageTrackerSimpleWords(state, it, 0), id(it), false, {}).match(/<li class="ham-seg active[^>]*>(.*?)<\/li>/)[1].replace(/<[^>]+>/g, '');
   const word = lit.split(' · ')[0];
   return ['Soaking', 'Merging', 'Merged'].includes(word) ? 'Merge queue' : word;
 }
