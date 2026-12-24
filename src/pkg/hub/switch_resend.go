@@ -42,10 +42,9 @@ func (s *HubServer) switchRecentlySent(hiveID, tag string, now time.Time) (switc
 }
 
 // switchInstructionSent reports whether tag has been put on the wire to
-// hiveID since the switch was armed, however long ago. The digest
-// completion check uses it (#26127): a digest match says the pod runs the
-// channel's image, not that the Deployment follows the channel tag, so it
-// may settle a switch only after the spoke was told to make it.
+// hiveID since the switch was armed, however long ago. It is a test-only
+// query on the sent record; the settlement guarantee itself lives in
+// switchSettledByDigest, which gates on switchRecentlySent.
 func (s *HubServer) switchInstructionSent(hiveID, tag string) bool {
 	s.mu.RLock()
 	sent, ok := s.heartbeatSwitchSent[hiveID]

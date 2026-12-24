@@ -32,6 +32,7 @@ var styleRatchetBaselines = map[string]styleRatchetCounts{
 	"operator static/index.html": {
 		inlineStyles:   1422,
 		rawColors:      135,
+		// rawFontSizes lowered 588→587 with the work (#26127).
 		rawFontSizes:   587,
 		rawPadding:     207,
 		rawBorderRadii: 174,
