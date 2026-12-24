@@ -73,10 +73,13 @@ k8s_iso_url_host() {
 # k8s_iso_url_hosts URL,URL - the hosts of a comma-separated list of URLs
 # (HIVE_HUB may name more than one hub; see bin/contributor-relay.js), one
 # per line, so a caller can build a host list without an unquoted expansion.
-# Empty entries and URLs with no scheme this file understands are skipped.
-# Each value still has to pass k8s_iso_valid_host before it lands in YAML.
+# Empty entries are skipped. An entry that is not an http(s)/ws(s) URL this
+# file can read a host from is refused on stderr with status 1: a caller
+# that names every hub's host must not drop one silently (a hub whose host
+# is not named is a hub the pod cannot reach). Each value still has to pass
+# k8s_iso_valid_host before it lands in YAML.
 k8s_iso_url_hosts() {
-  local rest="$1" url
+  local rest="$1" url host out=""
   while [[ -n "$rest" ]]; do
     url="${rest%%,*}"
     if [[ "$rest" == *,* ]]; then rest="${rest#*,}"; else rest=""; fi
@@ -86,8 +89,16 @@ k8s_iso_url_hosts() {
     url="${url#"${url%%[![:space:]]*}"}"
     url="${url%"${url##*[![:space:]]}"}"
     [[ -n "$url" ]] || continue
-    k8s_iso_url_host "$url"
+    host="$(k8s_iso_url_host "$url")"
+    if [[ -z "$host" ]]; then
+      echo "k8s_iso_url_hosts: cannot read a host from '${url}': not an http(s)/ws(s) URL" >&2
+      return 1
+    fi
+    out+="${host}"$'\n'
   done
+  # Emitted only once every entry has been read: a refusing call must not
+  # leave a partial host list on stdout for a caller that ignores status.
+  [[ -n "$out" ]] && printf '%s' "$out"
   return 0
 }
 

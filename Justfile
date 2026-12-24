@@ -4033,11 +4033,17 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
         # (comma-separated, one registration token per hub in the same
         # order — see bin/contributor-relay.js), and every hub's host is
         # named. Unset, the relay dials the default public hive
-        # ({{hive_hub}}), so that host is named instead. A HIVE_HUB this
-        # cannot read a host from is refused: with the knob on the standard
-        # policy carries no address rule, so a hive the FQDN policy does not
-        # name is a hive the pod cannot reach, silently.
-        ISO_FQDN_HUB_HOSTS="$(k8s_iso_url_hosts "${HIVE_HUB:-{{hive_hub}}}")"
+        # ({{hive_hub}}), so that host is named instead. A HIVE_HUB entry
+        # this cannot read a host from is refused — the helper names the
+        # entry on stderr: with the knob on the standard policy carries no
+        # address rule, so a hive the FQDN policy does not name is a hive
+        # the pod cannot reach, silently.
+        ISO_FQDN_HUB_HOSTS="$(k8s_iso_url_hosts "${HIVE_HUB:-{{hive_hub}}}")" || {
+          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name every hub HIVE_HUB lists:" >&2
+          echo "  every entry must be an http(s)/ws(s) URL. Set HIVE_HUB to the hubs the relay" >&2
+          echo "  will dial, or use HIVE_K8S_EGRESS_CIDRS." >&2
+          exit 1
+        }
         if [[ -z "${ISO_FQDN_HUB_HOSTS//$'\n'/}" ]]; then
           echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name the hive host:" >&2
           echo "  HIVE_HUB='${HIVE_HUB:-}' is not an http(s)/ws(s) URL. Set HIVE_HUB to the hub the relay" >&2

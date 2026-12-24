@@ -134,7 +134,10 @@ The generator then emits, **next to** the standard NetworkPolicy, a
 `CiliumNetworkPolicy` whose `toFQDNs` name the worker's destinations exactly:
 the hive, GitHub (`github.com` and `api.github.com`), and the model endpoint.
 A comma-separated `HIVE_HUB` (one registration token per hub) names every
-hub's host; with `HIVE_HUB` unset the named hive is the default public hive
+hub's host; an entry that is not an `http(s)`/`ws(s)` URL the generator can
+read a host from refuses the generation (naming the readable hubs and
+dropping the entry would silence exactly the blocked hub the policy exists
+to reach); with `HIVE_HUB` unset the named hive is the default public hive
 the relay dials. For `just contribute-k8s` the model endpoint is
 `ANTHROPIC_BASE_URL` or a litellm `HIVE_LITELLM_ENDPOINT` when either is set,
 `api.anthropic.com` for a plain claude backend, and whatever
