@@ -283,7 +283,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	worked := it.LiveHolder != nil || slices.Contains(simpleCodeWorked, code.State)
 	// Without a known required set the row's CI state stays "unknown" beside a
 	// red check; a red one the merge policy counts is still a push somebody owes.
-	red := ci.State == "failing" || (ci.State == "unknown" && len(github.GatingCheckNames(ci.ChecksFailing)) > 0)
+	red := ci.State == "failing" || (ci.State == "unknown" && slices.ContainsFunc(ci.ChecksFailing, func(name string) bool { return !github.IsIgnorableCICheck(name) }))
 	question := stageTrackerRowQuestion(it, review, conflict || red || worked)
 	fixStage := slices.Contains([]int{trackerNumberFixing, trackerNumberNeedsAuthor, trackerNumberReturned, trackerNumberAdopted}, stage)
 	// A fix nobody is coming to make is not a worker's: the hive gave up on
@@ -294,8 +294,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// fixer or a reviewer until a person answers (hivecommons/hive#26002).
 	parked := pr && !worked && stage == trackerNumberNeedsDecision && ci.State != "running" && ci.State != "queued" && stageTrackerOffersDecision(it.DecisionNeeded) &&
 		(it.Decided == nil || (it.Decided.Effect != decidedEffectPending && it.Decided.Effect != decidedEffectDeferred))
-	conflicting := conflict
-	conflict = conflict && !parked
+	// A parked pull request's conflict does not move it out of its decision.
+	laneConflict := conflict && !parked
 	stranded := parked || pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
 	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
 
@@ -305,7 +305,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	ready := false
 	switch {
 	case terminal:
-	case pr && conflict:
+	case pr && laneConflict:
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
 	case pr && red && !stranded:
 		out.Stage, out.Fact = simpleStagePR, simpleFactRed
@@ -371,7 +371,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	note(conflictRuleNotYourTurn, it.WaitingOnYou && it.Ownership != nil && !it.Ownership.YourTurn)
 	note(conflictRuleApprovedFixOwed, approved && owedByWorker)
 	note(conflictRuleApprovedRed, approved && red)
-	note(conflictRuleConflictInReview, conflicting && (approved || inReview || stage == trackerNumberNeedsDecision))
+	note(conflictRuleConflictInReview, conflict && (approved || inReview || stage == trackerNumberNeedsDecision))
 	note(conflictRuleStalledInReview, inReview && slices.Contains(it.Modifiers, modStalled))
 	return out, rules
 }
