@@ -18,10 +18,10 @@ did not apply the DCO and automerge-queue labels) and
 verdict never lifted the ready-for-review hold gate) were both found in
 operation, not by a gate.
 [#26029](https://github.com/hivecommons/hive/issues/26029) records the
-maintainer decision this bar feeds: fund one proving exercise that ticks the
-live rows below, or declare forges an adapter-only tier and keep the rows
-unticked as the precise record of what that means. This page does not make
-that decision; it makes either outcome checkable instead of rhetorical.
+maintainer decision this bar feeds: one proving exercise that ticks the live
+rows below, chosen over declaring forges an adapter-only tier
+([section 4](#4-decision-status)). This page makes that outcome checkable
+instead of rhetorical.
 
 What this page is **not**: a plan of record for the remaining adapter work.
 That list — per-repository routing, the rest of the request relay, Gitea and
@@ -65,7 +65,7 @@ records.
 | Evidence | Covers | Forges |
 | --- | --- | --- |
 | Adapter unit tests against `httptest` fakes, plus `src/pkg/forge/merge_contract_test.go` | Every operation in the [supported-operations matrix](integrations/forges.md#supported-operations), including the merge error mapping and the hold gate | All |
-| [`forgejo-smoke.yml`](../../.github/workflows/forgejo-smoke.yml) — nightly against a real Forgejo | Six of the seven legs in section 1, driven by the test lane through the real relays: discover, claim, code, verdict, merge, report ([#22078](https://github.com/hivecommons/hive/issues/22078)). Leg 5 is only partly driven: the lane checks that the opened PR carries the ready-for-review gate and the seeded maintainer releases it, but its label request uses a deliberately non-hive-controlled label and it runs no label-refusal or hold-guard scenario | Forgejo |
+| [`forgejo-smoke.yml`](../../.github/workflows/forgejo-smoke.yml) — nightly against a real Forgejo | All seven legs in section 1, driven by the test lane through the real relays, sweeps and hold guard ([#22078](https://github.com/hivecommons/hive/issues/22078)). For leg 5 the lane checks that the opened PR carries the ready-for-review gate, and runs the three negative cases of section 3 on that PR before it merges ([#26029](https://github.com/hivecommons/hive/issues/26029)): an agent's request to set the automerge or hold label or to clear the review gate is refused; a head that moves while held gets the hold applied again when the gate is lifted; and the re-applied hold and a person's `hold` each block the automerge sweep. The seeded maintainer releases the gate by hand: release on an approving verdict is not driven here | Forgejo |
 | [`forgejo-e2e.yml`](../../.github/workflows/forgejo-e2e.yml) — nightly | One adapter cycle: enumerate, clone, signed push, open PR with a closing keyword, release labels, merge at the pinned head through `forge.Merger`, issue closed by the forge | Forgejo |
 | [`forgejo-hive-e2e.yml`](../../.github/workflows/forgejo-hive-e2e.yml) — nightly | The spoke's relays against a real Forgejo behind an https edge: issue stages, private clone, read relay, live kick tools, push relay, request relay refusals, record-verdict, CI state, dashboard hold blocking the automerge sweep, catalog contract, contributor identities | Forgejo |
 | [`forgejo-jwt.yml`](../../.github/workflows/forgejo-jwt.yml) — nightly | The per-tier minted JWTs: scope separation (read cannot push, write can), accepted authorization schemes, the sweep REST endpoints | Forgejo |
@@ -112,10 +112,10 @@ the v6 runbook defines.
 
 ## 4. Decision status
 
-The choice the roadmap row now names, tracked in
-[#26029](https://github.com/hivecommons/hive/issues/26029):
+**Decided: Option A**, recorded by a maintainer on
+[#26029](https://github.com/hivecommons/hive/issues/26029). The options were:
 
-- **Option A — fund one proving exercise.** A reference deployment plus the
+- **Option A — fund one proving exercise (chosen).** A reference deployment plus the
   section-3 rows ticked with evidence, mirroring the per-surface live
   exercises that finished the v6 bar.
 - **Option B — declare adapter-only.** The docs state that complete hive
@@ -124,10 +124,12 @@ The choice the roadmap row now names, tracked in
 - **Option C — freeze forge work until the v7 multi-forge RFC
   ([#17091](https://github.com/hivecommons/hive/issues/17091)) is decided.**
 
-This is a maintainer decision — it commits a deployment and staffing, which
-agents do not decide. Until it lands, the rows above stay unticked and
-operation-level forge bugs are triaged as they are today. Whichever way it
-lands, this file is the measuring stick: Option A ticks it, Option B cites it.
+The part that needs no deployment is the automated one: the nightly Forgejo
+governor smoke now drives leg 5's negative cases (section 2). The rest is the
+Forgejo row of section 3, a reference hive driven by a real agent, which a
+person has to provide. Until that has run, every section-3 row stays unticked
+and complete hive operation on a non-GitHub forge stays unsupported. Gitea and
+GitLab are outside this first exercise.
 
 ## 5. Scope discipline
 

@@ -41,6 +41,8 @@ func ClassifyReachability(err error) ReachabilityClass {
 		return ReachClassDNS
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return ReachClassConnectionRefused
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		return ReachClassNoRoute
 	case errors.As(err, &unknownAuthority), errors.As(err, &hostnameErr),
 		errors.As(err, &certInvalid), errors.As(err, &certVerify), errors.As(err, &recordHeader):
 		return ReachClassTLS
@@ -56,6 +58,8 @@ func ClassifyReachability(err error) ReachabilityClass {
 		return ReachClassDNS
 	case strings.Contains(msg, "connection refused"):
 		return ReachClassConnectionRefused
+	case reachContainsAny(msg, "no route to host", "network is unreachable"):
+		return ReachClassNoRoute
 	case reachContainsAny(msg, "x509:", "tls:", "certificate"):
 		return ReachClassTLS
 	case reachContainsAny(msg, "i/o timeout", "deadline exceeded", "timed out"):
@@ -73,7 +77,7 @@ func ClassifyReachability(err error) ReachabilityClass {
 func classifyReachabilityFailure(err error) (ReachabilityClass, bool) {
 	class := ClassifyReachability(err)
 	switch class {
-	case ReachClassDNS, ReachClassConnectionRefused, ReachClassTimeout, ReachClassTLS:
+	case ReachClassDNS, ReachClassConnectionRefused, ReachClassNoRoute, ReachClassTimeout, ReachClassTLS:
 		return class, true
 	}
 	msg := strings.ToLower(err.Error())
