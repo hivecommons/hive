@@ -3540,7 +3540,10 @@ contribute-hive backend="" mode="docker": check-version
         1|true|yes|on)
           IMAGE_UPDATE_SECONDS="${HIVE_RELAY_AUTO_UPDATE_INTERVAL_MS:-900000}"
           [[ "${IMAGE_UPDATE_SECONDS}" =~ ^[0-9]+$ ]] || IMAGE_UPDATE_SECONDS=900000
-          IMAGE_UPDATE_SECONDS=$(( IMAGE_UPDATE_SECONDS / 1000 ))
+          # 10#: a zero-padded value like 090000 is decimal, not octal, so the
+          # arithmetic cannot abort a launch that has already started its
+          # container (#26601).
+          IMAGE_UPDATE_SECONDS=$(( 10#${IMAGE_UPDATE_SECONDS} / 1000 ))
           (( IMAGE_UPDATE_SECONDS >= 60 )) || IMAGE_UPDATE_SECONDS=60
           if [[ "$KRUN_MODE" == "true" ]]; then
             echo "Auto-update: off in krun mode; restart the relay to move to a newer image (#26601)"
