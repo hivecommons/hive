@@ -26,6 +26,18 @@ func TestEvidenceConfig(t *testing.T) {
 	}
 }
 
+func TestRulingAuditConfig(t *testing.T) {
+	if !(EvidenceConfig{}).RulingAuditEnabled() {
+		t.Fatal("unset must be on")
+	}
+	if (EvidenceConfig{RulingAudit: boolPtr(false)}).RulingAuditEnabled() {
+		t.Fatal("explicit off")
+	}
+	if !(EvidenceConfig{RulingAudit: boolPtr(true)}).RulingAuditEnabled() {
+		t.Fatal("explicit on")
+	}
+}
+
 func TestComplexityConfig(t *testing.T) {
 	if !(ComplexityConfig{}).IsEnabled() || (ComplexityConfig{}).StaticAnalysis {
 		t.Fatal("unset must be enabled without static analysis")

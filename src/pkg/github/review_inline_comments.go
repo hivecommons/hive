@@ -191,12 +191,17 @@ func (a diffAnchors) anchorable(rc ReviewInlineComment) bool {
 }
 
 // fetchDiffAnchors reads the PR's changed files. complete=false means the
-// list could not be read in full, so absence from it proves nothing.
-func (c *Client) fetchDiffAnchors(ctx context.Context, owner, repoName string, number int) (diffAnchors, bool) {
+// list could not be read in full, so absence from it proves nothing. caller
+// tags the REST calls for the rate-limit accounting (the inline-comment
+// anchor fetch or the checked-ruling audit).
+func (c *Client) fetchDiffAnchors(ctx context.Context, owner, repoName string, number int, caller string) (diffAnchors, bool) {
 	if c == nil || c.client == nil {
 		return nil, false
 	}
-	ctx = WithRESTCaller(ctx, "hive:review_inline_anchor")
+	if caller == "" {
+		caller = "hive:review_inline_anchor"
+	}
+	ctx = WithRESTCaller(ctx, caller)
 	anchors := diffAnchors{}
 	opts := &gh.ListOptions{PerPage: listPerPage}
 	for page := 0; page < reviewInlineFilesMaxPages; page++ {
@@ -225,7 +230,7 @@ func (c *Client) partitionInlineComments(ctx context.Context, owner, repoName st
 	if len(comments) == 0 {
 		return nil, nil
 	}
-	anchors, complete := c.fetchDiffAnchors(ctx, owner, repoName, number)
+	anchors, complete := c.fetchDiffAnchors(ctx, owner, repoName, number, "hive:review_inline_anchor")
 	if !complete {
 		return comments, nil
 	}
