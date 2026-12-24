@@ -458,6 +458,12 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		return AutoMergeSweepEvent{}, reason, err
 	}
 
+	// A base with no usable native queue may land the train's ready
+	// members as one train pull request instead (hivecommons/hive#26268).
+	if reason, err := c.tryTrainPullRequest(ctx, current); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
+
 	attempt := mergeAttempt{owner: owner, repo: repo, base: baseBranch, number: number, head: evaluatedHeadSHA, state: current.GetMergeableState(), method: method}
 	if refused := c.knownMergeRefusal(attempt); refused != "" {
 		return AutoMergeSweepEvent{}, refused, nil
@@ -1046,6 +1052,12 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 		return AutoMergeSweepEvent{}, reason, err
 	}
 	if reason, err := c.tryNativeQueue(ctx, current, mergeClaim); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
+
+	// A base with no usable native queue may land the train's ready
+	// members as one train pull request instead (hivecommons/hive#26268).
+	if reason, err := c.tryTrainPullRequest(ctx, current); reason != "" || err != nil {
 		return AutoMergeSweepEvent{}, reason, err
 	}
 

@@ -8,9 +8,11 @@ being retrofitted later (the gap
 
 See the maintainer [v6 readiness live-exercise runbook](v6-readiness-runbook.md) for the step-by-step evidence template that closes the live rows below.
 
-Status today: merges to `v6` retag the **`edge`** channel (see
-[release channels](release-channels.md) and the `v6 false edge` publish step in
-`.github/workflows/docker.yml`); `candidate` and `stable` remain v5-only. Every
+Status today: merges to `v6` retag the **`candidate`** channel (see
+[release channels](release-channels.md) and the `v6) CHANNELS=candidate` case
+row in `.github/workflows/docker.yml`); `stable` (and `latest`) is promoted
+from the v6 candidate by the soak-gated promotion workflow, and `edge` is
+published from `v7`. Every
 track named on the line epic
 ([#7563](https://github.com/hivecommons/hive/issues/7563)) has merged code,
 but **merged is not exercised** — only the surfaces with a ✅ or partial
@@ -21,9 +23,11 @@ This bar is what turns one into the other.
 
 ## 1. Channel binding
 
-`v6` already retags `edge` on every green merge. It earns a **promotable**
-channel (a `candidate`-equivalent for the v6 line; the name is a maintainer
-decision recorded here) only when:
+`v6` retagged `edge` on every green merge while it was the development line.
+Since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut it
+holds the **promotable** channel: every green merge retags `candidate`, and
+`stable` (moving `latest` with it) is promoted from the v6 candidate after the
+[soak policy](stable-soak-policy.md). The binding was earned when:
 
 - [x] The **v5 GA bar's Release-train rows are green**
       ([#6016](https://github.com/hivecommons/hive/issues/6016) closed
@@ -31,8 +35,10 @@ decision recorded here) only when:
       [#8062](https://github.com/hivecommons/hive/issues/8062)). The #7577
       sequencing gate is retired
       ([#8171](https://github.com/hivecommons/hive/issues/8171)).
-- [x] `v6` is present in `.github/release-lines.yml` (as a CI/publish extra;
-      not a `release_lines` entry; the GA-cut checklist is in
+- [x] `v6` is a `release_lines` entry in `.github/release-lines.yml` (it was a
+      CI/publish extra, not a `release_lines` entry, until the
+      [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut; the
+      GA-cut checklist is in
       [`release-line-guard.md`](release-line-guard.md)) and the release-line
       guard is green on `v6`.
 - [ ] Every **shipped surface** below has its guard-invariant conformance row

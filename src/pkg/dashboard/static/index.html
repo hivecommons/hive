@@ -28061,6 +28061,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           String(stageTrackerClaimantIconKind(c)) === String(actorKind)) return String(c.login);
       return '';
     }
+    // The hover / accessible name of the next mover's icon. On a row a live
+    // holder works (the payload's live_holder, set on a held 070/072 PR) the
+    // face is the holder's, so it says who is remediating in the words the
+    // left menu groups by: "Remediating: @alice's scanner clanker"
+    // (hivecommons/hive#25986). The name is used only when the face drawn is
+    // that holder's own login; every other row keeps "Next move: <kind>".
+    const STAGE_TRACKER_LIVE_HOLDER_LEAD = 'Remediating: ';
+    function stageTrackerActorFaceLabel(item, actorKind, actorLogin) {
+      const fallback = 'Next move: ' + actorKind;
+      const h = item && item.live_holder;
+      const login = h && typeof h === 'object' ? String(h.login || '').trim().replace(/^@/, '') : '';
+      if (!login || login.toLowerCase() !== String(actorLogin || '').trim().replace(/^@/, '').toLowerCase()) return fallback;
+      const role = String(h.role || '').trim();
+      return STAGE_TRACKER_LIVE_HOLDER_LEAD + '@' + login + "'s " + (role ? role + ' ' : '') + 'clanker';
+    }
     function stageTrackerActorKind(item) {
       // Guarded: test harnesses lift this function by name without the 000-new helpers.
       const fresh = typeof stageTrackerNewState === 'function' ? stageTrackerNewState(item) : null;
@@ -28135,7 +28150,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // since, source} (hivecommons/hive#15422). The chevron gets one short
     // token after the stage word; the hover gets one "Held by:" line.
     const STAGE_TRACKER_HIVE_PREFIXES = ['hosted-ibm-', 'hosted-'];
-    const STAGE_TRACKER_CLAIMANT_SOURCE = { 'claim-ledger': 'claim ledger', 'claim-comment': 'claim comment', assignee: 'assignee', 'kick-history': 'kick history', author: 'PR author' };
+    // The last three are a live holder's evidence (live_holder.source), which
+    // the server writes as the claimant's source on a held 070/072 PR.
+    const STAGE_TRACKER_CLAIMANT_SOURCE = { 'claim-ledger': 'claim ledger', 'claim-comment': 'claim comment', assignee: 'assignee', 'kick-history': 'kick history', author: 'PR author', 'role-work-claim': 'role-work claim', 'worker-presence': 'worker presence', 'live-roster': 'live roster' };
     function stageTrackerShortHive(hive) {
       const h = String(hive || '');
       const p = STAGE_TRACKER_HIVE_PREFIXES.find(x => h.startsWith(x));
@@ -29012,10 +29029,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // carries the login, used only when it names the same kind. Without
       // one, the kind's glyph (unchanged).
       const actorLogin = typeof stageTrackerActorFaceLogin === 'function' ? stageTrackerActorFaceLogin(item, actorKind) : '';
+      // On a row a live holder works the icon says who is remediating.
+      const actorLabel = typeof stageTrackerActorFaceLabel === 'function' ? stageTrackerActorFaceLabel(item, actorKind, actorLogin) : 'Next move: ' + actorKind;
       const actorIco = actorKind && (!humanIcon || humanRequired)
         ? (typeof clankerFace === 'function'
-          ? clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)
-          : stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind))
+          ? clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', actorLabel)
+          : stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', actorLabel))
         : '';
       const actorTip = stageTrackerActorTip(item);
       // Guarded: test harnesses lift this function by name without stageTrackerHumanReason.
@@ -34846,9 +34865,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerPreparationHeaderShown(group) {
       return group.queue.state !== 'observed' || group.members.length >= 2;
     }
+    // A train header earns its line only above members the page draws
+    // (hivecommons/hive#26491): an observed group with zero members on the
+    // page draws no header at all, never a floating count — the board drew
+    // "Merge train · 0 of 9 PRs here" over an issue with no PR. Where some
+    // members are on the page, stageTrackerPreparationInlineRows draws the
+    // header in front of the first member and its help says where the rest
+    // are. Only the snapshot that cannot be read ("Merge train ·
+    // unavailable") still explains itself here.
     function stageTrackerPreparationMissingRows() {
       return _stageTrackerPreparationInline.flatMap((group, index) => stageTrackerPreparationHeaderShown(group)
-        && (group.queue.state !== 'observed' || !group.members.some(e => e.location === 'page'))
+        && group.queue.state !== 'observed'
         ? [{ key: 'preparation-missing:' + index, html: stageTrackerPreparationHeaderHtml(group, 'missing', false) }] : []);
     }
     function stageTrackerPreparationInlineRows(rows, pageItems, stages) {

@@ -1,0 +1,1 @@
+- The published `hive-contributor` image is now the Agent Substrate sandbox image: it carries `crux substrate-bridge` and a `dev`-writable `/workspace`, and `src/deploy/substrate.md` shows how to pin its digest as `sandbox.substrate.image` (hivecommons/hive#26155).

@@ -46,6 +46,24 @@ func (t tmuxTerminal) CaptureVisiblePane(agent *AgentProcess) string {
 	return string(out)
 }
 
+// PaneForegroundCommand returns the name of the process currently in the
+// foreground of the agent's pane (tmux's pane_current_command), or "" when it
+// cannot be read. It implements the optional paneForegroundCommander interface
+// (#26528): a pane whose shell is at its prompt reports the shell's own name
+// ("bash", "zsh", …), while anything else is a child process running in the
+// pane — for a headless_turns pane, the turn itself. "" is "unknown", which
+// callers must read as no evidence, never as "the shell".
+func (t tmuxTerminal) PaneForegroundCommand(agent *AgentProcess) string {
+	if agent == nil || agent.tmuxSession == "" {
+		return ""
+	}
+	out, err := t.manager.tmuxCmd(agent, "display-message", "-p", "-t", agent.tmuxSession, "#{pane_current_command}").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // CaptureVisiblePaneContext is CaptureVisiblePane bounded by ctx (#16097). It
 // returns an error only when ctx ended the capture, so a wedged tmux server is
 // reported as unobservable rather than as an empty pane.

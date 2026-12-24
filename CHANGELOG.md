@@ -11,6 +11,56 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.396.0)
+
+### Added
+
+- Added `auto_merge.train_pull_request` (off by default, opt-in per repository and base): on a base with no usable native merge queue, a merge train's ready members land as one pull request — a branch merging their exact heads onto the base tip, tested once, merged with a merge commit so GitHub marks every member merged — with bisection of a failed batch, no new head on any member branch and no repository CI change needed (hivecommons/hive#26268).
+- A relay worker's `gh pr create` now asks the hive for permission for its task's issue before opening: the hub answers from the claim it holds (yes only while that worker's claim is live, and once per issue, with a stale grant superseded once the ledger names a new live claim holder), preemption of a covered issue spares the granted session instead of every session of the PR author's login, and the sidecar runtime's pull-request create call carries the agent so the per-repo open-PRs gate can compare it with the hive's own records. The ask directory is validated on both ends — a real directory owned by the relay's user with mode 700, answers written exclusive-create — so a pre-created `/tmp` directory cannot forge or deny an answer (hivecommons/hive#26375).
+
+### Fixed
+
+- `GET /api/health` and `GET /api/health/deep`, which need no sign-in, no longer give the absolute path of a busy or replaced state lock file or the raw error text of a failed lock replacement: each lock is named by its file name with a `reason` of `busy`, `replace_failed` or `replaced`, and the error text stays in the health summary behind the header pill ([#26437](https://github.com/hivecommons/hive/issues/26437)).
+- A contributor claim kept alive only by its holder's presence (connection live, task current, lease renewing on `task_progress`) is now released after `governor.claims.no_evidence_release_s` (default 2h) with no pull request behind it, its task revoked and the item cooled down for that worker; issues labelled `hive/partially-addressed` are no longer offered as contributor work (the row already renders them as trackers), and the Activity Monitor no longer draws a merge-train header with zero members on the page ([#26491](https://github.com/hivecommons/hive/issues/26491)).
+- The crash detector no longer restarts an agent mid-turn even when the pane shows no CLI marker at all: a pane that is still producing output, or that has a kicked turn running as its foreground process, is no longer read as a bare shell, closing the marker-gap class of mid-turn restarts beyond the headless running marker (#26528).
+- The transport's own WARN while the GitHub API core budget sits below `github.api_critical` ("only enumeration may spend until the reset", one per caller per minute until the reset) is now treated as a benign rate-limit stand-down in the fleet-report feed, so a budget episode no longer self-reports `unclassified_error_repeated` for it; the WARN stays in local logs and every caller retries on its next tick ([#26600](https://github.com/hivecommons/hive/issues/26600)).
+
+## 2026-12-24 (v6.395.1)
+
+### Fixed
+
+- The operator line-status table in `src/docs/roadmap.md` matches the release configuration again after the v6 re-cut (it still told operators `stable` followed v5, that v4 had a future EOL window, and that v6 published `edge`), and a new default-branch CI check now asserts both roadmap tables against `.github/release-lines.yml` and docker.yml's channel rows, so the next release-line cut that forgets the docs fails red instead of shipping stale guidance ([#26017](https://github.com/hivecommons/hive/issues/26017)).
+
+## 2026-12-23 (v6.395.0)
+
+### Added
+
+- ntfy escalation notifications now carry a button that opens the pull request or dashboard page where you act, and agent-pause and budget pages link to the dashboard when its public address is configured ([#26030](https://github.com/hivecommons/hive/issues/26030)).
+
+### Fixed
+
+- Spoke-managed release-channel upgrades now roll onto the target's immutable per-SHA image instead of the moving channel tag ([#26212](https://github.com/hivecommons/hive/issues/26212)). A roll on `:candidate` re-resolved the tag on every kubelet retry, so when CI republished the tag faster than the ~6-minute image pull, a container-start timeout sent the pod back to a full re-pull of a different digest and the rollout never converged — four outages on one spoke in 24h, two livelocked 50-70 minutes. Pinning the roll keeps every retry on the same manifest (cached layers, cheap start retries), converges the rollout regardless of tag churn, and stays one roll per upgrade: the hub leaves the pin alone until the next upgrade patches SHA → SHA.
+
+## 2026-12-23 (v6.394.0)
+
+### Added
+
+- The dashboard now raises a `reviewer-lane-waiting` system alert when PR heads the review planner counts as starved wait for a free reviewer and the lane cannot grow on its own — a fixed pool, or an autoscaled lane at its `max`. The banner names how many PRs have waited and for how long, and the exact remedy: `agents.<reviewer>.replicas` or `review.reviewers.autoscale` for a fixed pool, `review.reviewers.autoscale.max` at the ceiling ([#26493](https://github.com/hivecommons/hive/issues/26493)). Hours-long review queues on a single-reviewer hive used to surface only as Info lines in spoke logs, so an operator measured a five-hour queue by hand and filed a bug to ask whether a second reviewer lane was even possible; the scaling knobs existed all along, and the banner now puts that answer on the dashboard at the moment they are needed.
+
+### Changed
+
+- **Merge train order reads priority items** ([#26438](https://github.com/hivecommons/hive/issues/26438)). Among the ready pull requests waiting on a base, one that is a priority item under `hub.priority_items` (starred by a user whose role counts, carrying a high-priority label, or closing an open issue that is itself a priority item) now takes the refresh slot, a stack seat and a stranded-queue turn before an ordinary one. Before, the merge train gave every pull request the same class and ordered by age alone, so a pull request the hive handed out first still merged last. With `hub.priority_items.enabled: false` the order is unchanged. The train has no `ordinary_after` guard yet.
+
+## 2026-12-23 (v6.393.0)
+
+### Added
+
+- The Activity Monitor opens in a Simple view: each row shows one lit chevron, the item's real age, and "Needs decision" with Approve and Let hive decide only when your answer is what it waits for; today's rows are one click away as Detailed. The server settles contradicting signals once per row, so "Your turn" lists only rows you can decide, and counts what it had to settle ([#26566](https://github.com/hivecommons/hive/issues/26566)).
+
+### Fixed
+
+- The Activity monitor no longer says `New · waiting for the stage-label pass (→ 010 actionable), then the scanner` for an issue the hive marked `hive/likely-done`: the stage engine leaves such an issue without a stage on purpose, so that pass never places it. The row now reads `Likely done · a merged PR awaits confirmation — close it, or say what is left`, names the maintainer as its actor, no longer leads the board, and carries a decision whose lead is **Close as completed** (with *Say what is left…* recording the maintainer's direction), so the ask the caption makes has its inline answer ([#26579](https://github.com/hivecommons/hive/issues/26579)).
+
 ## 2026-12-23 (v6.392.0)
 
 ### Added
