@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,8 +124,9 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 		// problem is its base is marked so the shared order puts it after
 		// rework with a defect of its own.
 		item.HiveAuthored = s.hiveAuthoredLaneRow(it)
-		if verdict.rebaseOnly {
-			item.RebaseOnly, item.Title = true, rebaseOnlyTitle(it.Title)
+		if verdict.parkedFix != "" {
+			item.RebaseOnly, item.CIOnly = verdict.parkedFix == parkedFixRebase, verdict.parkedFix == parkedFixCI
+			item.Title = parkedFixTitle(verdict.parkedFix, it.Title)
 			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
 		}
 		item.BaseOnly = baseOnlyLast && stageTrackerReworkDefects(it).baseOnly()
@@ -218,11 +220,38 @@ type authorOwnedLaneVerdict struct {
 	withheldReason string
 	detail         string
 	skip           bool
-	// rebaseOnly: a parked row, offered for its conflict alone.
-	rebaseOnly bool
+	// parkedFix: a parked row, offered for this one mechanical job alone
+	// (parkedFixRebase or parkedFixCI). A live holder's verdict carries it too.
+	parkedFix string
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
+	v := s.reworkLaneVerdictOf(it, role, presence, claims)
+	if v.admitted {
+		if train, held := s.openTrainHold(it.Repo, it.Number); held {
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: openTrainHoldDetail(train)}
+		}
+	}
+	return v
+}
+
+// openTrainHold reports the open train pull request repo#number is, or is a
+// member of. A worker's push would void it, so neither is offered as rework
+// (hivecommons/hive#26761).
+func (s *Server) openTrainHold(repo string, number int) (int, bool) {
+	if s == nil || s.deps == nil || s.deps.GHClient == nil {
+		return 0, false
+	}
+	return s.deps.GHClient.TrainHold(s.canonicalLaneRepo(repo), number)
+}
+
+func openTrainHoldDetail(train int) string {
+	return "it lands through the open train pull request #" + strconv.Itoa(train) + ": a push now would throw that train's checks away"
+}
+
+// reworkLaneVerdictOf is authorOwnedReworkLaneVerdict before the open train
+// pull request's hold.
+func (s *Server) reworkLaneVerdictOf(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
 	if s.simpleWorkflow() {
 		return s.simpleReworkLaneVerdict(it, claims)
 	}

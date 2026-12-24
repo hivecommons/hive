@@ -194,12 +194,24 @@ const (
 		"or something like `Related to #XYZ` (if it's just related)."
 )
 
-// PRTypeVerdict ports prTypeVerdict (verify/type.go verifyPRType).
-func PRTypeVerdict(rawTitle string) Verdict {
+// typedTitle is a raw title as the type check reads it: no WIP or scope prefix.
+func typedTitle(rawTitle string) string {
 	title := wipPrefix.ReplaceAllString(rawTitle, "")
 	title = jsTrim(title)
 	title = scopePrefix.ReplaceAllString(title, "")
-	title = jsTrim(title)
+	return jsTrim(title)
+}
+
+// TitleKind is the type the PR Type check finds in a title ("feature",
+// "bugfix", "docs", "infra", "breaking", "release"), "" when it finds none.
+func TitleKind(rawTitle string) string {
+	kind, _ := prTypeFromTitle(typedTitle(rawTitle))
+	return kind
+}
+
+// PRTypeVerdict ports prTypeVerdict (verify/type.go verifyPRType).
+func PRTypeVerdict(rawTitle string) Verdict {
+	title := typedTitle(rawTitle)
 	kind, finalTitle := prTypeFromTitle(title)
 	if kind == "" {
 		return Verdict{Name: NamePRType, Conclusion: ConclusionFailure, Title: typeCheckTitle,

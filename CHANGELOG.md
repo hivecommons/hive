@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.405.2)
+
+### Fixed
+
+- Simple workflow: a pull request that waits on a person's decision and has a red check on its head is now offered to workers for that check alone, without anybody pressing **Let hive decide** first. The owner was pressing it only to be told "send it back with one instruction: make CI green, nothing else". The worker's title starts with `CI only:`, the same way a parked conflict is offered as `Rebase only:`, and the Activity Monitor row reads *PR in progress · red, decision deferred* (or *conflicts, decision deferred*) instead of asking. Nothing is approved and the question is kept: `needs-human` stays on, and the row asks again once the head is green and up to date, or after 5 worker turns with no new commit. A park that is a person's alone (a security hand-off, a sentinel flag, an owner-only or hive-policy question, `needs-owner`, `human-only`) is not offered this job and keeps asking as before. A hold, a draft, an adopted pull request, a stranger's pull request and a red check that already defeated the fixer are left as they were too. New setting `hub.simple_parked_fix` (default on, simple workflow only); `consistency.by_rule` counts such rows as `needs-decision-while-mechanical-fix-offered`, and each automatic hand-out logs one line with the instruction and the kept question ([#26750](https://github.com/hivecommons/hive/issues/26750)).
+
+## 2026-12-24 (v6.405.1)
+
+### Fixed
+
+- Commits made in a contributor container carry one sign-off, for the account they are pushed as, and no co-author line for a coding tool. Claude Code's own attribution is off in the container's settings, a commit hook removes stray trailers and refuses a commit made as the tool itself, and the hub no longer lets its own agents push a coding tool's sign-off. ([#26730](https://github.com/hivecommons/hive/issues/26730))
+
+## 2026-12-24 (v6.405.0)
+
+### Added
+
+- With `tokens.source.mode` set to `ccusage` or `hybrid`, the collector now runs the pinned, offline ccusage source next to Hive's own scanners (`tokens.source.ccusage.parallel_diff`) and reports the differences in token diagnostics and at `GET /api/cost/source-diff`, with the ccusage version, covered backends and mode; for claude, codex and gemini the ccusage side reads the same shared and per-agent session trees Hive's scanners read (via `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GEMINI_DATA_DIR`, re-derived at every run so agent homes created after boot are covered), so those deltas measure parser agreement rather than directory layout; for copilot, ccusage reads Copilot's OTEL exports rather than the session-state tree Hive scans, so copilot deltas compare different recording surfaces and are not by themselves evidence of parser agreement; totals and budget input do not change, mode stays `current` by default, and the image now bundles the pinned ccusage binary (#26111, stage 3).
+
 ## 2026-12-24 (v6.404.0)
 
 ### Added

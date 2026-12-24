@@ -238,17 +238,20 @@ lane() {
 
 count_requests() {
   # count_requests <method> <regex matched against path and body>
-  # The body's `instance` field is dropped before matching. Every claim,
-  # renew, release and presence POST embeds the worker's instance id
-  # `<runner hostname>-worker-<id>`, and the self-hosted runners are named
-  # `...-runner-<random>`: a needle like 'acme/widget.*64' matched the
-  # instance of a perfectly legal claim for #63 whenever the runner name
-  # happened to contain "64" (runners 64vzg and jwr64 failed case 12,
-  # runner 792zc failed case 20, all on 2026-12-24). Matching only the
-  # fields the needles mean — repo, number, outcome — keeps the assertions
-  # independent of which runner picked up the suite. The instance itself
-  # stays in the requests file: the case that proves claims carry it greps
-  # the file directly.
+  # hivecommons/hive#26664: the body's `instance` field is dropped before
+  # matching. Every claim, renew, release and presence POST embeds the
+  # worker's instance id `<runner hostname>-worker-<id>`, and the
+  # self-hosted runners are named `...-runner-<random>`: a needle like
+  # 'acme/widget.*64' matched the instance of a perfectly legal claim for
+  # #63 whenever the runner name happened to contain "64" (runners 64vzg
+  # and jwr64 failed case 12, runner 792zc failed case 20, all on
+  # 2026-12-24). Matching only the fields the needles mean — repo, number,
+  # outcome — keeps the assertions independent of which runner picked up
+  # the suite. The instance itself stays in the requests file: the case
+  # that proves claims carry it greps the file directly, and case 12 pins
+  # an instance host containing the withheld row's number so a revert of
+  # the del() fails that case positively instead of flaking on an unlucky
+  # runner name.
   local method="$1" needle="$2"
   jq -r --arg m "$method" --arg n "$needle" \
     'select((.method == $m) and (((.path // "") + " " + ((.body // {})|del(.instance)|tostring))|test($n))) | .method' \
@@ -914,7 +917,14 @@ lane <<'JSON'
   {"repo":"acme/widget","number":64,"reason":"operator_hold","short":"operator hold"}
 ]}
 JSON
+# The instance host deliberately contains the withheld row's number: the
+# claim the worker rightfully makes for #63 embeds instance
+# pod-64-worker-*, so if count_requests ever stopped dropping `instance`,
+# the needle below would match that legal claim and fail this case (the
+# 2026-12-24 flake, hivecommons/hive#26664) instead of resurfacing only on
+# runners whose random name happens to collide.
 env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_LANE_CLAIM_INSTANCE_HOST=pod-64 \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case12/ledger" \
   "$WORKER" run --once >"$tmp/case12/out.log" 2>&1
 if [[ "$(cat "$INVOCATIONS")" == "acme/widget#63" && "$(count_requests POST 'acme/widget.*64')" == "0" ]]; then
