@@ -207,13 +207,20 @@ merged 2026-12-04, under `tools/smart-turn/` in quorum. Tracked by
   are held until the Q4 consented fixture and a live
   `live.persona_timings` run are scored with the same `score.py`.
 
-### C2: smart-turn in the companion (blocked)
+### C2: smart-turn in the companion (merged, off by default)
 
-[#21472](https://github.com/hivecommons/hive/issues/21472). Port the model to
-quorum-companion in Rust (`ort`, with the ONNX Runtime library bundled and
-loaded on macOS, Windows and Linux), hooked at the companion's early
-transcription point (`QUORUM_COMPANION_EARLY_MS`). Waits on C1 clearing the
-false-cut-in bar on a real fixture. It matters for Betty on Zoom.
+[#21472](https://github.com/hivecommons/hive/issues/21472) is closed: the
+port it asked for is merged, and it is the Q2-decided placement. The model
+runs in quorum-companion in Rust (`ort`, with the ONNX Runtime library
+bundled and loaded on macOS, Windows and Linux),
+[quorum-companion#94](https://github.com/hivecommons/quorum-companion/pull/94),
+hooked at the companion's early transcription point
+(`QUORUM_COMPANION_EARLY_MS`) behind the off-by-default `smart_turn` toggle
+([quorum-companion#100](https://github.com/hivecommons/quorum-companion/pull/100)).
+Whether the hive acts on the hint waits on the consented real-speech
+scorecard
+([quorum-companion#194](https://github.com/hivecommons/quorum-companion/issues/194)).
+It matters for Betty on Zoom.
 
 ### C: Q2 placement costs (measured)
 
@@ -343,7 +350,8 @@ moments Betty was addressed, with a hand-corrected transcript. With it:
 1. Spike A gets its word error rate row.
 2. C1 is re-scored with `tools/smart-turn/score.py` and a live
    `live.persona_timings` run. If it clears the bar, the additive turn route
-   lands, then barge-in (#21473), then C2 (#21472).
+   lands, then barge-in (#21473); the companion port (C2, #21472) is already
+   merged behind its off-by-default `smart_turn` toggle.
 3. B's server variant is scored against the deployed `base.en`, with its prompt
    (`tools/parakeet/bench-http.js` in quorum).
 
