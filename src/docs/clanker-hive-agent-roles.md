@@ -1723,7 +1723,12 @@ with its `ready`; a relay that closes or is handed work stops counting at
 once. A `ready` with `fix_only` — the steady state of a relay that has used
 up its task batch — is an ask for rework only: its contributor waits on
 rework alone, so only a rework item can be reserved for it, and its queued
-fixes are filtered by whose turn it is like any other hand-out. A lane worker
+fixes are filtered by whose turn it is like any other hand-out. A reviewer
+relay's `ready` is an ask on the reviewer lane for heads in repositories its
+repository scope and its `review.external_verdicts` grant cover; a head kept
+for another reviewer is passed over, and a head kept for its own author is
+released when that author's relay asks and cannot take it
+([#26271](https://github.com/hivecommons/hive/issues/26271)). A lane worker
 asks when it lists the lane with its `instance`
 (`bin/scanner-worker.sh` sends `instance` and `sources` on its idle poll,
 `bin/reviewer-farm.sh` sends `instance` alone on the reviewer lane); a
