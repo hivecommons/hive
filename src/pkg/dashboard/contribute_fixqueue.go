@@ -1040,6 +1040,9 @@ func (h *ContributeWSHub) fixCarriedIn(repo string, number int, head string) (in
 	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
 		return 0, false
 	}
+	if train, held := h.server.deps.GHClient.TrainHold(repo, number); held {
+		return train, true
+	}
 	cp, ok := h.server.deps.GHClient.CarriedIn(repo, number, head)
 	return cp.Stack, ok
 }
