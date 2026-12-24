@@ -110,11 +110,14 @@
 
 byte now = 0;
 
-/* Abstract time. */
+/* Abstract time. No `else` here: tick() is the first statement of a
+ * do-option, so an else would land on the loop-top state it shares with
+ * the other options' guards — and two elses on one state are an error
+ * ("inherits 2 'else' stmnts"). The negated guard is the same condition. */
 inline tick() {
     if
     :: now < HORIZON -> now++
-    :: else -> skip
+    :: now >= HORIZON -> skip
     fi
 }
 
@@ -151,7 +154,10 @@ inline xmerge_into(p) {
     if
     :: diskHas && (!podHas[p] || diskSeen > podSeen[p]) ->
         mStage[p] = diskStage; mSeen[p] = diskSeen; mHas[p] = true
-    :: else ->
+    /* no else: in the locked build xmerge_into is the first statement of
+     * a do-option, so its guards sit on the loop-top state — the negated
+     * guard below is the same condition an else would test */
+    :: !diskHas || (podHas[p] && diskSeen <= podSeen[p]) ->
         mStage[p] = podStage[p]; mSeen[p] = podSeen[p]; mHas[p] = podHas[p]
     fi
 }
@@ -543,11 +549,12 @@ inline pass() {
 #endif
 }
 
-/* A fix push mints a new head for the PR. */
+/* A fix push mints a new head for the PR. Negated guard, not else, for
+ * the same loop-top reason as tick(). */
 inline push() {
     if
     :: head < MAXHEAD -> head++
-    :: else -> skip
+    :: head >= MAXHEAD -> skip
     fi
 }
 
@@ -595,6 +602,7 @@ active proctype Engine() {
 #ifdef MON_FLAP
     /* the stable facts derive 100 merge-queue (green, approved, admitted,
      * soak complete); only the lane's transient opinion moves the pass */
+    verdict = APPROVED;
     admitted = true; soakDone = true;
     do
     :: pass(); check_all()
