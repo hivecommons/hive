@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.405.3)
+
+### Fixed
+
+- **Let hive decide** no longer answers "make CI green" for a pull request whose only red check is `native-queue-policy`, which is red only because `needs-human` is on. The preview and the decision now read the head's checks through the same rule as the Activity Monitor row, which has left that check out since #26629. Pressing it used to take the label off and send the pull request to workers with nothing to push, and it was parked again after 5 turns without a commit. With every other check green, the preview now gives its ordinary answer for a green head, which is an approval a person still has to press; any other red check is counted as before ([#26759](https://github.com/hivecommons/hive/issues/26759)).
+
 ## 2026-12-24 (v6.405.2)
 
 ### Fixed
