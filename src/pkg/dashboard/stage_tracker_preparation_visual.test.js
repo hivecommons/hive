@@ -323,7 +323,7 @@ test('unknown predecessor and exact repo/base/head mismatches never fabricate co
     const group = model(ctx, f)[0];
     assert.ok(group.unverified.some(e => e.ticket.number === 9));
     assert.equal(group.waiting[0].position, 0);
-    assert.match(content(render(ctx, f)), /merge train · position not yet confirmed/);
+    assert.match(content(render(ctx, f)), /merge train · (?:\d\w\w, )?position not yet confirmed/);
   }
 });
 

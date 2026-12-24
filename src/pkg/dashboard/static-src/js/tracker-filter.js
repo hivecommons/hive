@@ -99,13 +99,14 @@
 
     // How old an item is for the Since filter, in MILLISECONDS, on the basis
     // its value names: a `stage-` value reads stage_since (time in the
-    // current stage), every other value reads created_at (item age, since it
-    // was opened). Returns -1 when the chosen basis has no readable
+    // current stage), every other value reads the age the row shows
+    // (stageTrackerSimpleAge: an issue since it was opened, a PR since its
+    // first commit). Returns -1 when the chosen basis has no readable
     // timestamp; the caller excludes such a row rather than guessing, so a
     // missing created_at cannot make an item look young or old.
     function stageTrackerAgeMs(item, ageKey, nowMs) {
       const inStage = String(ageKey || '').indexOf('stage-') === 0;
-      const at = Date.parse((inStage ? item.stage_since : item.created_at) || '') || 0;
+      const at = inStage ? Date.parse(item.stage_since || '') || 0 : stageTrackerSimpleAge(item).ms;
       return at > 0 ? nowMs - at : -1;
     }
 
@@ -183,8 +184,15 @@
       f.repo = typeof f.repo === 'string' ? f.repo : '';
       f.q = typeof f.q === 'string' ? f.q : '';
       f.labels = Array.isArray(f.labels) ? f.labels.filter(l => typeof l === 'string' && l).map(l => l.toLowerCase()) : [];
+      // Stage chips name the row's resolved stage. A raw stage/NNN label or
+      // the old On hold flag, saved or in an old link, becomes its chip.
+      const stageNames = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue', 'Needs decision', 'On hold'];
+      const stageOfLabel = { '000': 0, '005': 0, '010': 1, '015': 1, '017': 1, '018': 1, '020': 2, '030': 3, '040': 3, '045': 7, '050': 5, '060': 6, '070': 3, '071': 3, '072': 3, '074': 3, '080': 6, '085': 7, '090': 6, '095': 6, '100': 6 };
+      const wanted = (Array.isArray(f.stages) ? f.stages : []).concat(f.onHold ? ['On hold'] : [], f.labels.map(l => stageNames[stageOfLabel[(/^stage\/(\d{3})/.exec(l) || [])[1]]]));
+      f.stages = stageNames.filter(n => wanted.indexOf(n) >= 0);
+      f.labels = f.labels.filter(l => !/^stage\/\d/.test(l));
+      f.onHold = false;
       f.needsHuman = !!f.needsHuman;
-      f.onHold = !!f.onHold;
       f.starred = !!f.starred;
       f.waitingOnYou = !!f.waitingOnYou;
       // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
@@ -212,7 +220,7 @@
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.onHold || f.starred || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.stages.length > 0 || f.starred || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
@@ -222,95 +230,137 @@
     // waitingOnYou, which lives on the compact bar, not in the sheet.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.onHold ? 1 : 0) + (f.starred ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + f.stages.length + (f.starred ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
     }
 
-    // Does one item pass the narrowing filters? ctx.nowMs anchors the age
-    // test; ctx.stages supplies the dwell for the "stale" age.
-    function stageTrackerMatches(item, f, ctx) {
+    // Pure: the one stage a row is in, for the stage chips: On hold, else
+    // Needs decision, else the lit chevron. Every row is in exactly one.
+    function stageTrackerRowStage(item) {
+      const s = stageTrackerSimpleState(item);
+      if (s.marker === 'hold') return STAGE_TRACKER_SIMPLE_MARKERS.hold;
+      return s.needs_decision ? STAGE_TRACKER_SIMPLE_DECISION_WORD : s.stage;
+    }
+
+    // Does one row pass the narrowing filters? members is everything drawn on
+    // the row (stageTrackerRowSet): who, which label and which number match on
+    // any of them, while stage and age are the ones the row itself shows.
+    // ctx.nowMs anchors the age test; ctx.stages supplies the dwell for the
+    // "stale" age; ctx.items finds the PR an issue row speaks for.
+    function stageTrackerMatches(item, f, ctx, members) {
       ctx = ctx || {};
+      members = members || [item];
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
-      if (f.waitingOnYou && !item.waiting_on_you) return false;
-      if (f.waitingOnYou && f.yourTurnKind !== 'all' && typeof stageTrackerYourTurnMatch === 'function' && !stageTrackerYourTurnMatch(item, f.yourTurnKind)) return false;
+      if (f.stages && f.stages.length && f.stages.indexOf(stageTrackerRowStage(item)) < 0) return false;
+      if (f.waitingOnYou && !members.some(m => m.waiting_on_you && (f.yourTurnKind === 'all' || typeof stageTrackerYourTurnMatch !== 'function' || stageTrackerYourTurnMatch(m, f.yourTurnKind)))) return false;
       if (f.repo && item.repo !== f.repo) return false;
       const q = f.q.trim().toLowerCase();
       const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
       if (f.filedBy || authorQuery) {
-        const filer = String(item.author || '').toLowerCase();
         const viewer = String(ctx.viewerLogin || '').toLowerCase();
-        if (!filer) return false;
-        if (f.filedBy && filer !== (f.filedBy === '@me' ? viewer : f.filedBy)) return false;
-        if (authorQuery && filer !== (authorQuery[1] === '@me' ? viewer : authorQuery[1].replace(/^@/, ''))) return false;
+        const filed = login => !!login && members.some(m => String(m.author || '').toLowerCase() === login);
+        if (f.filedBy && !filed(f.filedBy === '@me' ? viewer : f.filedBy)) return false;
+        if (authorQuery && !filed(authorQuery[1] === '@me' ? viewer : authorQuery[1].replace(/^@/, ''))) return false;
       }
       if (f.q && !authorQuery) {
         const num = q.replace(/^#/, '');
-        const byNumber = /^\d+$/.test(num) && String(item.number) === num;
-        const byTitle = String(item.title || '').toLowerCase().indexOf(q) >= 0;
+        const byNumber = /^\d+$/.test(num) && members.some(m => String(m.number) === num);
+        const byTitle = members.some(m => String(m.title || '').toLowerCase().indexOf(q) >= 0);
         const byLinked = (Array.isArray(item.linked_prs) ? item.linked_prs : []).some(lp => (/^\d+$/.test(num) && String(lp.number) === num) || String(lp.title || '').toLowerCase().indexOf(q) >= 0);
         const byIssue = (Array.isArray(item.linked_issues) ? item.linked_issues : []).some(li => (/^\d+$/.test(num) && String(li.number) === num) || String(li.title || '').toLowerCase().indexOf(q) >= 0);
         if (!byNumber && !byTitle && !byLinked && !byIssue) return false;
       }
       if (f.labels.length) {
-        const have = new Set((Array.isArray(item.labels) ? item.labels : []).map(l => String(l).toLowerCase()));
+        const have = stageTrackerLabelsOn(members);
         const byFamily = {};
         f.labels.forEach(l => { const fam = stageTrackerLabelFamily(l) || l; (byFamily[fam] = byFamily[fam] || []).push(l); });
         for (const fam in byFamily) if (!byFamily[fam].some(l => have.has(l))) return false;
       }
       // needsHuman needs no branch here: stageTrackerNormalizeFilter
       // migrates it to waitingOnYou, which the line above already applies.
-      if (f.onHold && !stageTrackerItemOnHold(item)) return false;
-      if (f.starred && !stageTrackerItemStarred(item, ctx && ctx.starred)) return false;
-      if (f.author !== 'any' && (item.author_kind || '') !== f.author) return false;
-      if (f.attention && !stageTrackerNeedsAttention(item)) return false;
-      if (f.acted !== 'any' && !stageTrackerActedMatches(item, f.acted, Number(ctx.nowMs) || Date.now())) return false;
+      if (f.starred && !members.some(m => stageTrackerItemStarred(m, ctx.starred))) return false;
+      if (f.author !== 'any' && !members.some(m => (m.author_kind || '') === f.author)) return false;
+      if (f.attention && !(item.simple && item.simple.needs_decision) && !members.some(stageTrackerNeedsAttention)) return false;
+      if (f.acted !== 'any' && !(f.acted === 'awaiting' ? [item] : members).some(m => stageTrackerActedMatches(m, f.acted, Number(ctx.nowMs) || Date.now()))) return false;
       if (f.age !== 'any') {
         const nowMs = Number(ctx.nowMs) || Date.now();
-        const since = stageTrackerWaitSince(item);
+        // The clocks of the item the row shows: an issue's covering PR.
+        const subject = stageTrackerSimpleSubject(item, ctx.items);
+        const since = stageTrackerWaitSince(subject);
         if (f.age === 'stale') {
-          const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
-          const st = (ctx.stages || []).find(x => Number(x.number) === (Number(item.stage) || 0)) || {};
+          const stalled = members.some(m => (Array.isArray(m.modifiers) ? m.modifiers : []).indexOf('stalled') >= 0);
+          const st = (ctx.stages || []).find(x => Number(x.number) === (Number(subject.stage) || 0)) || {};
           const dwellMs = (Number(st.dwell_seconds) || 0) * 1000;
-          if (!(mods.indexOf('stalled') >= 0 || (dwellMs > 0 && since > 0 && nowMs - since > dwellMs))) return false;
+          if (!(stalled || (dwellMs > 0 && since > 0 && nowMs - since > dwellMs))) return false;
         } else {
-          // A fixed-window value keeps rows OLDER than its threshold ("Opened
-          // over 1 hour", "In stage over 1 day") on the basis the VALUE names
+          // A fixed-window value keeps rows OLDER than its threshold ("Older
+          // than 1 hour", "In stage over 1 day") on the basis the VALUE names
           // (stageTrackerAgeMs): item age for bare keys, current-stage time
           // for `stage-` keys. Both sides are milliseconds. A row whose basis
           // timestamp is unreadable has age −1 and is excluded, as is a
           // future timestamp; neither can be claimed to be over the window.
-          const ageMs = stageTrackerAgeMs(item, f.age, nowMs);
+          const ageMs = stageTrackerAgeMs(subject, f.age, nowMs);
           if (!(ageMs >= 0 && ageMs > STAGE_TRACKER_AGE_MS[f.age])) return false;
         }
       }
       return true;
     }
 
-    // Rows for the current filter. Outside the Pull requests view a PR that
-    // is nested under a listed issue is drawn as that issue's sub-row only.
+    // Pure: the lowercase labels on any of a row's members.
+    function stageTrackerLabelsOn(members) {
+      const have = new Set();
+      members.forEach(m => (Array.isArray(m.labels) ? m.labels : []).forEach(l => have.add(String(l).toLowerCase())));
+      return have;
+    }
+
+    // The rows of a kind tab before any filter, each { item, members }:
+    // members is the item plus what is drawn on its row instead of on one of
+    // its own. Filters then choose among these rows, so shown + filtered out
+    // is always the length of this list and no filter can add a row.
+    // Outside the Pull requests view a PR that is nested under a listed issue
+    // is a member of that issue's row.
     // A `blocked` review-backlog issue (review_note_of = its source PR) is
     // never a row of its own while that PR is open: it folds under the PR's
     // row (one muted "N review notes blocked on this PR" line), or, when the
     // PR is not drawn in this view, into the lowest-numbered note of its
     // group, so a PR with eight notes costs the count one row, not eight.
     // A standing meta issue is never a row (stageTrackerIsStandingMeta).
+    function stageTrackerRowSet(items, kind) {
+      const key = (type, repo, number) => type + '|' + repo + '#' + Number(number);
+      const list = (items || []).filter(it => it && !stageTrackerIsStandingMeta(it));
+      const issues = new Set(kind === 'pr' ? [] : list.filter(it => it.kind === 'issue').map(it => key('issue', it.repo, it.number)));
+      const drawnPRs = new Set(kind === 'issue' ? [] : list.filter(it => it.kind === 'pr').map(it => key('pr', it.repo, it.number)));
+      const host = it => it.kind === 'pr' && it.nested_under && issues.has(key('issue', it.repo, it.nested_under)) ? key('issue', it.repo, it.nested_under) : '';
+      const lead = {};
+      list.filter(stageTrackerIsReviewNote).forEach(it => {
+        const k = key('pr', it.repo, it.review_note_of);
+        if (!drawnPRs.has(k) && !(Number(it.number) >= lead[k])) lead[k] = Number(it.number);
+      });
+      const noteHost = it => {
+        const k = key('pr', it.repo, it.review_note_of);
+        return drawnPRs.has(k) ? k : key('issue', it.repo, lead[k]);
+      };
+      const rows = [], at = {}, folded = [];
+      list.forEach(it => {
+        const own = key(it.kind, it.repo, it.number);
+        const under = host(it) || (stageTrackerIsReviewNote(it) ? noteHost(it) : own);
+        if (under !== own) { folded.push({ it, own, under }); return; }
+        if (kind !== 'all' && it.kind !== kind) return;
+        at[own] = { item: it, members: [it] };
+        rows.push(at[own]);
+      });
+      // PRs first, so a review note finds the row its PR is drawn on.
+      folded.sort((x, y) => (x.it.kind === 'pr' ? 0 : 1) - (y.it.kind === 'pr' ? 0 : 1)).forEach(m => {
+        if (!at[m.under]) return;
+        at[m.under].members.push(m.it);
+        at[m.own] = at[m.under];
+      });
+      return rows;
+    }
+
+    // Rows for the current filter.
     function stageTrackerVisible(items, filter, ctx) {
       const f = stageTrackerNormalizeFilter(filter || _stageTrackerFilter);
-      const rows = (items || []).filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
-      if (f.kind === 'pr') return rows;
-      const issues = new Set(rows.filter(it => it.kind === 'issue').map(it => it.repo + '#' + it.number));
-      const out = rows.filter(it => !(it.kind === 'pr' && it.nested_under && issues.has(it.repo + '#' + it.nested_under)));
-      const drawnPRs = new Set(rows.filter(it => it.kind === 'pr').map(it => it.repo + '#' + it.number));
-      const lead = {};
-      for (const it of out) {
-        if (!stageTrackerIsReviewNote(it)) continue;
-        const k = it.repo + '#' + it.review_note_of;
-        if (!(k in lead) || Number(it.number) < lead[k]) lead[k] = Number(it.number);
-      }
-      return out.filter(it => {
-        if (!stageTrackerIsReviewNote(it)) return true;
-        const k = it.repo + '#' + it.review_note_of;
-        return !drawnPRs.has(k) && lead[k] === Number(it.number);
-      });
+      return stageTrackerRowSet(items, f.kind).filter(r => stageTrackerMatches(r.item, f, ctx, r.members)).map(r => r.item);
     }
 
     // Row counts for the Repo filter's options. Each option is counted with
@@ -734,32 +784,43 @@
     }
 
     // label facet model begin
-    // Label chips: every label on any item that can be a row (never a
-    // standing meta issue, stageTrackerIsStandingMeta), stage/NNN first by
-    // number then the rest alphabetically (stageTrackerLabelCompare). The
-    // row shows the first STAGE_TRACKER_LABEL_CHIP_LIMIT plus every selected
-    // label; `all` is the complete list the "+N more" dialog offers, so no
-    // label is ever out of reach. `yourTurn` and `onHold` are the
-    // synthetic facets. The former 🙋 needsHuman facet is retired with its
-    // chip (hivecommons/hive#24141 P0-3): the filter migrates to Your turn
-    // in stageTrackerNormalizeFilter, and stageTrackerItemNeedsHuman stays
-    // only as the row predicate (the strip's blocker note).
-    function stageTrackerLabelFacets(items, f, yourTurnCount, stars) {
+    // The chips under the toolbar, each counted in rows. A chip's number is
+    // the rows the list shows once it is the choice of its own group (the
+    // stages, or its label family) with every other filter as it is, so
+    // alone it is exactly the rows it selects. Your turn is the exception: it
+    // shows the one number the pill, the badge and the Overview tile show.
+    // `stages` is the nine stage chips in workflow order (the first seven are
+    // the chevrons); they replace the raw stage/NNN labels, which can lag
+    // the row. Labels sort by stageTrackerLabelCompare: the row shows the
+    // first STAGE_TRACKER_LABEL_CHIP_LIMIT plus every selected one, and `all`
+    // is the complete list the "+N more" dialog offers. A selected label no
+    // row carries any more stays listed, at 0, so it can be cleared.
+    function stageTrackerLabelFacets(items, f, yourTurnCount, stars, ctx) {
       f = stageTrackerNormalizeFilter(f);
-      items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
-      const counts = {};
-      items.forEach(it => (Array.isArray(it.labels) ? it.labels : []).forEach(l => { const k = String(l).toLowerCase(); counts[k] = (counts[k] || 0) + 1; }));
-      const all = Object.keys(counts).sort(stageTrackerLabelCompare);
-      const shown = all.slice(0, STAGE_TRACKER_LABEL_CHIP_LIMIT);
-      f.labels.forEach(l => { if (counts[l] && shown.indexOf(l) < 0) shown.push(l); });
-      shown.sort(stageTrackerLabelCompare);
-      const chip = l => ({ label: l, count: counts[l], on: f.labels.indexOf(l) >= 0 });
-      // The Your turn facet is the server's own set (waiting_on_you), the
-      // same rows the badge/pill/tile count (hivecommons/hive#24141 P0-3).
-      const yourTurn = { count: yourTurnCount ?? items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
-      const onHold = { count: items.filter(stageTrackerItemOnHold).length, on: f.onHold };
-      const starred = { count: stars ? items.filter(it => it && !it.nested_under && stageTrackerItemStarred(it, stars)).length : 0, on: f.starred };
-      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, starred, filter: f };
+      const c = Object.assign({}, ctx, { starred: stars });
+      const rows = stageTrackerRowSet(items, f.kind);
+      const rowsWith = over => rows.filter(r => stageTrackerMatches(r.item, Object.assign({}, f, over), c, r.members));
+      const inStage = {};
+      rowsWith({ stages: [] }).forEach(r => { const n = stageTrackerRowStage(r.item); inStage[n] = (inStage[n] || 0) + 1; });
+      const stages = STAGE_TRACKER_SIMPLE_COLUMNS.map(col => col.name).concat(STAGE_TRACKER_SIMPLE_DECISION_WORD, STAGE_TRACKER_SIMPLE_MARKERS.hold)
+        .map(name => ({ name, count: inStage[name] || 0, on: f.stages.indexOf(name) >= 0 }));
+      const labels = new Map(rows.map(r => [r, stageTrackerLabelsOn(r.members)]));
+      const group = l => stageTrackerLabelFamily(l) || l;
+      const chosen = new Set(f.labels.map(group));
+      const bases = {};
+      const count = l => {
+        const g = chosen.has(group(l)) ? group(l) : '';
+        bases[g] = bases[g] || rowsWith({ labels: f.labels.filter(x => group(x) !== g) });
+        return bases[g].filter(r => labels.get(r).has(l)).length;
+      };
+      const names = new Set(f.labels);
+      labels.forEach(have => have.forEach(l => { if (!/^stage\/\d/.test(l)) names.add(l); }));
+      const all = Array.from(names).sort(stageTrackerLabelCompare);
+      const shown = all.filter((l, i) => i < STAGE_TRACKER_LABEL_CHIP_LIMIT || f.labels.indexOf(l) >= 0);
+      const chip = l => ({ label: l, count: count(l), on: f.labels.indexOf(l) >= 0 });
+      const yourTurn = { count: yourTurnCount ?? stageTrackerVisible(items, { waitingOnYou: true }, c).length, on: f.waitingOnYou, kind: f.yourTurnKind };
+      const starred = { count: stars ? rowsWith({ starred: true }).length : 0, on: f.starred };
+      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, stages, starred, filter: f };
     }
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a
@@ -769,8 +830,8 @@
       const q = String(query || '').trim().toLowerCase();
       const all = facets && Array.isArray(facets.all) ? facets.all : [];
       const rows = q ? all.filter(c => c.on || c.label.indexOf(q) >= 0) : all;
-      const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.onHold && facets.onHold.on ? 1 : 0);
-      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, onHold: facets ? facets.onHold : null };
+      const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.stages ? facets.stages.filter(c => c.on).length : 0);
+      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, stages: facets ? facets.stages : null };
     }
     // label facet model end
 
@@ -787,8 +848,11 @@
     // spells out how the row count is made ("33 issues + 4 PRs on their
     // own row") in the header and the pill tooltip, so the two pills read
     // as different views of one population rather than a disagreement.
-    function stageTrackerCountsText(page, allCount, attention, open, attentionAll, folded, standing) {
-      const filteredOut = Math.max(0, allCount - page.total);
+    // `tabRows` is how many rows the kind tab has before any other filter
+    // (default: allCount); "filtered out" is measured against it.
+    function stageTrackerCountsText(page, allCount, attention, open, attentionAll, folded, standing, tabRows) {
+      const ofRows = tabRows ?? allCount;
+      const filteredOut = Math.max(0, ofRows - page.total);
       const showing = page.total ? `showing ${page.from}–${page.to} of ${page.total}` : 'showing 0 of 0';
       const attnText = n => n ? n + ' need' + (n === 1 ? 's' : '') + ' attention' : 'nothing needs attention';
       const attn = attnText(attention);
@@ -803,7 +867,7 @@
       const breakdown = parts.known ? `${parts.issues} ${parts.issues === 1 ? 'issue' : 'issues'} + ${parts.standalonePRs} ${parts.standalonePRs === 1 ? 'PR' : 'PRs'} on ${parts.standalonePRs === 1 ? 'its' : 'their'} own row` : '';
       return {
         showing: showing + (filteredOut ? ` (${filteredOut} filtered out)` : ''),
-        header: `${page.total}${filteredOut ? ' of ' + allCount : ''} ${rowsWord(page.total)}${breakdown ? ` (${breakdown})` : ''} · ${attn}` + (note ? ` · ${note}` : ''),
+        header: `${page.total}${filteredOut ? ' of ' + ofRows : ''} ${rowsWord(page.total)}${breakdown && ofRows === allCount ? ` (${breakdown})` : ''} · ${attn}` + (note ? ` · ${note}` : ''),
         badge: allCount,
         badgeTitle: `${allCount} ${rowsWord(allCount)}` + (breakdown ? ` (${breakdown})` : '') + ` · ${attnAll}` + (note ? ` · ${note}` : ''),
         note,

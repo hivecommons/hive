@@ -1878,7 +1878,10 @@ state are also evaluated from the other lanes' full passes, in priority class
 order and then oldest first, at most
 `auto_merge.merge_train.requeue_turns_per_pass` per pass, because their own
 lane's full pass comes round far less often
-([#26371](https://github.com/hivecommons/hive/issues/26371)).
+([#26371](https://github.com/hivecommons/hive/issues/26371)). One that waits for
+the slot itself (`base-refresh:refresh-slots-in-use` or
+`base-refresh:github-requires-current-branch`) gets the same turn once no pull
+request holds the slot.
 
 Ownership and first-admission FIFO tickets live in `/data/base-preparation/`,
 with per-destination file locking and atomic durable snapshots. An update
@@ -1896,6 +1899,10 @@ former owner retains its ticket, original priority and attempt deduplication.
 Pending ownership remains bounded by the existing review-pending dwell (its
 default when stall detection is disabled), so a genuinely hung owner yields to
 successors.
+Every full pass of the trusted-author and contributor lanes also settles the line:
+a waiting ticket leaves when it expires or its pull request is no longer open on
+that base (merged by Tide or a person included), and a front past its window gives
+the slot up when others wait. This does not depend on any orchestration mode.
 Ordinary waiting tickets are removed when their head changes or stops qualifying;
 yielded owners retain their tickets through pending CI/review observations.
 Admission provenance prevents a different lane's non-admission from revoking
