@@ -2,7 +2,9 @@ package automerge
 
 import (
 	"testing"
+	"time"
 
+	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -127,6 +129,64 @@ func TestNudgeWithholdLapsesWhenTheMemberReseats(t *testing.T) {
 	h.observe(adoptPR(7, "aaa"), "conflicting")
 	if got := nudgeComments(h.api); len(got) != 1 {
 		t.Fatalf("nudge comments = %d, want 1 once no seat remains; comments=%v", len(got), h.api.comments)
+	}
+}
+
+// A seat that waited past auto_merge.pr_overlap.train_member_max_wait_minutes
+// is released on the nudge side too, the same way the lanes and the fixer
+// release it: the fix queue's entry point fires again, so the member is not
+// stranded behind a front forever. The starved seat needs a fresh record
+// because EnteredAt resets only on a stage change.
+func TestNudgeWithholdReleasesPastMaxWait(t *testing.T) {
+	h, done := trainWithholdHarness(t, true)
+	defer done()
+	start := h.clock.at
+	h.clock.at = start.Add(-hgithub.DefaultMergeTrainHandoutMaxWait - time.Minute)
+	seatTrainMember(h, "aaa")
+	h.clock.at = start
+	h.observe(adoptPR(7, "aaa"), "conflicting")
+	if got := nudgeComments(h.api); len(got) != 1 {
+		t.Fatalf("nudge comments = %d, want 1 once the seat waited past train_member_max_wait_minutes; comments=%v", len(got), h.api.comments)
+	}
+	if len(h.sink.nudges) != 1 {
+		t.Fatalf("fix tasks = %d, want 1: %+v", len(h.sink.nudges), h.sink.nudges)
+	}
+}
+
+// The withhold's once-log prints one line per PR, head and standing, not one
+// per pass: mergeTrainLoggedOnce reports "already logged" only while the same
+// signature stands under the same key, so a new head or train order logs
+// again while an unchanged standing stays quiet.
+func TestMergeTrainLoggedOncePerStanding(t *testing.T) {
+	var e Engine
+	const key = "nudge/acme/widget"
+	sig := func(head string) string {
+		return "withhold-train-rework:acme/widget:7:" + head + ":2/3"
+	}
+	if e.mergeTrainLoggedOnce(key, sig("aaa")) {
+		t.Fatal("the first pass must log, so the first call reports not-already-logged")
+	}
+	if !e.mergeTrainLoggedOnce(key, sig("aaa")) {
+		t.Fatal("an unchanged standing must stay quiet, so the repeat call reports already-logged")
+	}
+	if e.mergeTrainLoggedOnce(key, sig("bbb")) {
+		t.Fatal("a new head is a new standing and must log again")
+	}
+	// Keys are per repo: another repo's withhold never quiets this one.
+	if e.mergeTrainLoggedOnce("nudge/acme/gadget", "withhold-train-rework:acme/gadget:9:ccc:1/2") {
+		t.Fatal("a different repo's key must start unlogged")
+	}
+	if !e.mergeTrainLoggedOnce(key, sig("bbb")) {
+		t.Fatal("a key's own standing must survive another key's log in between")
+	}
+}
+
+// A nil engine has no once-log: the guard keeps the helper safe on one
+// (c.info is nil-safe too, so nothing panics and nothing logs).
+func TestMergeTrainLoggedOnceNilEngine(t *testing.T) {
+	var e *Engine
+	if e.mergeTrainLoggedOnce("nudge/acme/widget", "withhold-train-rework:acme/widget:7:aaa:2/3") {
+		t.Fatal("a nil engine must report not-already-logged, not panic")
 	}
 }
 
