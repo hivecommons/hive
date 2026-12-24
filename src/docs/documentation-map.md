@@ -117,7 +117,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [v2 → v4 migration](migration-v2-v4.md) — upgrading a v2 deployment: the config is compatible unmodified, and what actually changes is the image tag, the published `7681` port, and the Compose/Kubernetes security settings.
 - [v4 → v5 migration](migration-v4-v5.md) — upgrading a v4 deployment (v4 reached EOL on 2026-12-21): channel/tag changes, additive config deltas, Kubernetes/Compose/Podman rollout steps, verification, and digest rollback.
 - [v5 → v6 migration](migration-v5-v6.md) — moving a deployment off `v5-latest` or a v5 short-SHA tag before v5's end of life on 2027-02-05: channel/tag changes, config compatibility, rollout, verification, and rollback.
-- [Major-version upgrade guide](../../UPGRADE.md) — preparing for v4 → v5 and future major-version boundaries.
+- [Major-version upgrade guide](../../UPGRADE.md) — operator steps for major-version boundaries: v5 → v6 (the current line; the release channels have followed v6 since the 2026-12-12 re-cut), v4 → v5, and earlier hops.
 - [Dashboard route and health checks](health-checks.md) — `dashboard-route-rbac.yaml`, `route_exists`, listener probes, and alert behavior.
 - [Fleet health: the verdict and remediation hints](fleet-health.md) — read green/amber/red/unknown health states and choose the matching recovery action.
 - [Fleet drift signals](fleet-drift-signals.md) — interpret deviation badges and identify whether the owner or hub operator must act.

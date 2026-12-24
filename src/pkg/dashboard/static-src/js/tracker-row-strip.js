@@ -532,10 +532,12 @@
       // carries the login, used only when it names the same kind. Without
       // one, the kind's glyph (unchanged).
       const actorLogin = typeof stageTrackerActorFaceLogin === 'function' ? stageTrackerActorFaceLogin(item, actorKind) : '';
+      // On a row a live holder works the icon says who is remediating.
+      const actorLabel = typeof stageTrackerActorFaceLabel === 'function' ? stageTrackerActorFaceLabel(item, actorKind, actorLogin) : 'Next move: ' + actorKind;
       const actorIco = actorKind && (!humanIcon || humanRequired)
         ? (typeof clankerFace === 'function'
-          ? clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)
-          : stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind))
+          ? clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', actorLabel)
+          : stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', actorLabel))
         : '';
       const actorTip = stageTrackerActorTip(item);
       // Guarded: test harnesses lift this function by name without stageTrackerHumanReason.

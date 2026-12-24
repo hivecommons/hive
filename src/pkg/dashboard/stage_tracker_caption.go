@@ -182,6 +182,9 @@ func stageTrackerBlockedOnPR(it *StageTrackerItem, body, reason string, baseURL 
 		if stageTrackerBlockedOwner(it, reason) {
 			return
 		}
+		if stageTrackerBlockedOutside(it, body, reason) {
+			return
+		}
 		stageTrackerBlockedOnIssue(it, body, reason)
 		return
 	}

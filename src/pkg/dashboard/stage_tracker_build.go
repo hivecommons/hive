@@ -827,6 +827,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
+	resp.MergeTrainStacks = s.stageTrackerMergeTrainStacks(now)
 	preparationState := s.stageTrackerPRStateResolver(nil, resp.Merged24h)
 	resp.BasePreparation = s.stageTrackerPreparation(resp.Items, now, func(repo string, number int) string {
 		for _, merged := range resp.Merged24h {
@@ -1368,6 +1369,17 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	hashResp.BasePreparation = slices.Clone(resp.BasePreparation)
 	for i := range hashResp.BasePreparation {
 		hashResp.BasePreparation[i].ObservedAt = time.Time{}
+	}
+	// Slots is a slice inside each row: cloning the outer slice alone would
+	// leave the hash pass zeroing BuiltAt through the shared backing array
+	// into the body this request serves, so every slots[].built_at would
+	// read as the zero time. Clone each row's Slots too.
+	hashResp.MergeTrainStacks = slices.Clone(resp.MergeTrainStacks)
+	for i := range hashResp.MergeTrainStacks {
+		hashResp.MergeTrainStacks[i].Slots = slices.Clone(resp.MergeTrainStacks[i].Slots)
+		for j := range hashResp.MergeTrainStacks[i].Slots {
+			hashResp.MergeTrainStacks[i].Slots[j].BuiltAt = time.Time{}
+		}
 	}
 	if err := json.NewEncoder(&hashBuf).Encode(hashResp); err != nil {
 		logOverviewEncodeFailure(err)
