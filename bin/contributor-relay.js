@@ -4664,7 +4664,7 @@ function enterLoginHold(line) {
   console.warn('');
 
   if (loginHoldTimer) clearInterval(loginHoldTimer);
-  loginHoldTimer = setInterval(probeLoginHold, LOGIN_HOLD_PROBE_MS);
+  loginHoldTimer = setInterval(probeLoginHoldOrRestagedLogin, LOGIN_HOLD_PROBE_MS);
   if (typeof loginHoldTimer.unref === 'function') loginHoldTimer.unref();
   writeRelayStatus();
 }
@@ -19047,6 +19047,62 @@ if (!CHECK_ADMISSION) {
     try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
     clearTaskFooter();
   });
+}
+
+// ── A re-staged Claude login ends the login hold (hivecommons/hive#26604) ───
+// Under access-only staging (#22403) the launcher's watcher rewrites this
+// container's ~/.claude/.credentials.json whenever the host refreshes its
+// login (#22412). That refresh revokes the access token the CLI is using, so
+// a CLI that was mid-turn prints "OAuth token revoked · Please run /login"
+// although a valid token is on disk within a minute. The wall stays on the
+// pane, so probeLoginHold's pane rules never release the hold, and the relay
+// sat out until a person restarted it.
+//
+// When the staged file holds a usable access token the CLI has not been
+// restarted on, restart the CLI so it loads that token, and end the hold.
+// Each version of the file is tried once (the version is remembered on the
+// function, across holds): if the CLI meets the wall again on the same file,
+// the hold stays until the launcher re-stages a newer one.
+function stagedClaudeCredentialsPath() {
+  return path.join(process.env.HOME || require('os').homedir() || '', '.claude', '.credentials.json');
+}
+
+function relaunchOnRestagedLogin() {
+  if (!aiLoginHoldActive() || !stagedClaudeAccessTokenOnly()) return false;
+  const version = require('./lib/staged-claude-login.js').restagedLoginToTry(
+    stagedClaudeCredentialsPath(), Date.now(), relaunchOnRestagedLogin.tried || '');
+  if (version === '') return false;
+  relaunchOnRestagedLogin.tried = version;
+  const was = loginHoldReason;
+  loginHoldReason = '';
+  loginHoldSince = 0;
+  loginWallTicks = 0;
+  if (loginHoldTimer) { clearInterval(loginHoldTimer); loginHoldTimer = null; }
+  console.log(`CLI login hold released: a usable ${BACKEND} login is staged on disk and has not been tried; restarting ${BACKEND} to load it (was: ${was})`);
+  // The CLI is being restarted, so it is not ready. The relaunch below arms
+  // the readiness wait, which asks the hub for work once the CLI is at its
+  // prompt.
+  cliReady = false;
+  cliReadyFailed = false;
+  writeRelayStatus();
+  quitLiveCLI();
+  try {
+    // Wipe the login wall first: the readiness check reads "Please run
+    // /login" anywhere on the pane as a login prompt.
+    execSync(`tmux send-keys -t ${TMUX_SESSION} C-l`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
+    execSync(`tmux clear-history -t ${TMUX_SESSION}`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
+    console.log(`Relaunching ${BACKEND} on the re-staged login: ${relaunchCLI()}`);
+  } catch (e) {
+    cliReadyFailed = true;
+    console.error(`Failed to relaunch ${BACKEND} on the re-staged login: ${e.message}`);
+  }
+  return true;
+}
+
+// probeLoginHoldOrRestagedLogin is what the login hold's timer runs: first the
+// re-staged login check above, then the pane rules of probeLoginHold.
+function probeLoginHoldOrRestagedLogin() {
+  return relaunchOnRestagedLogin() || probeLoginHold();
 }
 
 // Test hook: when HIVE_RELAY_TEST_MODE=1 the relay exposes its internals and
