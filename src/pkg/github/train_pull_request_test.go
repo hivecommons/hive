@@ -53,6 +53,12 @@ func TestTrainPRForgeRoundTrip(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"ref": body.Ref, "object": map[string]string{"sha": body.Object.SHA}})
 	})
 	mux.HandleFunc("DELETE /repos/acme/widget/git/refs/heads/hive-train-pr/main/10", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := branches["hive-train-pr/main/10"]; !ok {
+			// What GitHub answers for a ref that is not there.
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			json.NewEncoder(w).Encode(map[string]string{"message": "Reference does not exist"})
+			return
+		}
 		delete(branches, "hive-train-pr/main/10")
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -181,5 +187,129 @@ func TestTrainPRForgeRoundTrip(t *testing.T) {
 	// A branch already gone is success, not an error.
 	if err := c.DeleteTrainBranch(ctx, "acme/widget", "hive-train-pr/main/10"); err != nil {
 		t.Fatalf("DeleteTrainBranch of a gone branch: %v", err)
+	}
+}
+
+// trainPRRefServer is a fake GitHub that keeps branches the way GitHub
+// does: creating a ref that exists is 422, and so is deleting one that
+// does not ("Reference does not exist"). deleteStatus, when set, is
+// answered to every delete instead.
+func trainPRRefServer(t *testing.T, branches map[string]string, deleteStatus int, deleteMessage string) *httptest.Server {
+	t.Helper()
+	const refsPath = "/repos/acme/widget/git/refs"
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+refsPath, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Ref string `json:"ref"`
+			SHA string `json:"sha"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		branch := strings.TrimPrefix(body.Ref, "refs/heads/")
+		if _, ok := branches[branch]; ok {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			json.NewEncoder(w).Encode(map[string]string{"message": "Reference already exists"})
+			return
+		}
+		branches[branch] = body.SHA
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(map[string]any{"ref": body.Ref, "object": map[string]string{"sha": body.SHA}})
+	})
+	mux.HandleFunc("DELETE "+refsPath+"/heads/", func(w http.ResponseWriter, r *http.Request) {
+		if deleteStatus != 0 {
+			w.WriteHeader(deleteStatus)
+			json.NewEncoder(w).Encode(map[string]string{"message": deleteMessage})
+			return
+		}
+		branch := strings.TrimPrefix(r.URL.Path, refsPath+"/heads/")
+		if _, ok := branches[branch]; !ok {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			json.NewEncoder(w).Encode(map[string]string{"message": "Reference does not exist"})
+			return
+		}
+		delete(branches, branch)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
+
+// A build deletes a possible left-over train branch before it creates the
+// branch. On a first build there is none, and GitHub answers the delete
+// with 422 "Reference does not exist": that is "already gone", and the
+// create that follows must go ahead.
+func TestTrainPRFirstBuildWithNoLeftOverBranch(t *testing.T) {
+	const branch = "hive-train-pr/v6/26643"
+	branches := map[string]string{}
+	c := newTestClient(t, trainPRRefServer(t, branches, 0, ""), "acme", []string{"widget"})
+	ctx := context.Background()
+
+	if err := c.DeleteTrainBranch(ctx, "acme/widget", branch); err != nil {
+		t.Fatalf("DeleteTrainBranch of a branch that never existed = %v, want nil: there is nothing to delete", err)
+	}
+	if err := c.CreateTrainBranch(ctx, "acme/widget", branch, trainPRForgeSHA(2)); err != nil {
+		t.Fatalf("CreateTrainBranch after the delete: %v", err)
+	}
+	if branches[branch] != trainPRForgeSHA(2) {
+		t.Fatalf("branch tip = %q, want the base tip the build started from", branches[branch])
+	}
+}
+
+// A branch left over from a lost session is deleted, and the build's
+// create then points the branch at the new base tip.
+func TestTrainPRLeftOverBranchIsDeletedBeforeTheBuild(t *testing.T) {
+	const branch = "hive-train-pr/v6/26643"
+	branches := map[string]string{branch: trainPRForgeSHA(1)}
+	c := newTestClient(t, trainPRRefServer(t, branches, 0, ""), "acme", []string{"widget"})
+	ctx := context.Background()
+
+	// Without the delete the create is refused: this is what the delete is for.
+	if err := c.CreateTrainBranch(ctx, "acme/widget", branch, trainPRForgeSHA(2)); err == nil {
+		t.Fatal("CreateTrainBranch over a left-over branch succeeded; the fake must refuse it as GitHub does")
+	}
+	if err := c.DeleteTrainBranch(ctx, "acme/widget", branch); err != nil {
+		t.Fatalf("DeleteTrainBranch of a left-over branch: %v", err)
+	}
+	if _, ok := branches[branch]; ok {
+		t.Fatal("the left-over branch is still there after the delete")
+	}
+	if err := c.CreateTrainBranch(ctx, "acme/widget", branch, trainPRForgeSHA(2)); err != nil {
+		t.Fatalf("CreateTrainBranch after the delete: %v", err)
+	}
+	if branches[branch] != trainPRForgeSHA(2) {
+		t.Fatalf("branch tip = %q, want the new base tip, not the left-over one", branches[branch])
+	}
+}
+
+// Only "the ref is not there" counts as already gone. A delete GitHub
+// refuses or cannot serve is still an error, so the build stops.
+func TestTrainPRDeleteBranchAnswers(t *testing.T) {
+	const branch = "hive-train-pr/v6/26643"
+	for _, tc := range []struct {
+		name    string
+		status  int
+		message string
+		wantErr bool
+	}{
+		{"missing ref answered 422", http.StatusUnprocessableEntity, "Reference does not exist", false},
+		{"missing ref answered 404", http.StatusNotFound, "Not Found", false},
+		{"forbidden", http.StatusForbidden, "Resource not accessible by integration", true},
+		{"server error", http.StatusInternalServerError, "Server Error", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			branches := map[string]string{branch: trainPRForgeSHA(1)}
+			c := newTestClient(t, trainPRRefServer(t, branches, tc.status, tc.message), "acme", []string{"widget"})
+			err := c.DeleteTrainBranch(context.Background(), "acme/widget", branch)
+			if tc.wantErr && err == nil {
+				t.Fatalf("DeleteTrainBranch answered %d returned nil, want the failure reported", tc.status)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("DeleteTrainBranch answered %d = %v, want nil: the branch is already gone", tc.status, err)
+			}
+		})
 	}
 }

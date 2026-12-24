@@ -179,3 +179,72 @@ test('a blocked row says why beside its pill, with the numbers as links', () => 
   const answered = html({ needs_decision: true, answer: 'Waiting for #194, then acme/web#4.', actions: [] });
   assert.equal(answered.split('Waiting for <a').length, 2, 'the hive\'s answer is the same sentence, shown once');
 });
+
+// ---- the Claimed chevron ----
+Object.assign(ctx, { STAGE_TRACKER_WHY_WRITE: 'Sign in with write access to this repo', STAGE_TRACKER_ACTION_LABELS: { 'claim:release': 'Release claim' }, ghAvatarURL: (login, px) => 'https://avatars.test/' + login + '?s=' + px, CLANKER_FACE_PX: 12 });
+ctx.stageTrackerIcon = (kind, cls, label) => '<svg data-icon="' + kind + '"' + (label ? ' aria-label="' + label + '"' : '') + '></svg>';
+const lift = (file, name) => vm.runInContext(new RegExp('    function ' + name + '\\([^]*?\\n    \\}').exec(src(file))[0], ctx);
+lift('contributors', 'clankerFace');
+lift('tracker-actions', 'stageTrackerClaimReleaseAction');
+const CLAIMED = Object.assign({}, PR, { kind: 'issue', number: 9, stage: 20, lit: 20, simple: { stage: 'Claimed' }, work: { active: true, kind: 'clanker', login: 'sam' } });
+const claims = {
+  person: [{ kind: 'person', login: 'ann', source: 'claim-ledger', since: ago(3) }, 'Claimed by ann (person) 3h ago. No pull request yet.', /src="https:\/\/avatars\.test\/ann/],
+  clanker: [{ kind: 'clanker', login: 'sam', source: 'claim-ledger', since: ago(0.2), expires_at: ago(-1) }, 'Claimed by sam (clanker) 12m ago. No pull request yet.', /src="https:\/\/avatars\.test\/sam[^>]*>[^]*data-icon="clanker"/],
+  'hive agent': [{ kind: 'hive-agent', agent: 'scanner', source: 'claim-ledger', since: ago(50) }, 'Claimed by scanner (hive agent) 2d ago. No pull request yet.', /data-icon="hive"/],
+};
+test('a Claimed chevron shows who holds it, for how long, and whether they are on it', () => {
+  for (const [name, [claimant, line, face]] of Object.entries(claims)) {
+    const age = / (\w+) ago/.exec(line)[1];
+    for (const work of [CLAIMED.work, { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(9) }]) {
+      const item = Object.assign({}, CLAIMED, { claimant, work });
+      const chevrons = { Simple: [lit(views.Simple(item)), 'Claimed · ' + age], Detailed: [lit(views.Detailed(item)), 'x · ' + age] };
+      for (const [view, [html, words]] of Object.entries(chevrons)) {
+        const chevron = html.replace(/<span id="[^]*/, '');
+        assert.ok(hoverOf(html)[0].startsWith(words), name + ' ' + view + ': ' + hoverOf(html)[0]);
+        assert.deepEqual(hoverOf(html).slice(1, 3), [line, ctx.stageTrackerWorkLine(item, NOW)], name + ' ' + view);
+        const who = /<span class="ham-claim-who"[^]*?<\/span>/.exec(chevron)[0];
+        assert.match(who, face, name + ' ' + view);
+        assert.ok(!/ title=/.test(who), name + ' ' + view + ': the chevron\'s hover is the one hover');
+        assert.equal((chevron.match(work.active ? /ham-work-active/g : /ham-work-idle/g) || []).length, 1, name + ' ' + view);
+      }
+    }
+  }
+});
+
+test('Release claim is in the menu of a Claimed row, for those the endpoint lets', () => {
+  const [ann] = claims.person, [sam] = claims.clanker;
+  const action = (claimant, who, over) => ctx.stageTrackerClaimReleaseAction(Object.assign({}, CLAIMED, { claimant }, over), who);
+  const owner = { user: true, owner: true, login: 'boss' }, writer = { user: true, login: 'ann' }, nobody = { user: false };
+  assert.equal(action(sam, owner).enabled, true);
+  assert.equal(action(ann, writer).enabled, true, 'a person\'s own claim');
+  assert.deepEqual([action(sam, writer).enabled, action(sam, writer).why], [false, 'Needs the owner role']);
+  assert.deepEqual([action(sam, nobody).enabled, action(sam, nobody).why], [false, 'Sign in with write access to this repo']);
+  assert.match(action(Object.assign({}, sam, { source: 'assignee' }), owner).why, /did not record this claim: take sam off the issue on GitHub$/);
+  assert.match(action(Object.assign({}, sam, { source: 'fix-queue' }), owner).why, /did not record this claim: it ends when sam stops working on the issue$/);
+  const elsewhere = { simple: { stage: 'PR in progress' } };
+  assert.equal(action(sam, writer, elsewhere), null);
+  assert.equal(action(sam, owner, elsewhere).enabled, true, 'an owner keeps it where it was');
+});
+
+// Which of the two a browser shows is measured in webstatic/testdata/tracker-text-floor.js.
+test('a chevron too narrow for its words has a short form that keeps the qualifier', () => {
+  const short = (words, parked, live) => ctx.stageTrackerChevronShort(words, parked, live);
+  for (const [words, want] of Object.entries({
+    'Open · blocked': 'Blocked', 'PR in progress · fixing': 'Fixing', 'PR in progress · draft': 'Draft', 'PR in progress · fix owed': 'Fix owed', 'Review · 3/5': '3/5', 'Review · passed': 'Passed',
+    'Review · waits for merge train slot': 'Waiting', 'CI · 85/86 · 1st': '85/86 · 1st', 'Merge queue · 2nd': '2nd', 'Claimed · 12m': '12m', 'Actionable · claim released': 'Released',
+    'CI 12/66 · 54 running': '12/66', 'Soaking · 4m left': 'Soaking', 'Ready for human merge · workflow files': 'Ready for human merge', 'Hive deciding…': 'Deciding', Open: '', 'PR in progress': '',
+  })) assert.equal(short(words), want, words);
+  assert.equal(short('PR in progress · @sam · hold', 'hold'), 'Hold', 'hold and blocked outrank the rest');
+  assert.equal(short('Merge queue · next pass in 42s', '', true), 'Merge queue', 'a countdown would go stale in the short form');
+});
+test('both views draw the short form beside the full text, and the hover keeps the full text', () => {
+  const claimed = Object.assign({}, CLAIMED, { claimant: claims.person[0] });
+  // In both views the block takes the place of the claim's age.
+  const blocked = Object.assign({}, claimed, { modifiers: ['blocked'], simple: { stage: 'Claimed', fact: 'blocked', blocked: true, why: 'Waiting for #4 to be done.' } });
+  for (const [item, view, want] of [[PR, 'Simple', 'Fix owed'], [claimed, 'Simple', '3h'], [blocked, 'Simple', 'Blocked'], [blocked, 'Detailed', 'Blocked']]) {
+    const chevron = lit(views[view](item));
+    assert.equal(/ class="ham-chevron-fit" data-short="([^"]*)"/.exec(chevron)[1], want, view);
+    assert.ok(hoverOf(chevron)[0].endsWith(' · ' + (want === '3h' ? want : want.toLowerCase())), hoverOf(chevron)[0]);
+    if (want === 'Blocked') assert.ok(!hoverOf(chevron)[0].includes('3h'), view);
+  }
+});

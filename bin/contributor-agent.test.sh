@@ -1599,8 +1599,14 @@ settings_key() {
 }
 rm -rf "${seed_home}/.claude" "${seed_home}/.claude.json"
 run_seed claude >/dev/null 2>&1 || true
-if [[ -e "$settings_file" ]]; then
-  echo "#19049: settings.json must not be written when the launch is not bypass mode" >&2
+if [[ "$(settings_key skipDangerousModePermissionPrompt)" != "None" ]]; then
+  echo "#19049: the bypass consent must not be seeded when the launch is not bypass mode" >&2
+  exit 1
+fi
+# hivecommons/hive#26730: commit and PR attribution is off on every launch.
+if [[ "$(settings_key attribution)" != "{'commit': '', 'pr': ''}" || "$(settings_key includeCoAuthoredBy)" != "False" ]]; then
+  echo "#26730: Claude Code attribution must be seeded off in settings.json; got:" >&2
+  cat "$settings_file" >&2
   exit 1
 fi
 mkdir -p "${seed_home}/.claude"

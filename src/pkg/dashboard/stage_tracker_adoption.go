@@ -78,6 +78,11 @@ type StageTrackerAdoption struct {
 	// Text, so the caption cannot promise a pickup a claim would refuse.
 	AuthorClanker bool `json:"author_clanker,omitempty"`
 	PoolOffered   bool `json:"pool_offered,omitempty"`
+	// LaneNoProgress says why the shared lane stopped offering the row's
+	// current head: its clanker turns on that head ended without a push, or a
+	// worker reported it cannot push to the branch (hivecommons/hive#25999).
+	// Empty while the lane still offers the head. Text carries it too.
+	LaneNoProgress string `json:"lane_no_progress,omitempty"`
 	// Pill is the short wording of a released row, which says who holds the
 	// pull request and until when; ReleaseAt is that time when it is known
 	// (stage_tracker_release.go).

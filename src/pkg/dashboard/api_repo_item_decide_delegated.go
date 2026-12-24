@@ -1156,10 +1156,22 @@ func delegatedHeadCI(ctx context.Context, api *gh.Client, owner, repoName string
 	if err != nil {
 		return delegatedHeadCIState{}, err
 	}
-	if len(summary.Red) > 0 {
-		return delegatedHeadCIState{red: append([]string(nil), summary.Red...)}, nil
+	return delegatedHeadCIOf(ghpkg.ExtractPRLabels(pr.Labels), summary), nil
+}
+
+// delegatedHeadCIOf settles the head's CI from its check summary. A check
+// that needs-human alone keeps red (github.HeldPolicyChecks:
+// native-queue-policy) is not a CI failure: no push turns it green, and it
+// goes green by itself when the label comes off. The row has left it out
+// since hivecommons/hive#26629; counted here, the plan answered "make CI
+// green" for a head with nothing to fix, and the workers sent to it ended
+// their turns without a commit (hivecommons/hive#26750). With that check as
+// the only red one, the head is as green as its other checks say.
+func delegatedHeadCIOf(labels []string, summary ghpkg.CommitChecksSummary) delegatedHeadCIState {
+	if red := ghpkg.WithoutHeldPolicyChecks(labels, summary.Red); len(red) > 0 {
+		return delegatedHeadCIState{red: append([]string(nil), red...)}
 	}
-	return delegatedHeadCIState{green: summary.Pending == 0 && summary.Green > 0, pending: summary.Pending > 0}, nil
+	return delegatedHeadCIState{green: summary.Pending == 0 && summary.Green > 0, pending: summary.Pending > 0}
 }
 
 // delegatedChangesRequestedBy lists the maintainers whose standing review

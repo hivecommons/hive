@@ -62,6 +62,9 @@ type trainPRFake struct {
 	mergeErr error
 	openErr  error
 	listErr  error
+	// deleteErr makes DeleteTrainBranch fail (a refused delete, not a
+	// missing branch: the client reports a missing branch as success).
+	deleteErr error
 }
 
 func newTrainPRFake(base Transport) *trainPRFake {
@@ -79,12 +82,18 @@ func newTrainPRFake(base Transport) *trainPRFake {
 }
 
 func (f *trainPRFake) CreateTrainBranch(ctx context.Context, repo, branch, sha string) error {
+	if _, ok := f.branches[branch]; ok {
+		return fmt.Errorf("reference %s already exists", branch)
+	}
 	f.branches[branch] = sha
 	f.created = append(f.created, branch)
 	return nil
 }
 
 func (f *trainPRFake) DeleteTrainBranch(ctx context.Context, repo, branch string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
 	delete(f.branches, branch)
 	f.deleted = append(f.deleted, branch)
 	return nil
@@ -493,6 +502,50 @@ func TestTrainPRBuildOpensOnePullRequestForTheBatch(t *testing.T) {
 	}
 }
 
+// A branch left over from a lost session does not stop the build: it is
+// deleted and the branch is created again from the current base tip.
+func TestTrainPRBuildReplacesALeftOverBranch(t *testing.T) {
+	c, fake := trainPRFixture(t, trainPRAllGreen)
+	plan, front := trainPRPlanFixture(10, 11)
+	trainPRSeedMembers(fake, 10, 11)
+	branch := github.TrainPRBranchName("main", 10)
+	fake.branches[branch] = trainPRSHA(77)
+
+	reason, err := c.tryTrainPullRequest(trainPRContext(plan, 10), front)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if len(fake.opened) != 1 || !strings.HasPrefix(reason, "train-pr:open#") {
+		t.Fatalf("opened %v, reason %q; want one train pull request built over the left-over branch", fake.opened, reason)
+	}
+	if len(fake.deleted) == 0 || fake.deleted[0] != branch {
+		t.Fatalf("deleted %v, want the left-over branch deleted before the build", fake.deleted)
+	}
+	if len(fake.mergedHeads[branch]) != 2 {
+		t.Fatalf("branch merged %v, want both member heads", fake.mergedHeads[branch])
+	}
+}
+
+// A delete GitHub really refuses (not a missing branch) still fails the
+// build: nothing is created or opened, and the base cools down.
+func TestTrainPRBuildFailsWhenTheLeftOverBranchCannotBeDeleted(t *testing.T) {
+	c, fake := trainPRFixture(t, trainPRAllGreen)
+	plan, front := trainPRPlanFixture(10, 11)
+	trainPRSeedMembers(fake, 10, 11)
+	fake.deleteErr = &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: "Resource not accessible by integration"}
+
+	reason, err := c.tryTrainPullRequest(trainPRContext(plan, 10), front)
+	if err != nil || reason != "" {
+		t.Fatalf("reason = %q, err = %v; want the front left to the ordinary drain", reason, err)
+	}
+	if len(fake.created) != 0 || len(fake.opened) != 0 {
+		t.Fatalf("created %v, opened %v; want nothing built after a refused delete", fake.created, fake.opened)
+	}
+	if c.trainPRServesBase("acme", "widget", "main") {
+		t.Fatal("the base is still served after a failed build, want the build cooldown")
+	}
+}
+
 func TestTrainPRConflictingMemberShrinksTheBatch(t *testing.T) {
 	c, fake := trainPRFixture(t, trainPRAllGreen)
 	fake.conflictHeads[trainPRSHA(12)] = true
@@ -828,6 +881,7 @@ func TestTrainPRSiblingsPassReconcilesAnOpenSession(t *testing.T) {
 		t.Fatal("no session after the build")
 	}
 	s.LastRead = s.LastRead.Add(-2 * c.trainPRPolicy().checkEvery())
+	c.trainPRSetSession(trainPRSessionKey("acme", "widget", "main"), s)
 
 	if !c.mergeTrainParksSibling(trainPRContext(plan, 11), plan, sibling) {
 		t.Fatal("the sibling must still park")

@@ -646,6 +646,9 @@ type StageTrackerItem struct {
 	// decisionRecorded is set by stageTrackerApplyRecordedDecision: a
 	// person's decision stands on this issue, so the row does not ask.
 	decisionRecorded bool
+	// personClaimStall is how long a person's claim may go without a pull
+	// request before the row asks about it; 0 leaves the claimed stage's dwell.
+	personClaimStall time.Duration
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>
@@ -760,6 +763,14 @@ type StageTrackerItem struct {
 	// for (stage_tracker_real_blocker.go).
 	baseConflict bool
 	noChangeWait string
+	// ConflictsWithBase is baseConflict for readers of the payload: a row that
+	// waits on a decision names that wait instead of its conflict.
+	ConflictsWithBase bool `json:"conflicts_with_base,omitempty"`
+	// ParkedFix is set on a pull request that waits on a decision while workers
+	// are offered, or hold, the one mechanical job its head needs: "rebase" or
+	// "ci" (hub.simple_parked_fix). The row then reads PR in progress with the
+	// decision deferred; the question and its label are untouched.
+	ParkedFix string `json:"parked_fix,omitempty"`
 	// lastPushAt and lastProgressAt are the stage record's newest head change
 	// and newest activity; `work` is judged on them.
 	lastPushAt, lastProgressAt time.Time

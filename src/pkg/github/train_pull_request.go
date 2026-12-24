@@ -72,8 +72,18 @@ func (c *Client) CreateTrainBranch(ctx context.Context, repo, branch, sha string
 	return err
 }
 
-// DeleteTrainBranch removes refs/heads/<branch>. A 404 (already gone) is
-// success: the branch is throwaway and only the hive writes it.
+// trainBranchAlreadyGone reports whether a ref delete failed only because
+// the ref is not there. GitHub answers a DELETE of a missing ref with 422
+// "Reference does not exist", not 404; both mean there is nothing left to
+// delete. Any other answer (403, 5xx) is a real failure.
+func trainBranchAlreadyGone(err error) bool {
+	return isGitHubStatus(err, http.StatusNotFound) || isGitHubStatus(err, http.StatusUnprocessableEntity)
+}
+
+// DeleteTrainBranch removes refs/heads/<branch>. A branch that is already
+// gone is success: the branch is throwaway and only the hive writes it,
+// and every build deletes a possible left-over before it creates the
+// branch, so on a first build there is nothing to delete.
 func (c *Client) DeleteTrainBranch(ctx context.Context, repo, branch string) error {
 	if c == nil || c.client == nil {
 		return ErrNoGitHubClient
@@ -83,7 +93,7 @@ func (c *Client) DeleteTrainBranch(ctx context.Context, repo, branch string) err
 		return err
 	}
 	_, err = c.client.Git.DeleteRef(ctx, owner, name, "heads/"+branch)
-	if isGitHubStatus(err, http.StatusNotFound) {
+	if trainBranchAlreadyGone(err) {
 		return nil
 	}
 	return err

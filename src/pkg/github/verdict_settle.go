@@ -254,6 +254,9 @@ func (c *Client) verifySettlingPR(ctx context.Context, owner, name, taskRepo str
 	case strings.EqualFold(pr.GetState(), "open"):
 		claim.Reference = true
 		claim.ExternalAuthor = true
+		// A draft, or a do-not-merge pull request, never lands as it is: it
+		// is on record for the issue but does not cover it, as in the scan.
+		claim.NeverMerges = prNeverMerges(pr)
 		return SettleVerification{Settled: true, Claim: claim}, nil
 	default:
 		return SettleVerification{Reason: fmt.Sprintf("PR #%d is closed without merging", pr.GetNumber())}, nil

@@ -208,7 +208,11 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 		}
 		if err := flight.err; err != nil {
 			failure := delegatedPlanFailureFor(err, repoFull, number, flight.attempts, time.Since(start), s.publicHiveName())
-			if s.logger != nil {
+			if s.logger != nil && failure.Reason == delegatedPlanReasonNotOpen {
+				// A row older than its merge is an expected answer, not a
+				// fault: Info keeps it out of the runtime self-report.
+				s.logger.Info("decide-delegated plan: item is not open", "repo", repoFull, "number", number, "type", itemType, "status", failure.status, "duration_ms", time.Since(start).Milliseconds())
+			} else if s.logger != nil {
 				s.logger.Warn("decide-delegated plan failed", "repo", repoFull, "number", number, "type", itemType, "reason", failure.Reason, "attempts", flight.attempts, "retryable", failure.Retryable, "status", failure.status, "duration_ms", time.Since(start).Milliseconds(), "error", err)
 			}
 			if delegatedPlanBoardStandsIn(err) && s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, delegatedPlanBoardCause(err, failure), start) {

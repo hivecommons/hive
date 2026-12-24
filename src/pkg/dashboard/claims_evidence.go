@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,10 +65,10 @@ import (
 //
 // Deliberately out of scope: a paused or parked task (the pause and park
 // clocks hold those to the hive's maximum hold and release them there), a
-// PR-held claim (the PR sweep owns it), a human's or an agent's claim (a
-// person's claim is never overridden behind their back; an agent's liveness is
-// the runtime's to answer), and a holder whose connection is not working the
-// item (the liveness reaper owns that case).
+// PR-held claim (the PR sweep owns it), a human's claim (never overridden
+// behind their back; the row asks about it), and a holder whose connection is
+// not working the item (the liveness reaper owns that case). A hive agent's
+// claim has the same window under a rule of its own (releaseQuietAgentClaim).
 
 // claimReleaseReasonNoEvidence is the ledger release reason recorded when the
 // no-evidence window runs out. It is not an expiry, so OnReleased posts the
@@ -125,7 +126,7 @@ func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window t
 		return true
 	}
 	for _, e := range events {
-		if isWorkSign(e, c.Holder) && e.At.After(last) {
+		if h.workSignBy(c, e) && e.At.After(last) {
 			last = e.At
 		}
 	}
@@ -163,7 +164,7 @@ func (h *ContributeWSHub) rememberWorkSign(key string, at time.Time) {
 	h.workSigns[key] = at
 }
 
-// pruneWorkSigns forgets claims the ledger no longer holds.
+// pruneWorkSigns forgets claims nobody holds any more.
 func (h *ContributeWSHub) pruneWorkSigns(live []claims.Claim) {
 	keep := make(map[string]bool, len(live))
 	for _, c := range live {
@@ -176,6 +177,15 @@ func (h *ContributeWSHub) pruneWorkSigns(live []claims.Claim) {
 			delete(h.workSigns, key)
 		}
 	}
+}
+
+// personClaimWindow is the same window for a person's claim, which this rule
+// never ends: past it the row asks (stage_tracker_next_step.go).
+func (s *Server) personClaimWindow() time.Duration {
+	if s == nil {
+		return 0
+	}
+	return s.contributeHub.claimNoEvidenceWindow()
 }
 
 // claimWorkEvidence reports whether the claim carries a sign of work on its
@@ -243,7 +253,8 @@ func (h *ContributeWSHub) connectionsWorkingClaimItem(c claims.Claim, now time.T
 
 // releaseEvidencelessClaims releases a contributor claim that its holder's
 // presence has kept alive past the no-evidence window with no sign of work on
-// the item, and returns how many it released. Safe to call every cleanup tick:
+// the item, and a hive agent's claim past the same window
+// (releaseQuietAgentClaim), and returns how many it released. Safe to call every cleanup tick:
 // a claim inside the window, with evidence, paused or parked, or whose holder
 // is not working the item is skipped, and the release only ever drops the
 // exact claim revision that was observed.
@@ -261,8 +272,12 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 	}
 	released := 0
 	held := ledger.List()
-	h.pruneWorkSigns(held)
+	h.pruneWorkSigns(append(slices.Clone(held), h.laneIssueClaims()...))
 	for _, c := range held {
+		if c.Kind == claims.KindAgent && h.releaseQuietAgentClaim(ledger, c, window, now) {
+			released++
+			continue
+		}
 		if c.Kind != claims.KindContributor || c.HolderID == "" || c.PRNumber != 0 {
 			continue
 		}
@@ -304,6 +319,7 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		// and the reclaim cooldown keeps this holder off the item while every
 		// other contributor may take it at once.
 		h.bookReleaseCooldownKey(key)
+		// In the simple workflow this counts the turn instead.
 		h.bookReclaimCooldownAt(c.HolderID, key, now)
 		for _, tgt := range targets {
 			// Clear the task slot and bump the assignment generation under
