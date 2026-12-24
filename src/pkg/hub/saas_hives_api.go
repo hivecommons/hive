@@ -997,6 +997,11 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			// Betty improvement themes derive from attendee questions; same
 			// owner/admin-only gate as Compliance.
 			result[i].Improve = nil
+			// Fleet provider headroom (#26148, RFC #5691 slice 2) is the
+			// subscription usage of the owner's provider accounts; the
+			// per-hive dashboard gates the same readings behind write
+			// access, so a read/read-write member does not receive it.
+			result[i].ProviderHeadroom = nil
 			// The override's provenance names the hub admin: same gate.
 			if co := result[i].CharterOverride; co != nil {
 				scrubbed := *co

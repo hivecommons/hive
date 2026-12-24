@@ -463,13 +463,6 @@
     function hamStarKey(item) { return hamNotesKey(item && item.repo, item && item.number); }
     // Pure: is this item starred in `stars` (a Set)?
     function stageTrackerItemStarred(item, stars) { return !!(stars && item && stars.has(hamStarKey(item))); }
-    // Pure: starred rows first, each group keeping its order (stable).
-    function stageTrackerPinStarred(rows, stars) {
-      if (!stars || !stars.size) return rows;
-      const top = [], rest = [];
-      (rows || []).forEach(r => (stageTrackerItemStarred(r, stars) ? top : rest).push(r));
-      return top.concat(rest);
-    }
     function hamStarsLoad() {
       if (!window._hiveUser || _hamStarsLoaded) return;
       _hamStarsLoaded = true;
@@ -772,9 +765,11 @@
     }
 
     // One page of rows plus the numbers the "showing X–Y of N" line needs.
-    // A page past the end clamps to the last page.
-    function stageTrackerPage(rows, f) {
+    // A page past the end clamps to the last page. weightOf(row), when given,
+    // is how many rows an entry stands for (a pull request group).
+    function stageTrackerPage(rows, f, weightOf) {
       f = stageTrackerNormalizeFilter(f);
+      if (weightOf) return stageTrackerUnitPage(rows || [], f, weightOf);
       const total = (rows || []).length;
       const pages = Math.max(1, Math.ceil(total / f.size));
       const page = Math.min(f.page, pages);

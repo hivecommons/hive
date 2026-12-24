@@ -39,6 +39,11 @@ const (
 	needsHumanSourceAuthor = "author"
 	// needsHumanSourceMarker: the item wears the needs-human marker.
 	needsHumanSourceMarker = "needs-human"
+	// needsHumanSourceIssueChurn: the admission ladder withholds this
+	// actionable issue for issue_churn — several pull requests already
+	// merged or closed on it — so what is left is a maintainer's call
+	// (hivecommons/hive#26501).
+	needsHumanSourceIssueChurn = "issue-churn"
 )
 
 // StageTrackerNeedsHumanChip is the one phrase every surface uses for this
@@ -158,6 +163,13 @@ func stageTrackerNeedsHumanWhyFor(it StageTrackerItem) *StageTrackerNeedsHumanWh
 		// its filer when no release setting, contributor lane, or other
 		// eligible agent can claim it (stage_tracker_filed_for_help.go).
 		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceFiledForHelp, Reason: reason}
+	}
+	if it.issueChurnReason != "" && !held {
+		// An issue the admission ladder withholds for issue_churn: the
+		// maintainer's call the row's caption already names, so the chip,
+		// the chevron word and the waiting-on-you list agree with it
+		// (hivecommons/hive#26501).
+		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceIssueChurn, Reason: it.issueChurnReason}
 	}
 	if held {
 		// A hold a person set is their own pause and waits on nobody; one

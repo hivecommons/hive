@@ -52,7 +52,7 @@ function parse(html) {
   for (const [, close, tag, attrs, words] of html.matchAll(/<(\/?)([a-z]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/g)) {
     if (words !== undefined) at.appendChild(text(words));
     else if (close) at = at.parentNode;
-    else { const el = new El(tag); for (const [, n, v] of attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) el.attrs[n] = v || ''; at = at.appendChild(el); }
+    else { const el = new El(tag); for (const [, n, v] of attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) el.attrs[n] = (v || '').replace(/&#10;/g, '\n'); at = at.appendChild(el); }
   }
   return root.children.find(c => c.nodeValue === null);
 }
@@ -92,7 +92,7 @@ function load(opts) {
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
   // The request table and the toasts are other tests' business.
-  vm.runInContext([src('tracker-row-simple'), src('tracker-actions'), src('tracker-decision-mark'),
+  vm.runInContext([src('tracker-work-mark'), src('tracker-row-simple'), src('tracker-actions'), src('tracker-decision-mark'),
     'stageTrackerDecisionTarget = () => null; stageTrackerActionRequest = () => ({ url: "/api/decide", body: {}, poll: true }); stageTrackerProgressToast = () => ({ update() {}, done() {} }); stageTrackerResultToast = () => ({}); stageTrackerLinkedPRItem = (it, lp) => Object.assign({ kind: "pr", repo: it.repo }, lp);',
     'function hasPending() { return _stageTrackerPending.length > 0; }'].join('\n'), ctx);
   // One tracker refresh: new row nodes, then the sync the renderer runs.
@@ -177,7 +177,7 @@ test('a choice left to the owner stops it, and the hover says what is owed', asy
   assert.equal(app.moving(), false);
   app.draw([PR]);
   assert.equal(app.moving(), false);
-  assert.equal(app.lit().getAttribute('title'), 'Your decision is needed: Stays at Review; owner to confirm.');
+  assert.equal(app.lit().getAttribute('title'), 'Review · passed\nYour decision is needed: Stays at Review; owner to confirm.');
 
   // The same answer read from the row, after a reload mid-request.
   const other = load();
@@ -185,7 +185,7 @@ test('a choice left to the owner stops it, and the hover says what is owed', asy
   other.stageTrackerDecisionMark('decide:delegate', [KEY], 'Hive deciding…');
   other.draw([pr({ last_operator_action: { action: 'let-hive-decide', at: '2026-12-23T12:00:01Z', state: 'waiting', verdict: 'owner-only', human: 'Release the hold once done.' } })]);
   assert.equal(other.moving(), false);
-  assert.equal(other.lit().getAttribute('title'), 'Your decision is needed: Release the hold once done.');
+  assert.equal(other.lit().getAttribute('title'), 'Review · passed\nYour decision is needed: Release the hold once done.');
 });
 
 test('a failed or refused request stops it at once', async () => {
@@ -236,12 +236,12 @@ test('it ends after the limit without another refresh', async () => {
   app.clock.now = START + 30 * MINUTE + 1;
   app.timers.filter(t => t.at <= app.clock.now).forEach(t => t.fn());
   assert.equal(app.moving(), false);
-  assert.equal(app.lit().getAttribute('title'), 'Decision recorded 30m ago; the row has not moved yet');
+  assert.equal(app.lit().getAttribute('title'), 'Review · passed\nDecision recorded 30m ago; the row has not moved yet');
   app.draw([PR]);
   assert.equal(app.moving(), false);
   assert.match(app.lit().getAttribute('title'), /has not moved yet/, 'a refresh keeps the line');
   app.draw([pr({ simple: { stage: 'CI' } })]);
-  assert.equal(app.lit().getAttribute('title'), null, 'gone once the row changes');
+  assert.equal(app.lit().getAttribute('title'), 'CI', 'gone once the row changes');
 });
 
 test('it ends when the server says the decision has not taken effect', async () => {
@@ -304,7 +304,7 @@ test('Detailed rows: the quiet line leads the hover and leaves with the change',
   app.stageTrackerPendingSync(app.panel);
   app.stageTrackerPendingSync(app.panel);
   const line = 'Decision recorded 31m ago; the row has not moved yet';
-  assert.equal(app.lit().getAttribute('title'), line + ' · own words');
+  assert.equal(app.lit().getAttribute('title'), 'own words\n' + line);
   assert.equal(app.lit().querySelector('.ham-chevron-tip').textContent.split(line).length, 2, 'said once');
   app.stageTrackerDecisionUnmark([KEY]);
   assert.equal(app.lit().getAttribute('title'), 'own words');
@@ -370,4 +370,71 @@ test('a hold is visible as its marker: that ends its animation', async () => {
 test('reduced motion stills the stripes', () => {
   const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
   assert.ok(css.includes('@media (prefers-reduced-motion: reduce) { .cue-acting > .ham-strip-row .ham-seg.active { animation: none; } }'));
+});
+
+test('a released claim animates until the row leaves Claimed; a claim that came back is said', async () => {
+  const claimant = { kind: 'clanker', login: 'sam', source: 'claim-ledger', since: new Date(START - 3 * 60 * MINUTE).toISOString() };
+  const claimed = over => Object.assign({ repo: PR.repo, kind: 'issue', number: 9, title: '', stage: 20, claimant, simple: { stage: 'Claimed' } }, over);
+  const key = 'acme/api/issue#9';
+  const release = async app => {
+    const calls = [];
+    app.repoParts = r => ({ owner: r.split('/')[0], repo: r.split('/')[1] });
+    vm.runInContext(src('tracker-actions').match(/    function stageTrackerActionRequest\([^]*?\n    \}/)[0], app);
+    app.fetch = async (url, req) => { if (String(url).startsWith('/api/claims')) calls.push([url, req.method, JSON.parse(req.body)]); return ok({ released: true }); };
+    app.draw([claimed()]);
+    await app.stageTrackerRunActions([claimed()], 'claim:release', { comment: 'stalled' }, [claimed()]);
+    return calls;
+  };
+  const app = load();
+  assert.deepEqual(await release(app), [['/api/claims/acme/api/9', 'DELETE', { force: true, reason: 'stalled' }]]);
+  assert.equal(app.moving(key), true);
+  app.clock.now += 10 * MINUTE;
+  app.draw([claimed()]);
+  assert.equal(app.moving(key), true, 'the age ticking on is no change');
+  app.draw([claimed({ stage: 10, claimant: null, simple: { stage: 'Actionable' } })]);
+  assert.equal(app.moving(key), false, 'back at Actionable');
+
+  const back = load();
+  await release(back);
+  back.clock.now += 31 * MINUTE;
+  back.draw([claimed()]);
+  assert.equal(back.moving(key), false);
+  assert.match(back.lit().getAttribute('title'), /^Claimed · \d+\w\nRelease was recorded but the claim came back\.\n/);
+
+  const failed = load();
+  failed.draw([claimed()]);
+  failed.answer = () => ({ ok: false, status: 403, json: async () => ({ released: false, error: 'only a hive owner can release a claim another person holds' }) });
+  const results = await failed.decide('claim:release', claimed());
+  assert.equal(failed.moving(key), false, 'a refusal stops it');
+  assert.equal(results[0].ok, false);
+});
+
+// Issues fixed by one pull request (tracker-pr-group.js): the pull request's
+// strip is the one that animates, and an issue animates only its own question.
+test('in a pull request group a decision on the pull request animates the heading alone', () => {
+  const app = load();
+  Object.assign(app, { stageTrackerRowSet: items => items.filter(it => it.kind === 'issue').map(item => ({ item, members: [item] })), stageTrackerItemStarred: () => false, stageTrackerPRKey: () => KEY });
+  vm.runInContext(src('tracker-pr-group'), app);
+  const issue = (number, own) => ({ repo: PR.repo, kind: 'issue', number, title: '', stage: 40, linked_prs: [{ number: 7 }], simple: Object.assign({}, PR.simple, { needs_decision: false, pr: 7 }, own) });
+  const mine = { own: true, needs_decision: true, approve: 'decide:approve' };
+  const draw = issues => {
+    const items = [PR].concat(issues);
+    app._stageTracker = { items };
+    const { rows, units } = app.stageTrackerPRGroupFold(issues, app.stageTrackerPRGroups(items));
+    const row = app.stageTrackerPRGroupRow(units.get(app.stageTrackerItemKey(rows[0])), rows[0], [], { nowMs: app.clock.now, items });
+    const node = parse(row.html.trim());
+    node.setAttribute('data-ham-key', row.key);
+    app.panel.children = [];
+    app.panel.appendChild(node);
+    app.stageTrackerPendingSync(app.panel);
+  };
+  const captions = () => app.panel.querySelectorAll('.cue-acting-cap').map(c => c.parentNode.className.split(' ')[0]);
+  draw([issue(3), issue(4, mine)]);
+  // Pressed from the issue's menu: both keys are marked, one strip animates.
+  app.stageTrackerDecisionMark('decide:delegate', [KEY, 'acme/api/issue#3'], 'Hive deciding…');
+  assert.deepEqual(captions(), ['ham-seg']);
+  app.stageTrackerDecisionMark('decide:delegate', ['acme/api/issue#4'], 'Hive deciding…');
+  assert.deepEqual(captions(), ['ham-seg', 'ham-pr-group-marks']);
+  draw([issue(3), issue(4)]);
+  assert.deepEqual(captions(), ['ham-seg'], 'the issue stops when its question is gone');
 });

@@ -156,6 +156,7 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"DashboardURL":           mirrorFieldMirrored,
 	"SnapshotURL":            mirrorFieldMirrored,
 	"Providers":              mirrorFieldMirrored,
+	"ProviderHeadroom":       mirrorFieldMirrored,
 	"ProviderLimitReason":    mirrorFieldMirrored,
 	"ProviderLimitRebuffs":   mirrorFieldMirrored,
 	"ProviderLimitHiveWide":  mirrorFieldMirrored,

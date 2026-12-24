@@ -148,7 +148,7 @@ func TestStageTrackerMergeGateNode(t *testing.T) {
 		`const STAGE_TRACKER_MERGE_GATE_WORD = { 'gate-pending': 'Review passed', ready: 'Queued for merge', soaking: 'Soaking', merging: 'Merging', merged: 'Merged', 'merge-failed': 'Merge failed' };`,
 		`60: 'Review passed', 80: 'Queued for merge', 95: 'Soaking', 100: 'Merging'`,
 		`const gateCue = gateWord && typeof stageTrackerGateCueHtml === 'function' ? stageTrackerGateCueHtml(item, nowMs, trains) : '';`,
-		`const caption = gateWord || word;`,
+		`const full = (gateWord || word) +`,
 		`const text = decision ? stageTrackerDecisionTriggerHtml(decision, caption, fullTip) : caption;`,
 		`tip = sg.label + ' — ' + gateInfo.tip;`,
 		`gateCaption = [gateInfo.word, gateInfo.detail].filter(Boolean).join(' · ');`,

@@ -373,3 +373,22 @@ func TestHubSettingsWorkflowMode(t *testing.T) {
 		t.Fatal("a rejected PUT changed the mode")
 	}
 }
+
+func TestHubSettingsSimpleParkedFix(t *testing.T) {
+	s, deps := apiServer(t)
+	if settings, _ := hubSettingsFromGet(t, s); settings["simple_parked_fix"] != false {
+		t.Fatalf("detailed mode = %v, want false: the setting belongs to the simple workflow", settings["simple_parked_fix"])
+	}
+	if rec := doPut(s, governorHubPath, map[string]any{"workflow_mode": config.WorkflowModeSimple}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	if settings, _ := hubSettingsFromGet(t, s); settings["simple_parked_fix"] != true {
+		t.Fatalf("simple mode default = %v, want true", settings["simple_parked_fix"])
+	}
+	if rec := doPut(s, governorHubPath, map[string]any{"simple_parked_fix": false}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	if deps.Config.Hub.SimpleParkedFixEnabled() || !deps.Config.Hub.SimpleWorkflow() {
+		t.Fatalf("stored %v, want off with the mode unchanged", deps.Config.Hub.SimpleParkedFix)
+	}
+}

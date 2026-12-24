@@ -46,8 +46,11 @@ const (
 	ClassGitHubAppNotInstalled    = "github_app_not_installed"
 	// ClassForgeUnreachable: a per-agent token mint failed at the transport
 	// layer (dial timeout, connection refused, context deadline) — the GitHub
-	// host cannot be reached from the pod. The App key and installation are
-	// not implicated, so this is kept apart from
+	// host cannot be reached from the pod. Also reported when a sandbox
+	// kick's clone-token mint hits its own short deadline during workspace
+	// prep, before any Job exists (hivecommons/hive#26710): that deadline is
+	// the host not answering, not a Job terminated at its deadline. The App
+	// key and installation are not implicated, so this is kept apart from
 	// ClassGitHubAppTokenMintFailed, which would otherwise send the operator
 	// off to re-check App permissions during a network outage.
 	ClassForgeUnreachable = "forge_unreachable"

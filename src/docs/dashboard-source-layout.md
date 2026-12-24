@@ -137,13 +137,11 @@ evidence-based. Both parallel tracks can occupy the current phase without
 claiming either is running. Native stages, holds and merge authority do not
 change.
 
-All progress chevrons share a two-line text budget, wrapping even unbroken
-handles, but a row is only as tall as its longest caption: one line of text gives
-a one-line-tall chevron, two lines a two-line-tall one, never more (the grid row
-sizes to content above a one-line floor; sibling cells stretch to the row's
-tallest chevron, not to a fixed box). The caption, with its reserved icons, is
-centred in the chevron both horizontally and vertically, as before the two-line
-budget; a wrapped second line is centred under the first. Icons have reserved
+All progress chevrons are one text line tall. A chevron too narrow for its words
+shows their short form instead (`stageTrackerChevronShort`): *Open · blocked*
+becomes *Blocked*. The styles choose between the two (`.ham-chevron-fit`), so no
+script measures. Words without a short form end in an ellipsis. The caption, with
+its reserved icons, is centred in the chevron both horizontally and vertically. Icons have reserved
 space clear of the chevron points. Full details
 remain in the native title and/or shared hover/focus tooltip portal; links and
 decision controls remain interactive. Decision chevrons, including native
@@ -156,8 +154,8 @@ to check pointer hover, focus, ArrowDown/Enter/Space entry, action hit-testing,
 and tooltip exclusion. It never activates a decision action. Unknown, stale or old-head CI/Review
 observations show only the existing 050 column glyph, with their full source,
 reason, owner and head metadata available in the keyboard-accessible tooltip.
-Unknown does not mean running, passed or approved. Known track captions use the
-same two-line budget; fixer/diagnostic detail belongs in the tooltip.
+Unknown does not mean running, passed or approved. Known track captions keep to
+the same one line; fixer/diagnostic detail belongs in the tooltip.
 PR source repair after failed CI or review findings is labelled **Remediating**
 when current-head verified work is observed. Native `fixing` state identifiers
 and `stage/070-fixing` remain unchanged; waiting for an author/fixer, stale
@@ -222,8 +220,8 @@ JS (`js/`): `boot`, `core`, `feedback`, `sections`, `layout`, `agent-detail`,
 `tracker-row-acted`, `tracker-human-attention`, `tracker-row-layout`,
 `tracker-row-title`,
 `tracker-row-render`, `tracker-motion`, `tracker-filter`,
-`tracker-filter-state`, `nav-count-delta`, `tracker-preparation`,
-`tracker-sort-progress`, `tracker-native-queue`, `tracker-filter-render`,
+`tracker-filter-state`, `tracker-pr-group`, `nav-count-delta`, `tracker-preparation`,
+`tracker-sort-progress`, `tracker-sort-starred`, `tracker-native-queue`, `tracker-filter-render`,
 `tracker-filter-fetch`, `tracker-actions`, `tracker-merged`, `tracker-queue`,
 `tracker-sound`, `tracker-waiting`, `tracker-popout`, `agent-cards`, `banners`,
 `governor-view`, `repos`, `overview`, `label-filter`, `pinned-filters`,

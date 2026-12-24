@@ -2,7 +2,7 @@
 
 A **review evidence bundle** is one self-contained JSON document per pull request head commit. It records what Hive reviewed, under which policy, what the reviewers found, what CI reported, who acted on the PR, and how it was merged. A bundle is **evidence, not certification**: it lets your own control owners decide whether Hive's automated review satisfies your change-management policy. See [SOC 2 control mapping](soc2-control-mapping.md) for how to use it, and [general technical review](general-technical-review.md) for what Hive does and does not claim.
 
-> **Status.** Live review fields are populated today (prospective `control_window` assignment is not yet enabled; see [Control arm](evidence.md#control-arm)): the review relay writes bundles (verdicts, posted reviews and the policy snapshot), the sentinel sweep adds its findings, and every merge path adds the CI check-run summary, human actions and the merge event and posts the evidence pointer comment (see [Where it lives](#where-it-lives-and-retention)). Bundles are hashed, optionally signed (`pkg/evidence`), and can be read through `GET /api/review/evidence`, the dashboard Evidence action and `hivectl review evidence` (see [Downloading](#downloading)). Tracked in [epic #11058](https://github.com/hivecommons/hive/issues/11058).
+> **Status.** Live review fields are populated today (prospective `control_window` assignment is not yet enabled; see [Control arm](evidence.md#control-arm)): the review relay writes bundles (verdicts, posted reviews, the policy snapshot and the checked-ruling audit of each verdict's cited findings), the sentinel sweep adds its findings, and every merge path adds the CI check-run summary, human actions and the merge event and posts the evidence pointer comment (see [Where it lives](#where-it-lives-and-retention)). Bundles are hashed, optionally signed (`pkg/evidence`), and can be read through `GET /api/review/evidence`, the dashboard Evidence action and `hivectl review evidence` (see [Downloading](#downloading)). Tracked in [epic #11058](https://github.com/hivecommons/hive/issues/11058).
 
 ## What a bundle is
 
@@ -37,6 +37,7 @@ The machine-readable schema is [`pkg/evidence/schema/v1.json`](../pkg/evidence/s
 | `issue_reopens` | Issues this PR closed that a person reopened (legacy bundles capture only within 14 days of the merge): `issue`, `repo` (only when it differs from the PR's), `at`, `source` (`claim-ledger`). A change-failure signal for the Outcome card ([#13241](https://github.com/hivecommons/hive/issues/13241)). |
 | `shadow` | Optional. What shadow-mode gates would have done, recorded only: `review_gate` (`would_have_held`, plus `lane` — `self-merge`, `trusted-bot` or `trusted-author` when the [self-merge review gate](hive-merge.md#self-merge-review-gate) recorded it on that sweep lane, absent for the merge-eligible lane) and `intent` (`would_have_blocked`), each with `reason`, `tier`, `confidence` and `evaluated_at`. Absent unless a shadow gate ran; it never affects a merge ([#12103](https://github.com/hivecommons/hive/issues/12103)). |
 | `complexity_delta` | Optional. Base vs head change over the PR's touched non-test Go files, measured with the same go/ast cyclomatic count as the monthly complexity snapshot: `threshold`, `files` (and `truncated` when more were touched than measured), `base_max_cyclomatic`, `head_max_cyclomatic`, `max_cyclomatic_delta`, `functions_over_threshold_delta`, `crossed_threshold[]` (`file`, `name`, `cyclomatic` of head functions newly over the threshold) and, only when `evidence.complexity.static_analysis` is on, `static_warnings_delta` with `static_warnings_delta_by_tool` (go vet, staticcheck findings in the touched files). The same numbers are shown to the reviewer and author kicks. Advisory only: nothing gates on it ([#21516](https://github.com/hivecommons/hive/issues/21516)). |
+| `ruling_audit` | Optional. The report-only checked-ruling audit of the bundle's verdicts ([#26175](https://github.com/hivecommons/hive/issues/26175)): each finding a verdict cites is checked against the PR diff the verdict was recorded for, and the counts and failures are recorded here. Never gates anything. See [Checked-ruling audit](#checked-ruling-audit-report-only). |
 | `control_window` | Optional prospective dispatch assignment at PR open time: `on` or `off`. Absent means unknown/unassigned, not `on`. Reporting foundation only; runtime collection is not yet enabled. See [Control arm](evidence.md#control-arm). |
 | `backfilled`, `backfill` | Optional. Present only on bundles reconstructed from forge history by `hivectl evidence backfill` rather than recorded live: `backfilled: true` and a `backfill` block with `source`, `at`, `state` (`open`, `closed`, `merged`), `closed_at`, `author_kind_rule` and the pre-registration exclusion `flags` (`placeholder_hive`, `hive_on_hive`, `under_min_merged`). Such a bundle has no `verdicts`, `ci`, `sentinel` or `shadow`; see [Backfilled bundles](#backfilled-bundles) ([#12371](https://github.com/hivecommons/hive/issues/12371)). |
 | `outcome` | Optional. What the forge said became of a PR this hive reviewed but did not merge, stamped by the governor's review-outcome ledger (see [Where outcomes come from](#where-outcomes-come-from)): `source` (`review-outcome-ledger`), `state` (`merged` or `closed`), `at`, and `merged_by` / `merged_at` or `closed_at`. A `merged` outcome comes with a `merge` block whose `actor` is the merger GitHub reported and whose `method` is `unrecorded`. |
@@ -517,3 +518,42 @@ panel and the study.
 - **Failures:** a repo whose snapshot fails (no GitHub client yet, archive
   error, invalid repo name) is logged and retried on the next hourly check;
   other repos are unaffected.
+
+## Checked-ruling audit (report-only)
+
+The fork's evidence audit (tuna-os/hive-lite#212) found model rulings resting
+on facts that were not there, so its decider verifies every cited fact before
+acting. Hive's merge gate is already model-independent; what the bundle
+carries over is the audit half, on the rulings Hive itself records — reviewer
+verdicts — and reported only ([#26175](https://github.com/hivecommons/hive/issues/26175),
+the single tracker for proven fork candidates).
+
+- **What is checked.** Each finding a recorded verdict cites, against the PR
+  diff the verdict was recorded for — the same anchors an inline review
+  comment must sit on. A citation **checks out** when its file is in the
+  change (a file-level citation) or its line is one an inline comment could
+  sit on at that head. A finding with the `path` `(pr)` or no path is
+  **uncited**, not a failure. A citation of a file the PR does not change
+  counts as **outside_change**, not a failure: a finding may legitimately
+  cite an unchanged file, and only the repo tree could tell that from a wrong
+  path. A changed file with no readable patch (binary or too large) counts as
+  **no_patch**.
+- **What fails.** A finding whose file is in the change but whose cited line
+  is not in the diff at that head is recorded in `failures[]` with
+  `perspective`, `path`, `line` and `reason` (`line_not_in_change`).
+- **What it never does.** Nothing gates on it: a failing citation changes no
+  verdict, no routing and no merge. The block is folded in as verdicts are
+  recorded, so counts are cumulative and failures deduplicated; a re-relayed
+  verdict folds nothing.
+- **Honesty about unknowns.** When the changed-file listing could not be read
+  in full (forge error, or a PR larger than the anchor fetch reads),
+  `files_complete` is `false` and a path missing from it counts as
+  `findings_unchecked`, never `outside_change`. A verdict whose head the PR
+  had already left when the diff was read counts in `verdicts_skipped`,
+  because the diff would not be the one it was recorded against.
+- **Cost and switch.** One changed-file listing per relay pass that records a
+  verdict with a file citation (skipped entirely when no finding cites a
+  file), read before any bundle lock is taken. `evidence.ruling_audit: false`
+  turns it off; the default is on, and it needs `evidence.enabled` too.
+  Repos not backed by the GitHub client are left out, like the complexity
+  delta.

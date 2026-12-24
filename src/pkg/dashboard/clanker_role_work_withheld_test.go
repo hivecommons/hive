@@ -279,10 +279,15 @@ func TestStageTrackerMarksWithheldIssues(t *testing.T) {
 	if items[0].Withheld.Filtered != filterAdmission {
 		t.Fatalf("#7 filtered = %q, want %q", items[0].Withheld.Filtered, filterAdmission)
 	}
-	// The row's own caption is the stage engine's; the withheld reason rides
-	// the payload (the board draws its chip from it), not a caption rewrite.
+	// The row's own caption no longer says the scanner will pick it up
+	// (hivecommons/hive#26501): the withheld reason rides the payload (the
+	// board draws its chip from it) AND rewrites the caption, actor and
+	// next-move line that would otherwise claim scanner work.
 	if items[1].Withheld != nil {
 		t.Fatalf("#8 (offerable) wrongly withheld: %+v", items[1].Withheld)
+	}
+	if !strings.Contains(items[0].Caption, "Withheld from agents") || strings.Contains(items[0].Caption, "waiting for the scanner") {
+		t.Fatalf("#7 caption = %q, want the withheld reason, not a scanner wait", items[0].Caption)
 	}
 	if items[2].Withheld == nil || items[2].Withheld.Reason != withheldReasonTracker || items[2].Withheld.Short != "tracker" {
 		t.Fatalf("#9 withheld = %+v, want the tracker reason", items[2].Withheld)

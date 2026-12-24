@@ -35,3 +35,22 @@ func TestOfferView(t *testing.T) {
 		t.Error("a nil config has no view")
 	}
 }
+
+func TestSimpleParkedFixEnabled(t *testing.T) {
+	on, off := true, false
+	for _, tc := range []struct {
+		mode string
+		set  *bool
+		want bool
+	}{
+		{WorkflowModeSimple, nil, DefaultSimpleParkedFix},
+		{WorkflowModeSimple, &on, true},
+		{WorkflowModeSimple, &off, false},
+		{WorkflowModeDetailed, nil, false},
+		{WorkflowModeDetailed, &on, false},
+	} {
+		if got := (HubConfig{WorkflowMode: tc.mode, SimpleParkedFix: tc.set}).SimpleParkedFixEnabled(); got != tc.want {
+			t.Errorf("mode %q set %v = %v, want %v", tc.mode, tc.set, got, tc.want)
+		}
+	}
+}

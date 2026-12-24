@@ -33,14 +33,21 @@ func TestStageTrackerIssueChurnRowNamesTheMaintainer(t *testing.T) {
 	if strings.Contains(it.Caption, "waiting for the scanner") {
 		t.Fatalf("caption = %q, want no scanner wait on an issue_churn row", it.Caption)
 	}
-	if !strings.Contains(it.Caption, "3 merged and 1 closed") || !strings.Contains(it.Caption, churnTriagedMarker) {
-		t.Fatalf("caption = %q, want the churn counts and %q", it.Caption, churnTriagedMarker)
+	if !strings.Contains(it.Caption, "3 merged and 1 closed") || !strings.Contains(it.Caption, "give it back to agents") {
+		t.Fatalf("caption = %q, want the churn counts and the hand-back answer", it.Caption)
 	}
 	if it.Actor != "maintainer" {
 		t.Fatalf("actor = %q, want maintainer", it.Actor)
 	}
 	if a := stageTrackerStageActor(it, nil, time.Now()); a.Kind != StageActorHuman {
 		t.Fatalf("stage actor = %q (%q), want %q", a.Kind, a.Why, StageActorHuman)
+	}
+	// hivecommons/hive#26501: the maintainer's turn, with the reason the
+	// caption names, so the chip, the chevron word and the waiting-on-you
+	// list agree with it.
+	why := stageTrackerNeedsHumanWhyFor(it)
+	if why == nil || why.Source != needsHumanSourceIssueChurn || !strings.Contains(why.Reason, "3 merged and 1 closed") {
+		t.Fatalf("needs human why = %+v, want the issue-churn source with the churn detail", why)
 	}
 }
 
@@ -76,5 +83,19 @@ func TestStageTrackerIssueChurnHumanReasonAndDecision(t *testing.T) {
 	d := stageTrackerDecisionNeededWith(it, nil, "", time.Now(), blockerOptionsContext{})
 	if d == nil || len(d.Options) == 0 || !d.Options[0].Lead || d.Options[0].Action != decisionActionCloseIssue {
 		t.Fatalf("decision = %+v, want a lead close-issue option", d)
+	}
+	// hivecommons/hive#26501: the hand-back sits next to Close, so a row
+	// with work left has an answer other than closing.
+	var giveBack *StageTrackerDecisionOption
+	for i := range d.Options {
+		if d.Options[i].Action == decisionActionGiveBackToAgents {
+			giveBack = &d.Options[i]
+		}
+	}
+	if giveBack == nil || !giveBack.Enabled || !strings.Contains(giveBack.Consequence, churnTriagedMarker) {
+		t.Fatalf("give-back option = %+v, want an enabled option that applies %q", giveBack, churnTriagedMarker)
+	}
+	if !strings.Contains(d.Question, "give it back to agents") {
+		t.Fatalf("question = %q, want the hand-back answer named", d.Question)
 	}
 }

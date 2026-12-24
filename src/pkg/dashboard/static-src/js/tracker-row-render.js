@@ -9,7 +9,8 @@
     // collapsed }], the primary repo first, then by row count (desc), then
     // by name. cols is the per-column row count (a covered issue rides its
     // furthest PR, as the strip draws it); needs-attention is counted over
-    // the rows. opts: { primary, collapsed: { repo: true }, stages }.
+    // the rows. opts: { primary, collapsed: { repo: true }, stages, membersOf };
+    // membersOf(row) is the rows an entry stands for (a pull request group).
     function stageTrackerGroups(rows, opts) {
       opts = opts || {};
       const by = {};
@@ -18,11 +19,13 @@
         if (!by[r]) by[r] = { repo: r, key: STAGE_TRACKER_GROUP_KEY_PREFIX + r, rows: [], count: 0, attention: 0, cols: Array.from({ length: STAGE_TRACKER_PATH.length + 1 }, () => 0), collapsed: !!(opts.collapsed && opts.collapsed[r]) };
         const g = by[r];
         g.rows.push(it);
-        g.count++;
-        if (stageTrackerNeedsAttention(it)) g.attention++;
-        const anchor = stageTrackerSortKey(it, opts.stages || []).anchor;
-        const col = anchor >= STAGE_TRACKER_TERMINAL ? STAGE_TRACKER_PATH.length : STAGE_TRACKER_PATH.indexOf(anchor);
-        if (col >= 0) g.cols[col]++;
+        for (const m of opts.membersOf ? opts.membersOf(it) : [it]) {
+          g.count++;
+          if (stageTrackerNeedsAttention(m)) g.attention++;
+          const anchor = stageTrackerSortKey(m, opts.stages || []).anchor;
+          const col = anchor >= STAGE_TRACKER_TERMINAL ? STAGE_TRACKER_PATH.length : STAGE_TRACKER_PATH.indexOf(anchor);
+          if (col >= 0) g.cols[col]++;
+        }
       }
       const prim = g => stageTrackerIsPrimary(g.repo, opts.primary) ? 0 : 1;
       return Object.keys(by).map(r => by[r]).sort((a, b) => (prim(a) - prim(b)) || (b.count - a.count) || a.repo.localeCompare(b.repo));
@@ -33,31 +36,34 @@
     // header alone. total counts every row (so a collapsed group is not
     // reported as filtered out); from/to and the pages run over the rows
     // of expanded groups (shown).
-    function stageTrackerGroupPage(groups, f) {
+    // weightOf(row), when given, is how many rows an entry stands for.
+    function stageTrackerGroupPage(groups, f, weightOf) {
       f = stageTrackerNormalizeFilter(f);
       const flat = [];
       let total = 0;
       for (const g of groups || []) { total += g.count; flat.push({ group: g }); if (!g.collapsed) for (const it of g.rows) flat.push({ group: g, item: it }); }
-      const shown = flat.filter(e => e.item).length;
-      const pages = Math.max(1, Math.ceil(shown / f.size));
+      const entries = flat.filter(e => e.item);
+      const at = weightOf ? stageTrackerUnitPages(entries.map(e => weightOf(e.item)), f.size) : entries.map((e, i) => ({ page: Math.floor(i / f.size) + 1, from: i + 1, to: i + 1 }));
+      const shown = at.length ? at[at.length - 1].to : 0;
+      const pages = at.length ? at[at.length - 1].page : 1;
       const page = Math.min(f.page, pages);
-      const lo = (page - 1) * f.size, hi = page * f.size;
       const rows = [];
       let n = 0, lastHeader = null;
       for (const e of flat) {
         if (!e.item) {
-          // A header sits at the row position its rows start; one exactly
-          // at the page end opens the next page unless this is the last.
-          if (n >= lo && (n < hi || page === pages)) { rows.push(e); lastHeader = e.group; }
+          // A header sits on the page of the next row; past the last row, on
+          // the last page.
+          if ((n < at.length ? at[n].page : pages) === page) { rows.push(e); lastHeader = e.group; }
           continue;
         }
-        if (n >= lo && n < hi) {
+        if (at[n].page === page) {
           if (lastHeader !== e.group) { rows.push({ group: e.group }); lastHeader = e.group; }
           rows.push(e);
         }
         n++;
       }
-      return { rows, page, pages, from: shown ? lo + 1 : 0, to: Math.min(shown, hi), total, shown, size: f.size };
+      const here = at.filter(p => p.page === page);
+      return { rows, page, pages, from: here.length ? here[0].from : 0, to: here.length ? here[here.length - 1].to : 0, total, shown, size: f.size };
     }
     // Group header row: caret toggle, repo chip, owner/repo, row count,
     // needs-attention count and a mini per-column distribution. Keyed

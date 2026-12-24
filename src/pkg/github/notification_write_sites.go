@@ -53,6 +53,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"dashboard.(*Server).handleRepoItemAdoptNow":              {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemBlockerClosePartial":   {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemDecision":              {Class: NotificationClassStatus},
+	"dashboard.(*Server).handleRepoItemGiveBackToAgents":      {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemReleaseQueue":          {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemSentinelConfirm":       {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemSHAWaiver":             {Class: NotificationClassStatus},

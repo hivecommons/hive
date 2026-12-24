@@ -70,16 +70,23 @@ func (s *Server) delegatedPlanOwnerStep(plan *delegatedDecisionPlan, in delegate
 	}
 	plan.Cannot = true
 	plan.Consequences = []string{}
-	if d.Rule == delegatedecision.RuleCompetingOptions && len(in.Options) > 0 {
+	// A later write-access comment that moved the thread past the park text
+	// (hivecommons/hive#26502) is already named in the preview wording; keep
+	// it instead of replacing it with the bare option list.
+	conflict := d.Rule == delegatedecision.RuleCompetingOptions && strings.TrimSpace(in.ConflictingRecommendation) != ""
+	switch {
+	case conflict:
+		// plan.Summary stays as the wording set it.
+	case d.Rule == delegatedecision.RuleCompetingOptions && len(in.Options) > 0:
 		labels := make([]string, 0, len(in.Options))
 		for _, o := range in.Options {
 			labels = append(labels, o.Label)
 		}
 		plan.Summary = "say which option to build: " + strings.Join(labels, ", ")
-	} else if d.Rule == delegatedHumanMergeRule {
+	case d.Rule == delegatedHumanMergeRule:
 		// The merge button beside it is the step; GitHub is the other way.
 		plan.Summary = "Merge it yourself."
-	} else {
+	default:
 		plan.Summary = delegatedPlanPlain(delegatedecision.OwnerStep(d))
 	}
 	action := s.delegatedOwnerAction(in, d)
