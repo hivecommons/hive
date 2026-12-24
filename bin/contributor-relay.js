@@ -12117,12 +12117,15 @@ function sendJson(res, status, value) {
 let remoteTaskServerStarting = null;
 
 // startRemoteTaskAPI brings up the loopback task API. Idempotent, so the
-// assignment path and the tests share one entry point. The server binds
-// TASK_API_HOST (loopback): only the broker in this pod can reach it, and it
-// is the broker that task pods talk to.
+// assignment path and the tests share one entry point, and it always answers
+// the startup promise — including on the first call, where the assignment
+// path chains on it to arm the never-claimed watchdog and to fail the task
+// when the listen itself errors. The server binds TASK_API_HOST (loopback):
+// only the broker in this pod can reach it, and it is the broker that task
+// pods talk to.
 function startRemoteTaskAPI() {
   if (remoteTaskServerStarting) return remoteTaskServerStarting;
-  remoteTaskServerStarting = new Promise((resolve, reject) => {
+  return (remoteTaskServerStarting = new Promise((resolve, reject) => {
     if (remoteTaskServer) return resolve(remoteTaskServer);
     const server = http.createServer(async (req, res) => {
       try {
@@ -12211,7 +12214,7 @@ function startRemoteTaskAPI() {
       console.log(`Task API listening on ${TASK_API_HOST}:${server.address().port} (broker hand-off only)`);
       resolve(server);
     });
-  });
+  }));
 }
 
 function stopRemoteTaskAPI() {

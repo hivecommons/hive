@@ -28474,6 +28474,11 @@ test('remote-task mode: a late keepalive response cannot wipe the next task\'s s
       'the successor re-declaration instead of a clearing');
     assert.ok(!seen.some((s, i) => s.method === 'DELETE' && s.path === '/internal/task' && i > declaredBIdx),
       `no fence-clear DELETE may land after the successor's declaration, got ${JSON.stringify(seen.map(s => `${s.method} ${s.body && s.body.task_id || ''}`))}`);
+    // The successor is a real hand-off, so its pod claims it before the
+    // result below — the result route refuses an unclaimed task with 409,
+    // exactly as it refused the first task's stale result.
+    const claimB = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claimB.status, 200);
     // The empty-slot half of the fence: the same late response with no
     // successor in the slot must still clear, or a late landing would leave
     // the dead task's scope live on the broker.
@@ -28493,6 +28498,25 @@ test('remote-task mode: a late keepalive response cannot wipe the next task\'s s
     release();
     teardown(relay); await new Promise((r) => server.close(r));
   }
+});
+
+test('remote-task mode: the task-API startup promise is returned on the first call', async () => {
+  // startRemoteTaskAPI assigned its startup promise without returning it, so
+  // the FIRST call on a fresh relay answered undefined: the assignment path's
+  // .then threw an unhandled rejection and skipped everything chained behind
+  // it — the never-claimed watchdog and the listen-failure handler — for the
+  // first task after startup. The server itself still listened (the promise
+  // executor runs synchronously), which is why the defect surfaced only as
+  // rejection noise until a test failed on the path (hivecommons/hive#26382).
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv('http://127.0.0.1:1') });
+  try {
+    const started = relay.startRemoteTaskAPI();
+    assert.ok(started && typeof started.then === 'function',
+      'the first call must answer the startup promise, not undefined');
+    await started;
+    assert.ok(relay.__remoteTaskApiPort() > 0, 'the server is listening once the promise resolves');
+  } finally { teardown(relay); }
 });
 // ── Pull-request open permission asks (hivecommons/hive#26375) ───────────────
 //
