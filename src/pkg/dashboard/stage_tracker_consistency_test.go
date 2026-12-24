@@ -34,6 +34,9 @@ func consistencyInvariants(t *testing.T, name string, it StageTrackerItem) {
 	if s.NeedsDecision && (s.Stage == simpleStagePR || s.Stage == simpleStageClaimed || s.Marker != "") {
 		t.Fatalf("%s: a decision is asked while a worker or a hold has the item: %+v", name, *s)
 	}
+	if s.Marker == simpleMarkerBlocked && s.Stage == simpleStageMerge {
+		t.Fatalf("%s: blocked and in the merge queue at once: %+v", name, *s)
+	}
 	if s.NeedsDecision && s.PR == 0 && (!stageTrackerOffersDecision(it.DecisionNeeded) || s.Approve == "") {
 		t.Fatalf("%s: a decision with no way to give it: %+v, decision %+v", name, *s, it.DecisionNeeded)
 	}
@@ -143,6 +146,37 @@ func TestStageTrackerResolveRow(t *testing.T) {
 		{name: "a bot's dependency dashboard waits on nobody",
 			item: StageTrackerItem{Repo: "acme/api", Number: 50, Kind: "issue", Bucket: repoWorkBucketDependencyDashboard, NeedsHuman: true}, stage: simpleStageOpen, rule: conflictRuleNoDecisionControl},
 		{name: "CI running outranks a review", item: consistencyPR(50, "running", "reviewing"), stage: simpleStageCI},
+		{name: "an old change request on an approved head is a person's to answer (hive#26167)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(85, "passing", "approved")
+				it.Reason, it.ChangesRequestedBy = "re-review-requested:reviewer", []string{"reviewer"}
+				it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerChanges, Text: "held by the change request"}
+				return it
+			}(), stage: simpleStageReview, decision: true, fact: simpleFactPassed, rule: conflictRuleMergeBlocked},
+		{name: "an approved head another blocker holds is not in the merge queue",
+			item: func() StageTrackerItem {
+				it := consistencyPR(80, "passing", "approved")
+				it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerBlocked, Text: "held by the blocked label"}
+				return it
+			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerBlocked, rule: conflictRuleMergeBlocked},
+		{name: "nor is one on hold",
+			item: func() StageTrackerItem {
+				it := consistencyPR(80, "passing", "approved")
+				it.Modifiers = []string{modHold}
+				return it
+			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerHold},
+		{name: "nor one still waiting for a base-refresh slot",
+			item: func() StageTrackerItem {
+				it := consistencyPR(50, "passing", "approved")
+				it.Reason = baseRefreshSlotsInUse
+				return it
+			}(), stage: simpleStageReview, fact: simpleFactTrainSlot},
+		{name: "a slot wait recorded for an older head says nothing",
+			item: func() StageTrackerItem {
+				it := consistencyPR(80, "passing", "approved")
+				it.Reason, it.reasonOnOtherHead = baseRefreshSlotsInUse, true
+				return it
+			}(), stage: simpleStageMerge},
 		{name: "a hold outranks the decision",
 			item: func() StageTrackerItem {
 				it := consistencyPR(85, "passing", "human_decision")

@@ -45,6 +45,7 @@ const (
 	simpleFactFixOwed   = "fix owed"
 	simpleFactDraft     = "draft"
 	simpleFactPassed    = "passed"
+	simpleFactTrainSlot = "waits for merge train slot"
 )
 
 // The contradictions counted in StageTrackerConsistency.ByRule.
@@ -58,6 +59,7 @@ const (
 	conflictRuleConflictInReview  = "conflict-shown-in-review"
 	conflictRuleStalledInReview   = "stalled-in-review"
 	conflictRuleUnworked          = "pr-in-progress-but-nobody-working"
+	conflictRuleMergeBlocked      = "merge-queue-but-blocked"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -354,6 +356,16 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	case ready && blocked != "":
 		out.Marker, out.Why = simpleMarkerBlocked, blocked
 	}
+	// Merge queue means nothing stands between the row and its merge.
+	queuedButBlocked := !terminal && ready && blocked != "" && (review.State == reviewStateApproved || out.Stage == simpleStageMerge)
+	if out.Stage == simpleStageMerge && !terminal {
+		switch {
+		case out.Marker != "":
+			out.Stage, out.Fact = simpleStageReview, simpleFactPassed
+		case stageTrackerWaitsForTrainSlot(it):
+			out.Stage, out.Fact = simpleStageReview, simpleFactTrainSlot
+		}
+	}
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
@@ -372,6 +384,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	note(conflictRuleApprovedFixOwed, approved && owedByWorker)
 	note(conflictRuleApprovedRed, approved && ci.State == "failing")
 	note(conflictRuleConflictInReview, conflict && (approved || inReview || stage == trackerNumberNeedsDecision))
+	note(conflictRuleMergeBlocked, pr && queuedButBlocked)
 	note(conflictRuleStalledInReview, inReview && slices.Contains(it.Modifiers, modStalled))
 	return out, rules
 }
@@ -468,10 +481,30 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 	if slices.ContainsFunc(reasons, func(r string) bool { return r != gateReasonHold }) {
 		return true
 	}
+	if it.MergeBlocker != nil && it.MergeBlocker.Kind == mergeBlockerChanges && len(it.ChangesRequestedBy) > 0 {
+		// The review passed and only an older change request stands: the
+		// author has nothing left to push, so a person answers it.
+		return true
+	}
 	if blocked != "" {
 		return false
 	}
 	return it.NeedsHuman || (it.WaitingOnYou && it.WaitKind != waitKindReturned && (it.WaitKind != waitKindReturnedOffline || it.DecisionNeeded != nil))
+}
+
+// The lane's reasons for a pull request that is ready and waits for a
+// base-refresh slot, before it is in the merge queue
+// (automerge_merge_train_front.go).
+const (
+	baseRefreshSlotsInUse    = "base-refresh:refresh-slots-in-use"
+	baseRefreshGitHubCurrent = "base-refresh:github-requires-current-branch"
+)
+
+// stageTrackerWaitsForTrainSlot reports whether the lane left this head
+// waiting for a base-refresh slot.
+func stageTrackerWaitsForTrainSlot(it StageTrackerItem) bool {
+	reason := strings.TrimSpace(it.Reason)
+	return !it.reasonOnOtherHead && (reason == baseRefreshSlotsInUse || reason == baseRefreshGitHubCurrent)
 }
 
 // stageTrackerRowBlocked is what a row waits for outside the hive, "" when

@@ -93,9 +93,10 @@
     function stageTrackerSimpleState(item) {
       return (item && item.simple) || { stage: STAGE_TRACKER_SIMPLE_COLUMNS[0].name, needs_decision: false };
     }
-    // Pure: the lit chevron's words: the column and at most one short fact.
+    // Pure: the lit chevron's words: the column, at most one short fact, and
+    // a train member's place (a member keeps its seat while its CI runs again).
     function stageTrackerSimpleWords(state, subject, place) {
-      if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return state.stage + (state.fact ? ' · ' + state.fact : '');
+      if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
       const word = STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
       const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
       const fact = soak || (place && !word ? stageTrackerOrdinal(place) : '');
@@ -181,7 +182,9 @@
       const key = stageTrackerItemKey(item);
       const open = _stageTrackerSimpleExpanded.has(key);
       const age = stageTrackerSimpleAge(subject);
-      const words = stageTrackerSimpleWords(state, subject, stageTrackerSimpleTrain(item, stages).place);
+      const train = stageTrackerSimpleTrain(item, stages);
+      const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
+      const words = stageTrackerSimpleWords(state, subject, seated ? train.place : 0);
       const notes = stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       const prKeys = stageTrackerRowPRKeys(item);
       // Is somebody on it? Asked of the PR in progress column alone; the mark
@@ -204,17 +207,18 @@
 
     // ---- merge trains ----
     // The train a row belongs to: a merge train, or the recorded base-refresh
-    // group (tracker-preparation.js). place is its 1-based slot, 0 unknown.
+    // group (tracker-preparation.js). size, front and place come from one list
+    // of the members the train has now, so the header counts the places the
+    // rows show and names the one marked 1st. place is 1-based, 0 unknown.
     function stageTrackerSimpleTrain(item, stages) {
       const rt = stageTrackerRowTrain(item);
-      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number(rt.mt.front) || 0, place: Number(rt.mt.position) || 0 };
+      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number((rt.mt.members || [])[0] || rt.mt.front) || 0, place: Number(rt.mt.position) || 0 };
       const info = stageTrackerPreparationRowInfo(item, stages);
       if (!info) return { key: '', size: 0, front: 0, place: 0 };
-      const group = _stageTrackerPreparationInline[info.groupIndex];
-      const e = info.members[0];
-      const owner = group.queue.owner;
-      const place = e.state !== 'current' ? 0 : e.role === 'owner' ? 1 : e.position > 0 ? e.position + 1 : 0;
-      return { key: 'preparation:' + info.groupIndex, size: group.members.length, front: Number(owner && owner.number) || group.members[0].ticket.number, place };
+      // Tickets that expired or whose PR closed are not in group.members; one
+      // whose PR this payload does not carry has no row to be counted with.
+      const riders = _stageTrackerPreparationInline[info.groupIndex].members.filter(m => m.row);
+      return { key: 'preparation:' + info.groupIndex, size: riders.length, front: Number(riders[0].ticket.number), place: riders.indexOf(info.members[0]) + 1 };
     }
     // Rows with one header line above each run of train members. rowOf draws
     // entry i; its third argument is the rail class for a member.

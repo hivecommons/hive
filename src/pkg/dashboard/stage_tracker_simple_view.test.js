@@ -26,7 +26,7 @@ function load(overrides) {
     stageTrackerRefOf: it => it.repo + '#' + it.number,
     stageTrackerShortAgo: ms => Math.floor(ms / 86400000) + 'd',
     stageTrackerSoakLeft: it => (it.soak_remaining_seconds ? ' — ' + Math.ceil(it.soak_remaining_seconds / 60) + 'm left' : ''),
-    stageTrackerOrdinal: n => ({ 1: '1st', 2: '2nd' }[n] || n + 'th'),
+    stageTrackerOrdinal: n => ({ 1: '1st', 2: '2nd', 3: '3rd' }[n] || n + 'th'),
     stageTrackerIcon: key => '<svg data-icon="' + key + '"></svg>',
     stageTrackerIssueLeadIcon: () => '<svg></svg>',
     stageTrackerRepoChipHtml: () => '<button class="ham-repo-chip">api</button>',
@@ -93,7 +93,8 @@ test('the merge queue may carry one fact: the soak left or the place in the trai
   const merge = { stage: 'Merge queue', needs_decision: false };
   assert.deepEqual(lit(row(app, merge, { stage: 95, soak_remaining_seconds: 240 })), ['Soaking · 4m left']);
   assert.deepEqual(lit(row(app, merge, { stage: 80, merge_train: { id: 't', position: 2, size: 12, front: 6 } })), ['Merge queue · 2nd']);
-  assert.deepEqual(lit(row(app, { stage: 'CI', needs_decision: false }, { stage: 50, merge_train: { id: 't', position: 2, size: 12, front: 6 } })), ['CI']);
+  // A member whose CI runs again keeps its seat, so the header still counts it.
+  assert.deepEqual(lit(row(app, { stage: 'CI', fact: '85/86', needs_decision: false }, { stage: 80, merge_train: { id: 't', position: 2, size: 12, front: 6 } })), ['CI · 85/86 · 2nd']);
 });
 
 test('a merge train is one header line over members with no pill', () => {
@@ -106,6 +107,48 @@ test('a merge train is one header line over members with no pill', () => {
   for (const r of rows.slice(1)) assert.deepEqual(pills(r.html), [], r.key);
   assert.ok(rows[2].html.includes('ham-train-last') && !rows[3].html.includes('ham-train'));
   assert.equal(app.stageTrackerSimpleRows([Object.assign(member(1), { merge_train: { id: 'u', position: 1, size: 1, front: 1 } })], () => ({ key: 'x', html: '' }), []).length, 1, 'a train of one has no header');
+});
+
+// The base-refresh train as the server sends it: an owner ticket and waiting
+// tickets, some of them for pull requests that left.
+function refreshTrain(owner, waiting, stages) {
+  const app = load({ stageTrackerAdoptOrphanPRs: items => items, stageTrackerLinkedSorted: () => [], stageTrackerTrainAccentClass: () => '', stageTrackerPreparationAge: () => '4m' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-preparation.js'), 'utf8'), app);
+  const open = [owner].concat(waiting).filter(t => t && t.state !== 'inactive');
+  const items = open.map(t => Object.assign({}, noisy, { number: t.number, head: 'h' + t.number, simple: Object.assign({ stage: 'Merge queue', needs_decision: false }, (stages || {})[t.number]) }));
+  const ticket = t => ({ number: t.number, state: t.state || 'current', head_sha: 'h' + t.number });
+  const data = { items, base_preparation: [{ repo: 'acme/api', base_ref: 'v6', state: 'observed', owner: owner && ticket(owner), waiting: waiting.map(ticket) }] };
+  const ordered = app.stageTrackerPreparationOrderRows(data, items, []);
+  app.stageTrackerPreparationVisualSync(data, ordered, ordered, [], NOW);
+  const rows = app.stageTrackerSimpleRows(ordered, (it, i, rail) => ({ key: String(it.number), html: app.stageTrackerSimpleRowHtml(it, [], { nowMs: NOW, items, simpleTrain: rail }) }), []);
+  const head = rows.filter(r => r.key.startsWith('simple-train:')).map(r => r.html.replace(/<[^>]+>/g, '').trim());
+  return JSON.parse(JSON.stringify({ head, rows: rows.filter(r => !r.key.startsWith('simple-train:')).map(r => [Number(r.key), lit(r.html)[0]]), detailed: app.stageTrackerPreparationHeaderHtml(vm.runInContext('_stageTrackerPreparationInline', app)[0], 'x', false).replace(/<span class="config-info[\s\S]*/, '').replace(/<[^>]+>/g, '').trim() }));
+}
+
+test('train places are 1..N over the members it has now, and the front is the 1st', () => {
+  const t = n => ({ number: n }), gone = n => ({ number: n, state: 'inactive' });
+  const before = refreshTrain(t(14), [t(13), t(99), t(23)]);
+  assert.deepEqual(before.head, ['Merge train · 4 PRs · front #14']);
+  assert.deepEqual(before.rows, [[14, 'Merge queue · 1st'], [13, 'Merge queue · 2nd'], [99, 'Merge queue · 3rd'], [23, 'Merge queue · 4th']]);
+  // The front merges, and tickets of merged pull requests are still in the
+  // line: everyone moves up. This is the live report: "3 PRs · front #26214"
+  // over rows marked CI, 3rd and 4th.
+  const after = refreshTrain(gone(14), [gone(1), t(13), gone(2), t(99), t(23), gone(3)], { 13: { stage: 'CI', fact: '85/86' } });
+  assert.deepEqual(after.head, ['Merge train · 3 PRs · front #13']);
+  assert.deepEqual(after.rows, [[13, 'CI · 85/86 · 1st'], [99, 'Merge queue · 2nd'], [23, 'Merge queue · 3rd']]);
+  assert.equal(after.detailed, 'Merge train · 3 PRs · front: #13');
+  // A new member joins at the back; no recorded front at all reads the same.
+  assert.deepEqual(refreshTrain(null, [t(99), t(23), t(40)]).rows.map(r => r[1]), ['Merge queue · 1st', 'Merge queue · 2nd', 'Merge queue · 3rd']);
+  // One member left is no train: no header and, off the queue, no place.
+  const alone = refreshTrain(gone(14), [t(13)], { 13: { stage: 'CI' } });
+  assert.deepEqual([alone.head, alone.rows], [[], [[13, 'CI']]]);
+});
+
+test('a train the lane orders names its first listed member', () => {
+  const app = load();
+  const member = (n, position) => Object.assign({}, noisy, { number: n, simple: { stage: 'Merge queue', needs_decision: false }, merge_train: { id: 't', position, size: 2, front: 1, members: [2, 3] } });
+  const rows = app.stageTrackerSimpleRows([member(2, 1), member(3, 2)], () => ({ key: 'x', html: '' }), []);
+  assert.match(rows[0].html, /Merge train · 2 PRs · front #2/);
 });
 
 test('age: the issue, the first commit, or when the PR was opened', () => {
