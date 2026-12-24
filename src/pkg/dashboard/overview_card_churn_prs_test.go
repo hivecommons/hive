@@ -343,7 +343,8 @@ func TestIssueChurnPRsQualifyBareRepoLinks(t *testing.T) {
 // with the pull requests behind the guard, rather than the decision's plain
 // Decide: the band, the export and the MCP tool are unchanged.
 func TestIssueChurnOwnershipDecisionKeepsTheChurnBand(t *testing.T) {
-	row := cardIssueRow{repoFull: cardTestRepo, issue: cardIssue(1), ownership: yourTurn(OwnershipReasonIssueChurn, "Several PRs merged or closed on it")}
+	own := yourTurn(OwnershipReasonIssueChurn, "Several PRs merged or closed on it")
+	row := cardIssueRow{repoFull: cardTestRepo, issue: cardIssue(1), ownership: &own}
 	got := decideIssueCard(row, cardTestInputs(cardTestStash(1, churnItem(2, 0, "#5", "#6"))))
 	if got.Key != cardBandCheckFinished || got.ReasonCode != cardChurnReasonCode || len(got.ChurnPRs) != 2 {
 		t.Fatalf("band %q code %q churn PRs %d, want Check if finished with both PRs", got.Key, got.ReasonCode, len(got.ChurnPRs))
