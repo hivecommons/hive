@@ -1740,7 +1740,7 @@ function contributorQuotaReadingWithFreshness(reading, nowMs = Date.now()) {
 //
 // An unreadable reading is `unknown`, which the guard holds on: refusing to
 // start work because we cannot see the quota is the safe direction.
-function readContributorQuotaReading() {
+function readContributorQuotaReading({ quiet = false } = {}) {
   if (QUOTA_GUARD_MODE === 'off') return { state: 'available', limits: [] };
   const parse = (label, fn) => {
     try {
@@ -1750,7 +1750,7 @@ function readContributorQuotaReading() {
       }
       return contributorQuotaReadingWithFreshness(reading);
     } catch (e) {
-      console.warn(`Contributor quota reading (${label}) could not be read: ${e.message}. Treating quota as unknown.`);
+      if (!quiet) console.warn(`Contributor quota reading (${label}) could not be read: ${e.message}. Treating quota as unknown.`);
       return { state: 'unknown', limits: [] };
     }
   };
@@ -3624,7 +3624,7 @@ function relayQuotaStatus() {
   const value = { source: 'unprovisioned', left_percent: null, reserve_percent: null };
   try {
     if (QUOTA_GUARD_MODE !== 'off') {
-      const reading = readContributorQuotaReading();
+      const reading = readContributorQuotaReading({ quiet: true });
       if (reading && reading.state !== 'unprovisioned') {
         value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
         if (reading.state === 'available') {
@@ -5243,7 +5243,7 @@ function broadcastKnowledgeStateIfChanged() {
 let knowledgeStateTimer = setInterval(broadcastKnowledgeStateIfChanged, KNOWLEDGE_STATE_POLL_MS);
 if (typeof knowledgeStateTimer.unref === 'function') knowledgeStateTimer.unref();
 let relayControlTimer = setInterval(() => {
-  try { checkRelayControl(); } catch (err) { console.error('Error reading relay control:', err); }
+  try { checkRelayControl(); refreshRelayQuotaStatus(); } catch (err) { console.error('Error reading relay control:', err); }
 }, RELAY_CONTROL_POLL_MS);
 if (typeof relayControlTimer.unref === 'function') relayControlTimer.unref();
 let commonsStatusTimer = null;
@@ -19306,6 +19306,20 @@ if (!CHECK_ADMISSION) {
     try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
     clearTaskFooter();
   });
+}
+
+// refreshRelayQuotaStatus rewrites the status file when the quota in it is no
+// longer what the reading says (hivecommons/hive#26667). The file is
+// otherwise written only when something happens, and nothing happens on a relay
+// that is drained, held or idle, so it kept the percentage from before a reset.
+// The control timer calls this; relayQuotaStatus's cache limits it to one read
+// of the reading in five seconds, and an unchanged quota writes nothing. The
+// cached value is what the file has: writeRelayStatus and this function are the
+// only callers.
+function refreshRelayQuotaStatus() {
+  if (!relayQuotaStatusCache) return;
+  const written = JSON.stringify(relayQuotaStatusCache.value);
+  if (JSON.stringify(relayQuotaStatus()) !== written) writeRelayStatus();
 }
 
 // Test hook: when HIVE_RELAY_TEST_MODE=1 the relay exposes its internals and
