@@ -31,10 +31,10 @@ func consistencyInvariants(t *testing.T, name string, it StageTrackerItem) {
 	if s == nil || !slices.Contains(simpleStages, s.Stage) {
 		t.Fatalf("%s: resolved to %+v, want one of the seven columns", name, s)
 	}
-	if s.NeedsDecision && (s.Stage == simpleStagePR || s.Stage == simpleStageClaimed || s.Marker != "") {
+	if s.NeedsDecision && (s.Stage == simpleStagePR || s.Stage == simpleStageClaimed && s.nextStep == nil || s.Marker != "") {
 		t.Fatalf("%s: a decision is asked while a worker or a hold has the item: %+v", name, *s)
 	}
-	if s.NeedsDecision && s.PR == 0 && (!stageTrackerOffersDecision(it.DecisionNeeded) || s.Approve == "") {
+	if s.NeedsDecision && s.PR == 0 && (!stageTrackerOffersDecision(it.DecisionNeeded) || s.Approve == "" && s.nextStep == nil) {
 		t.Fatalf("%s: a decision with no way to give it: %+v, decision %+v", name, *s, it.DecisionNeeded)
 	}
 	if s.PR == 0 && it.WaitingOnYou != s.NeedsDecision {
@@ -152,10 +152,11 @@ func TestStageTrackerResolveRow(t *testing.T) {
 		{name: "a claimed issue is the worker's",
 			item: StageTrackerItem{Repo: "acme/api", Number: 8, Kind: "issue", Stage: 20, NeedsHuman: true}, stage: simpleStageClaimed, rule: conflictRuleNoDecisionControl},
 		{name: "blocked on another issue",
-			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, marker: simpleMarkerBlocked},
+			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, decision: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			stageTrackerSetNextStep(&tc.item, time.Now(), nextStepClaimStallTest)
 			got, rules := stageTrackerResolveRow(tc.item)
 			if got.Stage != tc.stage || got.NeedsDecision != tc.decision || got.Fact != tc.fact || got.Marker != tc.marker {
 				t.Fatalf("got %+v, want stage %q decision %v fact %q marker %q", got, tc.stage, tc.decision, tc.fact, tc.marker)

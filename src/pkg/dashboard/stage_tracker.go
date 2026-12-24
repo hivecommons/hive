@@ -851,6 +851,11 @@ type StageTrackerItem struct {
 	// Simple is the row's one resolved answer to which column it is in and
 	// whether a person must decide it (stage_tracker_consistency.go).
 	Simple *StageTrackerSimple `json:"simple,omitempty"`
+	// nextStep / nextStepMoved / nextStepAnswer are the early-stage row's
+	// answer to "is the next step being taken?" (stage_tracker_next_step.go).
+	nextStep       *trackerNextStep
+	nextStepMoved  *nextStepMove
+	nextStepAnswer string
 	// UnauthorizedStep is set when the item wears hive:unauthorized: the
 	// step the hive's GitHub App is not permitted to take, in words
 	// ("approve workflow runs"), from the `unauthorized:<step>` stage

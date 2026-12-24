@@ -1,0 +1,379 @@
+package dashboard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// "Let hive decide" on an issue whose next step nobody is taking
+// (stage_tracker_next_step.go). It ends in one of two ways, and the row shows
+// which: the issue moved (its blocker is done, its stale claim is released,
+// the verified work is closed, the proposal is accepted), or one sentence says
+// what the owner must do. It never lifts a hold, merges or touches a pull
+// request, and it moves nothing that touches security or credentials.
+
+// nextStepSecurityAsk replaces a move on an issue that touches security.
+const nextStepSecurityAsk = "it touches security or credentials, so read it and approve or close it yourself"
+
+// nextStepClaimRetries bounds the attempts to release a claim its holder
+// renews at the same moment.
+const nextStepClaimRetries = 3
+
+// nextStepDecision is the decision with the two effects no decision action
+// names: a claim to release, a `blocked` label to lift the sweep's way.
+type nextStepDecision struct {
+	delegatedecision.Decision
+	claim       *claims.Claim
+	liftBlocked bool
+}
+
+// nextStepRow is the board's row for an issue when the early-stage rule is
+// what asks on it.
+func (s *Server) nextStepRow(repoFull string, number int) (StageTrackerItem, bool) {
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	if status == nil {
+		return StageTrackerItem{}, false
+	}
+	short := repoFull[strings.LastIndex(repoFull, "/")+1:]
+	for _, it := range s.delegatedTrackerItems(status, time.Now().UTC(), delegatedPlanBoardTTL) {
+		if it.Kind == "issue" && it.Number == number && (strings.EqualFold(it.Repo, repoFull) || strings.EqualFold(it.Repo, short)) {
+			return it, it.Simple != nil && it.Simple.nextStep != nil
+		}
+	}
+	return StageTrackerItem{}, false
+}
+
+// decideNextStep decides one such issue. ok is false when the ordinary policy
+// answers it: a parked issue its rules resolve.
+func (s *Server) decideNextStep(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, list delegatedCommentsFn, now time.Time) (d nextStepDecision, ok bool, err error) {
+	comments, err := list()
+	if err != nil {
+		return d, false, fmt.Errorf("reading the comments of %s#%d: %w", in.Repo, in.Number, err)
+	}
+	kind := row.Simple.nextStep.Kind
+	cannot := func(ask string) nextStepDecision {
+		return nextStepDecision{Decision: delegatedecision.CannotDecide(kind, ask)}
+	}
+	bodies := make([]string, 0, len(comments))
+	for _, c := range comments {
+		// The hive's own answers quote what the issue waits for; read back,
+		// they would stand in for it.
+		if !delegatedecision.IsDelegatedComment(c.GetBody()) {
+			bodies = append(bodies, c.GetBody())
+		}
+	}
+	switch kind {
+	case nextStepBlocked:
+		d, err = s.decideNextStepBlocked(ctx, row, in, bodies, cannot)
+	case nextStepClaim:
+		d = s.decideNextStepClaim(row, in, comments, bodies, now, cannot)
+	case nextStepProposal:
+		d = decideNextStepProposal(in, cannot)
+	case nextStepParked:
+		policy := delegatedecision.Run(in)
+		if delegatedDecisionResolves(policy.Verdict) {
+			return d, false, nil
+		}
+		d = cannot(nextStepPolicyAsk(policy))
+	default:
+		d = cannot(nextStepAsk(row, kind))
+	}
+	if err != nil {
+		return d, false, err
+	}
+	if !d.KeepsPark && (delegatedecision.OwnerOnly(in) || strings.TrimSpace(in.HumanOnly) != "") {
+		d = cannot(nextStepSecurityAsk)
+	}
+	return d, true, nil
+}
+
+// nextStepPolicyAsk is a policy answer that keeps the park, as the sentence
+// after "the hive cannot decide this:".
+func nextStepPolicyAsk(d delegatedecision.Decision) string {
+	text := strings.TrimSpace(d.Text)
+	if text == "" {
+		text = d.Rationale
+	}
+	for _, lead := range []string{"hive recommends: ", "owner action required: "} {
+		text = strings.TrimPrefix(text, lead)
+	}
+	return ghpkg.PlainOneLine(strings.TrimSuffix(text, "; owner to confirm"), 0)
+}
+
+func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, bodies []string, cannot func(string) nextStepDecision) (nextStepDecision, error) {
+	if len(row.BlockedOn) > 0 {
+		return cannot("it stays blocked until " + strings.Join(row.BlockedOn, " and ") + " closes; unblock it if it should not wait"), nil
+	}
+	wait := ghpkg.ReadBlockedWait(in.Repo, in.Body, bodies)
+	var open, unmerged, done []string
+	for _, ref := range wait.Refs {
+		state, err := s.deps.GHClient.BlockedRefStateOf(ctx, ref)
+		if err != nil {
+			return nextStepDecision{}, err
+		}
+		switch state {
+		case ghpkg.BlockedRefOpen:
+			open = append(open, ref.String())
+		case ghpkg.BlockedRefUnmerged:
+			unmerged = append(unmerged, ref.String())
+		default:
+			done = append(done, ref.String())
+		}
+	}
+	switch {
+	case len(open) > 0:
+		return cannot("it stays blocked until " + strings.Join(open, " and ") + " is done; unblock it if it should not wait"), nil
+	case len(unmerged) > 0:
+		return cannot("it waited for " + strings.Join(unmerged, " and ") + ", which closed without merging; unblock it if the work is still wanted"), nil
+	case wait.Event != "":
+		return cannot("it stays blocked until this happens: " + wait.Event), nil
+	case len(done) == 0:
+		return cannot("nothing on the issue says what it waits for; unblock it, or put it on hold"), nil
+	case !stageTrackerHasLabel(in.Labels, ghpkg.BlockedLabel):
+		return cannot("GitHub still lists an open blocker on it; remove that link if it no longer applies"), nil
+	}
+	return nextStepDecision{liftBlocked: true, Decision: delegatedecision.MoveForward(delegatedecision.RuleBlockerResolved,
+		"unblocked: "+strings.Join(done, " and ")+" is done", "everything the issue waited on is done")}, nil
+}
+
+func (s *Server) decideNextStepClaim(row StageTrackerItem, in delegatedecision.Input, comments []*gh.IssueComment, bodies []string, now time.Time, cannot func(string) nextStepDecision) nextStepDecision {
+	for _, label := range []string{ghpkg.VerifyCloseLabel, ownershipLabelAlreadyDone} {
+		if stageTrackerHasLabel(in.Labels, label) {
+			return nextStepDecision{Decision: delegatedecision.CloseVerified("closed: the hive had already verified this is done", "the issue carries `"+label+"`")}
+		}
+	}
+	for i := len(bodies) - 1; i >= 0; i-- {
+		if reason, ok := ghpkg.ParseBlockedOwnerMarker(bodies[i]); ok {
+			return cannot("the worker is waiting for you: " + ghpkg.PlainOneLine(reason, 0))
+		}
+	}
+	held := formatSinceWords(now.Sub(nextStepClaimSince(row)))
+	c := s.stageTrackerLedgerClaim(in.Repo, in.Number)
+	if c == nil {
+		return cannot(nextStepHolder(row) + " has held it for " + held + " and this hive did not record that claim; ask them to finish or release it, or unassign them")
+	}
+	if c.Kind == claims.KindHuman {
+		return cannot(c.Holder + " took it " + held + " ago and has no pull request yet; ask them to finish or release it")
+	}
+	if c.PRNumber > 0 {
+		return cannot("it waits for pull request #" + strconv.Itoa(c.PRNumber) + "; finish or close that pull request")
+	}
+	if at := nextStepHolderSpoke(comments, c.Holder); !at.IsZero() && now.Sub(at) < stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides()) {
+		return cannot(c.Holder + "'s worker commented " + formatSinceWords(now.Sub(at)) + " ago and may still be working; give it time, or close the issue")
+	}
+	return nextStepDecision{claim: c, Decision: delegatedecision.MoveForward(delegatedecision.RuleStaleClaim,
+		"claim released: "+c.Holder+"'s worker held this for "+held+" with no pull request, so another worker may take it", "the claim showed no progress")}
+}
+
+// nextStepHolderSpoke is when the claim's holder last wrote on the issue in
+// their own words; the hive's bookkeeping comments do not count.
+func nextStepHolderSpoke(comments []*gh.IssueComment, holder string) time.Time {
+	var at time.Time
+	for _, c := range comments {
+		if strings.EqualFold(c.GetUser().GetLogin(), holder) && !strings.Contains(c.GetBody(), "<!-- hive:claim") &&
+			!strings.Contains(c.GetBody(), claims.LedgerMarker) && c.GetCreatedAt().Time.After(at) {
+			at = c.GetCreatedAt().Time
+		}
+	}
+	return at
+}
+
+// decideNextStepProposal accepts a proposal the owner's policy accepts by
+// name. The catch-all approval is not enough: a proposal is a question.
+func decideNextStepProposal(in delegatedecision.Input, cannot func(string) nextStepDecision) nextStepDecision {
+	policy := delegatedecision.Run(in)
+	switch {
+	case policy.Rule == "design-proposal" || policy.Rule == "proposal-approve-evidence":
+		return nextStepDecision{Decision: delegatedecision.MoveForward(delegatedecision.RuleProposalAccepted, "accepted as written; a worker may take it", policy.Rationale,
+			delegatedecision.Action{Kind: delegatedecision.ActionLabelsAdd, Labels: []string{ghpkg.HumanAckLabel, delegatedecision.LabelTriageAccepted}})}
+	case policy.KeepsPark:
+		return cannot(nextStepPolicyAsk(policy))
+	}
+	return cannot("it is an open proposal and does not say what done means; approve it as written, or close it")
+}
+
+// nextStepAsk is what the owner must do about a wait no rule moves.
+func nextStepAsk(row StageTrackerItem, kind string) string {
+	switch kind {
+	case nextStepGate:
+		return "a question is waiting for you in the comments; answer it there, then release the issue"
+	case nextStepTracker:
+		if c := row.Children; c != nil && c.Total > 0 {
+			if c.AllClosed() {
+				return "all " + strconv.Itoa(c.Total) + " child issues are done; close it, or say what is left"
+			}
+			return "it tracks " + strconv.Itoa(c.Total) + " child issues and " + strconv.Itoa(c.Open()) + " are still open; it moves when they close, or close it now"
+		}
+		return "it is a tracker, not work an agent can take; file what is left as its own issue, or close or hold this one"
+	case nextStepFiltered:
+		why := ghpkg.PlainOneLine(row.BucketReason, 0)
+		if why == "" {
+			why = "its labels or its author"
+		}
+		return "the hive's filters leave it out (" + why + "); change that on GitHub, or close or hold it"
+	case nextStepAuthor:
+		return "its author has not said whether this already exists; approve it to go ahead, or close it"
+	case nextStepTriage:
+		return "a maintainer has not accepted it; approve it, or close it"
+	case nextStepLikelyDone:
+		return "a merged pull request may have finished it; close it, or approve it if work is left"
+	case nextStepWithheld:
+		if w := row.Withheld; w != nil {
+			why := w.Short
+			if w.Reason == withheldReasonHumanOnly {
+				why = "it is marked as work only a person can do"
+			}
+			return "no agent is offered it (" + ghpkg.PlainOneLine(why, 0) + "); approve it to hand it out, or close it"
+		}
+	}
+	return "nothing has placed it; approve it to hand it out, or close it"
+}
+
+// nextStepOutcome decides, acts and reports such an issue. ok is false when
+// the ordinary path answers the click.
+func (s *Server) nextStepOutcome(ctx context.Context, in delegatedecision.Input, user string) (delegatedOutcome, bool) {
+	row, asks := s.nextStepRow(in.Repo, in.Number)
+	if !asks || in.Kind != delegatedecision.KindIssue || stageTrackerHasLabel(in.Labels, delegatedecision.LabelHold) {
+		return delegatedOutcome{}, false
+	}
+	list := s.delegatedCommentsOnce(ctx, in.Repo, in.Number)
+	d, ok, err := s.decideNextStep(ctx, row, in, list, time.Now())
+	if err == nil && !ok {
+		return delegatedOutcome{}, false
+	}
+	var notes []string
+	if err == nil {
+		notes, err = s.executeNextStep(ctx, in, d, list, user)
+	}
+	audit, detail := auditRepoItemDecisionDelegated, auditDetail("repo", in.Repo, "number", strconv.Itoa(in.Number), "type", "issue",
+		"verdict", string(d.Verdict), "rule", d.Rule, "policy", delegatedecision.PolicyName, "decision", d.Text)
+	if err != nil {
+		audit, detail = audit+"_failed", auditDetail("repo", in.Repo, "number", strconv.Itoa(in.Number), "rule", d.Rule, "error", err.Error())
+	}
+	s.audit.LogRecord(user, audit, detail, "", in.Repo, in.Number)
+	if err != nil {
+		return delegatedOutcome{Err: err}, true
+	}
+	result := nextStepResult(in, d.Decision)
+	return delegatedOutcome{Decision: &d.Decision, Notes: notes, Result: &result}, true
+}
+
+// executeNextStep moves the issue first and says so after, so a comment never
+// claims what did not happen. An answer already on the issue in the same words
+// is not posted twice.
+func (s *Server) executeNextStep(ctx context.Context, in delegatedecision.Input, d nextStepDecision, list delegatedCommentsFn, user string) ([]string, error) {
+	var notes []string
+	if d.claim != nil {
+		if err := s.releaseStaleClaim(*d.claim, user, delegatedecision.RulePlain(d.Rule)); err != nil {
+			return nil, err
+		}
+		notes = append(notes, "claim released")
+	}
+	if d.liftBlocked {
+		if err := s.deps.GHClient.LiftBlocked(ctx, in.Repo, in.Number); err != nil {
+			return nil, fmt.Errorf("lifting `%s`: %w", ghpkg.BlockedLabel, err)
+		}
+		notes = append(notes, "`"+ghpkg.BlockedLabel+"` lifted")
+	}
+	act := d.Decision
+	if comments, err := list(); err == nil && d.KeepsPark && slices.ContainsFunc(comments, func(c *gh.IssueComment) bool {
+		return delegatedecision.IsDelegatedComment(c.GetBody()) && strings.HasPrefix(c.GetBody(), delegatedecision.CapitalizeFirst(d.Text)+".")
+	}) {
+		act.Actions = nil
+		notes = append(notes, "already said on the issue; not repeated")
+	}
+	more, err := s.executeDelegatedDecision(ctx, in, act, user, false)
+	return append(notes, more...), err
+}
+
+// releaseStaleClaim drops a worker's claim and stops the worker, then keeps
+// the issue off the queue for the usual short pause after a release.
+func (s *Server) releaseStaleClaim(c claims.Claim, user, why string) error {
+	l := s.claimsLedger()
+	if l == nil {
+		return errors.New("issue claims are not enabled on this hive")
+	}
+	reason := "released for " + user + ": " + why
+	released := false
+	for try := 0; try < nextStepClaimRetries && !released; try++ {
+		cur, held := l.Lookup(c.Repo, c.Issue)
+		if !held {
+			return nil // it ended by itself: the issue is free either way
+		}
+		if cur.Holder != c.Holder || cur.Kind != c.Kind || !cur.ClaimedAt.Equal(c.ClaimedAt) {
+			return errors.New("another worker took the issue meanwhile; nothing was released")
+		}
+		released = l.ForceReleaseClaim(cur, "", reason)
+	}
+	if !released {
+		return errors.New("the worker keeps renewing its claim; try again")
+	}
+	if h := s.contributeHub; h != nil {
+		if c.Kind == claims.KindContributor && c.HolderID != "" {
+			if yanked, _ := h.PreemptContributorIssue(c.HolderID, c.Repo, c.Issue, reason); yanked == 0 {
+				h.revokeLeaseForKey(c.HolderID, c.Key())
+			}
+		}
+		h.bookReleaseCooldown(c.Repo, c.Issue)
+	}
+	s.AuditLog(user, "claim_release", claimReleaseAuditDetail(c, reason), "")
+	return nil
+}
+
+// nextStepResult is the toast: the outcome sentence and what happens next.
+func nextStepResult(in delegatedecision.Input, d delegatedecision.Decision) RowActionResult {
+	out := RowActionResult{Target: rowActionTarget(in.Repo, rowActionTargetIssue, in.Number), Rule: d.Rule, Verdict: string(d.Verdict),
+		Outcome: delegatedecision.CapitalizeFirst(d.Text) + "."}
+	switch {
+	case d.KeepsPark:
+		out.Action, out.Next = rowActionRecommended, "The row now offers what you can do."
+	case d.Verdict == delegatedecision.VerdictClose:
+		out.Action, out.Next = rowActionClosed, "The row leaves the board on its next refresh."
+	default:
+		out.Action, out.Next = rowActionReleased, "A worker may take it on the next pass."
+	}
+	return out
+}
+
+// nextStepPlan is the preview of nextStepOutcome; ok is false when the
+// ordinary preview applies.
+func (s *Server) nextStepPlan(ctx context.Context, plan *delegatedDecisionPlan, in delegatedecision.Input, list delegatedCommentsFn) bool {
+	row, asks := s.nextStepRow(in.Repo, in.Number)
+	if !asks || in.Kind != delegatedecision.KindIssue || stageTrackerHasLabel(in.Labels, delegatedecision.LabelHold) {
+		return false
+	}
+	d, ok, err := s.decideNextStep(ctx, row, in, list, time.Now())
+	switch {
+	case err != nil:
+		// The board stood in for GitHub, or a blocker could not be read.
+		plan.Would = string(delegatedecision.VerdictRecommendOnly)
+		plan.Summary = "Read the issue, then move it forward or say what you must do."
+		plan.Why = row.Simple.Why + "."
+		return true
+	case !ok:
+		return false
+	}
+	plan.Would, plan.Rule = string(d.Verdict), d.Rule
+	plan.Summary = delegatedecision.CapitalizeFirst(d.Text) + "."
+	plan.Why = row.Simple.Why + "."
+	if d.KeepsPark {
+		plan.Consequences = []string{"The hive says this on the issue, and the row offers what you can do."}
+	} else {
+		plan.Consequences = []string{"The hive does this now and says so on the issue."}
+	}
+	return true
+}
