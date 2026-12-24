@@ -126,7 +126,12 @@ covered backends, and whether a backend's cost is native or estimated.
    `ccusage <backend> session --json --offline`, assert JSON shape in tests, and
    map `projectPath` through the Hive detector.
 3. Parallel-run ccusage and current scanners for Claude and Copilot. Store and
-   display diffs in diagnostics without changing authoritative totals.
+   display diffs in diagnostics without changing authoritative totals. The
+   ccusage side must read the same session trees the scanners read (the shared
+   home plus every per-agent home), pointed there through the per-backend
+   environment ccusage understands — `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+   `GEMINI_DATA_DIR` or `HOME` — or the deltas measure directory layout rather
+   than parser agreement.
 4. Cut over backend by backend once diffs are understood. Start with a backend
    that has no current Hive scanner, then Claude/Copilot after parallel-run
    confidence.

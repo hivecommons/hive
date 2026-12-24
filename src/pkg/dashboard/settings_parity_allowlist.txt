@@ -1136,3 +1136,4 @@ hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-h
 hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see register-self-hosted-hive.md (#24407)
 integration_orchestration.lock_stale_after # journal file lock tuning, yaml and PUT /api/config/integration-orchestration only; the dialog keeps the stored value on save (#26101)
 integration_orchestration.lock_wait # journal file lock tuning, yaml and PUT /api/config/integration-orchestration only; the dialog keeps the stored value on save (#26101)
+evidence.ruling_audit # report-only checked-ruling audit of verdict citations; on by default with the bundles, yaml-only switch (#26175)
