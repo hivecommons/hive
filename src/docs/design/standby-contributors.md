@@ -91,7 +91,7 @@ phase map stays small.
   configuration standby matches on. Nothing new needs to be invented to report
   it.
 - **Additive protocol negotiation.** `relay_capabilities` (declared by the
-  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2266`) and
+  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2303`) and
   `serverCapabilities()` (`src/pkg/dashboard/contribute_protocol.go:85`) let a
   new feature be gated on an advertised token rather than a version proxy. Both
   peers already ignore message types they do not know: the hub's
@@ -99,8 +99,8 @@ phase map stays small.
   per-connection worker (`ws_inbox.go`), not the read goroutine, since
   [#26207](https://github.com/hivecommons/hive/issues/26207) — passes unknown
   types through its `default` case
-  (`src/pkg/dashboard/contribute_ws.go:4030-4036`) and the relay logs and
-  continues (`bin/contributor-relay.js:18737-18738`).
+  (`src/pkg/dashboard/contribute_ws.go:4050-4057`) and the relay logs and
+  continues (`bin/contributor-relay.js:18966-18967`).
 - **A consecutive-streak ledger with a reset.** `advanceNoPRStreakLocked`
   (`src/pkg/dashboard/contribute_ledgers.go:173`) over `noPRStreakRecord`
   (`src/pkg/dashboard/contribute_ledgers.go:91`) is the exact shape the suspend
@@ -145,7 +145,7 @@ capability token.
 - New server token `standby_v1` appended to `serverCapabilities()`
   (`src/pkg/dashboard/contribute_protocol.go:85`), advertised on `auth_ok`.
 - New relay token `standby_v1` appended to `RELAY_CAPABILITIES`
-  (`bin/contributor-relay.js:1167`), declared inside `capabilities`.
+  (`bin/contributor-relay.js:2303`), declared inside `capabilities`.
 - `contributorProtocolVersion` (`src/pkg/dashboard/contribute_protocol.go:16`)
   is **not** bumped. The precedent is `token_refresh_failed`: a new message type
   introduced behind a capability token left the version at 1.2, because the
