@@ -117,6 +117,11 @@ test('the row reads differently after Let hive decide', () => {
   }
 });
 
+test('a claim nobody works on offers Release and nothing else', () => {
+  const html = row(load(), { stage: 'Actionable', needs_decision: true, approve: 'claim:release', why: 'alice claimed this 10h ago with no PR. Release it?' });
+  assert.deepEqual([...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]), [['claim:release', 'Release']]);
+});
+
 test('the merge queue may carry one fact: the soak left or the place in the train', () => {
   const app = load();
   const merge = { stage: 'Merge queue', needs_decision: false };

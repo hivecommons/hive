@@ -210,7 +210,7 @@
           : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '');
         const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : ''].filter(Boolean).join(' ');
         const ico = stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-stage-ico');
-        const inner = state === 'active' ? `${ico}<span class="ham-seg-t">${esc(word)}</span>` : (ico || `<span class="ham-seg-t">${esc(word)}</span>`);
+        const inner = state === 'active' ? `${ico}<span class="ham-seg-t">${parked && typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(word, esc(word), parked) : esc(word)}</span>` : (ico || `<span class="ham-seg-t">${esc(word)}</span>`);
         return `<li class="${cls}" title="${typeof stageTrackerChevronHover === 'function' ? stageTrackerHoverAttr(stageTrackerChevronHover(word, [parked ? stageTrackerParkedLine(item) : '', tip])) : esc(tip)}">${inner}</li>`;
       }).join('');
     }

@@ -66,8 +66,12 @@ const (
 	conflictRuleUnworked           = "pr-in-progress-but-nobody-working"
 	conflictRuleUnreviewed         = "review-but-nobody-reviewing"
 	conflictRuleWorkUnanswered     = "pr-in-progress-without-work-answer"
+	conflictRuleClaimUnanswered    = "claimed-without-work-answer"
 	conflictRuleReviewUnanswered   = "review-without-work-answer"
 	conflictRuleBlockedUnexplained = "blocked-without-reason"
+	// An Actionable issue is on offer to workers or asks a person; this one is
+	// neither.
+	conflictRuleActionableIdle = "actionable-but-not-offered-or-asking"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -170,10 +174,11 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	stageTrackerSetBlockedWhy(resp.Items, now)
 	hiveID := s.configuredHiveID()
 	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
+	personClaimStall := s.personClaimWindow()
 	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
-		it.hiveID = hiveID
+		it.hiveID, it.personClaimStall = hiveID, personClaimStall
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
 		if simple.nextStep != nil {
@@ -190,6 +195,10 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		it.Simple = &simple
 		if stageTrackerInProgressUnworked(*it, simple) {
 			rules = append(rules, conflictRuleUnworked)
+		}
+		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision &&
+			!slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR) {
+			rules = append(rules, conflictRuleActionableIdle)
 		}
 		if it.Kind == "pr" {
 			stageTrackerReviewIdle(*it, simple)

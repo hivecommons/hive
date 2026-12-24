@@ -28521,7 +28521,7 @@
             "description": "Role is unknown or not permitted for this caller."
           },
           "409": {
-            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work. On an issue lane an issue withheld for a person's claim (human_claim) or for an open pull request that already covers it (open_pr_claim, open_pr_linked, covering_pr_stalled) answers not_in_lane with that withheld_reason too. On the adjudication_queue lane withheld_reason is adjudicated_at_head for a head that already has a verdict and pull_request_closed for a closed or merged pull request. While Drain mode holds the role a new claim is refused with status drained, refusal producer_drain, reason saying until when and drain {engaged, until}; renew and release are not refused, so a worker finishes the item it already holds."
+"description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work. On an issue lane an issue withheld for a person's claim (human_claim) or for an open pull request that already covers it (open_pr_claim, open_pr_linked, covering_pr_stalled) answers not_in_lane with that withheld_reason too. On an issue role's lane an author-owned or hive-authored rework row the lane withholds (owner_working, in_flight, no_progress) answers the same way, as does a pull request whose head a fixer reported as superseded or needing no change and which has not moved since (pr_superseded, pr_no_work_needed). On the adjudication_queue lane withheld_reason is adjudicated_at_head for a head that already has a verdict and pull_request_closed for a closed or merged pull request. While Drain mode holds the role a new claim is refused with status drained, refusal producer_drain, reason saying until when and drain {engaged, until}; renew and release are not refused, so a worker finishes the item it already holds."
           },
           "429": {
             "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again. The claim's own cap refusal is also a 429 but keeps the claim-result shape with status at_cap and no reason_code: read status or reason_code, not the status code alone."
@@ -28585,7 +28585,7 @@
         },
         "responses": {
           "200": {
-            "description": "Status is released or not_held; includes the echoed outcome and the result path. A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read. A delivered adjudication verdict adds adjudication: outcome, labels_added, labels_removed, closed (always false), needs_human_lifted, head_sha and, when needs-human stayed, needs_human_kept, awaiting and setting; finished_earlier_verdict is true when only the labels of an earlier verdict on this head were still to be written."
+            "description": "Status is released or not_held; includes the echoed outcome and the result path. On an issue role's lane, a release that ends a turn without a pushed head (outcome completed or failed, or reason no_head; an abandoned release carries none of these fields) also carries no_progress_turns, no_progress_head and no_progress_withheld: the turns that ended on that head without a push, and whether the lane has stopped offering it (hub.clanker_lane_no_progress_cap, default 2; reason not_writable withholds at once). A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read. A delivered adjudication verdict adds adjudication: outcome, labels_added, labels_removed, closed (always false), needs_human_lifted, head_sha and, when needs-human stayed, needs_human_kept, awaiting and setting; finished_earlier_verdict is true when only the labels of an earlier verdict on this head were still to be written."
           },
           "400": {
             "description": "Invalid claim request."
@@ -40391,6 +40391,57 @@
           },
           "404": {
             "description": "The wire ledger knob is off or no ledger file exists; the report does not exist."
+          }
+        }
+      }
+    },
+    "/api/cost/source-diff": {
+      "get": {
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "Report-only ccusage parallel-run diff (#26111 stage 3)",
+        "description": "The pinned ccusage version, the covered backends, the tokens.source mode and per-backend deltas between Hive's own scanners (current) and ccusage. Report-only: totals and budget input stay those of mode current. Returns 404 unless tokens.source.mode is ccusage or hybrid and one parallel run has completed.",
+        "responses": {
+          "200": {
+            "description": "SourceDiffReport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "type": "string"
+                    },
+                    "ccusage_version": {
+                      "type": "string"
+                    },
+                    "covered_backends": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "report_only": {
+                      "type": "boolean"
+                    },
+                    "generated_at_ms": {
+                      "type": "integer"
+                    },
+                    "backends": {
+                      "type": "array",
+                      "description": "BackendSourceDiff: backend, current and ccusage totals (sessions, input, output, cache_read, cache_create, total), delta_total, by_agent[] and by_model[] rows (key, current, ccusage, delta), or error when the ccusage run failed for that backend.",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "tokens.source does not run the ccusage parallel run, or no run has completed; the report does not exist."
           }
         }
       }

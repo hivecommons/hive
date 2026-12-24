@@ -75,6 +75,9 @@ type clankerLaneClaimLedgerFile struct {
 	Claims   []clankerLaneClaim               `json:"claims,omitempty"`
 	Settled  map[string]clankerLaneSettlement `json:"settled,omitempty"`
 	Releases []clankerLaneReleaseRecord       `json:"releases,omitempty"`
+	// NoProgress is additive (hivecommons/hive#25999): a ledger written
+	// before it simply has none.
+	NoProgress map[string]clankerLaneNoProgress `json:"no_progress,omitempty"`
 	// NoWork are the nothing-to-push outcomes recorded on pull request heads
 	// (clanker_lane_no_work.go), so a restart does not re-offer them.
 	NoWork map[string]clankerLaneNoWork `json:"no_work,omitempty"`
@@ -167,6 +170,7 @@ func (st *clankerLaneClaimStore) readLedgerLocked(fi os.FileInfo) {
 	st.settled = settled
 	st.deadHolders = deadHolders
 	st.releaseLog = append([]clankerLaneReleaseRecord(nil), file.Releases...)
+	st.noProgress = file.NoProgress
 	st.noWork = file.NoWork
 	st.rulings = file.Rulings
 	st.publishNoWorkLocked()
@@ -266,10 +270,12 @@ func (st *clankerLaneClaimStore) persistLocked() {
 		}
 	}
 	data, err := json.MarshalIndent(clankerLaneClaimLedgerFile{
-		Version:     clankerLaneClaimLedgerVersion,
-		Claims:      claims,
-		Settled:     settled,
-		Releases:    st.releaseLog,
+		Version:  clankerLaneClaimLedgerVersion,
+		Claims:   claims,
+		Settled:  settled,
+		Releases: st.releaseLog,
+		// No-progress records past retention are dropped on write.
+		NoProgress:  st.livingNoProgressLocked(st.now()),
 		NoWork:      st.noWork,
 		Rulings:     st.rulings,
 		DeadHolders: st.deadHolders,

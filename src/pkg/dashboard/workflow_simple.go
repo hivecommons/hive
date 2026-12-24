@@ -56,21 +56,21 @@ func (h *ContributeWSHub) simpleWorkflow() bool {
 // request in simple mode, used by the listing, the claim-time re-check and the
 // board's caption alike. A pull request that needs a push is offered whoever
 // opened it. What is not offered is waiting on a person (Needs decision, On
-// hold), is in CI or Review, or has a live holder.
+// hold), is in CI or Review, or has a live holder. One that waits on a decision
+// may still be offered for its conflict alone (workflow_simple_rebase.go).
 func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
 	skip := authorOwnedLaneVerdict{skip: true}
 	held := func(detail string) authorOwnedLaneVerdict {
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: detail}
 	}
-	if it.Stage == stagelabels.NeedsDecision.Number() || stageTrackerSentinelHeld(it) || slices.Contains(it.Modifiers, modDraft) {
+	if stageTrackerSentinelHeld(it) || slices.Contains(it.Modifiers, modDraft) || slices.Contains(it.Modifiers, modUnauthorized) {
 		return skip
 	}
-	for _, m := range []string{modNeedsHuman, modNeedsDecision, modUnauthorized} {
-		if slices.Contains(it.Modifiers, m) {
-			return skip
-		}
+	rebaseOnly := s.simpleRebaseOnly(it)
+	if simpleParked(it) && !rebaseOnly {
+		return skip
 	}
-	needsFix, inRework := simpleNeedsFix(it), slices.Contains(simpleReworkStages, it.Stage)
+	needsFix, inRework := rebaseOnly || simpleNeedsFix(it), slices.Contains(simpleReworkStages, it.Stage)
 	if !needsFix && !inRework {
 		return skip
 	}
@@ -112,9 +112,9 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		}
 	}
 	if finding := s.simplePRFinding(it, claims); finding != "" {
-		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding}
+		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, rebaseOnly: rebaseOnly}
 	}
-	return authorOwnedLaneVerdict{admitted: true}
+	return authorOwnedLaneVerdict{admitted: true, rebaseOnly: rebaseOnly}
 }
 
 // simpleNeedsFix reports a pull request whose current head needs a push: it
@@ -202,11 +202,11 @@ func (h *ContributeWSHub) simpleIssueSpent(itemKey string, now time.Time) bool {
 	h.completedMu.Lock()
 	streak := h.noPRStreaks[itemKey]
 	h.completedMu.Unlock()
-	if !streak.LastAt.Before(decided) && streak.Count >= config.SimpleWorkflowMaxUnmovedTurns && now.Sub(streak.LastAt) < noPRStreakResetAfter {
+	if !streak.LastAt.Before(decided) && streak.Count >= config.SimpleWorkflowMaxIssueTurns && now.Sub(streak.LastAt) < noPRStreakResetAfter {
 		return true
 	}
 	rec, _ := h.stageStoreOrShared().Get(stagelabels.Key(ref.Repo, ref.Number))
-	return !rec.ReworkRequeue.At.Before(decided) && simpleTurnsSpent(rec, "") && now.Sub(rec.ReworkRequeue.At) < noPRStreakResetAfter
+	return !rec.ReworkRequeue.At.Before(decided) && rec.ReworkRequeue.PushChecked && rec.ReworkRequeue.Count >= config.SimpleWorkflowMaxIssueTurns && now.Sub(rec.ReworkRequeue.At) < noPRStreakResetAfter
 }
 
 // simpleParkUnmoved sends one item no worker can move to Needs decision: the
@@ -225,6 +225,14 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(it.Repo)
 		rec, standing := s.simpleSettlePRFinding(it, labelled, now)
 		v := s.simpleReworkLaneVerdict(it, claims)
+		if v.rebaseOnly {
+			// The row asks its own question already: its turns still count, and
+			// once they are spent the head is pinned without a second question.
+			labelled = true
+			if v.admitted {
+				return false
+			}
+		}
 		if v.withheldReason != completionVerdictNeedsDecision {
 			if labelled {
 				// The row asks a person already: only its count is left.
@@ -267,7 +275,7 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 			s.contributeHub.editNoWorkVerdict(itemKey, func(r *noWorkVerdictRecord) { r.ParkedAt = now })
 			s.contributeHub.simpleForgetCounts(itemKey)
 		} else {
-			s.contributeHub.simpleForgetIssueTurns(itemKey)
+			s.contributeHub.simpleKeepUnmoved(itemKey, finding, now)
 		}
 		return true
 	}

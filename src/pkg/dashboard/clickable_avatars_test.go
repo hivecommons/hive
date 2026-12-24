@@ -101,7 +101,7 @@ func TestAvatarHelpersPresent(t *testing.T) {
 		"const ACCESS_LIST_AVATAR_PX = 20;",
 		"const AUDIT_AVATAR_PX = 16;",
 		"const CLANKER_FACE_PX = 13;",
-		"function clankerFace(kind, login, cls, label, px)",
+		"function clankerFace(kind, login, cls, label, px, anyKind)",
 	} {
 		if !strings.Contains(html, snippet) {
 			t.Errorf("index.html is missing %q", snippet)
