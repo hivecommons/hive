@@ -760,6 +760,13 @@ RUN chmod +x /usr/local/bin/contributor-agent.sh /usr/local/bin/contributor-rela
     /usr/local/bin/reviewer-farm.sh /usr/local/bin/reviewer-claim.sh \
     /usr/local/bin/hive-pr-read.sh /usr/local/bin/hive-review-verdict.sh
 
+# hivecommons/hive#26155: this image doubles as the Agent Substrate sandbox
+# image (sandbox.substrate.image, src/deploy/substrate.md). The actor runs
+# `/usr/local/bin/crux substrate-bridge`, which pushes the workspace into
+# /workspace (substratebridge.DefaultWorkspace) as the unprivileged `dev` user,
+# so the directory has to exist and be writable by it.
+RUN mkdir -p /workspace && chown dev:dev /workspace
+
 # Contributor mode is a root-owned marker file, not a caller-controlled env var.
 RUN mkdir -p /etc/hive && touch /etc/hive/contributor-mode
 
