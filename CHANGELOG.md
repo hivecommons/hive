@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.403.9)
+
+### Changed
+
+- Activity Monitor: a Claimed row shows who holds the issue and for how long, with a green dot or pause bars for whether anything is moving, and **Release claim** in its **⋯** menu for a hive owner or the person who holds it; and a chevron too narrow for *Open · blocked* reads *Blocked*, so the word that matters is never cut off ([#26716](https://github.com/hivecommons/hive/issues/26716)).
+
+### Fixed
+
+- A draft pull request left by an ended relay task no longer keeps the worker's claim on its issue. The hub now records such a pull request as never-merge when the task completes, so the issue is offered again instead of sitting at `stage/030-pr-in-progress` with nobody working on it ([#26587](https://github.com/hivecommons/hive/issues/26587)).
+- An issue is no longer taken off the queue when a worker answers "no work needed" and names an open draft pull request: a draft does not cover its issue, so the hive can hand the issue out again to finish the draft ([#26640](https://github.com/hivecommons/hive/issues/26640)).
+- An approved, green pull request no longer drops from `stage/090-ready-for-human-merge` to `stage/060-reviewed` because Prow's `prow/lgtm` status is pending: when that status is not a required check, the stage no longer reads it as a check that is still running (#26676).
+- Clanker autoscaler: the wanted size of a role's pool now counts the workers holding a live claim, not only the items on offer, so a pool no longer shrinks under the work it is doing. The scanner lane could hold 28 items of which 3 were on offer with 20+ claims held and the autoscaler asked for 1 to 3 scanners, holding its size only after a minimum of 26 was set by hand; the want is now busy + the share of the items on offer, bounded by the role's minimum and maximum, scale-down removes idle workers first, and each decision line names the numbers it used (busy, on offer, wanted, min, max) ([#26731](https://github.com/hivecommons/hive/issues/26731)).
+
 ## 2026-12-24 (v6.403.8)
 
 ### Fixed
