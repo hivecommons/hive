@@ -1297,7 +1297,7 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 
 		// Auto-resume: a stranded agent whose provider recovered.
 		if proc.Paused && proc.PausedTrigger == rotationTrigger {
-			if rotMgr.StrandRecovered(backend) {
+			if rotMgr.StrandRecoveredForModel(backend, rotationModel(proc)) {
 				if err := agentMgr.Resume(ctx, name, rotationTrigger, "provider headroom recovered"); err != nil {
 					logger.Warn("rotation: auto-resume failed", "agent", name, "error", err)
 				} else {
@@ -1319,18 +1319,18 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 			cadenceS = int(interval / time.Second)
 		}
 
-		if a, due := rotMgr.FallbackRestoreDue(name); due {
+		if a, due := rotMgr.FallbackRestoreDue(name); due && !rotMgr.ExhaustedForModel(a.OrigBackend, rotationRestoreModel(proc, a)) {
 			restoreRotationFallback(agentMgr, rotMgr, name, a, logger)
 			continue
 		}
 
-		if !rotMgr.Exhausted(backend) {
+		if !rotMgr.ExhaustedForModel(backend, rotationModel(proc)) {
 			continue
 		}
 		_, onLadder := rotMgr.FallbackFor(name)
 		next := ""
 		if !onLadder {
-			next = rotMgr.NextBackendForCadence(name, backend, cadenceS)
+			next = rotMgr.NextBackendForModel(name, backend, rotationModel(proc), cadenceS)
 		}
 		if next == "" {
 			if target, idx, ok := rotMgr.NextFallback(name, backend); ok {
@@ -3750,7 +3750,7 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 	// switch's since time carries the request to re-check the hive's open
 	// blocking notes (own_threads_fixed_blocking.go).
 	verifyOwnBlockingNotes := fixedBlockingNotes.on(cfg)
-	providerBudgetExceeded, providerHeadroomPct := reviewerAutoscaler.providerGuardInputs(laneProvider(cfg, cfg.ReviewerAutoscaleAgent()))
+	providerBudgetExceeded, providerHeadroomPct := reviewerAutoscaler.providerGuardInputs(laneProvider(cfg, cfg.ReviewerAutoscaleAgent()), laneModel(cfg, cfg.ReviewerAutoscaleAgent()))
 	// review.spare_ci_pending (#21829) reads the same lowest provider
 	// headroom as the floor: the operator's lever over spare slots on
 	// CI-pending heads above it.
