@@ -1,0 +1,1 @@
+- The hive and contributor images now ship Claude Code 2.1.357 (was 2.1.337), brought over from v5. Versions from 2.1.354 on know Claude Opus 5.6 and Sonnet 5.6; the dashboard's Claude model list gains them in a separate change ([#26637](https://github.com/hivecommons/hive/issues/26637)).
