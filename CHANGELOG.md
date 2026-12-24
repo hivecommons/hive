@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.399.0)
+
+### Added
+
+- **A spoke can now declare a charter — a one-line scope statement — and the hub's fleet view shows it with its source** ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 1). A hive owner sets `project.charter` in `hive.yaml` (one plain-text line, at most 200 characters, no markup or links); the spoke reports it on every heartbeat and `GET /api/registry` serves `charter` (the effective value), `charterSource` (`spoke` or `hub`), `charterSpoke` and `charterOverride`, so a repo-claim overlap between two spokes can be read against both charters instead of appearing as a bare collision. A hub operator can re-scope or retire a spoke's charter fleet-side without a spoke redeploy (`PUT`/`DELETE /api/saas/hives/{id}/charter`, admin-only, provenance recorded); the override survives every heartbeat, and the fleet table marks a hub-sourced charter with a `(hub override)` label.
+- Activity Monitor: the lit *PR in progress* chevron now shows whether anybody is on the item. A filled dot means a clanker, the hive or a person is working on it now; a struck hollow ring means nobody is. The hover says who, or why not and for how long: *No one is working on this. Last push 27h ago.*, or *Held by sam (clanker) for 35h with no push.* A worker that has moved nothing for 2 hours counts as idle. Works in the Simple and the Detailed view. The tracker payload carries the answer as `work`, and `consistency.by_rule` counts the non-draft rows nobody is on ([#26615](https://github.com/hivecommons/hive/issues/26615)).
+
+### Changed
+
+- The Betty audio RFC's open Q2 (where smart-turn runs) is decided and recorded: end-of-turn detection runs in the desktop companion behind its off-by-default `smart_turn` toggle, nothing is added for Discord until consented real speech has been scored, and the merged sidecar stays undeployed tooling ([#21411](https://github.com/hivecommons/hive/issues/21411)).
+
+### Fixed
+
+- A hive whose contributor lane requires a reviewer verdict (`auto_merge.contributor_lane.require_reviewer_verdict`) while review dispatch is off (`review.require_approval: false`) now shows a configuration error on its own dashboard at boot, on reload and on every config save, naming both settings and the one-line fix, and its held PR rows read "waiting for a review that is switched off" instead of ordinary review wait; neither setting is changed for the owner ([#25484](https://github.com/hivecommons/hive/issues/25484)).
+- Relays are no longer closed for a missed pong while they wait for work ([#26207](https://github.com/hivecommons/hive/issues/26207)): the hub ran task selection on the goroutine that reads each relay's socket, so a `ready` waiting behind the rest of the fleet left that relay's pongs unread and the heartbeat loop closed it at 90 seconds. Liveness frames are now read independently of the other frames, which a per-connection worker handles in order; a repeated `ready` is coalesced, a closed connection's pending request is dropped instead of being selected for, a fix the hub pushes stays queued for a relay that is still connected instead of being booked to a socket nobody reads, a second `auth_response` on an already authenticated socket is ignored, and the verification-note check behind the candidate scan is made once per claim and reused for a minute instead of once per candidate per relay. A relay whose role produces work on its own cadence and has no work lane (for example `redteam`) is answered at once with nothing due and is no longer handed fix-queue work — set `agents.<name>.queue_effect: resolves` to let such a role take fixes — and it stops covering its role after the usual two-minute idle window, as now does every `agent_role_no_work_lane` answer, including the selector's own no-lane refusal to roles such as `ci-maintainer`, which previously kept covering indefinitely.
+- Let hive decide on a Needs decision issue with no parking label (an `issue_churn` or `hive/partially-addressed` hold) now records the owner's direction and applies `approved-direction` instead of only commenting, and a standing direction releases the scanner lane's partially-addressed hold and the hive agents' churn hold for pull requests opened before it.
+
 ## 2026-12-24 (v6.398.0)
 
 ### Added
