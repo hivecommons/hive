@@ -1784,6 +1784,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				filtered[filterExcluded]++
 				return
 			}
+			if _, refused := h.partialRemainderRefusal(repo.Full, number, stringSliceFromAny(issue["labels"])); refused {
+				filtered[filterExcluded]++
+				return
+			}
 			if requestedRole != "" && !h.issueMatchesAgentRole(requestedRole, repo.Full, issue) {
 				filtered[filterRoleMismatch]++
 				return
@@ -2454,6 +2458,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	if chosen.extEngine != "" {
 		hints := h.taskPromptRepoHints(chosen.repoFull)
 		hints.UnparkDecision = chosen.unparkDecision
+		hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
 		prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 			chosen.targetBranch, false, h.writingGuideSection(), hints)
 		if chosen.stage != "" {
@@ -2605,6 +2610,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	guide := h.writingGuideSection()
 	hints := h.taskPromptRepoHints(chosen.repoFull)
 	hints.UnparkDecision = chosen.unparkDecision
+	hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, canPush, guide, hints)
 	if chosenDraft != nil {

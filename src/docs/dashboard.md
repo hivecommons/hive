@@ -1149,6 +1149,7 @@ so the reason text can change without breaking them.
 | `open_for_discussion` | `DECIDE` |
 | `untrusted_reporter` | `ADMIT` |
 | `decided_not_admitted`, `agent_finding_not_admitted`, `person_issue_not_admitted` | `ADMIT` |
+| `issue_churn` | `DECIDE` |
 | `reporter_confirmation_stale` | `CLOSE` |
 | `verified_done` | `CLOSE` |
 | `cited_lines_gone` | `CLOSE` |
@@ -1282,7 +1283,9 @@ has had no activity for the stale period, then `CLOSE`
 closes → Not yours ("Waits on PR #N, which closes it"); otherwise one that carries
 `approved-direction` → `ADMIT` (`decided_not_admitted`), that an agent filed
 → `ADMIT` (`agent_finding_not_admitted`), or that a person filed → `ADMIT`
-(`person_issue_not_admitted`); (10) for a pull request with a hold, the hold sources decide and no
+(`person_issue_not_admitted`); (9c) an issue the admission ladder withholds for issue
+churn (several PRs merged or closed on it) → `DECIDE` (`issue_churn`: close it if it is
+done, or give it back to agents); (10) for a pull request with a hold, the hold sources decide and no
 later row applies; for any other pull request, the PR rows of the table; (11)
 otherwise Not yours. The safety net then applies
 only to items that came out Not yours, and never to an issue labelled `epic`,

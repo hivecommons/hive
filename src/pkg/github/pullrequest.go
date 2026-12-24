@@ -579,6 +579,14 @@ func (c *Client) MergePRVia(ctx context.Context, repo string, number int, mergeM
 		if err := VerifyDestinationMerge(ctx, c.client, owner, repo, number, expectSHA); err != nil {
 			return effects.Result{}, effects.NotApplied(err)
 		}
+		// A member of an open train pull request lands through it
+		// (hivecommons/hive#26761). A person's own merge from the dashboard
+		// still goes through and voids the train, as one on GitHub does.
+		if auditPath != PRAuditPathDashboard {
+			if err := c.trainHoldError(owner+"/"+repo, number); err != nil {
+				return effects.Result{}, effects.NotApplied(err)
+			}
+		}
 		// The merge train's last tested-tree check (hivecommons/hive#26341):
 		// on a repository opted into auto_merge.merge_train.stack, the exact
 		// tree the base will have afterwards must have passed the listed
@@ -769,6 +777,11 @@ func (c *Client) updateBranch(ctx context.Context, repo string, number int, expe
 		// time by the hive (hivecommons/hive#22615). Reported as a
 		// deliberate deferral so no caller escalates it as a failure.
 		return fmt.Errorf("%w: %s#%d is layer %d of native stack %d", ErrBaseRefreshAwaitingAdmission, repo, number, entry.Position, entry.Stack)
+	}
+	if err := c.trainHoldError(repo, number); err != nil {
+		// A new head on a member voids the open train pull request
+		// (hivecommons/hive#26761). A deferral, like the one above.
+		return fmt.Errorf("%w: %w", ErrBaseRefreshAwaitingAdmission, err)
 	}
 	if c == nil || c.client == nil {
 		return ErrNoGitHubClient

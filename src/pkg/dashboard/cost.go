@@ -319,6 +319,25 @@ func (s *Server) handleCostReconcile(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, report)
 }
 
+// handleCostSourceDiff serves GET /api/cost/source-diff, the report-only
+// ccusage parallel-run report (hivecommons/hive#26111 stage 3): the pinned
+// ccusage version, the covered backends, the source mode and the per-backend
+// deltas against Hive's own scanners. It changes no total and feeds no budget.
+// It returns 404 unless tokens.source runs the parallel run and one run has
+// completed.
+func (s *Server) handleCostSourceDiff(w http.ResponseWriter, r *http.Request) {
+	if s.deps == nil || s.deps.Tokens == nil {
+		jsonError(w, "source diff unavailable: no token collector", http.StatusNotFound)
+		return
+	}
+	report := s.deps.Tokens.SourceDiff()
+	if report == nil {
+		jsonError(w, "source diff unavailable: tokens.source does not run the ccusage parallel run, or no run has completed", http.StatusNotFound)
+		return
+	}
+	jsonResponse(w, report)
+}
+
 // costOutcomeCounts picks the divisor for the per-unit tiles: the collector's
 // hive-attributed count whenever one exists — fresh, stale or partial — and
 // the persisted merged-by-hive counter only when no attributed count has

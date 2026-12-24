@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -19,7 +21,7 @@ import (
 
 // evidenceHub seeds one claim taken at "at" on myorg/repo1#issue by the given
 // holder, renewed to stay live at "now" (the renewal is what keeps a claim
-// alive past its 30-minute TTL), plus a live connection of that holder whose
+// alive past its 15-minute TTL), plus a live connection of that holder whose
 // current task is the issue.
 func evidenceHub(t *testing.T, issue int, at, now time.Time) (*ContributeWSHub, *Server, *claims.Ledger, *ContributorConnection) {
 	t.Helper()
@@ -36,7 +38,7 @@ func evidenceHub(t *testing.T, issue int, at, now time.Time) (*ContributeWSHub, 
 	// Taken at "at", renewed to stay live at "now": ClaimedAt stays put (a
 	// renewal never moves it), ExpiresAt moves out — a claim kept alive by
 	// its holder's presence, exactly the shape the rule bounds. The renewals
-	// step along inside the 30-minute contributor TTL, the way the progress
+	// step along inside the 15-minute contributor TTL, the way the progress
 	// pings that held the 20-hour claim did: one clock jump from "at" to
 	// "now" would let the TTL lapse in between, and the claim at "now" would
 	// be a fresh one with a fresh ClaimedAt instead of a renewal.
@@ -181,5 +183,38 @@ func TestClaimEvidence_ConfigGate(t *testing.T) {
 	s.deps.Config.Governor.Claims.NoEvidenceReleaseS = 3600
 	if got := hub.claimNoEvidenceWindow(); got != time.Hour {
 		t.Fatalf("window with no_evidence_release_s: 3600 = %v, want 1h", got)
+	}
+}
+
+// A comment or commit by the holder restarts the window; someone else's does
+// not, and a forge read that fails keeps the claim (hivecommons/hive#26654).
+func TestClaimEvidence_HolderActivityOnTheIssue(t *testing.T) {
+	window := config.DefaultClaimNoEvidenceRelease
+	cases := map[string]struct {
+		event, actor string
+		err          error
+		released     int
+	}{
+		"holder comment":         {event: "commented", actor: "worker"},
+		"holder commit":          {event: "referenced", actor: "Worker"},
+		"someone else's comment": {event: "commented", actor: "bystander", released: 1},
+		"holder label change":    {event: "labeled", actor: "worker", released: 1},
+		"forge read fails":       {err: errors.New("boom")},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0.Add(window + time.Minute)
+			hub, _, _, _ := evidenceHub(t, 26654, t0, now)
+			hub.itemActivity = func(context.Context, string, int, time.Time) ([]ghpkg.IssueEvent, error) {
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				return []ghpkg.IssueEvent{{Event: tc.event, Actor: tc.actor, At: now.Add(-time.Minute)}}, nil
+			}
+			if n := hub.releaseEvidencelessClaims(now); n != tc.released {
+				t.Fatalf("released %d claims, want %d", n, tc.released)
+			}
+		})
 	}
 }

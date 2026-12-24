@@ -137,7 +137,8 @@ For eligible version changes, the job:
    (for claude also an unauthenticated `claude --help`). A CLI whose install
    layer or startup path broke never becomes a PR.
 4. **Open one PR per CLI** on branch `cli-pin-bump/<cli>` against the base
-   branch (`v5` by default; the dispatch input `base` picks another). The PR
+   branch (the branch the workflow runs from, which is the default branch for
+   scheduled runs; the dispatch input `base` picks another). The PR
    body carries the resolved `KEY=VALUE` provenance and the smoke transcript.
    An open PR for the same CLI is refreshed rather than duplicated, and if it
    already carries the same target version the job does nothing.

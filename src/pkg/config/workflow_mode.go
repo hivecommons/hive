@@ -22,6 +22,9 @@ const (
 	// after this many consecutive worker turns that produced no new commit the
 	// item goes to Needs decision.
 	SimpleWorkflowMaxUnmovedTurns = 5
+	// SimpleWorkflowMaxIssueTurns is the same guard for an issue: this many
+	// workers in a row that leave no pull request send it to Needs decision.
+	SimpleWorkflowMaxIssueTurns = 2
 )
 
 // WorkflowModes lists the accepted hub.workflow_mode values.
@@ -39,6 +42,27 @@ func (h HubConfig) EffectiveWorkflowMode() string {
 // SimpleWorkflow reports whether the hive follows the simple workflow.
 func (h HubConfig) SimpleWorkflow() bool {
 	return h.EffectiveWorkflowMode() == WorkflowModeSimple
+}
+
+// hub.simple_parked_fix: in the simple workflow a pull request that waits on a
+// person's decision is still offered to workers for the one mechanical job its
+// head needs, a red check or a conflict with its base, and its row reads PR in
+// progress with the decision deferred. Nothing is approved and the question
+// stays on the pull request: it is asked again once the head is green and up to
+// date. Off keeps a parked pull request with a red check off every lane until a
+// person answers, and offers only a conflict.
+const DefaultSimpleParkedFix = true
+
+// SimpleParkedFixEnabled resolves hub.simple_parked_fix: on unless it is set
+// to false, and only in the simple workflow.
+func (h HubConfig) SimpleParkedFixEnabled() bool {
+	if !h.SimpleWorkflow() {
+		return false
+	}
+	if h.SimpleParkedFix == nil {
+		return DefaultSimpleParkedFix
+	}
+	return *h.SimpleParkedFix
 }
 
 // OfferView is the config the offer and withhold rules read. In detailed mode

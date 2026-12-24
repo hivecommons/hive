@@ -677,6 +677,11 @@ func (c *Engine) mergeQueueBaseKnown(owner, repo, base string) bool {
 // brackets it with a merge attempt (hivecommons/hive#15245) so the tracker
 // shows "Merging" for the call's duration and a refusal's reason after.
 func (c *Engine) executeMergeEffect(ctx context.Context, claim effects.Claim, owner, repo string, number int, head string, merge func(context.Context) (effects.Result, error)) (effects.Result, error) {
+	// A member of an open train pull request lands through it, whatever
+	// lane asks (hivecommons/hive#26761).
+	if hold := c.trainPRHoldReason(owner, repo, number, ""); hold != "" {
+		return effects.Result{}, effects.NotApplied(errors.New(hold))
+	}
 	// The last word before any engine merge: an open change request from a
 	// writer refuses it, read now rather than from the sweep's snapshot
 	// (hivecommons/hive#20067). Callers map the refusal onto a skip reason.
