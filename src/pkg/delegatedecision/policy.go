@@ -540,8 +540,9 @@ var (
 	// work itself: a verb that sets or grants it, or a statement that it is
 	// missing. An issue body names credentials in passing far more often than
 	// it asks for one, and that alone parked a proposal mentioning "TTS
-	// credentials" as the owner's (quorum#263).
-	issueOwnerAskRE = regexp.MustCompile(`(?i)(?:\b(?:add|set(?: up)?|grant|rotate|provision|regenerate|renew|re-?scope|revoke|create|configure|enable|turn on|store|replace|update|refresh|generate|supply|install|mint)\b[^\n.]{0,60}|\b(?:needs?|requires?|lacks?|missing|without|no)\b[^\n.]{0,40})\b(?:secrets?|PATs?|personal access tokens?|credentials?|rbac|branch protection|private vulnerability reporting|repo(?:sitory)? settings?|org(?:anization)? (?:membership|permissions?|admin|owner)|token scopes?|GITHUB_TOKEN|app installation|billing)\b|\b(?:secret|credential|PAT|GITHUB_TOKEN|token)s?\b[^\n.]{0,40}\b(?:expired|is missing|must be (?:set|rotated|renewed|added)|needs? (?:to be )?(?:set|rotated|rotating|renewed|added)|lacks?)\b`)
+	// credentials" as the owner's (quorum#263). Taking one away, or moving
+	// it, is credential work as much as setting one.
+	issueOwnerAskRE = regexp.MustCompile(`(?i)(?:\b(?:add|set(?: up)?|grant|rotate|provision|regenerate|renew|re-?scope|revoke|create|configure|enable|turn on|store|replace|update|refresh|generate|supply|install|mint|remove|move|migrate|delete|drop|disable|transfer)\b[^\n.]{0,60}|\b(?:needs?|requires?|lacks?|missing|without|no)\b[^\n.]{0,40})\b(?:secrets?|PATs?|personal access tokens?|credentials?|rbac|branch protection|private vulnerability reporting|repo(?:sitory)? settings?|org(?:anization)? (?:membership|permissions?|admin|owner)|token scopes?|GITHUB_TOKEN|app installation|billing)\b|\b(?:secret|credential|PAT|GITHUB_TOKEN|token)s?\b[^\n.]{0,40}\b(?:expired|is missing|must be (?:set|rotated|renewed|added|removed|moved|deleted)|needs? (?:to be )?(?:set|rotated|rotating|renewed|added|removed|moved|deleted)|lacks?)\b`)
 	duplicateOfRE   = regexp.MustCompile(`(?i)\bduplicate of #(\d+)`)
 	blockedOnPRRE   = regexp.MustCompile(`(?i)\b(review backlog|blocked on (?:its|their|the) PR)\b`)
 )

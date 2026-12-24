@@ -242,12 +242,13 @@ type StageTrackerSimpleAction struct {
 }
 
 // nextStepApprove is the row action behind "Approve" while the hive has not
-// answered yet, "" where approving would move nothing.
+// answered yet, "" where approving would move nothing. A withheld issue is
+// not among them: the direction an approval records lifts no refusal.
 func nextStepApprove(kind string) string {
 	switch kind {
 	case nextStepTriage:
 		return decisionActionAcceptTriage
-	case nextStepParked, nextStepProposal, nextStepWithheld, nextStepUnplaced, nextStepAuthor, nextStepLikelyDone:
+	case nextStepParked, nextStepProposal, nextStepUnplaced, nextStepAuthor, nextStepLikelyDone:
 		return decisionActionApprove
 	}
 	return ""
@@ -260,6 +261,8 @@ func nextStepOwnerActions(kind string) []StageTrackerSimpleAction {
 	hold := StageTrackerSimpleAction{decisionActionHold, "Put on hold"}
 	switch kind {
 	case nextStepBlocked:
+		// On a row the board shows blocked, decide:approve lifts `blocked`
+		// along with recording the approval (handleUnparkedIssueDirection).
 		return []StageTrackerSimpleAction{{decisionActionApprove, "Unblock"}, hold}
 	case nextStepGate:
 		return []StageTrackerSimpleAction{{decisionActionRelease, "Release"}, closeIt}
@@ -267,7 +270,7 @@ func nextStepOwnerActions(kind string) []StageTrackerSimpleAction {
 		return []StageTrackerSimpleAction{{decisionActionDirection, "Say what is left"}, closeIt}
 	case nextStepTriage:
 		return []StageTrackerSimpleAction{{decisionActionAcceptTriage, "Approve"}, closeIt}
-	case nextStepParked, nextStepProposal, nextStepWithheld, nextStepUnplaced, nextStepAuthor, nextStepLikelyDone:
+	case nextStepParked, nextStepProposal, nextStepUnplaced, nextStepAuthor, nextStepLikelyDone:
 		return []StageTrackerSimpleAction{{decisionActionApprove, "Approve"}, closeIt}
 	}
 	return []StageTrackerSimpleAction{closeIt, hold}
@@ -307,9 +310,25 @@ func stageTrackerNextStepAnswer(it StageTrackerItem, step *trackerNextStep, now 
 	}
 	approved := a.Action == operatorActionApprove || a.Action == operatorActionLetHiveDecide && delegatedDecisionResolves(delegatedecision.Verdict(a.Verdict))
 	if step != nil && approved && !delegatedecision.IsEarlyStageRule(a.Rule) && !strings.HasPrefix(a.Verdict, "close") {
-		return &nextStepMove{step.Kind, simpleStageActionable, "approved"}, ""
+		return nextStepApprovedMove(it, step.Kind)
 	}
 	return nil, ""
+}
+
+// nextStepApprovedMove is where an approval just given shows the row, nil
+// where it moved nothing the row waits on: an approval lifts `blocked`, but no
+// dependency GitHub lists, no filter and no refusal.
+func nextStepApprovedMove(it StageTrackerItem, kind string) (*nextStepMove, string) {
+	switch {
+	case kind == nextStepBlocked:
+		if !stageTrackerHasLabel(it.Labels, ghpkg.BlockedLabel) || len(it.BlockedOn) > 0 {
+			return nil, ""
+		}
+		return &nextStepMove{kind, simpleStageActionable, "unblocked"}, ""
+	case nextStepApprove(kind) == "":
+		return nil, ""
+	}
+	return &nextStepMove{kind, simpleStageActionable, "approved"}, ""
 }
 
 // stageTrackerApplyNextStep puts the answer to "is the next step being taken?"
