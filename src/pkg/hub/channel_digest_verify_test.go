@@ -13,6 +13,10 @@ package hub
 // and the sanitizeImageDigest shape gate that everything upstream of the
 // verdict depends on: only a canonical sha256 digest survives, so a mangled
 // heartbeat value can never be compared as truth.
+//
+// The drifted reason renders both digests through shortDigestForDisplay, so
+// its truncation is pinned here too: an operator-facing hover that quoted a
+// full 64-hex digest would wrap and hide the sentence around it.
 
 import (
 	"strings"
@@ -133,6 +137,29 @@ func TestChannelTargetDigestReadsResolvedCache(t *testing.T) {
 	}
 	if got := channelTargetDigest("v4"); got != "" {
 		t.Fatalf("a non-channel must yield \"\", got %q", got)
+	}
+}
+
+// The drift hover names digests in the same short form a git SHA uses — the
+// first 7 hex characters — whatever their length, because a full 64-hex
+// digest wraps the tooltip and hides the sentence around it (#26127).
+func TestShortDigestForDisplayTruncatesToSeven(t *testing.T) {
+	full := strings.TrimPrefix(digestFor("a1b2c3d"), "sha256:") // 64 hex
+	cases := []struct {
+		name, in, want string
+	}{
+		{"canonical digest", digestFor("a1b2c3d"), "a1b2c3d"},
+		{"padded digest", "  " + digestFor("a1b2c3d") + "\n", "a1b2c3d"},
+		{"bare hex", full, "a1b2c3d"},
+		{"exactly seven hex", "sha256:abcdef9", "abcdef9"},
+		{"shorter than seven", "sha256:abc", "abc"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shortDigestForDisplay(tc.in); got != tc.want {
+				t.Fatalf("shortDigestForDisplay(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
 	}
 }
 

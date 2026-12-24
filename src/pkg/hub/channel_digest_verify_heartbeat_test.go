@@ -8,7 +8,10 @@ package hub
 //   - a release-channel switch is settled by a digest MATCH even while the
 //     beat still reports the old tag (the old pod answers mid-rollout with a
 //     cached ImageRef), and — the control — a digest that does NOT match
-//     keeps the switch armed exactly as the tag check alone would.
+//     keeps the switch armed exactly as the tag check alone would;
+//   - the sent record a digest-only settle retains (to throttle re-delivery
+//     while the reported tag lags) is dropped once that tag converges, so it
+//     cannot vouch for a later switch through switchInstructionSent.
 
 import (
 	"net/http"
@@ -151,6 +154,71 @@ func TestHeartbeatSwitchNotSettledByDigestBeforeInstructionSent(t *testing.T) {
 	}
 	if got := armedSwitchTag(s, "chanhive"); got != ReleaseChannelStable {
 		t.Fatalf("heartbeatSwitchTag = %q, want the switch to stay armed until it has been sent", got)
+	}
+}
+
+// A digest-only settle retains the sent record (so switchRecentlySent
+// throttles re-delivery while the reported tag lags the settled digest), but
+// that retention is bounded: once the spoke's reported tag has CONVERGED onto
+// the sent tag, the record must be dropped — a retained record could
+// otherwise vouch for a later switch to the same channel through
+// switchInstructionSent (#26127).
+func TestHeartbeatDropsRetainedSwitchSentOnTagConvergence(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+	s := newHeartbeatHub()
+	seedTrackedChannelHive(t, "chanhive")
+	stableDigest := digestFor("feedbee")
+	stubChannelTargets(t, []ChannelTarget{{Channel: ReleaseChannelStable, Digest: stableDigest}})
+
+	// First beat: old tag, no digest — arms the switch and puts "stable" on
+	// the wire, recording the delivery in heartbeatSwitchSent.
+	rec := postHeartbeat(t, s, `{
+		"hive_id":"chanhive","primary_repo":"r",
+		"image_ref":"ghcr.io/hivecommons/hive:v4-latest",
+		"git_branch":"v4","git_hash":"abc1234","upgrading":false
+	}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"switch_to_tag":"stable"`) {
+		t.Fatalf("expected the switch to arm and be sent, status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !s.switchInstructionSent("chanhive", ReleaseChannelStable) {
+		t.Fatalf("the sent record must exist once the instruction is on the wire")
+	}
+
+	// Second beat: still the old tag, but the pod runs the channel digest —
+	// a digest-only settle clears the latch and RETAINS the sent record.
+	rec = postHeartbeat(t, s, `{
+		"hive_id":"chanhive","primary_repo":"r",
+		"image_ref":"ghcr.io/hivecommons/hive:v4-latest",
+		"image_digest":"`+stableDigest+`",
+		"git_branch":"v4","git_hash":"abc1234","upgrading":false
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := armedSwitchTag(s, "chanhive"); got != "" {
+		t.Fatalf("heartbeatSwitchTag = %q, want cleared by the digest match", got)
+	}
+	if !s.switchInstructionSent("chanhive", ReleaseChannelStable) {
+		t.Fatalf("a digest-only settle must retain the sent record while the reported tag lags")
+	}
+
+	// Third beat: the reported tag has converged onto "stable" — the retained
+	// record must be dropped, and a converged hive must not be re-instructed.
+	rec = postHeartbeat(t, s, `{
+		"hive_id":"chanhive","primary_repo":"r",
+		"image_ref":"ghcr.io/hivecommons/hive:stable",
+		"image_digest":"`+stableDigest+`",
+		"git_branch":"v4","git_hash":"abc1234","upgrading":false
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if s.switchInstructionSent("chanhive", ReleaseChannelStable) {
+		t.Fatalf("the sent record must be dropped once the reported tag converged onto it")
+	}
+	if strings.Contains(rec.Body.String(), "switch_to_tag") {
+		t.Errorf("a converged hive must not be re-instructed, got %s", rec.Body.String())
 	}
 }
 
