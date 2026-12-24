@@ -74,3 +74,22 @@ test('the generated manifests parse as YAML in both root modes', { skip: !haveBa
     assert.strictEqual(run.status, 0, `the generated YAML does not parse: ${run.stderr}`);
   }
 });
+
+test('the component labels are distinct from the reviewer split\'s, so a shared namespace cannot cross the policies', { skip: !haveBash && 'needs bash' }, () => {
+  // The reviewer split's generator (bin/clanker-brokered-k8s.sh) labels its
+  // pods component: broker / task. If this generator emitted the same values,
+  // a reviewer task pod in a shared namespace would match the relay broker's
+  // ingress selector, and model-written code whose own broker is read-only
+  // could use THIS relay's write routes (hivecommons/hive#26382 review). The
+  // scanner split keeps the same distinctness (scanner-broker / scanner-task).
+  const res = generate();
+  assert.strictEqual(res.status, 0, `the generator failed: ${res.stderr}`);
+  assert.ok(/app\.kubernetes\.io\/component: relay-broker\n/.test(res.stdout),
+    'the broker pod and its objects must be labelled relay-broker');
+  assert.ok(/app\.kubernetes\.io\/component: relay-task\n/.test(res.stdout),
+    'the task pod and its objects must be labelled relay-task');
+  assert.ok(!/app\.kubernetes\.io\/component: broker\n/.test(res.stdout),
+    'the reviewer split\'s bare component: broker must not appear');
+  assert.ok(!/app\.kubernetes\.io\/component: task\n/.test(res.stdout),
+    'the reviewer split\'s bare component: task must not appear');
+});

@@ -4,8 +4,8 @@ A ClankeR worker runs a coding CLI, and that CLI executes commands the model
 wrote. By default the same process tree holds the worker's hive token, its
 GitHub token and its model API key, so model output can read all three.
 
-This page describes two **opt-in** settings for workers that run on
-Kubernetes. Both are off by default; a worker that does not turn them on is
+This page describes three **opt-in** settings for workers that run on
+Kubernetes. All are off by default; a worker that does not turn them on is
 unchanged, and the default `just contribute-k8s` manifest is byte for byte
 what it was.
 
@@ -397,7 +397,7 @@ overwrite it.
 | Route | Allowed | Refused |
 | --- | --- | --- |
 | `/relay/...` | `claim`, `result`, `status`, forwarded to the relay on loopback | Every other path |
-| `/github/...` | `GET`/`HEAD` under `/repos/<owner>/<name>/` for the task's repositories and the `HIVE_BROKER_REPOS` list; while a task runs and only for its repositories: `POST .../pulls` (open a pull request), `PATCH .../pulls/<n>` (update any pull request in the repository), `POST .../issues/<n>/comments` | Every other write, every other repository, anything with no task in hand (a 503, never an unauthenticated forward) |
+| `/github/...` | `GET`/`HEAD` under `/repos/<owner>/<name>/` for the task's repositories and the `HIVE_BROKER_REPOS` list; while a task runs and only for its repositories: `POST .../pulls` (open a pull request; the body may carry only `title`, `body`, `head`, `base`, `draft`, `maintainer_can_modify`, the same create-field allowlist the scanner role enforces), `PATCH .../pulls/<n>` (update any pull request in the repository), `POST .../issues/<n>/comments` | Every other write, every other repository, anything with no task in hand (a 503, never an unauthenticated forward) |
 | `/git/...` | Fetch for the readable repositories; push (`git-receive-pack`) for the task's repositories, branch creates and updates only — the ref commands are parsed and a delete, a tag or any ref outside `refs/heads/` is refused before GitHub sees a byte | Pushes anywhere else, deletions, tags |
 | `/model/...` | The inference routes, as in the reviewer role | Everything else |
 | `/hive/...` | Nothing: the relay owns the websocket, a task pod has no hive routes | Everything |

@@ -143,7 +143,16 @@ BROKER_URL="http://${BROKER_NAME}.${NS}.svc:${BROKER_PORT}"
 BROKER_PORTS=()
 while IFS= read -r port; do BROKER_PORTS+=("$port"); done < <(k8s_iso_ports "$HIVE_WS" "$MODEL_BASE")
 
-labels() { # labels IND COMPONENT
+# The component labels must stay distinct from the reviewer split's
+# (bin/clanker-brokered-k8s.sh emits component: broker / task): in a shared
+# namespace a reviewer task pod's labels would otherwise match this relay's
+# NetworkPolicy selectors, and model-written code running in a reviewer task
+# pod — whose own broker is read-only — could reach THIS relay's broker and
+# use its write routes (claim the relay's queued task, push branches, open
+# pull requests with the declared credential, the relay's personal token for
+# token-less dispatches). The scanner split uses the same distinctness
+# (scanner-broker / scanner-task).
+labels() { # labels IND relay-broker|relay-task|relay
   printf '%sapp.kubernetes.io/name: hive-clanker\n' "$1"
   printf '%sapp.kubernetes.io/component: %s\n' "$1" "$2"
 }
@@ -164,7 +173,7 @@ metadata:
   name: ${BROKER_NAME}-config
   namespace: ${NS}
   labels:
-$(labels "    " broker)
+$(labels "    " relay-broker)
 data:
   HIVE_BROKER_ROLE: "relay"
   HIVE_BROKER_LISTEN_PORT: "${BROKER_PORT}"
@@ -212,7 +221,7 @@ metadata:
   name: ${TASK_NAME}-config
   namespace: ${NS}
   labels:
-$(labels "    " task)
+$(labels "    " relay-task)
 data:
   HIVE_CLANKER_BROKER_URL: "${BROKER_URL}"
   HOME: "${K8S_ISO_HOME}"
@@ -236,16 +245,16 @@ metadata:
   name: ${BROKER_NAME}
   namespace: ${NS}
   labels:
-$(labels "    " broker)
+$(labels "    " relay-broker)
 spec:
   replicas: 1
   selector:
     matchLabels:
-$(labels "      " broker)
+$(labels "      " relay-broker)
   template:
     metadata:
       labels:
-$(labels "        " broker)
+$(labels "        " relay-broker)
     spec:
 $(k8s_iso_pod_security "      ")
       volumes:
@@ -337,10 +346,10 @@ metadata:
   name: ${BROKER_NAME}
   namespace: ${NS}
   labels:
-$(labels "    " broker)
+$(labels "    " relay-broker)
 spec:
   selector:
-$(labels "    " broker)
+$(labels "    " relay-broker)
   ports:
     - name: broker
       port: ${BROKER_PORT}
@@ -355,16 +364,16 @@ metadata:
   name: ${TASK_NAME}
   namespace: ${NS}
   labels:
-$(labels "    " task)
+$(labels "    " relay-task)
 spec:
   replicas: ${WORKERS}
   selector:
     matchLabels:
-$(labels "      " task)
+$(labels "      " relay-task)
   template:
     metadata:
       labels:
-$(labels "        " task)
+$(labels "        " relay-task)
     spec:
       terminationGracePeriodSeconds: ${TASK_GRACE_SECONDS}
 YAML
@@ -411,11 +420,11 @@ metadata:
   name: ${TASK_NAME}
   namespace: ${NS}
   labels:
-$(labels "    " task)
+$(labels "    " relay-task)
 spec:
   podSelector:
     matchLabels:
-$(labels "      " task)
+$(labels "      " relay-task)
   policyTypes:
     - Ingress
     - Egress
@@ -424,7 +433,7 @@ $(labels "      " task)
     - to:
         - podSelector:
             matchLabels:
-$(labels "              " broker)
+$(labels "              " relay-broker)
       ports:
         - protocol: TCP
           port: ${BROKER_PORT}
@@ -441,11 +450,11 @@ metadata:
   name: ${BROKER_NAME}
   namespace: ${NS}
   labels:
-$(labels "    " broker)
+$(labels "    " relay-broker)
 spec:
   podSelector:
     matchLabels:
-$(labels "      " broker)
+$(labels "      " relay-broker)
   policyTypes:
     - Ingress
     - Egress
@@ -453,7 +462,7 @@ $(labels "      " broker)
     - from:
         - podSelector:
             matchLabels:
-$(labels "              " task)
+$(labels "              " relay-task)
       ports:
         - protocol: TCP
           port: ${BROKER_PORT}
