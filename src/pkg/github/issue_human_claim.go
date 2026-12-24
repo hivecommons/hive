@@ -121,7 +121,8 @@ type ownerUnclaimCacheEntry struct {
 //     assignee assigned themself, which is that person claiming: the owner's
 //     sessions and the owner's relays share one login, so a self-assignment
 //     binds a relay under that login too, for humanSelfAssignmentTTL
-//     (hivecommons/hive#26367));
+//     (hivecommons/hive#26367). An author assigning themself while filing
+//     the issue is not a claim at all);
 //   - a `/claim` (or plain "Claimed...") comment from an OWNER, MEMBER or
 //     COLLABORATOR, not later withdrawn by `/unclaim`;
 //   - `hive/claimed-by-human` applied by hand rather than by the hive.
@@ -413,6 +414,9 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		} else if strings.EqualFold(ev.actor, holder) {
 			continue
 		}
+		if assignedWhileFiling(issue, login, ev) {
+			continue
+		}
 		ok, err := c.isMaintainerLogin(ctx, owner, name, ev.actor)
 		if err != nil {
 			return HumanClaim{}, err
@@ -440,6 +444,21 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaComment, who), At: at, Forge: true}, nil
 	}
 	return HumanClaim{}, nil
+}
+
+// filingAssignWindow is how soon after an issue is filed its author's
+// self-assignment still counts as part of filing it.
+const filingAssignWindow = time.Minute
+
+// assignedWhileFiling reports whether the author assigned the issue to
+// themself while filing it. Filing is not claiming (hivecommons/hive#26654),
+// and the assignment stays on the issue, so it never counts later either.
+func assignedWhileFiling(issue *gh.Issue, assignee string, ev claimEvent) bool {
+	author := strings.TrimSpace(issue.GetUser().GetLogin())
+	filed := issue.GetCreatedAt().Time
+	return author != "" && !filed.IsZero() && !ev.at.IsZero() &&
+		strings.EqualFold(assignee, author) && strings.EqualFold(ev.actor, author) &&
+		ev.at.Sub(filed) <= filingAssignWindow
 }
 
 // labelsAsApp reports whether the hive writes its labels under an App
