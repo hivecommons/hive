@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
@@ -61,5 +62,27 @@ func TestWithoutChurnedIssuesNoLookupKeepsAll(t *testing.T) {
 	issues := []github.Issue{{Repo: "hive", Number: 1}, {Repo: "hive", Number: 2}}
 	if got := churnIssueNumbers(s.withoutChurnedIssues("scanner", issues)); len(got) != 2 {
 		t.Fatalf("with no churn lookup installed every issue must stay, got %v", got)
+	}
+}
+
+// hivecommons/hive#26608: an owner direction recorded after the churn
+// answers it for the hive's own agents too; churn after it still withholds.
+func TestWithoutChurnedIssuesHonoursOwnerDirection(t *testing.T) {
+	s := newCIPressureScheduler(config.CIPressureModeOff)
+	directionAt := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	before, after := directionAt.Add(-48*time.Hour), directionAt.Add(time.Hour)
+	merged := func(n int, at time.Time) github.IssuePRRecord {
+		return github.IssuePRRecord{PRNumber: n, State: github.PRStateMerged, PROpenedAt: at}
+	}
+	s.SetIssueChurnLookup(churnLookupFor(map[int]github.IssueChurn{
+		137: {Repo: "forager", Issue: 137, Merged: []github.IssuePRRecord{merged(1, before), merged(2, before), merged(3, before)}},
+		138: {Repo: "forager", Issue: 138, Merged: []github.IssuePRRecord{merged(4, after), merged(5, after)}},
+	}))
+	issues := []github.Issue{
+		{Repo: "forager", Number: 137, UnparkDecisionAt: directionAt},
+		{Repo: "forager", Number: 138, UnparkDecisionAt: directionAt},
+	}
+	if got := churnIssueNumbers(s.withoutChurnedIssues("scanner", issues)); len(got) != 1 || got[0] != 137 {
+		t.Fatalf("want #137 kept (churn predates the direction) and #138 withheld (churn after it), got %v", got)
 	}
 }
