@@ -1,1 +1,0 @@
-- The Claude model dropdowns and price table now include claude-opus-5-6, claude-sonnet-5-6, which the pinned Claude Code 2.1.357 accepts.

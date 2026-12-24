@@ -11,6 +11,97 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.411.0)
+
+### Added
+
+- Spokes that authenticate as a GitHub App installation now report its rate-limit remaining and reset on every heartbeat (the passive core-bucket snapshot, no API call spent), and the hub renders budget pressure keyed by App/installation ID behind `GET /api/saas/admin/fleet-app-budget` and on the owner's My Hives rows — below a fifth of the hourly limit reads as pressure, and readings older than 30 minutes read as stale. A spoke's first enumeration pass is now staggered with jitter when it walks many repos, so a new spoke sharing an installation's budget trickles its bringup instead of failing every repo with 403 API rate limit exceeded (#26148).
+
+### Fixed
+
+- A pull request parked on a reviewer's decision whose head then conflicts with its base now goes to rework for the rebase instead of waiting on the person: a conflicting PR cannot merge whatever the decision is, so the rebase is offered within one sweep and the decision only gates the merge (the question re-parks the PR once a clean head asks again). A plain comment from someone who may answer the question now gets one reply naming the exact form the hive reads (`/hive decision …` or a GitHub review), instead of being ignored in silence while the question stays open ([#26482](https://github.com/hivecommons/hive/issues/26482)).
+
+## 2026-12-24 (v6.410.1)
+
+### Fixed
+
+- A stage move the flap guard refuses no longer counts against the stall budget: the refused move is taken out of the record instead of being answered with a second one, so a pull request whose label never moved is not given `needs-human` for going in circles (#26769).
+
+## 2026-12-24 (v6.410.0)
+
+### Added
+
+- `hivectl relay logs <name>` and `just contribute-logs <name>` follow the logs of a saved relay and all its running copies as one stream, each line marked with its copy, so a contributor running several copies no longer needs one terminal per container (#26818).
+
+## 2026-12-24 (v6.409.5)
+
+### Fixed
+
+- The login-prompt detector no longer reads a login line the CLI already painted its signed-in input prompt under as a live login prompt. A Claude agent that went idle right after its CLI refreshed an aged-out token kept the boot-time login wording inside the pane-tail window forever, so the poller restart-looped a healed agent to the cap and filed a false `agent_login_restart_gave_up` report; an input-box suggestion (`❯ Try "…"`) below the login line now marks that text as startup flash, while signed-out status panes, login menus and API-error lines still count as needing login ([#26814](https://github.com/hivecommons/hive/issues/26814)).
+
+## 2026-12-24 (v6.409.4)
+
+### Changed
+
+- The note the hive posts when it does not accept a contributor's "already done" report now names each pull request or commit it checked and the reason it refused it (for example "PR #782 explicitly leaves issue #781 open"), so a maintainer can see what to confirm without reading the hive log (#26636).
+
+## 2026-12-24 (v6.409.3)
+
+### Fixed
+
+- A `/hive decision` or `/hive approve` on an issue now takes `stage/045-needs-decision` off even when the hive added that label less than two minutes earlier. Before, the hive answered "Un-parked" but the issue stayed parked and no worker was offered it ([#26808](https://github.com/hivecommons/hive/issues/26808)).
+
+## 2026-12-24 (v6.409.2)
+
+### Fixed
+
+- `hivectl relay stop <name>.2` now deletes the stopped copy's credential files, as stopping all copies already did, and `hivectl hives remove` refuses to remove a relay while one of its copies still runs, so no container is left that `hivectl` cannot stop (#26802).
+
+## 2026-12-24 (v6.409.1)
+
+### Fixed
+
+- `/hive decision` now answers a pull request the simple workflow parked with `needs-human` and "Needs decision: workers could not move this" ([#26795](https://github.com/hivecommons/hive/issues/26795)). Before, a pull request with no stage label got "the hive is not asking a decision", so the question could not be answered with the command. A `needs-human` that a person added is still left alone.
+
+## 2026-12-24 (v6.409.0)
+
+### Added
+
+- `hivectl relay start <name> --count N` and `just contribute-relays <name> N` keep N copies of one saved relay running, each in its own container, so a contributor no longer saves and launches a separate relay for every copy; the same command scales up or down without interrupting a copy that is working, and `hivectl relay stop <name>` now stops the copies too (#26791).
+
+### Fixed
+
+- An issue the hive parked as `blocked` behind a GitHub "blocked by" link goes back to the queue within minutes of that blocker closing, instead of being sent to a maintainer with the wrong question "what is it waiting on?" ([#26779](https://github.com/hivecommons/hive/issues/26779)).
+
+## 2026-12-24 (v6.408.3)
+
+### Fixed
+
+- A contributor relay whose plan answers `429 … Subscription quota exhausted` (the muse CLI) is now held out of work until the reset time the provider states, and its failures no longer count as worker turns that send healthy issues to Needs decision ([#26778](https://github.com/hivecommons/hive/issues/26778)).
+
+## 2026-12-24 (v6.408.2)
+
+### Fixed
+
+- A contributor relay no longer holds work, or reports 0% left, because of a quota limit on a model it does not run ([#26660](https://github.com/hivecommons/hive/issues/26660)): Claude reports a separate weekly limit for the Fable model, and a used-up Fable limit held relays running Opus until the weekly reset. The published reading now names the model each such limit covers, and the relay leaves it out when it runs another model.
+- A maintainer's sentinel clearance now survives a clean merge of the base branch that only moves the flagged change to other line numbers, so the same change is not reviewed twice; any other difference still brings the alert back (#26784).
+
+## 2026-12-24 (v6.408.1)
+
+### Fixed
+
+- In the simple workflow, a pull request whose conflict was already fixed is no longer parked as "workers could not move this": a rework hand-out that is dropped before any worker gets it is not counted as a worker turn ([#26639](https://github.com/hivecommons/hive/issues/26639)).
+
+## 2026-12-24 (v6.408.0)
+
+### Added
+
+- The Claude model dropdowns and price table now include claude-opus-5-6, claude-sonnet-5-6, which the pinned Claude Code 2.1.357 accepts.
+
+### Changed
+
+- v5 feature-freeze mechanics are wired behind the repository variable `V5_FEATURE_FREEZE`: the `freeze-gate` check fails and escalates `needs-human` any post-freeze v5 PR not labelled `security`/`agent/security`/`priority/critical-urgent`/`v5-freeze-exempt`, and `v6-topup` skips its batch forward-merge while frozen (v5→v6 movement becomes cherry-pick-only); the freeze date is 2026-12-23 per the owner decision on v5's lifecycle (#26018, tracker #26399).
+
 ## 2026-12-24 (v6.407.0)
 
 ### Added

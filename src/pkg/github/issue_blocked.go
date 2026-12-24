@@ -843,6 +843,9 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 				if liftBlockedMarkerless(ctx, c, t, &res, logger) {
 					continue
 				}
+				if liftBlockedNativeClosed(ctx, c, t, &res, logger) {
+					continue
+				}
 				if askHumanBlockedMarkerless(ctx, c, t, &res, logger) {
 					stripBlockedHelpWanted(ctx, c, t, &res, logger)
 					continue
@@ -1306,17 +1309,24 @@ func unblockAlreadyNoted(comments []*gh.IssueComment, note string) bool {
 // to the issue, per its timeline; found is false when no labeled event
 // names the label.
 func (c *Client) blockedLabelActor(ctx context.Context, repo string, number int) (actor string, found bool, err error) {
+	ev, found, err := c.blockedLabelApplied(ctx, repo, number)
+	return ev.Actor, found, err
+}
+
+// blockedLabelApplied returns the newest event that applied `blocked` to the
+// issue, per its timeline; found is false when there is none.
+func (c *Client) blockedLabelApplied(ctx context.Context, repo string, number int) (applied IssueEvent, found bool, err error) {
 	events, err := c.IssueTimelineSince(ctx, repo, number, time.Time{})
 	if err != nil {
-		return "", false, err
+		return IssueEvent{}, false, err
 	}
 	for i := len(events) - 1; i >= 0; i-- {
 		ev := events[i]
 		if ev.Event == "labeled" && strings.EqualFold(ev.Label, BlockedLabel) {
-			return ev.Actor, true, nil
+			return ev, true, nil
 		}
 	}
-	return "", false, nil
+	return IssueEvent{}, false, nil
 }
 
 // BlockedLabelAppliedByHive reports whether the most recent application of

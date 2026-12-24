@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/stallfallback"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -319,7 +320,7 @@ func simpleUnmovedFinding(missing string) string {
 }
 
 func simpleUnmovedComment(finding string) string {
-	return "Needs decision: " + simpleUnmovedReason + ". " + finding + "\n\nNo worker is offered this until you decide. Sending it back puts it on offer again."
+	return ghpkg.SimpleParkQuestionPrefix + " " + finding + "\n\nNo worker is offered this until you decide. Sending it back puts it on offer again."
 }
 
 // simpleForgetIssueTurns starts an issue's count over.

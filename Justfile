@@ -3680,6 +3680,22 @@ contribute-hive-instance profile backend="" mode="docker":
       HIVE_CONTRIBUTOR_INSTANCE="${PROFILE}" \
       just contribute-hive "{{backend}}" "{{mode}}"
 
+# Run COUNT copies of one saved relay in the background, each in its own
+# container. Run it again with another number to scale; 0 stops them all.
+contribute-relays profile count="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export HIVE_JUSTFILE="{{justfile()}}"
+    if [[ "{{count}}" == "0" ]]; then
+      exec ./bin/hivectl-bootstrap.sh relay stop "{{profile}}"
+    fi
+    exec ./bin/hivectl-bootstrap.sh relay start "{{profile}}" --count "{{count}}"
+
+# Follow the relay logs of a saved relay and all its copies as one stream.
+# Ctrl-C stops the view, not the relays.
+contribute-logs profile tail="20":
+    @./bin/hivectl-bootstrap.sh relay logs "{{profile}}" --tail "{{tail}}"
+
 # Check hub status and your contributor profile
 contribute-status instance="":
     #!/usr/bin/env bash
