@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.396.0)
+
+### Added
+
+- Added `auto_merge.train_pull_request` (off by default, opt-in per repository and base): on a base with no usable native merge queue, a merge train's ready members land as one pull request — a branch merging their exact heads onto the base tip, tested once, merged with a merge commit so GitHub marks every member merged — with bisection of a failed batch, no new head on any member branch and no repository CI change needed (hivecommons/hive#26268).
+- A relay worker's `gh pr create` now asks the hive for permission for its task's issue before opening: the hub answers from the claim it holds (yes only while that worker's claim is live, and once per issue, with a stale grant superseded once the ledger names a new live claim holder), preemption of a covered issue spares the granted session instead of every session of the PR author's login, and the sidecar runtime's pull-request create call carries the agent so the per-repo open-PRs gate can compare it with the hive's own records. The ask directory is validated on both ends — a real directory owned by the relay's user with mode 700, answers written exclusive-create — so a pre-created `/tmp` directory cannot forge or deny an answer (hivecommons/hive#26375).
+
+### Fixed
+
+- `GET /api/health` and `GET /api/health/deep`, which need no sign-in, no longer give the absolute path of a busy or replaced state lock file or the raw error text of a failed lock replacement: each lock is named by its file name with a `reason` of `busy`, `replace_failed` or `replaced`, and the error text stays in the health summary behind the header pill ([#26437](https://github.com/hivecommons/hive/issues/26437)).
+- A contributor claim kept alive only by its holder's presence (connection live, task current, lease renewing on `task_progress`) is now released after `governor.claims.no_evidence_release_s` (default 2h) with no pull request behind it, its task revoked and the item cooled down for that worker; issues labelled `hive/partially-addressed` are no longer offered as contributor work (the row already renders them as trackers), and the Activity Monitor no longer draws a merge-train header with zero members on the page ([#26491](https://github.com/hivecommons/hive/issues/26491)).
+- The crash detector no longer restarts an agent mid-turn even when the pane shows no CLI marker at all: a pane that is still producing output, or that has a kicked turn running as its foreground process, is no longer read as a bare shell, closing the marker-gap class of mid-turn restarts beyond the headless running marker (#26528).
+- The transport's own WARN while the GitHub API core budget sits below `github.api_critical` ("only enumeration may spend until the reset", one per caller per minute until the reset) is now treated as a benign rate-limit stand-down in the fleet-report feed, so a budget episode no longer self-reports `unclassified_error_repeated` for it; the WARN stays in local logs and every caller retries on its next tick ([#26600](https://github.com/hivecommons/hive/issues/26600)).
+
 ## 2026-12-24 (v6.395.1)
 
 ### Fixed
