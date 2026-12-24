@@ -4540,6 +4540,13 @@ let loginHoldReason = '';
 let loginHoldSince = 0;
 let loginHoldTimer = null;
 let loginWallTicks = 0;
+// hivecommons/hive#26604: true while the relay has restarted the CLI on a
+// re-staged login and is waiting for the verdict on that restart (set in
+// relaunchOnRestagedLogin, cleared by releaseLoginHold). While it is set, the
+// hold ends when the readiness wait confirms the relaunched CLI at its
+// prompt, not when the pane shows a login-success line — nobody attaches to
+// a self-healing relay to print one.
+let restagedLoginRelaunchInFlight = false;
 
 function aiLoginHoldActive() {
   return loginHoldReason !== '';
@@ -4732,6 +4739,10 @@ function releaseLoginHold(why) {
   loginHoldReason = '';
   loginHoldSince = 0;
   loginWallTicks = 0;
+  // A relaunch on a re-staged login (#26604) ends with the hold it was
+  // racing, whichever side won: the readiness confirmation, the pane rules,
+  // or a human signing in at the pane.
+  restagedLoginRelaunchInFlight = false;
   if (loginHoldTimer) { clearInterval(loginHoldTimer); loginHoldTimer = null; }
   console.log(`CLI login hold released: ${why}. Asking for work again (was: ${was})`);
   cliReady = true;
@@ -19318,10 +19329,14 @@ if (!CHECK_ADMISSION) {
 // sat out until a person restarted it.
 //
 // When the staged file holds a usable access token the CLI has not been
-// restarted on, restart the CLI so it loads that token, and end the hold.
-// Each version of the file is tried once (the version is remembered on the
-// function, across holds): if the CLI meets the wall again on the same file,
-// the hold stays until the launcher re-stages a newer one.
+// restarted on, restart the CLI so it loads that token. The hold is NOT
+// released for the restart: the usability check is expiry-only and cannot
+// see a revocation, so the relaunched CLI may draw the same wall. The hold
+// ends only once the relaunched CLI is confirmed signed in (see
+// probeLoginHoldOrRestagedLogin below); if the wall comes back instead, the
+// hold simply stays. Each version of the file is tried once (the version is
+// remembered on the function, across holds): if the CLI meets the wall again
+// on the same file, the hold stays until the launcher re-stages a newer one.
 function stagedClaudeCredentialsPath() {
   return path.join(process.env.HOME || require('os').homedir() || '', '.claude', '.credentials.json');
 }
@@ -19332,36 +19347,54 @@ function relaunchOnRestagedLogin() {
     stagedClaudeCredentialsPath(), Date.now(), relaunchOnRestagedLogin.tried || '');
   if (version === '') return false;
   relaunchOnRestagedLogin.tried = version;
-  const was = loginHoldReason;
-  loginHoldReason = '';
-  loginHoldSince = 0;
-  loginWallTicks = 0;
-  if (loginHoldTimer) { clearInterval(loginHoldTimer); loginHoldTimer = null; }
-  console.log(`CLI login hold released: a usable ${BACKEND} login is staged on disk and has not been tried; restarting ${BACKEND} to load it (was: ${was})`);
+  restagedLoginRelaunchInFlight = true;
+  console.log(`A usable ${BACKEND} login is staged on disk and has not been tried; restarting ${BACKEND} on it to end the login hold (hold reason was: ${loginHoldReason})`);
   // The CLI is being restarted, so it is not ready. The relaunch below arms
-  // the readiness wait, which asks the hub for work once the CLI is at its
-  // prompt.
+  // the readiness wait; the hold timer's later ticks end the hold once that
+  // wait confirms the relaunched CLI at its prompt, and ask for work again.
+  // Until then the hold keeps ready withheld, so a relay whose re-staged
+  // token turns out dead takes no task it cannot run.
   cliReady = false;
   cliReadyFailed = false;
   writeRelayStatus();
   quitLiveCLI();
+  let relaunchReached = false;
   try {
     // Wipe the login wall first: the readiness check reads "Please run
     // /login" anywhere on the pane as a login prompt.
     execSync(`tmux send-keys -t ${TMUX_SESSION} C-l`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
     execSync(`tmux clear-history -t ${TMUX_SESSION}`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
+    relaunchReached = true;
     console.log(`Relaunching ${BACKEND} on the re-staged login: ${relaunchCLI()}`);
   } catch (e) {
     cliReadyFailed = true;
     console.error(`Failed to relaunch ${BACKEND} on the re-staged login: ${e.message}`);
+    // relaunchCLI() arms the readiness poll even when it throws (#24847), but
+    // the pane wipe above can throw before relaunchCLI() is reached. Arm the
+    // poll in that case: it holds the #7863 session recovery, which relaunches
+    // the CLI once tmux answers again — without it the relay would sit idle
+    // with no hold, no timer and no poll.
+    if (!relaunchReached) armCLIReadyWait();
   }
   return true;
 }
 
-// probeLoginHoldOrRestagedLogin is what the login hold's timer runs: first the
-// re-staged login check above, then the pane rules of probeLoginHold.
+// probeLoginHoldOrRestagedLogin is what the login hold's timer runs. First
+// the verdict on a relaunch that is in flight: the readiness wait confirmed
+// the relaunched CLI at its prompt (cliReady), which the staged file's
+// expiry-only check could not promise on its own — the readiness classifier
+// reads "Please run /login" as needs-login, so cliReady is positive
+// confirmation the relaunched CLI is signed in. It comes ahead of the
+// re-staged login check so a CLI that is already running on a good re-staged
+// login is not restarted just because a newer version was staged while it
+// came up. Then that check, then the pane rules of probeLoginHold.
 function probeLoginHoldOrRestagedLogin() {
-  return relaunchOnRestagedLogin() || probeLoginHold();
+  if (restagedLoginRelaunchInFlight && cliReady) {
+    releaseLoginHold(`the relaunched ${BACKEND} reached its prompt on the re-staged login`);
+    return true;
+  }
+  if (relaunchOnRestagedLogin()) return true;
+  return probeLoginHold();
 }
 
 // refreshRelayQuotaStatus rewrites the status file when the quota in it is no

@@ -20,7 +20,9 @@ import (
 //
 // The first two tests run the real bin/lib/staged-claude-login.js under node.
 // The third reads bin/contributor-relay.js and checks that the login hold's
-// timer uses it.
+// timer uses it, that the hold survives the restart on a re-staged login (the
+// staged file's usability check cannot see a revocation) and ends only once
+// the relaunched CLI is confirmed signed in.
 
 const stagedClaudeLoginLib = "../../../bin/lib/staged-claude-login.js"
 
@@ -104,8 +106,8 @@ func TestRelayLoginHoldRelaunchesOnARestagedLogin(t *testing.T) {
 	if !strings.Contains(src, "loginHoldTimer = setInterval(probeLoginHoldOrRestagedLogin, LOGIN_HOLD_PROBE_MS);") {
 		t.Fatal("the login hold's timer must run probeLoginHoldOrRestagedLogin, so a re-staged login ends the hold")
 	}
-	if !strings.Contains(src, "\nfunction probeLoginHoldOrRestagedLogin() {\n  return relaunchOnRestagedLogin() || probeLoginHold();\n}\n") {
-		t.Error("probeLoginHoldOrRestagedLogin must try relaunchOnRestagedLogin first, then probeLoginHold")
+	if !strings.Contains(src, "\nfunction probeLoginHoldOrRestagedLogin() {\n  if (restagedLoginRelaunchInFlight && cliReady) {\n    releaseLoginHold(`the relaunched ${BACKEND} reached its prompt on the re-staged login`);\n    return true;\n  }\n  if (relaunchOnRestagedLogin()) return true;\n  return probeLoginHold();\n}\n") {
+		t.Error("probeLoginHoldOrRestagedLogin must end the hold once the relaunched CLI is confirmed ready, then try relaunchOnRestagedLogin, then fall back to probeLoginHold")
 	}
 	start := strings.Index(src, "\nfunction relaunchOnRestagedLogin() {\n")
 	if start < 0 {
@@ -137,5 +139,33 @@ func TestRelayLoginHoldRelaunchesOnARestagedLogin(t *testing.T) {
 			t.Errorf("relaunchOnRestagedLogin: %q is out of order", want)
 		}
 		last = at
+	}
+	// The staged file's usability check is expiry-only and cannot see a
+	// revocation, so the restart must not release the hold by itself: the
+	// relaunched CLI may draw the same login wall, and an early release
+	// strands the relay with no hold, no timer and no status. The hold ends
+	// only in probeLoginHoldOrRestagedLogin, once the readiness wait confirms
+	// the relaunched CLI.
+	for _, banned := range []string{
+		"loginHoldReason = ''",
+		"clearInterval(loginHoldTimer)",
+	} {
+		if strings.Contains(body, banned) {
+			t.Errorf("relaunchOnRestagedLogin must not release the login hold itself (found %q); the hold ends only when the relaunched CLI is confirmed signed in", banned)
+		}
+	}
+	for _, want := range []string{
+		"restagedLoginRelaunchInFlight = true",
+		"cliReady = false",
+		"armCLIReadyWait()",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("relaunchOnRestagedLogin must contain %q", want)
+		}
+	}
+	// A relaunch that is in flight ends with the hold it was racing, whichever
+	// side won, so a later hold cannot inherit a stale verdict.
+	if !strings.Contains(src, "  restagedLoginRelaunchInFlight = false;\n") {
+		t.Error("releaseLoginHold must clear restagedLoginRelaunchInFlight")
 	}
 }
