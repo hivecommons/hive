@@ -615,6 +615,8 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 	if len(members) == 0 {
 		return plan
 	}
+	// Before the first grouping, so the members of a train that shares no
+	// file are grouped and get their live state read below.
 	c.trainPRSeatMembers(lane, owner, repo, members)
 	// A first grouping on files alone says which members need their live
 	// mergeable state (the list API does not carry it); then regroup so

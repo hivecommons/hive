@@ -1762,7 +1762,11 @@ other is a train of one and is never queued behind another train's front:
   requires up-to-date branches, `base-refresh:github-requires-current-branch`
   ("GitHub requires an up-to-date branch on this base, so one pull request
   refreshes per base tip"). `base-refresh:queued-behind#N` is kept for a
-  pull request that shares a file with #N, or whose files cannot be read.
+  pull request that shares a file with #N, or whose files cannot be read;
+- on a base that `auto_merge.train_pull_request` serves, ready pull requests
+  form one train whatever files they change (see "The train pull request"
+  below), and one that skipped its refresh for a train pull request that was
+  then not built carries `base-refresh:train-pr-not-built` for a pass.
 
 A front that is already green and reviewed on its refresh holds only the
 members of its own train (the pull requests that share a build-affecting
@@ -2462,7 +2466,9 @@ pass no longer holds a pull request for the label.
 connected by these relations: the connected components of the relation
 `group_by` selects (`lines`, the default: the two levels that can force a
 rebase; `files`: all three). Pull requests with disjoint file sets are in
-separate trains, and a repository has as many trains as it has such sets. A
+separate trains, and a repository has as many trains as it has such sets; the
+exception is a base that `auto_merge.train_pull_request` serves, where the
+ready pull requests of a lane ride one train. A
 new pull request that relates to members of two trains joins them into one,
 which keeps the lower id; when a merge or a push removes the only relation
 between two parts of a train they are two trains again on the next

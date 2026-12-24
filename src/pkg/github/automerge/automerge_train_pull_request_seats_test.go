@@ -128,3 +128,13 @@ func TestTrainPRStateIsSharedAcrossEngines(t *testing.T) {
 		t.Fatalf("session on the next engine = %+v, want #7", s)
 	}
 }
+
+// The base-refresh wait kept for the train pull request reads as no verdict
+// everywhere else, as it did when it was forgotten.
+func TestTrainPRKeptWaitDoesNotEndACarriedSeat(t *testing.T) {
+	c, _, _ := trainPRSeatFixture(t, false)
+	c.noteMergeTrainOutcome(stageLaneTrusted, "acme", "widget", 60, "sha60", basePreparationSlotsInUse)
+	if !c.mergeTrainRefreshPending(stageLaneTrusted, "acme", "widget", 60, "sha60") {
+		t.Fatal("a refreshed member waiting for a slot lost its carried seat")
+	}
+}
