@@ -68,9 +68,9 @@ func ParseBlockedArtifactReason(reason string) (string, bool) {
 	return rest, ok && rest != ""
 }
 
-// hasOtherBlockedOnMarker reports whether text carries a PR, issue or
-// owner-action blocked-on marker; one of those, when newer, replaces an
-// artifact wait.
+// hasOtherBlockedOnMarker reports whether text carries a PR, issue,
+// owner-action or outside-event blocked-on marker; one of those, when
+// newer, replaces an artifact wait.
 func hasOtherBlockedOnMarker(text string) bool {
 	if _, _, ok := ParseBlockedOnMarker(text); ok {
 		return true
@@ -78,7 +78,10 @@ func hasOtherBlockedOnMarker(text string) bool {
 	if _, _, ok := parseBlockedOnIssueMarker(text); ok {
 		return true
 	}
-	_, ok := ParseBlockedOwnerMarker(text)
+	if _, ok := ParseBlockedOwnerMarker(text); ok {
+		return true
+	}
+	_, _, ok := ParseBlockedOutsideEventMarker(text)
 	return ok
 }
 

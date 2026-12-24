@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.398.0)
+
+### Added
+
+- The merge train tested as a stack is now set on the dashboard (Settings → Auto-merge → Merge train: per-repository opt-in with required checks and depth, stack depth, stacks per repository, one re-run, proof timeout, read interval) and its per-base state and running totals — refs being tested with their members and checks, members merged per CI cycle, refs built, refs wasted, members ejected, heads pushed to stacked pull requests — are on the Activity Monitor's Merge queue popover beside the one-at-a-time numbers, so following a stack no longer needs the log (#26342).
+- Added the outside-event form of the blocked-on marker, `<!-- hive:blocked-on kind=outside-event reason="<one line>" recheck="<RFC3339>" -->`: an issue that waits on something nobody in the project can bring about (a first usage report, an upstream change, a date) now reads "Waiting on an outside event", is nobody's turn, is never offered to agents and is re-triaged on the marker's recheck date, instead of showing as blocked on an owner action ([#26504](https://github.com/hivecommons/hive/issues/26504)).
+
+### Fixed
+
+- Activity Monitor: while a live holder works a `stage/070-fixing` or `stage/072-returned-to-contributor` PR, the **Remediating** chevron now wears the worker's face and name instead of the PR author's — the avatar beside the PR number stays the author's, a recorded claim is not overwritten, a row nobody holds is unchanged, and a row that still needs a person keeps that person as its human ask's owner ([#25986](https://github.com/hivecommons/hive/issues/25986)).
+- Claim scans that fail because the hive has no route to GitHub (`no route to host`, `network is unreachable`) now log once per repo at Info as transient instead of repeating a Warn every tick and filing `pr-claim scan failed for repo` as an `unclassified_error_repeated` self-report, and the same failures now count toward the "GitHub is unreachable" status with classification `no_route` (#26568).
+- The issue stage pass no longer removes a `stage/045-needs-decision` park that was placed after the pass read the issue. Before, a pass that had read the issue just before a worker parked it for a maintainer's decision replaced the park with the stage it derived from the older labels, so the question left the decide band with nobody having answered it ([#26577](https://github.com/hivecommons/hive/issues/26577)).
+
+## 2026-12-24 (v6.397.0)
+
+### Added
+
+- The published `hive-contributor` image is now the Agent Substrate sandbox image: it carries `crux substrate-bridge` and a `dev`-writable `/workspace`, and `src/deploy/substrate.md` shows how to pin its digest as `sandbox.substrate.image` (hivecommons/hive#26155).
+
 ## 2026-12-24 (v6.396.0)
 
 ### Added
