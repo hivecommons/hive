@@ -1610,7 +1610,7 @@ func (h *ContributeWSHub) isStagePlaceholderIdentity(identity string) bool {
 // when a spec run is started, or the lease the hub executor advances to
 // `implement` after plan approval. leaseTTL is sized for a relay working a
 // task, not for a stage waiting on a taker — before this, a run whose
-// implement stage found no ready contributor within 30 minutes was pruned
+// implement stage found no ready contributor within 15 minutes was pruned
 // with its lease, silently vanishing from /api/runs and the offer pool while
 // its approved plan epic lived on. Returns how many leases were extended.
 //

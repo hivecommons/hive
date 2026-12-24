@@ -21,7 +21,7 @@ import (
 
 // evidenceHub seeds one claim taken at "at" on myorg/repo1#issue by the given
 // holder, renewed to stay live at "now" (the renewal is what keeps a claim
-// alive past its 30-minute TTL), plus a live connection of that holder whose
+// alive past its 15-minute TTL), plus a live connection of that holder whose
 // current task is the issue.
 func evidenceHub(t *testing.T, issue int, at, now time.Time) (*ContributeWSHub, *Server, *claims.Ledger, *ContributorConnection) {
 	t.Helper()
@@ -38,7 +38,7 @@ func evidenceHub(t *testing.T, issue int, at, now time.Time) (*ContributeWSHub, 
 	// Taken at "at", renewed to stay live at "now": ClaimedAt stays put (a
 	// renewal never moves it), ExpiresAt moves out — a claim kept alive by
 	// its holder's presence, exactly the shape the rule bounds. The renewals
-	// step along inside the 30-minute contributor TTL, the way the progress
+	// step along inside the 15-minute contributor TTL, the way the progress
 	// pings that held the 20-hour claim did: one clock jump from "at" to
 	// "now" would let the TTL lapse in between, and the claim at "now" would
 	// be a fresh one with a fresh ClaimedAt instead of a renewal.

@@ -92,8 +92,13 @@ const claimEvidenceRetry = 5 * time.Minute
 // recentWorkSign reports whether the holder commented on the issue, referenced
 // it from a commit or opened a pull request for it within window. The last
 // sign found is remembered, so the forge is asked again only once that sign
-// has aged out of the window. A failed read keeps the claim; with no client
-// there is nothing to ask and only the local evidence counts.
+// has aged out of the window. A failed read keeps the claim by memoizing a
+// synthetic timestamp rather than a sign of work — now plus
+// claimEvidenceRetry minus the window, a value that can lie in the future —
+// chosen so the claim is kept for exactly claimEvidenceRetry and the next
+// read's since lands where no sign still inside the window can have been
+// skipped, whatever the window is. With no client there is nothing to ask and
+// only the local evidence counts.
 func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window time.Duration) bool {
 	read := h.itemActivity
 	if read == nil {

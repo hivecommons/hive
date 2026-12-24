@@ -146,7 +146,7 @@ const DefaultContributorGrace = 15 * time.Minute
 // outlast the relay's reconnect backoff (1s–60s) plus dial, TLS, auth and the
 // lease resume, with margin for one blip inside another, so a reconnect can
 // never race a release that was decided while the socket was down. It is
-// deliberately far shorter than the 30-minute contributor claim/lease TTL:
+// deliberately far shorter than the 15-minute contributor claim/lease TTL:
 // the whole point is to free an issue long before an abandoned claim lapses,
 // while still never touching a holder that is merely reconnecting.
 const DefaultClaimLivenessGrace = 5 * time.Minute

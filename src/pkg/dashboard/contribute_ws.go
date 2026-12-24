@@ -1790,7 +1790,9 @@ func (c *ContributorConnection) modelSourceInfo() advisorInfo {
 
 type ContributeWSHub struct {
 	// workSigns is the no-evidence rule's memory of the last sign of work per
-	// claim (claims_evidence.go); itemActivity overrides the forge read in
+	// claim (claims_evidence.go; after a failed forge read it holds that
+	// function's synthetic retry timestamp instead, which is not a sign and
+	// can lie in the future); itemActivity overrides the forge read in
 	// tests, nil means deps.GHClient.
 	workSignsMu  sync.Mutex
 	workSigns    map[string]time.Time

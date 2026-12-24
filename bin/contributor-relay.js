@@ -11800,8 +11800,9 @@ function runHeadlessTask(task) {
   }
   // #7778: keep the hub's progress lease alive for as long as the child is.
   // Without this the hub heard exactly one task_progress per headless task and
-  // reclaimed it at wsTaskTimeout (30 min), two hours or more before the
-  // ceiling above — killing a live run and cooling down its issue. Reuses the
+  // reclaimed it at wsTaskTimeout (then 30 min, now 15 min), two hours or
+  // more before the ceiling above — killing a live run and cooling down its
+  // issue. Reuses the
   // interactive path's handle so every task-exit path (completion, failure,
   // revoke, shutdown) already stops it.
   if (progressInterval) clearInterval(progressInterval);
@@ -13461,7 +13462,7 @@ function confirmPromptSubmitted(beforeDeliveryFingerprint = null) {
     sleepMs(PROMPT_SUBMIT_RETRY_DELAY_MS);
   }
   // Deliberately NOT a silent give-up, and deliberately not left for the
-  // 30-minute lease to notice either. The prompt is still in the widget, so the
+  // 15-minute lease to notice either. The prompt is still in the widget, so the
   // agent has been told nothing — say so at the moment it is known, and let the
   // chrome-idle veto turn the resulting empty pane into a FAILURE the hub
   // re-offers rather than the false completion #6717 reports.
