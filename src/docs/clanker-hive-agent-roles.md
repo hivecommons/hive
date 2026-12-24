@@ -2606,7 +2606,8 @@ operate, explain the findings, propose fixes, and file actionable reports under
 the contributor's own identity. The role ships in v6 and is disabled until an
 operator grants it.
 
-Enable it on either path:
+Enable it on the path that matches who asks for the role. A relay requesting
+the role itself needs the ClankeR gate:
 
 ```yaml
 hub:
@@ -2617,7 +2618,13 @@ hub:
       role: hive-doctor
 ```
 
-or, for an ordinary relay claim rather than a ClankeR agent role:
+Since [#26319](https://github.com/hivecommons/hive/issues/26319) that is the
+only path for a relay's own `HIVE_AGENT_ROLE=hive-doctor` request: without the
+role in `hub.clanker_agent_roles` and the grant above, the relay is refused at
+connect, exactly like any other role request.
+
+For an owner "Acting as" assignment from the contributor card instead of a
+relay's own request, the delegated list carries the role:
 
 ```yaml
 hub:
@@ -2625,9 +2632,10 @@ hub:
     - hive-doctor
 ```
 
-Both paths also require the matching per-contributor role grant, and the
-`trusted` floor applies. A hive needs no resident `agents.hive-doctor` entry;
-the config loader accepts the role without one.
+The delegated path also needs the matching per-contributor role grant on the
+contributor's card. The `trusted` floor applies to both paths. A hive needs no
+resident `agents.hive-doctor` entry; the config loader accepts the role
+without one.
 
 The dashboard's role list is built from configured agents, and `hive-doctor`
 has no resident agent entry, so the role is not in the Settings dropdown. Set
