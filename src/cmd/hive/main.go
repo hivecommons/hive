@@ -3371,6 +3371,19 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
 		b.tokenCollector.SetWireLedgerPath(tokens.WireLedgerPath(b.cfg.Data.MetricsDir))
 	}
+	// #26111 stage 3: report-only ccusage parallel run. Mode current (the
+	// default) leaves it off; totals and budget input never change.
+	if src := b.cfg.Tokens.Source; src != nil && b.cfg.Tokens.SourceMode() != config.TokenSourceModeCurrent {
+		if err := b.tokenCollector.SetSourceDiff(tokens.SourceDiffSettings{
+			Mode:         b.cfg.Tokens.SourceMode(),
+			Path:         src.CCUsage.Path,
+			Version:      src.CCUsage.Version,
+			Backends:     src.CCUsage.Backends,
+			ParallelDiff: src.CCUsage.ParallelDiff,
+		}); err != nil {
+			b.logger.Warn("ccusage parallel run disabled", "error", err)
+		}
+	}
 	tokenStop := make(chan struct{})
 	deps.startTokenCollector(b.tokenCollector, tokenStop)
 	b.cleanup.push(func() { close(tokenStop) })

@@ -69,13 +69,18 @@ and tracked stage by stage in
    --offline` with no shell, an explicit environment, a 60s timeout and a
    16 MiB output bound; it refuses a binary that does not report the pinned
    version, fails the whole report on any shape violation, and maps
-   `projectPath` through `AgentFromTmuxEnv`. The collector does not run it
-   yet, so no mode changes totals: the parallel-run diff (stage 3) reports
-   deltas without changing budget input, and per-backend cutover (stage 4) is
-   the first stage that changes totals. Bundling the pinned binary in
-   the image lands with the stage that first runs it.
+   `projectPath` through `AgentFromTmuxEnv`.
 3. **Parallel-run diff.** Run existing scanners and ccusage side by side for
-   overlapping sources, logging structured deltas without changing budget input.
+   overlapping sources, reporting structured deltas without changing budget
+   input. Shipped: with `tokens.source.mode` `ccusage` or `hybrid`, the
+   collector runs each `tokens.source.ccusage.parallel_diff` backend (claude,
+   copilot) through ccusage at most every five minutes, in the background, and
+   keeps the per-backend totals, per-agent and per-model deltas, or the source
+   failure, in `Diagnostics.SourceDiff` and at `GET /api/cost/source-diff`
+   together with the ccusage version, covered backends and mode. It is
+   report-only: totals and budget input are those of mode `current`. The image
+   bundles the pinned binary at `/usr/local/bin/ccusage`
+   (`CCUSAGE_VERSION` in `src/Dockerfile`).
 4. **Per-backend cutover.** Move one backend at a time to ccusage when the diff
    is understood; keep Bob on Hive's scanner until upstream coverage exists.
 
