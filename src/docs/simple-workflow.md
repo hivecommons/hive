@@ -53,6 +53,8 @@ One report is enough. The item goes to Needs decision with the worker's sentence
 
 The hive adds `needs-human` and one comment with the same sentence. A pull request goes back on offer when it gets a new commit. Under `no_work_needed` it also goes back when a reviewer asks for changes, it starts to conflict, or a check ends differently; under `superseded` or `not_writable` those signals change nothing, and the report stands until the head moves — a new review, conflict or check result does not alter what the worker found. Either goes back on offer when you decide, or take `needs-human` off.
 
+On a pull request you can answer that comment with `/hive decision approve`, whatever its stage label says. The hive records your approval for the current head and takes `needs-human` off. You must be a trusted merger, and only a comment posted after the question counts. A `needs-human` that a person added is not this question.
+
 A worker that reports nothing is counted: five turns in a row with no new commit send a pull request there too, and two workers in a row that leave no pull request send an issue there. A worker that vanishes with the claim counts as one. A new commit, or any decision you record, starts the count over; only turns after your last decision count.
 
 ## Claimed is a short state

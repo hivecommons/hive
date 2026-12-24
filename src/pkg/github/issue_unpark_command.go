@@ -579,8 +579,23 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				// (prOpenDecisionQuestion), and never a notice.
 				atDecisionStage := labelPresent(labels, PRNeedsDecisionStageLabel) || labelPresent(labels, stagelabels.Fixing.Label())
 				var asked prDecisionQuestion
+				prCutoff := cutoff
 				if !atDecisionStage {
-					if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" {
+					// The simple workflow's loop guard asks with needs-human
+					// and a comment and writes no stage label. Its question
+					// is answered as at 085: for the live head, by a comment
+					// posted since the question.
+					parkAskedAt, err := c.simpleParkAskedAt(ctx, owner, repoName, issue, labels, cutoff)
+					if err != nil {
+						c.logUnparkSweepSkip("unpark sweep skipped PR park question", repo, "pr", issue.GetNumber(), err)
+						result.Skipped++
+						continue
+					}
+					if !parkAskedAt.IsZero() {
+						if parkAskedAt.After(prCutoff) {
+							prCutoff = parkAskedAt
+						}
+					} else if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" {
 						// Nothing reads a `/hive decision` here; a trusted
 						// maintainer's gets one reply saying so rather than
 						// silence. Read only for a PR commented on lately,
@@ -606,7 +621,7 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				if atDecisionStage {
 					waitingPRs[issue.GetNumber()] = true
 				}
-				acted, err := c.tryUnparkPullRequest(ctx, repo, owner, repoName, issue, cutoff, asked, opts, result)
+				acted, err := c.tryUnparkPullRequest(ctx, repo, owner, repoName, issue, prCutoff, asked, opts, result)
 				if acted || err != nil {
 					c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
 				}
