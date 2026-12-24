@@ -32,6 +32,7 @@ claim is left behind ([#22749](https://github.com/hivecommons/hive/issues/22749)
 | --- | --- |
 | Complete your first contributed task | [Basic setup](#basic-setup) → [Choosing a model](#choosing-a-model) → [Check your quota protection](#check-your-quota-protection) → [What happens on a task](#what-happens-on-a-task) |
 | Work for two Hives simultaneously with different models (v6) | [Concurrent isolated relays](#concurrent-isolated-relays) |
+| Run the same relay several times at once (v6) | [Run several copies of one relay](#run-several-copies-of-one-relay) |
 | Know what your trust tier allows and how to move up | [Contributor trust tiers](contributor-trust-and-roles.md#contributor-trust-tiers) |
 | Configure or troubleshoot a running contributor | [Operator reference](#operator-reference), [CLI backends](#choosing-a-cli-backend), or [repository scope](#contributor-repository-scope) |
 | Decide what a hive offers contributors | [Admin: configuring the queue](#admin-configuring-the-queue-governor-config--hub) and [claim behavior](#how-the-hub-picks-work-for-contributors) |
@@ -112,7 +113,8 @@ HIVE_CONTAINER_MEMORY=6g HIVE_CONTAINER_CPUS=3 just contribute-hive claude
 Set either override to `none` to omit that limit on a host that cannot enforce
 the corresponding cgroup controller.
 
-These overrides affect the `just contribute-hive` container only; Kubernetes
+These overrides affect containers started on your machine, including each copy
+started by [`just contribute-relays`](#run-several-copies-of-one-relay); Kubernetes
 keeps the resource requests and limits rendered in its generated manifest.
 
 Use `just contribute-check <backend>` before registering to catch missing CLIs or obvious auth gaps.
@@ -1384,6 +1386,16 @@ stops only the first copy. Without a checkout, use
 
 All copies share your trust-tier limit and your provider quota: copies above the
 limit connect and wait for a free slot.
+
+Each copy may use up to 4 GiB of memory, so three copies can need 12 GiB. If your
+tasks need more, set the limit on the command:
+
+    HIVE_CONTAINER_MEMORY=7g just contribute-relays bluefin 3
+
+On Linux, the command starts only as many copies as fit in the free memory at
+that limit, and says so when some do not fit. Set the variable every time you
+change the number: copies that already run keep the limit they started with, and
+new ones use the current value.
 
 #### Watch, stop, and update one instance
 
