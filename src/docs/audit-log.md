@@ -196,6 +196,8 @@ section=auto_merge, human_merge_paths=acme/api; acme/docs, required_checks=*
   whose entry was added, changed or removed, separated by `; `.
 - `required_checks=*` means the hive-wide `auto_merge.required_checks` list
   changed.
+- `train_pull_request=` lists the `auto_merge.train_pull_request` keys whose
+  value changed, for example `enabled; bases`.
 
 The values themselves are not logged, only which ones changed. A save that
 leaves every policy field as it was keeps the plain `section=auto_merge`
