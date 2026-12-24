@@ -115,6 +115,8 @@ var modelPrices = map[string]ModelPrice{
 	// (1.25×) — per the published Anthropic list price (pi.dev bundled
 	// catalog for the anthropic provider, verified 2026-09-30, #9804).
 	"claude-opus-5-5": {InputPerMTok: 4.00, OutputPerMTok: 20.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 5.00},
+	// claude-opus-5-6: list price from the source's quote for anthropic/claude-opus-5.6 (added 2026-12-24 by pricetable --add).
+	"claude-opus-5-6": {InputPerMTok: 4.00, OutputPerMTok: 20.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 5.00},
 	// Opus tier: $5 in / $25 out; cache read $0.50, cache write $6.25.
 	"claude-opus-5":   {InputPerMTok: 5.00, OutputPerMTok: 25.00, CacheReadPerMTok: 0.50, CacheWritePerMTok: 6.25},
 	"claude-opus-4-8": {InputPerMTok: 5.00, OutputPerMTok: 25.00, CacheReadPerMTok: 0.50, CacheWritePerMTok: 6.25},
@@ -134,6 +136,8 @@ var modelPrices = map[string]ModelPrice{
 	// per Anthropic's pricing page, checked 2026-11-30 (first recorded from
 	// the Claude Code 2.1.284 changelog, #9804).
 	"claude-sonnet-5-5": {InputPerMTok: 2.00, OutputPerMTok: 10.00, CacheReadPerMTok: 0.10, CacheWritePerMTok: 2.50},
+	// claude-sonnet-5-6: list price from the source's quote for anthropic/claude-sonnet-5.6 (added 2026-12-24 by pricetable --add).
+	"claude-sonnet-5-6": {InputPerMTok: 2.00, OutputPerMTok: 10.00, CacheReadPerMTok: 0.10, CacheWritePerMTok: 2.50},
 	// Sonnet 5: $2 in / $10 out; cache read $0.20, cache write $2.50.
 	"claude-sonnet-5":   {InputPerMTok: 2.00, OutputPerMTok: 10.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 2.50},
 	"claude-sonnet-4-6": {InputPerMTok: 3.00, OutputPerMTok: 15.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 3.75},
