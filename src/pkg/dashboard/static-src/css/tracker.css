@@ -842,8 +842,8 @@
        page text: ≥ 15:1 in both themes, see the contrast test) above the
        stripes and the pulse overlay, on one line with an ellipsis. */
     .cue-acting > .ham-strip-row > .ham-strip > .ham-seg.active:not(.cap) > :not(.cue-acting-cap) { display: none; }
-    .ham-seg.active > .cue-acting-cap { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-chevron-text-lines); line-clamp: var(--ham-chevron-text-lines); position: relative; z-index: 1; margin-left: 0; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); font-weight: var(--fw-medium); line-height: var(--ham-chevron-line-height); overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
-    .ham-seg.active > .cue-acting-cap > .cue-acting-spin { vertical-align: -1px; margin-right: var(--sp-2); }
+    .ham-seg.active > .cue-acting-cap { display: inline-flex; flex-wrap: wrap; align-content: flex-start; gap: 0; height: calc(var(--ham-chevron-line-height) * 1em); position: relative; z-index: 1; margin-left: 0; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); font-weight: var(--fw-medium); line-height: var(--ham-chevron-line-height); overflow: hidden; white-space: nowrap; }
+    .ham-seg.active > .cue-acting-cap > .cue-acting-spin { order: -1; align-self: center; margin-right: var(--sp-2); }
     .cue-event { display: flex; align-items: baseline; gap: var(--sp-2); margin: 0; padding-left: var(--sp-5); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; animation: cue-event-in 0.4s ease-out; }
     .cue-event-who { font-weight: var(--fw-medium); color: var(--text); }
     .cue-event-age { color: var(--text-faint); white-space: nowrap; }
@@ -1818,6 +1818,24 @@
        ::before is the dot or the left bar, ::after the right bar. */
     .ham-work-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; box-sizing: border-box; width: 14px; height: 14px; margin-left: var(--sp-1); border-radius: var(--r-pill); background: var(--surface-0); }
     .ham-work-mark::before { content: ''; display: block; box-sizing: border-box; border-radius: var(--r-pill); }
+    /* A chevron's words, or their short form when they do not fit
+       (stageTrackerChevronFitHtml). One line of a wrapping flex row: the short
+       form (::before) has no width of its own and the words take all the
+       growth, so side by side the short form is invisible. Words too wide for
+       the line wrap to the next one, which is cut off, and the short form has
+       the line. No script measures, so it holds at any width. */
+    .ham-chevron-fit { display: inline-flex; flex-wrap: wrap; align-content: flex-start; vertical-align: bottom; min-width: 0; max-width: 100%; height: calc(var(--ham-chevron-line-height, 1.2) * 1em); overflow: hidden; }
+    .ham-chevron-fit::before, .ham-seg.active > .cue-acting-cap::before { content: attr(data-short); flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+    .ham-chevron-fit > .ham-chevron-full { flex: 9999 0 auto; text-align: center; }
+    .ham-chevron-fit > .ham-chevron-full, .ham-chevron-fit > .ham-chevron-full * { white-space: nowrap; }
+    /* Beside a CI or Review ring the words have the rest of the line. */
+    :is(.ham-track-state, .ham-track-state > a):has(> .ham-chevron-fit), .ham-track-state:has(> a > .ham-chevron-fit) { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+    .ham-track-state .ham-ico { flex: 0 0 auto; }
+    /* Who holds a Claimed row: the face stands after the words, a robot on the
+       corner of a clanker's (stageTrackerClaimFaceHtml). */
+    .ham-claim-who { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-1); }
+    .ham-claim-who > .ham-face { width: 14px; height: 14px; }
+    .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
     .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
     .ham-work-idle { gap: 2px; }
     .ham-work-idle::before, .ham-work-idle::after { content: ''; display: block; width: 2.5px; height: 8px; border-radius: var(--r-pill); background: var(--amber); }

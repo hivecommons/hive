@@ -417,6 +417,7 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 				c.mergeTrainAfterFrontMerge(ctx, train, number)
 			}
 		}
+		c.logTrainPRPass(train, prs)
 		if repoSeen > 0 || repoCandidates > 0 || len(result.Merged) > repoMergedBefore {
 			args := []any{
 				"repo", repo,
@@ -645,6 +646,7 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 			}
 		}
 		c.givePreparationOwnersTheirTurn(ctx, stageLaneTrusted, opts, result, maxMerges, owner, repoName, prs)
+		c.logTrainPRPass(train, prs)
 	}
 	return result, nil
 }

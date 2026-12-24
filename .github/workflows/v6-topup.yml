@@ -16,6 +16,16 @@ name: v6 Top-up
 # CONFLICTS ARE A HUMAN SIGNAL, NOT A RETRY — same policy as v5-topup.yml
 # (#7199 precedent): on conflict the workflow inventories the damage, pushes
 # nothing, and fails loudly for a human to resolve.
+#
+# POST-FREEZE DISPOSITION (#26399). Once the freeze marshal sets the
+# repository variable `V5_FEATURE_FREEZE`, the accepted v5 lifecycle policy
+# (#26018, Option A — the v4 precedent #6346) makes v5 -> v6 movement
+# cherry-pick-only: no batch syncs. This workflow IS the batch sync, so behind
+# that flag the `top-up` job is skipped on every trigger — push, schedule, and
+# manual dispatch alike — and the `frozen` job runs instead to leave a visible
+# record of why. Nothing here is deleted, so lifting the flag re-arms the
+# cadence without a workflow change. Same disposition v5-topup.yml took at the
+# v4 freeze.
 
 on:
   push:
@@ -30,6 +40,10 @@ permissions:
 
 jobs:
   top-up:
+    # Never once v5 is feature-frozen: v5 -> v6 batch syncs are forbidden by
+    # the accepted policy from that line on (see POST-FREEZE DISPOSITION
+    # above); movement becomes cherry-pick-only.
+    if: vars.V5_FEATURE_FREEZE == ''
     runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 30
     permissions:
@@ -397,3 +411,24 @@ jobs:
             done <<< "$pending"
           done
           echo "re-ran ${rerun} startup-failure run(s) for ${head}"
+
+  frozen:
+    # The visible half of the post-freeze disposition: when the flag is set
+    # this job runs INSTEAD of top-up so the run log says why nothing was
+    # merged, rather than the workflow silently doing nothing (#26399).
+    if: vars.V5_FEATURE_FREEZE != ''
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
+    steps:
+      - name: Report the freeze
+        env:
+          V5_FEATURE_FREEZE: ${{ vars.V5_FEATURE_FREEZE }}
+        run: |
+          {
+            echo "### v5 -> v6 batch top-up disabled: v5 is feature-frozen"
+            echo ""
+            echo "Freeze declared: \`${V5_FEATURE_FREEZE}\`. Per the accepted v5 lifecycle policy"
+            echo "(#26018, Option A — the v4 precedent #6346) v5 -> v6 movement is now"
+            echo "cherry-pick-only; see tracker #26399 for the per-fix procedure."
+            echo "Unset the repository variable to re-arm this cadence."
+          } | tee "$GITHUB_STEP_SUMMARY"

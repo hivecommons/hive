@@ -126,6 +126,8 @@ const {
 
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
+// Which quota windows count for the model this relay runs (hivecommons/hive#26660).
+const quotaWindowScope = require('./lib/quota-window-scope.js');
 const relayBudget = require('./lib/relay-budget.js');
 const relayReexec = require('./lib/contributor-relay-reexec.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
@@ -1941,7 +1943,7 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
   const resetBacked = QUOTA_AUTO_USE_BANKED_RESET && state === 'available'
     && Number.isInteger(reading.reset_credits_available) && reading.reset_credits_available > 0;
   let usedBankedReset = false;
-  for (const window of (reading.limits || [])) {
+  for (const window of quotaWindowScope.windowsForModel(reading.limits, BACKEND, MODEL)) {
     if (!quotaWindowAppliesToModel(window)) continue;
     const kind = (window.kind || '').toString();
     // Every window is evaluated, including kinds this build has never heard of
@@ -3628,7 +3630,7 @@ function relayQuotaStatus() {
       if (reading && reading.state !== 'unprovisioned') {
         value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
         if (reading.state === 'available') {
-          for (const window of (reading.limits || [])) {
+          for (const window of quotaWindowScope.windowsForModel(reading.limits, BACKEND, MODEL)) {
             if (!quotaWindowAppliesToModel(window)) continue;
             const remaining = Number(window.pct_remaining ?? window.remaining_pct);
             if (!Number.isFinite(remaining)) continue;
@@ -4466,7 +4468,11 @@ function probeQuotaRecovery() {
   if (!quotaRecoveryRequired) return;
   const reading = readContributorQuotaReading();
   const captured = contributorReadingCapturedAtMs(reading);
-  const limits = reading && reading.limits;
+  // The same model-scoped filter as the guard and the status figure
+  // (hivecommons/hive#26660): another model's scoped window must not keep this
+  // hold armed, and a reading with no window for this model is not proof of
+  // recovery.
+  const limits = quotaWindowScope.windowsForModel(reading && reading.limits, BACKEND, MODEL);
   if (reading.state === 'available' && captured > quotaExhaustedAt && captured <= Date.now() &&
       Array.isArray(limits) && limits.length > 0 && limits.every(window => {
         if (!window || typeof window !== 'object') return false;
@@ -4540,6 +4546,13 @@ let loginHoldReason = '';
 let loginHoldSince = 0;
 let loginHoldTimer = null;
 let loginWallTicks = 0;
+// hivecommons/hive#26604: true while the relay has restarted the CLI on a
+// re-staged login and is waiting for the verdict on that restart (set in
+// relaunchOnRestagedLogin, cleared by releaseLoginHold). While it is set, the
+// hold ends when the readiness wait confirms the relaunched CLI at its
+// prompt, not when the pane shows a login-success line — nobody attaches to
+// a self-healing relay to print one.
+let restagedLoginRelaunchInFlight = false;
 
 function aiLoginHoldActive() {
   return loginHoldReason !== '';
@@ -4701,7 +4714,7 @@ function enterLoginHold(line) {
   console.warn('');
 
   if (loginHoldTimer) clearInterval(loginHoldTimer);
-  loginHoldTimer = setInterval(probeLoginHold, LOGIN_HOLD_PROBE_MS);
+  loginHoldTimer = setInterval(probeLoginHoldOrRestagedLogin, LOGIN_HOLD_PROBE_MS);
   if (typeof loginHoldTimer.unref === 'function') loginHoldTimer.unref();
   writeRelayStatus();
 }
@@ -4732,6 +4745,10 @@ function releaseLoginHold(why) {
   loginHoldReason = '';
   loginHoldSince = 0;
   loginWallTicks = 0;
+  // A relaunch on a re-staged login (#26604) ends with the hold it was
+  // racing, whichever side won: the readiness confirmation, the pane rules,
+  // or a human signing in at the pane.
+  restagedLoginRelaunchInFlight = false;
   if (loginHoldTimer) { clearInterval(loginHoldTimer); loginHoldTimer = null; }
   console.log(`CLI login hold released: ${why}. Asking for work again (was: ${was})`);
   cliReady = true;
@@ -5285,7 +5302,7 @@ const PR_ASK_POLL_MS = 500;
 const PR_ASK_HUB_TIMEOUT_MS = 10000;
 // Requests older than this are leftovers no wrapper is waiting for anymore.
 const PR_ASK_SWEEP_MS = 60000;
-const HUB_LEASE_TTL_MS = 30 * 60 * 1000;
+const HUB_LEASE_TTL_MS = 15 * 60 * 1000;
 // prAskPending maps the seq of an in-flight pr_open_ask to its resolver.
 const prAskPending = new Map();
 // prAskInFlight holds the ask files a scan is already answering, so the
@@ -10262,7 +10279,7 @@ function taskDisplay(task) {
 
 // headlessProgressTick is the headless analogue of progressTick(), armed on the
 // same progressInterval handle and on the same PROGRESS_REPORT_INTERVAL_MS
-// cadence so the hub's 30-minute progress lease is renewed for a headless task
+// cadence so the hub's 15-minute progress lease is renewed for a headless task
 // the way it is for an interactive one (hivecommons/hive#7778). Every task-exit
 // path already clears progressInterval, so a tick can only run while the relay
 // believes the task is live; the guards below make it a no-op if the child has
@@ -11800,8 +11817,9 @@ function runHeadlessTask(task) {
   }
   // #7778: keep the hub's progress lease alive for as long as the child is.
   // Without this the hub heard exactly one task_progress per headless task and
-  // reclaimed it at wsTaskTimeout (30 min), two hours or more before the
-  // ceiling above — killing a live run and cooling down its issue. Reuses the
+  // reclaimed it at wsTaskTimeout (then 30 min, now 15 min), two hours or
+  // more before the ceiling above — killing a live run and cooling down its
+  // issue. Reuses the
   // interactive path's handle so every task-exit path (completion, failure,
   // revoke, shutdown) already stops it.
   if (progressInterval) clearInterval(progressInterval);
@@ -13461,7 +13479,7 @@ function confirmPromptSubmitted(beforeDeliveryFingerprint = null) {
     sleepMs(PROMPT_SUBMIT_RETRY_DELAY_MS);
   }
   // Deliberately NOT a silent give-up, and deliberately not left for the
-  // 30-minute lease to notice either. The prompt is still in the widget, so the
+  // 15-minute lease to notice either. The prompt is still in the widget, so the
   // agent has been told nothing — say so at the moment it is known, and let the
   // chrome-idle veto turn the resulting empty pane into a FAILURE the hub
   // re-offers rather than the false completion #6717 reports.
@@ -19306,6 +19324,84 @@ if (!CHECK_ADMISSION) {
     try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
     clearTaskFooter();
   });
+}
+
+// ── A re-staged Claude login ends the login hold (hivecommons/hive#26604) ───
+// Under access-only staging (#22403) the launcher's watcher rewrites this
+// container's ~/.claude/.credentials.json whenever the host refreshes its
+// login (#22412). That refresh revokes the access token the CLI is using, so
+// a CLI that was mid-turn prints "OAuth token revoked · Please run /login"
+// although a valid token is on disk within a minute. The wall stays on the
+// pane, so probeLoginHold's pane rules never release the hold, and the relay
+// sat out until a person restarted it.
+//
+// When the staged file holds a usable access token the CLI has not been
+// restarted on, restart the CLI so it loads that token. The hold is NOT
+// released for the restart: the usability check is expiry-only and cannot
+// see a revocation, so the relaunched CLI may draw the same wall. The hold
+// ends only once the relaunched CLI is confirmed signed in (see
+// probeLoginHoldOrRestagedLogin below); if the wall comes back instead, the
+// hold simply stays. Each version of the file is tried once (the version is
+// remembered on the function, across holds): if the CLI meets the wall again
+// on the same file, the hold stays until the launcher re-stages a newer one.
+function stagedClaudeCredentialsPath() {
+  return path.join(process.env.HOME || require('os').homedir() || '', '.claude', '.credentials.json');
+}
+
+function relaunchOnRestagedLogin() {
+  if (!aiLoginHoldActive() || !stagedClaudeAccessTokenOnly()) return false;
+  const version = require('./lib/staged-claude-login.js').restagedLoginToTry(
+    stagedClaudeCredentialsPath(), Date.now(), relaunchOnRestagedLogin.tried || '');
+  if (version === '') return false;
+  relaunchOnRestagedLogin.tried = version;
+  restagedLoginRelaunchInFlight = true;
+  console.log(`A usable ${BACKEND} login is staged on disk and has not been tried; restarting ${BACKEND} on it to end the login hold (hold reason was: ${loginHoldReason})`);
+  // The CLI is being restarted, so it is not ready. The relaunch below arms
+  // the readiness wait; the hold timer's later ticks end the hold once that
+  // wait confirms the relaunched CLI at its prompt, and ask for work again.
+  // Until then the hold keeps ready withheld, so a relay whose re-staged
+  // token turns out dead takes no task it cannot run.
+  cliReady = false;
+  cliReadyFailed = false;
+  writeRelayStatus();
+  quitLiveCLI();
+  let relaunchReached = false;
+  try {
+    // Wipe the login wall first: the readiness check reads "Please run
+    // /login" anywhere on the pane as a login prompt.
+    execSync(`tmux send-keys -t ${TMUX_SESSION} C-l`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
+    execSync(`tmux clear-history -t ${TMUX_SESSION}`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
+    relaunchReached = true;
+    console.log(`Relaunching ${BACKEND} on the re-staged login: ${relaunchCLI()}`);
+  } catch (e) {
+    cliReadyFailed = true;
+    console.error(`Failed to relaunch ${BACKEND} on the re-staged login: ${e.message}`);
+    // relaunchCLI() arms the readiness poll even when it throws (#24847), but
+    // the pane wipe above can throw before relaunchCLI() is reached. Arm the
+    // poll in that case: it holds the #7863 session recovery, which relaunches
+    // the CLI once tmux answers again — without it the relay would sit idle
+    // with no hold, no timer and no poll.
+    if (!relaunchReached) armCLIReadyWait();
+  }
+  return true;
+}
+
+// probeLoginHoldOrRestagedLogin is what the login hold's timer runs. First
+// the verdict on a relaunch that is in flight: the readiness wait confirmed
+// the relaunched CLI at its prompt (cliReady), which the staged file's
+// expiry-only check could not promise on its own — the readiness classifier
+// reads "Please run /login" as needs-login, so cliReady is positive
+// confirmation the relaunched CLI is signed in. It comes ahead of the
+// re-staged login check so a CLI that is already running on a good re-staged
+// login is not restarted just because a newer version was staged while it
+// came up. Then that check, then the pane rules of probeLoginHold.
+function probeLoginHoldOrRestagedLogin() {
+  if (restagedLoginRelaunchInFlight && cliReady) {
+    releaseLoginHold(`the relaunched ${BACKEND} reached its prompt on the re-staged login`);
+    return true;
+  }
+  if (relaunchOnRestagedLogin()) return true;
+  return probeLoginHold();
 }
 
 // refreshRelayQuotaStatus rewrites the status file when the quota in it is no

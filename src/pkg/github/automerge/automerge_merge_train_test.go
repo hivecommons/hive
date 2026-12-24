@@ -211,6 +211,12 @@ type mergeTrainAPI struct {
 	updates []int
 	gets    int
 	lists   int
+	// issueComments is what GET /issues/N/comments answers: the
+	// duplicate-fix sweep's notice fixtures (hivecommons/hive#26367).
+	// failComments answers that read with a 500 instead, so a settlement
+	// the gate cannot read fails safe.
+	issueComments map[int][]map[string]any
+	failComments  bool
 }
 
 func newMergeTrainServer(t *testing.T, api *mergeTrainAPI) *httptest.Server {
@@ -218,6 +224,20 @@ func newMergeTrainServer(t *testing.T, api *mergeTrainAPI) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.mu.Lock()
 		defer api.mu.Unlock()
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/issues/") && strings.HasSuffix(r.URL.Path, "/comments") {
+			if api.failComments {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"message":"boom"}`))
+				return
+			}
+			n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/issues/"), "/comments"))
+			out := api.issueComments[n]
+			if out == nil {
+				out = []map[string]any{}
+			}
+			_ = json.NewEncoder(w).Encode(out)
+			return
+		}
 		path := strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/pulls/")
 		parts := strings.Split(path, "/")
 		n, _ := strconv.Atoi(parts[0])

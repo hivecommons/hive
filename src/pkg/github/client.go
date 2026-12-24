@@ -3137,7 +3137,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	// kept out of every repair and merge lane below. detectStackedPRs reads
 	// the body-line signal reconciled with #22623, GitHub native stacks and
 	// head containment, under the stacked_prs policy.
-	carried := c.detectStackedPRs(ctx, owner, repoName, allPRs)
+	carried := c.withTrainMembers(owner+"/"+repoName, allPRs, c.detectStackedPRs(ctx, owner, repoName, allPRs))
 
 	holdSources := c.newHoldSourceDetector(HoldKindPR, owner, repoName, now)
 	defer holdSources.flush()
@@ -5674,7 +5674,7 @@ func IsTrackerIssue(title string, labels []string, body string) bool {
 	// tracking issue is the incremental shape by construction: its children
 	// carry the work, and it re-offers after every one of them merges until a
 	// human closes it. utah#24 was handed to a contributor that way.
-	if trackerTitlePrefix(title) {
+	if trackerTitlePrefix(title) || trackerTitleNamedRe.MatchString(title) {
 		return true
 	}
 	for _, l := range labels {
@@ -5717,6 +5717,12 @@ func trackerLabel(label string) bool {
 	}
 	return trackerLabelNames[l]
 }
+
+// trackerTitleNamedRe matches a title whose closing clause is the issue's own
+// name for itself: "Upstream candidates - the single tracker"
+// (hivecommons/hive#26175). A title that only uses the word on the way to its
+// subject ("Follow-ups tracker: the remaining slices") does not match.
+var trackerTitleNamedRe = regexp.MustCompile(`(?i)(?:\s[-\x{2013}\x{2014}]|:)\s+(?:the|a)\s+(?:(?:single|one|only|standing|shared)\s+)?tracker\s*$`)
 
 // trackerTitlePrefix reports whether a title opens with a bracketed tracker
 // marker. Emoji-prefixed titles are covered because the marker is looked for
@@ -6795,7 +6801,7 @@ func repoWorkIssueFromIssue(issue Issue, bucket, reason string) RepoWorkIssue {
 		ClaimContext:             issue.ClaimContext,
 		Children:                 issue.Children,
 		TrackerProgress:          progress,
-		IsTracker:                RendersAsTracker(issue.IsTracker, issue.Labels, progress),
+		IsTracker:                RendersAsTracker(issue.IsTracker, progress),
 		Advisory:                 IssueAdvisoryFromBody(issue.Body),
 		SpekUmbrella:             spekmarker.IsUmbrella(issue.Body),
 		BundleDirective:          ParseBundleDirective(issue.Body),
@@ -6850,7 +6856,7 @@ func (c *Client) repoWorkIssue(repo string, issue *gh.Issue, labels []string, bu
 		CreatedAt:       issue.GetCreatedAt().Time,
 		UpdatedAt:       issue.GetUpdatedAt().Time,
 		URL:             issue.GetHTMLURL(),
-		IsTracker:       RendersAsTracker(isTracker(issue.GetTitle(), labels, issue.GetBody()), labels, nil), // progress != nil implies isTracker (same task-list threshold)
+		IsTracker:       RendersAsTracker(isTracker(issue.GetTitle(), labels, issue.GetBody()), nil), // progress != nil implies isTracker (same task-list threshold)
 		TrackerProgress: progress,
 		Bucket:          bucket,
 		Reason:          reason,

@@ -47,7 +47,7 @@ https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md
 
 A person's claim outranks the contributor lane. Any of these on an open issue, made by an owner or maintainer (a person with `write`, `maintain` or `admin` repository permission, never a bot or the hive's own App), counts as a human claim ([#18899](https://github.com/hivecommons/hive/issues/18899), child of [#18890](https://github.com/hivecommons/hive/issues/18890)):
 
-- **Assigning the issue.** This is what an operator's dispatcher does: `gh issue edit --add-assignee` plus a plain "Claimed; fix in progress." comment. The assignment is the claim; the comment is courtesy. The assignee holds the claim. An assignee who is the contributor holding the lease is not a claim against that contributor when someone else assigned them (a maintainer handing the issue to them); an assignee who assigned themself is that person claiming, and because the owner's sessions and the owner's relays share one login, it holds a relay working under that login too — for 24 hours, after which the issue is work for a relay under that login again; every other worker is still held by the assignment until the person unassigns ([#26367](https://github.com/hivecommons/hive/issues/26367)). See also [When your agents run under your own login](#when-your-agents-run-under-your-own-login).
+- **Assigning the issue.** This is what an operator's dispatcher does: `gh issue edit --add-assignee` plus a plain "Claimed; fix in progress." comment. The assignment is the claim; the comment is courtesy. The assignee holds the claim. An assignee who is the contributor holding the lease is not a claim against that contributor when someone else assigned them (a maintainer handing the issue to them); an assignee who assigned themself is that person claiming, and because the owner's sessions and the owner's relays share one login, it holds a relay working under that login too — for 24 hours, after which the issue is work for a relay under that login again; every other worker is still held by the assignment until the person unassigns ([#26367](https://github.com/hivecommons/hive/issues/26367)). The one exception: an author's self-assignment made within a minute of filing the issue is not a claim — filing is not claiming ([#26654](https://github.com/hivecommons/hive/issues/26654)) — and because the assignment stays on the issue it never counts later either; a self-assignment made after that first minute does count. See also [When your agents run under your own login](#when-your-agents-run-under-your-own-login).
 - **A `/claim` comment** (or a plain comment opening with "Claimed") from an `OWNER`, `MEMBER` or `COLLABORATOR`, until the same person comments `/unclaim`. The commenter holds the claim.
 - **Applying `hive/claimed-by-human` by hand.** The person who applied the label holds the claim. Only a person with `write`, `maintain` or `admin` permission counts: the hive reads who applied the label from the issue timeline, so a label from someone with triage rights only, from a bot, or from the hive's own App (the ledger speaking) is not a claim. On a hive with `governor.claims.enabled` on, the stage sweep records the label as the labeler's claim in the ledger, dated by the label, instead of removing it; the claim gate does the same when an agent or contributor asks first ([#25982](https://github.com/hivecommons/hive/issues/25982)). One application is one claim of `governor.claims.human_ttl_s` (default 4h) counted from when the label was applied: after that the claim has lapsed, the hive takes the label off and the issue is offerable again. Remove the label and apply it again to claim for another period. A label that is on the issue because the hive wrote it for an earlier claim cannot be "applied" again by hand (GitHub records no event); use the dashboard or `hivectl claim` there. Telling a hand-applied label from the hive's own needs the hive to run as a GitHub App; on a hive that authenticates with a personal token the label behaves as before this change.
 
@@ -110,7 +110,24 @@ line with whitespace collapsed, HTML comments and `@mentions` removed, and cut
 to 160 characters with a trailing `…`. When the options came from a comment
 rather than the body, the notice opens with
 `The options are in this comment.`, where "this comment" is a Markdown link
-to that comment's URL, so a reader can find them.
+to that comment's URL, so a reader can find them. When a comment by a person
+with write access (`OWNER`, `MEMBER` or `COLLABORATOR`), posted after the
+text the options and the recommendation were read from, itself lists options
+(lettered or numbered) or states a recommendation that differs, the notice
+says so above the commands — it names the comment, its author and what each
+text recommends. A comment that names no option (prose that merely mentions
+the word "recommend") changes nothing and does not hide an earlier
+disagreement. Text from accounts without write access never changes the
+notice, and "Let hive decide" refuses to pick between the two, leaving the
+choice to a person. Separately, and whether or not such a comment exists,
+the notice and `/hive help` carry a caution whenever the recommended option's
+summary names a same-repository PR that is closed without merging (at most
+three references read; a number that names an issue rather than a PR, one
+that cannot be read, or a PR that merged says nothing — a merged PR is a
+direction that was followed) — approving that option would follow a
+direction that is already gone, the pluk#656 case: the recommended option
+said to merge alongside a PR that was closed, and so was its replacement
+([#26502](https://github.com/hivecommons/hive/issues/26502)).
 `/hive approve` picks the recommended option when the text names one, else the
 first option, and records that choice as the decision ("go with the
 recommendation (option B: …)", "go with option A: …"). A "Let hive decide"
@@ -531,9 +548,15 @@ the hive still asks the question. Such a PR also takes `/hive help`,
 comment posted after the question was asked answers it, so an answer to an
 earlier head's question never answers a later one. A decision given after the
 head moved past the question gets one reply saying nothing was recorded and
-that the hive asks again if the new head still needs a person. A trusted
+that the hive asks again if the new head still needs a person.
+The sweep also reads `/hive decision` while a question of the
+[simple workflow](simple-workflow.md#when-a-worker-cannot-act) is open: the
+hive added `needs-human` and commented "Needs decision: workers could not move
+this". It is answered as at 085, by a comment posted after the question. A
+`needs-human` that a person added is not such a question. A trusted
 merger's `/hive decision` on a PR the hive is not asking about (not at 085 or
-070, and no verdict on the head asking a person) is not recorded either: it
+070, no verdict on the head asking a person, and no open question of the
+simple workflow) is not recorded either: it
 gets one reply saying so (none when the hive already recorded a decision
 from that comment), naming the PR's stage and what works on it now (an
 **Approve** review or `/hive approve` after a `requires_human` verdict, a

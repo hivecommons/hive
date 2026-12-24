@@ -108,11 +108,18 @@ test('the row reads differently after Let hive decide', () => {
   assert.ok(answered.includes('It stays blocked until this happens: the first &lt;outside&gt; report'));
   assert.ok(before.includes('Let hive decide') && !answered.includes('Let hive decide'));
   assert.ok(answered.includes('>Unblock<') && answered.includes('>Put on hold<'));
+  const done = issue({ stage: 'Actionable', needs_decision: true, why: 'x', answer: 'A worker says nothing is left. Close it? It said: all merged.', actions: [{ id: 'decide:close-issue', label: 'Close' }, { id: 'decide:direction', label: 'Say what is left' }] });
+  assert.ok(done.includes('A worker says nothing is left. Close it?') && done.includes('>Close<') && done.includes('>Say what is left<') && !done.includes('Let hive decide'));
   for (const fact of ['claim released', 'unblocked', 'accepted', 'approved']) {
     const moved = issue({ stage: 'Actionable', needs_decision: false, fact });
     assert.deepEqual(lit(moved), ['Actionable · ' + fact]);
     assert.ok(!moved.includes('ham-lead-act'), fact);
   }
+});
+
+test('a claim nobody works on offers Release and nothing else', () => {
+  const html = row(load(), { stage: 'Actionable', needs_decision: true, approve: 'claim:release', why: 'alice claimed this 10h ago with no PR. Release it?' });
+  assert.deepEqual([...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]), [['claim:release', 'Release']]);
 });
 
 test('the merge queue may carry one fact: the soak left or the place in the train', () => {
