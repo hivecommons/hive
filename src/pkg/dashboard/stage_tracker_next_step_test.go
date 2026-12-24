@@ -181,6 +181,20 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 		{name: "tracker with open children", edit: func(it *StageTrackerItem) {
 			it.Withheld, it.Children = &StageTrackerWithheld{Reason: withheldReasonUmbrella}, &github.IssueChildren{Total: 19, Completed: 18}
 		}, rule: delegatedecision.CannotDecideRule(nextStepTracker), says: "tracks 19 child issues and 1 are still open", column: simpleStageActionable},
+		{name: "worked on before", edit: func(it *StageTrackerItem) {
+			it.Withheld = &StageTrackerWithheld{Reason: contributorAdmissionReasonIssueChurn, Short: "churn"}
+		}, rule: delegatedecision.CannotDecideRule(nextStepRemainder), says: "say what is left, or close it", column: simpleStageActionable},
+		{name: "withheld for a person", edit: func(it *StageTrackerItem) {
+			it.Withheld = &StageTrackerWithheld{Reason: withheldReasonHumanOnly, Short: "owner-only"}
+		}, rule: delegatedecision.CannotDecideRule(nextStepWithheld), says: "only a person can do", column: simpleStageActionable},
+		{name: "waits for its author", edit: func(it *StageTrackerItem) { it.Stage = 17 },
+			rule: delegatedecision.CannotDecideRule(nextStepAuthor), says: "its author has not said", column: simpleStageActionable},
+		{name: "waits for triage", edit: func(it *StageTrackerItem) { it.Stage = 15 },
+			rule: delegatedecision.CannotDecideRule(nextStepTriage), says: "a maintainer has not accepted it", column: simpleStageActionable},
+		{name: "likely done", edit: func(it *StageTrackerItem) { it.Stage, it.Labels = 0, []string{github.LikelyDoneLabel} }, mock: &repoItemDecisionMock{issueLabels: []string{github.LikelyDoneLabel}},
+			rule: delegatedecision.CannotDecideRule(nextStepLikelyDone), says: "a merged pull request may have finished it", column: simpleStageOpen},
+		{name: "never placed", edit: func(it *StageTrackerItem) { it.Stage, it.Bucket = 0, "other" },
+			rule: delegatedecision.CannotDecideRule(nextStepUnplaced), says: "nothing has placed it", column: simpleStageOpen},
 		{name: "proposal without criteria", edit: func(it *StageTrackerItem) { it.Stage = 18 }, mock: &repoItemDecisionMock{issueTitle: "A stage ladder", issueLabels: []string{"rfc"}},
 			rule: delegatedecision.CannotDecideRule(nextStepProposal), column: simpleStageActionable},
 		{name: "proposal with acceptance criteria", edit: func(it *StageTrackerItem) { it.Stage = 18 }, mock: &repoItemDecisionMock{issueTitle: "A stage ladder", issueLabels: []string{"rfc"}, issueBody: "## Acceptance criteria\n- one owner per stage"},

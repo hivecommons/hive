@@ -28,6 +28,9 @@ import (
 // nextStepSecurityAsk replaces a move on an issue that touches security.
 const nextStepSecurityAsk = "it touches security or credentials, so read it and approve or close it yourself"
 
+// nextStepAskMaxRunes bounds text quoted from the issue or a rule in an answer.
+const nextStepAskMaxRunes = 300
+
 // nextStepClaimRetries bounds the attempts to release a claim its holder
 // renews at the same moment.
 const nextStepClaimRetries = 3
@@ -56,6 +59,15 @@ func (s *Server) nextStepRow(repoFull string, number int) (StageTrackerItem, boo
 		}
 	}
 	return StageTrackerItem{}, false
+}
+
+// nextStepRowFor is the row for a decision on in, for the decision and its
+// preview alike. A `hold` that landed since the board was built wins.
+func (s *Server) nextStepRowFor(in delegatedecision.Input) (StageTrackerItem, bool) {
+	if in.Kind != delegatedecision.KindIssue || stageTrackerHasLabel(in.Labels, delegatedecision.LabelHold) {
+		return StageTrackerItem{}, false
+	}
+	return s.nextStepRow(in.Repo, in.Number)
 }
 
 // decideNextStep decides one such issue. ok is false when the ordinary policy
@@ -123,7 +135,7 @@ func nextStepPolicyAsk(d delegatedecision.Decision) string {
 	for _, lead := range []string{"hive recommends: ", "owner action required: "} {
 		text = strings.TrimPrefix(text, lead)
 	}
-	return ghpkg.PlainOneLine(strings.TrimSuffix(text, "; owner to confirm"), 0)
+	return ghpkg.PlainOneLine(strings.TrimSuffix(text, "; owner to confirm"), nextStepAskMaxRunes)
 }
 
 func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, bodies []string, cannot func(string) nextStepDecision) (nextStepDecision, error) {
@@ -176,7 +188,7 @@ func (s *Server) decideNextStepClaim(row StageTrackerItem, in delegatedecision.I
 	}
 	for i := len(bodies) - 1; i >= 0; i-- {
 		if reason, ok := ghpkg.ParseBlockedOwnerMarker(bodies[i]); ok {
-			return cannot("the worker is waiting for you: " + ghpkg.PlainOneLine(reason, 0))
+			return cannot("the worker is waiting for you: " + ghpkg.PlainOneLine(reason, nextStepAskMaxRunes))
 		}
 	}
 	held := formatSinceWords(now.Sub(nextStepClaimSince(row)))
@@ -238,7 +250,7 @@ func nextStepAsk(row StageTrackerItem, kind string) string {
 		}
 		return "it is a tracker, not work an agent can take; file what is left as its own issue, or close or hold this one"
 	case nextStepFiltered:
-		why := ghpkg.PlainOneLine(row.BucketReason, 0)
+		why := ghpkg.PlainOneLine(row.BucketReason, nextStepAskMaxRunes)
 		if why == "" {
 			why = "its labels or its author"
 		}
@@ -247,6 +259,8 @@ func nextStepAsk(row StageTrackerItem, kind string) string {
 		return "its author has not said whether this already exists; approve it to go ahead, or close it"
 	case nextStepTriage:
 		return "a maintainer has not accepted it; approve it, or close it"
+	case nextStepRemainder:
+		return "it was worked on before and nobody has said what is left; say what is left, or close it"
 	case nextStepLikelyDone:
 		return "a merged pull request may have finished it; close it, or approve it if work is left"
 	case nextStepWithheld:
@@ -264,8 +278,8 @@ func nextStepAsk(row StageTrackerItem, kind string) string {
 // nextStepOutcome decides, acts and reports such an issue. ok is false when
 // the ordinary path answers the click.
 func (s *Server) nextStepOutcome(ctx context.Context, in delegatedecision.Input, user string) (delegatedOutcome, bool) {
-	row, asks := s.nextStepRow(in.Repo, in.Number)
-	if !asks || in.Kind != delegatedecision.KindIssue || stageTrackerHasLabel(in.Labels, delegatedecision.LabelHold) {
+	row, asks := s.nextStepRowFor(in)
+	if !asks {
 		return delegatedOutcome{}, false
 	}
 	list := s.delegatedCommentsOnce(ctx, in.Repo, in.Number)
@@ -370,8 +384,8 @@ func nextStepResult(in delegatedecision.Input, d delegatedecision.Decision) RowA
 // nextStepPlan is the preview of nextStepOutcome; ok is false when the
 // ordinary preview applies.
 func (s *Server) nextStepPlan(ctx context.Context, plan *delegatedDecisionPlan, in delegatedecision.Input, list delegatedCommentsFn) bool {
-	row, asks := s.nextStepRow(in.Repo, in.Number)
-	if !asks || in.Kind != delegatedecision.KindIssue || stageTrackerHasLabel(in.Labels, delegatedecision.LabelHold) {
+	row, asks := s.nextStepRowFor(in)
+	if !asks {
 		return false
 	}
 	d, ok, err := s.decideNextStep(ctx, row, in, list, time.Now())
