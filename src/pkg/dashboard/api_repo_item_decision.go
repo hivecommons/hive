@@ -374,19 +374,6 @@ const repoItemDirectionStatusRecorded = "direction-recorded"
 // the toast shows and the operator-action ledger books as a failure rather
 // than a no-op.
 func (s *Server) handleUnparkedIssueDirection(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user, comment string) {
-	s.recordUnparkedIssueDirection(ctx, w, repoFull, number, user, comment, false)
-}
-
-// handleUnparkedIssueApproval is Approve on an issue the board says needs a
-// person although no parking label is on it: the approval is recorded as a
-// direction, and on a blocked issue (the row offers it as "Unblock") the
-// `blocked` label comes off too, so the issue is free to be offered. A
-// direction alone lifts no label, and the issue would stay blocked.
-func (s *Server) handleUnparkedIssueApproval(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user string, blocked bool) {
-	s.recordUnparkedIssueDirection(ctx, w, repoFull, number, user, unparkedIssueApproval, blocked)
-}
-
-func (s *Server) recordUnparkedIssueDirection(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user, comment string, unblock bool) {
 	event, err := s.deps.GHClient.RecordOperatorIssueDirection(ctx, repoFull, number, user, comment)
 	var held *ghpkg.DirectionHeldError
 	switch {
@@ -407,18 +394,9 @@ func (s *Server) recordUnparkedIssueDirection(ctx context.Context, w http.Respon
 		jsonError(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	if unblock {
-		if err := s.deps.GHClient.LiftBlocked(ctx, repoFull, number); err != nil {
-			jsonError(w, fmt.Sprintf("the approval is recorded, but lifting `%s` failed: %v", ghpkg.BlockedLabel, err), http.StatusBadGateway)
-			return
-		}
-	}
-	s.audit.LogRecord(user, auditRepoItemDecisionDirection, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "decision", event.Decision, "parked", "false", "unblocked", strconv.FormatBool(unblock)), "", repoFull, number)
+	s.audit.LogRecord(user, auditRepoItemDecisionDirection, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "decision", event.Decision, "parked", "false"), "", repoFull, number)
 	result := repoItemDecisionResult(repoFull, number, rowActionTargetIssue, repoItemDecisionDirection, comment, "", ghpkg.HumanAckLabel, nil)
 	result.Outcome += " The issue was not parked, so no parking label came off; `" + ghpkg.HumanAckLabel + "` is applied."
-	if unblock {
-		result.Outcome += " `" + ghpkg.BlockedLabel + "` is lifted."
-	}
 	result.Next = "The hive offers the issue to an agent with your direction until a pull request opened after it covers the issue; nothing is merged."
 	jsonResponse(w, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: repoItemDecisionDirection, Status: repoItemDirectionStatusRecorded, Label: ghpkg.HumanAckLabel, Result: result})
 }
@@ -583,7 +561,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		// Approve, so Approve must act.
 		if errors.Is(err, ghpkg.ErrIssueNotParked) {
 			if it, ok := s.stageTrackerItemFor(repoFull, number); ok && it.Kind == "issue" && it.Simple != nil && it.Simple.NeedsDecision {
-				s.handleUnparkedIssueApproval(ctx, w, repoFull, number, user, stageTrackerHasLabel(it.Labels, ghpkg.BlockedLabel))
+				s.handleUnparkedIssueDirection(ctx, w, repoFull, number, user, unparkedIssueApproval)
 				return
 			}
 		}

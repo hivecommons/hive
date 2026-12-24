@@ -264,8 +264,8 @@ func nextStepOwnerActions(kind string) []StageTrackerSimpleAction {
 	hold := StageTrackerSimpleAction{decisionActionHold, "Put on hold"}
 	switch kind {
 	case nextStepBlocked:
-		// On a row the board shows blocked, decide:approve lifts `blocked`
-		// along with recording the approval (handleUnparkedIssueDirection).
+		// `blocked` is a parking label, so decide:approve takes it off along
+		// with recording the approval (RecordOperatorIssueDecision).
 		return []StageTrackerSimpleAction{{decisionActionApprove, "Unblock"}, hold}
 	case nextStepGate:
 		return []StageTrackerSimpleAction{{decisionActionRelease, "Release"}, closeIt}

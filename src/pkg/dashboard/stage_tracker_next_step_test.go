@@ -484,7 +484,7 @@ func TestNextStepUnblockLiftsTheLabel(t *testing.T) {
 		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
 	}
 	resp := decodeDecisionResponse(t, w.Body.Bytes())
-	if resp.Result == nil || !strings.Contains(resp.Result.Outcome, "`blocked` is lifted") {
+	if resp.Result == nil || !strings.Contains(resp.Result.Outcome, "parking labels lifted") {
 		t.Fatalf("result = %+v", resp.Result)
 	}
 	mock.mu.Lock()
