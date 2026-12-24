@@ -954,23 +954,34 @@ Hard rules:
   by this farm's own login (${SELF_LOGIN:-unknown}) — the lane hands
   author-owned rework to the owner's workers for exactly that, and a commit
   from the same identity keeps the sign-off DCO-safe under the squash. For any
-  other author, address the review asks as a PR comment or GitHub suggestion
-  and leave the author to apply it.
+  other author, address the review asks as a PR comment or GitHub suggestion,
+  leave the author to apply it, and report not_writable (below).
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
-  out of scope), say so in your exit message instead of forcing a change.
-- If the item is a pull request with nothing left to push, do not exit as a
-  silent no-op and do not close it: write ONE line to the Outcome file named
-  above and stop.
+  out of scope), report that instead of forcing a change.
+- When you can do nothing with the item, do not exit as a silent no-op: write
+  ONE line to the Outcome file named above and stop. The hive then asks the
+  owner with your sentence and stops offering the item until something changes,
+  so write that sentence for a reader who has not seen this turn.
+  For a pull request:
     superseded <owner/repo>#<n>    its change already landed through that
-                                   MERGED pull request (same base branch)
+                                   MERGED pull request (same base branch).
+                                   Check EVERY commit of the branch against the
+                                   base tip, not only the merge message; if one
+                                   is missing, it is not superseded
+    not_writable <what is owed>    it still needs a push and you may not push
+                                   to its branch
     no_work_needed <one-line why>  it needs no change at its current head
+  For an issue:
+    no_work_needed <one-line why>  nothing is left to do; name the merged pull
+                                   request that did it
+    blocked <one-line why>         the next step is a person's or is outside
+                                   this repository
   The hive verifies a superseded report itself, then closes the pull request
-  or asks the owner once; either line stops the hive offering this head to
-  another worker until the head moves.
+  or asks the owner once.
 - Do not invent evidence: if you cannot verify something, say so.
 
 When the work is delivered, or you have decided the item is not agent work,
@@ -1181,8 +1192,8 @@ scanner_turn_outcome() {
 
 # read_scanner_turn_outcome <worker id> reads the one line the scanner turn's
 # agent may leave in its outcome file and sets TURN_OUTCOME (completed,
-# superseded or no_work_needed) and TURN_OUTCOME_ARG (the superseding pull
-# request, or the reason). Anything else in the file, including `superseded`
+# superseded, no_work_needed, not_writable or blocked) and TURN_OUTCOME_ARG
+# (the superseding pull request, or the reason). Anything else in the file, including `superseded`
 # with nothing named, is an ordinary completed turn: the hub acts only on an
 # outcome it can check. Mirrors bin/scanner-worker.sh's read_turn_outcome so
 # the two scanner entrypoints report the same words.
@@ -1201,8 +1212,8 @@ read_scanner_turn_outcome() {
       TURN_OUTCOME="superseded"
       TURN_OUTCOME_ARG="${rest%% *}"
       ;;
-    no_work_needed)
-      TURN_OUTCOME="no_work_needed"
+    no_work_needed|not_writable|blocked)
+      TURN_OUTCOME="$word"
       TURN_OUTCOME_ARG="$rest"
       ;;
   esac
@@ -1641,7 +1652,7 @@ worker_once() {
       # reason — the two outcomes the hub acts on.
       case "$turn_outcome" in
         superseded) lane_claims_release "$chosen_repo" "$chosen_number" superseded "$turn_outcome_arg" ;;
-        no_work_needed) lane_claims_release "$chosen_repo" "$chosen_number" no_work_needed "" "$turn_outcome_arg" ;;
+        no_work_needed|not_writable|blocked) lane_claims_release "$chosen_repo" "$chosen_number" "$turn_outcome" "" "$turn_outcome_arg" ;;
         *) lane_claims_release "$chosen_repo" "$chosen_number" completed ;;
       esac
     fi

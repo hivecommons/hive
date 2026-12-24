@@ -1692,8 +1692,8 @@ func (h *ContributeWSHub) pruneExpiredLeases(now time.Time) int {
 	// (hivecommons/hive#13579): the relay is not coming back inside the
 	// re-adoption window, so nothing should keep hive agents off the issue.
 	for _, l := range expired {
-		if l.identity != "" && l.key != "" {
-			h.releaseClaimForLease(l.identity, l.key, claims.ReasonLeaseExpired)
+		if l.identity != "" && l.key != "" && h.releaseClaimForLeaseRevision(l.identity, l.key, claims.ReasonLeaseExpired, nil) > 0 {
+			h.simpleBookVanishedTurn(l.key, now)
 		}
 	}
 	return dropped

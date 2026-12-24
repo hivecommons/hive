@@ -221,6 +221,11 @@ When you were handed a pull request to fix (lane source `fix_ci`, `fix_review` o
 
 - **Its change already landed through another pull request** (that pull request is MERGED into the same base branch, and this branch adds nothing the base lacks): report `superseded <owner/repo>#<n>`, naming the merged pull request.
 - **It needs no change at its current head** for any other reason: report `no_work_needed <one-line reason>`.
+- **It still needs a push, and you may not push to its branch**: report `not_writable <what is owed>`.
+
+Before you report `superseded`, check every commit of the branch against the base tip. A merge message that lists a commit is not proof.
+
+An issue you can do nothing on is reported the same way: `no_work_needed <why, naming the merged pull request>` when nothing is left, or `blocked <why>` when the next step is a person's or is outside the repository.
 
 How to report: a local Clanker worker's prompt names an `Outcome file`; write that one line to it and stop. A caller of the role-work API sends the same thing on `POST /api/contribute/role-work/release` as `outcome` (`superseded` with `superseded_by`, or `no_work_needed` with `reason`).
 
