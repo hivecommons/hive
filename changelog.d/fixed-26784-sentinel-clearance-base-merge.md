@@ -1,0 +1,1 @@
+- A maintainer's sentinel clearance now survives a clean merge of the base branch that only moves the flagged change to other line numbers, so the same change is not reviewed twice; any other difference still brings the alert back (#26784).
