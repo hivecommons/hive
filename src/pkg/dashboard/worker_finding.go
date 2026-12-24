@@ -359,7 +359,9 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			v = s.simpleReworkLaneVerdict(*it, claims)
 			// On offer for its mechanical job, or a worker has it: the row is
 			// work in progress and its question waits behind the job.
-			if deferQuestion && v.parkedFix != "" && v.withheldReason != completionVerdictNeedsDecision {
+			// A person-only park is offered its conflict as before and keeps
+			// asking.
+			if deferQuestion && v.parkedFix != "" && v.withheldReason != completionVerdictNeedsDecision && !parkedPersonOnly(*it) {
 				it.ParkedFix = v.parkedFix
 			}
 		}

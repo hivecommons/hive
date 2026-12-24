@@ -5,7 +5,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/gfi"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -70,7 +73,8 @@ func (s *Server) simpleParkedFixEnabled() bool {
 // job already defeated the fixer. A conflict comes first: checks on a branch
 // that cannot merge say little. A merge train rebases its own members, and an
 // adopted pull request has its own fixer. The red-check job is
-// hub.simple_parked_fix; the conflict is offered either way.
+// hub.simple_parked_fix, and is never offered on a park that is a person's
+// alone (parkedPersonOnly); the conflict is offered either way, as before.
 func (s *Server) simpleParkedFix(it StageTrackerItem) string {
 	if !simpleParked(it) || it.AdoptedBy != 0 || it.MergeTrain != nil || !(s.hiveAuthoredReworkItem(it) || s.authorOwnedReworkItem(it)) {
 		return ""
@@ -82,10 +86,54 @@ func (s *Server) simpleParkedFix(it StageTrackerItem) string {
 	if simpleConflictsNow(it) {
 		return parkedFixRebase
 	}
-	if !s.simpleParkedFixEnabled() || !stageTrackerRedOnHead(it) {
+	if !s.simpleParkedFixEnabled() || !stageTrackerRedOnHead(it) || parkedPersonOnly(it) {
 		return ""
 	}
 	return parkedFixCI
+}
+
+// parkedPersonOnlyWords are the words in a recorded park reason that route it
+// to a person for security.
+var parkedPersonOnlyWords = []string{"security", "sentinel"}
+
+// parkedPersonOnly reports a park that is a person's alone: a security
+// hand-off (the security review returned requires_human, a sentinel flag, a
+// security-routed reason), or anything the Let hive decide policy keeps for the
+// owner (an owner-only subject, a change to the hive's own policy, needs-owner,
+// human-only). No worker pushes a red-check fix onto such a branch before the
+// person answers, and its row keeps asking. It reads only what the row carries,
+// and errs towards asking.
+func parkedPersonOnly(it StageTrackerItem) bool {
+	if it.SentinelAlert || stageTrackerHasLabel(it.Labels, delegatedecision.LabelNeedsOwner) || stageTrackerHasLabel(it.Labels, gfi.SkipHumanOnly) {
+		return true
+	}
+	texts := []string{it.Reason}
+	if d := it.DecisionNeeded; d != nil {
+		texts = append(texts, d.Question, d.Blocker, d.BlockerReason)
+	}
+	if a := it.ReviewActivity; a != nil {
+		texts = append(texts, a.Blocker, a.Caption, a.Detail)
+		if slices.ContainsFunc(a.Perspectives, func(p StageTrackerPerspective) bool {
+			return strings.EqualFold(p.Name, string(review.PerspectiveSecurity)) && strings.EqualFold(p.Verdict, string(review.VerdictRequiresHuman))
+		}) {
+			return true
+		}
+	}
+	if slices.ContainsFunc(texts, review.SecurityRequiresHumanSummary) {
+		return true
+	}
+	reason := strings.ToLower(it.Reason)
+	if slices.ContainsFunc(parkedPersonOnlyWords, func(w string) bool { return strings.Contains(reason, w) }) {
+		return true
+	}
+	in := delegatedecision.Input{Kind: delegatedecision.KindPR, Title: it.Title, Labels: it.Labels}
+	if r := strings.TrimSpace(it.Reason); r != "" {
+		in.Reasons = []string{r}
+	}
+	if d := it.DecisionNeeded; d != nil {
+		in.Question = d.Question
+	}
+	return delegatedecision.OwnerOnly(in) || delegatedecision.HivePolicyChange(in)
 }
 
 // simpleConflictsNow reads the conflict from the forge's answer and the label,

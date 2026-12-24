@@ -16753,7 +16753,7 @@
                   },
                   "simple_parked_fix": {
                     "type": "boolean",
-                    "description": "hub.simple_parked_fix: in the simple workflow, offer a pull request that waits on a person's decision to workers for its red checks alone and show its row as PR in progress with the decision deferred; the question and needs-human stay (default true, no effect in detailed mode)."
+                    "description": "hub.simple_parked_fix: in the simple workflow, offer a pull request that waits on a person's decision to workers for its red checks alone and show its row as PR in progress with the decision deferred; the question and needs-human stay, and a security hand-off or owner-only park is never offered (default true, no effect in detailed mode)."
                   },
                   "priority_items_enabled": {
                     "type": "boolean",

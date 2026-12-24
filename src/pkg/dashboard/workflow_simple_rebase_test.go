@@ -128,15 +128,32 @@ func TestParkedPullRequestIsOfferedForItsRedChecksAlone(t *testing.T) {
 		off  bool
 		job  string
 	}{
-		"the hive's own": {nil, false, parkedFixCI},
-		"an owner's":     {func(it *StageTrackerItem) { it.Author, it.AuthorKind = laneReworkAuthor, "" }, false, parkedFixCI},
-		"a security hand-off": {func(it *StageTrackerItem) {
-			it.Reason = "reviewer-verdict:requires_human: security review routed to a person"
-		}, false, parkedFixCI},
+		"the hive's own":                {nil, false, parkedFixCI},
+		"an owner's":                    {func(it *StageTrackerItem) { it.Author, it.AuthorKind = laneReworkAuthor, "" }, false, parkedFixCI},
 		"conflicting too: rebase first": {func(it *StageTrackerItem) { it.ConflictsWithBase = true }, false, parkedFixRebase},
-		"the setting is off":            {nil, true, ""},
-		"green":                         {func(it *StageTrackerItem) { it.CIActivity = &StageTrackerActivity{Head: it.Head, State: "passing"} }, false, ""},
-		"red on an older head":          {func(it *StageTrackerItem) { it.CIActivity.Head = "older" }, false, ""},
+		// A person's alone: no red-check job before the person answers.
+		"a security hand-off in the reason": {func(it *StageTrackerItem) {
+			it.Reason = "reviewer-verdict:requires_human: security review routed to a person"
+		}, false, ""},
+		"the security review requires a person": {func(it *StageTrackerItem) {
+			it.ReviewActivity.Perspectives = []StageTrackerPerspective{{Name: "correctness", Verdict: "approve"}, {Name: "security", Verdict: "requires_human"}}
+		}, false, ""},
+		"a security requires-human summary": {func(it *StageTrackerItem) {
+			it.DecisionNeeded.Blocker = "security requires human: a person signs off the new egress"
+		}, false, ""},
+		"a sentinel notice":    {func(it *StageTrackerItem) { it.SentinelAlert, it.SentinelNotice = true, true }, false, ""},
+		"needs-owner":          {func(it *StageTrackerItem) { it.Labels = append(it.Labels, "needs-owner") }, false, ""},
+		"human-only":           {func(it *StageTrackerItem) { it.Labels = append(it.Labels, "human-only") }, false, ""},
+		"an owner-only reason": {func(it *StageTrackerItem) { it.Reason = "GITHUB_TOKEN lacks packages:write" }, false, ""},
+		"another perspective asks a person": {func(it *StageTrackerItem) {
+			it.ReviewActivity.Perspectives = []StageTrackerPerspective{{Name: "correctness", Verdict: "requires_human"}, {Name: "security", Verdict: "approve"}}
+		}, false, parkedFixCI},
+		"security-routed and conflicting: the rebase as before": {func(it *StageTrackerItem) {
+			it.Reason, it.ConflictsWithBase = "reviewer-verdict:requires_human: security review routed to a person", true
+		}, false, parkedFixRebase},
+		"the setting is off":   {nil, true, ""},
+		"green":                {func(it *StageTrackerItem) { it.CIActivity = &StageTrackerActivity{Head: it.Head, State: "passing"} }, false, ""},
+		"red on an older head": {func(it *StageTrackerItem) { it.CIActivity.Head = "older" }, false, ""},
 		"only an ignorable check": {func(it *StageTrackerItem) {
 			it.CIActivity.State, it.CIActivity.ChecksFailing = "unknown", []string{"tide"}
 		}, false, ""},
@@ -236,6 +253,18 @@ func TestParkedRedRowDefersItsQuestionAndAsksItAgain(t *testing.T) {
 	s.deps.Config.Hub.SimpleParkedFix = &off
 	asks("the setting is off", red)
 	s.deps.Config.Hub.SimpleParkedFix = nil
+	// A security hand-off keeps asking, red or in conflict; the conflict is
+	// still offered, as it was before.
+	security := func(it *StageTrackerItem) {
+		it.Repo, it.Number, it.Author, it.AuthorKind = red.Repo, red.Number, "owner", ""
+		it.ReviewActivity.Perspectives = []StageTrackerPerspective{{Name: "security", Verdict: "requires_human"}}
+	}
+	asks("a security hand-off, red", parkedRed(security))
+	conflicting := parkedRed(func(it *StageTrackerItem) { security(it); it.ConflictsWithBase, it.baseConflict = true, true })
+	asks("a security hand-off, conflicting", conflicting)
+	if v := s.simpleReworkLaneVerdict(conflicting, s.clankerLaneClaims()); !v.admitted || v.parkedFix != parkedFixRebase {
+		t.Fatalf("security hand-off in conflict: verdict = %+v, want the rebase offered as before", v)
+	}
 	asks("a fork nobody here can push", parkedRed(func(it *StageTrackerItem) {
 		it.Repo, it.Number, it.Author, it.AuthorKind, it.FromFork = red.Repo, red.Number, "owner", "", true
 	}))
