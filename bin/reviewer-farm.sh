@@ -85,7 +85,10 @@
 #   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60):
 #                                   the wait after a pass that took nothing or
 #                                   whose turn failed; a delivered turn reads
-#                                   the lane again at once
+#                                   the lane again at once. When the hive
+#                                   shares reviews round-robin and this is not
+#                                   shorter than its turn bound, the hive's
+#                                   rotation.retry_after_s is used instead
 #   HIVE_REVIEWER_FARM_CLAIM_TTL    local claim expiry seconds (default 1800)
 #   HIVE_REVIEWER_FARM_INSTANCE_HOST machine name folded into the hub claim's
 #                                   instance id (default: $HOSTNAME / hostname).
@@ -699,9 +702,18 @@ farm_source_rows() {
 # (hivecommons/hive#25953: 16 of 33 workers idle beside 12 unreviewed PRs).
 # Each lane row carries repo, number, head_sha, title, url, author and the
 # claim record (claimed_by / claim_expires_at) reviewable_rows reads.
+#
+# The reviewer listing also sends this worker's hub claim instance, so the
+# hive counts the worker as idle and waiting when it shares reviews
+# round-robin across reviewer logins (hivecommons/hive#26271). It is sent only
+# here, on the idle poll for new work: worker_once lists before it claims, and
+# a worker holding a claim never lists. No `sources` is sent: the reviewer
+# lane does not read it.
 queue_json() {
   if [[ -z "${HIVE_REVIEWER_FARM_QUEUE_FILE:-}" && "$ROLE" == "reviewer" ]]; then
-    auth_curl "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$QUEUE_LIMIT"
+    local ask=""
+    [[ -n "${LANE_CLAIMS_INSTANCE:-}" ]] && ask="&instance=$LANE_CLAIMS_INSTANCE"
+    auth_curl "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$QUEUE_LIMIT$ask"
     return
   fi
   if [[ -n "${HIVE_REVIEWER_FARM_QUEUE_FILE:-}" ]]; then
@@ -1378,9 +1390,29 @@ release_stale_claims() {
   done
 }
 
+# rotation_poll_sec <lane json> prints how long to sleep before the next idle
+# poll. It is POLL_SEC, except when the hive shares reviews round-robin across
+# reviewer logins (hivecommons/hive#26271) and POLL_SEC would outlive the
+# hive's turn bound: an idle worker counts as waiting for its login's turn
+# only for that bound after a listing, so the worker then polls at the hive's
+# own retry hint (`rotation.retry_after_s`) instead of never being waited for.
+# The same rule as bin/scanner-worker.sh.
+rotation_poll_sec() {
+  local hint bound retry
+  hint="$(printf '%s' "$1" | jq -r 'if (.rotation.waiting // false) then "\(.rotation.turn_pass_after_s // 0) \(.rotation.retry_after_s // 0)" else "0 0" end' 2>/dev/null || printf '0 0')"
+  bound="${hint%% *}"
+  retry="${hint##* }"
+  if [[ "$POLL_SEC" =~ ^[0-9]+$ && "$bound" =~ ^[1-9][0-9]*$ && "$retry" =~ ^[1-9][0-9]*$ ]] && (( POLL_SEC >= bound )); then
+    printf '%s\n' "$retry"
+  else
+    printf '%s\n' "$POLL_SEC"
+  fi
+}
+
 worker_once() {
   local id="$1" wid="worker-$1"
   TURN_FINISHED=0
+  NEXT_POLL_SEC="$POLL_SEC"
   if ! gate_check; then
     log "$wid refused: $GATE_REASON"
     return 0
@@ -1389,6 +1421,12 @@ worker_once() {
   if ! queue="$(queue_json 2>/dev/null)"; then
     log "$wid could not read the $LANE_NOUN"
     return 1
+  fi
+  if [[ "$ROLE" == "reviewer" ]]; then
+    NEXT_POLL_SEC="$(rotation_poll_sec "$queue")"
+    if [[ "$NEXT_POLL_SEC" != "$POLL_SEC" ]]; then
+      log "$wid next idle poll in ${NEXT_POLL_SEC}s (the hive's turn retry hint; POLL_SEC ${POLL_SEC}s is not shorter than its turn bound)"
+    fi
   fi
   "$BIN_DIR/reviewer-claim.sh" prune "$CLAIM_TTL" || true
 
@@ -1917,7 +1955,7 @@ run_worker() {
       log "worker $id finished a turn; reading the lane again without waiting"
       continue
     fi
-    nap "$POLL_SEC"
+    nap "${NEXT_POLL_SEC:-$POLL_SEC}"
   done
 }
 
