@@ -5959,6 +5959,7 @@ function acquireRelayPidRecordLock() {
     } catch (e) {
       if (e.code !== 'EEXIST') return false;
     }
+    if (Date.now() >= deadline) return false;
     let holder = NaN;
     let heldSince = 0;
     try {
@@ -5977,11 +5978,6 @@ function acquireRelayPidRecordLock() {
       stealRelayPidRecordLock();
       continue;
     }
-    // Only waiting out a live, fresh holder is budgeted, so a slow first
-    // inspection must not strand a dead or wedged holder's lock past the
-    // wait that holder was owed: past waitMs the claimer gives up on the
-    // guarded replace rather than block its start.
-    if (Date.now() >= deadline) return false;
     sleepMs(relayPidLockTimings.pollMs);
   }
 }
