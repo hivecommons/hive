@@ -18,6 +18,9 @@ type ReworkRequeue struct {
 	// that check — it was spent on relays that could never have pushed — so
 	// it does not hold the PR back: the next take starts the count over.
 	PushChecked bool `json:"push_checked,omitempty"`
+	// DroppedAt is when the fix queue last dropped a hand-out of Head before
+	// any worker was assigned to it. Such a hand-out is not in Count.
+	DroppedAt time.Time `json:"dropped_at,omitzero"`
 }
 
 // SetReworkRequeue stores key's rework requeue budget; the zero value clears
@@ -30,7 +33,7 @@ func (s *Store) SetReworkRequeue(key string, rq ReworkRequeue) bool {
 	if !ok {
 		return false
 	}
-	if cur := r.ReworkRequeue; cur.Head == rq.Head && cur.Count == rq.Count && cur.At.Equal(rq.At) && cur.PushChecked == rq.PushChecked {
+	if cur := r.ReworkRequeue; cur.Head == rq.Head && cur.Count == rq.Count && cur.At.Equal(rq.At) && cur.PushChecked == rq.PushChecked && cur.DroppedAt.Equal(rq.DroppedAt) {
 		return true
 	}
 	r.ReworkRequeue = rq
