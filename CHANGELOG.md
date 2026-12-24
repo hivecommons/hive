@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.412.0)
+
+### Added
+
+- The hub can now recommend which spoke should take a repo: `POST /api/route` (hub admin) ranks the fleet's spokes by charter match, org coverage, repo overlap, provider headroom, GitHub App budget pressure and heartbeat freshness, gives the reasons for each, and answers `unassigned` when no spoke fits clearly. It refuses to recommend a repo another spoke already claims unless the request sets `allow_shared`, and it never writes spoke config ([#26148](https://github.com/hivecommons/hive/issues/26148)).
+
+### Fixed
+
+- A pending commit status that only waits for a maintainer's `/ok-to-test` no longer counts as a running check when the repository does not require it, so a reviewed, green pull request moves on from 060 to the stage that names the person's step (#26842).
+
 ## 2026-12-24 (v6.411.2)
 
 ### Fixed
