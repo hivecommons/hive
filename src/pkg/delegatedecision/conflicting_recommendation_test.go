@@ -69,7 +69,6 @@ func TestFactsNameConflictAndClosedPRs(t *testing.T) {
 	if want := "the recommended option names #642, #706, which are closed"; closed != want {
 		t.Errorf("closed-PR fact = %q, want %q (the plural verb)", closed, want)
 	}
-	in.RecommendedOptionClosedPRs = []int{642}
 	// Without a conflict neither fact appears.
 	in.ConflictingRecommendation, in.RecommendedOptionClosedPRs = "", nil
 	for _, f := range in.Facts() {
