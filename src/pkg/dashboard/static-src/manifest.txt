@@ -133,6 +133,7 @@ js/actor-card.js
 js/tracker-motion.js
 js/tracker-filter.js
 js/tracker-filter-state.js
+js/tracker-pr-group.js
 js/nav-count-delta.js
 js/tracker-preparation.js
 js/tracker-sort-progress.js

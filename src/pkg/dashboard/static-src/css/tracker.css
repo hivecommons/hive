@@ -1567,6 +1567,12 @@
       #activity-monitor-panel { padding-left: 0; }
       #activity-monitor-section .ham-row > .ham-row-tools, #activity-monitor-section .ham-sub > .ham-row-tools { left: auto; right: 0; top: 0; width: auto; flex-direction: row; align-items: flex-start; gap: var(--sp-4); z-index: 1; }
       #activity-monitor-section .ham-row > .ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head { padding-right: calc(2 * var(--tap-target) + var(--sp-4) + var(--sp-4)); min-height: var(--tap-target); }
+      /* Pull request group: the issue's tools are in its line, not over it. */
+      #activity-monitor-section .ham-pr-group-issue > .ham-row-head.ham-row-head { padding-right: 0; min-height: 0; }
+      #activity-monitor-section .ham-pr-group .ham-train-chip > .ham-pr-ref { display: inline-flex; flex: 0 0 auto; }
+      #activity-monitor-section .ham-pr-group > .ham-train-head > .ham-train-chip { flex-wrap: wrap; white-space: normal; }
+      #activity-monitor-section .ham-pr-group > .ham-strip-row { overflow: visible; }
+      #activity-monitor-section .ham-pr-group-marks { flex: 0 1 auto; justify-content: flex-start; }
       /* The decision popover's "More ⋯" (and its sibling verbs) is a sheet
          on a phone, hosted outside the section: tap-sized and 8px apart. */
       .ham-decision-acts { gap: var(--sp-4); }
@@ -1823,3 +1829,28 @@
     .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
     .ham-simple-toast-more { font-size: var(--fs-xs); }
     .ham-simple-toast-more > summary { cursor: pointer; }
+    /* Pull request group (tracker-pr-group.js): the merge train's own header
+       pill and rail, inside one row. The rail runs in the row's left inset,
+       from the pill past the chevrons to the last issue. In a merge train the
+       group is one member, so its content moves in once more and the train's
+       dot stands beside its header line. */
+    .ham-row.ham-pr-group { --ham-pr-group-inset: var(--sp-5); --ham-pr-group-rail: calc(var(--sp-2) + 2px - var(--sp-5)); padding-left: calc(var(--ham-tab-w) + var(--ham-pr-group-inset)); }
+    .ham-row.ham-pr-group.ham-train { --ham-pr-group-inset: calc(2 * var(--sp-5)); }
+    .ham-row.ham-pr-group.ham-train::after { top: calc(var(--sp-4) + var(--sp-2)); }
+    .ham-row.ham-pr-group.ham-train-last::before { bottom: auto; height: calc(var(--sp-4) + var(--sp-3)); }
+    .ham-pr-group > .ham-train-head { align-items: center; margin-top: 0; padding: 0; font-size: var(--fs-sm); }
+    .ham-pr-group > .ham-train-head .ham-pr-ref { font-size: inherit; color: inherit; vertical-align: bottom; }
+    .ham-pr-group > .ham-strip-row { position: relative; }
+    .ham-pr-group > .ham-train-head::before, .ham-pr-group > .ham-strip-row::before, .ham-pr-group-issue::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
+    .ham-pr-group > .ham-train-head::before { top: 50%; }
+    .ham-pr-group-issue::before { top: 0; bottom: 0; }
+    .ham-pr-group-issue:last-child::before { bottom: 50%; }
+    .ham-pr-group-issue::after { content: ''; position: absolute; left: calc(var(--ham-pr-group-rail) - 3px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent, var(--line-strong)); }
+    .ham-pr-group-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
+    .ham-pr-group-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-1) 0; }
+    .ham-pr-group-issue > .ham-row-tools { display: contents; }
+    .ham-pr-group-issue > .ham-row-head { flex: 1 1 0; align-items: center; gap: var(--sp-2); }
+    .ham-pr-group-issue > .ham-row-tools > :is(.ham-sel, .ham-kebab) { order: 1; }
+    .ham-pr-group-issue > .ham-notes { order: 2; flex: 1 1 100%; }
+    .ham-pr-group-marks { flex: 0 0 auto; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-left: auto; }
+    .ham-star.ham-star-sign { display: inline-flex; align-items: center; justify-content: center; opacity: 1; color: var(--amber); cursor: default; }
