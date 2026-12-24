@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.395.1)
+
+### Fixed
+
+- The operator line-status table in `src/docs/roadmap.md` matches the release configuration again after the v6 re-cut (it still told operators `stable` followed v5, that v4 had a future EOL window, and that v6 published `edge`), and a new default-branch CI check now asserts both roadmap tables against `.github/release-lines.yml` and docker.yml's channel rows, so the next release-line cut that forgets the docs fails red instead of shipping stale guidance ([#26017](https://github.com/hivecommons/hive/issues/26017)).
+
+## 2026-12-23 (v6.395.0)
+
+### Added
+
+- ntfy escalation notifications now carry a button that opens the pull request or dashboard page where you act, and agent-pause and budget pages link to the dashboard when its public address is configured ([#26030](https://github.com/hivecommons/hive/issues/26030)).
+
+### Fixed
+
+- Spoke-managed release-channel upgrades now roll onto the target's immutable per-SHA image instead of the moving channel tag ([#26212](https://github.com/hivecommons/hive/issues/26212)). A roll on `:candidate` re-resolved the tag on every kubelet retry, so when CI republished the tag faster than the ~6-minute image pull, a container-start timeout sent the pod back to a full re-pull of a different digest and the rollout never converged — four outages on one spoke in 24h, two livelocked 50-70 minutes. Pinning the roll keeps every retry on the same manifest (cached layers, cheap start retries), converges the rollout regardless of tag churn, and stays one roll per upgrade: the hub leaves the pin alone until the next upgrade patches SHA → SHA.
+
 ## 2026-12-23 (v6.394.0)
 
 ### Added

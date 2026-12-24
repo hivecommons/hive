@@ -407,9 +407,16 @@ func redactedIf(s string) string {
 
 // CreatePRRequest is the body of POST /v1/pulls.
 type CreatePRRequest struct {
-	Repo  string `json:"repo"`
-	Head  string `json:"head"`
-	Base  string `json:"base"`
+	Repo string `json:"repo"`
+	Head string `json:"head"`
+	Base string `json:"base"`
+	// Agent names the hive agent the pull request is opened for
+	// (hivecommons/hive#26375), so the host's per-repo open-PRs gate can
+	// compare it with what the hive itself recorded about that agent —
+	// a workflow hand-off, a claim's holder. Additive and optional: an
+	// older runtime omits it and the host treats the create as before,
+	// agentless.
+	Agent string `json:"agent,omitempty"`
 	Title string `json:"title"`
 	Body  string `json:"body,omitempty"`
 }

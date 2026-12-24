@@ -1245,6 +1245,12 @@ func TestGitHubRateLimitStormLogsWithoutFleetReport(t *testing.T) {
 		// WARNed once per tick until the reset and self-reported as
 		// unclassified_error_repeated.
 		{26461, "fork-pr automation sweep failed", []any{"error", `listing open PRs for hivecommons/spektacular: Get "https://api.github.com/repos/hivecommons/spektacular/pulls?per_page=100&state=open": github pacing: request refused below the GitHub API critical reserve (caller hive, 249 core calls left, critical 250, reset in 4s)`, "cause", "tick"}},
+		// hivecommons/hive#26600: the transport itself WARNs once per caller
+		// per minute while the core budget sits below github.api_critical
+		// (logShedOnce in apibudget_reserve.go) — the same stand-down whose
+		// refusal string #26218 classified. The shed notice stayed
+		// unclassified and self-reported on a hive that already had #26240.
+		{26600, "github api budget below the critical reserve: only enumeration may spend until the reset", []any{"caller", "reserve:dashboard:stage-tracker", "path", "/repos/projectbluefin/utah/issues/23808", "remaining", 249, "critical", 250, "reset_in", 24 * time.Second}},
 	}
 	for _, tc := range cases {
 		logger, seen, out := newFeed(t)
