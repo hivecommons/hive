@@ -435,10 +435,14 @@ checks = {
     "broker forwards the hand-off to the relay on loopback": broker_cm["HIVE_BROKER_RELAY_URL"] == "http://127.0.0.1:8388",
     "broker config holds no credential value": not [k for k in broker_cm if k.endswith(("_TOKEN", "_KEY")) and not k.endswith("_FILE")],
     "task policy is default deny both ways": task_np["policyTypes"] == ["Ingress", "Egress"] and task_np["ingress"] == [],
+    # relay-broker / relay-task, not the reviewer split's bare broker / task:
+    # in a shared namespace the reviewer's task pods must not match these
+    # selectors, or model-written code with a read-only broker could use this
+    # relay's write routes (hivecommons/hive#26382 review).
     "task egress peers are the broker and cluster DNS only": len(peers) == 2 and len(dns) == 1 and len(pods) == 1
-        and pods[0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "broker",
+        and pods[0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "relay-broker",
     "broker accepts task pods only": len(broker_np["ingress"]) == 1 and len(broker_np["ingress"][0]["from"]) == 1
-        and broker_np["ingress"][0]["from"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "task",
+        and broker_np["ingress"][0]["from"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "relay-task",
     "broker egress covers the hive, GitHub and model ports": sorted(
         p["port"] for r in broker_np["egress"] for p in r["ports"] if "ipBlock" in r["to"][0]) == [443, 3001, 4000],
 }
