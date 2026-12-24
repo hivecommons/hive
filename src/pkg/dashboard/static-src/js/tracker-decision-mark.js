@@ -76,6 +76,9 @@
     // What a drawn row says: the lit chevron's place in its strip and its
     // words. '' when the row has no strip.
     function stageTrackerDecisionSignature(node) {
+      // An issue under its pull request (tracker-pr-group.js) has no strip: it
+      // changes when its own question goes away.
+      if (node.classList.contains('ham-pr-group-issue')) return node.getAttribute('data-ham-own') === null ? 'rides|' : 'asks|';
       const strip = node.querySelector(':scope > .ham-strip-row');
       if (!strip) return '';
       // A PR chevron that only waits on a running CI or Review track is

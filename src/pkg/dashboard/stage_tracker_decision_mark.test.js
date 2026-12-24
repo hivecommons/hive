@@ -408,3 +408,33 @@ test('a released claim animates until the row leaves Claimed; a claim that came 
   assert.equal(failed.moving(key), false, 'a refusal stops it');
   assert.equal(results[0].ok, false);
 });
+
+// Issues fixed by one pull request (tracker-pr-group.js): the pull request's
+// strip is the one that animates, and an issue animates only its own question.
+test('in a pull request group a decision on the pull request animates the heading alone', () => {
+  const app = load();
+  Object.assign(app, { stageTrackerRowSet: items => items.filter(it => it.kind === 'issue').map(item => ({ item, members: [item] })), stageTrackerItemStarred: () => false, stageTrackerPRKey: () => KEY });
+  vm.runInContext(src('tracker-pr-group'), app);
+  const issue = (number, own) => ({ repo: PR.repo, kind: 'issue', number, title: '', stage: 40, linked_prs: [{ number: 7 }], simple: Object.assign({}, PR.simple, { needs_decision: false, pr: 7 }, own) });
+  const mine = { own: true, needs_decision: true, approve: 'decide:approve' };
+  const draw = issues => {
+    const items = [PR].concat(issues);
+    app._stageTracker = { items };
+    const { rows, units } = app.stageTrackerPRGroupFold(issues, app.stageTrackerPRGroups(items));
+    const row = app.stageTrackerPRGroupRow(units.get(app.stageTrackerItemKey(rows[0])), rows[0], [], { nowMs: app.clock.now, items });
+    const node = parse(row.html.trim());
+    node.setAttribute('data-ham-key', row.key);
+    app.panel.children = [];
+    app.panel.appendChild(node);
+    app.stageTrackerPendingSync(app.panel);
+  };
+  const captions = () => app.panel.querySelectorAll('.cue-acting-cap').map(c => c.parentNode.className.split(' ')[0]);
+  draw([issue(3), issue(4, mine)]);
+  // Pressed from the issue's menu: both keys are marked, one strip animates.
+  app.stageTrackerDecisionMark('decide:delegate', [KEY, 'acme/api/issue#3'], 'Hive deciding…');
+  assert.deepEqual(captions(), ['ham-seg']);
+  app.stageTrackerDecisionMark('decide:delegate', ['acme/api/issue#4'], 'Hive deciding…');
+  assert.deepEqual(captions(), ['ham-seg', 'ham-pr-group-marks']);
+  draw([issue(3), issue(4)]);
+  assert.deepEqual(captions(), ['ham-seg'], 'the issue stops when its question is gone');
+});
