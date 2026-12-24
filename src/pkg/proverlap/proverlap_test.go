@@ -314,3 +314,136 @@ func TestAnalyzeReadyMemberAlwaysFronts(t *testing.T) {
 		}
 	}
 }
+
+// OrdinaryAfter is the starvation guard among a train's not-ready members
+// (hivecommons/hive#26260): one ordinary member follows every ordinaryAfter
+// priority ones, so an ordinary member still reaches the front of its train
+// instead of waiting behind every priority item, while the ready members
+// keep their lead whatever the guard says.
+func TestAnalyzeOrdinaryAfterStarvationGuard(t *testing.T) {
+	t0 := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	heads := []Head{
+		head(1, "v6", known("a.go", LineRange{10, 20})),
+		head(2, "v6", known("a.go", LineRange{12, 14})),
+		head(3, "v6", known("a.go", LineRange{11, 13})),
+		head(4, "v6", known("a.go", LineRange{15, 16})),
+		head(5, "v6", known("a.go", LineRange{10, 12})),
+	}
+	standing := func(n int) Standing {
+		if n == 1 {
+			// The one ready member: it fronts whatever the guard says.
+			return Standing{Ready: true, CreatedAt: t0.Add(5 * time.Hour)}
+		}
+		if n == 5 {
+			// The ordinary member, the newest of all: a plain sort puts it
+			// behind every priority member.
+			return Standing{CreatedAt: t0.Add(4*time.Hour + 30*time.Minute)}
+		}
+		return Standing{Priority: 1, CreatedAt: t0.Add(time.Duration(n) * time.Hour)}
+	}
+	plain := Analyze(heads, Options{AdjacentLines: 0, Standing: standing})
+	if want := []int{1, 2, 3, 4, 5}; !reflect.DeepEqual(plain.Trains[0].Members, want) {
+		t.Fatalf("order without the guard = %v, want %v (ready, priority oldest first, ordinary last)", plain.Trains[0].Members, want)
+	}
+	guarded := Analyze(heads, Options{AdjacentLines: 0, Standing: standing, OrdinaryAfter: 2})
+	if want := []int{1, 2, 3, 5, 4}; !reflect.DeepEqual(guarded.Trains[0].Members, want) {
+		t.Fatalf("order with ordinary_after 2 = %v, want %v (ready, then one ordinary after every two priority)", guarded.Trains[0].Members, want)
+	}
+	// The seats follow the guarded order, not the plain sort's.
+	if seat := guarded.PRs[5].Train; seat == nil || seat.Position != 4 || seat.Size != 5 {
+		t.Fatalf("#5 seat = %+v, want position 4 of 5", seat)
+	}
+	// Zero keeps the plain sort: every priority member first.
+	zero := Analyze(heads, Options{AdjacentLines: 0, Standing: standing, OrdinaryAfter: 0})
+	if !reflect.DeepEqual(zero.Trains[0].Members, plain.Trains[0].Members) {
+		t.Fatalf("order with ordinary_after 0 = %v, want the plain order %v", zero.Trains[0].Members, plain.Trains[0].Members)
+	}
+}
+
+// A trial merge's answer replaces the prediction: a measured conflict is
+// the strongest level, a measured clean merge lowers the relation to
+// same-file, and Pair.Measured says which is which. The measured levels
+// order and group a train exactly as the predicted ones do.
+func TestAnalyzeTrialMergeLevels(t *testing.T) {
+	heads := []Head{
+		head(1, "v6", known("a.go", LineRange{10, 20})),
+		head(2, "v6", known("a.go", LineRange{12, 14})),
+		head(3, "v6", known("a.go", LineRange{400, 410})),
+	}
+	measured := map[[2]int]bool{} // true = conflict, present = measured
+	opts := Options{AdjacentLines: 0, TrialMerge: func(a, b int) (bool, bool) {
+		if a > b {
+			a, b = b, a
+		}
+		conflict, ok := measured[[2]int{a, b}]
+		return conflict, ok
+	}}
+	report := Analyze(heads, opts)
+	pair := func(a, b int) Pair {
+		for _, p := range report.PRs[a].Overlaps {
+			if p.With == b {
+				return p
+			}
+		}
+		t.Fatalf("#%d has no relation with #%d", a, b)
+		return Pair{}
+	}
+	// Nothing measured: the predictions stand, unflagged.
+	if p := pair(1, 2); p.Level != LevelLines || p.Measured {
+		t.Fatalf("unmeasured pair = %+v, want same-lines estimated", p)
+	}
+	// A measured conflict upgrades the pair and still forces the rebase.
+	measured[[2]int{1, 2}] = true
+	report = Analyze(heads, opts)
+	if p := pair(1, 2); p.Level != LevelConflict || !p.Measured || p.LevelFiles != len(p.Files) {
+		t.Fatalf("conflicting pair = %+v, want conflict measured with the verdict behind every file", p)
+	}
+	if got := report.PRs[2].RebaseAfter; !reflect.DeepEqual(got, []int{1}) {
+		t.Fatalf("#2 rebase_after = %v, want [1]", got)
+	}
+	if got := report.PRs[1].ForcesRebaseOf; !reflect.DeepEqual(got, []int{2}) {
+		t.Fatalf("#1 forces_rebase_of = %v, want [2]", got)
+	}
+	if train := report.Trains[0]; len(train.Members) != 2 || train.Consolidation.SameLinePairs != 1 {
+		t.Fatalf("train = %+v, want #1 and #2 grouped with the conflict counted as same lines", train)
+	}
+	// A measured clean merge lowers the same pair to same-file: the exact
+	// answer says only a branch update is needed, and the train dissolves.
+	measured[[2]int{1, 2}] = false
+	report = Analyze(heads, opts)
+	if p := pair(1, 2); p.Level != LevelFile || !p.Measured {
+		t.Fatalf("clean pair = %+v, want same-file measured", p)
+	}
+	if len(report.Trains) != 0 || report.PRs[1].Train != nil {
+		t.Fatalf("trains = %+v, want none: git merges both", report.Trains)
+	}
+	if got := report.PRs[2].RebaseAfter; len(got) != 0 {
+		t.Fatalf("#2 rebase_after = %v, want none behind a clean merge", got)
+	}
+}
+
+// TrainTrial fills the train's consolidation signal: clean, conflict, or
+// not-run when no trial of that train was made.
+func TestAnalyzeTrainTrial(t *testing.T) {
+	heads := []Head{
+		head(1, "v6", known("a.go", LineRange{10, 20})),
+		head(2, "v6", known("a.go", LineRange{12, 14})),
+	}
+	opts := Options{AdjacentLines: 0}
+	if c := Analyze(heads, opts).Trains[0].Consolidation; c.TrialMerge != TrialMergeNotRun {
+		t.Fatalf("trial merge = %q, want not-run without a hook", c.TrialMerge)
+	}
+	opts.TrainTrial = func(members []int) (bool, bool) {
+		if !reflect.DeepEqual(members, []int{1, 2}) {
+			t.Fatalf("train trial members = %v, want [1 2]", members)
+		}
+		return false, true
+	}
+	if c := Analyze(heads, opts).Trains[0].Consolidation; c.TrialMerge != TrialMergeClean {
+		t.Fatalf("trial merge = %q, want clean", c.TrialMerge)
+	}
+	opts.TrainTrial = func([]int) (bool, bool) { return true, true }
+	if c := Analyze(heads, opts).Trains[0].Consolidation; c.TrialMerge != TrialMergeConflict {
+		t.Fatalf("trial merge = %q, want conflict", c.TrialMerge)
+	}
+}

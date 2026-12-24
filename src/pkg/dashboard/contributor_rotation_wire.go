@@ -32,6 +32,10 @@ const (
 	// rotationSourceRework is the rotation's one name for PR work, whichever
 	// lane source listed it (fix_ci, fix_review, rework_author_owned).
 	rotationSourceRework = "rework"
+	// rotationSourceReview is the rotation's name for a head on the reviewer
+	// lane (hivecommons/hive#26271). It is not rework: no contributor is
+	// preferred for it.
+	rotationSourceReview = "review"
 	// rotationAsksPerTurn is how many times an idle worker should ask within
 	// one turn bound, so a turn kept for it is taken well inside the bound:
 	// the retry hint is the bound divided by this.
@@ -514,6 +518,29 @@ func laneRotationSources(raw string) []string {
 // rotation block of the page. A listing without an instance is not an ask:
 // the hive cannot tell that worker's polls from its login's others.
 func (s *Server) laneRotationAsk(role, login, instance, sources string, now time.Time) *clankerRoleWorkRotation {
+	return s.laneRotationAskFor(role, login, instance, laneRotationSources(sources), nil, now)
+}
+
+// laneReviewRotationAsk is laneRotationAsk for the reviewer lane
+// (hivecommons/hive#26271). The worker waits only for heads in repositories
+// the login's review.external_verdicts grant covers, so a login with no grant
+// for a repository is never kept a turn on that repository's heads. A
+// reviewer worker takes every source: the `sources` parameter is not read.
+func (s *Server) laneReviewRotationAsk(role, login, instance string, now time.Time) *clankerRoleWorkRotation {
+	cfg := s.laneConfig()
+	granted := func(repo string) bool {
+		if cfg == nil {
+			return false
+		}
+		ok, _ := cfg.Review.ExternalVerdicts.Allowed(login, repo, cfg.ManagedRepos())
+		return ok
+	}
+	return s.laneRotationAskFor(role, login, instance, nil, granted, now)
+}
+
+// laneRotationAskFor is the shared body of the two asks. sources nil means
+// every lane source; repo nil means every repository.
+func (s *Server) laneRotationAskFor(role, login, instance string, sources []string, repo func(string) bool, now time.Time) *clankerRoleWorkRotation {
 	cfg, on := s.rotationConfig()
 	if !on {
 		return nil
@@ -533,7 +560,7 @@ func (s *Server) laneRotationAsk(role, login, instance, sources string, now time
 			// max_runners: not an idle worker that could take anything.
 			rot.Forget(role, worker)
 		} else {
-			rot.Ask(rotationAsk{Role: role, Worker: worker, Login: login, Sources: laneRotationSources(sources), Polls: true}, now)
+			rot.Ask(rotationAsk{Role: role, Worker: worker, Login: login, Sources: sources, Repo: repo, Polls: true}, now)
 			out.Waiting = true
 		}
 	}
@@ -597,6 +624,20 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 	}
 	// A claim names only the pull request: a star is what can mark it here.
 	return s.rotationReworkItem(role, repo, number, author, since, s.rotationPriorityItem(prio, repo, number, nil, false))
+}
+
+// laneReviewRotationItem is a reviewer-lane head as the rotation reads it
+// (hivecommons/hive#26271). It names NO preferred contributor: continuity
+// keeps rework for a pull request's author, and a review must never be kept
+// for the author. A claim names only the pull request, so a star is what can
+// mark it urgent here, as in laneRotationItem.
+func (s *Server) laneReviewRotationItem(repo string, number int) rotationItem {
+	return rotationItem{
+		Key:    fixqueue.Key(repo, number),
+		Repo:   repo,
+		Source: rotationSourceReview,
+		Urgent: s.rotationPriorityItem(s.priorityClassifier(), repo, number, nil, false),
+	}
 }
 
 // laneRotationVerdict asks whether login may claim an issue-lane item now.

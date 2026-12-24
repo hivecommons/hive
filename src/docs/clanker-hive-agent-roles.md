@@ -505,7 +505,7 @@ token GitHub cannot confirm right now is not a `401`: see
 
 An issue lane is the whole **unclaimed set**, not only issues: actionable
 issues (`source: issue_lane`), PRs that failed CI (`source: fix_ci`), PRs
-whose reviewer asked for changes (`source: fix_review`) and author-owned PRs
+whose reviewer asked for changes on the current head (`source: fix_review`) and author-owned PRs
 returned to a contributor at `stage/072-returned-to-contributor`
 (`source: rework_author_owned`) are offered in ONE order. A rework item is
 only this hive's **owner's** work: it is offered when that owner has no live
@@ -729,7 +729,10 @@ A change takes effect on the next lane build (an issue lane is rebuilt at most
 every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 
 The hive's own agents are kicked with the same order: priority items lead its
-issue list. Not covered yet: the hive fixer's kick order and the merge and
+issue list. The merge train reads the mark too: among the ready pull requests
+waiting on a base, a priority item leads an ordinary one
+(`mergeTrainPriorityClass`, see `hive-merge.md`); the train has no
+`ordinary_after` guard. Not covered yet: the hive fixer's kick order and the
 branch-update order do not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
@@ -919,7 +922,10 @@ the check falls due. A re-check GitHub answers 401 for ends the login at once
 A reviewer claim does not rebuild the review queue: it builds the one entry
 it asks about, and an item another worker holds is answered `held` from the
 claim store alone. A heartbeat that names the item its own instance holds
-renews that claim (`claims_renewed` in the answer), and the shared claim
+renews that claim (`claims_renewed` in the answer); the instance is the
+heartbeat's `claim_instance` when it sends one (the farm's presence instance
+`worker-<id>` is not the `<host>-worker-<id>` it claims under), else its
+presence `instance`. The shared claim
 client asks an unanswered renewal again after 2 seconds, three tries in all
 per heartbeat tick (`LANE_CLAIMS_RENEW_TRIES`, `LANE_CLAIMS_RENEW_RETRY_S`),
 so one lost renew call does not lapse a claim under a live worker.
@@ -1127,10 +1133,11 @@ signal reaches it. The presence lifetime is the backstop for a worker that
 could not sign off (an OOM kill, a lost node): three missed heartbeats, 90
 seconds at the default 30 second interval.
 
-On Kubernetes a reviewer worker can run with its credentials in a separate
-pod: with `HIVE_CLANKER_BROKER_URL` set, the worker and the agent it starts
-hold no hive, GitHub or model credential and reach all three through a broker
-that enforces an allowlist. It is opt-in and off by default; see
+On Kubernetes a reviewer worker (and a scanner worker, which also pushes to
+branches under a prefix and opens pull requests from them) can run with its
+credentials in a separate pod: with `HIVE_CLANKER_BROKER_URL` set, the worker
+and the agent it starts hold no hive, GitHub or model credential and reach all
+three through a broker that enforces an allowlist. It is opt-in and off by default; see
 [ClankeR isolation](clanker-isolation.md).
 
 The hive decides which heads are reviewer work, once, for the listing, the
@@ -1376,9 +1383,10 @@ Two different roles' lanes claiming one issue behave as before: claims are
 keyed per role, and this rule is about the lane against the relay.
 
 **Before the pull request is opened.** A second pull request can still appear
-while a worker's turn is running. Both worker paths check again immediately
-before `gh pr create`: they ask GitHub for the open pull requests that close
-the issue (`closedByPullRequestsReferences`, so a pull request in another
+while a worker's turn is running. Both worker paths (except a brokered
+scanner worker, below) check again immediately before `gh pr create`: they
+ask GitHub for the open pull requests that close the issue
+(`closedByPullRequestsReferences`, so a pull request in another
 repository that says `Fixes owner/repo#N` counts), and refuse the create when
 there is one.
 
@@ -1387,12 +1395,19 @@ there is one.
   with the outcome `covered`: the claim is released with `outcome: covered`
   and a `reason` naming the covering pull request, whatever the agent exited
   with, and the worker log says `stopped <repo>#<n> before opening a duplicate
-  pull request`. `HIVE_SCANNER_PR_COVER_CHECK=0` switches it off.
+  pull request`. `HIVE_SCANNER_PR_COVER_CHECK=0` switches it off. A brokered
+  scanner worker (`HIVE_CLANKER_BROKER_URL` set) skips this check: `gh` has no
+  login there and the query is GraphQL, which the broker refuses, so the
+  hive's claim is its only guard against a duplicate; see
+  [ClankeR isolation](clanker-isolation.md#limits-specific-to-the-scanner).
 - A relay's agent gets the same refusal from the `gh` wrapper
   (`reason=issue_covered_by_open_pr`), for the issue in its task file. The
   refusal tells the agent to stop and print `HIVE_VERDICT: no_work_needed`
   naming the covering pull request, which is the outcome the relay reports.
   `HIVE_PR_COVER_CHECK=off` in the agent's environment switches it off.
+  Before that check the wrapper also asks the hive whether the worker's claim
+  is still live (`pr_open_claim_refused`); see the pull-request open ask in
+  [contributor-relay.md](contributor-relay.md).
 
 The check applies to a pull request into the issue's own repository. A pull
 request into another repository is not judged (it cannot be told from one
@@ -1579,7 +1594,11 @@ hive-authored row, since there is no author relay to keep it for.
   handed to a credentialed session.
 - **What is offered.** A row with a defect a push repairs: the branch conflicts
   with its base or wears `needs-rebase`, a check on the current head is red, or
-  a reviewer asked for changes on it. A row with none of these is not rework.
+  a reviewer asked for changes on the current head — a request the row's
+  reason recorded on a commit the PR has since replaced is not offered: the
+  author pushed past it, so it waits on the reviewer to look again, not on a
+  worker ([#26470](https://github.com/hivecommons/hive/issues/26470)). A row
+  with none of these is not rework.
   Not offered at all: a fork the hive cannot push, a superseded PR, and a row
   that waits on a person or a dependency (`needs-human`, `needs-decision`,
   `blocked`, a draft).
@@ -1785,6 +1804,15 @@ and the next ask about an item reserves it again.
 
 The reviewer lane is not rotated; see
 [#26271](https://github.com/hivecommons/hive/issues/26271).
+
+What a worker's row in All agents holds is decided by the lane claim
+ledger, not by its last heartbeat: `GET /api/clankers/roster` pairs each
+presence row with the live claims of its instance, shows the ledger's item
+with the claim's expiry, and flags the row when the heartbeat and the ledger
+disagree ([The live roster and what a row shows](contributor-relay.md#the-live-roster-and-what-a-row-shows)).
+A reviewer farm worker sends its phase, the head under review and the
+instance it claims as (`claim_instance`) with every beat, so the pairing is
+exact; a worker that predates those fields is paired by its instance name.
 
 ## Deliver an outside review verdict
 
@@ -2527,8 +2555,15 @@ the mode (`policies: {produces: 2h}`, or `pause`), not by shrinking the cap.
 A relay holding a producer role is paced by the same decision. When the role
 is not due, a request for work is answered `task_unavailable` with reason
 `governor_cadence` or `governor_paused` and the same sentence the producer
-check gives; a fix is not pushed to it either. One task handed to the relay
-is one turn: the role's cadence clock restarts when a task actually goes out,
+check gives; a fix is not pushed to it either. A producer role with no work
+lane (`redteam`, `strategist`) never reaches the cadence gate: since
+[#26207](https://github.com/hivecommons/hive/issues/26207) such a relay is
+answered `task_unavailable` with reason `agent_role_no_work_lane` ("nothing
+due") on every `ready`, before selection, and is handed no fix either — see
+[Queue categories and mode policies](agent-configuration.md#queue-categories-and-mode-policies)
+for the class and its `queue_effect: resolves` opt-out. One task handed
+to the relay is one turn: the role's cadence clock restarts when a task
+actually goes out,
 so asking against an empty queue never spends a turn. A task the relay already
 holds is not revoked. The turn is closed when the relay reports the task
 complete or failed.

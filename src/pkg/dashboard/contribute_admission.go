@@ -2,7 +2,9 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -374,6 +376,10 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 	// External work takes a parallel convergence path over the adapter-provided
 	// source edges; with no edges it is admitted just as it was before #4730.
 	if !candidate.isGitHubBacked() {
+		if h.simpleWorkflow() {
+			// An open dependency does not withhold work: it is on offer itself.
+			return contributorAdmissionDecision{admitted: true}
+		}
 		return admissionDecisionFromConvergence(convergence.Evaluate(observeExternalDependencies(candidate)))
 	}
 
@@ -491,6 +497,13 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 		}
 	}
 
+	if h.simpleWorkflow() {
+		// Simple workflow: an open dependency does not withhold the issue. The
+		// churn hold above stays because it is a decision for the owner, with
+		// its own control on the board (decisionForIssueChurn).
+		return contributorAdmissionDecision{admitted: true}
+	}
+
 	// Dependency-aware convergence admission (#3845). The judgment is recomputed
 	// from current ledger state on every sweep, so satisfaction changes take
 	// effect without a restart or manual queue surgery, and a dependency that
@@ -598,16 +611,94 @@ func claimDisproved(discard func(ghpkg.IssueClaim) bool, claim ghpkg.IssueClaim)
 // read with a bounded timeout on the dashboard's dependency context. It is
 // only consulted for a candidate carrying hive/verified-open.
 func (h *ContributeWSHub) recordedVerdictDisproved(repoFull string, number int, claim ghpkg.IssueClaim) bool {
-	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+	if h == nil {
 		return false
 	}
+	read := h.verdictDisproofRead
+	if read == nil {
+		if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+			return false
+		}
+		read = h.readVerdictDisproof
+	}
+	// hivecommons/hive#26207: this is a forge read made from inside the
+	// candidate scan, under the selection lock, once per verified-open
+	// candidate and once per relay asking. The answer is the same for every
+	// relay, so one read serves them all for verdictDisproofMemoTTL.
+	key := verdictDisproofKey(repoFull, number, claim)
+	now := time.Now()
+	if disproved, ok := h.verdictDisproofs.get(key, now); ok {
+		return disproved
+	}
+	disproved := read(repoFull, number, claim)
+	h.verdictDisproofs.put(key, disproved, now)
+	return disproved
+}
+
+// readVerdictDisproof is the forge read behind recordedVerdictDisproved,
+// bounded by verdictDisproofReadTimeout on the dashboard's dependency context.
+func (h *ContributeWSHub) readVerdictDisproof(repoFull string, number int, claim ghpkg.IssueClaim) bool {
 	ctx := context.Background()
 	if h.server.deps.Ctx != nil {
 		ctx = h.server.deps.Ctx
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, verdictDisproofReadTimeout)
 	defer cancel()
 	return h.server.deps.GHClient.VerdictClaimVerifiedOpen(ctx, repoFull, number, claim)
+}
+
+const (
+	// verdictDisproofReadTimeout bounds one disproof read.
+	verdictDisproofReadTimeout = 2 * time.Second
+	// verdictDisproofMemoTTL is how long one disproof answer is reused. A new
+	// verification note therefore takes effect within this long; an
+	// unreadable timeline is remembered for the same time as "the claim
+	// stands", which is what a failed read already meant.
+	verdictDisproofMemoTTL = time.Minute
+	// verdictDisproofMemoMax bounds the memo; past it the memo is emptied
+	// rather than grown, since every entry can be read again.
+	verdictDisproofMemoMax = 4096
+)
+
+// verdictDisproofKey names one issue and one recorded claim on it. Every
+// field VerdictClaimVerifiedOpen decides on is part of the key (the claiming
+// pull request, when the claim was first observed, and whether it is a
+// merged, non-closing verdict claim), so a claim that changes is read again
+// rather than answered from the claim it replaced.
+func verdictDisproofKey(repoFull string, number int, claim ghpkg.IssueClaim) string {
+	return fmt.Sprintf("%s#%d|%s#%d|%d|%t|%t|%s", strings.ToLower(repoFull), number,
+		strings.ToLower(claim.PRRepo), claim.PRNumber, claim.FirstObservedAt.UnixNano(),
+		claim.MergedPR, claim.Closing, claim.Source)
+}
+
+// verdictDisproofMemo is the short-lived memo of disproof reads.
+type verdictDisproofMemo struct {
+	mu      sync.Mutex
+	entries map[string]verdictDisproofEntry
+}
+
+type verdictDisproofEntry struct {
+	disproved bool
+	at        time.Time
+}
+
+func (m *verdictDisproofMemo) get(key string, now time.Time) (disproved, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, found := m.entries[key]
+	if !found || now.Sub(entry.at) >= verdictDisproofMemoTTL {
+		return false, false
+	}
+	return entry.disproved, true
+}
+
+func (m *verdictDisproofMemo) put(key string, disproved bool, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries == nil || len(m.entries) >= verdictDisproofMemoMax {
+		m.entries = map[string]verdictDisproofEntry{}
+	}
+	m.entries[key] = verdictDisproofEntry{disproved: disproved, at: now}
 }
 
 // claimReleasesIssue reports whether a ledger claim does NOT keep an issue

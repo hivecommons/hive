@@ -40,6 +40,8 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		login, role, since, contributorID string
 		items                             []FrontendClankerAgentItem
 		admitted                          bool
+		lastSeen                          time.Time
+		modelPending                      bool
 	}
 	var runs []run
 	h.mu.RLock()
@@ -67,6 +69,11 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		// ordinary relay role holder, and must not be listed as one.
 		demoted := c.clankerAgentAdmitted && !c.clankerAgent
 		items := relayClankerItemsLocked(c)
+		lastSeen := c.lastPong
+		// Admitted without a model: the hub withholds all work until the
+		// relay reports an accepted one, so the socket is up but the runner
+		// is not yet taking anything.
+		modelPending := !c.modelPendingSince.IsZero()
 		c.mu.Unlock()
 		if role == "" || !fresh || login == "" || demoted {
 			continue
@@ -74,6 +81,7 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		runs = append(runs, run{
 			conn: c, connID: id, login: login, role: role, since: since,
 			contributorID: contributorID, items: items, admitted: clanker,
+			lastSeen: lastSeen, modelPending: modelPending,
 		})
 	}
 	h.mu.RUnlock()
@@ -98,6 +106,8 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 			Admitted:      r.admitted,
 			Transport:     ClankerTransportRelay,
 			Items:         r.items,
+			LastSeen:      clankerRosterTime(r.lastSeen),
+			State:         clankerRelayRowState(r.items, r.modelPending),
 		}
 		// An ordinary relay role claim is admitted once at auth time and
 		// never re-checked, so a role the config has since stopped
@@ -174,7 +184,7 @@ func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentIte
 	}
 	var items []FrontendClankerAgentItem
 	seen := make(map[string]bool, 1+len(c.fixTasks))
-	add := func(t *WSTaskAssign, fallbackKind string) {
+	add := func(t *WSTaskAssign, fallbackKind string, since time.Time) {
 		if t == nil || strings.TrimSpace(t.Repo) == "" {
 			return
 		}
@@ -183,7 +193,10 @@ func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentIte
 			return
 		}
 		seen[key] = true
-		items = append(items, frontendClankerItem(t, fallbackKind))
+		item := frontendClankerItem(t, fallbackKind)
+		item.Since = clankerRosterTime(since)
+		item.Source = clankerItemSourceDispatch
+		items = append(items, item)
 	}
 	// Fix tasks first: when the primary task and a fix task share a target
 	// (a review or eval assignment on the same PR the relay is also fixing),
@@ -191,10 +204,20 @@ func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentIte
 	// chip's input, and a primary-task row there would report the runner as
 	// anything-but-the-fixer — the same first-match masking the holder
 	// lookup guards against (stageTrackerRunHolderFor).
-	for _, t := range c.fixTasks {
-		add(t, "fix-pr")
+	for id, t := range c.fixTasks {
+		add(t, "fix-pr", c.fixTasksAt[id])
 	}
-	add(c.currentTask, "task")
+	// The primary task's start is its assignment on this socket, or the
+	// original assignment a resumed task carried over, or when the hub first
+	// issued it: the same order the run log anchors a duration on.
+	primarySince := c.taskAssignedAt
+	if primarySince.IsZero() {
+		primarySince = c.resumedAssignedAt
+	}
+	if primarySince.IsZero() {
+		primarySince = c.taskIssuedAt
+	}
+	add(c.currentTask, "task", primarySince)
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Repo != items[j].Repo {
 			return items[i].Repo < items[j].Repo
@@ -399,9 +422,15 @@ func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
 //     fresh assignment, so a relay the hub will not hand work to is never
 //     reported as working the lane;
 //   - it has not been answered no_matching_work (or repo_unmintable, its
-//     re-scan form, or queue_empty, its empty-queue form) continuously for coverageNoWorkWindow while holding no
-//     task. Such a relay is connected and idle: the queue has nothing it may
-//     take. Observed on 2026-11-08: a relay covered the scanner lane while
+//     re-scan form, or queue_empty, its empty-queue form, or
+//     agent_role_no_work_lane, its no-lane form) continuously for coverageNoWorkWindow while holding no
+//     task. Such a relay is connected but working nothing: the queue has
+//     nothing it may take — or, for agent_role_no_work_lane, the hub will
+//     never hand the relay anything, because its role produces work on its
+//     own cadence and has no work lane (#26207), so a contributor_first
+//     lane it keeps "covering" would withhold the resident agent's kicks
+//     for as long as it stays connected. Observed on 2026-11-08: a relay
+//     covered the scanner lane while
 //     every ready it sent was answered no_matching_work. One empty answer
 //     between two tasks does not drop it (see coverageNoWorkWindow). A relay
 //     held out of every queued repository by a push hold
@@ -525,8 +554,8 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 }
 
 // coverageNoWorkWindow is how long a relay holding no task must have been
-// answered nothing but no_matching_work / repo_unmintable before RoleCoverage
-// stops counting it.
+// answered nothing but no_matching_work / repo_unmintable /
+// agent_role_no_work_lane before RoleCoverage stops counting it.
 //
 // Two minutes, measured from the FIRST answer of the run. An idle relay asks
 // again 30 s after each task_unavailable (TASK_UNAVAILABLE_RETRY_MS in
@@ -548,10 +577,16 @@ const coverageNoWorkWindow = 2 * time.Minute
 // way, so the two can alternate on consecutive readies with nothing changing.
 // queue_empty (#19093) is no_matching_work split out for a queue with no
 // actionable item at all; it is the same "no work for you" answer, so it
-// continues the run too.
+// continues the run too. agent_role_no_work_lane (#26207) is the same answer
+// made permanent: a producer role with no work lane (or any role the lane table
+// gives no work) is told "nothing due" on every ready for as long as it stays
+// connected, so it continues the run and drops cover after the window like the
+// others — before #26207 such a relay was eventually answered no_matching_work
+// (or handed fix work), and a relay that can never be handed anything must not
+// keep a contributor_first lane covered while the resident agent waits.
 func idleRunKey(reason string) string {
 	switch reason {
-	case taskUnavailableRepoUnmintable, taskUnavailableQueueEmpty:
+	case taskUnavailableRepoUnmintable, taskUnavailableQueueEmpty, taskUnavailableRoleNoLane:
 		return taskUnavailableNoMatchingWork
 	}
 	return reason
@@ -575,8 +610,9 @@ func (c *ContributorConnection) clearIdleReasonLocked() {
 }
 
 // noWorkForWindowLocked reports whether c holds no task (primary or fix-pr)
-// and has been answered no_matching_work / repo_unmintable continuously for at
-// least coverageNoWorkWindow at now. The caller holds c.mu.
+// and has been answered no_matching_work / repo_unmintable /
+// agent_role_no_work_lane continuously for at least coverageNoWorkWindow at
+// now. The caller holds c.mu.
 func (c *ContributorConnection) noWorkForWindowLocked(now time.Time) bool {
 	if c.currentTask != nil || len(c.fixTasks) > 0 {
 		return false

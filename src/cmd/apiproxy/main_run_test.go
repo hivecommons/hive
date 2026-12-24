@@ -27,7 +27,7 @@ import (
 // rather than the already-tested env helpers.
 //
 // The happy paths run main() in-process on a goroutine so its statements are
-// visible to the coverage profile; the log.Fatalf lanes re-exec the test
+// visible to the coverage profile; the fatal-exit lanes re-exec the test
 // binary (the same pattern as cmd/hive-backup) so os.Exit is observable.
 
 // freeLoopbackPort reserves an ephemeral loopback port and releases it for
@@ -306,6 +306,51 @@ func TestMainWritesSSEEventBodiesToStdoutLog(t *testing.T) {
 		t.Errorf("missing plain request entry in stdout log: %+v", entries)
 	} else if len(reqEvt.Body) != 0 {
 		t.Errorf("request entry logged a body (%s); must be size-only", reqEvt.Body)
+	}
+}
+
+// /healthz is the one route that escapes the client auth gate: an
+// unauthenticated probe must get 200 (so a supervisor can tell "process up"
+// from "upstream unreachable" without holding the gate token) and must never
+// reach the upstream, while every other path still answers 401 without
+// credentials.
+func TestMainServesUnauthenticatedHealthz(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("a healthz probe must not reach the upstream")
+	}))
+	defer upstream.Close()
+
+	t.Setenv("PROXY_AUTH_TOKEN", "gate-token")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+
+	port := freeLoopbackPort(t)
+	startMain(t,
+		"-port", fmt.Sprint(port),
+		"-upstream", upstream.URL,
+	)
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	waitForListener(t, addr)
+
+	resp, err := http.Get("http://" + addr + "/healthz")
+	if err != nil {
+		t.Fatalf("healthz request failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("healthz status = %d, want 200 without credentials", resp.StatusCode)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/v1/messages", nil)
+	if err != nil {
+		t.Fatalf("building request: %v", err)
+	}
+	resp2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("unauthenticated proxied request failed: %v", err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /v1/messages status = %d, want 401", resp2.StatusCode)
 	}
 }
 

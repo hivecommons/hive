@@ -181,6 +181,27 @@ type RegistryEntry struct {
 	// label. Omission by older spokes preserves the last reported name.
 	ProjectName string `json:"projectName,omitempty"`
 	Description string `json:"description,omitempty"`
+	// CharterSpoke is the spoke-reported project.charter scope statement
+	// (hivecommons/hive#26148, RFC #5691 slice 1): one line naming the kind
+	// of work this spoke owns, so a repo-claim overlap between two spokes
+	// reads as "these two one-line scopes disagree" instead of a bare
+	// collision. Carried forward across a beat that omits the field; an
+	// explicit empty string from a current spoke clears it.
+	CharterSpoke string `json:"charterSpoke,omitempty"`
+	// CharterOverride is the hub operator's fleet-side override of the
+	// charter: re-scope or retire a spoke without a spoke redeploy. Nil (the
+	// default) means no override and the spoke-reported value stands.
+	CharterOverride *RegistryCharterOverride `json:"charterOverride,omitempty"`
+	// Charter is the EFFECTIVE charter the registry API and fleet UI show:
+	// the override's value when one exists (empty value = deliberately
+	// retired), else CharterSpoke. Recomputed by refreshEffectiveCharter on
+	// every write of CharterSpoke or CharterOverride, so it can never lag
+	// the two inputs it summarizes.
+	Charter string `json:"charter,omitempty"`
+	// CharterSource says where the effective Charter came from:
+	// CharterSourceSpoke, CharterSourceHub, or "" when there is no charter
+	// at all.
+	CharterSource string `json:"charterSource,omitempty"`
 	// AIAuthor is the GitHub account this hive's agents open PRs as, as
 	// reported by the spoke. The hub needs it to echo project config back
 	// without blanking it, and it is the author the fleet-stats counts are
@@ -1437,12 +1458,13 @@ type HubServer struct {
 	// different tag, or a cleared switch, resets the clock.
 	heartbeatSwitchSent map[string]switchSend
 	// heartbeatChannelPinSent records, per hive, the target last sent as
-	// UpgradeTo to a release-channel follower. A follower whose channel lagged
-	// that target pins its Deployment to the target's SHA tag; the tracked-
-	// channel re-arm leaves that pin alone instead of rolling the pod a second
-	// time just to restore the channel tag, and the next upgrade returns it to
-	// the channel (#17978). In memory only: after a hub restart the re-arm
-	// behaves as before.
+	// UpgradeTo to a release-channel follower. A current spoke pins its
+	// Deployment to the target's per-SHA tag on every instructed upgrade,
+	// whether or not the channel lags (#26212); the tracked-channel re-arm
+	// leaves that pin alone instead of rolling the pod a second time just to
+	// restore the channel tag, and the next upgrade patches SHA to SHA rather
+	// than returning to the channel. In memory only: after a hub restart the
+	// re-arm moves a settled follower back onto its channel tag once.
 	heartbeatChannelPinSent map[string]string
 
 	// pendingWebhooks stores GitHub App installation webhooks that arrived
@@ -2259,6 +2281,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			return sanitizeProseField(strings.TrimSpace(*payload.ProjectName))
 		}(),
 		Description:       validatedHeartbeatDescription(payload.Description),
+		CharterSpoke:      validatedHeartbeatCharter(payload.Charter),
 		PrimaryRepo:       safePrimary,
 		AIAuthor:          sanitizeField(payload.AIAuthor),
 		AIAuthorEffective: sanitizeField(payload.AIAuthorEffective),
@@ -3031,6 +3054,16 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			if payload.Description == nil {
 				entry.Description = h.Description
 			}
+			// Same nil-preserving rule for the charter (#26148): an older
+			// spoke or a cached beat omits it, a current spoke states it.
+			if payload.Charter == nil {
+				entry.CharterSpoke = h.CharterSpoke
+			}
+			// The hub operator's charter override survives the verbatim
+			// rebuild — a spoke's heartbeat must never revert a fleet-side
+			// re-scope or retirement (#26148).
+			entry.CharterOverride = h.CharterOverride
+			entry.refreshEffectiveCharter()
 			s.registry.Hives[i] = entry
 			found = true
 			// Clear stale "error" status on SaaS hives that are actively heartbeating.
@@ -3059,6 +3092,9 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		entry.RegisteredAt = time.Now().UTC().Format(time.RFC3339)
+		// A brand-new entry has no override yet, but the effective fields
+		// are computed the same way so every reader sees one rule (#26148).
+		entry.refreshEffectiveCharter()
 		now := time.Now().Unix()
 		entry.IssueHistory = []SparkPoint{{T: now, V: entry.ActionableIssues}}
 		entry.PRHistory = []SparkPoint{{T: now, V: entry.ActionablePRs}}
@@ -3345,10 +3381,15 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			"pinned_digest", saasHive.DigestPin.Digest, "pinned_by", saasHive.DigestPin.By,
 			"reported_image", payload.ImageRef)
 	}
-	// A follower on the SHA tag it was just sent as UpgradeTo pinned there
-	// because its channel lagged the target (#10719). Switching it back now
-	// rolls the pod a second time onto a channel that may still be behind;
-	// the next upgrade returns it to the channel tag in the same roll (#17978).
+	// A follower on the SHA tag it was just sent as UpgradeTo is pinned there
+	// on purpose: a current spoke pins every instructed upgrade to the target's
+	// per-SHA image, whether or not the channel carries it, so a roll never
+	// rides the moving channel tag (#10719, #26212). Switching it back now would
+	// roll the pod a second time onto that moving tag; the next upgrade patches
+	// SHA → SHA in a single roll and never returns to the channel tag. The
+	// sent-pin record is in memory only, so after a hub restart this guard is
+	// gone and the re-arm below moves a settled follower back onto the channel
+	// tag once.
 	pinnedToSentTarget := saasHive != nil && isReleaseChannel(saasHive.TrackedChannel) &&
 		s.channelPinSentMatches(payload.HiveID, saasHive.TrackedChannel, imageTagOf(sanitizeImageRef(payload.ImageRef)))
 	if pinnedToSentTarget && switchTag == "" && !payload.Upgrading {
@@ -4142,6 +4183,16 @@ func (s *HubServer) publicRegistryHivesLocked(livePrivate map[string]bool) []Reg
 		// The Betty improvement summary carries theme keys derived from
 		// attendee questions: same admin-only rule as Compliance.
 		h.Improve = nil
+		// The charter override's updated_by names the admin who set it: same
+		// admin-only rule as Compliance. The value itself is public (the
+		// fleet view renders it); only the provenance is withheld. h is a
+		// copy, so the stored entry keeps the full override for the admin
+		// views and saveRegistryNow.
+		if h.CharterOverride != nil {
+			o := *h.CharterOverride
+			o.UpdatedBy = ""
+			h.CharterOverride = &o
+		}
 		out = append(out, h)
 	}
 	return out

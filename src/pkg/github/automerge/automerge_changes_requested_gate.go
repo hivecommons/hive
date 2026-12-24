@@ -91,6 +91,23 @@ func (c *Engine) changeRequestGateReason(ctx context.Context, owner, repo string
 	return reason
 }
 
+// mergeGateRefusalReason is mergeGateSkipReason for a merge or enqueue
+// refused at head, with an open change request refined by
+// changeRequestGateReason. Every lane that maps a merge-gate refusal onto
+// its skip reason goes through here, so a request on an older commit the
+// author has pushed past reads re-review-requested:<login> on every lane,
+// not only the self-authored one (hivecommons/hive#25579): reported as
+// human-changes-requested, the head sat at 070 and the rework lanes kept
+// offering a head with nothing left to fix (hivecommons/hive#26470). ok is
+// false for any error the merge gates did not raise.
+func (c *Engine) mergeGateRefusalReason(ctx context.Context, owner, repo string, number int, head string, err error) (reason string, ok bool) {
+	reason, ok = mergeGateSkipReason(err)
+	if !ok {
+		return "", false
+	}
+	return c.changeRequestGateReason(ctx, owner, repo, number, head, reason), true
+}
+
 // autoMergeReasonChangesRequestedUnreadable is the skip reason when the
 // gate, or changeRequestGateReason's standing check after a gate refusal,
 // could not read the PR's reviews.

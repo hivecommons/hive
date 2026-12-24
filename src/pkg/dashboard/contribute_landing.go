@@ -7239,6 +7239,7 @@ function ccDecisionLabel(ev){
     abandoned:'a held task ended with no terminal report',
     resume_rejected:'a resume was refused \u2014 no matching server-issued lease',
     lease_expired:'the hub auto-released the task after its lease went unrenewed',
+    no_evidence_release:'the hub released the claim: the lease kept renewing but no sign of work appeared on the item',
     refused:'the hub declined to hand out work',
     handed_back:'the task was handed back (or its pause hold ran out) \u2014 no failure booked'};
   return map[ev]||(ev||'').replace(/_/g,' ');
