@@ -38,6 +38,7 @@ const (
 	nextStepTracker    = "tracker"    // a list of work, not work
 	nextStepFiltered   = "filtered"   // left out by the hive's filters
 	nextStepWithheld   = "withheld"   // actionable, but offered to nobody
+	nextStepRemainder  = "remainder"  // worked on before; a person says what is left
 	nextStepLikelyDone = "likelydone" // a merged pull request may have finished it
 	nextStepUnplaced   = "unplaced"   // open for long and still without a stage
 )
@@ -110,6 +111,8 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 			return nil
 		}
 		return stuck(nextStepWithheld, "Still waiting out its owner's grace")
+	case it.Withheld != nil && (it.Withheld.Reason == contributorAdmissionReasonIssueChurn || it.Withheld.Reason == withheldReasonPartiallyAddressed):
+		return stuck(nextStepRemainder, "Worked on before, and nobody has said what is left")
 	case it.Withheld != nil && !slices.Contains(nextStepSelfEnding, it.Withheld.Reason):
 		return stuck(nextStepWithheld, "Offered to nobody: "+it.Withheld.Short)
 	case it.Stage == 0 && it.Bucket != "" && settled:
@@ -254,7 +257,7 @@ func nextStepApprove(kind string) string {
 	switch kind {
 	case nextStepTriage:
 		return decisionActionAcceptTriage
-	case nextStepParked, nextStepProposal, nextStepWithheld, nextStepUnplaced:
+	case nextStepParked, nextStepProposal, nextStepWithheld, nextStepUnplaced, nextStepAuthor, nextStepLikelyDone:
 		return decisionActionApprove
 	}
 	return ""
@@ -270,6 +273,8 @@ func nextStepOwnerActions(kind string) []StageTrackerSimpleAction {
 		return []StageTrackerSimpleAction{{decisionActionApprove, "Unblock"}, hold}
 	case nextStepGate:
 		return []StageTrackerSimpleAction{{decisionActionRelease, "Release"}, closeIt}
+	case nextStepRemainder:
+		return []StageTrackerSimpleAction{{decisionActionDirection, "Say what is left"}, closeIt}
 	case nextStepTriage:
 		return []StageTrackerSimpleAction{{decisionActionAcceptTriage, "Approve"}, closeIt}
 	case nextStepParked, nextStepProposal, nextStepWithheld, nextStepUnplaced, nextStepAuthor, nextStepLikelyDone:
@@ -353,6 +358,14 @@ func decisionForNextStep(it StageTrackerItem, simple StageTrackerSimple) *StageT
 	}
 	if simple.Approve != "" && !slices.ContainsFunc(actions, func(a StageTrackerSimpleAction) bool { return a.ID == simple.Approve }) {
 		d.Options = append(d.Options, decisionOption(simple.Approve, "Approve", true, ""))
+	}
+	// A lane that already asked keeps its other options.
+	if asked := it.DecisionNeeded; asked != nil {
+		for _, o := range asked.Options {
+			if !slices.ContainsFunc(d.Options, func(have StageTrackerDecisionOption) bool { return have.Action == o.Action }) {
+				d.Options = append(d.Options, o)
+			}
+		}
 	}
 	return d
 }
