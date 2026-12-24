@@ -1,6 +1,9 @@
 package delegatedecision
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Change #3: an item whose subject is a token, secret, RBAC/permission check,
 // branch protection, Private Vulnerability Reporting, repository setting,
@@ -126,6 +129,31 @@ func TestOwnerOnlyPRQuestionOwnerSubjectsStayOwnerOnly(t *testing.T) {
 		in := Input{Kind: KindPR, Number: 50, Title: "fix: release job", Question: q, CIGreen: true}
 		if d := Run(in); d.Rule != "owner-only" {
 			t.Errorf("question %q decided %q, want owner-only", q, d.Rule)
+		}
+	}
+}
+
+// A body that names credentials in passing asks the owner for nothing
+// (hivecommons/quorum#263: "TTS credentials" parked a proposal); a body that
+// asks for one does, and the answer repeats that line.
+func TestOwnerOnlyReadsTheBodyForAnAsk(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{
+		"The bridge already holds the TTS credentials, so the companion only streams audio.",
+		"Log lines must not print secrets.",
+	} {
+		if in := (Input{Kind: KindIssue, Number: 263, Title: "Speak replies in the meeting", Body: body}); OwnerOnly(in) {
+			t.Errorf("%q is prose, not an ask", body)
+		}
+	}
+	for _, body := range []string{
+		"The release job needs a new secret for the registry.",
+		"Add the NPM_TOKEN secret to the repository.",
+		"The signing credential expired.",
+	} {
+		d := Run(Input{Kind: KindIssue, Number: 11, Title: "Release job red", Body: body})
+		if d.Rule != "owner-only" || !strings.Contains(d.Text, strings.TrimSuffix(body, ".")) {
+			t.Errorf("%q decided %q: %q, want owner-only repeating the ask", body, d.Rule, d.Text)
 		}
 	}
 }

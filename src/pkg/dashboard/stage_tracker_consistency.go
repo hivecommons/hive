@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -57,6 +58,7 @@ const (
 	conflictRuleApprovedRed       = "approved-but-ci-red"
 	conflictRuleConflictInReview  = "conflict-shown-in-review"
 	conflictRuleStalledInReview   = "stalled-in-review"
+	conflictRuleNextStepNoControl = "early-stage-stuck-without-control"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -108,8 +110,17 @@ type StageTrackerSimple struct {
 	Marker string `json:"marker,omitempty"`
 	// Why is the reason behind the decision or the marker, for its tooltip.
 	Why string `json:"why,omitempty"`
-	// Approve is the row action behind "Approve" when NeedsDecision is true.
+	// Approve is the row action behind "Approve" when NeedsDecision is true;
+	// empty when approving would move nothing.
 	Approve string `json:"approve,omitempty"`
+	// Answer is what "Let hive decide" answered when it could not decide: what
+	// the owner must do. Actions then take the place of the two buttons, so
+	// the same click is not offered for the same answer.
+	Answer  string                     `json:"answer,omitempty"`
+	Actions []StageTrackerSimpleAction `json:"actions,omitempty"`
+	// nextStep is set on a decision the early-stage rule asks for
+	// (stage_tracker_next_step.go).
+	nextStep *trackerNextStep
 	// PR is, on an issue, the covering pull request this state is.
 	PR int `json:"pr,omitempty"`
 }
@@ -131,11 +142,22 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	resp.Consistency = StageTrackerConsistency{ByRule: map[string]int{}}
 	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
 	prs := map[string]*StageTrackerItem{}
+	now := resp.GeneratedAt
+	if now.IsZero() {
+		now = time.Now()
+	}
+	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
 	for i := range resp.Items {
 		it := &resp.Items[i]
+		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
-		if simple.NeedsDecision && !stageTrackerOffersDecision(it.DecisionNeeded) {
+		if simple.nextStep != nil {
+			it.DecisionNeeded = decisionForNextStep(*it, simple)
+		} else if simple.NeedsDecision && !stageTrackerOffersDecision(it.DecisionNeeded) {
 			it.DecisionNeeded = decisionForOwed(*it, simple.Why)
+		}
+		if stageTrackerNextStepUncontrolled(*it, simple) {
+			rules = append(rules, conflictRuleNextStepNoControl)
 		}
 		it.Simple = &simple
 		if it.Kind == "pr" {
@@ -324,7 +346,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	blocked := stageTrackerRowBlocked(it, blocker)
 	switch {
 	case terminal:
-	case stageTrackerOnHold(it) || it.Hold != nil:
+	case it.nextStepMoved != nil || it.nextStep != nil && slices.Contains(nextStepOutranksAsk, it.nextStep.Kind):
+		stageTrackerApplyNextStep(it, &out)
+	case (stageTrackerOnHold(it) || it.Hold != nil) && it.nextStep == nil:
 		out.Marker = simpleMarkerHold
 		if it.Hold != nil {
 			out.Why = strings.TrimSpace(it.Hold.Pill)
@@ -341,6 +365,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			// An issue whose pull request is gone has nothing in progress.
 			out.Stage = simpleStageActionable
 		}
+	case it.nextStep != nil:
+		stageTrackerApplyNextStep(it, &out)
 	case ready && blocked != "":
 		out.Marker, out.Why = simpleMarkerBlocked, blocked
 	}

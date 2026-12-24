@@ -70,6 +70,10 @@
     // fails when they drift). Rule slugs are never shown bare: use
     // stageTrackerPlainWords(slug). hivecommons/hive#14822.
     const STAGE_TRACKER_DECISION_GLOSSARY = {
+      "blocker-resolved": {"kind": "rule", "plain": "what the issue was blocked on is done", "detail": "Every issue it waited on is closed and every pull request it waited on is merged, so the hive took the blocked label off."},
+      "open-proposal-accepted": {"kind": "rule", "plain": "the proposal says what done means, so it was accepted as written", "detail": "An open proposal with acceptance criteria, or with evidence of the problem it prevents, is accepted as written and offered to workers."},
+      "stale-claim-released": {"kind": "rule", "plain": "the worker's claim showed no progress", "detail": "A worker held the issue past the claimed stage's expected time with no pull request and no recent comment, so the hive released the claim and other workers may take it."},
+      "claim-already-done": {"kind": "rule", "plain": "the hive had already verified the work as done", "detail": "The issue carried the hive's own verified-done label, so the hive closed it."},
       "abandoned-stale": {"kind": "rule", "plain": "the PR went quiet past the abandon threshold; close it as stale or take it over", "detail": "A contributor PR parked waiting on its author (071) or on an adoption the hive could not push (085) has had no push, comment or review from anyone but the hive for longer than governor.labels.stage.abandon_after. Nothing the hive can do moves it. The hive recommends closing it as stale, with a note on how to reopen, or a person taking it over; it never closes or takes it over on its own."},
       "accept-proposal": {"kind": "action", "plain": "accepted the proposal as written", "detail": "The proposal is accepted as written with its stated defaults."},
       "accept-ratchet": {"kind": "action", "plain": "accepted as a ratchet", "detail": "Accepted as a ratchet: baseline recorded now, failures only on increases."},

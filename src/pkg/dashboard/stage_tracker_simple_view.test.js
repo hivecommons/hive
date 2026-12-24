@@ -88,6 +88,32 @@ test('Needs decision and its two buttons come together or not at all', () => {
   }
 });
 
+test('an early-stage row nobody is moving offers Let hive decide, and Approve only where it moves the item', () => {
+  const app = load();
+  const issue = simple => app.stageTrackerSimpleRowHtml({ kind: 'issue', repo: 'acme/api', number: 3, title: 'Broken', simple }, [], { nowMs: NOW, items: [] });
+  const acts = html => [...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => m[1] + '=' + m[2]);
+  for (const [stage, approve] of [['Open', ''], ['Actionable', 'decide:approve'], ['Claimed', '']]) {
+    const html = issue({ stage, needs_decision: true, approve, why: 'nobody is moving it' });
+    assert.ok(html.includes('>Needs decision<'), stage);
+    assert.deepEqual(acts(html), (approve ? [approve + '=Approve'] : []).concat('decide:delegate=Let hive decide'), stage);
+  }
+});
+
+test('the row reads differently after Let hive decide', () => {
+  const app = load();
+  const issue = simple => app.stageTrackerSimpleRowHtml({ kind: 'issue', repo: 'acme/api', number: 3, title: 'Broken', simple }, [], { nowMs: NOW, items: [] });
+  const before = issue({ stage: 'Open', needs_decision: true, why: 'Waits on something outside the hive' });
+  const answered = issue({ stage: 'Open', needs_decision: true, why: 'x', answer: 'It stays blocked until this happens: the first <outside> report', actions: [{ id: 'decide:approve', label: 'Unblock' }, { id: 'hold', label: 'Put on hold' }] });
+  assert.ok(answered.includes('It stays blocked until this happens: the first &lt;outside&gt; report'));
+  assert.ok(before.includes('Let hive decide') && !answered.includes('Let hive decide'));
+  assert.ok(answered.includes('>Unblock<') && answered.includes('>Put on hold<'));
+  for (const fact of ['claim released', 'unblocked', 'accepted', 'approved']) {
+    const moved = issue({ stage: 'Actionable', needs_decision: false, fact });
+    assert.deepEqual(lit(moved), ['Actionable · ' + fact]);
+    assert.ok(!moved.includes('ham-lead-act'), fact);
+  }
+});
+
 test('the merge queue may carry one fact: the soak left or the place in the train', () => {
   const app = load();
   const merge = { stage: 'Merge queue', needs_decision: false };
@@ -165,6 +191,8 @@ test('toasts are one line and never a status code', () => {
   assert.equal(line({ action: 'approved' }), 'crux#299: approved');
   assert.equal(line({ action: 'directed' }), 'crux#299: sent back for rework');
   assert.equal(line({ action: 'recommended' }), 'crux#299: left to you');
+  assert.equal(line({ action: 'recommended', rule: 'owner-must-choose-blocked', outcome: 'The hive cannot decide this: x.' }), 'crux#299: The hive cannot decide this: x');
+  assert.equal(line({ action: 'released', rule: 'stale-claim-released', outcome: 'Claim released: y.' }), 'crux#299: Claim released: y');
   assert.equal(line({ action: 'error', outcome: 'HTTP 502 from the gateway' }), 'crux#299: could not reach GitHub, try again');
   assert.equal(line({ action: 'error', outcome: 'issue is not waiting on a decision' }), 'crux#299: not done, try again');
   assert.equal(line({ action: 'error', outcome: 'HTTP 409' }, { repo: 'hivecommons/hive', number: 26333, changes_requested_by: ['Danathar'] }), 'hive#26333: not approved, old change request from Danathar is still open');
