@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.407.0)
+
+### Added
+
+- **ClankeR isolation: host-name egress policy and a boundary probe, opt-in and off by default.** `HIVE_K8S_EGRESS_FQDN_POLICY=cilium` (on `just contribute-k8s` with `HIVE_K8S_ISOLATION=hardened`, and on `just contribute-k8s-brokered`) emits a CiliumNetworkPolicy that names the hive (every hub of a comma-separated `HIVE_HUB`; an entry that is not an `http(s)`/`ws(s)` URL refuses the generation rather than silently leaving that hub unreachable), model and GitHub hosts exactly instead of allowing public addresses, and the standard NetworkPolicy drops its address rule so the names are the only external destinations; enforced only where Cilium is the network plugin, and it fails closed elsewhere. `HIVE_K8S_EGRESS_FQDN_HOSTS` (`just contribute-k8s` only) names a provider host for backends that choose their own (goose, cline). The contributor image also ships `bin/lib/clanker-egress-probe.js`, which confirms by attempt from inside the task pod that direct connections out fail, the broker answers, and off-allowlist routes are refused. See `src/docs/clanker-isolation.md` ([#26332](https://github.com/hivecommons/hive/issues/26332)).
+
 ## 2026-12-24 (v6.406.1)
 
 ### Fixed
