@@ -22,7 +22,7 @@ const (
 	rowActionGivenBackToAgents = "given-back-to-agents"
 	// giveBackToAgentsLabelColor / …Desc shape the churn-triaged label
 	// EnsureIssueLabel creates the first time it is applied.
-	giveBackToAgentsLabelColor = "0E8A16"
+	giveBackToAgentsLabelColor = "0e8a16"
 	giveBackToAgentsLabelDesc  = "A maintainer dispositioned this issue's churn; agents may work it again"
 )
 
