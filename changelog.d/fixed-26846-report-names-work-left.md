@@ -1,0 +1,1 @@
+- An issue is no longer closed as fixed when the worker's `no_work_needed` report names a merged pull request but also says that work is left; the hive leaves it open and asks a maintainer ([#26846](https://github.com/hivecommons/hive/issues/26846)).
