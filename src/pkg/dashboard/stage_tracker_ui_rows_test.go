@@ -641,7 +641,9 @@ assert.deepStrictEqual(stageTrackerVisible(g, { kind: 'pr', repo: '' }).map(it =
 const tags = (html) => Array.from(html.matchAll(/<(\w+)\b([^>]*)>/g)).map(m => ({ tag: m[1], attrs: m[2] }));
 const titleAttribute = (tag) => (/(?:^|\s)title="([^"]*)"/.exec(tag.attrs) || [])[1];
 const chevronHelp = (tag) => tag.tag === 'span' && /(?:^|\s)class="ham-chevron-info config-info"/.test(tag.attrs);
-const titled = (html) => tags(html).filter(t => titleAttribute(t) !== undefined && !t.attrs.includes('data-track=') &&
+// An unlit chevron names its stage and nothing else; that is outside the budget.
+const unlitChevron = (t) => t.tag === 'li' && /class="ham-seg (?:done|todo)\b/.test(t.attrs) && /^[^\n—·]+$/.test(titleAttribute(t) || '');
+const titled = (html) => tags(html).filter(t => titleAttribute(t) !== undefined && !unlitChevron(t) && !t.attrs.includes('data-track=') &&
   !(chevronHelp(t) && titleAttribute(t) === ''));
 const expectTitles = (html, want, what) => {
   for (const tag of tags(html).filter(chevronHelp)) {
@@ -662,7 +664,8 @@ for (const r of golden.split('<div class="ham-row"').slice(1)) {
   for (const m of seg) {
     if (m[2].includes('data-track=')) continue; // Independent evidence tooltips are pinned in the activity-track tests.
     const isActive = /\bactive\b/.test(m[1]);
-    assert.strictEqual(/ title="/.test(m[2]), isActive, (isActive ? 'active chevron needs a title' : 'inactive chevron must have no title') + ': ' + m[0]);
+    if (/\b(?:cap|blank)\b|ham-head-/.test(m[1])) continue;
+    assert.match(m[2], isActive ? / title="[^"]+"/ : / title="[^"\n—·]+"/, (isActive ? 'active chevron needs a title' : 'inactive chevron names its stage alone') + ': ' + m[0]);
   }
 }
 // Issue with no PR: #N link, issue title, active chevron.
