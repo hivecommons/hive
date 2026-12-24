@@ -65798,7 +65798,7 @@
                 },
                 "outcome": {
                   "type": "string",
-                  "description": "Release outcome, e.g. completed, failed or abandoned (advisory on most lanes). On an issue lane's pull request two outcomes are acted on: superseded (with superseded_by; the hive verifies it, then closes its own pull request or asks the owner once) and no_work_needed (with reason). Either withholds that head from the fix lanes until it moves. On the adjudication_queue lane the outcome is the verdict and is acted on: repair, de-escalate, recommend-close or hand-off (with the evidence in reason and, for hand-off, next_step); the hive records it on the pull request before it frees the claim. Ignored for claim and renew."
+                  "description": "Release outcome, e.g. completed, failed or abandoned (advisory on most lanes). On an issue lane's pull request three outcomes are acted on: superseded (with superseded_by; the hive verifies it, then closes its own pull request or asks the owner once), no_work_needed (with reason) and not_writable (with reason; the worker may not push to the branch). Each of these withholds that pull request head from the fix lanes until it moves. On an issue, no_work_needed and blocked (with reason) are booked as a completion verdict instead, which keeps the issue from the next worker. On the adjudication_queue lane the outcome is the verdict and is acted on: repair, de-escalate, recommend-close or hand-off (with the evidence in reason and, for hand-off, next_step); the hive records it on the pull request before it frees the claim. Ignored for claim and renew."
                 },
                 "reason": {
                   "type": "string",

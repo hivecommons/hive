@@ -66,7 +66,7 @@ type clankerLaneNoWork struct {
 	// HeadSHA is the head the outcome was reported on. A different head on
 	// the pull request lifts the record.
 	HeadSHA string `json:"head_sha"`
-	// Outcome is clankerLaneOutcomeSuperseded or clankerLaneOutcomeNoWorkNeeded.
+	// Outcome is one of the clankerLaneOutcome* values.
 	Outcome string `json:"outcome"`
 	// SupersededBy is the pull request a superseded report named, as given.
 	SupersededBy string `json:"superseded_by,omitempty"`
@@ -86,6 +86,12 @@ type clankerLaneNoWork struct {
 	// withholds nothing and only keeps the count (clanker_lane_no_work_expiry.go).
 	Reports int  `json:"reports,omitempty"`
 	Expired bool `json:"expired,omitempty"`
+	// Verified is true when the hive measured a superseded report's whole
+	// change on the base. ParkedAt is when the hive asked the owner about the
+	// record; Asked is set once needs-human was seen (worker_finding.go).
+	Verified bool      `json:"verified,omitempty"`
+	ParkedAt time.Time `json:"parked_at,omitzero"`
+	Asked    bool      `json:"asked,omitempty"`
 }
 
 // withheldReason is the lane's named reason for a head under this record.
@@ -100,6 +106,9 @@ func (rec clankerLaneNoWork) withheldReason() string {
 // what the hive did with it, and what brings the pull request back.
 func (rec clankerLaneNoWork) detail() string {
 	const lifts = " It is offered again when its head moves."
+	if rec.Outcome == clankerLaneOutcomeNotWritable {
+		return rec.finding(false, "") + lifts
+	}
 	if rec.Outcome != clankerLaneOutcomeSuperseded {
 		const or = " It is also offered again when a reviewer asks for changes, it conflicts with its base, or a check on this head ends differently. If its CI is red, the hive re-runs it where `auto_merge.ci_rerun` is on; otherwise a person does."
 		if rec.Reason != "" {
@@ -296,7 +305,7 @@ func (s *Server) lanePRHead(ctx context.Context, repo string, number int) string
 
 // recordLaneNoWorkOutcome handles a release whose outcome says no push is
 // coming. It returns the fields the release answer adds under "no_work", nil
-// when the outcome is not one of the two or the role's lane carries no fix
+// when the outcome is not one it acts on or the role's lane carries no fix
 // work.
 //
 // A superseded report is checked against the forge first, inside this request
@@ -307,11 +316,14 @@ func (s *Server) lanePRHead(ctx context.Context, repo string, number int) string
 // being hidden on a report nobody verified.
 func (s *Server) recordLaneNoWorkOutcome(ctx context.Context, role, repo string, req clankerRoleClaimRequest, holder string) map[string]any {
 	outcome := strings.ToLower(strings.TrimSpace(req.Outcome))
-	if outcome != clankerLaneOutcomeSuperseded && outcome != clankerLaneOutcomeNoWorkNeeded {
-		return nil
-	}
 	claims := s.clankerLaneClaims()
 	if claims == nil || resolveClankerLane(s.laneConfig(), role).Kind != clankerLaneIssues {
+		return nil
+	}
+	if booked := s.recordLaneIssueOutcome(repo, req, holder); booked != nil {
+		return booked
+	}
+	if outcome != clankerLaneOutcomeSuperseded && outcome != clankerLaneOutcomeNoWorkNeeded && outcome != clankerLaneOutcomeNotWritable {
 		return nil
 	}
 	rec := clankerLaneNoWork{
@@ -337,11 +349,7 @@ func (s *Server) recordLaneNoWorkOutcome(ctx context.Context, role, repo string,
 				out["withheld"], out["error"] = false, err.Error()
 				return out
 			}
-			rec.Resolution, rec.Reason = res.Action, res.Reason
-			if res.HeadSHA != "" {
-				// The forge's reading of the head is the one the check ran on.
-				rec.HeadSHA = res.HeadSHA
-			}
+			rec.noteSuperseded(res, claims.now())
 			out["verified"] = res.Verified
 			s.auditFixerSuperseded(ghpkg.FixerSupersededAuditPrefix+res.Action,
 				fmt.Sprintf("superseded by %q reported by %s at head %s: %s (%s)", rec.SupersededBy, holder, rec.HeadSHA, res.Action, res.Reason), "", repo, req.Number)

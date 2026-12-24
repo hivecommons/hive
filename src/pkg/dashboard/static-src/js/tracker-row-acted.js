@@ -229,10 +229,10 @@
       root.querySelectorAll('.ham-row-result[data-ham-row-result-until]').forEach(el => { if (Number(el.getAttribute('data-ham-row-result-until')) <= nowMs) { el.remove(); n++; } });
       return n;
     }
-    // Pure: the Decisions filter. awaiting = parked on a person with no
-    // action recorded yet (or the last one failed / was overtaken without
-    // moving it); acted = any action recorded; stuck = acted and still at
-    // the same stage past the window.
+    // Pure: the Decisions filter. awaiting = the row says Needs decision and
+    // no earlier answer is still being carried out (one that failed, got
+    // stuck or was overtaken leaves the row asking again); acted = any action
+    // recorded; stuck = acted and still at the same stage past the window.
     function stageTrackerActedMatches(item, mode, nowMs) {
       if (!mode || mode === 'any') return true;
       const src = stageTrackerActedSource(item);
@@ -240,7 +240,7 @@
       switch (mode) {
         case 'acted': return !!src;
         case 'stuck': return state === 'stuck';
-        case 'awaiting': return !!stageTrackerDecisionTarget(item) && (!src || state === 'failed');
+        case 'awaiting': return !!(item.simple && item.simple.needs_decision) && ['waiting', 'pending', 'executing'].indexOf(state) < 0;
       }
       return true;
     }

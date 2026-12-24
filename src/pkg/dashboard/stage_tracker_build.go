@@ -408,6 +408,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.IsTracker = github.RendersAsTracker(issue.IsTracker, issue.Labels, it.Children)
 		it.Umbrella, it.OwnerOnly = stageTrackerOwnerFlags(cfg, repoName, issue)
+		if it.Children != nil && it.Children.AllClosed() {
+			it.finishedParentWhy, _ = github.FinishedParentWaits(qualifyRepo(repoName), issue.Number)
+		}
 		it.ClaimReference = issue.ClaimContext != nil && !issue.ClaimContext.MergedPR && issue.ClaimContext.Reference && issue.ClaimContext.Decision != github.ClaimDecisionReleasedRedStalePR
 		if issue.AuthorIsHuman {
 			it.AuthorKind, it.AuthorKindSource = authorKindHuman, authorKindSrcInfer
@@ -445,6 +448,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			stage, rec, ok = stagelabels.None, stagelabels.Record{}, false
 		}
 		finish(&it, issue.Labels, stage, rec, ok, false)
+		issue = s.dropEndedOwnClaim(repoName, issue, status.HiveID)
 		// The claim record outranks a missing stage label: a claim whose
 		// label write failed still reads as claimed (hivecommons/hive#24247).
 		stageTrackerPromoteLiveClaim(&it, s.stageTrackerLiveIssueClaim(repoName, issue.Number, issue, now))
@@ -491,6 +495,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if len(it.LinkedPRs) == 0 {
 			it.LastIdle = s.stageTrackerLastIdle(qualifyRepo(repoName), issue.Number)
 		}
+		decided := s.stageTrackerApplyRecordedDecision(&it, rec, ok, qualifyRepo(repoName))
 		if slices.Contains(it.Modifiers, modNeedsHuman) || it.Stage == stagelabels.IssueNeedsDecision.Number() {
 			it.Blocker = stageTrackerBlockerFor(repoName, issue.Number)
 		}
@@ -522,9 +527,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		if advisory == nil {
 			stageTrackerApplyFiledForHelp(&it, issue, cfg, status, qualifyRepo)
-			stageTrackerApplyIssueChurn(&it, churnStash, qualifyRepo(repoName))
+			if !decided {
+				stageTrackerApplyIssueChurn(&it, churnStash, qualifyRepo(repoName))
+			}
 		}
-		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
+		if !decided || stageTrackerFiledForHelpStuckReason(it) != "" {
+			it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
+		}
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		applyStageTrackerAdvisory(&it, advisory)
 		add(it)
@@ -808,7 +817,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		deferralNote := ""
 		activityItem.Deferral, deferralNote = stageTrackerReviewDeferral(stageTrackerDeferralFor(&activityItem, deferrals, status.GitHubBaseURL), activityItem.Repo, deferralSuccessors, adoptionClock.GraceOnline, now)
 		stageTrackerApplyCodeActivity(&activityItem, dispatchState, status, now)
-		stageTrackerApplyRemediation(&activityItem, dispatchState, status, stageTrackerFixerAgent(cfg), now)
+		stageTrackerApplyRemediationWithLane(&activityItem, dispatchState, status, stageTrackerFixerAgent(cfg), s.stageTrackerLaneClaim(activityItem.Repo, it.Number), now)
 		stageTrackerNoteDeferral(&activityItem, deferralNote)
 		it.CodeActivity, it.Remediation, it.Deferral, it.ReviewActivity, it.DisplayColumn, it.Caption = activityItem.CodeActivity, activityItem.Remediation, activityItem.Deferral, activityItem.ReviewActivity, activityItem.DisplayColumn, activityItem.Caption
 		stageTrackerApplyReworkOwedBy(it)
@@ -825,6 +834,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// produced. Before the human counts so a held row is not counted as
 	// waiting on a person.
 	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
+	s.stageTrackerApplyWorkerFindings(resp.Items, now)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
