@@ -127,6 +127,8 @@ const {
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
 const relayBudget = require('./lib/relay-budget.js');
+// Which quota windows count for the model this relay runs (#26660).
+const quotaWindowScope = require('./lib/quota-window-scope.js');
 const relayReexec = require('./lib/contributor-relay-reexec.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
 
@@ -1941,7 +1943,7 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
   const resetBacked = QUOTA_AUTO_USE_BANKED_RESET && state === 'available'
     && Number.isInteger(reading.reset_credits_available) && reading.reset_credits_available > 0;
   let usedBankedReset = false;
-  for (const window of require('./lib/quota-window-scope.js').windowsForModel(reading.limits, BACKEND, MODEL)) {
+  for (const window of quotaWindowScope.windowsForModel(reading.limits, BACKEND, MODEL)) {
     if (!quotaWindowAppliesToModel(window)) continue;
     const kind = (window.kind || '').toString();
     // Every window is evaluated, including kinds this build has never heard of
@@ -3628,7 +3630,7 @@ function relayQuotaStatus() {
       if (reading && reading.state !== 'unprovisioned') {
         value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
         if (reading.state === 'available') {
-          for (const window of require('./lib/quota-window-scope.js').windowsForModel(reading.limits, BACKEND, MODEL)) {
+          for (const window of quotaWindowScope.windowsForModel(reading.limits, BACKEND, MODEL)) {
             if (!quotaWindowAppliesToModel(window)) continue;
             const remaining = Number(window.pct_remaining ?? window.remaining_pct);
             if (!Number.isFinite(remaining)) continue;
@@ -4466,7 +4468,12 @@ function probeQuotaRecovery() {
   if (!quotaRecoveryRequired) return;
   const reading = readContributorQuotaReading();
   const captured = contributorReadingCapturedAtMs(reading);
-  const limits = reading && reading.limits;
+  // Judge recovery by the windows that count for this relay's model alone
+  // (#26660): a window scoped to another model says nothing about whether this
+  // relay's quota came back, so it must not keep a recovery-required hold
+  // parked. windowsForModel is fail-closed — when nothing applies (no scope, a
+  // scope it cannot read, no model set), every window still has to recover.
+  const limits = quotaWindowScope.windowsForModel(reading && reading.limits, BACKEND, MODEL);
   if (reading.state === 'available' && captured > quotaExhaustedAt && captured <= Date.now() &&
       Array.isArray(limits) && limits.length > 0 && limits.every(window => {
         if (!window || typeof window !== 'object') return false;

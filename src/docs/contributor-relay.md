@@ -3326,6 +3326,8 @@ not "fix" an adapter back to a source that was deliberately rejected:
   ([#10865](https://github.com/hivecommons/hive/issues/10865)).
   The relay applies the same rule to a published window that names a model, so
   a reading published without `AGENT_MODEL` does not hold it for another model
+  — not in the admission guard, the reported percentage, or the recovery probe
+  that releases a usage-limit hold
   ([#26660](https://github.com/hivecommons/hive/issues/26660)).
 
 - **Claude Code** — the HTTP `GET /api/oauth/usage` endpoint the Claude Code
@@ -3353,7 +3355,8 @@ not "fix" an adapter back to a source that was deliberately rejected:
 
   A `weekly_scoped` window limits one model (`scope.model`, such as `Fable`).
   The reading carries that name, and the relay leaves the window out of the
-  guard and of the reported percentage when `AGENT_MODEL` is another Claude
+  guard, of the reported percentage, and of the recovery probe that decides
+  whether a quota hold may be released, when `AGENT_MODEL` is another Claude
   family (Fable, Haiku, Opus, Sonnet; the version does not matter). It still
   counts when the window names no model or an unknown one, when no model is
   set, when the alias runs two models (`opusplan`), and when the reading has no
