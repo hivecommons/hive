@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.409.1)
+
+### Fixed
+
+- `/hive decision` now answers a pull request the simple workflow parked with `needs-human` and "Needs decision: workers could not move this" ([#26795](https://github.com/hivecommons/hive/issues/26795)). Before, a pull request with no stage label got "the hive is not asking a decision", so the question could not be answered with the command. A `needs-human` that a person added is still left alone.
+
 ## 2026-12-24 (v6.409.0)
 
 ### Added
