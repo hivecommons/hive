@@ -1,0 +1,1 @@
+- A tracker or roadmap issue whose checklist still has unticked boxes no longer rests at `stage/040-covered-by-pr` as "every listed item is covered" after a partial pull request merges; it returns to `stage/010-actionable`, so agents or a maintainer see the remaining work ([#26682](https://github.com/hivecommons/hive/issues/26682)).
