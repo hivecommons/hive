@@ -1,6 +1,8 @@
 package main
 
 import (
+	"log/slog"
+
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -10,8 +12,9 @@ import (
 // that lane waits for a verdict that can never arrive.
 const reviewOffVerdictConfigAlertID = "config-review-verdict-without-dispatch"
 
-// reviewOffVerdictConfigFix is the one-line remedy, shared by the dashboard
-// alert and the held-row captions so both name the same keys.
+// reviewOffVerdictConfigFix is the one-line remedy the dashboard alert names.
+// The held-row captions in pkg/dashboard print a shorter variant naming the
+// same two keys (reviewOffConfigFix in stage_tracker_caption.go).
 const reviewOffVerdictConfigFix = "set review.require_approval: true (it implies review.fan_out), or set auto_merge.contributor_lane.require_reviewer_verdict: false to merge contributor PRs without a swarm verdict"
 
 // reviewOffVerdictConfigSink is the subset of *dashboard.Server used.
@@ -42,11 +45,29 @@ func reviewOffVerdictConfigError(cfg *config.Config) string {
 // config. It is level-triggered and runs at boot, after every hive.yaml reload
 // and after every config save (dashboard or API), so the banner tracks the
 // saved settings and clears as soon as the pair is resolved.
-func syncReviewOffVerdictConfigAlert(cfg *config.Config, sink reviewOffVerdictConfigSink) {
-	if sink == nil {
+//
+// The check is evaluated on a save-lock-serialized copy of cfg
+// (SnapshotForPublish), never on cfg itself: it ranges cfg.Agents
+// (EnabledAgents), which dashboard and API savers write under the save lock
+// on their own goroutines, and the after-save observer runs on the saving
+// goroutine once that lock is released, so an unlocked live read there races
+// the next saver in a burst of saves — the unrecoverable "concurrent map
+// iteration and map write" that kills the process. The merge lanes read the
+// same contradiction from their own sweep snapshot, so the banner and the
+// held rows cannot disagree. A config whose snapshot cannot be taken leaves
+// the alert as it was; the level-triggered next call retries.
+func syncReviewOffVerdictConfigAlert(cfg *config.Config, sink reviewOffVerdictConfigSink, logger *slog.Logger) {
+	if sink == nil || cfg == nil {
 		return
 	}
-	if msg := reviewOffVerdictConfigError(cfg); msg != "" {
+	snapshot, err := cfg.SnapshotForPublish()
+	if err != nil {
+		if logger != nil {
+			logger.Error("cannot snapshot the config for the review-off contradiction alert", "error", err)
+		}
+		return
+	}
+	if msg := reviewOffVerdictConfigError(snapshot); msg != "" {
 		sink.AddSystemAlert(reviewOffVerdictConfigAlertID, "error", msg)
 		return
 	}
@@ -54,10 +75,10 @@ func syncReviewOffVerdictConfigAlert(cfg *config.Config, sink reviewOffVerdictCo
 }
 
 // syncConfigContradictionAlerts runs the config-contradiction checks against
-// the live config and the dashboard, when the dashboard exists.
+// the dashboard, when the dashboard exists.
 func (b *boot) syncConfigContradictionAlerts() {
 	if b == nil || b.dashSrv == nil {
 		return
 	}
-	syncReviewOffVerdictConfigAlert(b.cfg, b.dashSrv)
+	syncReviewOffVerdictConfigAlert(b.cfg, b.dashSrv, b.logger)
 }

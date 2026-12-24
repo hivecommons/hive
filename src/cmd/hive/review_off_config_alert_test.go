@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -27,11 +29,14 @@ func reviewOffContradictionConfig() *config.Config {
 // The contributor lane requiring a verdict while review dispatch is off is
 // reported as a configuration error naming both settings and the fix, and
 // the banner clears once the pair is resolved (hivecommons/hive#25484).
+// The check runs on a save-lock-serialized snapshot of the config, so these
+// assertions hold through the SnapshotForPublish round trip a real hive's
+// after-save observer takes.
 func TestReviewOffVerdictConfigAlertRaisedAndCleared(t *testing.T) {
 	cfg := reviewOffContradictionConfig()
 	sink := &fakeReviewOffAlertSink{}
 
-	syncReviewOffVerdictConfigAlert(cfg, sink)
+	syncReviewOffVerdictConfigAlert(cfg, sink, nil)
 	got, ok := sink.alerts[reviewOffVerdictConfigAlertID]
 	if !ok {
 		t.Fatalf("contradiction not reported; alerts=%v", sink.alerts)
@@ -46,7 +51,7 @@ func TestReviewOffVerdictConfigAlertRaisedAndCleared(t *testing.T) {
 	}
 
 	cfg.Review.RequireApproval = true
-	syncReviewOffVerdictConfigAlert(cfg, sink)
+	syncReviewOffVerdictConfigAlert(cfg, sink, nil)
 	if _, ok := sink.alerts[reviewOffVerdictConfigAlertID]; ok {
 		t.Fatal("alert not cleared after review.require_approval was turned on")
 	}
@@ -54,10 +59,42 @@ func TestReviewOffVerdictConfigAlertRaisedAndCleared(t *testing.T) {
 	cfg = reviewOffContradictionConfig()
 	off := false
 	cfg.AutoMerge.ContributorLane.RequireReviewerVerdict = &off
-	syncReviewOffVerdictConfigAlert(cfg, sink)
+	syncReviewOffVerdictConfigAlert(cfg, sink, nil)
 	if _, ok := sink.alerts[reviewOffVerdictConfigAlertID]; ok {
 		t.Fatal("alert raised although the lane does not require a verdict")
 	}
+}
+
+// The alert check never reads the live config: it evaluates a
+// save-lock-serialized SnapshotForPublish copy, because the after-save
+// observer runs on the saving goroutine after the save lock is released and
+// the check ranges cfg.Agents, which the next saver in a burst of saves
+// writes under that lock — an unlocked live read is the unrecoverable
+// "concurrent map iteration and map write". The snapshot must therefore
+// carry the reviewer configuration the gate reads (a lost enabled flag or
+// role would silently stop the alert firing on a real hive), and a config
+// that cannot be snapshotted must leave the alert as it was rather than
+// clear it from an unreadable copy (hivecommons/hive#25484).
+func TestReviewOffVerdictConfigAlertReadsSnapshotNotLiveConfig(t *testing.T) {
+	sink := &fakeReviewOffAlertSink{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	// Raised through the snapshot copy, not the live config.
+	syncReviewOffVerdictConfigAlert(reviewOffContradictionConfig(), sink, logger)
+	if _, ok := sink.alerts[reviewOffVerdictConfigAlertID]; !ok {
+		t.Fatalf("contradiction not reported through the snapshot; alerts=%v", sink.alerts)
+	}
+
+	// A nil config (or one whose snapshot cannot be taken) leaves the
+	// existing alert untouched instead of clearing it.
+	syncReviewOffVerdictConfigAlert(nil, sink, logger)
+	if _, ok := sink.alerts[reviewOffVerdictConfigAlertID]; !ok {
+		t.Fatal("nil config must leave the existing alert untouched")
+	}
+
+	// The boot method is a no-op without a dashboard to report to.
+	(&boot{}).syncConfigContradictionAlerts()
+	(&boot{cfg: reviewOffContradictionConfig()}).syncConfigContradictionAlerts()
 }
 
 func TestReviewOffVerdictConfigErrorNeedsLaneAndReviewer(t *testing.T) {
@@ -74,5 +111,5 @@ func TestReviewOffVerdictConfigErrorNeedsLaneAndReviewer(t *testing.T) {
 	if msg := reviewOffVerdictConfigError(nil); msg != "" {
 		t.Errorf("nil config: want no error, got %q", msg)
 	}
-	syncReviewOffVerdictConfigAlert(reviewOffContradictionConfig(), nil) // nil sink is a no-op
+	syncReviewOffVerdictConfigAlert(reviewOffContradictionConfig(), nil, nil) // nil sink is a no-op
 }
