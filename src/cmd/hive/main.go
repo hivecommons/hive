@@ -1204,6 +1204,12 @@ func (b *boot) wireBootClosures() {
 			AgentMgr:                 b.agentMgr,
 			Sessions:                 b.userSessionRuntime(),
 			CruxRuntimeHealth:        cruxRuntimeHealthFunc(b.cruxSupervision),
+			MutationLedgerStats: func() any {
+				if b.mutationLedgerStats == nil {
+					return nil
+				}
+				return b.mutationLedgerStats()
+			},
 			// Provider gateways (#5565 slice 3): concrete openrouter/watsonx/
 			// linearagent adapters behind the dashboard's consumer-defined
 			// interfaces — this composition root is the only non-test place that
@@ -1671,8 +1677,10 @@ func (b *boot) bootGovernor() {
 	// person's-PR base gate already trusts the same record.
 	// The churn guard (#7995) withholds an issue from contributors until a
 	// maintainer says what is left; the hive's own kicks follow it too (#25707).
+	// A standing owner direction is that answer here too.
 	b.sched.SetIssueChurnLookup(func(repo string, number int) (github.IssueChurn, bool) {
-		return getClaimLedger(b.logger).Churn(repo, number)
+		churn, ok := getClaimLedger(b.logger).Churn(repo, number)
+		return churnSinceDirection(stagelabels.Shared(), qualifyClaimRepo(b.cfg.Project.Org, repo), number, churn), ok
 	})
 	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
 		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)
@@ -1913,6 +1921,7 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 	}
 	installMutationSelfReportHooks(boundary)
 	b.mutationBoundary = boundary
+	b.mutationLedgerStats = func() any { return ledger.Stats() }
 	b.applyGitHubClientMutationBoundary(b.ghClient)
 	b.logger.Info("mutation convergence boundary wired", "mode", mode, "state_dir", stateDir)
 
@@ -5911,6 +5920,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				Org:               b.cfg.Project.Org,
 				ProjectName:       b.cfg.Project.Name,
 				Description:       new(b.cfg.Project.Description),
+				Charter:           new(b.cfg.Project.Charter),
 				AIAuthor:          b.cfg.Project.AIAuthor,
 				AIAuthorEffective: b.cfg.EffectiveAIAuthor(),
 				StartedAt:         b.processStartedAt.UTC().Format(time.RFC3339),
@@ -6421,6 +6431,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						PrimaryRepo: b.cfg.Project.PrimaryRepo,
 						ProjectName: b.cfg.Project.Name,
 						Description: new(b.cfg.Project.Description),
+						// Same cheap config read as Description beside it, so
+						// even this minimal beat carries the charter rather
+						// than nil-ing the hub's stored value (#26148).
+						Charter: new(b.cfg.Project.Charter),
 						// Same verbatim-rebuild rule as the identity fields
 						// above: the tunnel state is two cheap reads, so even
 						// this minimal beat carries it rather than blanking it
@@ -7173,6 +7187,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					PrimaryRepo: b.cfg.Project.PrimaryRepo,
 					ProjectName: b.cfg.Project.Name,
 					Description: new(b.cfg.Project.Description),
+					Charter:     new(b.cfg.Project.Charter),
 					// The hub rebuilds the registry entry from each payload
 					// verbatim, so the fresh overlay carries the tunnel state
 					// too rather than blanking it (#24407).

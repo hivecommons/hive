@@ -152,6 +152,15 @@ const (
 	RuleAdvisoryInProgress = "advisory-in-progress"
 )
 
+// Verified-done rule name (#26500): not an advisory rule — the pending
+// question is whether to close an issue the hive already verified as done,
+// so the delegate closes it instead of answering the issue body's options.
+const (
+	// RuleVerifiedDone: the row asks whether to close an issue the hive
+	// already verified as done; the delegate closes it as completed.
+	RuleVerifiedDone = "verified-done"
+)
+
 // Mid-flight rule names (hivecommons/hive#18889): a head whose checks have
 // not finished is not a head the delegate may release.
 const (
@@ -230,6 +239,9 @@ type Input struct {
 	// one that text recommends, "" when it names none.
 	Options           []Option
 	RecommendedOption string
+	// VerifiedDone: the question pending on the issue is "the hive verified
+	// this is done, close it?". It is answered before the body's options.
+	VerifiedDone bool
 	// SignOffQuestion: the caller classified Question as a policy sign-off
 	// using the reviewer's wording and the head's changed files. Scope and
 	// follow-up questions remain eligible for the superseder auto-decision.
@@ -337,6 +349,10 @@ type Input struct {
 	// requested rework (hivecommons/hive#15280's signal), so they are
 	// responsive even without recent activity.
 	ReworkPickedUp bool
+	// OwnerConfirmed: a person read this decision in the dialog and pressed
+	// its button. A close that otherwise only gets recommended, because a
+	// person pushed the PR, is then theirs to have made: the hive does it.
+	OwnerConfirmed bool
 	// RepoPaused: the repo is under an operator pause; a decision that
 	// would write (close) is recommend-only instead.
 	RepoPaused bool
@@ -508,12 +524,6 @@ var (
 	// label nobody can act on, so the delegate sets owner-only instead
 	// (hivecommons/hive#25600, #25271; historical #872, #3652, #621).
 	ownerMarkersRE = regexp.MustCompile(`(?i)\b(?:tokens?|secrets?|rbac|branch protection|private vulnerability reporting|repo(?:sitory)? settings?|credentials?|rotat(?:e|ed|ing|ion))\b`)
-	// ownerBodyMarkersRE is the body-side subset: bare "token" is left out
-	// because an issue body so often says "the hive's token cannot push …",
-	// which is a capability claim (CapabilityGap), not an owner ask
-	// (Danathar/goodreads-mcp#440). A token the owner must act on still names
-	// itself in the title, or as a secret/rotation/credential below.
-	ownerBodyMarkersRE = regexp.MustCompile(`(?i)\b(?:secrets?|rbac|branch protection|private vulnerability reporting|repo(?:sitory)? settings?|credentials?|rotat(?:e|ed|ing|ion))\b`)
 	// appPermissionRE preserves the park for App permissions that have no
 	// specific capability kind in the blocker ledger, and for free-text
 	// workflow headlines ("the App cannot push workflows") that name no
@@ -541,9 +551,16 @@ var (
 	// rule?" are code decisions the delegate answers, and matching the bare
 	// word parked two such PRs owner-only with a "rotate the token named in
 	// the title" note that named no token (hivecommons/hive#25414, #25422).
-	prOwnerAskRE  = regexp.MustCompile(`(?i)(?:\b(?:owner|maintainer)s?\b[^\n]{0,60}\b(?:add|set|grant|rotate|provision|regenerate|renew|re-?scope|revoke|provide|create|approve|confirm)\b|\b(?:needs?|requires?)\b[^\n]{0,30}\b(?:secrets?|PATs?|tokens?|credentials?|permissions?|membership)\b|\b(?:can|could|would|should)\s+(?:you|the owner|a maintainer)\b|\b(?:please|kindly)\b[^\n]{0,40}\b(?:add|set|grant|rotate|provision|regenerate|renew|provide|create)\b)`)
-	duplicateOfRE = regexp.MustCompile(`(?i)\bduplicate of #(\d+)`)
-	blockedOnPRRE = regexp.MustCompile(`(?i)\b(review backlog|blocked on (?:its|their|the) PR)\b`)
+	prOwnerAskRE = regexp.MustCompile(`(?i)(?:\b(?:owner|maintainer)s?\b[^\n]{0,60}\b(?:add|set|grant|rotate|provision|regenerate|renew|re-?scope|revoke|provide|create|approve|confirm)\b|\b(?:needs?|requires?)\b[^\n]{0,30}\b(?:secrets?|PATs?|tokens?|credentials?|permissions?|membership)\b|\b(?:can|could|would|should)\s+(?:you|the owner|a maintainer)\b|\b(?:please|kindly)\b[^\n]{0,40}\b(?:add|set|grant|rotate|provision|regenerate|renew|provide|create)\b)`)
+	// issueOwnerAskRE: a body line that asks for the credential or permission
+	// work itself: a verb that sets or grants it, or a statement that it is
+	// missing. An issue body names credentials in passing far more often than
+	// it asks for one, and that alone parked a proposal mentioning "TTS
+	// credentials" as the owner's (quorum#263). Taking one away, or moving
+	// it, is credential work as much as setting one.
+	issueOwnerAskRE = regexp.MustCompile(`(?i)(?:\b(?:add|set(?: up)?|grant|rotate|provision|regenerate|renew|re-?scope|revoke|create|configure|enable|turn on|store|replace|update|refresh|generate|supply|install|mint|remove|move|migrate|delete|drop|disable|transfer)\b[^\n.]{0,60}|\b(?:needs?|requires?|lacks?|missing|without|no)\b[^\n.]{0,40})\b(?:secrets?|PATs?|personal access tokens?|credentials?|rbac|branch protection|private vulnerability reporting|repo(?:sitory)? settings?|org(?:anization)? (?:membership|permissions?|admin|owner)|token scopes?|GITHUB_TOKEN|app installation|billing)\b|\b(?:secret|credential|PAT|GITHUB_TOKEN|token)s?\b[^\n.]{0,40}\b(?:expired|is missing|must be (?:set|rotated|renewed|added|removed|moved|deleted)|needs? (?:to be )?(?:set|rotated|rotating|renewed|added|removed|moved|deleted)|lacks?)\b`)
+	duplicateOfRE   = regexp.MustCompile(`(?i)\bduplicate of #(\d+)`)
+	blockedOnPRRE   = regexp.MustCompile(`(?i)\b(review backlog|blocked on (?:its|their|the) PR)\b`)
 )
 
 // Classifier labels.
@@ -649,10 +666,21 @@ func ownerMarker(in Input) bool {
 			prOwnerAskRE.MatchString(in.Question) && ownerMarkersRE.MatchString(in.Question) ||
 			prOwnerGrantTitleRE.MatchString(in.Title) && ownerMarkersRE.MatchString(in.Title)
 	}
-	if ownerMarkersRE.MatchString(in.headline()) {
-		return true
+	return ownerMarkersRE.MatchString(in.headline()) || ownerAskLine(in) != ""
+}
+
+// ownerAskLine is the opening body line of an issue that asks for something
+// only the owner can do, "" when none does.
+func ownerAskLine(in Input) string {
+	if in.Kind != KindIssue {
+		return ""
 	}
-	return ownerBodyMarkersRE.MatchString(firstLines(in.Body, 12))
+	for _, line := range strings.Split(firstLines(in.Body, 12), "\n") {
+		if issueOwnerAskRE.MatchString(line) {
+			return strings.Trim(strings.TrimSpace(line), "-*# ")
+		}
+	}
+	return ""
 }
 
 // OwnerOnly reports a secrets / PAT / org-permission item. On an issue the
@@ -680,10 +708,32 @@ func OwnerOnly(in Input) bool {
 			prOwnerAskRE.MatchString(in.Question) && secretsRE.MatchString(in.Question) ||
 			prOwnerGrantTitleRE.MatchString(in.Title) && secretsRE.MatchString(in.Title)
 	}
-	if secretsRE.MatchString(in.headline()) {
+	return secretsRE.MatchString(in.headline())
+}
+
+// securityChangeRE is an ask to grant, change or expose a credential or a
+// security control. It adds to issueOwnerAskRE the words that are too common
+// there: a bare token, exposing one, and loosening a check.
+var securityChangeRE = regexp.MustCompile(`(?i)\b(?:grant|issue|mint|rotate|renew|revoke|regenerate|provision|share|expose|publish|print|leak|store|add|set|replace|change|remove|delete|disable|enable|bypass|skip|weaken|relax|loosen|turn off|allow)\b[^\n.]{0,40}\b(?:tokens?|secrets?|credentials?|(?:api|signing|private|deploy) keys?|security (?:checks?|controls?|gates?|polic(?:y|ies)|reviews?|scans?|settings?)|sentinel|sandbox(?:ing)?)\b`)
+
+// TouchesSecurity reports an issue whose own ask is to grant, change or expose
+// a credential or a security control, so the hive does not move it by itself.
+// Naming one is not enough: hivecommons/hive#24795 waits for an upstream
+// product and only mentions a "bad-credential exit". The line between an ask
+// and a mention is the one OwnerOnly draws for a body (issueOwnerAskRE) and for
+// a review question (prOwnerSubjectRE: subjects that are the owner's however
+// they are named); it is applied to the title and the park reasons as well. A
+// label says what an issue is about, not what it asks, and is not read.
+func TouchesSecurity(in Input) bool {
+	if prOwnerSubjectRE.MatchString(in.headline()) || ownerAskLine(in) != "" {
 		return true
 	}
-	return secretsRE.MatchString(firstLines(in.Body, 12))
+	for _, line := range strings.Split(in.headline()+"\n"+firstLines(in.Body, 12), "\n") {
+		if issueOwnerAskRE.MatchString(line) || securityChangeRE.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 func firstLines(s string, n int) string {
@@ -714,7 +764,7 @@ func ownerOnlyDecision(in Input, rationale string) Decision {
 		action = "verify the repository's branch protection and answer the reviewer's question before releasing the hold"
 		rationale = "a repository administrator must verify branch protection"
 	}
-	text := "owner action required: " + action
+	text := ownerStepLead + action
 	return Decision{
 		Verdict: VerdictOwnerOnly, Rule: "owner-only", Text: text, Rationale: rationale, KeepsPark: true,
 		Actions: []Action{
@@ -728,7 +778,7 @@ func ownerOnlyDecision(in Input, rationale string) Decision {
 // delegate decision and no agent can answer, so approving it only sends it
 // to an agent that claims it and drops it again (hivecommons/hive#19229).
 func humanOnlyDecision(ref, why string) Decision {
-	text := "owner action required: " + ref + " needs a person (" + why + "); read it yourself, then decide it or close it"
+	text := ownerStepLead + ref + " needs a person (" + why + "); read it yourself, then decide it or close it"
 	return Decision{
 		Verdict: VerdictRecommendOnly, Rule: RuleHumanOnly, Text: text, KeepsPark: true,
 		Rationale: "the ask is a person's alone (" + why + "); a default approve would hand it to an agent that cannot act on it",
@@ -771,6 +821,14 @@ func decideIssue(in Input) Decision {
 			Verdict: VerdictCloseDuplicate, Rule: "dedupe", Text: text,
 			Rationale: fmt.Sprintf("the older issue #%d already tracks this; one thread keeps the work moving", target),
 			Actions:   []Action{{Kind: ActionCloseDuplicate, Target: target, Text: text}},
+		}
+	}
+	if in.VerifiedDone {
+		text := "close " + ref + ": the hive verified it is done"
+		return Decision{
+			Verdict: VerdictClose, Rule: RuleVerifiedDone, Text: text,
+			Rationale: "the pending question is whether to close an issue the hive verified as done, not which of its options to build",
+			Actions:   []Action{{Kind: ActionCloseCompleted, Text: text}},
 		}
 	}
 	if in.BlockedOnPRClosed || blockedOnPRRE.MatchString(in.text()) && strings.Contains(strings.ToLower(in.text()), "unmerged") {
@@ -907,7 +965,7 @@ func approveIssue(rule, text, rationale string) Decision {
 }
 
 func recommendOnly(rule, rationale, recommendation string) Decision {
-	text := "hive recommends: " + recommendation + "; owner to confirm"
+	text := recommendLead + recommendation + "; owner to confirm"
 	return Decision{
 		Verdict: VerdictRecommendOnly, Rule: rule, Text: text, Rationale: rationale, KeepsPark: true,
 		Actions: []Action{{Kind: ActionRecommendOnly, Text: text}},
@@ -917,6 +975,10 @@ func recommendOnly(rule, rationale, recommendation string) Decision {
 // ownerAction names the exact thing the owner must do for an owner-only item.
 func ownerAction(in Input) string {
 	t := strings.ToLower(in.Title + " " + in.Question)
+	if line := ownerAskLine(in); line != "" && !ownerMarkersRE.MatchString(in.headline()) && !secretsRE.MatchString(in.headline()) {
+		// The body says what is needed: repeat it instead of guessing.
+		return "do what the issue asks (\"" + strings.ReplaceAll(line, "@", "") + "\"), then remove `decision-needed` and `needs-owner`"
+	}
 	switch {
 	case strings.Contains(t, "org") && (strings.Contains(t, "member") || strings.Contains(t, "permission")):
 		return "grant or adjust the organization membership/permission named in the title or question, then remove `decision-needed` and `needs-owner`"
@@ -1387,7 +1449,7 @@ const RefusalAdoptPersonAuthored = "adopt-supersede: a person pushed this PR the
 func ApplyRails(d Decision, r Rails) Decision {
 	if r.Held {
 		return Decision{
-			Verdict: VerdictRefused, Rule: "rail-hold",
+			Verdict: VerdictRefused, Rule: RuleHold,
 			Rationale: "the item carries `hold`; the delegate does not act on held items",
 			KeepsPark: true, Refusals: []string{"held: all actions refused"},
 		}
@@ -1423,7 +1485,7 @@ func ApplyRails(d Decision, r Rails) Decision {
 		// recommendation comment.
 		out.Verdict = VerdictRecommendOnly
 		out.KeepsPark = true
-		out.Actions = []Action{{Kind: ActionRecommendOnly, Text: "hive recommends: " + d.Text + "; owner to confirm"}}
+		out.Actions = []Action{{Kind: ActionRecommendOnly, Text: recommendLead + d.Text + "; owner to confirm"}}
 	}
 	return out
 }

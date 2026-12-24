@@ -33,7 +33,8 @@ func (s *Server) noWorkWindow(rec clankerLaneNoWork) time.Duration {
 // the hive's own listing of the pull request shows nothing left to repair (or
 // does not show that head): the report then stands until something changes.
 func (s *Server) noWorkReleaseAt(repo string, number int, rec clankerLaneNoWork) (at time.Time, owed bool) {
-	if rec.Outcome != clankerLaneOutcomeNoWorkNeeded {
+	if rec.Outcome != clankerLaneOutcomeNoWorkNeeded || s.simpleWorkflow() {
+		// In the simple workflow the report asks the owner; no clock ends it.
 		return time.Time{}, false
 	}
 	pr, listed := s.listedPR(repo, number)

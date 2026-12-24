@@ -168,14 +168,26 @@ func (w *Whisper) Transcribe(ctx context.Context, a Audio) (Result, error) {
 	var stdout limitedBuffer
 	stdout.limit = whisperMaxOutputBytes
 	cmd.Stdout = &stdout
-	stderr, err := cmd.StderrPipe()
+	// The event scanner reads the sandbox's stderr through a pipe the hive
+	// owns: Wait closes a StderrPipe as soon as the process is reaped, so a
+	// scanner that has not drained it yet loses the HIVE-WHISPER error=
+	// line of a fast failure and reports a bare exit status instead of the
+	// engine's error. An *os.File stderr is handed to the child untouched,
+	// so the scanner below sees every line the sandbox wrote.
+	stderr, stderrW, err := os.Pipe()
 	if err != nil {
 		return Result{}, fmt.Errorf("whisper: %w", err)
 	}
+	cmd.Stderr = stderrW
 	cmd.WaitDelay = whisperWaitDelay
 	if err := cmd.Start(); err != nil {
+		stderr.Close()
+		stderrW.Close()
 		return Result{}, fmt.Errorf("whisper: start sandbox: %w", err)
 	}
+	// The child holds its own copy: closing the parent's write end here
+	// makes the scanner see EOF exactly when the sandbox exits.
+	stderrW.Close()
 	var (
 		mu      sync.Mutex
 		audio   float64
@@ -185,6 +197,7 @@ func (w *Whisper) Transcribe(ctx context.Context, a Audio) (Result, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer stderr.Close()
 		whisperbox.ScanEvents(stderr, func(ev whisperbox.Event) {
 			mu.Lock()
 			if ev.AudioSeconds > 0 {
@@ -211,6 +224,12 @@ func (w *Whisper) Transcribe(ctx context.Context, a Audio) (Result, error) {
 		})
 	}()
 	werr := cmd.Wait()
+	// A grandchild that inherited the sandbox's stderr could keep the pipe
+	// open past the process exit; bound the scanner's wait the way
+	// WaitDelay bounded the pipes of a StderrPipe (closing twice is a
+	// no-op on os.File).
+	drainBound := time.AfterFunc(whisperWaitDelay, func() { stderr.Close() })
+	defer drainBound.Stop()
 	<-done
 	if errors.Is(body.err, ErrTooLarge) {
 		return Result{}, ErrTooLarge

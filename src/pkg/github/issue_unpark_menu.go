@@ -194,6 +194,11 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 		if strings.Contains(body, unparkNoticeMarker) {
 			continue
 		}
+		if delegatedecision.IsStalledComment(body, "") {
+			// "Your decision hasn't taken effect" lists what the operator can
+			// press next; those are not the options the issue offers.
+			continue
+		}
 		if delegatedecision.IsDelegatedComment(body) {
 			// The delegate's verdict on the park, not the park's own text:
 			// a recommend-only "hive recommends: …" must not replace the

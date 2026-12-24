@@ -65,6 +65,15 @@ const (
 	withheldReasonFailureCooldown = "failure_cooldown"
 	// withheldReasonInFlight: a contributor is working the issue right now.
 	withheldReasonInFlight = "in_flight"
+	// withheldReasonHumanClaim: a person holds the issue by a claim in the
+	// ledger: the dashboard, `hivectl claim`, or a forge signal the claim
+	// gate recorded (an assignment, a `/claim` comment, a hand-applied
+	// hive/claimed-by-human). Every agent lane stays off it, including an
+	// agent session that runs under the person's own login
+	// (hivecommons/hive#25982). It was reported as in_flight, which read as
+	// "an agent is working it" and hid that the hold is a person's to
+	// release.
+	withheldReasonHumanClaim = "human_claim"
 	// withheldReasonOwnerWorking: an author-owned rework item whose owner has
 	// its own live clanker on it. The shared lane withholds it rather than
 	// dropping it silently, so the board keeps saying who is working it
@@ -145,8 +154,9 @@ const (
 	// withheldReasonMetaTracker: the issue is a standing tracker
 	// (`meta-tracker`); its children carry the work.
 	withheldReasonMetaTracker = "meta_tracker"
-	// withheldReasonPartiallyAddressed: the hive marked the issue
-	// partially-addressed, so the remainder is a person's decision.
+	// withheldReasonPartiallyAddressed: merged pull requests did part of the
+	// issue and a person has to say what is left, or close it
+	// (partialRemainderRefusal).
 	withheldReasonPartiallyAddressed = "partially_addressed"
 	// withheldReasonSettledAfterPush: the item was released after a push and
 	// its head has not moved, so CI/review own it until the settle window
@@ -203,15 +213,28 @@ var withheldReasonLabels = withLaneReasons(map[string]string{
 	completionVerdictNeedsDecision:              "Waiting on a maintainer decision",
 	withheldReasonFailureCooldown:               "Failure cooldown",
 	withheldReasonInFlight:                      "Already in flight",
+	withheldReasonHumanClaim:                    "Claimed by a person: agents stay off it until the claim is released or expires",
 	withheldReasonOwnerWorking:                  "The owner's live clanker is working it",
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
+	filterOperatorHold:                          "On hold: an operator parked it with #queue-hold, and lifting the hold is a person's decision",
 	withheldReasonReviewSettled:                 "Already reviewed: an aggregate verdict for this head is recorded, so no reviewer can claim it again",
 	withheldReasonReviewStage:                   "Not in a review stage: the pull request is being fixed, was returned to its author or is parked on a decision, so it does not wait on a reviewer",
 	withheldReasonReviewRedCI:                   "A required check failed on this head: a verdict on it would be refused (red_ci), so review waits for a green head",
 	withheldReasonReviewOwnPR:                   "The reviewer authored this pull request: a verdict on its own work would be refused (author_self_review)",
 	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts). Add the repository to the grant's repos, or set repos to [\"@managed\"] so the grant follows every repository this hive manages",
+	fixingWithheldSharedCI:                      "Fixing: the red is an open shared-CI incident, which no push to this pull request can repair",
+	fixingWithheldBaseRed:                       "Fixing: the base branch's own CI is red, which no push to this pull request can repair",
+	fixingWithheldInfraGate:                     "Fixing: the red is external CI or a fork-guard check, which a maintainer answers, not a fixer",
+	fixingWithheldCINotReady:                    "Fixing: the head's checks are still running or could not be read, so there is nothing to fix yet",
+	fixingWithheldForkUnpushable:                "Fixing: the head is on a fork without maintainer edits, so the hive cannot push a fix",
+	fixingWithheldAuthorEngaged:                 "Fixing: the author is a person who is working this pull request, so the lane does not race them",
+	fixingWithheldHumanAuthor:                   "Fixing: a person opened this pull request; the hive pushes to it only after an operator adopts it",
+	fixingWithheldBotAuthor:                     "Fixing: a foreign bot opened this pull request and its next run replaces it",
+	fixingWithheldHeld:                          "Fixing: on hold, and lifting a hold is a person's decision",
+	fixingWithheldTaken:                         "Fixing: somebody holds the fix right now (a hive fix kick, a live worker, the rebase loop, or a pushed head awaiting CI and re-review)",
+	fixingWithheldNoFixableSignal:               "Fixing: the pull request is parked on a reason that names no red a fixer can act on",
 	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
 	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
 	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
@@ -266,15 +289,28 @@ var withheldReasonTags = withLaneReasons(map[string]string{
 	completionVerdictNeedsDecision:              "Needs a decision",
 	withheldReasonFailureCooldown:               "Failed recently",
 	withheldReasonInFlight:                      "Agent working",
+	withheldReasonHumanClaim:                    "Person claimed it",
 	withheldReasonOwnerWorking:                  "Owner's clanker working",
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
 	withheldReasonLiveGate:                      "Live check refused",
+	filterOperatorHold:                          "On hold",
 	withheldReasonReviewSettled:                 "Reviewed",
 	withheldReasonReviewStage:                   "Not in review",
 	withheldReasonReviewRedCI:                   "Checks failing",
 	withheldReasonReviewOwnPR:                   "Reviewer's own PR",
 	withheldReasonReviewNotGranted:              "Repo not granted",
+	fixingWithheldSharedCI:                      "Shared CI incident",
+	fixingWithheldBaseRed:                       "Base branch red",
+	fixingWithheldInfraGate:                     "Maintainer's gate",
+	fixingWithheldCINotReady:                    "Checks not ready",
+	fixingWithheldForkUnpushable:                "Fork not pushable",
+	fixingWithheldAuthorEngaged:                 "Author working",
+	fixingWithheldHumanAuthor:                   "Human-authored",
+	fixingWithheldBotAuthor:                     "Bot's own PR",
+	fixingWithheldHeld:                          "On hold",
+	fixingWithheldTaken:                         "Fix in hand",
+	fixingWithheldNoFixableSignal:               "Nothing to fix yet",
 	withheldReasonPRSuperseded:                  "Reported superseded",
 	withheldReasonPRNoWorkNeeded:                "Nothing to push",
 	withheldReasonMergeTrainWaits:               "Merge train, not the front",
@@ -398,9 +434,11 @@ func isConvergenceWithheldReason(reason string) bool {
 		completionVerdictNeedsDecision,
 		withheldReasonFailureCooldown,
 		withheldReasonInFlight,
+		withheldReasonHumanClaim,
 		withheldReasonContributorFilter,
 		withheldReasonAssignedToOther,
-		withheldReasonLiveGate:
+		withheldReasonLiveGate,
+		filterOperatorHold:
 		return false
 	}
 	// What remains is the convergence vocabulary: dependency_blocked,

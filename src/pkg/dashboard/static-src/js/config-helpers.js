@@ -18,6 +18,10 @@
         markDirtyNativeQueue(key, isOn);
         return;
       }
+      if (section === 'train-pull-request') {
+        markDirtyTrainPullRequest(key, isOn);
+        return;
+      }
       if (section === 'merge-train-stack') {
         el.setAttribute('aria-checked', String(isOn));
         markDirtyMergeTrainStack(key, isOn);
@@ -53,6 +57,16 @@
       if (key === 'repos' || key === 'bases') value = String(value).split(',').map(s => s.trim()).filter(Boolean);
       const staged = ((_configState.dirty || {})['auto-merge'] || {}).native_merge_queue || {};
       markDirty('auto-merge', 'native_merge_queue', Object.assign({}, staged, { [key]: value }));
+    }
+
+    // Settings → Features → Auto-merge → Merge train → "Train pull request"
+    // (hivecommons/hive#26688). Only the edited keys are staged, so a save
+    // leaves the others as they are.
+    function markDirtyTrainPullRequest(key, value) {
+      if (key === 'repos' || key === 'bases') value = String(value).split(',').map(s => s.trim()).filter(Boolean);
+      else if (key === 'batch_size' || key === 'max_builds') value = Math.max(0, Math.floor(Number(value) || 0));
+      const staged = ((_configState.dirty || {})['auto-merge'] || {}).train_pull_request || {};
+      markDirty('auto-merge', 'train_pull_request', Object.assign({}, staged, { [key]: value }));
     }
 
     // Settings → Features → Auto-merge → Merge train → "tested as a stack"

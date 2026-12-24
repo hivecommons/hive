@@ -114,7 +114,11 @@ const (
 	// listed and granted) but the role has no work lane a Clanker can be handed,
 	// so there is nothing to assign. Distinct from no_matching_work: the answer
 	// is about the ROLE, not the current queue, and the Message names the
-	// reason (clanker_role_lanes.go). hivecommons/hive#25060.
+	// reason (clanker_role_lanes.go). hivecommons/hive#25060. Since #26207 it
+	// also answers a producer role with no work lane ("nothing due"), and
+	// coverage counts it as idle like no_matching_work (idleRunKey): the hub
+	// will never hand such a relay anything, so it must not keep a
+	// contributor_first lane covered while it stays connected.
 	taskUnavailableRoleNoLane = "agent_role_no_work_lane"
 	// taskUnavailableFailureStreak (kubestellar/hive#6450): this identity's last
 	// contributorFailureStreakThreshold assignments each failed within
@@ -610,6 +614,15 @@ func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) (handed *WS
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg
 	}
+	// hivecommons/hive#26207: a producer role with no work lane has nothing
+	// due from either queue. It is answered here, before the selection lock
+	// and the board scan, and is never offered issue or fix work.
+	if msg := h.producerNothingDueGate(c); msg != nil {
+		return msg
+	}
+	if c != nil && c.selectionCancelled.Load() {
+		return nil
+	}
 	// hivecommons/hive#26131: Drain mode holds producers. A relay whose role
 	// is `produces` is handed nothing, issue or rework, until it ends.
 	if msg := h.producerDrainGate(c); msg != nil {
@@ -881,11 +894,15 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// claim — the scoped-token mint and the push-permission lookup — run AFTER
 	// the unlock below (hivecommons/hive#7775). They used to run inside this
 	// section, which serialized every contributor's `ready` behind one
-	// contributor's GitHub latency; and because handleReady runs on the
-	// connection's read goroutine, a contributor queued behind a few slow
-	// selections stopped reading the hub's pongs, was hung up on by the
-	// heartbeat loop, and then had an assignment committed to its dead socket.
-	// The claim itself (currentTask, the lease, the rate-window slot) IS the
+	// contributor's GitHub latency; and before #26207, when handleReady still
+	// ran on the connection's read goroutine, a contributor queued behind a
+	// few slow selections stopped reading the hub's pongs, was hung up on by
+	// the heartbeat loop, and then had an assignment committed to its dead
+	// socket. Selection now runs on the connection's worker (ws_inbox.go)
+	// with the read loop left free for liveness frames, and the
+	// selectionCancelled check below gives the lock straight back when the
+	// socket dies while its request waits. The claim itself (currentTask, the
+	// lease, the rate-window slot) IS the
 	// reservation other selections see, so it can safely be decorated unlocked
 	// and rolled back if the decoration fails.
 	h.selectMu.Lock()
@@ -897,6 +914,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 	}
 	defer unlock()
+
+	// hivecommons/hive#26207: this connection closed while its request waited
+	// for the lock. Give the lock straight back instead of scanning the board
+	// for a socket nobody reads; nothing has been claimed yet.
+	if c != nil && c.selectionCancelled.Load() {
+		return nil
+	}
 
 	if h.server == nil {
 		// No server reference — the hub cannot read status or config, so there is
@@ -1760,6 +1784,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				filtered[filterExcluded]++
 				return
 			}
+			if _, refused := h.partialRemainderRefusal(repo.Full, number, stringSliceFromAny(issue["labels"])); refused {
+				filtered[filterExcluded]++
+				return
+			}
 			if requestedRole != "" && !h.issueMatchesAgentRole(requestedRole, repo.Full, issue) {
 				filtered[filterRoleMismatch]++
 				return
@@ -2430,6 +2458,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	if chosen.extEngine != "" {
 		hints := h.taskPromptRepoHints(chosen.repoFull)
 		hints.UnparkDecision = chosen.unparkDecision
+		hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
 		prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 			chosen.targetBranch, false, h.writingGuideSection(), hints)
 		if chosen.stage != "" {
@@ -2581,6 +2610,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	guide := h.writingGuideSection()
 	hints := h.taskPromptRepoHints(chosen.repoFull)
 	hints.UnparkDecision = chosen.unparkDecision
+	hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, canPush, guide, hints)
 	if chosenDraft != nil {

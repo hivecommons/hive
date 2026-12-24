@@ -314,3 +314,74 @@ func TestNormalizePriority(t *testing.T) {
 		}
 	}
 }
+
+// EffectivePriorityLabels is the exported view of the tier-0 membership set:
+// the installed mapping when set and non-empty, the legacy env source
+// otherwise. It exists so a caller can answer "does this carry a priority
+// label?" against the SAME set ActionableIssueRankOf uses.
+func TestIssueHasPriorityLabel(t *testing.T) {
+	resetLabelPriority(t)
+	SetLabelPriorityMapping([]config.LabelPriorityConfig{
+		{Label: "sev1", Priority: PriorityUrgent},
+		{Label: " kind/bug ", Priority: PriorityNone},
+	})
+	cases := []struct {
+		name   string
+		labels []string
+		want   bool
+	}{
+		{"mapped label", []string{"sev1"}, true},
+		{"unranked member", []string{"kind/bug"}, true},
+		{"case and space insensitive", []string{" SEV1 "}, true},
+		{"non-member", []string{"bug"}, false},
+		{"no labels", nil, false},
+	}
+	for _, tc := range cases {
+		if got := IssueHasPriorityLabel(tc.labels); got != tc.want {
+			t.Errorf("%s: IssueHasPriorityLabel(%v) = %v, want %v", tc.name, tc.labels, got, tc.want)
+		}
+	}
+
+	// The predicate answers exactly the tier's membership question: an issue
+	// whose labels answer true ranks in tier 0, one that answers false does
+	// not, whatever the author kind (the invariant the role-work lane's
+	// priority_label key relies on).
+	for _, tc := range []struct {
+		labels []string
+		want   bool
+	}{
+		{[]string{"sev1"}, true},
+		{[]string{"documentation"}, false},
+	} {
+		issue := Issue{AuthorIsHuman: true, Labels: tc.labels}
+		if tier := ActionableIssueRankOf(issue).Tier; (tier == 0) != tc.want {
+			t.Errorf("IssueHasPriorityLabel(%v) disagrees with ActionableIssueRankOf tier %d", tc.labels, tier)
+		}
+	}
+}
+
+func TestEffectivePriorityLabels(t *testing.T) {
+	resetLabelPriority(t)
+	SetLabelPriorityMapping([]config.LabelPriorityConfig{
+		{Label: "sev1", Priority: PriorityUrgent},
+		{Label: " kind/bug ", Priority: PriorityNone},
+	})
+	if got := EffectivePriorityLabels(); len(got) != 2 || got[0] != "sev1" || got[1] != "kind/bug" {
+		t.Fatalf("EffectivePriorityLabels with a mapping = %v, want [sev1 kind/bug] (cleaned, in config order)", got)
+	}
+
+	// An explicitly empty mapping is "nothing ranked" for the order, and
+	// membership falls back to the legacy source exactly as
+	// effectivePriorityLabels does.
+	SetLabelPriorityMapping([]config.LabelPriorityConfig{})
+	want := ActionablePriorityLabels()
+	got := EffectivePriorityLabels()
+	if len(got) != len(want) {
+		t.Fatalf("empty mapping: EffectivePriorityLabels = %v, want the legacy set %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("empty mapping: EffectivePriorityLabels = %v, want the legacy set %v", got, want)
+		}
+	}
+}

@@ -203,6 +203,7 @@ func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (i
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
+	offerable, withheld = s.adjudicationClaimable(offerable, withheld)
 	claimRecords := s.clankerLaneClaims().claimRecords(role)
 	items = []clankerRoleWorkItem{}
 	for _, row := range offerable {
@@ -235,14 +236,17 @@ func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (i
 }
 
 // adjudicationLaneDemand is the lane's demand: the number of pull requests
-// waiting for a farm adjudicator, including those another farm worker holds
-// (a held item still needs the worker that holds it). It is the count an autoscaler sizes
+// waiting for a farm adjudicator, including those another adjudicator holds
+// (a held item still needs the worker that holds it) but not those a fixing
+// lane, a relay, the hive's own fixer or a reviewer holds — adjudicationClaimable
+// withholds those from the offer. It is the count an autoscaler sizes
 // the pool on, and it is what role-work reports as offerable_total.
 func (s *Server) adjudicationLaneDemand(now time.Time) int {
 	offerable, _, err := s.adjudicationLane(now)
 	if err != nil {
 		return 0
 	}
+	offerable, _ = s.adjudicationClaimable(offerable, nil)
 	return len(offerable)
 }
 

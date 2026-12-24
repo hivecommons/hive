@@ -580,7 +580,7 @@ func (h *ContributeWSHub) sweepPRHeldClaims() int {
 			})
 			continue
 		}
-		if release, held := h.claimReleaseVerdictFor(c); !release {
+		if release, held := h.claimReleaseVerdictFor(c); !release && !h.simpleEndsPartialHold(held, func() bool { return h.claimHolderWorking(c, time.Now()) }) {
 			h.logger.Info("[claims] PR-held contributor claim kept", "issue", c.Key(), "holder", c.Holder, "reason", string(held))
 			continue
 		}

@@ -24,7 +24,9 @@ import (
 //     (IssueClaim.PredatesDirection), including a verified verdict citing one;
 //   - the issue-churn hold, whose question ("what is left?") the direction
 //     answers for every pull request opened before it (IssueChurn.Since):
-//     pull requests opened after the direction count toward a new hold.
+//     pull requests opened after the direction count toward a new hold;
+//   - the hive/partially-addressed label, whose question ("what remains?")
+//     the direction answers the same way (partialRemainderRefusal).
 //
 // Everything newer than the direction still withholds, and so does every
 // gate that is about now rather than about history: a hold, an open pull

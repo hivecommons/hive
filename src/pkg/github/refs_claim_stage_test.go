@@ -137,7 +137,9 @@ func TestTrackerClassificationConversionThreshold(t *testing.T) {
 				if marker == "partial-label" {
 					labels = []string{" Hive/Partially-Addressed "}
 				}
-				want := count >= trackerTaskListMin || marker != "none"
+				// A merged pull request that did part of the issue makes it no
+				// tracker (hivecommons/hive#26711).
+				want := count >= trackerTaskListMin || marker == "title" || marker == "label"
 				issue := Issue{Title: title, Labels: labels, Body: body, IsTracker: isTracker(title, labels, body)}
 				apiIssue := &gh.Issue{Title: &title, Body: &body}
 				for _, row := range []RepoWorkIssue{
