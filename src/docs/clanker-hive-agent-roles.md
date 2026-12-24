@@ -1416,9 +1416,16 @@ head branch is left to `gh`, and a forge that cannot be read does not block
 the create.
 
 Should two pull requests for one issue be opened anyway, the duplicate-fix
-sweep still resolves them: it keeps the earliest, and closes a later
-hive-authored one or comments on a later one a person or relay contributor
-opened — unless the later PR also closes an issue the keeper does not,
+sweep still resolves them: it keeps the most ready pull request — merge
+labels, a trusted approving head review, green checks, a green mergeable
+fresh head, then age, with the more complete diff only breaking a tie
+between same-aged pull requests (the raw diff size is padderable, so it
+never overrides age)
+([#26367](https://github.com/hivecommons/hive/issues/26367)); the same fix
+on two different base branches is the release process, not a duplicate —
+and closes the other hive-authored ones on the line or comments on ones a
+person or relay contributor opened — unless the losing PR also closes an
+issue the keeper does not,
 in which case it is left untouched so that issue keeps its only fix
 ([#26308](https://github.com/hivecommons/hive/issues/26308)). It works per
 repository, so a pair split across two repositories is not resolved by it.
@@ -2098,9 +2105,12 @@ kick: pull requests that are escalated, authored by the hive, and carry none of
 `reviewer-passed`, `reviewer-recommend-close` or `reviewer-handoff`, oldest
 first. `GET /api/contribute/role-work?role=adjudicator` lists them.
 `offerable_total` is the lane's demand and the number to size a pool on: every
-pull request waiting for a farm adjudicator, including the ones farm workers
-hold a claim on at that moment (each still needs the worker that holds it). It
-is a count of lane items, not a match on board text. `lane_total` adds the withheld rows.
+pull request waiting for a farm adjudicator, including the ones another
+adjudicator holds a claim on at that moment (each still needs the worker that
+holds it) but not the ones a fixing lane, a relay, the hive's own fixer or a
+reviewer holds — those are withheld as `in_flight` under "One pull request,
+one worker" below. It is a count of lane items, not a match on board text.
+`lane_total` adds the withheld rows.
 
 After a restart the lane is empty, with a `reason` that says so, until the
 hive's first eval cycle has written the work list; claims answer `not_in_lane`
@@ -2143,6 +2153,9 @@ taken and when a verdict arrives, so what the list missed is refused there.
   offered to a relay for review.
 - Fixing lanes (scanner rework, `ci_queue`, the fix queue): the existing
   one-fixer rule covers the adjudication lane in both directions.
+- The listing follows the same rules: a pull request a fixer or a reviewer holds
+  is withheld as `in_flight` with its holder and does not count in
+  `offerable_total`. It is offered again once that work ends without a new head.
 
 **Delivering the verdict.** The verdict is delivered with the release, by the
 hive, not by the worker:
@@ -2555,8 +2568,15 @@ the mode (`policies: {produces: 2h}`, or `pause`), not by shrinking the cap.
 A relay holding a producer role is paced by the same decision. When the role
 is not due, a request for work is answered `task_unavailable` with reason
 `governor_cadence` or `governor_paused` and the same sentence the producer
-check gives; a fix is not pushed to it either. One task handed to the relay
-is one turn: the role's cadence clock restarts when a task actually goes out,
+check gives; a fix is not pushed to it either. A producer role with no work
+lane (`redteam`, `strategist`) never reaches the cadence gate: since
+[#26207](https://github.com/hivecommons/hive/issues/26207) such a relay is
+answered `task_unavailable` with reason `agent_role_no_work_lane` ("nothing
+due") on every `ready`, before selection, and is handed no fix either — see
+[Queue categories and mode policies](agent-configuration.md#queue-categories-and-mode-policies)
+for the class and its `queue_effect: resolves` opt-out. One task handed
+to the relay is one turn: the role's cadence clock restarts when a task
+actually goes out,
 so asking against an empty queue never spends a turn. A task the relay already
 holds is not revoked. The turn is closed when the relay reports the task
 complete or failed.

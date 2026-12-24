@@ -604,6 +604,9 @@ type Record struct {
 	// them too.
 	LastPushAt  time.Time `json:"last_push_at,omitempty"`
 	LastPushSha string    `json:"last_push_sha,omitempty"`
+	// HeadChangedAt is when NoteActivity last saw the head change, at any
+	// stage; unlike LastPushAt nothing clears it. LastHeadChange reads both.
+	HeadChangedAt time.Time `json:"head_changed_at,omitzero"`
 	// ReworkAskedAt / ReworkPushedHead / ReworkPushedAt remember the
 	// author's answer to a 071 / 072 ask across the re-ask on the head
 	// they pushed (hivecommons/hive#16021): when the hive first asked them
@@ -1320,6 +1323,10 @@ func (s *Store) NoteActivity(key string, a Activity) (changed bool) {
 		r.LastActivityAt = at
 	}
 	if a.Head != "" && r.ActivityHead != "" && a.Head != r.ActivityHead {
+		r.HeadChangedAt = at
+		if a.Head == r.LastPushSha && !r.LastPushAt.IsZero() {
+			r.HeadChangedAt = r.LastPushAt // the webhook already timed it
+		}
 		// The enumerate fallback for a push no webhook announced
 		// (hivecommons/hive#15784). A head the sweep evaluated and still
 		// routed back to the author starts a fresh waiting-on-push state
@@ -1358,6 +1365,18 @@ func (s *Store) NoteActivity(key string, a Activity) (changed bool) {
 	}
 	s.items[key] = r
 	return changed
+}
+
+// LastHeadChange is when the PR's head last changed as far as the record
+// knows, zero when no change was ever seen.
+func (r Record) LastHeadChange() time.Time {
+	out := r.HeadChangedAt
+	for _, at := range []time.Time{r.LastPushAt, r.ReworkPushedAt, r.AdoptedHeadAt} {
+		if at.After(out) {
+			out = at
+		}
+	}
+	return out
 }
 
 // notePushStageChange keeps the push-progress fields in step with a stage

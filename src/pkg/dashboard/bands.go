@@ -177,6 +177,13 @@ func blockedReasonSignal(reason, rowRepo string) string {
 	if rest, ok := strings.CutPrefix(strings.TrimSpace(reason), "blocked until "); ok && rest != "" {
 		return "blocked until " + rest + " — re-checked then"
 	}
+	if outside, ok := github.ParseBlockedOutsideEventReason(reason); ok {
+		named := "waiting on an outside event"
+		if r := strings.TrimSpace(outside); r != "" {
+			named += ": " + r
+		}
+		return named
+	}
 	return ""
 }
 

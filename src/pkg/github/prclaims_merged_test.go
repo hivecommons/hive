@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -616,6 +617,30 @@ func TestClaimScanNetworkFailureLoggedOncePerRepo(t *testing.T) {
 		}
 		if n := strings.Count(out, "msg=\""+scan+" scan could not reach GitHub (transient)"); n != 1 {
 			t.Errorf("network-level %s message logged %d times, want 1:\n%s", scan, n, out)
+		}
+	}
+}
+
+// TestClaimScanNoRouteLoggedOncePerRepo pins hivecommons/hive#26568: a claim
+// scan whose dial fails with "no route to host" is the same transient network
+// condition, logged at Info once per scan and repo.
+func TestClaimScanNoRouteLoggedOncePerRepo(t *testing.T) {
+	var buf bytes.Buffer
+	c := &Client{logger: slog.New(slog.NewTextHandler(&buf, nil))}
+	err := fmt.Errorf("listing pulls: %w", reachDialErr(syscall.EHOSTUNREACH))
+	scans := []string{"pr-claim", "merged-pr-claim"}
+	for i := 0; i < 3; i++ {
+		for _, scan := range scans {
+			c.logClaimScanFailure(scan, "livewell", err)
+		}
+	}
+	out := buf.String()
+	if strings.Contains(out, "level=WARN") {
+		t.Errorf("no-route claim scan failure logged as WARN:\n%s", out)
+	}
+	for _, scan := range scans {
+		if n := strings.Count(out, "msg=\""+scan+" scan could not reach GitHub (transient)"); n != 1 {
+			t.Errorf("no-route %s message logged %d times, want 1:\n%s", scan, n, out)
 		}
 	}
 }

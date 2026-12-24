@@ -2064,7 +2064,7 @@ func (s *Server) classifyIssueLaneCandidate(
 		w := clankerWithheldRow(ladder.withholdRefusal(repo, issue, ref, repoRefusal))
 		return nil, &w
 	}
-	if reason, ok := standingLabelReason(issue); ok {
+	if reason, ok := hub.standingLabelReasonFor(repo.Full, ref.Number, issue); ok {
 		w := clankerWithheldRow(newWithheldItem(cand, reason))
 		return nil, &w
 	}
@@ -2145,6 +2145,22 @@ func standingLabelReason(issue map[string]any) (string, bool) {
 		return withheldReasonPartiallyAddressed, true
 	}
 	return "", false
+}
+
+// standingLabelReasonFor is standingLabelReason with the owner direction
+// standing on the issue read in (hivecommons/hive#26608): a
+// partially-addressed issue the owner said to keep working is work, so the
+// label no longer withholds it, exactly as trackerHoldFor lets the tracker
+// flag step aside. The label stays on the issue (the claim pass re-adds it
+// while a merged reference-only pull request cites the issue), and a pull
+// request opened after the direction spends it, which brings the hold back.
+// Every other standing label withholds whatever was said.
+func (h *ContributeWSHub) standingLabelReasonFor(repoFull string, number int, issue map[string]any) (string, bool) {
+	reason, ok := standingLabelReason(issue)
+	if ok && reason == withheldReasonPartiallyAddressed && !h.standingDirectionAt(repoFull, number).IsZero() {
+		return "", false
+	}
+	return reason, ok
 }
 
 const (
