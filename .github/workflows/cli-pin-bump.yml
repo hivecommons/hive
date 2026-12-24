@@ -54,7 +54,7 @@ on:
       base:
         description: 'Branch whose pins to bump and to open the PR against'
         type: string
-        default: v5
+        default: ''
       include_patch:
         description: 'Also bump patch-only releases excluded by the default eligibility policy'
         type: boolean
@@ -83,7 +83,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BASE_BRANCH: ${{ inputs.base || 'v5' }}
+  BASE_BRANCH: ${{ inputs.base || github.ref_name }}
 
 jobs:
   selftest:
