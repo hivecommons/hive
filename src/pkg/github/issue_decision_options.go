@@ -28,10 +28,28 @@ func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, co
 		return options, m.recommended
 	}
 	// No lettered options: the newest park text with a numbered option list
-	// wins, as for letters. The hive's own notices, replies and the
-	// delegate's verdicts are not park text; a withdrawn ask takes its
-	// options with it.
-	source, fromBody := "", false
+	// wins, as for letters.
+	source, fromBody := c.numberedParkSource(issueBody, comments)
+	if source == "" {
+		return nil, ""
+	}
+	options = numberedDecisionOptions(source)
+	if fromBody && bodyUntrusted {
+		for i := range options {
+			options[i].Untrusted = true
+		}
+	}
+	return options, numberedRecommendedOption(source, options)
+}
+
+// numberedParkSource is the newest park text that offers numbered options —
+// the issue body, or the newest hive comment that lists them — and whether
+// it is the body. A withdrawn ask takes its options with it. The hive's own
+// notices, replies and the delegate's verdicts are not park text.
+// unparkMenuFor reads the same source for the later-voice comparison, so
+// the "Let hive decide" conflict note cannot disagree with the options
+// IssueDecisionOptions itself read (hivecommons/hive#26502).
+func (c *Client) numberedParkSource(issueBody string, comments []*gh.IssueComment) (source string, fromBody bool) {
 	if numberedDecisionOptions(issueBody) != nil {
 		source, fromBody = issueBody, true
 	}
@@ -50,16 +68,27 @@ func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, co
 			source, fromBody = body, false
 		}
 	}
-	if source == "" {
-		return nil, ""
+	return source, fromBody
+}
+
+// numberedOptionLabels lists the labels of the numbered options text offers.
+func numberedOptionLabels(text string) []string {
+	opts := numberedDecisionOptions(text)
+	labels := make([]string, 0, len(opts))
+	for _, o := range opts {
+		labels = append(labels, o.Label)
 	}
-	options = numberedDecisionOptions(source)
-	if fromBody && bodyUntrusted {
-		for i := range options {
-			options[i].Untrusted = true
-		}
+	return labels
+}
+
+// numberedRecommendedOptionLabel is numberedRecommendedOption over plain
+// option labels rather than []delegatedecision.Option.
+func numberedRecommendedOptionLabel(text string, offered []string) string {
+	opts := make([]delegatedecision.Option, len(offered))
+	for i, l := range offered {
+		opts[i] = delegatedecision.Option{Label: l}
 	}
-	return options, numberedRecommendedOption(source, options)
+	return numberedRecommendedOption(text, opts)
 }
 
 // numberedOptionItemRE is a numbered list item, "1. text" or "2) text",

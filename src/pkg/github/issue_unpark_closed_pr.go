@@ -37,6 +37,12 @@ func (c *Client) closedPRRefsInText(ctx context.Context, owner, repo, text strin
 		if err != nil || pr == nil {
 			continue
 		}
+		if pr.GetMergedAt() != nil {
+			// A merged PR is a direction that was followed, not one that is
+			// gone; cautioning it would tell the owner to distrust a merge
+			// that happened (the hivecommons/hive#26664 review).
+			continue
+		}
 		if !strings.EqualFold(strings.TrimSpace(pr.GetState()), "open") {
 			closed = append(closed, n)
 		}

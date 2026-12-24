@@ -165,6 +165,57 @@ func TestSweepUnparkNoticeCarriesLaterVoiceCaution(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#26502 on a numbered park: the options and the
+// recommendation "Let hive decide" reads come from a numbered list, and a
+// later write-access review that recommends a different number must be
+// flagged just as a lettered one is — the utah#920 shape the
+// competing-options rule exists for.
+func TestUnparkMenuFlagsDifferingLaterWriteRecommendationOnNumberedPark(t *testing.T) {
+	c := menuTestClient()
+	body := "Pick one:\n\n1. rewrite the store\n2. patch the store\n3. document only\n\nRecommendation: option 2.\n"
+	review := writeComment("alice", "COLLABORATOR", "Code review: 2 keeps the inbound endpoint the design rules out.\nI recommend option 1 instead.")
+	m := c.unparkMenuFor(body, menuTestHiveUser, []*gh.IssueComment{review})
+	if len(m.options) != 0 {
+		t.Fatalf("lettered options = %v, want none on a numbered park", m.options)
+	}
+	if len(m.numberedOptions) != 3 || m.numberedRecommended != "2" {
+		t.Fatalf("numbered park = options %v recommended %q, want 1, 2, 3 recommending 2", m.numberedOptions, m.numberedRecommended)
+	}
+	if m.laterVoice == nil || !m.laterVoice.differs || m.laterVoice.recommended != "1" {
+		t.Fatalf("later voice = %+v, want a differing recommendation of 1", m.laterVoice)
+	}
+	note := c.IssueDecisionConflictNote(body, menuTestHiveUser, []*gh.IssueComment{review})
+	if !strings.Contains(note, "a later comment by @alice (write access) recommends option 1, while the park text recommends option 2") {
+		t.Fatalf("conflict note = %q, want the numbered difference", note)
+	}
+	// The options the delegated decision reads are the same numbered ones,
+	// so the refusal and the options it names cannot disagree.
+	options, recommended := c.IssueDecisionOptions(body, menuTestHiveUser, []*gh.IssueComment{review})
+	if len(options) != 3 || recommended != "2" {
+		t.Fatalf("options = %v recommended %q, want the numbered list recommending 2", options, recommended)
+	}
+	if got := c.IssueDecisionConflictNote(body, menuTestHiveUser, nil); got != "" {
+		t.Fatalf("no later comment, got %q", got)
+	}
+}
+
+// A newer comment that mentions a recommendation but names no option must
+// not mask an earlier write-access disagreement: the caution the earlier
+// comment earned survives the later prose.
+func TestUnparkMenuProseDoesNotMaskAnEarlierDisagreement(t *testing.T) {
+	c := menuTestClient()
+	disagree := writeComment("alice", "COLLABORATOR", "I recommend option B instead.")
+	prose := writeComment("bob", "OWNER", "The lint action recommends pinning the action.")
+	m := c.unparkMenuFor(laterVoiceParkBody, menuTestHiveUser, []*gh.IssueComment{disagree, prose})
+	if m.laterVoice == nil || !m.laterVoice.differs || m.laterVoice.author != "alice" {
+		t.Fatalf("later voice = %+v, want alice's differing recommendation to survive bob's prose", m.laterVoice)
+	}
+	notice := renderUnparkNotice(m)
+	if !strings.Contains(notice, "by @alice (write access) recommends option B, while the park text recommends option C") {
+		t.Fatalf("notice must keep the earlier disagreement:\n%s", notice)
+	}
+}
+
 // A PR the recommended option names that is closed makes the notice say so
 // (pluk#656: the notice said to merge alongside a PR that was already
 // closed, and so was its replacement).
@@ -195,5 +246,17 @@ func TestSweepUnparkNoticeNamesClosedPRInRecommendedOption(t *testing.T) {
 	}
 	if joined := strings.Join(rec2.posted[33], "\n"); strings.Contains(joined, "which is closed") {
 		t.Fatalf("an open PR must not be named closed, got %v", rec2.posted[33])
+	}
+	// A merged PR says nothing too: its direction was followed, not gone.
+	issue.Body = "Recommendation: option A.\n\nOption A: merge alongside PR #644\nOption B: document only\n"
+	server3, rec3 := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, nil)
+	rec3.register(unparkWireIssue{Number: 644, State: "closed", MergedAt: "2026-12-01T00:00:00Z", PullRequest: &unparkWirePRLink{URL: "https://example.com/pull/644"}})
+	c3 := newTestClient(t, server3, "org", []string{"repo"})
+	c3.SetAppBotLogin("hive[bot]")
+	if _, err := c3.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if joined := strings.Join(rec3.posted[33], "\n"); strings.Contains(joined, "which is closed") {
+		t.Fatalf("a merged PR must not be named closed, got %v", rec3.posted[33])
 	}
 }

@@ -189,3 +189,53 @@ func TestDelegatedPlanRefusesOnDifferingLaterWriteRecommendation(t *testing.T) {
 		t.Fatalf("plan would=%q rule=%q, want the recommendation approved without a later comment", plan.Would, plan.Rule)
 	}
 }
+
+// hivecommons/hive#26502 on a numbered park (the utah#920 shape): the
+// competing-options rule reads numbered options, so a later write-access
+// recommendation of a different number must refuse the delegation there
+// too, not only on a lettered one.
+func TestDelegatedPlanRefusesOnDifferingLaterWriteRecommendationOnNumberedPark(t *testing.T) {
+	body := "## Proposal\n\nPick one:\n\n1. rewrite the store\n2. merge alongside #12\n\nRecommendation: option 2.\n"
+	later := []map[string]any{{
+		"id": 1, "body": "Code review: the design rules out the inbound endpoint.\nI recommend option 1 instead.",
+		"user": map[string]any{"login": "alice"}, "author_association": "COLLABORATOR",
+	}}
+	mock := &repoItemDecisionMock{issueTitle: "Ship it", issueBody: body, issueLabels: []string{"stage/045-needs-decision"},
+		issueComments: later, fixedIssueClosedBy: 12}
+	srv := newDelegatedServer(t, mock)
+	w := postDelegatedPlan(t, srv, 7, "writer", `{"type":"issue"}`, map[string]string{"X-Hive-Role": "merger"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	var plan delegatedDecisionPlan
+	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Would != string(delegatedecision.VerdictRefused) || plan.Rule != delegatedecision.RuleCompetingOptions {
+		t.Fatalf("plan would=%q rule=%q, want a refusal under %s", plan.Would, plan.Rule, delegatedecision.RuleCompetingOptions)
+	}
+	if !strings.Contains(plan.Summary, "Leave the choice to you: a later comment by @alice (write access) recommends option 1, while the park text recommends option 2") {
+		t.Fatalf("summary %q, want the numbered conflict named", plan.Summary)
+	}
+	saw := map[string]delegatedecision.Fact{}
+	for _, f := range plan.Saw {
+		saw[f.Label] = f
+	}
+	if f := saw["Recommendation conflict"]; !strings.Contains(f.Value, "recommends option 1, while the park text recommends option 2") {
+		t.Fatalf("Recommendation conflict fact = %+v", f)
+	}
+	if f := saw["Closed PRs"]; !strings.Contains(f.Value, "#12") || !strings.Contains(f.Value, "closed") {
+		t.Fatalf("Closed PRs fact = %+v", f)
+	}
+
+	// Without the later comment the same issue approves option 2 as before.
+	mock = &repoItemDecisionMock{issueTitle: "Ship it", issueBody: body, issueLabels: []string{"stage/045-needs-decision"}}
+	srv = newDelegatedServer(t, mock)
+	w = postDelegatedPlan(t, srv, 7, "writer", `{"type":"issue"}`, map[string]string{"X-Hive-Role": "merger"})
+	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Would != string(delegatedecision.VerdictApprove) || plan.Rule != delegatedecision.RuleRecommendedOption {
+		t.Fatalf("plan would=%q rule=%q, want the recommendation approved without a later comment", plan.Would, plan.Rule)
+	}
+}
