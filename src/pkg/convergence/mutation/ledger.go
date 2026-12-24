@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -61,6 +63,31 @@ const DefaultMaxWritersPerRepo = 1
 // DefaultMaxWritersPerTarget is the default capacity of a TargetWriterScope
 // ledger: one mutation-writer slot per target (repo#number).
 const DefaultMaxWritersPerTarget = 1
+
+// The ledger is bounded. Every transition rewrites the whole file, and until
+// hivecommons/hive#26208 every call (Acquire, ValidateEpoch, Release, Get)
+// also re-read and re-parsed it under the one ledger mutex, while Released
+// entries were kept forever: one per (repo, kind, issue or PR number) the hive
+// had ever written to. On a busy hive the file grew until one call took
+// seconds, and since each external write makes five of them (Acquire, two
+// epoch checks, the journal's own work, Release), every GitHub write in the
+// process queued behind that mutex.
+const (
+	// DefaultLedgerRetention is how long a Released entry stays in the ledger
+	// after its window ended. It is kept for inspection only: fencing history
+	// survives pruning through the persisted epoch floor (see pruneLocked).
+	DefaultLedgerRetention = time.Hour
+	// DefaultLedgerMaxEntries is the ceiling on ledger entries. Past it the
+	// oldest Released entries are evicted first; ActiveMutation and Waiting
+	// entries are never evicted.
+	DefaultLedgerMaxEntries = 4096
+	// ledgerSlowCall is how long one ledger call may take, waiting for the
+	// mutex included, before it is reported: at that point external writes
+	// are queueing on the ledger rather than on GitHub.
+	ledgerSlowCall = 5 * time.Second
+	// ledgerSlowLogEvery bounds the slow-call warning.
+	ledgerSlowLogEvery = time.Minute
+)
 
 // WriterScope maps a claim to the capacity bucket its mutation-writer slot is
 // counted in. Claims whose scopes differ never compete for capacity (they
@@ -121,8 +148,60 @@ type Entry struct {
 
 // persistedLedger is the on-disk shape.
 type persistedLedger struct {
-	Version int     `json:"version"`
-	Entries []Entry `json:"entries"`
+	Version int `json:"version"`
+	// EpochFloor is the highest epoch any pruned entry carried. A key with no
+	// entry is acquired at EpochFloor+1, so pruning a Released entry can never
+	// hand out an epoch the key has carried before.
+	EpochFloor uint64  `json:"epoch_floor,omitempty"`
+	Entries    []Entry `json:"entries"`
+}
+
+// ledgerStamp identifies the snapshot a ledger holds in memory. Every persist
+// replaces the file by rename, so another process's write always shows as a
+// new inode (and, for a writer that rewrites in place, a new size or mtime).
+type ledgerStamp struct {
+	known   bool
+	size    int64
+	modTime time.Time
+	inode   uint64
+}
+
+func stampOf(path string) ledgerStamp {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return ledgerStamp{}
+	}
+	st := ledgerStamp{known: true, size: fi.Size(), modTime: fi.ModTime()}
+	if sys, ok := fi.Sys().(*syscall.Stat_t); ok {
+		st.inode = uint64(sys.Ino)
+	}
+	return st
+}
+
+func (a ledgerStamp) same(b ledgerStamp) bool {
+	return a.known && b.known && a.size == b.size && a.inode == b.inode && a.modTime.Equal(b.modTime)
+}
+
+// LedgerStats is the ledger's load picture for health surfaces.
+type LedgerStats struct {
+	// Entries is the number of claim entries held (and rewritten on every
+	// transition).
+	Entries int `json:"entries"`
+	// Waiters is the number of calls waiting for the ledger right now.
+	Waiters int `json:"waiters"`
+	// LastCallMs is how long the most recent call took, its wait included;
+	// MaxCallMs is the longest since the process started.
+	LastCallMs int64 `json:"last_call_ms"`
+	MaxCallMs  int64 `json:"max_call_ms"`
+	// Reloads counts the calls that had to re-read the file because another
+	// writer changed it; Pruned counts the Released entries dropped.
+	Reloads int64 `json:"reloads"`
+	Pruned  int64 `json:"pruned"`
+	// EpochFloor is the persisted floor new keys are acquired above.
+	EpochFloor uint64 `json:"epoch_floor"`
+	// Slow is true while the most recent call took ledgerSlowCall or longer:
+	// external writes are queueing on the ledger.
+	Slow bool `json:"slow"`
 }
 
 // Ledger is the durable claim/lease owner: an in-memory index over one JSON
@@ -135,8 +214,23 @@ type Ledger struct {
 	path       string
 	maxWriters int
 	scope      WriterScope
+	// retention and maxEntries bound the Released entries kept (pruneLocked).
+	retention  time.Duration
+	maxEntries int
+
+	waiters  atomic.Int64
+	lastCall atomic.Int64
+	maxCall  atomic.Int64
+	reloads  atomic.Int64
+	pruned   atomic.Int64
+
 	mu         sync.Mutex
 	entries    map[string]*Entry
+	epochFloor uint64
+	// loaded is the stamp of the file the in-memory index mirrors; a call
+	// whose stat matches it skips the re-read.
+	loaded      ledgerStamp
+	lastSlowLog time.Time
 }
 
 // OpenLedger loads the claim ledger at path, creating an empty one when the
@@ -169,17 +263,76 @@ func OpenLedgerScoped(path string, maxWriters int, scope WriterScope) (*Ledger, 
 	if maxWriters <= 0 {
 		maxWriters = DefaultMaxWritersPerTarget
 	}
-	l := &Ledger{path: path, maxWriters: maxWriters, scope: scope, entries: make(map[string]*Entry)}
+	l := &Ledger{path: path, maxWriters: maxWriters, scope: scope, entries: make(map[string]*Entry),
+		retention: DefaultLedgerRetention, maxEntries: DefaultLedgerMaxEntries}
 	if err := l.reloadLocked(); err != nil {
 		return nil, err
 	}
 	return l, nil
 }
 
+// Stats reports the ledger's load without taking the ledger mutex for longer
+// than a field read, so a health probe never joins the queue it reports on.
+func (l *Ledger) Stats() LedgerStats {
+	if l == nil {
+		return LedgerStats{}
+	}
+	out := LedgerStats{
+		Waiters:    int(l.waiters.Load()),
+		LastCallMs: l.lastCall.Load(),
+		MaxCallMs:  l.maxCall.Load(),
+		Reloads:    l.reloads.Load(),
+		Pruned:     l.pruned.Load(),
+	}
+	out.Slow = out.LastCallMs >= ledgerSlowCall.Milliseconds()
+	if l.mu.TryLock() {
+		out.Entries, out.EpochFloor = len(l.entries), l.epochFloor
+		l.mu.Unlock()
+	} else {
+		out.Entries = -1
+	}
+	return out
+}
+
+// enter takes the ledger mutex and returns the func that releases it. It
+// counts the caller as a waiter while it queues and records how long the call
+// took, so a ledger that has become the bottleneck of every external write is
+// visible (Stats) and logged instead of showing up only as deadline errors in
+// its callers.
+func (l *Ledger) enter(call string) func() {
+	started := time.Now()
+	l.waiters.Add(1)
+	l.mu.Lock()
+	l.waiters.Add(-1)
+	waited := time.Since(started)
+	return func() {
+		took := time.Since(started)
+		ms := took.Milliseconds()
+		l.lastCall.Store(ms)
+		if ms > l.maxCall.Load() {
+			l.maxCall.Store(ms)
+		}
+		warn := took >= ledgerSlowCall && time.Since(l.lastSlowLog) >= ledgerSlowLogEvery
+		entries := len(l.entries)
+		if warn {
+			l.lastSlowLog = time.Now()
+		}
+		l.mu.Unlock()
+		if warn {
+			slog.Warn("mutation claim ledger is slow: external writes are queueing on it",
+				"call", call, "took", took.Round(time.Millisecond), "waited", waited.Round(time.Millisecond),
+				"entries", entries, "waiters", l.waiters.Load(), "path", l.path)
+		}
+	}
+}
+
 func (l *Ledger) reloadLocked() error {
+	stamp := stampOf(l.path)
 	data, err := os.ReadFile(l.path)
 	if errors.Is(err, os.ErrNotExist) {
 		l.entries = make(map[string]*Entry)
+		l.epochFloor = 0
+		l.loaded = ledgerStamp{}
 		return nil
 	}
 	if err != nil {
@@ -203,7 +356,25 @@ func (l *Ledger) reloadLocked() error {
 		entries[key] = &cp
 	}
 	l.entries = entries
+	l.epochFloor = persisted.EpochFloor
+	l.loaded = stamp
 	return nil
+}
+
+// refreshLocked brings the in-memory index up to date with the file. The
+// file is re-read only when it is not the snapshot this ledger last read or
+// wrote: the caller holds the cross-process lock, every writer replaces the
+// file under that lock, so an unchanged stamp means memory already IS the
+// file.
+func (l *Ledger) refreshLocked() error {
+	current := stampOf(l.path)
+	if l.loaded.known && l.loaded.same(current) {
+		return nil
+	}
+	if current.known {
+		l.reloads.Add(1)
+	}
+	return l.reloadLocked()
 }
 
 func (l *Ledger) lockAndRefreshLocked() (func(), error) {
@@ -219,7 +390,7 @@ func (l *Ledger) lockAndRefreshLocked() (func(), error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("locking mutation claim ledger %s: %w", lockPath, err)
 	}
-	if err := l.reloadLocked(); err != nil {
+	if err := l.refreshLocked(); err != nil {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 		return nil, err
@@ -287,8 +458,7 @@ func (l *Ledger) Acquire(c Claim, holder string, ttl time.Duration, now time.Tim
 		return Entry{}, fmt.Errorf("%w: a claim requires a holder identity", ErrInvalidClaim)
 	}
 	key := c.Key()
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.enter("acquire")()
 	unlock, err := l.lockAndRefreshLocked()
 	if err != nil {
 		return Entry{}, err
@@ -319,8 +489,10 @@ func (l *Ledger) Acquire(c Claim, holder string, ttl time.Duration, now time.Tim
 		return Entry{}, fmt.Errorf("target %s writers exhausted (max %d): %w", scope, l.maxWriters, ErrNoCapacity)
 	}
 
-	var prevEpoch uint64
-	if prior, ok := l.entries[key]; ok {
+	// A key with no entry may have had one pruned: the floor is at least the
+	// epoch it carried, so the new epoch is still strictly higher.
+	prevEpoch := l.epochFloor
+	if prior, ok := l.entries[key]; ok && prior.Epoch > prevEpoch {
 		prevEpoch = prior.Epoch
 	}
 	next := &Entry{
@@ -333,7 +505,9 @@ func (l *Ledger) Acquire(c Claim, holder string, ttl time.Duration, now time.Tim
 	}
 	prior, hadPrior := l.entries[key]
 	l.entries[key] = next
+	undoPrune := l.pruneLocked(now)
 	if err := l.persistLocked(); err != nil {
+		undoPrune()
 		if hadPrior {
 			l.entries[key] = prior
 		} else {
@@ -346,8 +520,7 @@ func (l *Ledger) Acquire(c Claim, holder string, ttl time.Duration, now time.Tim
 
 // transitionLocked applies one CAS state transition for key at expectedEpoch.
 func (l *Ledger) transition(key string, expectedEpoch uint64, from map[string]bool, to string, now time.Time) (Entry, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.enter("transition")()
 	unlock, err := l.lockAndRefreshLocked()
 	if err != nil {
 		return Entry{}, err
@@ -364,11 +537,16 @@ func (l *Ledger) transition(key string, expectedEpoch uint64, from map[string]bo
 	}
 	priorState := e.State
 	e.State = to
+	// The entry is copied before pruning: one released long after its window
+	// ended is itself past retention and leaves the ledger in this persist.
+	out := *e
+	undoPrune := l.pruneLocked(now)
 	if err := l.persistLocked(); err != nil {
+		undoPrune()
 		e.State = priorState
 		return Entry{}, err
 	}
-	return *e, nil
+	return out, nil
 }
 
 // Wait moves an active hold into the Waiting state: the writer slot is freed
@@ -392,8 +570,7 @@ func (l *Ledger) Release(key string, expectedEpoch uint64, now time.Time) (Entry
 // out-of-order commands cannot manufacture authority: the answer is computed
 // from current durable state, never from the caller's history.
 func (l *Ledger) ValidateEpoch(key string, epoch uint64, now time.Time) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.enter("validate")()
 	unlock, err := l.lockAndRefreshLocked()
 	if err != nil {
 		return err
@@ -419,8 +596,7 @@ func (l *Ledger) ValidateEpoch(key string, epoch uint64, now time.Time) error {
 
 // Get returns a copy of the entry stored under key.
 func (l *Ledger) Get(key string) (Entry, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.enter("get")()
 	unlock, err := l.lockAndRefreshLocked()
 	if err == nil {
 		defer unlock()
@@ -432,13 +608,103 @@ func (l *Ledger) Get(key string) (Entry, bool) {
 	return *e, true
 }
 
-func (l *Ledger) persistLocked() error {
-	all := make([]Entry, 0, len(l.entries))
-	for _, e := range l.entries {
-		all = append(all, *e)
+// pruneClock picks the instant retention is measured from. The caller's
+// instant is clamped to the wall clock so a skewed or forged future timestamp
+// cannot age other entries out early (the journal applies the same rule).
+func pruneClock(supplied time.Time) time.Time {
+	if own := time.Now(); supplied.After(own) {
+		return own
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].Claim.Key() < all[j].Claim.Key() })
-	data, err := json.MarshalIndent(persistedLedger{Version: ledgerFormatVersion, Entries: all}, "", "  ")
+	return supplied
+}
+
+// pruneLocked bounds the index before a persist: Released entries whose
+// window ended more than retention ago are dropped, then the oldest Released
+// entries are evicted until the count fits maxEntries. ActiveMutation and
+// Waiting entries are always kept: they still hold or fence ownership.
+//
+// Dropping an entry would forget the epoch its key reached, and the next
+// acquisition of that key would start again at 1, an epoch a stale owner may
+// still hold. So the epoch floor is raised to the highest epoch dropped and
+// persisted with the entries: a key with no entry is acquired above it.
+//
+// It returns the func that undoes the prune when the persist fails. Callers
+// hold l.mu and the cross-process lock.
+func (l *Ledger) pruneLocked(now time.Time) (undo func()) {
+	now = pruneClock(now)
+	priorFloor := l.epochFloor
+	var dropped []*Entry
+	drop := func(key string, e *Entry) {
+		if e.Epoch > l.epochFloor {
+			l.epochFloor = e.Epoch
+		}
+		dropped = append(dropped, e)
+		delete(l.entries, key)
+	}
+	if l.retention > 0 {
+		cutoff := now.Add(-l.retention)
+		for key, e := range l.entries {
+			if e.State == StateReleased && e.ExpiresAt.Before(cutoff) {
+				drop(key, e)
+			}
+		}
+	}
+	if l.maxEntries > 0 && len(l.entries) > l.maxEntries {
+		type keyed struct {
+			key string
+			e   *Entry
+		}
+		released := make([]keyed, 0, len(l.entries))
+		for key, e := range l.entries {
+			if e.State == StateReleased {
+				released = append(released, keyed{key, e})
+			}
+		}
+		sort.Slice(released, func(i, j int) bool {
+			if !released[i].e.ExpiresAt.Equal(released[j].e.ExpiresAt) {
+				return released[i].e.ExpiresAt.Before(released[j].e.ExpiresAt)
+			}
+			return released[i].key < released[j].key
+		})
+		for _, r := range released {
+			if len(l.entries) <= l.maxEntries {
+				break
+			}
+			drop(r.key, r.e)
+		}
+	}
+	if len(dropped) == 0 {
+		return func() {}
+	}
+	l.pruned.Add(int64(len(dropped)))
+	return func() {
+		for _, e := range dropped {
+			l.entries[e.Claim.Key()] = e
+		}
+		l.epochFloor = priorFloor
+		l.pruned.Add(-int64(len(dropped)))
+	}
+}
+
+func (l *Ledger) persistLocked() (persistErr error) {
+	// Memory mirrors the file only after a completed replacement: any failure
+	// below forces the next call to re-read.
+	l.loaded = ledgerStamp{}
+	defer func() {
+		if persistErr == nil {
+			l.loaded = stampOf(l.path)
+		}
+	}()
+	keys := make([]string, 0, len(l.entries))
+	for key := range l.entries {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	all := make([]Entry, 0, len(keys))
+	for _, key := range keys {
+		all = append(all, *l.entries[key])
+	}
+	data, err := json.MarshalIndent(persistedLedger{Version: ledgerFormatVersion, EpochFloor: l.epochFloor, Entries: all}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling mutation claim ledger: %w", err)
 	}
