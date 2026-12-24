@@ -1,1 +1,0 @@
-- The crash detector no longer restarts an agent mid-turn even when the pane shows no CLI marker at all: a pane that is still producing output, or that has a kicked turn running as its foreground process, is no longer read as a bare shell, closing the marker-gap class of mid-turn restarts beyond the headless running marker (#26528).
