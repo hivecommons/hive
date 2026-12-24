@@ -59,6 +59,8 @@ NOT_A_SUITE=(
 # specific enough that a reviewer can judge whether it still holds; an empty
 # list is the healthy state.
 UNWIRED_ON_PURPOSE=(
+  "test-crux-publish-keep.sh|v7 retired the crux-sync mirror that ran it (#23890): crux is the source of truth and v7 consumes it as a module, so no v7 workflow runs crux-publish.sh. v6 still wires this suite in crux-sync.yml."
+  "test-crux-tag-target.sh|v7 retired the crux-sync mirror that ran it (#23890): crux is the source of truth and v7 consumes it as a module, so no v7 workflow tags crux releases from a hive sync. v6 still wires this suite in crux-sync.yml."
 )
 
 failures=0
