@@ -74,7 +74,7 @@ func TestDelegatedDecisionPlanForAnIssueWithOptions(t *testing.T) {
 		wantWhy   string
 	}{
 		{"no recommendation", delegatedOptionsBody, delegatedecision.VerdictRefused, delegatedecision.RuleCompetingOptions,
-			"Leave the choice to you: #7 asks a person to choose between 3 options (1, 2, 3) and recommends none.",
+			"say which option to build: 1, 2, 3",
 			"The issue asks a person to choose between 3 options (1, 2, 3) and recommends none."},
 		{"recommends option 2", delegatedOptionsBody + "\nRecommendation: option 2, it keeps the image small.\n", delegatedecision.VerdictApprove, delegatedecision.RuleRecommendedOption,
 			"Go with option 2: A `ujust` recipe that installs the set on demand — the option #7 recommends — and let the hive build it.",

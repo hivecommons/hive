@@ -98,7 +98,7 @@ func (s *Server) serveDelegatedPlanFromBoard(ctx context.Context, w http.Respons
 func (s *Server) delegatedPlanFromBoard(ctx context.Context, repoFull string, number int, itemType string, mergerRole bool, req delegatedDecisionRequest, cause string) (*delegatedDecisionPlan, bool) {
 	ctx, cancel := context.WithTimeout(ctx, delegatedPlanBoardProbeTimeout)
 	defer cancel()
-	in := delegatedecision.Input{Repo: repoFull, Number: number, ContributorOnline: true}
+	in := delegatedecision.Input{Repo: repoFull, Number: number, ContributorOnline: true, OwnerConfirmed: true}
 	in.Reasons = delegatedRequestReasons(req)
 	var push adoptedPushFacts
 	var unread []string

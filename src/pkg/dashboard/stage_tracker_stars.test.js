@@ -31,6 +31,10 @@ const src = [
   fnSrc('stageTrackerDefaultFilter'), fnSrc('stageTrackerNormalizeFilter'), fnSrc('stageTrackerLabelFamily'), fnSrc('stageTrackerIsStandingMeta'),
   fnSrc('hamNotesKey'), fnSrc('hamStarKey'), fnSrc('stageTrackerItemStarred'), fnSrc('stageTrackerPinStarred'),
   fnSrc('stageTrackerFilterActive'), fnSrc('stageTrackerStarredChipHtml'),
+  constLine('STAGE_TRACKER_SIMPLE_MARKERS'), constLine('STAGE_TRACKER_SIMPLE_DECISION_WORD'), constLine('STAGE_TRACKER_SIMPLE_DATE_CHARS'),
+  html.match(/const STAGE_TRACKER_SIMPLE_COLUMNS = \[[\s\S]*?\];/)[0],
+  fnSrc('stageTrackerSimpleState'), fnSrc('stageTrackerSimpleSubject'), fnSrc('stageTrackerSimpleAge'),
+  fnSrc('stageTrackerMatches'), fnSrc('stageTrackerIsReviewNote'), fnSrc('stageTrackerVisible'),fnSrc('stageTrackerRowStage'), fnSrc('stageTrackerLabelsOn'), fnSrc('stageTrackerRowSet'),
   pick('label facet helpers begin', 'label facet helpers end'),
   pick('label facet model begin', 'label facet model end'),
 ].join('\n');
@@ -55,8 +59,8 @@ test('starred filter counts as active and normalizes', () => {
   assert.strictEqual(h.stageTrackerNormalizeFilter({}).starred, false);
 });
 
-test('starred facet counts top-level starred items only', () => {
-  const items = [rows[0], { ...rows[1], nested_under: 1 }];
+test('starred facet counts rows: a starred PR counts on the issue row it is drawn on', () => {
+  const items = [{ ...rows[0], kind: 'issue' }, { ...rows[1], kind: 'pr', nested_under: 1 }];
   const facets = h.stageTrackerLabelFacets(items, {}, 0, new Set(['a/b#1', 'a/b#2']));
   assert.strictEqual(facets.starred.count, 1);
 });
