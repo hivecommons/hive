@@ -54,6 +54,17 @@ type supersededCloserTransport interface {
 	CloseSupersededHivePRIfEligible(ctx context.Context, repo string, pr *gh.PullRequest) (hgithub.HiveSupersededClose, error)
 }
 
+// duplicateFixSettlementTransport is the optional transport hook that reads
+// the duplicate-fix sweep's settlement of one pull request
+// (hgithub.Client.DuplicateFixSupersededBy): the keeper PR its superseded
+// notice named, and whether the sweep settled this PR at all. The
+// claim-conflict gate and the 07x interrupt guard consult it so a pair the
+// sweep already decided is not parked for a person to decide again
+// (hivecommons/hive#26367).
+type duplicateFixSettlementTransport interface {
+	DuplicateFixSupersededBy(ctx context.Context, owner, repo string, number int) (keeper int, superseded bool, err error)
+}
+
 // emptyDiffCloserTransport is the optional transport hook that closes a
 // hive-authored PR whose compare against its base lists no files
 // (hgithub.Client.CloseEmptyDiffHivePRIfEligible; hivecommons/hive#15499).
@@ -470,7 +481,15 @@ type Engine struct {
 	// the label events are read once per head, not every pass.
 	humanReturnCheckedMu sync.Mutex
 	humanReturnChecked   map[string]string
-	mergerAuthz          MergerAuthorizer
+	// duplicateFixChecked remembers, per PR key, the head whose
+	// duplicate-fix settlement was last read (see
+	// duplicateFixSupersededOnHead): the notice is head-independent state,
+	// but a head that changes re-reads it, so the 07x interrupt guard sees
+	// a settlement that landed between pushes without walking comments on
+	// every pass.
+	duplicateFixCheckedMu sync.Mutex
+	duplicateFixChecked   map[string]duplicateFixCheck
+	mergerAuthz           MergerAuthorizer
 
 	// maintainerPerm caches a PR author's permission on the PR's
 	// repository (authorRepoAccess): adoption never takes over a

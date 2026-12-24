@@ -1128,3 +1128,42 @@ func TestSweepDuplicateFixPRs_LaterPRThatAlsoFixesAnotherIssueIsLeftOpen(t *test
 		t.Fatalf("result = %+v, want one pair examined, no action, one skipped", res)
 	}
 }
+
+// hivecommons/hive#26367: the merge train reads the sweep's settlement
+// through DuplicateFixSupersededBy. Only a superseded notice one of the
+// hive's own accounts posted settles a PR: the keeper it named comes back.
+// The escalation flavour announces no keeper (the owner is picking), a
+// marker a stranger typed is not the hive's word, and no notice settles
+// nothing.
+func TestDuplicateFixSupersededBy(t *testing.T) {
+	escalation := duplicateFixMarker + "\n" + renderDuplicateFixEscalationComment(10, 1, DuplicateFixChecksRed, false)
+	srv, _ := dupFixServer(t, []dupFixPR{
+		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green"},
+		{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Body: RenderDuplicateFixRelayComment(10, 1), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+		{Number: 30, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Body: escalation, CreatedAt: dupT0.Add(90 * time.Minute)}}},
+		{Number: 40, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Author: "mallory", Body: RenderDuplicateFixRelayComment(10, 1), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+	for _, tc := range []struct {
+		number      int
+		wantKeeper  int
+		wantSettled bool
+	}{
+		{number: 20, wantKeeper: 10, wantSettled: true},
+		{number: 30, wantKeeper: 0, wantSettled: false},
+		{number: 40, wantKeeper: 0, wantSettled: false},
+		{number: 10, wantKeeper: 0, wantSettled: false},
+	} {
+		keeper, superseded, err := c.DuplicateFixSupersededBy(context.Background(), "o", "r", tc.number)
+		if err != nil {
+			t.Fatalf("#%d: %v", tc.number, err)
+		}
+		if keeper != tc.wantKeeper || superseded != tc.wantSettled {
+			t.Fatalf("#%d: keeper=%d superseded=%v, want keeper=%d superseded=%v", tc.number, keeper, superseded, tc.wantKeeper, tc.wantSettled)
+		}
+	}
+}

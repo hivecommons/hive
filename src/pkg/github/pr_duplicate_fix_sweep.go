@@ -310,6 +310,33 @@ func duplicateFixEscalationKeeper(body string) int {
 	return 0
 }
 
+// DuplicateFixSupersededBy reports the keeper PR the duplicate-fix sweep's
+// superseded notice on owner/repo#number named: superseded is true only
+// when one of the hive's own accounts posted the sweep's marker there AND
+// the notice is a superseded flavour — every flavour opens with
+// "Superseded by #<keeper>", while the escalation flavour announces no
+// keeper and parks the pair for the owner, so it settles nothing here. The
+// merge train's claim-conflict gate and the 07x interrupt guard read it so
+// a pair the sweep already settled is not re-decided
+// (hivecommons/hive#26367): the settled keeper is admitted rather than
+// parked behind its own loser, and the settled loser is held out behind
+// its keeper — parked with its author, out of review and branch refresh —
+// instead of waiting on a person at 085.
+func (c *Client) DuplicateFixSupersededBy(ctx context.Context, owner, repo string, number int) (keeper int, superseded bool, err error) {
+	if c == nil {
+		return 0, false, nil
+	}
+	notice, err := c.findDuplicateFixComment(ctx, owner, repo, number)
+	if err != nil {
+		return 0, false, err
+	}
+	if notice == nil {
+		return 0, false, nil
+	}
+	keeper = duplicateFixAnnouncedKeeper(notice.GetBody())
+	return keeper, keeper > 0, nil
+}
+
 // duplicateFixSupersededByRe reads the keeper PR number out of any
 // superseded notice ("Superseded by #<n>", every flavour's opening).
 var duplicateFixSupersededByRe = regexp.MustCompile(`Superseded by #(\d+)`)

@@ -788,7 +788,18 @@ between. Two mechanisms close that gap
   "Approved; waiting its turn" — and the 07x pass neither nudges nor adopts
   it ([#15469](https://github.com/hivecommons/hive/issues/15469): a relay
   login with no `author/*` label yet read as a person, the L4 gate refused
-  the notice, and both PRs rode the merge train). Only when the keeper is **red or stale**
+  the notice, and both PRs rode the merge train). That hold is no longer
+  only the winner rule's same-lane pick: the
+  settlement binds the merge train's same-issue claim gate too, so a pair
+  the lanes split (the hive's PR in the self lane, the relay's or a
+  person's in another) is not parked `claim-conflict` at 085 for a person
+  to re-decide — the keeper the notice named is admitted, the loser is
+  held out as the sweep's duplicate behind it whatever its gate readiness,
+  and the 07x interrupt guard reads the notice directly (once per head)
+  when the loser's lane reason still names an older state such as
+  `check-failing`, which would otherwise nudge its relay into a fix
+  session that keeps pushing heads to a superseded PR (pluk 714,
+  [#26367](https://github.com/hivecommons/hive/issues/26367)). Only when the keeper is **red or stale**
   (no update for 24h — possible when its merge labels or head approval
   outweighed the loser's green on the readiness pick) **and** the losing PR
   is green does the hive ask the
