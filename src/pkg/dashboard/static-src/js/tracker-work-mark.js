@@ -19,11 +19,12 @@
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
       return draft + 'Held by ' + who + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
     }
-    // Pure: the mark, '' without the field.
+    // Pure: the mark, '' without the field. The dot and the struck ring are
+    // drawn by the .ham-work-* classes in tracker.css, so no hand-written
+    // chart markup leaves charts.js (svg_ratchet_test.go).
     function stageTrackerWorkMarkHtml(item, nowMs) {
       const line = stageTrackerWorkLine(item, nowMs);
       if (!line) return '';
       const active = !!item.work.active;
-      const shape = active ? '<circle cx="8" cy="8" r="5" fill="currentColor"/>' : '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/><path d="M4 12 12 4" stroke="currentColor" stroke-width="1.5"/>';
-      return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" title="${esc(line)}" aria-label="${esc(line)}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">${shape}</svg></span>`;
+      return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" title="${esc(line)}" aria-label="${esc(line)}"></span>`;
     }

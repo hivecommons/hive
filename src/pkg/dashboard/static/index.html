@@ -2637,10 +2637,11 @@
     .ham-simple .ham-seg.active { animation: none; }
     .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
     .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
-    .ham-work-mark { display: inline-flex; flex: 0 0 auto; margin-left: var(--sp-1); border-radius: 50%; background: var(--surface-0); }
-    .ham-work-mark svg { width: 14px; height: 14px; }
-    .ham-work-active { color: var(--green); }
-    .ham-work-idle { color: var(--red); }
+    .ham-work-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; box-sizing: border-box; width: 14px; height: 14px; margin-left: var(--sp-1); border-radius: var(--r-pill); background: var(--surface-0); }
+    .ham-work-mark::before { content: ''; display: block; box-sizing: border-box; border-radius: var(--r-pill); }
+    .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
+    .ham-work-idle::before { width: 11px; height: 11px; border: 1.5px solid var(--red); }
+    .ham-work-idle::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 1.5px; background: var(--red); transform: translate(-50%, -50%) rotate(-45deg); }
     .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
@@ -29782,13 +29783,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
       return draft + 'Held by ' + who + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
     }
-    // Pure: the mark, '' without the field.
+    // Pure: the mark, '' without the field. The dot and the struck ring are
+    // drawn by the .ham-work-* classes in tracker.css, so no hand-written
+    // chart markup leaves charts.js (svg_ratchet_test.go).
     function stageTrackerWorkMarkHtml(item, nowMs) {
       const line = stageTrackerWorkLine(item, nowMs);
       if (!line) return '';
       const active = !!item.work.active;
-      const shape = active ? '<circle cx="8" cy="8" r="5" fill="currentColor"/>' : '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/><path d="M4 12 12 4" stroke="currentColor" stroke-width="1.5"/>';
-      return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" title="${esc(line)}" aria-label="${esc(line)}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">${shape}</svg></span>`;
+      return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" title="${esc(line)}" aria-label="${esc(line)}"></span>`;
     }
     /* ---- Workflow-model columns (hivecommons/hive#17620, RFC phase 2) -----
        GET /api/stage-tracker carries `workflows` only when at least one
