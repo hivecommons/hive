@@ -88,7 +88,16 @@ spoke (/data/evidence)  --hourly POST /api/benchmarks/ingest-->  hub (/data/benc
    from the authenticated hive id and rejects any record claiming a different
    `source.hive_id`, so one spoke cannot write into another's rows. Push was
    chosen over hub-pull because the hub holds no credential for spokes and
-   most spoke dashboards are cluster-private.
+   most spoke dashboards are cluster-private. When nothing is newer than the
+   watermark the spoke still POSTs an empty batch as a check-in, and the hub
+   records the UTC date per hash in `last_contact`. That is how an idle hive is
+   told apart from a broken export: a hive with old records and a recent
+   `last_contact` has produced no new evidence since its last batch. No
+   check-in is sent when publishing is off or no evidence bundle is readable.
+   A recent `last_contact` proves only that the spoke is alive and its
+   evidence root is readable — a hive whose evidence writer has stopped (for
+   example `evidence.enabled: false` with old readable bundles left behind)
+   still checks in, so it looks idle rather than broken.
 2. **Hub → GitHub (hourly).** The hub merges records by id into month files
    under `/data/benchmarks/`, marks changed files pending, and once an hour
    (ten minutes after start, at most 60 files per run) writes them to
@@ -113,7 +122,7 @@ An owner who does not want the hourly push, or wants to review the records first
 | `GET /api/benchmarks/export?since=<RFC3339\|YYYY-MM-DD>` | spoke | owner | Schema-valid records for bundles updated since `since` (default 90 days). Empty when `benchmarks.publish: false`. |
 | `GET /api/status` → `benchmarks{}` | spoke | owner | `hive_hash`, `publish`, `repo_consent`, `last_push_at`, `last_push_count`, `total_pushed`, `last_error`, `watermark_at`, `site_url`. |
 | `POST /api/benchmarks/ingest` | hub | per-hive heartbeat bearer | Spoke push target. |
-| `GET /api/hub/benchmarks` | hub | public status | Last ingest/publish time, pending files, per-hive-hash record counts. |
+| `GET /api/hub/benchmarks` | hub | public status | Last ingest/publish time, pending files, per-hive-hash record counts, and `last_contact` (date of each hash's last accepted batch or check-in). |
 
 ## Hub environment
 

@@ -1,1 +1,0 @@
-- **Let hive decide** no longer offers a button that only records a recommendation. A confirmed close of a pull request whose issue a merged one already fixed is carried out, listing the files only the closed one changed; a step the hive cannot take is named as yours, with a button that takes it; and clicking again never answers "already recorded, no change" (#26620).
