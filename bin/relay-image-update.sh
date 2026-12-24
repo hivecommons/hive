@@ -12,15 +12,20 @@
 #   2. when the pulled image is newer, asks the relay to drain: the request is
 #      the same relay-control.json file `hivectl relay drain` writes (#24535),
 #      so the current task runs to completion and no new one is taken;
-#   3. once the relay reports that it is drained and holds no task, creates
-#      the restart marker and stops the container. The launcher sees the
-#      marker when the container has stopped and starts itself again, which
-#      runs the new image.
+#   3. once the relay reports that it is drained and holds no task, checks the
+#      image once more (the status and control files are writable from inside
+#      the container, so they alone never cause a restart), creates the
+#      restart marker and stops the container. The launcher sees the marker
+#      when the container has stopped and starts itself again, which runs the
+#      new image.
 #
 # Nothing here interrupts a task, and nothing here removes an image: the
 # launcher's own image bookkeeping (bin/hive-contributor-image.sh) does that
 # at the next launch. A drain, pause or hand-back request an operator placed
-# is never replaced and never turned into a restart.
+# is never replaced and never turned into a restart. When the image is no
+# longer newer at the re-check, the drain request this library wrote is
+# withdrawn (removed, as `hivectl relay resume` removes it), so an unattended
+# relay is not left drained with no restart coming.
 
 RELAY_IMAGE_UPDATE_CONTROL_SCHEMA="hive.relay.control/v1"
 RELAY_IMAGE_UPDATE_REQUESTED_BY="launcher-auto-update"
@@ -102,7 +107,8 @@ relay_image_update_idle() {
 
 # relay_image_update_once <runtime> <image> <container> <status> <control> <marker> :
 # one pass, as described at the top of this file. Prints one line when it asks
-# for the drain and one when it stops the container. Always returns 0.
+# for the drain, one when it withdraws the request, and one when it stops the
+# container. Always returns 0.
 relay_image_update_once() {
   local runtime="$1" image="$2" container="$3" status="$4" control="$5" marker="$6" checked=""
   [ -e "$marker" ] && return 0
@@ -121,9 +127,16 @@ relay_image_update_once() {
   # the container, so they alone never lead to a stop and a restart: a
   # container could forge this launcher's drain request and an idle status.
   # Before the marker is created, the image is checked again (pulled once
-  # more) unless this pass has just done so.
-  if [ -z "$checked" ]; then
-    relay_image_update_newer "$runtime" "$image" "$container" || return 0
+  # more) unless this pass has just done so. When it is no longer newer, the
+  # drain request is withdrawn — removed, as `hivectl relay resume` removes
+  # it (#24535), so the relay takes work again — because no restart is
+  # coming. Only this launcher's own request ever reaches here, so an
+  # operator's drain, pause or hand-back is never withdrawn.
+  if [ -z "$checked" ] && ! relay_image_update_newer "$runtime" "$image" "$container"; then
+    rm -f "$control" 2>/dev/null || true
+    RELAY_IMAGE_UPDATE_PENDING=""
+    echo "[$(date -u '+%H:%M:%S')] Auto-update: the newer contributor image is gone before the restart; the drain request is withdrawn and this relay takes work again (#26601)."
+    return 0
   fi
   ( umask 077; : > "$marker" ) 2>/dev/null || return 0
   echo "[$(date -u '+%H:%M:%S')] Auto-update: the relay is drained and idle; stopping the container to restart on the new image (#26601)."
