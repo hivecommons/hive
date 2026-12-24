@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.410.1)
+
+### Fixed
+
+- A stage move the flap guard refuses no longer counts against the stall budget: the refused move is taken out of the record instead of being answered with a second one, so a pull request whose label never moved is not given `needs-human` for going in circles (#26769).
+
 ## 2026-12-24 (v6.410.0)
 
 ### Added
