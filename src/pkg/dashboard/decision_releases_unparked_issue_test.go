@@ -228,26 +228,32 @@ func TestStageTrackerRecordedDecisionStopsTheAsk(t *testing.T) {
 }
 
 // Let hive decide answers the question the row asks: an issue the hive
-// verified as done is closed, whatever options its body offers.
+// verified as done is closed, whatever options its body offers. Every
+// label whose row asks the close question (decisionForVerifyClose) is
+// answered the same way, not only the two the first cut listed.
 func TestDelegatedDecisionClosesVerifiedDoneIssue(t *testing.T) {
-	mock := &repoItemDecisionMock{issueLabels: []string{"roadmap", ownershipLabelAlreadyDone}}
-	srv := newDelegatedServer(t, mock)
-	seedVerifiedDoneRow(srv)
-	job := decideIssue7(t, srv)
-	if job.Decision.Rule != delegatedecision.RuleVerifiedDone || job.Result.Action != rowActionClosed {
-		t.Fatalf("decision=%+v result=%+v", job.Decision, job.Result)
-	}
-	if len(mock.edits) != 1 || mock.edits[0]["state"] != "closed" || mock.edits[0]["state_reason"] != issueStateReasonCompleted {
-		t.Fatalf("edits = %+v, want one close as completed", mock.edits)
+	for _, label := range verifiedDoneLabels {
+		t.Run(label, func(t *testing.T) {
+			mock := &repoItemDecisionMock{issueLabels: []string{"roadmap", label}}
+			srv := newDelegatedServer(t, mock)
+			seedVerifiedDoneRow(srv, label)
+			job := decideIssue7(t, srv)
+			if job.Decision.Rule != delegatedecision.RuleVerifiedDone || job.Result.Action != rowActionClosed {
+				t.Fatalf("decision=%+v result=%+v", job.Decision, job.Result)
+			}
+			if len(mock.edits) != 1 || mock.edits[0]["state"] != "closed" || mock.edits[0]["state_reason"] != issueStateReasonCompleted {
+				t.Fatalf("edits = %+v, want one close as completed", mock.edits)
+			}
+		})
 	}
 }
 
 // seedVerifiedDoneRow serves issue #7's row asking to close a verified-done
-// issue.
-func seedVerifiedDoneRow(srv *Server) {
+// issue that still carries label.
+func seedVerifiedDoneRow(srv *Server, label string) {
 	body, _ := json.Marshal(map[string]any{"items": []map[string]any{{
-		"repo": "testorg/testrepo", "kind": "issue", "number": 7,
-		"decision_needed": map[string]any{"question": "Close it?", "blocker_reason": "label:" + ownershipLabelAlreadyDone},
+		"repo": "testorg/testrepo", "kind": "issue", "number": 7, "labels": []string{label},
+		"decision_needed": map[string]any{"question": "Close it?", "blocker_reason": "label:" + label},
 	}}})
 	srv.stageTrackerCacheMu.Lock()
 	srv.stageTrackerCache.body, srv.stageTrackerCache.generatedAt = body, time.Now()
@@ -255,13 +261,41 @@ func seedVerifiedDoneRow(srv *Server) {
 }
 
 func TestApproveClosesVerifiedDoneIssue(t *testing.T) {
-	mock := &repoItemDecisionMock{issueLabels: []string{ownershipLabelAlreadyDone}}
+	for _, label := range verifiedDoneLabels {
+		t.Run(label, func(t *testing.T) {
+			mock := &repoItemDecisionMock{issueLabels: []string{label}}
+			srv := newRepoItemDecisionServer(t, mock)
+			srv.status = &StatusPayload{}
+			seedVerifiedDoneRow(srv, label)
+			w := postRepoItemDecision(t, srv, 7, "writer", `{"decision":"approve"}`)
+			if w.Code != http.StatusOK || len(mock.edits) != 1 || mock.edits[0]["state"] != "closed" {
+				t.Fatalf("code=%d body=%s edits=%+v", w.Code, w.Body.String(), mock.edits)
+			}
+		})
+	}
+}
+
+// The reroute reads the row's own labels: a stale row whose verified-done
+// label is already gone does not turn Approve into a close — the issue may
+// no longer be done, so Approve records a direction instead.
+func TestApproveOnStaleVerifiedDoneRowRecordsDirection(t *testing.T) {
+	mock := &repoItemDecisionMock{}
 	srv := newRepoItemDecisionServer(t, mock)
 	srv.status = &StatusPayload{}
-	seedVerifiedDoneRow(srv)
+	body, _ := json.Marshal(map[string]any{"items": []map[string]any{{
+		"repo": "testorg/testrepo", "kind": "issue", "number": 7, "labels": []string{"roadmap"},
+		"simple":          map[string]any{"stage": "Ready", "needs_decision": true},
+		"decision_needed": map[string]any{"question": "Close it?", "blocker_reason": "label:" + ownershipLabelAlreadyDone},
+	}}})
+	srv.stageTrackerCacheMu.Lock()
+	srv.stageTrackerCache.body, srv.stageTrackerCache.generatedAt = body, time.Now()
+	srv.stageTrackerCacheMu.Unlock()
 	w := postRepoItemDecision(t, srv, 7, "writer", `{"decision":"approve"}`)
-	if w.Code != http.StatusOK || len(mock.edits) != 1 || mock.edits[0]["state"] != "closed" {
-		t.Fatalf("code=%d body=%s edits=%+v", w.Code, w.Body.String(), mock.edits)
+	if w.Code != http.StatusOK || len(mock.edits) != 0 {
+		t.Fatalf("code=%d body=%s edits=%+v, want no close", w.Code, w.Body.String(), mock.edits)
+	}
+	if len(mock.comments) != 1 || !strings.Contains(mock.comments[0], "Decision: "+unparkedIssueApproval) {
+		t.Fatalf("comments = %q, want the recorded direction", mock.comments)
 	}
 }
 

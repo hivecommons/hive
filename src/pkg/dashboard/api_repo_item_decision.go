@@ -507,10 +507,16 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	// On an issue whose row asks "the hive verified this is done, close it?",
-	// Approve is the yes to that question.
-	if itemType == "issue" && decision == repoItemDecisionApprove && s.delegatedVerifiedDoneAsk(repoFull, number, verifiedDoneLabels) {
-		decision = repoItemDecisionCloseIssue
+	// On an issue whose row asks "the hive verified this is done, close
+	// it?", Approve is the yes to that question. The labels are the row's
+	// own, so a stale row whose verified-done label is already gone keeps
+	// Approve on the ordinary path.
+	if itemType == "issue" && decision == repoItemDecisionApprove {
+		if it, ok := s.stageTrackerItemFor(repoFull, number); ok {
+			if s.delegatedVerifiedDoneAsk(repoFull, number, it.Labels) {
+				decision = repoItemDecisionCloseIssue
+			}
+		}
 	}
 
 	switch decision {
