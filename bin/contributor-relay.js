@@ -1941,7 +1941,7 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
   const resetBacked = QUOTA_AUTO_USE_BANKED_RESET && state === 'available'
     && Number.isInteger(reading.reset_credits_available) && reading.reset_credits_available > 0;
   let usedBankedReset = false;
-  for (const window of (reading.limits || [])) {
+  for (const window of require('./lib/quota-window-scope.js').windowsForModel(reading.limits, BACKEND, MODEL)) {
     if (!quotaWindowAppliesToModel(window)) continue;
     const kind = (window.kind || '').toString();
     // Every window is evaluated, including kinds this build has never heard of
@@ -3628,7 +3628,7 @@ function relayQuotaStatus() {
       if (reading && reading.state !== 'unprovisioned') {
         value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
         if (reading.state === 'available') {
-          for (const window of (reading.limits || [])) {
+          for (const window of require('./lib/quota-window-scope.js').windowsForModel(reading.limits, BACKEND, MODEL)) {
             if (!quotaWindowAppliesToModel(window)) continue;
             const remaining = Number(window.pct_remaining ?? window.remaining_pct);
             if (!Number.isFinite(remaining)) continue;
