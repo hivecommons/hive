@@ -841,14 +841,21 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// instruction, ahead of the decision-requested verdict below.
 		return v
 	}
-	if o.Detail.VerdictKnown && o.Detail.Verdict.DecisionRequested && !ConflictingHead(o) {
+	if o.Detail.VerdictKnown && o.Detail.Verdict.DecisionRequested {
 		// A posted decision question outranks mergeability: no fixer is kicked
 		// for a decision-requested head, and red CI is moot if the answer is
 		// to close it (hivecommons/hive#14607). A conflict is the exception
 		// (hivecommons/hive#26482): the head cannot merge whatever the person
 		// decides, so the rebase is owed now — the question still gates the
 		// merge through the lanes' review gate — and the PR returns to 085
-		// once a clean head asks again.
+		// once a clean head asks again. Skipping the park is not enough: a
+		// conflict spelled only by the label (the lane's own reason still
+		// says check-pending) would fall through to the requires-human
+		// branch below and park at 085 anyway, so the fixing stage is
+		// returned here.
+		if ConflictingHead(o) {
+			return stageVerdict{Stage: fixing, Rank: stageRankOwned}
+		}
 		if v, ok := RequiresHumanStage(o, stageRankOwned); ok {
 			return v
 		}
