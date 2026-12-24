@@ -29,7 +29,17 @@ import { pathToFileURL } from "node:url";
 // The Go caller's exec timeout (copilotSDKProbeTimeout in cli_models.go) sits
 // slightly ABOVE this so the helper always gets to report its own error
 // instead of being killed mid-flight.
-const INTERNAL_TIMEOUT_MS = 15_000;
+//
+// hivecommons/hive#26854: a surge-mode spoke reported
+// "timed out after 15000ms while starting Copilot CLI" for over an hour. The
+// stalled phase was CLI startup, not the catalog request: on a CPU-starved
+// node the pinned CLI's cold start alone outran the old 15 s budget, and
+// every probe is a fresh process, so the next probe started just as cold.
+// Following the #19921 triage plan for the startup phase, the budget is
+// widened rather than retried. Discovery runs in the background (the request
+// path serves the last-good catalog), so the longer budget parks no page; the
+// per-call model-list deadline below is unchanged.
+export const INTERNAL_TIMEOUT_MS = 30_000;
 
 // Leave room for a fresh CLI connection after a stalled models.list request.
 // The overall watchdog still bounds both attempts, including startup/cleanup.
