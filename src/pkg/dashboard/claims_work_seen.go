@@ -1,0 +1,86 @@
+package dashboard
+
+import (
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/claims"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+)
+
+// Claimed is a short state (hivecommons/hive#26654). claims_evidence.go ends a
+// relay's claim that shows no work; this file applies the same window to the two
+// other automated holders: a lane worker and one of the hive's own agents.
+
+// claimReleaseReasonLaneQuiet is the lane release log's reason for it.
+const claimReleaseReasonLaneQuiet = "no_evidence"
+
+// workSignBy reports a timeline event that is work by the claim's holder. The
+// hive's own agents and the hive itself post under one login, so for an agent
+// only a commit that names the issue counts here: a comment or a link may be
+// the hive's own bookkeeping.
+func (h *ContributeWSHub) workSignBy(c claims.Claim, e ghpkg.IssueEvent) bool {
+	if c.Kind == claims.KindAgent {
+		return e.Event == "referenced" && h.server != nil && h.server.deps != nil && h.server.deps.GHClient.IsHiveAuthorLogin(e.Actor)
+	}
+	return isWorkSign(e, c.Holder)
+}
+
+// issueClaim is a lane worker's claim in the shape the evidence rule reads.
+func (own clankerLaneClaim) issueClaim() claims.Claim {
+	login, _, _ := strings.Cut(own.Holder, "#")
+	return claims.Claim{Repo: own.Repo, Issue: own.Number, Holder: login, HolderID: own.Holder, Kind: claims.KindContributor, ClaimedAt: own.ClaimedAt}
+}
+
+// laneIssueClaims are the live lane claims, whose remembered signs of work must
+// outlive a sweep of the claim ledger.
+func (h *ContributeWSHub) laneIssueClaims() []claims.Claim {
+	if h == nil || h.server == nil {
+		return nil
+	}
+	var out []claims.Claim
+	for _, own := range h.server.clankerLaneClaims().heldClaims() {
+		out = append(out, own.issueClaim())
+	}
+	return out
+}
+
+// releaseQuietLaneClaim ends a lane worker's claim on an ISSUE when it renews
+// past the window with no sign of work, and reports whether it did. A pull
+// request's claim ends with its turn and is not judged here.
+func (s *Server) releaseQuietLaneClaim(store *clankerLaneClaimStore, role, repo string, number int, holder string) bool {
+	h := s.contributeHub
+	if h == nil || resolveClankerLane(s.laneConfig(), role).Kind != clankerLaneIssues || !s.laneItemIsActionableIssue(repo, number) {
+		return false
+	}
+	window, now := h.claimNoEvidenceWindow(), store.now()
+	// The record, not liveClaim: a renewal is itself the proof that the worker
+	// is there, and this asks about its work.
+	own, ok := store.claimRecord(role, repo, number)
+	if !ok || window <= 0 || !strings.EqualFold(own.Holder, holder) || now.Sub(own.ClaimedAt) < window {
+		return false
+	}
+	c := own.issueClaim()
+	if h.claimWorkEvidence(c) || h.recentWorkSign(c, now, window) {
+		return false
+	}
+	status, _, _ := store.ReleaseWithOutcome(role, repo, number, holder, "abandoned", claimReleaseReasonLaneQuiet, "")
+	// The turn was counted when the lane handed the issue out.
+	return status == "released"
+}
+
+// releaseQuietAgentClaim ends one of the hive's own agents' claims on an issue
+// once the window passed since the agent last showed work on it: a sign the hive
+// saw it make (a claim, a start comment, a pull request), which renews the
+// claim, or a commit that names the issue.
+func (h *ContributeWSHub) releaseQuietAgentClaim(ledger *claims.Ledger, c claims.Claim, window time.Duration, now time.Time) bool {
+	if now.Sub(c.LastRenewed()) < window || h.claimWorkEvidence(c) {
+		return false
+	}
+	if _, covered := h.agentCoveringPR(c); covered || h.recentWorkSign(c, now, window) || !ledger.ForceReleaseClaim(c, "", claimReleaseReasonNoEvidence) {
+		return false
+	}
+	h.logger.Info("[claims] agent claim released: no sign of work on the issue", "issue", c.Key(), "holder", c.Holder, "claimed_for", now.Sub(c.ClaimedAt).String(), "window", window.String())
+	h.simpleBookVanishedTurn(c.Key(), now)
+	return true
+}

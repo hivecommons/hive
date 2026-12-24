@@ -744,7 +744,7 @@ func TestClaims_RelayAssignmentAndAgentClaimExcludeEachOther(t *testing.T) {
 		}
 	})
 
-	t.Run("agent claim attempt while GitHub fails: relay is not assigned", func(t *testing.T) {
+	t.Run("agent claim attempt while GitHub fails: the relay takes it and the agent's retry is refused", func(t *testing.T) {
 		hub, s, l := claimsHub(t)
 		setStatusIssues(s, intgIssue(issue, "only issue", "someone", nil))
 		failGitHubFor(l, claims.KindAgent)
@@ -753,8 +753,11 @@ func TestClaims_RelayAssignmentAndAgentClaimExcludeEachOther(t *testing.T) {
 		}
 		c := relayClaimConn(hub)
 
-		if msg := hub.selectTask(c); msg != nil && msg.Type == "task_assign" {
-			t.Fatalf("relay assigned #%d the agent is still claiming: %+v", msg.Number, msg)
+		if msg := hub.selectTask(c); msg == nil || msg.Type != "task_assign" || msg.Number != issue {
+			t.Fatal("an issue nobody claimed was withheld from the relay")
+		}
+		if _, started, _ := l.ClaimOnStartOrList(repo, issue, "scanner", false); started {
+			t.Fatal("the agent's retry claimed an issue the relay holds")
 		}
 	})
 }

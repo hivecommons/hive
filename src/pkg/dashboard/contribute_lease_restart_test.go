@@ -334,7 +334,7 @@ func TestLeaseRestart_RestoredLeaseHoldsItsIssue(t *testing.T) {
 // RESTORED lease a hold only for a two-minute post-restart grace, reasoning that in
 // steady state a dropped socket's item should merely cool down (#2356) rather than
 // be parked for the lease's length. That left the item offerable between the
-// ten-minute hedge lapsing and the thirty-minute lease expiring, while the
+// ten-minute hedge lapsing and the lease expiring, while the
 // disconnected relay could still resume it — the double assignment #7773 reproduces.
 // A lease is now a hold for exactly as long as it is re-adoptable: restored or
 // minted here, until it is released or expires.
@@ -350,8 +350,8 @@ func TestLeaseRestart_HoldLastsWhileResumable(t *testing.T) {
 		t.Fatalf("a restored lease must hold its item")
 	}
 	// Well past the old two-minute grace, well inside the lease: still held.
-	if got := hub.leasedIssueKeys("c-other", now.Add(15*time.Minute)); len(got) != 1 {
-		t.Fatalf("#7773: fifteen minutes after a disconnect the lease is still re-adoptable, "+
+	if got := hub.leasedIssueKeys("c-other", now.Add(12*time.Minute)); len(got) != 1 {
+		t.Fatalf("#7773: twelve minutes after a disconnect the lease is still re-adoptable, "+
 			"so its item must still be held; got %v", got)
 	}
 	// Past expiry: nothing.
@@ -363,7 +363,7 @@ func TestLeaseRestart_HoldLastsWhileResumable(t *testing.T) {
 	// live-connection guard covers it while the holder is connected, and this
 	// covers it after the holder drops.
 	hub.recordLease("c-fresh", "ct-fresh", "myorg/repo1", 77, "contributor", 13, now)
-	if !hub.leasedIssueKeys("c-other", now.Add(15*time.Minute))["myorg/repo1#77"] {
+	if !hub.leasedIssueKeys("c-other", now.Add(12*time.Minute))["myorg/repo1#77"] {
 		t.Fatalf("a lease minted in this process must hold its item while it is re-adoptable")
 	}
 	// Releasing it clears the hold at once.

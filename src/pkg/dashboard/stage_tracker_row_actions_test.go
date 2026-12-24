@@ -274,7 +274,7 @@ func TestStageTrackerRowActionsWiring(t *testing.T) {
 		`<div class="ham-selbar" id="activity-monitor-selbar" role="toolbar"`,
 		`${stageTrackerRowToolsHtml(item)}`,
 		`data-ham-sub-key="${esc(stageTrackerItemKey(pr))}"`,
-		`stageTrackerSelectionSync(el, rows.map(r => r.key));`,
+		`stageTrackerSelectionSync(el, rows.flatMap(r => [r.key].concat(r.subs || [])));`,
 		`data-action="hamSelectClick" data-arg-types="e,t"`,
 		`data-action="hamRowMenu" data-arg-types="e,t"`,
 		`function hamSelectClick(`, `function hamRowMenu(`, `function hamSelClear(`, `function hamSelAction(`,

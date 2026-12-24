@@ -100,8 +100,8 @@ func TestRecordAgentKickListings(t *testing.T) {
 	if c, _ := l.Lookup("myorg/repo", 3); c.Holder != "alice" {
 		t.Fatalf("human claim was overridden by agent: %+v", c)
 	}
-	if !l.HeldKeys("relay#other")["myorg/repo#1"] {
-		t.Fatal("listed issue not withheld from relay contributors")
+	if l.HeldKeys("relay#other")["myorg/repo#1"] {
+		t.Fatal("a listed issue nobody claimed is withheld from workers")
 	}
 	fn := claimsInflightLookup(l, "myorg")
 	if holder, held := fn(github.Issue{Repo: "repo", Number: 1}); !held || !strings.Contains(holder, "quality") {

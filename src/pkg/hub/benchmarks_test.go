@@ -110,6 +110,50 @@ func TestBenchmarksIngestStoresByMonthAndRejectsForeignHash(t *testing.T) {
 	}
 }
 
+func TestBenchmarksIngestRecordsLastContact(t *testing.T) {
+	useTempBenchmarksStore(t)
+	s := npsTestHub("h1", "h2")
+	readStatus := func() BenchmarksPublishState {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.handleBenchmarksStatus(rec, httptest.NewRequest(http.MethodGet, benchmarksStatusPath, nil))
+		var st BenchmarksPublishState
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+
+	// An empty check-in is contact, but not an ingest, and publishes nothing.
+	if rec := benchIngest(s, `{"hive_id":"h1","records":[]}`, s.heartbeatKeyFor("h1")); rec.Code != http.StatusAccepted {
+		t.Fatalf("check-in: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	st := readStatus()
+	if _, err := time.Parse(time.DateOnly, st.LastContact[benchmarks.HiveHash("h1")]); err != nil {
+		t.Errorf("last_contact must be a bare date: %v", st.LastContact)
+	}
+	if st.LastIngestAt != "" || st.PendingFiles != 0 || st.HiveCount != 0 {
+		t.Errorf("check-in must not look like an ingest: %+v", st)
+	}
+
+	// A batch whose every record is refused is not contact.
+	body, _ := json.Marshal(benchmarksIngestBody{HiveID: "h2", Records: []benchmarks.Record{
+		benchRecord(benchmarks.HiveHash("h1"), "aaa", "2026-11-05T00:00:00Z"),
+	}})
+	benchIngest(s, string(body), s.heartbeatKeyFor("h2"))
+	if got, ok := readStatus().LastContact[benchmarks.HiveHash("h2")]; ok {
+		t.Errorf("fully rejected batch recorded as contact: %q", got)
+	}
+
+	// Contact survives a hub restart.
+	hubBenchmarks.mu.Lock()
+	hubBenchmarks.state, hubBenchmarks.loaded = BenchmarksPublishState{}, false
+	hubBenchmarks.mu.Unlock()
+	if readStatus().LastContact[benchmarks.HiveHash("h1")] == "" {
+		t.Error("last_contact lost on reload")
+	}
+}
+
 func TestBenchmarksIngestAuth(t *testing.T) {
 	useTempBenchmarksStore(t)
 	s := npsTestHub("h1", "h2")
