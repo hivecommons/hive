@@ -11,6 +11,40 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.413.1)
+
+### Fixed
+
+- Copilot model discovery no longer degrades to the static fallback catalog on a CPU-starved spoke whose Copilot CLI cold start takes longer than 15 s: the SDK helper's watchdog is now 30 s and the dashboard's exec budget 35 s, still above it so a stall keeps naming its phase (#26854).
+
+## 2026-12-24 (v6.413.0)
+
+### Added
+
+- The Operations tab's Fleet work card has a new **Acting as agent** chip for contributor relays that are acting as one of the hive's agent roles (scanner, reviewer and so on), and **Contributor** now lists only contributors doing ordinary contributor work, so an operator can see the outside contributors on their own. A row from a relay acting as a hive agent also says which role ([#26590](https://github.com/hivecommons/hive/issues/26590)).
+
+## 2026-12-24 (v6.412.0)
+
+### Added
+
+- The hub can now recommend which spoke should take a repo: `POST /api/route` (hub admin) ranks the fleet's spokes by charter match, org coverage, repo overlap, provider headroom, GitHub App budget pressure and heartbeat freshness, gives the reasons for each, and answers `unassigned` when no spoke fits clearly. It refuses to recommend a repo another spoke already claims unless the request sets `allow_shared`, and it never writes spoke config ([#26148](https://github.com/hivecommons/hive/issues/26148)).
+
+### Fixed
+
+- A pending commit status that only waits for a maintainer's `/ok-to-test` no longer counts as a running check when the repository does not require it, so a reviewed, green pull request moves on from 060 to the stage that names the person's step (#26842).
+
+## 2026-12-24 (v6.411.2)
+
+### Fixed
+
+- The hub no longer hands a returned pull request back to a relay as fix work when the hive's own triage says every failing check only needs a re-run, so contributors stop spending runs that end with nothing to push (#26841).
+
+## 2026-12-24 (v6.411.1)
+
+### Fixed
+
+- A relay handed a pull request to fix is told what is wrong with it (the reviewers' findings, the failing checks or the conflict) when the hive's record still says only `check-pending`, so a worker no longer ends its turn with nothing to do (#26832).
+
 ## 2026-12-24 (v6.411.0)
 
 ### Added
