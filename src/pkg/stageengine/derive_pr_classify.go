@@ -1123,8 +1123,9 @@ func PreserveStageOnStaleDecisionAnswer(prev stagelabels.Record, hadPrev bool, o
 // on 085 for this head with a recorded decision question, until a human
 // reply, a new push, or an explicit /hive command. Checks re-running on the
 // same head (e.g. triggered by the hive's own label write) are not new
-// information (#16974). A head that conflicts with its base is: the rebase
-// is owed whatever the person decides (hivecommons/hive#26482).
+// information (#16974). A head that conflicts with its base is not
+// preserved: the park is released, because the rebase is owed whatever the
+// person decides (hivecommons/hive#26482).
 func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs stageObservation, verdict stageVerdict) (stageVerdict, bool) {
 	if !hadPrev || prev.Stage != stagelabels.NeedsDecision || verdict.Terminal {
 		return stageVerdict{}, false

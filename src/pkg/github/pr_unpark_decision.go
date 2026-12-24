@@ -370,10 +370,14 @@ func (c *Client) replyPRPlainDecisionComment(ctx context.Context, owner, repo st
 		return false, nil
 	}
 	// Only a PR with an open question: the asked path (a review verdict
-	// asking a person to decide on the head), or the 085 park label.
-	if asked.head == "" && !labelPresent(issueLabelNames(issue.Labels), PRNeedsDecisionStageLabel) {
+	// asking a person to decide on the head), the 085 park label, or the
+	// 070 fixing label (a conflicting head the question was re-staged to,
+	// where the asked path is not computed but the question is still open).
+	labels := issueLabelNames(issue.Labels)
+	if asked.head == "" && !labelPresent(labels, PRNeedsDecisionStageLabel) && !labelPresent(labels, stagelabels.Fixing.Label()) {
 		return false, nil
 	}
+	selfAuthored := c.isHiveAccount(issue.GetUser()) || labelPresent(labels, authorkind.Hive.Label())
 	checked := 0
 	for i := len(comments) - 1; i >= 0 && checked < unparkCandidateLimit; i-- {
 		cm := comments[i]
@@ -406,7 +410,7 @@ func (c *Client) replyPRPlainDecisionComment(ctx context.Context, owner, repo st
 		if !allowed {
 			continue
 		}
-		if err := c.postUnparkReply(ctx, owner, repo, issue.GetNumber(), cm.GetID(), renderPRPlainDecisionCommentReply(asked.head)); err != nil {
+		if err := c.postUnparkReply(ctx, owner, repo, issue.GetNumber(), cm.GetID(), renderPRPlainDecisionCommentReply(asked.head, selfAuthored)); err != nil {
 			return false, err
 		}
 		result.Replies++
@@ -422,13 +426,18 @@ func (c *Client) replyPRPlainDecisionComment(ctx context.Context, owner, repo st
 // the exact forms the hive reads as the answer to the question a PR is
 // parked on. It carries no recorded-decision wording or head marker, so
 // reconcileAnsweredPRDecision never re-records it.
-func renderPRPlainDecisionCommentReply(askedHead string) string {
+func renderPRPlainDecisionCommentReply(askedHead string, selfAuthored bool) string {
 	var b strings.Builder
-	b.WriteString("A plain comment is not read as the answer to the review question this PR is parked on")
 	if strings.TrimSpace(askedHead) != "" {
-		fmt.Fprintf(&b, " (asked on %s)", prHeadRef(askedHead))
+		fmt.Fprintf(&b, "A plain comment is not read as the answer to the review question this PR is parked on (asked on %s).", prHeadRef(askedHead))
+	} else {
+		b.WriteString("A plain comment is not read as the answer to the question this PR is parked on.")
 	}
-	b.WriteString(". To answer it, reply `/hive decision approve <why>` to approve that head, or `/hive decision <your instructions>` to send the work back with your direction. A GitHub **Approve** or **changes requested** review on that head is read as the answer too.")
+	b.WriteString(" To answer, reply `/hive decision approve <why>` to approve the head")
+	if selfAuthored {
+		b.WriteString(", or `/hive decision <your instructions>` to send the work back with your direction")
+	}
+	b.WriteString(". A GitHub **Approve** or **changes requested** review on the head is read as the answer too. If the park came from something else, its own comment on this PR names the remedy.")
 	fmt.Fprintf(&b, " See <%s>.", maintainerCommandsDocURL)
 	return b.String()
 }
