@@ -117,11 +117,17 @@ func TestContributeTrackerHoldFor(t *testing.T) {
 		wantDetail string
 	}{
 		{name: "ordinary issue", issue: map[string]any{}},
+		{name: "ordinary label", issue: map[string]any{"labels": []any{"bug"}}},
 		{name: "flagged tracker", issue: map[string]any{"is_tracker": true}, held: true, wantDetail: "Tracker / umbrella issue"},
 		{name: "flagged tracker with open children keeps the flag's text", issue: map[string]any{"is_tracker": true, "children": open}, held: true, wantDetail: "Tracker / umbrella issue"},
 		{name: "one open child", issue: map[string]any{"children": open}, held: true, openKids: 1, wantDetail: "Tracker / umbrella issue: has 1 open sub-issue"},
 		{name: "all children closed", issue: map[string]any{"children": map[string]any{"total": float64(2), "completed": float64(2)}}},
 		{name: "malformed block", issue: map[string]any{"children": "3"}},
+		// hivecommons/hive#26491: the row renders as a tracker
+		// (github.RendersAsTracker reads hive/partially-addressed), so the
+		// offer path must not hand it out either.
+		{name: "merged pull request covered part of it", issue: map[string]any{"labels": []any{"hive/partially-addressed"}},
+			held: true, wantDetail: "Tracker / umbrella issue: a merged pull request covered part of this issue; a person says what is left (remove hive/partially-addressed, or close it)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,6 +142,46 @@ func TestContributeTrackerHoldFor(t *testing.T) {
 				t.Fatalf("detail = %q, want %q", got, tc.wantDetail)
 			}
 		})
+	}
+}
+
+// hivecommons/hive#26491: an issue whose covering pull requests merged with a
+// non-closing reference wears hive/partially-addressed and renders as a
+// tracker on the board, yet the queue kept offering it. The one tracker rule
+// now holds it on both ladders, with the words that tell a person how to hand
+// it back.
+func TestPartiallyAddressedIssue_IsNotOfferedOnEitherLadder(t *testing.T) {
+	hub, s := parentHub(t, nil, true)
+	s.statusMu.Lock()
+	for _, repo := range s.status.Repos {
+		if repo.Full == "acme/widgets" {
+			for _, raw := range repo.ActionableIssues {
+				if issue, ok := raw.(map[string]any); ok && issue["number"] == float64(601) {
+					issue["labels"] = []any{"hive/partially-addressed"}
+				}
+			}
+		}
+	}
+	s.statusMu.Unlock()
+
+	// The queue projection leaves the partially-addressed issue out and keeps
+	// the control; the assignment path hands out the control, never #601.
+	assertQueue(t, hub, 700)
+	assertAssigns(t, hub, 700)
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	item, ok := findWithheld(snap.withheld, parentKey)
+	if !ok {
+		t.Fatalf("#601 is withheld but unexplained; collected %v", snap.withheld)
+	}
+	if item.Reason != withheldReasonTracker {
+		t.Fatalf("reason = %q, want %q", item.Reason, withheldReasonTracker)
+	}
+	if !strings.Contains(item.Detail, "a person says what is left") {
+		t.Fatalf("detail = %q, want it to say a person names the remainder", item.Detail)
+	}
+	if _, present := findWithheld(snap.withheld, "acme/widgets#700"); present {
+		t.Error("the offerable control must not appear in the withheld list")
 	}
 }
 

@@ -335,16 +335,27 @@ func (r ConditionReporter) send(rep callback.ConditionReport) {
 	_ = r.caps.ReportCondition(ctx, rep)
 }
 
-// PRCreator implements agent.PRCreator over the callback.
+// PRCreator implements agent.PRCreator over the callback. CreateAgentPR is
+// the same call naming the agent it is opened for, so the host's gates can
+// compare that agent with what the hive recorded about it
+// (hivecommons/hive#26375); it satisfies crux.AgentPRCreator, which the
+// sandbox executor and substrate broker already prefer.
 type PRCreator struct {
 	caps callback.Capabilities
 }
 
 func (p PRCreator) CreatePR(ctx context.Context, repo, head, base, title, body string) (crux.PRResult, error) {
+	return p.CreateAgentPR(ctx, "", repo, head, base, title, body)
+}
+
+// CreateAgentPR opens (or finds) the pull request credited to agent.
+func (p PRCreator) CreateAgentPR(ctx context.Context, agent, repo, head, base, title, body string) (crux.PRResult, error) {
 	if p.caps == nil {
 		return crux.PRResult{}, errors.New("hivecap: no capabilities")
 	}
-	resp, err := p.caps.CreatePR(ctx, callback.CreatePRRequest{Repo: repo, Head: head, Base: base, Title: title, Body: body})
+	resp, err := p.caps.CreatePR(ctx, callback.CreatePRRequest{
+		Repo: repo, Head: head, Base: base, Agent: agent, Title: title, Body: body,
+	})
 	if err != nil {
 		return crux.PRResult{}, fmt.Errorf("hivecap: creating pull request: %w", err)
 	}
