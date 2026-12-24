@@ -224,6 +224,21 @@ func heartbeatProviders(cfg *config.Config, agents []spoke.AgentSummary) []crux.
 	return spoke.ProviderStatusForHeartbeat(agents)
 }
 
+// fleetHeadroomForHeartbeat is the per-provider normalized capacity reading
+// (RFC #5698 limit windows) the spoke reports for fleet-level aggregation on
+// the hub (hivecommons/hive#26148, RFC #5691 slice 2). It reads the last
+// stored probe snapshot — never probes itself — so it is cheap enough for
+// every beat. Nil when this hive runs no headroom reporter (no rotation
+// manager and no publish-only publisher): the hub then preserves its stored
+// value instead of reading the omission as "no headroom".
+func (b *boot) fleetHeadroomForHeartbeat() []spoke.FleetProviderHeadroom {
+	reporter := b.headroomReporter()
+	if reporter == nil {
+		return nil
+	}
+	return spoke.FleetHeadroomFromResponse(reporter.HeadroomResponse(), b.cfg.Governor.Rotation.Providers)
+}
+
 func agentActivityFor(mgr crux.Runtime, cfg *config.Config, govState governor.State, currentMode, name string, proc *crux.Process, onDemandFromPack map[string]bool) hub.AgentActivity {
 	act := hub.AgentActivity{
 		Paused:         proc.Paused,
@@ -5983,6 +5998,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				ProviderLimitHiveWide: providerLimitHiveWide,
 				ProviderLimitAgents:   providerLimitAgents,
 				Providers:             spoke.TimedSection("providers", func() []crux.ProviderStatus { return heartbeatProviders(b.cfg, agents) }),
+				// Fleet headroom (#26148, RFC #5691 slice 2): a locked
+				// snapshot of the last probe results, cheap enough for the
+				// full beat.
+				ProviderHeadroom: spoke.TimedSection("provider_headroom", b.fleetHeadroomForHeartbeat),
 				// Installed marketplace skins and pending apply reports (RFC
 				// #22969 S-35): the hub answers skin_updates on the same beat.
 				Skins:                   skinReport,
@@ -6454,10 +6473,15 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						ProviderLimitHiveWide:   providerLimitHiveWide,
 						ProviderLimitAgents:     providerLimitAgents,
 						Providers:               heartbeatProviders(b.cfg, agents),
-						LastWriteCapableKickAt:  lastWriteKickAt,
-						LastKickDisposition:     kickDisposition,
-						LastKickSkipReason:      kickSkipReason,
-						NotWritableQueued:       notWritableQueued,
+						// Fleet headroom (#26148, RFC #5691 slice 2): the same
+						// locked snapshot the full beat carries, so even this
+						// minimal beat keeps the hub's stored readings instead
+						// of blanking them.
+						ProviderHeadroom:       b.fleetHeadroomForHeartbeat(),
+						LastWriteCapableKickAt: lastWriteKickAt,
+						LastKickDisposition:    kickDisposition,
+						LastKickSkipReason:     kickSkipReason,
+						NotWritableQueued:      notWritableQueued,
 						// Remediation-hint detectors (#5577): all three are
 						// cheap in-memory reads, so even this minimal upgrading
 						// beat carries them — the pod is about to restart, and
@@ -7191,16 +7215,21 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					// The hub rebuilds the registry entry from each payload
 					// verbatim, so the fresh overlay carries the tunnel state
 					// too rather than blanking it (#24407).
-					HubTunnel:               b.hubTunnelHeartbeat(),
-					ACMMLevel:               acmmLvl,
-					Agents:                  agents,
-					Governor:                spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},
-					Health:                  freshHeartbeatHealthSummary(agents),
-					ProviderLimitReason:     providerLimitReason,
-					ProviderLimitRebuffs:    providerLimitRebuffs,
-					ProviderLimitHiveWide:   providerLimitHiveWide,
-					ProviderLimitAgents:     providerLimitAgents,
-					Providers:               heartbeatProviders(b.cfg, agents),
+					HubTunnel:             b.hubTunnelHeartbeat(),
+					ACMMLevel:             acmmLvl,
+					Agents:                agents,
+					Governor:              spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},
+					Health:                freshHeartbeatHealthSummary(agents),
+					ProviderLimitReason:   providerLimitReason,
+					ProviderLimitRebuffs:  providerLimitRebuffs,
+					ProviderLimitHiveWide: providerLimitHiveWide,
+					ProviderLimitAgents:   providerLimitAgents,
+					Providers:             heartbeatProviders(b.cfg, agents),
+					// Fleet headroom (#26148, RFC #5691 slice 2): the same
+					// locked snapshot the full beat carries, so even this
+					// minimal beat keeps the hub's stored readings instead
+					// of blanking them.
+					ProviderHeadroom:        b.fleetHeadroomForHeartbeat(),
 					LastWriteCapableKickAt:  lastWriteKickAt,
 					LastKickDisposition:     kickDisposition,
 					LastKickSkipReason:      kickSkipReason,

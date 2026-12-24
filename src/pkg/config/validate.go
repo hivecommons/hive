@@ -191,6 +191,15 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Governor.Rotation.AuthFailover.Validate(c.Agents); err != nil {
 		return err
 	}
+	// Fleet headroom pool identity (hivecommons/hive#26148, RFC #5691 slice
+	// 2): an operator-stated pool_id is an aggregation key the hub groups
+	// readings by, so a malformed one is rejected at boot rather than
+	// silently splitting or merging pools in the fleet view.
+	for name, pc := range c.Governor.Rotation.Providers {
+		if err := ValidateProviderPoolID(pc.PoolID); err != nil {
+			return fmt.Errorf("governor.rotation.providers.%s: %w", name, err)
+		}
+	}
 	// hive#18533: warn loudly (not fail) on an api_key_file that will never be
 	// read. See GovernorConfig.APIKeyFileWarnings for why boot does not fail.
 	for _, w := range c.Governor.APIKeyFileWarnings() {
