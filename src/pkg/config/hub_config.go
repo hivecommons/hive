@@ -496,8 +496,9 @@ type HubConfig struct {
 	// SimpleParkedFix lets the simple workflow offer a pull request that waits
 	// on a person's decision for its red checks alone, and draw such a row as
 	// PR in progress with the decision deferred. The question and its label
-	// stay. Unset is on; it has no effect in detailed mode. Resolved by
-	// SimpleParkedFixEnabled (workflow_mode.go).
+	// stay for a red check; a conflict moves the label to the fixing stage
+	// (hivecommons/hive#26482). Unset is on; it has no effect in detailed
+	// mode. Resolved by SimpleParkedFixEnabled (workflow_mode.go).
 	SimpleParkedFix *bool `yaml:"simple_parked_fix,omitempty"`
 	// ContributeRepoFilters are optional, full owner/name keyed admission
 	// filters layered on top of the hive-wide title/author/label filters.
