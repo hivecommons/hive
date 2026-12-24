@@ -5285,7 +5285,7 @@ const PR_ASK_POLL_MS = 500;
 const PR_ASK_HUB_TIMEOUT_MS = 10000;
 // Requests older than this are leftovers no wrapper is waiting for anymore.
 const PR_ASK_SWEEP_MS = 60000;
-const HUB_LEASE_TTL_MS = 30 * 60 * 1000;
+const HUB_LEASE_TTL_MS = 15 * 60 * 1000;
 // prAskPending maps the seq of an in-flight pr_open_ask to its resolver.
 const prAskPending = new Map();
 // prAskInFlight holds the ask files a scan is already answering, so the

@@ -233,3 +233,25 @@ func TestIssueHumanClaim_LedgerClaimsByPersonAndHiveAgent(t *testing.T) {
 		})
 	}
 }
+
+// An author assigning an issue to themself while filing it is not a claim;
+// assigning themself later is (hivecommons/hive#26654).
+func TestAssignedWhileFiling(t *testing.T) {
+	filed := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	issue := &gh.Issue{User: &gh.User{Login: gh.Ptr("andy")}, CreatedAt: &gh.Timestamp{Time: filed}}
+	cases := map[string]struct {
+		assignee, actor string
+		after           time.Duration
+		want            bool
+	}{
+		"author while filing":     {"andy", "andy", 2 * time.Second, true},
+		"author later":            {"andy", "andy", time.Hour, false},
+		"maintainer while filing": {"andy", "bea", 2 * time.Second, false},
+		"author assigns another":  {"bea", "andy", 2 * time.Second, false},
+	}
+	for name, tc := range cases {
+		if got := assignedWhileFiling(issue, tc.assignee, claimEvent{actor: tc.actor, at: filed.Add(tc.after)}); got != tc.want {
+			t.Errorf("%s: got %v, want %v", name, got, tc.want)
+		}
+	}
+}

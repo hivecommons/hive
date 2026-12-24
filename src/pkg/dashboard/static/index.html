@@ -107007,7 +107007,7 @@ function burnAreaChart() {
     const CLAIMS_TTL_FIELDS = [
       { key: 'claimsHumanTtlS', label: 'Human claims', yaml: 'human_ttl_s', yamlKey: 'governor.claims.human_ttl_s', tip: 'How long a person\'s claim holds an issue before it lapses unless renewed. Falls back to ttl_s, then 4 hours.' },
       { key: 'claimsAgentTtlS', label: 'Agent claims', yaml: 'agent_ttl_s', yamlKey: 'governor.claims.agent_ttl_s', tip: 'How long the claim recorded when one of this hive\'s agents starts on a kicked issue lasts. Defaults to 2 hours.' },
-      { key: 'claimsContributorTtlS', label: 'Contributor claims', yaml: 'contributor_ttl_s', yamlKey: 'governor.claims.contributor_ttl_s', tip: 'How long a relay contributor\'s claim lasts. Defaults to 30 minutes, the relay lease length.' },
+      { key: 'claimsContributorTtlS', label: 'Contributor claims', yaml: 'contributor_ttl_s', yamlKey: 'governor.claims.contributor_ttl_s', tip: 'How long a relay contributor\'s claim lasts. Defaults to 15 minutes, the relay lease length.' },
       { key: 'claimsMaxTtlS', label: 'Maximum claim', yaml: 'max_ttl_s', yamlKey: 'governor.claims.max_ttl_s', tip: 'Cap on any requested claim lifetime; the three lifetimes above may not exceed it. Defaults to 24 hours.' },
     ];
 

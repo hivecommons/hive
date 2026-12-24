@@ -101,7 +101,8 @@ type ownerUnclaimCacheEntry struct {
 // repository, never from a bot or the hive's own App:
 //   - an assignee the person assigned (the assigner is a maintainer; an
 //     assignee who is the contributor holder is the maintainer handing the
-//     issue to that contributor, not a claim against them);
+//     issue to that contributor, not a claim against them). An author
+//     assigning themself while filing the issue is not a claim;
 //   - a `/claim` (or plain "Claimed...") comment from an OWNER, MEMBER or
 //     COLLABORATOR, not later withdrawn by `/unclaim`;
 //   - `hive/claimed-by-human` applied by hand rather than by the hive.
@@ -326,6 +327,9 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		if ev.actor == "" || strings.EqualFold(ev.actor, holder) || c.isBotLogin(ev.actor) {
 			continue
 		}
+		if assignedWhileFiling(issue, login, ev) {
+			continue
+		}
 		ok, err := c.isMaintainerLogin(ctx, owner, name, ev.actor)
 		if err != nil {
 			return HumanClaim{}, err
@@ -351,6 +355,21 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaComment, who), At: at, Forge: true}, nil
 	}
 	return HumanClaim{}, nil
+}
+
+// filingAssignWindow is how soon after an issue is filed its author's
+// self-assignment still counts as part of filing it.
+const filingAssignWindow = time.Minute
+
+// assignedWhileFiling reports whether the author assigned the issue to
+// themself while filing it. Filing is not claiming (hivecommons/hive#26654),
+// and the assignment stays on the issue, so it never counts later either.
+func assignedWhileFiling(issue *gh.Issue, assignee string, ev claimEvent) bool {
+	author := strings.TrimSpace(issue.GetUser().GetLogin())
+	filed := issue.GetCreatedAt().Time
+	return author != "" && !filed.IsZero() && !ev.at.IsZero() &&
+		strings.EqualFold(assignee, author) && strings.EqualFold(ev.actor, author) &&
+		ev.at.Sub(filed) <= filingAssignWindow
 }
 
 // claimEvent is who made a timeline claim event and when.

@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -181,5 +183,38 @@ func TestClaimEvidence_ConfigGate(t *testing.T) {
 	s.deps.Config.Governor.Claims.NoEvidenceReleaseS = 3600
 	if got := hub.claimNoEvidenceWindow(); got != time.Hour {
 		t.Fatalf("window with no_evidence_release_s: 3600 = %v, want 1h", got)
+	}
+}
+
+// A comment or commit by the holder restarts the window; someone else's does
+// not, and a forge read that fails keeps the claim (hivecommons/hive#26654).
+func TestClaimEvidence_HolderActivityOnTheIssue(t *testing.T) {
+	window := config.DefaultClaimNoEvidenceRelease
+	cases := map[string]struct {
+		event, actor string
+		err          error
+		released     int
+	}{
+		"holder comment":         {event: "commented", actor: "worker"},
+		"holder commit":          {event: "referenced", actor: "Worker"},
+		"someone else's comment": {event: "commented", actor: "bystander", released: 1},
+		"holder label change":    {event: "labeled", actor: "worker", released: 1},
+		"forge read fails":       {err: errors.New("boom")},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0.Add(window + time.Minute)
+			hub, _, _, _ := evidenceHub(t, 26654, t0, now)
+			hub.itemActivity = func(context.Context, string, int, time.Time) ([]ghpkg.IssueEvent, error) {
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				return []ghpkg.IssueEvent{{Event: tc.event, Actor: tc.actor, At: now.Add(-time.Minute)}}, nil
+			}
+			if n := hub.releaseEvidencelessClaims(now); n != tc.released {
+				t.Fatalf("released %d claims, want %d", n, tc.released)
+			}
+		})
 	}
 }

@@ -1,11 +1,14 @@
 package dashboard
 
 import (
+	"context"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/agentaudit"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // The no-evidence bound on a claim kept alive by presence alone
@@ -24,18 +27,21 @@ import (
 //
 // This file is that bound. A KindContributor claim whose holder's own
 // connection is working the item is released once it has outlived
-// governor.claims.no_evidence_release_s (default 2h; negative turns the rule
-// off) with no sign of work on the item behind it:
+// governor.claims.no_evidence_release_s (default 30m; negative turns the rule
+// off) with no sign of work on the item inside that window:
 //
 //   - the claim carries pull-request evidence (PRStarted, or a PR hold), or
 //   - the duplicate-PR ledger records an OPEN pull request by the holder that
 //     covers the issue (the same read releaseClaimForLeaseRevision and the
-//     rework rule make; no forge call).
+//     rework rule make; no forge call), or
+//   - the issue timeline shows a comment, commit or pull request by the holder
+//     inside the window (hivecommons/hive#26654).
 //
 // The clock runs from the claim's ClaimedAt, which a renewal does not move, so
 // progress pings cannot reset it — that is the point: pinging is presence, not
-// progress. Evidence lifts the rule for good (PRStarted never clears, and an
-// open covering PR converts the claim to a PR-held hold on release anyway).
+// progress. A comment or commit restarts the window; a pull request lifts the
+// rule for good (PRStarted never clears, and an open covering PR converts the
+// claim to a PR-held hold on release anyway).
 //
 // What the release does, mirroring the wedged-task backstop
 // (reclaimExpiredLeases) rather than the reaper, because the relay is live and
@@ -77,6 +83,94 @@ func (h *ContributeWSHub) claimNoEvidenceWindow() time.Duration {
 		return config.DefaultClaimNoEvidenceRelease
 	}
 	return h.server.deps.Config.Governor.Claims.EffectiveNoEvidenceRelease()
+}
+
+// claimEvidenceRetry is how long a claim is kept after the forge could not be
+// asked about it: unknown is not a verdict.
+const claimEvidenceRetry = 5 * time.Minute
+
+// recentWorkSign reports whether the holder commented on the issue, referenced
+// it from a commit or opened a pull request for it within window. The last
+// sign found is remembered, so the forge is asked again only once that sign
+// has aged out of the window. A failed read keeps the claim; with no client
+// there is nothing to ask and only the local evidence counts.
+func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window time.Duration) bool {
+	read := h.itemActivity
+	if read == nil {
+		if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+			return false
+		}
+		read = h.server.deps.GHClient.IssueTimelineSince
+	}
+	key := workSignKey(c)
+	h.workSignsMu.Lock()
+	last, known := h.workSigns[key]
+	h.workSignsMu.Unlock()
+	if !known {
+		last = c.ClaimedAt
+	} else if now.Sub(last) < window {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), claimEvidenceReadTimeout)
+	defer cancel()
+	events, err := read(ctx, c.Repo, c.Issue, last)
+	if err != nil {
+		h.logger.Warn("[claims] could not read the issue for a sign of work, keeping the claim", "issue", c.Key(), "holder", c.Holder, "error", err)
+		h.rememberWorkSign(key, now.Add(claimEvidenceRetry-window))
+		return true
+	}
+	for _, e := range events {
+		if isWorkSign(e, c.Holder) && e.At.After(last) {
+			last = e.At
+		}
+	}
+	h.rememberWorkSign(key, last)
+	return now.Sub(last) < window
+}
+
+// claimEvidenceReadTimeout bounds one timeline read from the cleanup tick.
+const claimEvidenceReadTimeout = 15 * time.Second
+
+func isWorkSign(e ghpkg.IssueEvent, holder string) bool {
+	if !strings.EqualFold(e.Actor, holder) {
+		return false
+	}
+	switch e.Event {
+	case "commented", "referenced":
+		return true
+	case "cross-referenced":
+		return e.SourcePR > 0
+	}
+	return false
+}
+
+// workSignKey names one holder's one claim on one issue.
+func workSignKey(c claims.Claim) string {
+	return c.Key() + "|" + c.HolderID + "|" + c.ClaimedAt.UTC().Format(time.RFC3339Nano)
+}
+
+func (h *ContributeWSHub) rememberWorkSign(key string, at time.Time) {
+	h.workSignsMu.Lock()
+	defer h.workSignsMu.Unlock()
+	if h.workSigns == nil {
+		h.workSigns = map[string]time.Time{}
+	}
+	h.workSigns[key] = at
+}
+
+// pruneWorkSigns forgets claims the ledger no longer holds.
+func (h *ContributeWSHub) pruneWorkSigns(live []claims.Claim) {
+	keep := make(map[string]bool, len(live))
+	for _, c := range live {
+		keep[workSignKey(c)] = true
+	}
+	h.workSignsMu.Lock()
+	defer h.workSignsMu.Unlock()
+	for key := range h.workSigns {
+		if !keep[key] {
+			delete(h.workSigns, key)
+		}
+	}
 }
 
 // claimWorkEvidence reports whether the claim carries a sign of work on its
@@ -160,7 +254,9 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		return 0
 	}
 	released := 0
-	for _, c := range ledger.List() {
+	held := ledger.List()
+	h.pruneWorkSigns(held)
+	for _, c := range held {
 		if c.Kind != claims.KindContributor || c.HolderID == "" || c.PRNumber != 0 {
 			continue
 		}
@@ -176,7 +272,7 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		if parked || len(targets) == 0 {
 			continue
 		}
-		if h.claimWorkEvidence(c) {
+		if h.claimWorkEvidence(c) || h.recentWorkSign(c, now, window) {
 			continue
 		}
 		// Re-check the exact revision immediately before releasing: a renewal
