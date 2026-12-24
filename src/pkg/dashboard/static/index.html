@@ -38063,7 +38063,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (result.action === 'refused') stageTrackerNoteActionFailure(it, id, result.outcome || 'refused');
           // The hive will not carry it out, or left the choice to a person:
           // stop, and let the chevron's hover say what is owed.
-          if (pend.marked && (result.action === 'recommended' || result.action === 'refused' || result.action === STAGE_TRACKER_ACTION_NO_EFFECT)) stageTrackerDecisionQuiet(keys, result.next || result.outcome);
+          if (pend.marked && ((result.action === STAGE_TRACKER_ACTION_NOOP && !STAGE_TRACKER_DECISION_VERB_RE.test(String(id))) || result.action === 'recommended' || result.action === 'refused' || result.action === STAGE_TRACKER_ACTION_NO_EFFECT)) stageTrackerDecisionQuiet(keys, result.action === STAGE_TRACKER_ACTION_NOOP ? '' : (result.next || result.outcome));
           if (result.action === STAGE_TRACKER_ACTION_NOOP || result.action === STAGE_TRACKER_ACTION_NO_EFFECT || result.action === 'refused' || result.action === 'approved' || result.action === 'watched' || result.action === 'unwatched' || result.action === 'dispatched' || (pend.marked && result.action === 'recommended')) stageTrackerClearPending(pend);
           else {
             if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(pend, result, stageTrackerItemByKey(_stageTracker, stageTrackerTargetKey(result.target)));

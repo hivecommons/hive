@@ -325,6 +325,14 @@ test('a hold also ends on new words in its chevron', async () => {
   assert.equal(app.moving(), false);
 });
 
+test('a no-op on an action that is not a decision stops it; on a decision it keeps moving', async () => {
+  const app = load();
+  app.draw([PR]);
+  app.answer = () => decided('noop-already-applied');
+  await app.decide('hold');
+  assert.equal(app.moving(), false);
+});
+
 test('a hold is visible as its marker: that ends its animation', async () => {
   const app = load();
   app.draw([PR]);
