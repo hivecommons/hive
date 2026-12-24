@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.406.1)
+
+### Fixed
+
+- A pair of same-issue pull requests the duplicate-fix sweep already settled no longer parks at `stage/085-needs-decision` as an undecided `claim-conflict`: the merge train reads the sweep's authorship-verified superseded notice, admits the settled keeper instead of holding the survivor behind its own loser, and holds the settled loser out behind its keeper — parked with its author and out of review and branch refresh, whatever its CI state, so a superseded relay PR stops receiving "fix your CI" nudges and fix sessions that kept pushing heads to it (hivecommons/hive#26367).
+- An issue the hive withholds from agents no longer reads "Triaged and eligible; waiting for the scanner" — its caption, actor and next-move line say what holds it and what releases it, an issue withheld for churn (several PRs already merged or closed) counts as the maintainer's turn, and its row offers "Give it back to agents" (applying `hive: churn-triaged`) next to Close instead of requiring the label by hand on GitHub (hivecommons/hive#26501).
+- The "What to reply" notice and the "Let hive decide" preview no longer follow an outdated recommendation silently: when a person with write access has commented after the park text with different options or a different recommendation, on a lettered or a numbered park alike, both are shown and flagged as differing, "Let hive decide" leaves the choice to a person instead of approving the older option, and a same-repo PR the recommended option names that is closed without merging is called out in the preview and the notice (#26502).
+
 ## 2026-12-24 (v6.406.0)
 
 ### Added
