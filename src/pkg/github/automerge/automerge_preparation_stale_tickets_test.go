@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -44,7 +45,7 @@ func TestSettleRemovesTicketsOfPullRequestsThatAreNoLongerOpen(t *testing.T) {
 	api.prs[4] = closed
 	api.prs[5] = preparationPR(5, "release", "head5")
 	ticket := func(n int) preparationCandidate {
-		return preparationCandidate{Number: n, Head: "head" + string(rune('0'+n)), Lane: stageLaneTrusted, Since: c.now()}
+		return preparationCandidate{Number: n, Head: fmt.Sprintf("head%d", n), Lane: stageLaneTrusted, Since: c.now()}
 	}
 	setPreparationState(t, c, basePreparation{Owner: ticket(1), Waiting: []preparationCandidate{ticket(4), ticket(2), ticket(5), ticket(6), ticket(3)},
 		Attempts: map[int]preparationAttempt{4: {Head: "head4"}}})
@@ -105,9 +106,10 @@ func TestSlotWaiterIsStrandedOnlyWhenTheSlotIsFree(t *testing.T) {
 	api, c, _ := staleTicketFixture(t)
 	c.requeueTurnsPerPass = func() int { return 2 }
 	c.stageStore.ObserveHead(stageKey("acme", "widget", 2), "head2", stagelabels.ReviewPending, basePreparationSlotsInUse)
+	c.stageStore.ObserveHead(stageKey("acme", "widget", 3), "head3", stagelabels.ReviewPending, basePreparationGitHubCurrent)
 	turn := func() []int {
 		targets := SweepTargets{}
-		c.addStrandedQueueTurns(targets, "acme", "widget", []*gh.PullRequest{api.prs[1], api.prs[2]})
+		c.addStrandedQueueTurns(targets, "acme", "widget", []*gh.PullRequest{api.prs[1], api.prs[2], api.prs[3]})
 		return targets.Numbers("acme/widget")
 	}
 	setPreparationState(t, c, basePreparation{Owner: preparationCandidate{Number: 1, Head: "head1", Since: c.now()}})
@@ -115,7 +117,7 @@ func TestSlotWaiterIsStrandedOnlyWhenTheSlotIsFree(t *testing.T) {
 		t.Fatalf("turns = %v while #1 holds the slot", got)
 	}
 	setPreparationState(t, c, basePreparation{})
-	if got := turn(); !slices.Equal(got, []int{2}) {
-		t.Fatalf("turns = %v, want #2", got)
+	if got := turn(); !slices.Equal(got, []int{2, 3}) {
+		t.Fatalf("turns = %v, want #2 and #3", got)
 	}
 }

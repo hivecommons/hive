@@ -73,7 +73,7 @@ func (c *Engine) settleBasePreparationTickets(ctx context.Context, owner, repo, 
 		return
 	}
 	now := c.now()
-	left := map[int]string{}
+	gone := map[int]bool{} // closed, deleted or retargeted
 	stale := false
 	for _, w := range snapshot.Waiters {
 		if listed[w.Number] {
@@ -82,24 +82,26 @@ func (c *Engine) settleBasePreparationTickets(ctx context.Context, owner, repo, 
 		}
 		_, why, err := c.preparationFrontLive(ctx, owner, repo, base, w, true)
 		if err == nil && (why == "closed" || why == "gone" || why == "retargeted") {
-			left[w.Number] = why
+			gone[w.Number] = true
 		}
 	}
-	if !stale && len(left) == 0 && snapshot.Owner.Number == 0 {
+	if !stale && len(gone) == 0 && snapshot.Owner.Number == 0 {
 		return
 	}
 	var yields []mergeTrainFrontYielded
 	dropped, tookOver, waiting := 0, 0, 0
 	if err := c.preparationStore().change(key, func(st *basePreparation) error {
 		before := len(st.Waiting)
-		st.Waiting = slices.DeleteFunc(st.Waiting, func(w preparationCandidate) bool { return left[w.Number] != "" })
-		for number := range left {
+		st.Waiting = slices.DeleteFunc(st.Waiting, func(w preparationCandidate) bool { return gone[w.Number] })
+		// Counted before the expired ones go: their pull requests still wait.
+		othersWait := len(st.Waiting) > 0
+		for number := range gone {
 			delete(st.Attempts, number)
 			delete(st.Yields, number)
 		}
 		c.dropExpiredPreparationTickets(st, now)
 		dropped = before - len(st.Waiting)
-		if before > 0 {
+		if othersWait {
 			// A front that cannot be read keeps the slot; the tickets
 			// settled above are still saved.
 			var err error
@@ -115,6 +117,6 @@ func (c *Engine) settleBasePreparationTickets(ctx context.Context, owner, repo, 
 	}
 	c.reportMergeTrainFrontYields(owner, repo, base, yields, tookOver, waiting)
 	if dropped > 0 {
-		c.info("merge train tickets removed", "repo", owner+"/"+repo, "base", base, "removed", dropped, "no_longer_open", len(left), "waiting", waiting)
+		c.info("merge train tickets removed", "repo", owner+"/"+repo, "base", base, "removed", dropped, "no_longer_open", len(gone), "waiting", waiting)
 	}
 }

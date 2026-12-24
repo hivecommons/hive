@@ -1878,7 +1878,10 @@ state are also evaluated from the other lanes' full passes, in priority class
 order and then oldest first, at most
 `auto_merge.merge_train.requeue_turns_per_pass` per pass, because their own
 lane's full pass comes round far less often
-([#26371](https://github.com/hivecommons/hive/issues/26371)).
+([#26371](https://github.com/hivecommons/hive/issues/26371)). One that waits for
+the slot itself (`base-refresh:refresh-slots-in-use` or
+`base-refresh:github-requires-current-branch`) gets the same turn once no pull
+request holds the slot.
 
 Ownership and first-admission FIFO tickets live in `/data/base-preparation/`,
 with per-destination file locking and atomic durable snapshots. An update
