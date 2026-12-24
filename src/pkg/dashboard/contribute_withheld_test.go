@@ -821,6 +821,7 @@ func TestWithheld_EveryReasonHasALabel(t *testing.T) {
 		withheldReasonNoWorkNeeded,
 		withheldReasonFailureCooldown,
 		withheldReasonInFlight,
+		withheldReasonHumanClaim,
 		withheldReasonContributorFilter,
 		withheldReasonAssignedToOther,
 		withheldReasonLiveGate,

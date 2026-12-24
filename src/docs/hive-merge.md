@@ -2646,6 +2646,34 @@ landing would void the proof), exactly as they wait behind a front today.
 | `auto_merge.train_pull_request.proof_ttl` | `90m` | How long a train pull request may wait for its checks. |
 | `auto_merge.train_pull_request.check_every` | `3m` | How often an open train pull request is re-read. |
 
+**Turning it on.** The seven settings can be changed without editing
+`hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
+the dashboard under **Settings → Features → Auto-merge → Merge train → Train
+pull request**, or through the owner-only settings API. A save applies on the
+merge lanes' next pass, with no restart, and is kept across restarts. For one
+repository and one base with two pull requests per train pull request:
+
+```
+PUT /api/config/auto-merge
+{"train_pull_request": {"enabled": true, "repos": ["owner/repo"], "bases": ["owner/repo#main"], "batch_size": 2}}
+```
+
+A key left out keeps its value; `repos` and `bases` are each replaced whole,
+and `[]` clears one. An empty `repos` list means every watched repository,
+and an empty `bases` list every base of those repositories without a native
+merge queue. The save is refused with nothing changed when a value is out of
+range, a repository is not in `project.repos`, a base belongs to a repository
+that a non-empty `repos` leaves out, or a listed base is one
+`auto_merge.native_merge_queue` serves, because the train pull request would
+never run there. `GET /api/config/governor` returns the values in effect
+under `auto_merge.train_pull_request`.
+
+Know two things first. While a train pull request is open, the base's other
+pull requests wait behind it. And a merge on the base by anything else, for
+example a merge bot that acts on labels, voids it: the hive closes it and
+builds and tests it again from the new tip. On a base where such a bot merges
+often, a train pull request may never finish.
+
 ### Outside merge trains first
 
 Every merge into a base can make the members of a merge train stale again,

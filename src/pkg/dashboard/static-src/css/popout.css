@@ -118,7 +118,7 @@
     body.display-density-tv #activity-monitor-native-queue, body.display-density-tv #activity-monitor-head-trains,
     body.display-density-tv #activity-monitor-section .ham-pager,
     body.display-density-tv #activity-monitor-section .ham-head-pr, body.display-density-tv #activity-monitor-section .ham-badges,
-    body.display-density-tv #activity-monitor-section .ham-since, body.display-density-tv #activity-monitor-section [data-ham-sub-key],
+    body.display-density-tv #activity-monitor-section .ham-since, body.display-density-tv #activity-monitor-section [data-ham-sub-key], body.display-density-tv #activity-monitor-section .ham-pr-group-marks,
     body.display-density-tv #activity-monitor-section .cue-event, body.display-density-tv #activity-monitor-section .ham-review-notes { display: none !important; }
     body.display-density-tv #activity-monitor-section .ham-head-cols .ham-seg.ham-head-lead { flex: 1 1 0; }
     body.display-density-tv .ham-display-more { display: block; text-align: center; font-size: var(--fs-md); font-weight: 600; color: var(--muted); }

@@ -429,7 +429,7 @@ func TestStaleClaimAdmissionMirrorsTheLaddersPerIssueGates(t *testing.T) {
 		hub:    hub,
 		now:    now,
 		held:   map[string]struct{}{"myorg/repo1#381": {}},
-		active: map[string]string{"myorg/repo1#383": "relay task (alice)"},
+		active: map[string]string{"myorg/repo1#383": "relay task (alice)", "myorg/repo1#385": claims.HumanClaimReason("claimed in the ledger", "erin")},
 	}
 	cases := []struct {
 		number int
@@ -438,6 +438,8 @@ func TestStaleClaimAdmissionMirrorsTheLaddersPerIssueGates(t *testing.T) {
 		{381, filterOperatorHold},
 		{382, withheldReasonLiveGate},
 		{383, withheldReasonInFlight},
+		// A person's claim keeps its own reason here too (#25982).
+		{385, withheldReasonHumanClaim},
 	}
 	for _, tc := range cases {
 		it := claimedBoardRow(tc.number, trackerNumberClaimed, "dana", authorKindClanker)
