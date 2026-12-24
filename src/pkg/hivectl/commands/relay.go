@@ -55,6 +55,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 		Example: `  hivectl relay start acme-opus --quota-reserve 25 -o json
   hivectl relay status acme-opus
   hivectl relay status acme-opus -o json --watch
+  hivectl relay logs acme-opus
   hivectl relay drain acme-opus
   hivectl relay pause acme-opus
   hivectl relay hand-back acme-opus
@@ -63,6 +64,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
   hivectl relay stop acme-opus -o json`,
 	}
 	cmd.AddCommand(newRelayStatusCommand(env))
+	cmd.AddCommand(newRelayLogsCommand(env))
 	cmd.AddCommand(reportsResult(env, newRelayStartCommand(env)))
 	cmd.AddCommand(newRelaySuperviseCommand(env))
 	cmd.AddCommand(newRelayLaunchCommand(env))
@@ -200,7 +202,8 @@ func newRelayStartCommand(env *commandEnv) *cobra.Command {
 			"--count N keeps exactly N copies of the relay running: <name>, <name>.2, <name>.3 and so on, each in its " +
 			"own container. Run it again with another number to scale. Scaling down stops idle copies first and lets a " +
 			"busy copy finish its task; run the command again later to stop that one. It starts only as many copies as " +
-			"fit in the free memory (HIVE_CONTAINER_MEMORY each, 4g by default) unless --ignore-memory is given.",
+			"fit in the free memory (HIVE_CONTAINER_MEMORY each, 4g by default) unless --ignore-memory is given. The memory " +
+			"check works on Linux only, and HIVE_CONTAINER_MEMORY=none turns it off.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("count") {
@@ -544,6 +547,9 @@ func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string) error {
 	stopped, err := relayInstanceStop(ctx, instance)
 	if err != nil {
 		return fmt.Errorf("stop relay %s: %w", display, err)
+	}
+	if err := e.forgetStoppedRelayCopy(cmd, display); err != nil {
+		return err
 	}
 	e.noteChanged(stopped > 0 || copiesStopped)
 	return e.reportRelayStatus(cmd, relayInstanceStatus(ctx, display, hive, instance))

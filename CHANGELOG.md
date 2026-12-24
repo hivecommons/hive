@@ -11,6 +11,98 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.413.2)
+
+### Fixed
+
+- A Claude agent whose caveman plugin is registered by the launch's own repair no longer logs `caveman plugin is not registered after install` or raises `caveman_plugin_missing`; both now appear only when the repair fails, and the warning is no longer also self-reported as `unclassified_error_repeated` ([#26800](https://github.com/hivecommons/hive/issues/26800)).
+
+## 2026-12-24 (v6.413.1)
+
+### Fixed
+
+- Copilot model discovery no longer degrades to the static fallback catalog on a CPU-starved spoke whose Copilot CLI cold start takes longer than 15 s: the SDK helper's watchdog is now 30 s and the dashboard's exec budget 35 s, still above it so a stall keeps naming its phase (#26854).
+
+## 2026-12-24 (v6.413.0)
+
+### Added
+
+- The Operations tab's Fleet work card has a new **Acting as agent** chip for contributor relays that are acting as one of the hive's agent roles (scanner, reviewer and so on), and **Contributor** now lists only contributors doing ordinary contributor work, so an operator can see the outside contributors on their own. A row from a relay acting as a hive agent also says which role ([#26590](https://github.com/hivecommons/hive/issues/26590)).
+
+## 2026-12-24 (v6.412.0)
+
+### Added
+
+- The hub can now recommend which spoke should take a repo: `POST /api/route` (hub admin) ranks the fleet's spokes by charter match, org coverage, repo overlap, provider headroom, GitHub App budget pressure and heartbeat freshness, gives the reasons for each, and answers `unassigned` when no spoke fits clearly. It refuses to recommend a repo another spoke already claims unless the request sets `allow_shared`, and it never writes spoke config ([#26148](https://github.com/hivecommons/hive/issues/26148)).
+
+### Fixed
+
+- A pending commit status that only waits for a maintainer's `/ok-to-test` no longer counts as a running check when the repository does not require it, so a reviewed, green pull request moves on from 060 to the stage that names the person's step (#26842).
+
+## 2026-12-24 (v6.411.2)
+
+### Fixed
+
+- The hub no longer hands a returned pull request back to a relay as fix work when the hive's own triage says every failing check only needs a re-run, so contributors stop spending runs that end with nothing to push (#26841).
+
+## 2026-12-24 (v6.411.1)
+
+### Fixed
+
+- A relay handed a pull request to fix is told what is wrong with it (the reviewers' findings, the failing checks or the conflict) when the hive's record still says only `check-pending`, so a worker no longer ends its turn with nothing to do (#26832).
+
+## 2026-12-24 (v6.411.0)
+
+### Added
+
+- Spokes that authenticate as a GitHub App installation now report its rate-limit remaining and reset on every heartbeat (the passive core-bucket snapshot, no API call spent), and the hub renders budget pressure keyed by App/installation ID behind `GET /api/saas/admin/fleet-app-budget` and on the owner's My Hives rows — below a fifth of the hourly limit reads as pressure, and readings older than 30 minutes read as stale. A spoke's first enumeration pass is now staggered with jitter when it walks many repos, so a new spoke sharing an installation's budget trickles its bringup instead of failing every repo with 403 API rate limit exceeded (#26148).
+
+### Fixed
+
+- A pull request parked on a reviewer's decision whose head then conflicts with its base now goes to rework for the rebase instead of waiting on the person: a conflicting PR cannot merge whatever the decision is, so the rebase is offered within one sweep and the decision only gates the merge (the question re-parks the PR once a clean head asks again). A plain comment from someone who may answer the question now gets one reply naming the exact form the hive reads (`/hive decision …` or a GitHub review), instead of being ignored in silence while the question stays open ([#26482](https://github.com/hivecommons/hive/issues/26482)).
+
+## 2026-12-24 (v6.410.1)
+
+### Fixed
+
+- A stage move the flap guard refuses no longer counts against the stall budget: the refused move is taken out of the record instead of being answered with a second one, so a pull request whose label never moved is not given `needs-human` for going in circles (#26769).
+
+## 2026-12-24 (v6.410.0)
+
+### Added
+
+- `hivectl relay logs <name>` and `just contribute-logs <name>` follow the logs of a saved relay and all its running copies as one stream, each line marked with its copy, so a contributor running several copies no longer needs one terminal per container (#26818).
+
+## 2026-12-24 (v6.409.5)
+
+### Fixed
+
+- The login-prompt detector no longer reads a login line the CLI already painted its signed-in input prompt under as a live login prompt. A Claude agent that went idle right after its CLI refreshed an aged-out token kept the boot-time login wording inside the pane-tail window forever, so the poller restart-looped a healed agent to the cap and filed a false `agent_login_restart_gave_up` report; an input-box suggestion (`❯ Try "…"`) below the login line now marks that text as startup flash, while signed-out status panes, login menus and API-error lines still count as needing login ([#26814](https://github.com/hivecommons/hive/issues/26814)).
+
+## 2026-12-24 (v6.409.4)
+
+### Changed
+
+- The note the hive posts when it does not accept a contributor's "already done" report now names each pull request or commit it checked and the reason it refused it (for example "PR #782 explicitly leaves issue #781 open"), so a maintainer can see what to confirm without reading the hive log (#26636).
+
+## 2026-12-24 (v6.409.3)
+
+### Fixed
+
+- A `/hive decision` or `/hive approve` on an issue now takes `stage/045-needs-decision` off even when the hive added that label less than two minutes earlier. Before, the hive answered "Un-parked" but the issue stayed parked and no worker was offered it ([#26808](https://github.com/hivecommons/hive/issues/26808)).
+
+## 2026-12-24 (v6.409.2)
+
+### Fixed
+
+- `hivectl relay stop <name>.2` now deletes the stopped copy's credential files, as stopping all copies already did, and `hivectl hives remove` refuses to remove a relay while one of its copies still runs, so no container is left that `hivectl` cannot stop (#26802).
+
+## 2026-12-24 (v6.409.1)
+
+### Fixed
+
+- `/hive decision` now answers a pull request the simple workflow parked with `needs-human` and "Needs decision: workers could not move this" ([#26795](https://github.com/hivecommons/hive/issues/26795)). Before, a pull request with no stage label got "the hive is not asking a decision", so the question could not be answered with the command. A `needs-human` that a person added is still left alone.
+
 ## 2026-12-24 (v6.409.0)
 
 ### Added
