@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.403.10)
+
+### Fixed
+
+- A pull request on the scanner lane is no longer handed to worker after worker on the same head when none of them pushes. Measured on the hive's own hive: three farm workers claimed one author-owned rework PR at one head within 22 minutes, each finished without a push, and two left a long comment for the author. The lane now counts a turn released without a new head against the head it was claimed at; after `hub.clanker_lane_no_progress_cap` such turns (default 2) the head is withheld as `no_progress`, the claim endpoint refuses it, and the tracker row says the shared lane stopped offering it and that a person decides (`adoption.lane_no_progress`; a hive-authored `stage/070-fixing` rework row, which carries no adoption pill, tells it in its caption). The bound covers the hive's own rework rows (`contribute.hive_authored_rework`) as well as owner-authored ones, and a claim of a row the lane withholds now answers `not_in_lane` with `withheld_reason` (`owner_working`, `in_flight`, `no_progress`), the same code its withheld row carries. A worker that may not push to the branch can say so with the release outcome `not_writable` and what the head still owes, which withholds it at once (a release carrying the older `reason: not_writable` spelling withholds it the same way); `bin/scanner-worker.sh`'s prompt limits such a turn to one marker comment per head. A new head starts from zero, and the count survives a restart. ([#25999](https://github.com/hivecommons/hive/issues/25999))
+- A Claude contributor container no longer sits out with `CLI LOGIN EXPIRED` after the host refreshes its Claude login in the middle of a task. The refresh revokes the access token the container's CLI was using, and the relay used to wait for a person although the launcher had already re-staged a valid token; it now restarts the CLI on the re-staged login and asks for work again ([#26604](https://github.com/hivecommons/hive/issues/26604)).
+- The train pull request (`auto_merge.train_pull_request`) can now build on a base for the first time. Before each build the hive deletes a train branch that may be left over from a lost session; GitHub answers that delete with `422 Reference does not exist` when there is no such branch, the hive read it as a build failure, and the base was then not served for an hour, at every attempt. A train branch that does not exist now counts as already gone; a delete GitHub really refuses still fails the build (#26743).
+
 ## 2026-12-24 (v6.403.9)
 
 ### Changed
