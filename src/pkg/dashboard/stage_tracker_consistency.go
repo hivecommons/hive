@@ -66,6 +66,7 @@ const (
 	conflictRuleUnworked           = "pr-in-progress-but-nobody-working"
 	conflictRuleUnreviewed         = "review-but-nobody-reviewing"
 	conflictRuleWorkUnanswered     = "pr-in-progress-without-work-answer"
+	conflictRuleClaimUnanswered    = "claimed-without-work-answer"
 	conflictRuleReviewUnanswered   = "review-without-work-answer"
 	conflictRuleBlockedUnexplained = "blocked-without-reason"
 	// An Actionable issue is on offer to workers or asks a person; this one is
