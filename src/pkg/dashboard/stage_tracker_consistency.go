@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -280,13 +281,22 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	conflict := pr && (it.baseConflict || waitsOnConflict || blocker == mergeBlockerConflict || slices.Contains(it.Modifiers, modNeedsRebase))
 	pushed := slices.Contains(simpleCodePushed, code.State) || stageTrackerPushPending(it)
 	worked := it.LiveHolder != nil || slices.Contains(simpleCodeWorked, code.State)
-	question := stageTrackerRowQuestion(it, review, conflict || ci.State == "failing" || worked)
+	// Without a known required set the row's CI state stays "unknown" beside a
+	// red check; a red one the merge policy counts is still a push somebody owes.
+	red := ci.State == "failing" || (ci.State == "unknown" && len(github.GatingCheckNames(ci.ChecksFailing)) > 0)
+	question := stageTrackerRowQuestion(it, review, conflict || red || worked)
 	fixStage := slices.Contains([]int{trackerNumberFixing, trackerNumberNeedsAuthor, trackerNumberReturned, trackerNumberAdopted}, stage)
 	// A fix nobody is coming to make is not a worker's: the hive gave up on
 	// it, or its contributor went offline past the grace and the row already
 	// asks a person what to do (no decision there means the wait was settled
 	// another way: a human claim, an admission, maintainer_policy=never).
-	stranded := pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
+	// Neither is a pull request parked on a decision: no lane offers it to a
+	// fixer or a reviewer until a person answers (hivecommons/hive#26002).
+	parked := pr && !worked && stage == trackerNumberNeedsDecision && ci.State != "running" && ci.State != "queued" && stageTrackerOffersDecision(it.DecisionNeeded) &&
+		(it.Decided == nil || (it.Decided.Effect != decidedEffectPending && it.Decided.Effect != decidedEffectDeferred))
+	conflicting := conflict
+	conflict = conflict && !parked
+	stranded := parked || pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
 	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
 
 	terminal := stage >= stageTrackerHumanGateTerminal || slices.Contains(it.Modifiers, "merged")
@@ -297,7 +307,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	case terminal:
 	case pr && conflict:
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
-	case pr && ci.State == "failing" && !stranded:
+	case pr && red && !stranded:
 		out.Stage, out.Fact = simpleStagePR, simpleFactRed
 	case fixOwed:
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
@@ -305,7 +315,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Stage, out.Fact = simpleStagePR, simpleFactDraft
 	case pr && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI || flight == midFlightKindHead):
 		out.Stage, out.Fact = simpleStageCI, simpleCount(ci.ChecksPassed, ci.ChecksTotal)
-	case pr && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
+	case pr && !parked && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
 		out.Stage, out.Fact = simpleStageReview, simpleCount(review.PerspectivesDone, review.PerspectivesTotal)
 	case pr:
 		ready = true
@@ -360,8 +370,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	note(conflictRuleHumanAndWorker, it.NeedsHuman && owedByWorker)
 	note(conflictRuleNotYourTurn, it.WaitingOnYou && it.Ownership != nil && !it.Ownership.YourTurn)
 	note(conflictRuleApprovedFixOwed, approved && owedByWorker)
-	note(conflictRuleApprovedRed, approved && ci.State == "failing")
-	note(conflictRuleConflictInReview, conflict && (approved || inReview || stage == trackerNumberNeedsDecision))
+	note(conflictRuleApprovedRed, approved && red)
+	note(conflictRuleConflictInReview, conflicting && (approved || inReview || stage == trackerNumberNeedsDecision))
 	note(conflictRuleStalledInReview, inReview && slices.Contains(it.Modifiers, modStalled))
 	return out, rules
 }

@@ -41,7 +41,8 @@ func consistencyInvariants(t *testing.T, name string, it StageTrackerItem) {
 		t.Fatalf("%s: waiting_on_you=%v, needs_decision=%v", name, it.WaitingOnYou, s.NeedsDecision)
 	}
 	if it.Kind == "pr" && it.Stage < stageTrackerHumanGateTerminal && !slices.Contains(it.Modifiers, "merged") &&
-		(it.baseConflict || slices.Contains(it.Modifiers, modNeedsRebase)) && s.Stage != simpleStagePR {
+		(it.baseConflict || slices.Contains(it.Modifiers, modNeedsRebase)) && s.Stage != simpleStagePR &&
+		!(it.Stage == trackerNumberNeedsDecision && s.NeedsDecision) {
 		t.Fatalf("%s: a PR that conflicts with its base reads %q, want %q", name, s.Stage, simpleStagePR)
 	}
 }
@@ -142,6 +143,25 @@ func TestStageTrackerResolveRow(t *testing.T) {
 			}(), stage: simpleStagePR, fact: simpleFactFixOwed},
 		{name: "a bot's dependency dashboard waits on nobody",
 			item: StageTrackerItem{Repo: "acme/api", Number: 50, Kind: "issue", Bucket: repoWorkBucketDependencyDashboard, NeedsHuman: true}, stage: simpleStageOpen, rule: conflictRuleNoDecisionControl},
+		{name: "in review with a red check and no known required set (hive#25807's shape)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(50, "unknown", "not_started")
+				it.CIActivity.ChecksPassed, it.CIActivity.ChecksTotal, it.CIActivity.ChecksFailed, it.CIActivity.ChecksFailing = 97, 98, 1, []string{"unit"}
+				return it
+			}(), stage: simpleStagePR, fact: simpleFactRed},
+		{name: "a red check the merge policy ignores keeps the review",
+			item: func() StageTrackerItem {
+				it := consistencyPR(50, "unknown", "not_started")
+				it.CIActivity.ChecksPassed, it.CIActivity.ChecksTotal, it.CIActivity.ChecksFailed, it.CIActivity.ChecksFailing = 97, 98, 1, []string{"Playwright"}
+				return it
+			}(), stage: simpleStageReview},
+		{name: "parked on a decision, conflicting and red: no lane offers it, so the owner is asked (hive#26002)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(85, "failing", "not_started")
+				it.baseConflict, it.NeedsHuman, it.Ownership = true, true, person
+				it.DecisionNeeded = &StageTrackerDecision{Question: "Who signs off?", Options: []StageTrackerDecisionOption{decisionOption(decisionActionDirection, "Give direction", true, "")}}
+				return it
+			}(), stage: simpleStageReview, decision: true, rule: conflictRuleConflictInReview},
 		{name: "CI running outranks a review", item: consistencyPR(50, "running", "reviewing"), stage: simpleStageCI},
 		{name: "a hold outranks the decision",
 			item: func() StageTrackerItem {
