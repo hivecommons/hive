@@ -39,6 +39,9 @@ type unparkWireIssue struct {
 	Files []string `json:"-"`
 	// MergeableState, when set, feeds the pulls/{n} mergeable_state.
 	MergeableState string `json:"-"`
+	// MergedAt, when set, feeds the pulls/{n} merged_at: a merged PR is a
+	// direction that was followed, not a closed one.
+	MergedAt string `json:"-"`
 	// UpdatedAt is the item's updated_at in the list; empty omits it, which
 	// keeps the sweep's per-item read cache out of the test.
 	UpdatedAt string `json:"updated_at,omitempty"`
@@ -244,6 +247,9 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			}
 			if issue.MergeableState != "" {
 				pull["mergeable_state"] = issue.MergeableState
+			}
+			if issue.MergedAt != "" {
+				pull["merged_at"] = issue.MergedAt
 			}
 			_ = json.NewEncoder(w).Encode(pull)
 

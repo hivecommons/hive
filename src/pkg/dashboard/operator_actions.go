@@ -41,11 +41,15 @@ const (
 	// operatorActionReleaseFiledForHelp is "Let <filer> work on this": the
 	// filed-for-help marker dropped from the issue (hivecommons/hive#24141).
 	operatorActionReleaseFiledForHelp = "release-filed-for-help"
-	operatorActionLetHiveDecide       = "let-hive-decide"
-	operatorActionHold                = "hold"
-	operatorActionRelease             = "release"
-	operatorActionAcceptTriage        = "accept-triage"
-	operatorActionMarkNeedsHuman      = "mark-needs-human"
+	// operatorActionGiveBackToAgents is the churn row's hand-back: the
+	// churn-triaged label applied so the hive offers the issue again
+	// (hivecommons/hive#26501).
+	operatorActionGiveBackToAgents = "give-back-to-agents"
+	operatorActionLetHiveDecide    = "let-hive-decide"
+	operatorActionHold             = "hold"
+	operatorActionRelease          = "release"
+	operatorActionAcceptTriage     = "accept-triage"
+	operatorActionMarkNeedsHuman   = "mark-needs-human"
 	// operatorActionConfirmSentinel is the human-gate pill's "Confirm safe"
 	// on a sentinel alert: the confirmation comment and the label removal.
 	operatorActionConfirmSentinel = "confirm-sentinel"
@@ -436,6 +440,8 @@ func operatorActionFromBody(endpoint string, body []byte) (operatorActionRequest
 			if raw.Issue > 0 {
 				out.Target = "#" + strconv.Itoa(raw.Issue)
 			}
+		case repoItemDecisionGiveBackToAgents:
+			out.Action = operatorActionGiveBackToAgents
 		case repoItemDecisionMergeNow:
 			out.Action = operatorActionMergeNow
 		case repoItemDecisionQueueMerge:

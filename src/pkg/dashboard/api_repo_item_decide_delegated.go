@@ -954,7 +954,14 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 		// context registration now, or it leaks on the parent (which can
 		// be the server-lifetime deps.Ctx) once per issue decision.
 		pull.discard()
-		in.Options, in.RecommendedOption = client.IssueDecisionOptions(in.Body, issue.GetUser(), delegatedIssueComments(ctx, api, owner, repoName, number))
+		comments := delegatedIssueComments(ctx, api, owner, repoName, number)
+		in.Options, in.RecommendedOption = client.IssueDecisionOptions(in.Body, issue.GetUser(), comments)
+		// A later comment by a person with write access that recommends
+		// differently keeps the choice with a person
+		// (hivecommons/hive#26502), and a closed PR the recommended option
+		// names is said so in the preview.
+		in.ConflictingRecommendation = client.IssueDecisionConflictNote(in.Body, issue.GetUser(), comments)
+		in.RecommendedOptionClosedPRs = client.IssueDecisionClosedPRRefs(ctx, owner, repoName, in.Options, in.RecommendedOption)
 	}
 	s.finishDelegatedInput(ctx, req, &in, &push)
 	return in, report, nil
