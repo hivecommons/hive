@@ -5027,6 +5027,9 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			rec := github.DirectWriteRefusedAuditRecord(agentName, kind, method, path, repo)
 			b.dashSrv.AuditLogRecord("system", rec.Action, rec.Detail, rec.Agent, rec.Repo, rec.Target)
 		})
+		// Per-lane read_surface.block_issue_listing (#26696, default off): a
+		// listed lane cannot enumerate open issues, whichever client it uses.
+		b.githubProxy.SetIssueListingBlockedFunc(b.cfg.IssueListingBlocked)
 		// Uninspected-egress audit (#21080), observation only: one metadata
 		// row per tunnelled CONNECT and per plain-HTTP forward, written through
 		// the same hash-chained audit log. It never refuses or delays a

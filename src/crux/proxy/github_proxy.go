@@ -177,6 +177,13 @@ type GitHubProxy struct {
 	writeSurfaceEnforced func(agent string) bool
 	writeRefusedAudit    func(agent, kind, method, path, repo string)
 
+	// issueListingBlocked reports whether an agent's lane is under
+	// read_surface.block_issue_listing (#26696): its requests that enumerate
+	// open issues are refused. Nil (the default) refuses nothing. See
+	// issue_listing.go.
+	issueListingMu      sync.RWMutex
+	issueListingBlocked func(agent string) bool
+
 	// tunnelEgressAudit is the OBSERVATION-ONLY sink for uninspected egress
 	// (hivecommons/hive#21080): one metadata row per tunnelled CONNECT and per
 	// plain-HTTP forward. It is always on where a sink is installed; it never
