@@ -294,6 +294,20 @@ func (h *ContributeWSHub) rotationRelayAskFor(c *ContributorConnection, sources 
 	pass.asked = true
 }
 
+// rotationRelayAskReview marks a reviewer relay as an idle, eligible worker
+// on the reviewer lane (hivecommons/hive#26271). Like the REST reviewer
+// listing it takes every source, and repo says which repositories' heads it
+// may be handed: its repository scope and its review.external_verdicts grant.
+func (h *ContributeWSHub) rotationRelayAskReview(c *ContributorConnection, repo func(string) bool, now time.Time) {
+	rot, _ := h.rotationOn(c)
+	pass := c.rotationPassRef()
+	if rot == nil || pass == nil {
+		return
+	}
+	rot.Ask(rotationAsk{Role: pass.role, Worker: relayRotationWorker(c), Login: relayRotationLogin(c), Repo: repo}, now)
+	pass.asked = true
+}
+
 // rotationRelayVerdict asks whether c may take item on this `ready`, and
 // counts a refusal on the pass.
 func (h *ContributeWSHub) rotationRelayVerdict(c *ContributorConnection, item rotationItem, now time.Time) rotationVerdict {
@@ -348,7 +362,9 @@ func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, pass *re
 		return result
 	}
 	worker := relayRotationWorker(c)
-	delivered := result != nil && result.Type == "task_assign"
+	// A reviewer relay's hand-out is its clanker_review_assign frame
+	// (hivecommons/hive#26271).
+	delivered := result != nil && (result.Type == "task_assign" || result.Type == clankerReviewAssignType)
 	if pass.granted && !delivered {
 		rot.Undo(pass.grant)
 	}
@@ -632,11 +648,18 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 // for the author. A claim names only the pull request, so a star is what can
 // mark it urgent here, as in laneRotationItem.
 func (s *Server) laneReviewRotationItem(repo string, number int) rotationItem {
+	return s.reviewRotationItem(s.priorityClassifier(), repo, number)
+}
+
+// reviewRotationItem is laneReviewRotationItem with the ask's priority
+// classifier, built once for a walk over the review queue. A nil classifier
+// marks nothing urgent.
+func (s *Server) reviewRotationItem(prio *ghpkg.PriorityItemClassifier, repo string, number int) rotationItem {
 	return rotationItem{
 		Key:    fixqueue.Key(repo, number),
 		Repo:   repo,
 		Source: rotationSourceReview,
-		Urgent: s.rotationPriorityItem(s.priorityClassifier(), repo, number, nil, false),
+		Urgent: s.rotationPriorityItem(prio, repo, number, nil, false),
 	}
 }
 

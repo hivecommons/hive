@@ -485,6 +485,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	ciCtx, cancelCI := externalVerdictBounded(ctx, externalVerdictReadTimeout, true)
 	red := externalVerdictHeadRed(c, ciCtx, repo, req.Number, currentHead, pr.Base)
 	cancelCI()
+	red = withoutHeldPolicyChecks(pr.Labels, red)
 	if externalVerdictRedHead(red) {
 		return result(ExternalVerdictRefusedRedCI, fmt.Sprintf("the head is red (%s); the review swarm leaves it to the rework lane, so re-review when a green head exists", strings.Join(red, ", ")))
 	}

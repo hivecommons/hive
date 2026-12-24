@@ -607,6 +607,56 @@
     // stay here as observability/quality-loop settings. The tab is organised
     // into FEATURES_SECTIONS; keep new controls inside the section they belong
     // to rather than appending to the end of the template.
+    // auto_merge.train_pull_request (hivecommons/hive#26688): one pull request
+    // lands a merge train. saved is the server's block with defaults resolved;
+    // staged holds only the keys edited since the last save and wins over it.
+    function trainPullRequestSettingsHtml(saved, staged) {
+      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s' }, saved || {}, staged || {});
+      const list = items => esc((Array.isArray(items) ? items : []).join(', '));
+      const help = (label, tip) => settingHelpMark('hive-merge', 'the-train-pull-request-one-pull-request-lands-a-train', label, tip);
+      return `
+          <div class="config-field mt-4" id="am-train-pr">
+            <label>Train pull request ${yamlHint('auto_merge.train_pull_request')} ${help('Train pull request', `Default off. On a base without GitHub&apos;s native merge queue, the hive puts the next few ready pull requests of a merge train on one branch, opens one pull request for them, and merges it when the base&apos;s own checks pass. GitHub then marks each of them merged. One CI run lands several pull requests.`)}</label>
+            <div class="config-toggle">
+              <div data-ux-tier="advanced" class="config-toggle-switch ${v.enabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="train-pull-request" data-arg2="enabled" data-prevent="1" data-section="train-pull-request" data-key="enabled" role="switch" tabindex="0" aria-label="Land a merge train as one pull request" aria-checked="${v.enabled ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Land a merge train as one pull request (default OFF) ${yamlHint('auto_merge.train_pull_request.enabled')}</span>
+            </div>
+            <p class="am-trusted-authors-note">Before you turn this on: while a train pull request is open, every other pull request on that base waits behind it. If anything else merges into the base meanwhile, for example a merge bot that acts on labels, the train pull request is thrown away and built and tested again.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-train-pr-repos">Train pull request repositories ${yamlHint('auto_merge.train_pull_request.repos[]')} ${help('Train pull request repositories', `Comma-separated owner/repo names from project.repos. Empty means every watched repository.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-pr-repos" type="text" value="${list(v.repos)}" placeholder="owner/repo" data-change-action="markDirtyTrainPullRequest" data-arg0="repos" data-arg-types="s,w">
+            <p class="config-help">Comma-separated; empty means every watched repository.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-train-pr-bases">Train pull request bases ${yamlHint('auto_merge.train_pull_request.bases[]')} ${help('Train pull request bases', `Comma-separated owner/repo#base pairs, for example owner/repo#main. Upper and lower case matter in the branch name. A base that GitHub&apos;s native merge queue serves is refused, because the native queue always goes first there.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-pr-bases" type="text" value="${list(v.bases)}" placeholder="owner/repo#main" data-change-action="markDirtyTrainPullRequest" data-arg0="bases" data-arg-types="s,w">
+            <p class="config-help">Comma-separated; empty means every base of the repositories above that has no native merge queue.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-train-pr-batch">Pull requests per train pull request ${yamlHint('auto_merge.train_pull_request.batch_size')} ${help('Pull requests per train pull request', `How many ready pull requests one train pull request carries: 2 to 8, default 5. If a check fails, the hive splits the batch and tests again to find the pull request that broke it, so a larger batch costs more when one fails.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-pr-batch" type="number" min="0" max="8" step="1" value="${esc(String(v.batch_size))}" data-change-action="markDirtyTrainPullRequest" data-arg0="batch_size" data-arg-types="s,N">
+            <p class="config-help">2 to 8; 0 uses the default (5).</p>
+          </div>
+          <details class="settings-subsection-details"><summary class="settings-subsection-summary">Advanced train pull request</summary>
+            <div class="config-field">
+              <label for="am-train-pr-builds">Build limit ${yamlHint('auto_merge.train_pull_request.max_builds')} ${help('Build limit', `How many times one train may be built, counting the rebuilds after a failed check. Past it the base goes back to merging one pull request at a time for an hour.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-builds" type="number" min="0" step="1" value="${esc(String(v.max_builds))}" data-change-action="markDirtyTrainPullRequest" data-arg0="max_builds" data-arg-types="s,N">
+              <p class="config-help">0 uses the default (8).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-proof">Train pull request proof timeout ${yamlHint('auto_merge.train_pull_request.proof_ttl')} ${help('Train pull request proof timeout', `How long a train pull request may wait for its checks. Past it the hive closes it and the base goes back to merging one pull request at a time for six hours. Set it above your longest CI run plus queueing.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-proof" type="text" value="${esc(String(v.proof_ttl))}" placeholder="90m" data-change-action="markDirtyTrainPullRequest" data-arg0="proof_ttl" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 90m; empty uses the default (90m).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-every">Train pull request check interval ${yamlHint('auto_merge.train_pull_request.check_every')} ${help('Train pull request check interval', `How often an open train pull request is read while its checks run. Lower is faster and spends more GitHub API calls.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-every" type="text" value="${esc(String(v.check_every))}" placeholder="3m" data-change-action="markDirtyTrainPullRequest" data-arg0="check_every" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 3m; empty uses the default (3m).</p>
+            </div>
+          </details>`;
+    }
+
     function renderGovFeatures(f, am, rv) {
       f = f || {};
       am = am || {};
@@ -1119,6 +1169,7 @@
             <p class="config-help">Go duration, for example 3m; an empty field uses the default (3m). 0 is refused.</p>
           </div>
           <p class="config-help">YAML keys: <code>auto_merge.merge_train.stack.repos[].repo</code>, <code>auto_merge.merge_train.stack.repos[].required_checks[]</code>, <code>auto_merge.merge_train.stack.repos[].depth</code>, <code>auto_merge.merge_train.stack.depth</code>, <code>auto_merge.merge_train.stack.max_per_repo</code>, <code>auto_merge.merge_train.stack.rerun_failed</code>, <code>auto_merge.merge_train.stack.proof_timeout</code>, <code>auto_merge.merge_train.stack.check_every</code>. The Activity Monitor&apos;s Merge queue popover shows, per base, the refs being tested and the running totals, next to the one-at-a-time numbers.</p>
+          ${trainPullRequestSettingsHtml(am.train_pull_request, ((_configState.dirty || {})['auto-merge'] || {}).train_pull_request)}
           <div class="config-subgroup">Self-satisfied merge gate</div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="governor" data-arg2="merge_gate_self_satisfy_enabled" data-prevent="1" data-section="governor" data-key="merge_gate_self_satisfy_enabled" role="switch" tabindex="0" aria-label="Self-satisfy the Prow merge gate" aria-checked="${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'true' : 'false'}"></div>

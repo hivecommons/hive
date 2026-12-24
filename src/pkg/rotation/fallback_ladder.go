@@ -150,11 +150,11 @@ func (m *Manager) isFallbackBackend(backend string) bool {
 
 // fallbackTargetExhausted reports whether a ladder target is known to be out
 // of service: by its provider's headroom when the backend is a configured
-// rotation provider, otherwise by observation alone.
-func (m *Manager) fallbackTargetExhausted(backend string) bool {
-	if provider := m.providerForBackend(backend); provider != "" {
-		h := m.effectiveHeadroom(provider)
-		return h.ProbeErr == nil && !h.Available
+// rotation provider (with the target model's own limit), otherwise by
+// observation alone.
+func (m *Manager) fallbackTargetExhausted(backend, model string) bool {
+	if m.providerForBackend(backend) != "" {
+		return m.ExhaustedForModel(backend, model)
 	}
 	return m.observedExhausted(backend)
 }
@@ -176,7 +176,7 @@ func (m *Manager) NextFallback(agentName, currentBackend string) (target config.
 		if backend == "" || backend == currentBackend {
 			continue
 		}
-		if m.fallbackTargetExhausted(backend) {
+		if m.fallbackTargetExhausted(backend, t.Model) {
 			continue
 		}
 		return config.RotationFallbackTarget{Backend: backend, Model: strings.TrimSpace(t.Model)}, i, true

@@ -4,8 +4,7 @@
 // item dropped in and out as the stage label was rewritten. The control now
 // names its basis: bare windows read the item's age (created_at, the default),
 // `stage-` windows read time in the current stage (stage_since). A row with no
-// readable timestamp for the chosen basis is excluded. The count badge and the
-// section counts read the same filtered row set the list draws.
+// readable timestamp for the chosen basis is excluded.
 // The functions are lifted straight out of index.html so this runs against the
 // shipped source.
 // Run: node --test src/pkg/dashboard/stage_tracker_since_filter.test.js
@@ -36,6 +35,10 @@ const src = [
   constLine('STAGE_TRACKER_SORTS'), constLine('STAGE_TRACKER_ACTED_FILTERS'),
   fnSrc('stageTrackerDefaultFilter'), fnSrc('stageTrackerNormalizeFilter'),
   fnSrc('stageTrackerWaitSince'), fnSrc('stageTrackerAgeMs'), fnSrc('stageTrackerMatches'),
+  constLine('STAGE_TRACKER_SIMPLE_MARKERS'), constLine('STAGE_TRACKER_SIMPLE_DECISION_WORD'), constLine('STAGE_TRACKER_SIMPLE_DATE_CHARS'),
+  html.match(/const STAGE_TRACKER_SIMPLE_COLUMNS = \[[\s\S]*?\];/)[0],
+  fnSrc('stageTrackerSimpleState'), fnSrc('stageTrackerSimpleSubject'), fnSrc('stageTrackerSimpleAge'),
+  fnSrc('stageTrackerRowStage'), fnSrc('stageTrackerLabelsOn'), fnSrc('stageTrackerRowSet'),
   fnSrc('stageTrackerIsReviewNote'), fnSrc('stageTrackerIsStandingMeta'),
   fnSrc('stageTrackerVisible'), fnSrc('stageTrackerCountsText'),
   fnSrc('stageTrackerRowBreakdown'),
@@ -92,6 +95,15 @@ test('the two bases disagree on the same items, which was the bug', () => {
   assert.ok(nums({ age: 'stage-1h' }).includes(2), 'and visible on the in-stage basis');
 });
 
+test('the bare window reads the age the row shows: the PR\'s first commit, also on its issue\'s row', () => {
+  const pr = { kind: 'pr', repo: 'a/b', number: 21, created_at: ago(2 * H), first_commit_at: ago(3 * D), nested_under: 20 };
+  const issue = { kind: 'issue', repo: 'a/b', number: 20, created_at: ago(9 * D), simple: { stage: 'CI', pr: 21 } };
+  const shown = over => api.stageTrackerVisible([issue, pr], F(over), Object.assign({ items: [issue, pr] }, ctx)).map(it => it.number);
+  assert.deepStrictEqual(shown({ age: '1d', kind: 'pr' }), [21], 'opened 2h ago, first commit 3 days ago');
+  assert.deepStrictEqual(shown({ age: '1d' }), [20]);
+  assert.deepStrictEqual(shown({ age: '1w' }), [], 'the row shows 3 days, not the issue\'s 9');
+});
+
 test('missing timestamps are excluded on the basis that lacks them', () => {
   assert.strictEqual(nums({ age: '1h' }).indexOf(3), -1, '#3 has no created_at');
   assert.strictEqual(nums({ age: 'stage-1h' }).indexOf(3), -1, '#3 has no stage_since either');
@@ -111,13 +123,10 @@ test('Since composes with kind, repo, search and author filters', () => {
   assert.deepStrictEqual(nums({ age: 'stage-1h', kind: 'issue' }), [2, 6, 7], 'an item must pass every filter');
 });
 
-test('the count badge equals the filtered row count under a Since choice', () => {
+test('a Since choice says what it filtered out, like every other filter', () => {
   const rows = api.stageTrackerVisible(items, F({ age: '1h' }), ctx);
-  const counts = api.stageTrackerCountsText({ total: rows.length, from: 1, to: rows.length }, rows.length, 0, { issues: 7, prs: 2 });
+  const counts = api.stageTrackerCountsText({ total: rows.length, from: 1, to: rows.length }, items.length, 0, { issues: 5, prs: 2 });
   assert.strictEqual(rows.length, 4);
-  assert.strictEqual(counts.badge, rows.length, 'badge is the rows the filter draws');
-  assert.ok(!/filtered out/.test(counts.showing), counts.showing);
-  // The render feeds that same filtered set to the counts whenever a Since
-  // choice is active, so the badge and the visible rows cannot disagree.
-  assert.ok(/allRows = stageTrackerFilterActive\(f\) && f\.age === 'any' \? stageTrackerRowCount\(d\.items, ctx\) : visible\.length;/.test(html), 'renderStageTracker counts the filtered set under a Since choice');
+  assert.strictEqual(counts.badge, items.length, 'the badge is every row, whatever the filters say');
+  assert.strictEqual(counts.showing, 'showing 1–4 of 4 (3 filtered out)');
 });

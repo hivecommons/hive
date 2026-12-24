@@ -8,6 +8,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -433,5 +434,19 @@ func TestUnparkNoticeLinksOptionComment(t *testing.T) {
 	if !strings.Contains(notice, "https://example.com/c2") || strings.Contains(notice, "c1") ||
 		strings.Contains(notice, "first") || strings.Contains(notice, "body a") || !strings.Contains(notice, "second a") {
 		t.Fatalf("later comment must replace summaries and link:\n%s", notice)
+	}
+}
+
+// The hive's own "your decision hasn't taken effect" comment lists what to
+// press next. Those are not options the issue offers (hivecommons/crux#209 was
+// refused as "asks a person to choose between 2 options").
+func TestUnparkMenuIgnoresTheStalledFollowUp(t *testing.T) {
+	stalled := "Hive decided. I recommend option B.\n\nOption A: re-run the decision\nOption B: close it\n\n" + delegatedecision.StalledMarker("h1", "default-approve")
+	if len(unparkOptionLabels(stalled)) == 0 {
+		t.Fatal("the fixture must read as options")
+	}
+	m := menuTestClient().unparkMenuFor("Nothing to choose here.", menuTestHiveUser, []*gh.IssueComment{ghComment("hive[bot]", stalled)})
+	if len(m.options) != 0 || m.hasRecommendation || m.recommended != "" {
+		t.Fatalf("menu = %+v, want nothing read from the follow-up", m)
 	}
 }

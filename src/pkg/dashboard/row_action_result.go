@@ -205,6 +205,10 @@ func delegatedRowActionResultWith(in delegatedecision.Input, d delegatedecision.
 		out.Action = rowActionClosed
 		out.Outcome = "Declined for now" + ruleTag + ": " + strings.TrimSuffix(strings.TrimSpace(d.Text), ".") + "."
 		out.Next = "Closed as not planned; re-propose it with the incident or recurrence it would prevent."
+	case d.Rule == delegatedecision.RuleVerifiedDone:
+		out.Action = rowActionClosed
+		out.Outcome = "Closed as completed" + ruleTag + ": the hive verified it is done."
+		out.Next = "The row leaves the tracker on its next refresh; reopen the issue if work remains."
 	case d.Verdict == delegatedecision.VerdictClose:
 		out.Action = rowActionClosed
 		out.Outcome = "Advisory closed" + ruleTag + ": " + strings.TrimSuffix(strings.TrimSpace(d.Text), ".") + "."

@@ -1204,6 +1204,12 @@ func (b *boot) wireBootClosures() {
 			AgentMgr:                 b.agentMgr,
 			Sessions:                 b.userSessionRuntime(),
 			CruxRuntimeHealth:        cruxRuntimeHealthFunc(b.cruxSupervision),
+			MutationLedgerStats: func() any {
+				if b.mutationLedgerStats == nil {
+					return nil
+				}
+				return b.mutationLedgerStats()
+			},
 			// Provider gateways (#5565 slice 3): concrete openrouter/watsonx/
 			// linearagent adapters behind the dashboard's consumer-defined
 			// interfaces — this composition root is the only non-test place that
@@ -1671,8 +1677,10 @@ func (b *boot) bootGovernor() {
 	// person's-PR base gate already trusts the same record.
 	// The churn guard (#7995) withholds an issue from contributors until a
 	// maintainer says what is left; the hive's own kicks follow it too (#25707).
+	// A standing owner direction is that answer here too.
 	b.sched.SetIssueChurnLookup(func(repo string, number int) (github.IssueChurn, bool) {
-		return getClaimLedger(b.logger).Churn(repo, number)
+		churn, ok := getClaimLedger(b.logger).Churn(repo, number)
+		return churnSinceDirection(stagelabels.Shared(), qualifyClaimRepo(b.cfg.Project.Org, repo), number, churn), ok
 	})
 	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
 		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)
@@ -1913,6 +1921,7 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 	}
 	installMutationSelfReportHooks(boundary)
 	b.mutationBoundary = boundary
+	b.mutationLedgerStats = func() any { return ledger.Stats() }
 	b.applyGitHubClientMutationBoundary(b.ghClient)
 	b.logger.Info("mutation convergence boundary wired", "mode", mode, "state_dir", stateDir)
 

@@ -155,6 +155,7 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		// runRowAction: result toasts + acting rows (owner request).
 		jsConstLine(t, html, "STAGE_TRACKER_ACTION_NOOP"),
 		jsConstLine(t, html, "STAGE_TRACKER_ACTION_NO_EFFECT"),
+		jsConstLine(t, html, "STAGE_TRACKER_ACTION_DECIDING"),
 		jsConstLine(t, html, "STAGE_TRACKER_RESULT_TOAST_MAX"),
 		jsConstLine(t, html, "STAGE_TRACKER_TOAST_DEFAULT_S"),
 		jsConstLine(t, html, "STAGE_TRACKER_TOAST_MIN_S"),

@@ -17,6 +17,9 @@
 // agent's request for a hive-controlled label is refused, a head that moves
 // while held gets the hold applied again by the hold guard, and a hold blocks
 // the automerge sweep. That it then merges shows the holds were what blocked.
+// The ready-for-review gate itself is lifted by the recorded approving
+// verdict through the verdict gate release pass (#25938), not by hand: the
+// loop's own review output is what releases the loop's own change request.
 //
 // It is excluded from the normal test run by the forgejo_smoke build tag and
 // needs, beyond the adapter smoke's environment:
@@ -26,7 +29,7 @@
 //
 // The maintainer plays the loop's person: the automerge sweep merges only a
 // pull request whose automerge label a writer other than the author added,
-// so the release (the label add and the review-gate label removal) is theirs.
+// so the release (the label add and the hold lifts) is theirs.
 package main
 
 import (
@@ -52,6 +55,7 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/holdguard"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // governorSmokeLabel is the plain label the loop's label request applies to
@@ -162,6 +166,10 @@ func governorSmokeConfig(baseURL, repoSlug string) *config.Config {
 	cfg.Forgejo.Login = org
 	cfg.Governor.Labels.AutoMerge = "automerge"
 	cfg.Review.ReviewerAgents = []string{governorSmokeReviewer}
+	// One review perspective, so the single verdict the reviewer lane
+	// records is the complete, merge-eligible approve the verdict gate
+	// release reads; a real hive narrows review.perspectives the same way.
+	cfg.Review.Perspectives = []string{string(review.PerspectiveCorrectness)}
 	level := 6
 	cfg.ACMMLevel = &level
 	return cfg
@@ -191,6 +199,11 @@ func governorSmokeRelay(t *testing.T, cfg *config.Config) *forgeRequestRelay {
 		*dir = t.TempDir()
 	}
 	relay.openedPath = filepath.Join(t.TempDir(), "opened.json")
+	// The verdict gate release reads the relay's record of the change
+	// requests it opened itself; point it at the same per-test file.
+	origVerdictGateOpened := forgeVerdictGateOpenedPath
+	forgeVerdictGateOpenedPath = relay.openedPath
+	t.Cleanup(func() { forgeVerdictGateOpenedPath = origVerdictGateOpened })
 	return relay
 }
 
@@ -504,10 +517,9 @@ func TestForgejoGovernorSmoke(t *testing.T) {
 	// on its own pull request.
 	governorSmokeLabelsRefused(t, ctx, cfg, relay, baseURL, token, repoSlug, prNum)
 
-	// 4b. Hold drift: the review gate holds the pull request while the lane
-	// pushes again. The guard keeps the head it first saw held, so when the
-	// maintainer lifts the gate it holds the moved head again, with the
-	// evidence comment, and re-arms at that head.
+	// 4b. Hold drift, first half: the review gate holds the pull request
+	// while the lane pushes again. The guard keeps the head it first saw
+	// held, so whatever lifts the gate below holds the moved head again.
 	reHold := github.DecisionNeededLabelName()
 	heldSHA := headSHA
 	if governorSmokeHoldGuard(t, ctx, cfg, repoName, prNum) {
@@ -527,22 +539,6 @@ func TestForgejoGovernorSmoke(t *testing.T) {
 	governorSmokeHoldGuard(t, ctx, cfg, repoName, prNum)
 	if rec, ok := guardStore.Recorded(repoSlug, prNum); !ok || rec.HeadSHA != heldSHA {
 		t.Fatalf("hold snapshot = %+v (recorded %v) after a push under the hold, want it still at %s", rec, ok, heldSHA)
-	}
-	governorSmokeAPI(t, ctx, http.MethodDelete, baseURL,
-		fmt.Sprintf("/repos/%s/issues/%d/labels/%s", repoSlug, prNum, cfg.Governor.Labels.ReadyForReviewLabelOrDefault()),
-		maintainerToken, nil)
-	if !governorSmokeHoldGuard(t, ctx, cfg, repoName, prNum) {
-		t.Fatalf("the hold guard let pull request #%d through after its head moved from %s to %s while held", prNum, heldSHA, headSHA)
-	}
-	if _, _, _, prLabels = governorSmokePull(t, ctx, baseURL, token, repoSlug, prNum); !governorSmokeHasLabel(prLabels, reHold) {
-		t.Fatalf("pull request #%d carries %v after the drift, want the hold applied again as %q", prNum, prLabels, reHold)
-	}
-	if rec, ok := guardStore.Recorded(repoSlug, prNum); !ok || rec.HeadSHA != headSHA {
-		t.Fatalf("hold snapshot = %+v (recorded %v) after the re-hold, want it re-armed at %s", rec, ok, headSHA)
-	}
-	if prComments := governorSmokeAPI(t, ctx, http.MethodGet, baseURL,
-		fmt.Sprintf("/repos/%s/issues/%d/comments", repoSlug, prNum), token, nil); !strings.Contains(string(prComments), holdguard.CommentHeadingPhrase) {
-		t.Fatalf("pull request #%d has no hold drift comment: %s", prNum, prComments)
 	}
 
 	// 5. Review: the reviewer lane records its verdict through the relay's
@@ -580,6 +576,47 @@ func TestForgejoGovernorSmoke(t *testing.T) {
 	}
 	if recorded.Verdict != review.VerdictApprove || recorded.HeadSHA != headSHA || recorded.Number != prNum {
 		t.Fatalf("recorded verdict = %+v, want an approve on #%d at %s", recorded, prNum, headSHA)
+	}
+
+	// 5a. Verdict gate release: the recorded approving verdict, not a
+	// person's hand, lifts the ready-for-review gate (#25938). The refresh
+	// collects the report into the verdict artifact exactly as the eval
+	// cycle orders these passes, and the release pass then removes the gate
+	// label from the held change request for the head the verdict names.
+	refreshReviewVerdicts(cfg, discardLogger())
+	verdicts, err := review.LoadArtifact("")
+	if err != nil {
+		t.Fatalf("load the verdict artifact: %v", err)
+	}
+	if forgePRReviewVerdict(verdicts, repoName, prNum, headSHA) != forgePRVerdictAdmitted {
+		t.Fatalf("the recorded approve is not a merge-eligible verdict for pull request #%d at %s: %+v", prNum, headSHA, verdicts.Items)
+	}
+	releaseResult, err := enumerateActionableForCycle(ctx, cfg, nil, discardLogger())
+	if err != nil {
+		t.Fatalf("enumerate for the verdict gate release: %v", err)
+	}
+	syncForgeVerdictGateRelease(ctx, cfg, releaseResult,
+		writeback.New(cfg.WritebackPolicy(), cfg.WritebackGateDeps(), ""), discardLogger())
+	if _, _, _, prLabels = governorSmokePull(t, ctx, baseURL, token, repoSlug, prNum); governorSmokeHasLabel(prLabels, cfg.Governor.Labels.ReadyForReviewLabelOrDefault()) {
+		t.Fatalf("pull request #%d carries %v after the approving verdict, want the ready-for-review gate released", prNum, prLabels)
+	}
+
+	// 5b. Hold drift, second half: the head moved while held, so lifting
+	// the gate hands the pull request to the hold guard again — it
+	// re-applies the hold, with the evidence comment, and re-arms at the
+	// moved head.
+	if !governorSmokeHoldGuard(t, ctx, cfg, repoName, prNum) {
+		t.Fatalf("the hold guard let pull request #%d through after its head moved from %s to %s while held", prNum, heldSHA, headSHA)
+	}
+	if _, _, _, prLabels = governorSmokePull(t, ctx, baseURL, token, repoSlug, prNum); !governorSmokeHasLabel(prLabels, reHold) {
+		t.Fatalf("pull request #%d carries %v after the drift, want the hold applied again as %q", prNum, prLabels, reHold)
+	}
+	if rec, ok := guardStore.Recorded(repoSlug, prNum); !ok || rec.HeadSHA != headSHA {
+		t.Fatalf("hold snapshot = %+v (recorded %v) after the re-hold, want it re-armed at %s", rec, ok, headSHA)
+	}
+	if prComments := governorSmokeAPI(t, ctx, http.MethodGet, baseURL,
+		fmt.Sprintf("/repos/%s/issues/%d/comments", repoSlug, prNum), token, nil); !strings.Contains(string(prComments), holdguard.CommentHeadingPhrase) {
+		t.Fatalf("pull request #%d has no hold drift comment: %s", prNum, prComments)
 	}
 
 	// 6. Merge: the maintainer adds the automerge label and CI goes green on

@@ -235,7 +235,19 @@ run lease rather than giving the generator a separate store.
 **Executor** is the mutation boundary that applies one authorized external
 effect. `pkg/convergence/mutation.Executor` binds the durable claim ledger and
 operation journal around that effect so retries and reassignments are fenced or
-recorded according to the resolved convergence mode.
+recorded according to the resolved convergence mode. Every external write of
+the process goes through the claim ledger (`claims.json` in the mutation state
+directory), so its cost is bounded
+([#26208](https://github.com/hivecommons/hive/issues/26208)): the file is
+re-read only when another writer changed it (size, modification time and
+inode), Released entries leave it an hour after their window ended, and at most
+4096 entries are kept, oldest Released first. Pruning never reuses an epoch:
+the highest epoch a pruned entry carried is persisted as `epoch_floor`, and a
+key with no entry is acquired above it. ActiveMutation and Waiting entries are
+never pruned. A ledger call that takes 5 seconds or longer, its wait for the
+ledger included, logs `mutation claim ledger is slow: external writes are
+queueing on it` (at most once a minute), and `GET /api/health` carries the
+ledger's load as `mutation_ledger`.
 
 **Gate** is the admission decision. `pkg/convergence.Evaluate` turns an
 authoritative observation into a tri-state decision (`True`, `False`, or

@@ -249,6 +249,17 @@ func (c *Client) CreateDraftPR(ctx context.Context, repo, head, base, title, bod
 	return c.createPR(ctx, repo, head, base, title, body, true)
 }
 
+// prCreateLocks serialises PR creation per repository, keyed by the
+// lower-cased "owner/repo": the dedupe checks and the create in createPR are
+// one step, so two concurrent requests for one issue cannot both pass the
+// checks — the other's PR does not exist yet — and both open
+// (hivecommons/hive#26367). Package-level rather than a Client field: the
+// hive rebuilds its client on App credential changes and hands the relays
+// over to the new instance, so a per-client map would stop serialising
+// exactly around a rebuild; the key is the repository, which no two live
+// clients of one hive disagree about.
+var prCreateLocks sync.Map // "owner/repo" → *sync.Mutex
+
 func (c *Client) createPR(ctx context.Context, repo, head, base, title, body string, draft bool) (CreatePRResult, error) {
 	if c == nil || c.client == nil {
 		return CreatePRResult{}, ErrNoGitHubClient
@@ -281,6 +292,20 @@ func (c *Client) createPR(ctx context.Context, repo, head, base, title, body str
 	}
 	title = prosefilter.SanitizeTitle(logscrub.ScrubString(title))
 	body = prosefilter.StripAgentAttribution(prosefilter.Sanitize(logscrub.ScrubString(body)))
+
+	// The checks below and the create are one step
+	// (hivecommons/hive#26367): createPR is reached from the request-file
+	// watcher, the agent-runtime callback server and the publishing passes,
+	// and two of those can run concurrently in one hive. Both would pass
+	// the dedupe checks — the other's PR does not exist yet — and both
+	// would open, which is exactly the duplicate pair the checks exist to
+	// prevent. Holding one mutex per repository across check+create makes
+	// the pair impossible for any two requests that could dedupe against
+	// each other (every check is scoped to owner/repo); requests for
+	// different repositories still run in parallel.
+	createMu, _ := prCreateLocks.LoadOrStore(strings.ToLower(owner+"/"+repo), &sync.Mutex{})
+	createMu.(*sync.Mutex).Lock()
+	defer createMu.(*sync.Mutex).Unlock()
 
 	// Idempotency: don't open a second PR for a branch that already has an open
 	// one. GitHub itself 422s on a duplicate, but checking first lets us return
