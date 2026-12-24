@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -83,6 +84,64 @@ func TestWaitingTrainMemberRebase(t *testing.T) {
 	seat("ddd", "merge-train:queued-behind#5:2/3:0/0:x.go")
 	if waitingTrainMemberRebase(cfgOff, store, "hivecommons/hive", 26300, now) {
 		t.Fatal("outside_trains_first: false must switch the fixer gate off")
+	}
+}
+
+// The ledgerRequested leg of the fixer's train withhold, pinned at the gate
+// itself (hivecommons/hive#26263, rule #26363): the `requested` flag is
+// structurally false for hive-authored and adopted PRs — the majority of
+// train members — so when the train itself asks for a sibling's rebase right
+// after a front merged (RequestedBy "merge-train" in the shared attempts
+// ledger), the gate must read the ledger, not the flag, or the request is
+// swallowed while the member still reads queued-behind. The first cut of
+// the gate had exactly that bug. The same member with no request in the
+// ledger stays withheld, and the ledger leg keeps the dependency-bot
+// carve-out the requested leg has (its own test pins that leg's).
+func TestWriteMergeEligible_TrainRequestedRebaseStillDispatches(t *testing.T) {
+	const repo = "hivecommons/hive"
+	attempts := useMemoryRebaseAttempts(t)
+	seat := func(number int, head string) {
+		key := stagelabels.Key(repo, number)
+		store := stagelabels.Shared()
+		store.ObserveHead(key, head, stagelabels.AwaitingMergeAdmission, "merge-train:queued-behind#5:2/3:0/0:x.go")
+		t.Cleanup(func() { store.Forget(key) })
+	}
+	hivePR := func(number int, head, headRef string) github.PullRequest {
+		return github.PullRequest{Number: number, Repo: "hive", Author: "hivecommons-hive[bot]", HeadSHA: head,
+			HeadRef: headRef, HeadRepo: repo, BaseRef: "v6", AppAuthored: true,
+			Mergeable: github.MergeableNo, MergeableState: "dirty", CIStatus: "pending",
+			Labels: []string{"needs-rebase"}}
+	}
+	run := func(pr github.PullRequest) []failingEntry {
+		_, failing := runWriteMergeEligible(t, []github.PullRequest{pr}, mergeEligibleInputs{org: "hivecommons", cfg: &config.Config{}})
+		return failing
+	}
+
+	// The train itself asked: the rebase dispatches despite the seat.
+	seat(26301, "aaa")
+	attempts.Request(repo, 26301, "aaa", mergeTrainRebaseRequester, time.Now())
+	if failing := run(hivePR(26301, "aaa", "scanner/fix-one")); len(failing) != 1 || !failing[0].Conflict {
+		t.Fatalf("ci_failing = %+v, want the train-requested rebase dispatched for the hive-authored waiting member", failing)
+	}
+
+	// No request in the ledger: the same seat withholds the rebase.
+	seat(26302, "bbb")
+	if failing := run(hivePR(26302, "bbb", "scanner/fix-two")); len(failing) != 0 {
+		t.Fatalf("ci_failing = %+v, want a waiting member with no ledger request withheld from the fixer", failing)
+	}
+
+	// A ledger request does not override the dependency-bot carve-out: a
+	// bot's branch is never the fixer's rebase work however it was asked
+	// for, because the bot rebases it itself and a fixer push would stop it
+	// doing so for good. An adopted renovate branch is the one shape that
+	// passes the authorship gate on a bot's branch.
+	adoptInPlace(t, repo, 26303, "ccc")
+	seat(26303, "ccc")
+	attempts.Request(repo, 26303, "ccc", "writer", time.Now())
+	bot := hivePR(26303, "ccc", "renovate/go-deps")
+	bot.Author, bot.AppAuthored = "renovate[bot]", false
+	if failing := run(bot); len(failing) != 0 {
+		t.Fatalf("ci_failing = %+v, want no dispatch for a ledger-requested rebase on a dependency bot's branch", failing)
 	}
 }
 
