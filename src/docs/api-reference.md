@@ -16,7 +16,7 @@ History point limits, timestamp cutoffs, incremental cost reads and ETag/304 beh
 | Configuration | [`api-reference/configuration.md`](api-reference/configuration.md) | 151 |
 | Agents and controls | [`api-reference/agents-and-controls.md`](api-reference/agents-and-controls.md) | 36 |
 | Packs and ACMM | [`api-reference/packs-and-acmm.md`](api-reference/packs-and-acmm.md) | 18 |
-| Cost, tokens, telemetry | [`api-reference/cost-tokens-telemetry.md`](api-reference/cost-tokens-telemetry.md) | 13 |
+| Cost, tokens, telemetry | [`api-reference/cost-tokens-telemetry.md`](api-reference/cost-tokens-telemetry.md) | 16 |
 | Knowledge | [`api-reference/knowledge.md`](api-reference/knowledge.md) | 56 |
 | Contribute | [`api-reference/contribute.md`](api-reference/contribute.md) | 92 |
 | Nous / strategy lab | [`api-reference/nous.md`](api-reference/nous.md) | 25 |
@@ -360,6 +360,7 @@ Read the result from `GET /api/kick/{agent}/status`, which returns `status` of `
 | `GET` | `/api/launch-cost/history` | Dashboard auth/session | Daily per-ref rollup of launch attribution (`daily_rollup[]`: `day`, `by_ref[]` with `ref`, `kind`, `launches`, `share_usd`), kept ~2 years on the `/data` PVC so cost per PR can be measured past the `/api/launch-cost` window | `pkg/dashboard/api.go` |
 | `GET` | `/api/cost/history` | Dashboard auth/session | Cost History | `pkg/dashboard/api.go:205` |
 | `GET` | `/api/cost/agents` | Dashboard auth/session | Cost by agent over a window: each agent's `input`, `output`, `cache_read`, `cache_create` and `total_tokens` plus estimated `usd`, highest spend first, with `first_sample`, `last_sample`, `samples` and a per-agent `coverage`. Window `?since=&until=` (RFC3339) or `?hours=N` (1-720), the advisor endpoints' parameters; none means the last 24 hours. From the 5-minute cost snapshots (~30 days): a window that starts before the oldest one answers `coverage: partial` with `data_since` rather than zeros, and token fields are `null` for an agent whose snapshots predate per-agent token recording. The Cost card's usage-by-sandbox table, the agent cards' spend chips and the admin MCP `spend_read` (with `hours` or `since`/`until`) read it (#18968) | `pkg/dashboard/api.go:206` |
+| `GET` | `/api/cost/source-diff` | Dashboard auth/session | Report-only ccusage parallel-run diff (#26111 stage 3): `mode`, `ccusage_version`, `covered_backends`, `report_only` and `generated_at_ms`, plus per-backend `backends[]` (`backend`, the `current` and `ccusage` totals side by side, `delta_total`, `by_agent[]` / `by_model[]` rows with `key`, `current`, `ccusage` and `delta`, or `error` when the ccusage run failed for that backend). Report-only: totals and budget input stay those of mode `current`. 404 unless `tokens.source.mode` is `ccusage` or `hybrid` and one parallel run has completed | `pkg/dashboard/api.go:199` |
 | `GET` | `/api/trend/history` | Dashboard auth/session | Trend History; entries recorded since #13646 carry `yourTurnRootIssues` and `yourTurnRootPrs` | `pkg/dashboard/api.go:209` |
 | `GET` | `/api/timeseries` | Dashboard auth/session | Time Series | `pkg/dashboard/api.go:211` |
 | `GET` | `/api/providers/headroom` | Dashboard auth/session | Providers Headroom | `pkg/dashboard/api.go:91` |
