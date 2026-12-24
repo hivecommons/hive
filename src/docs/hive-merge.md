@@ -2636,7 +2636,8 @@ hive adopts the open pull request back from GitHub.
 
 **Where it does not run.** The native merge queue wins wherever
 `auto_merge.native_merge_queue` serves the base; a base GitHub refuses
-direct merges on as merge-queue-only is not served; a repository that
+direct merges on as merge-queue-only is not served; a repository whose
+merges go through the hive's serialized lane is not served; a repository that
 does not allow merge commits cannot land one (GitHub would not mark the
 members merged) and is not served. Per-member DCO and changelog policy is
 the hive's to check (above), but the base's own checks must also be able

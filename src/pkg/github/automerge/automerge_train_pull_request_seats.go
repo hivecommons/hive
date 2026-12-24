@@ -92,8 +92,8 @@ func (c *Engine) trainPRSeatMembers(lane, owner, repo string, members []mergeTra
 // conflicts with the combined tree, off its seat: the lane evaluates it on
 // its normal path before it can be batched again. Without this the member,
 // parked behind the front and so never evaluated, would shrink every batch.
-// It writes the verdict itself: noteMergeTrainOutcome would read these
-// reasons as unknown, forget the head, and let the stored stage answer.
+// It writes the verdict itself: noteMergeTrainOutcome would read this
+// reason's train-pr prefix as a train pull request wait and seat it again.
 func (c *Engine) trainPRUnseatMember(plan *mergeTrainPlan, m trainPRMemberRef, why string) {
 	mem := c.memory()
 	mem.mergeTrainVerdictsMu.Lock()

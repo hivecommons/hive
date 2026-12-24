@@ -9,6 +9,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
@@ -136,5 +137,25 @@ func TestTrainPRKeptWaitDoesNotEndACarriedSeat(t *testing.T) {
 	c.noteMergeTrainOutcome(stageLaneTrusted, "acme", "widget", 60, "sha60", basePreparationSlotsInUse)
 	if !c.mergeTrainRefreshPending(stageLaneTrusted, "acme", "widget", 60, "sha60") {
 		t.Fatal("a refreshed member waiting for a slot lost its carried seat")
+	}
+}
+
+type trainPRSerializedFake struct{ *trainPRFake }
+
+func (trainPRSerializedFake) SerializedLane() (func(repo string) string, github.SerializedLaneGate) {
+	return func(string) string { return config.MergeStrategyHiveSerialized }, nil
+}
+
+// The serialized lane merges before the train pull request's routing, so a
+// behind head must keep its current-base gate there.
+func TestTrainPRDoesNotServeASerializedRepository(t *testing.T) {
+	c, fake := trainPRFixture(t, trainPRAllGreen)
+	c.transport = trainPRSerializedFake{fake}
+	plan, _ := trainPRPlanFixture(10, 11)
+	if c.trainPRServesBase("acme", "widget", "main") {
+		t.Fatal("a serialized repository is served")
+	}
+	if c.trainPRBypassCurrentBase(trainPRContext(plan, 10), "acme", "widget", "main", 10) {
+		t.Fatal("a behind head skipped its refresh on a serialized repository")
 	}
 }

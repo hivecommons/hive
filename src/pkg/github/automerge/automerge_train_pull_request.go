@@ -308,6 +308,16 @@ func (c *Engine) trainPRNotServedWhy(owner, repo, base string) string {
 	if !c.trainPRPolicy().baseAllowed(full, base) {
 		return "not in auto_merge.train_pull_request"
 	}
+	// A serialized repository merges through its lane, which returns before
+	// the train pull request's routing: a head let past the current-base
+	// gate for one would be merged untested on the tip. The strategy is asked
+	// under both spellings of the repository, as the lanes use either.
+	if qualified, _ := c.serializedLane(full); qualified {
+		return "the serialized lane merges the repository"
+	}
+	if bare, _ := c.serializedLane(repo); bare {
+		return "the serialized lane merges the repository"
+	}
 	// Where the native queue is enabled the queue owns the base: its
 	// merge groups already test stacked entries with no new heads.
 	if c.nativeQueuePolicy().baseAllowed(full, base) {
