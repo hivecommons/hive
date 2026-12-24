@@ -159,6 +159,7 @@ result = {
   regroup: activityViewHref(hub, h.filter, 'hive'),
   keepsSpokeKeys: activityViewHref('https://hub.example/activity', s.filter, s.group),
   newest: activityUnappliedKeys(activityUrlView('https://hub.example/activity?am.sort=newest').filter),
+  progress: activityUnappliedKeys(activityUrlView('https://hub.example/activity?am.sort=progress').filter),
   column: activityUnappliedKeys(activityUrlView('https://hub.example/activity?am.sort=column&am.col=80').filter),
   columnItems: nums(activityVisibleView(view, activityUrlView('https://hub.example/activity?am.sort=column&am.col=80').filter)),
 };`
@@ -172,6 +173,7 @@ result = {
 		Repo                                      []string
 		Unapplied, Newest, Column, ColumnItems    []string
 		LoginQueryItems, LoginQueryUnapplied      []string
+		Progress                                  []string
 		Back, Regroup, KeepsSpokeKeys             string
 	}
 	runEvidenceJS(t, src, &got)
@@ -195,6 +197,9 @@ result = {
 	}
 	if strings.Join(got.Newest, ",") != "am.sort" {
 		t.Errorf("am.sort=newest needs created_at, which the digest lacks; unapplied = %v, want [am.sort]", got.Newest)
+	}
+	if strings.Join(got.Progress, ",") != "am.sort" {
+		t.Errorf("am.sort=progress needs the resolved stage, which the digest lacks; unapplied = %v, want [am.sort]", got.Progress)
 	}
 	if strings.Join(got.Column, ",") != "am.sort" || strings.Join(got.ColumnItems, ",") != "o/a#12,o/a#7,o/b#9,o/a#3" {
 		t.Errorf("a spoke column sort is listed unapplied and sorts furthest on the hub; unapplied = %v, items = %v", got.Column, got.ColumnItems)

@@ -1986,14 +1986,14 @@ func (p PullRequest) FailingGatingChecks() []string {
 	// A known required set is authoritative: its failures are the gate, and
 	// an ignorable name inside it still never gates.
 	if f := p.Protection; f != nil && f.RequiredChecksKnown && len(f.FailingRequiredChecks) > 0 {
-		return nonIgnorableChecks(f.FailingRequiredChecks)
+		return withoutHeldPolicyChecks(p.Labels, nonIgnorableChecks(f.FailingRequiredChecks))
 	}
 	// The required set is unknown, or known and fully reported with nothing
 	// required failing: filter the observed failures by name.
 	if p.OnlyNonRequiredChecksFailing() {
 		return nil
 	}
-	return nonIgnorableChecks(p.FailingChecks)
+	return withoutHeldPolicyChecks(p.Labels, nonIgnorableChecks(p.FailingChecks))
 }
 
 // nonIgnorableChecks drops the checks isIgnorableCICheck treats as advisory
@@ -2259,10 +2259,13 @@ type HoldItem struct {
 	// HeadSHA and Author are populated for Type=="pr" holds (both come free
 	// with the PR list response — no extra API call). The hold guard (#5589)
 	// snapshots HeadSHA while a PR sits hold-gated so a branch that moves
-	// before the hold lifts can be forced back through review. Always empty
-	// for Type=="issue".
+	// before the hold lifts can be forced back through review. HeadSHA is
+	// always empty for Type=="issue"; a held issue carries its reporter, so
+	// the activity monitor's Author filters can find it.
 	HeadSHA string `json:"head_sha,omitempty"`
 	Author  string `json:"author,omitempty"`
+	// AuthorIsHuman mirrors Issue.AuthorIsHuman for a held issue.
+	AuthorIsHuman bool `json:"author_is_human,omitempty"`
 	// CreatedAt and ReviewClass exist so the hold list — the human review
 	// queue at ACMM L5 hold-gated — can be ordered class-then-age
 	// (SortHoldItemsForReview, #6183). Both are omitted from the JSON when
@@ -2784,6 +2787,8 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 				Repo:                     repo,
 				Title:                    issue.GetTitle(),
 				Type:                     "issue",
+				Author:                   safeGetLogin(issue.GetUser()),
+				AuthorIsHuman:            c.isHumanAuthor(issue.GetUser()),
 				CreatedAt:                issue.GetCreatedAt().Time,
 				URL:                      issue.GetHTMLURL(),
 				Labels:                   labels,

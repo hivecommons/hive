@@ -135,13 +135,14 @@ func TestAgentSessionHumanClaim_OwnLoginHandLabelHoldsTheSession(t *testing.T) {
 	}
 }
 
-// Without the marker nothing changes: an assignment (or a comment) by the
-// session's own login is still not a claim against that login's session.
-func TestAgentSessionHumanClaim_WithoutMarkerOwnAssignmentIsNotAClaim(t *testing.T) {
+// Without the marker a maintainer handing the issue to the session's login is
+// still not a claim against that login's session. (A self-assignment is, for
+// humanSelfAssignmentTTL: hivecommons/hive#26367.)
+func TestAgentSessionHumanClaim_WithoutMarkerHandOffIsNotAClaim(t *testing.T) {
 	c := sessionClient(t, sessionClaimForge{
 		assignees: []string{sessionOwner},
-		timeline:  []string{claimAssignEvent(sessionOwner, sessionOwner)},
-		write:     map[string]string{sessionOwner: "admin"},
+		timeline:  []string{claimAssignEvent(sessionOwner, "carol")},
+		write:     map[string]string{sessionOwner: "admin", "carol": "admin"},
 	})
 	got, err := c.IssueAgentSessionHumanClaim(context.Background(), "o/r", 42, sessionOwner)
 	if err != nil || got.Reason != "" {

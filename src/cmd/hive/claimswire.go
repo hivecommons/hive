@@ -20,6 +20,7 @@ import (
 	"github.com/hivecommons/hive/pkg/issueclaim"
 	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -1033,6 +1034,14 @@ func qualifyClaimRepo(org, repo string) string {
 		return org + "/" + repo
 	}
 	return repo
+}
+
+// churnSinceDirection is churn without the pull requests a standing owner
+// direction on the issue already answered, the rule the contributor queue
+// applies (dashboard issueNeedsHumanTriage). fullRepo is owner/repo.
+func churnSinceDirection(store *stagelabels.Store, fullRepo string, number int, churn github.IssueChurn) github.IssueChurn {
+	rec, _ := store.Get(stagelabels.Key(fullRepo, number))
+	return churn.Since(rec.StandingDirectionAt())
 }
 
 // issueClaimCommit adapts the ledger to the GitHub client's pre-write atomic

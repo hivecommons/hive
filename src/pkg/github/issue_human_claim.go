@@ -28,6 +28,17 @@ const humanClaimCacheTTL = time.Minute
 // is reused.
 const maintainerPermissionTTL = 10 * time.Minute
 
+// humanSelfAssignmentTTL bounds how long a login's SELF-assignment holds the
+// issue against a relay working under that same login
+// (hivecommons/hive#26367): the owner's sessions and the owner's relays share
+// one login, so the login alone cannot tell the owner's claim from the
+// relay's work. A self-assignment is the person claiming, and it binds every
+// other worker — but only for a bounded time, because an assignment is
+// standing state the owner may never clear, unlike a ledger claim that lapses
+// on its own. It matches the ledger's maximum (claims.DefaultMaxTTL): no
+// claim holds an issue longer unrenewed.
+const humanSelfAssignmentTTL = 24 * time.Hour
+
 // Via phrases of claims.HumanClaimReason. An assignment renders through
 // claims.HumanClaimAssignedReason so the reason names the assignee too.
 const (
@@ -106,15 +117,20 @@ type ownerUnclaimCacheEntry struct {
 // repository, never from a bot or the hive's own App:
 //   - an assignee the person assigned (the assigner is a maintainer; an
 //     assignee who is the contributor holder is the maintainer handing the
-//     issue to that contributor, not a claim against them);
+//     issue to that contributor, not a claim against them — unless the
+//     assignee assigned themself, which is that person claiming: the owner's
+//     sessions and the owner's relays share one login, so a self-assignment
+//     binds a relay under that login too, for humanSelfAssignmentTTL
+//     (hivecommons/hive#26367));
 //   - a `/claim` (or plain "Claimed...") comment from an OWNER, MEMBER or
 //     COLLABORATOR, not later withdrawn by `/unclaim`;
 //   - `hive/claimed-by-human` applied by hand rather than by the hive.
 //
 // holder is the contributor login whose claim is being checked ("" for a
 // fresh claim by anyone): that login's own assignment or comment never
-// counts against it. An open issue only; a closed issue holds nothing.
-// A lookup error is returned so the caller keeps the claim it has.
+// counts against it, except the self-assignment above. An open issue only;
+// a closed issue holds nothing. A lookup error is returned so the caller
+// keeps the claim it has.
 func (c *Client) IssueHumanClaimReason(ctx context.Context, repo string, number int, holder string) (string, error) {
 	hc, err := c.IssueHumanClaim(ctx, repo, number, holder)
 	return hc.Reason, err
@@ -138,9 +154,10 @@ const humanClaimSessionKeySuffix = "|session"
 // owner's own login, "that login's own signal never counts against it" let a
 // scanner take the issue the owner had just claimed by hand: the owner and the
 // session are one login, so every signal the owner made was read as the
-// session's own. The forge cannot tell the two apart for an assignment or a
-// comment, so those keep their meaning. Two signals are explicit and are never
-// the session's own, whoever's login it runs under:
+// session's own. A self-assignment holds the session for a bounded time
+// (humanSelfAssignmentTTL, hivecommons/hive#26367) and a comment, which the
+// forge cannot tell from the session's, does not. Two signals are explicit and
+// are never the session's own, whoever's login it runs under:
 //   - `hive/claimed-by-human` applied by hand by a person with write access
 //     (a session's claim is labelled by the hive's App, never by hand);
 //   - a person's claim in the ledger (the dashboard, `hivectl claim`, or a
@@ -352,11 +369,15 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		return HumanClaim{}, nil
 	}
 	holder = strings.TrimSpace(holder)
-	// Issue order, so the same issue always names the same assignee.
+	// Issue order, so the same issue always names the same assignee. The
+	// holder's own login stays in the list: a self-assignment by that login
+	// is the person claiming, and it binds a relay working under the same
+	// login (hivecommons/hive#26367) — the loop below decides which
+	// assignments of it count.
 	var assignees []string
 	wanted := map[string]bool{}
 	for _, login := range extractAssignees(issue.Assignees) {
-		if login = strings.TrimSpace(login); login != "" && !strings.EqualFold(login, holder) && !c.isBotLogin(login) && !wanted[strings.ToLower(login)] {
+		if login = strings.TrimSpace(login); login != "" && !c.isBotLogin(login) && !wanted[strings.ToLower(login)] {
 			assignees = append(assignees, login)
 			wanted[strings.ToLower(login)] = true
 		}
@@ -367,9 +388,29 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 	if err != nil {
 		return HumanClaim{}, err
 	}
+	now := time.Now()
 	for _, login := range assignees {
 		ev := actors.assigned[strings.ToLower(login)]
-		if ev.actor == "" || strings.EqualFold(ev.actor, holder) || c.isBotLogin(ev.actor) {
+		if ev.actor == "" || c.isBotLogin(ev.actor) {
+			continue
+		}
+		if strings.EqualFold(login, holder) {
+			// The holder's own login is the assignee. Assigned by someone
+			// else, it is a maintainer handing the issue to this holder, not
+			// a claim against them. Self-assigned, it is that person
+			// claiming — and a relay under the same login is another worker,
+			// so it holds (hivecommons/hive#26367), but only for a bounded
+			// time: an assignment is standing state the owner may never
+			// clear, unlike a ledger claim that lapses. An undated event
+			// (an abbreviated timeline) counts, as undated assignments
+			// always have.
+			if !strings.EqualFold(ev.actor, login) {
+				continue
+			}
+			if !ev.at.IsZero() && now.Sub(ev.at) > humanSelfAssignmentTTL {
+				continue
+			}
+		} else if strings.EqualFold(ev.actor, holder) {
 			continue
 		}
 		ok, err := c.isMaintainerLogin(ctx, owner, name, ev.actor)

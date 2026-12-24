@@ -507,6 +507,33 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	// On an issue whose row asks "the hive verified this is done, close
+	// it?", Approve is the yes to that question. The labels are read from
+	// GitHub: the row's own can be as stale as its question, and an issue
+	// whose verified-done label is already gone keeps Approve on the
+	// ordinary path.
+	if itemType == "issue" && decision == repoItemDecisionApprove {
+		issue, resp, err := gh.GoGitHub().Issues.Get(ctx, owner, repoName, number)
+		if err != nil {
+			// The same not-found answer the close-issue branch below gives:
+			// an operator clicking Approve on a just-deleted issue reads
+			// "issue not found", not a bad gateway.
+			if resp != nil && resp.StatusCode == http.StatusNotFound {
+				jsonError(w, "issue not found", http.StatusNotFound)
+				return
+			}
+			jsonError(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		labels := make([]string, 0, len(issue.Labels))
+		for _, l := range issue.Labels {
+			labels = append(labels, l.GetName())
+		}
+		if s.delegatedVerifiedDoneAsk(repoFull, number, labels) {
+			decision = repoItemDecisionCloseIssue
+		}
+	}
+
 	switch decision {
 	case repoItemDecisionApprove, repoItemDecisionDirection:
 		if decision == repoItemDecisionDirection && comment == "" {

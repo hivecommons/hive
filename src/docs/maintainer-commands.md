@@ -47,20 +47,20 @@ https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md
 
 A person's claim outranks the contributor lane. Any of these on an open issue, made by an owner or maintainer (a person with `write`, `maintain` or `admin` repository permission, never a bot or the hive's own App), counts as a human claim ([#18899](https://github.com/hivecommons/hive/issues/18899), child of [#18890](https://github.com/hivecommons/hive/issues/18890)):
 
-- **Assigning the issue.** This is what an operator's dispatcher does: `gh issue edit --add-assignee` plus a plain "Claimed; fix in progress." comment. The assignment is the claim; the comment is courtesy. The assignee holds the claim. An assignee who is the contributor holding the lease is not a claim against that contributor (a maintainer handing the issue to them), which includes an agent session that runs under your own login: see [When your agents run under your own login](#when-your-agents-run-under-your-own-login).
+- **Assigning the issue.** This is what an operator's dispatcher does: `gh issue edit --add-assignee` plus a plain "Claimed; fix in progress." comment. The assignment is the claim; the comment is courtesy. The assignee holds the claim. An assignee who is the contributor holding the lease is not a claim against that contributor when someone else assigned them (a maintainer handing the issue to them); an assignee who assigned themself is that person claiming, and because the owner's sessions and the owner's relays share one login, it holds a relay working under that login too — for 24 hours, after which the issue is work for a relay under that login again; every other worker is still held by the assignment until the person unassigns ([#26367](https://github.com/hivecommons/hive/issues/26367)). See also [When your agents run under your own login](#when-your-agents-run-under-your-own-login).
 - **A `/claim` comment** (or a plain comment opening with "Claimed") from an `OWNER`, `MEMBER` or `COLLABORATOR`, until the same person comments `/unclaim`. The commenter holds the claim.
 - **Applying `hive/claimed-by-human` by hand.** The person who applied the label holds the claim. Only a person with `write`, `maintain` or `admin` permission counts: the hive reads who applied the label from the issue timeline, so a label from someone with triage rights only, from a bot, or from the hive's own App (the ledger speaking) is not a claim. On a hive with `governor.claims.enabled` on, the stage sweep records the label as the labeler's claim in the ledger, dated by the label, instead of removing it; the claim gate does the same when an agent or contributor asks first ([#25982](https://github.com/hivecommons/hive/issues/25982)). One application is one claim of `governor.claims.human_ttl_s` (default 4h) counted from when the label was applied: after that the claim has lapsed, the hive takes the label off and the issue is offerable again. Remove the label and apply it again to claim for another period. A label that is on the issue because the hive wrote it for an earlier claim cannot be "applied" again by hand (GitHub records no event); use the dashboard or `hivectl claim` there. Telling a hand-applied label from the hive's own needs the hive to run as a GitHub App; on a hive that authenticates with a personal token the label behaves as before this change.
 
 ### When your agents run under your own login
 
-On a hive whose Clanker agents (a contributor relay, a reviewer or scanner farm) authenticate as the owner's own GitHub login, the owner and those agent sessions are one login on the forge. An assignment or a claim comment made by that login cannot be told from the session's own, so, as for any contributor, they are not a claim against that login's sessions: assigning an issue to yourself does not keep your own agents off it. Two things do, whichever login the agent runs as ([#25982](https://github.com/hivecommons/hive/issues/25982)):
+On a hive whose Clanker agents (a contributor relay, a reviewer or scanner farm) authenticate as the owner's own GitHub login, the owner and those agent sessions are one login on the forge. Assigning the issue to yourself keeps your own agents off it for 24 hours ([#26367](https://github.com/hivecommons/hive/issues/26367)). A claim comment made by that login cannot be told from the session's own, so it is not a claim against that login's sessions. Two explicit claims hold an agent whichever login it runs as, and are yours to renew and release ([#25982](https://github.com/hivecommons/hive/issues/25982)):
 
 - **`hive/claimed-by-human` applied by hand**, as above. An agent session's claim is labelled by the hive's App, never by hand, so a hand-applied label is always a person's.
 - **A claim made in the ledger as a person**: the dashboard, or `hivectl claim owner/repo#N`. An agent session's own claim is a contributor or agent claim recorded against its instance (`login` plus the relay's profile id and session), never a human claim.
 
 While either stands, no agent lane is offered the issue (its withheld row carries the reason `human_claim` and names the holder), an agent's claim of it is refused (`human claim: hive/claimed-by-human label by <login>` or `human claim: claimed in the ledger by <login>`), and a claim on the role-work lane answers `not_in_lane` with `withheld_reason: human_claim`. For every other login nothing changes: your assignment still refuses another contributor, and another maintainer's assignment still refuses your sessions.
 
-To release a person's claim, do one of these; the issue is offerable again at once, or on the next stage sweep for the label:
+To release a person's claim, do one of these, and unassign yourself if you had also assigned the issue; the issue is offerable again at once, or on the next stage sweep for the label:
 
 - remove `hive/claimed-by-human` by hand. The holder's removal releases the claim (release reason `hive/claimed-by-human label removed by <login>`); a hive owner's removal releases anyone's claim as an owner override. Anyone else's removal is ignored, like their `/unclaim`. This needs `governor.claims.label` on and the hive running as a GitHub App.
 - release it from the dashboard (the Activity monitor row's **Release claim…**) or with `hivectl unclaim`.
@@ -231,7 +231,20 @@ otherwise rest ([#25980](https://github.com/hivecommons/hive/issues/25980)):
   `no_work_needed` verdict recorded before the direction, a merged pull
   request (or a verified verdict citing one) older than the direction no
   longer withhold it, and the "too many pull requests on one issue" hold
-  counts only the pull requests opened after the direction.
+  counts only the pull requests opened after the direction;
+- `hive/partially-addressed` no longer keeps it off the issue lane: the
+  direction says what to do with the remainder.
+
+**Approve** and **Let hive decide** (when the hive approves) on a row that
+asks for a decision without a parking label are recorded as a direction in the
+same way, so both release the issue. The row stops asking as soon as the
+decision is recorded, and asks again only when something newer raises the
+question: a pull request opened after it, a later park, or a later verdict.
+When the pending question is whether to close an issue the hive verified as
+done, both close it as completed. The lit step on the row says what came of
+the click — one of "released to agents", "decided, still held: \<the hold\>",
+"hive is deciding", "decision not applied", "owner must decide", or "owner
+must choose an option".
 
 The direction is spent once something newer than it covers the issue: a pull
 request opened after the direction (open or merged), or a `no_work_needed`

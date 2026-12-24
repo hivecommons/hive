@@ -117,6 +117,9 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 			return err
 		}
 		defer func() { tookOver, stillWaiting = st.Owner.Number, len(st.Waiting) }()
+		// Before the caller's own ticket is looked up: one that lapsed while
+		// it waited is renewed here, not dropped at the moment of its turn.
+		c.dropExpiredPreparationTickets(st, now)
 		if _, holds := st.front(number); holds {
 			return nil // kept through the pending checks and review of its own refresh
 		}
@@ -183,7 +186,7 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 				if why == "" && live.GetHead().GetSHA() != next.Head {
 					why = "head-changed-before-preparation"
 				}
-				if why != "" || (!next.Yielded && now.Sub(next.Since) >= c.preparationWindow()) {
+				if why != "" || c.preparationTicketExpired(next, now) {
 					if next.Yielded && why == "head-changed-before-preparation" {
 						// The head its refresh finished on is gone: a push owes CI
 						// and review again. It rejoins when its lane finds it
