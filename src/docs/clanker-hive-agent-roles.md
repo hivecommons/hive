@@ -2555,8 +2555,15 @@ the mode (`policies: {produces: 2h}`, or `pause`), not by shrinking the cap.
 A relay holding a producer role is paced by the same decision. When the role
 is not due, a request for work is answered `task_unavailable` with reason
 `governor_cadence` or `governor_paused` and the same sentence the producer
-check gives; a fix is not pushed to it either. One task handed to the relay
-is one turn: the role's cadence clock restarts when a task actually goes out,
+check gives; a fix is not pushed to it either. A producer role with no work
+lane (`redteam`, `strategist`) never reaches the cadence gate: since
+[#26207](https://github.com/hivecommons/hive/issues/26207) such a relay is
+answered `task_unavailable` with reason `agent_role_no_work_lane` ("nothing
+due") on every `ready`, before selection, and is handed no fix either — see
+[Queue categories and mode policies](agent-configuration.md#queue-categories-and-mode-policies)
+for the class and its `queue_effect: resolves` opt-out. One task handed
+to the relay is one turn: the role's cadence clock restarts when a task
+actually goes out,
 so asking against an empty queue never spends a turn. A task the relay already
 holds is not revoked. The turn is closed when the relay reports the task
 complete or failed.

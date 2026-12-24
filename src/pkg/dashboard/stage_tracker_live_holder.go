@@ -150,11 +150,15 @@ func stageTrackerLiveRosterHolderFor(status *StatusPayload, repo string, number 
 			if externalWorkerPresenceTerminalStates[strings.ToLower(strings.TrimSpace(item.State))] {
 				continue
 			}
-			return &StageTrackerLiveHolder{
+			out := &StageTrackerLiveHolder{
 				Login: a.Login, Role: a.Role, Instance: a.Instance,
 				Kind: item.Kind, State: item.State,
 				Source: stageTrackerLiveHolderRosterSource,
 			}
+			if at, err := time.Parse(time.RFC3339, nonEmpty(item.ClaimedAt, item.Since)); err == nil {
+				out.Since = &at
+			}
+			return out
 		}
 	}
 	return nil

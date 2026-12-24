@@ -620,6 +620,66 @@ func TestRoleCoverage_RepoUnmintableBehavesLikeNoMatchingWork(t *testing.T) {
 	}
 }
 
+// agent_role_no_work_lane is what a producer role with no work lane is
+// answered on every ready (#26207): nothing is ever due, so the relay is
+// idle in the coverage sense. It must drop cover after the window like
+// no_matching_work — before #26207 such a relay was told no_matching_work
+// (after a full board scan) or handed fix work, and a relay the hub will
+// never hand anything must not keep a contributor_first lane covered while
+// the resident agent waits.
+func TestRoleCoverage_ProducerWithoutLaneIsIdleForCoverage(t *testing.T) {
+	hub, s, relay, sess, read := noWorkRelay(t)
+	cfg := s.deps.Config
+	if cfg.Agents == nil {
+		cfg.Agents = map[string]config.AgentConfig{}
+	}
+	cfg.Agents["redteam"] = config.AgentConfig{Enabled: true}
+	cfg.Hub.ClankerAgentRoles = []string{"redteam"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "redteam"}}
+	relay.mu.Lock()
+	relay.role = "redteam"
+	relay.assignedRole = "redteam"
+	relay.clankerAgent = true
+	relay.profile.TrustTier = "trusted"
+	relay.mu.Unlock()
+	redteamAlice := map[string]governor.ContributorCoverage{"redteam": {Contributors: []string{"alice"}}}
+
+	if f := sendReady(t, sess, read); f["type"] != "task_unavailable" || f["reason"] != taskUnavailableRoleNoLane {
+		t.Fatalf("setup: expected task_unavailable/%s, got %v", taskUnavailableRoleNoLane, f)
+	}
+	since := idleSince(relay)
+	if since.IsZero() {
+		t.Fatalf("the %s answer must start an idle run on the connection", taskUnavailableRoleNoLane)
+	}
+	if f := sendReady(t, sess, read); f["reason"] != taskUnavailableRoleNoLane {
+		t.Fatalf("setup: ready 2 answered %v, want %s", f, taskUnavailableRoleNoLane)
+	}
+	if got := idleSince(relay); !got.Equal(since) {
+		t.Fatalf("consecutive %s answers must extend one run: since moved %v -> %v", taskUnavailableRoleNoLane, since, got)
+	}
+	if got := coverageAt(hub, relay, since.Add(30*time.Second)); !reflect.DeepEqual(got, redteamAlice) {
+		t.Fatalf("inside the window: RoleCoverage = %+v, want %+v", got, redteamAlice)
+	}
+	if got := coverageAt(hub, relay, since.Add(coverageNoWorkWindow)); got != nil {
+		t.Fatalf("producer without a lane counted as cover past the window: RoleCoverage = %+v, want nil", got)
+	}
+
+	// The answer continues a no_matching_work run instead of starting a new
+	// one, and vice versa: both mean the relay was handed nothing.
+	relay.mu.Lock()
+	relay.noteIdleReasonLocked(taskUnavailableNoMatchingWork, since.Add(90*time.Second))
+	fired := relay.noWorkForWindowLocked(since.Add(90 * time.Second).Add(coverageNoWorkWindow))
+	sinceAfter := relay.lastIdleReasonSince
+	relay.mu.Unlock()
+	if !sinceAfter.Equal(since) {
+		t.Fatalf("no_matching_work after %s must continue the run: since moved %v -> %v",
+			taskUnavailableRoleNoLane, since, sinceAfter)
+	}
+	if !fired {
+		t.Fatal("a continued run must still fire the no-work window")
+	}
+}
+
 // A different answer ends the no-work run: a relay refused for another reason
 // is judged by that reason's own rule, not by this window.
 func TestRoleCoverage_OtherIdleReasonEndsNoWorkRun(t *testing.T) {
