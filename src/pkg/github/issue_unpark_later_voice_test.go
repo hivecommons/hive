@@ -283,6 +283,18 @@ func TestUnparkMenuLaterVoiceRecommendationIsPhraseAnchored(t *testing.T) {
 	if m := c.unparkMenuFor(agreeing, menuTestHiveUser, []*gh.IssueComment{review}); m.laterVoice != nil && m.laterVoice.differs {
 		t.Fatalf("a comment recommending the park's own option must not be flagged, got %+v", m.laterVoice)
 	}
+	// Naming the dismissed option by word keeps the phrase anchoring: the
+	// option-word letter before "recommend" is the option being dismissed,
+	// not the recommendation.
+	byWord := writeComment("alice", "COLLABORATOR", "Option A no longer works, so I recommend B.")
+	m = c.unparkMenuFor(body, menuTestHiveUser, []*gh.IssueComment{byWord})
+	if m.laterVoice == nil || !m.laterVoice.differs || m.laterVoice.recommended != "B" {
+		t.Fatalf("later voice = %+v, want a differing recommendation of B", m.laterVoice)
+	}
+	notice = renderUnparkNotice(m)
+	if !strings.Contains(notice, "recommends option B, while the park text recommends option A") {
+		t.Fatalf("notice must name B, not the dismissed option A:\n%s", notice)
+	}
 }
 
 // A write-access comment posted before the hive comment a numbered park's

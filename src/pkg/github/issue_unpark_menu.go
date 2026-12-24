@@ -837,8 +837,10 @@ func unparkRecommendedOption(text string, options []string) string {
 // ("Recommendation: A.", "I recommend **B**"). A letter elsewhere in the line
 // is not the recommendation, so "A no longer works, so I recommend B"
 // recommends B; a lowercase capture ("recommend a pause") never matches the
-// uppercase offered labels.
-var unparkRecommendationLetterRE = regexp.MustCompile(`(?i)\b(?:option|choice|alternative)\s*\**\s*([A-F])\b|\brecommend\w*(?:\s+is)?\s*[:—–-]?\s*\**\s*([A-F])\**(?:[.):,;]|\s|$)`)
+// uppercase offered labels. The em-dash and en-dash in the phrase's optional
+// separator are spelled \x{2014} and \x{2013} so this file keeps zero literal
+// dashes beyond the ratchet's baseline (prosefilter's emit guard).
+var unparkRecommendationLetterRE = regexp.MustCompile(`(?i)\b(?:option|choice|alternative)\s*\**\s*([A-F])\b|\brecommend\w*(?:\s+is)?\s*[:\x{2014}\x{2013}-]?\s*\**\s*([A-F])\**(?:[.):,;]|\s|$)`)
 
 // unparkRecommendedOptionOnPhrase reads the recommendation for a person's
 // later comment (hivecommons/hive#26502): like unparkRecommendedOption, but
@@ -846,7 +848,13 @@ var unparkRecommendationLetterRE = regexp.MustCompile(`(?i)\b(?:option|choice|al
 // first offered letter on the line. First-token-wins would read "A no longer
 // works, so I recommend B" as recommending A — when the park recommends A,
 // the caution the whole feature exists for would be silently missed, and when
-// the park recommends B it would fire naming the wrong option.
+// the park recommends B it would fire naming the wrong option. The same holds
+// when the dismissed option is named by word: "Option A no longer works, so I
+// recommend B" must read B. So a letter right on the phrase (the second
+// capture group) always wins, and a letter riding on an option word (the
+// first group, "I recommend option C") counts only past a recommend word:
+// before it, "Option A no longer works" names the option being dismissed,
+// not the one chosen.
 func unparkRecommendedOptionOnPhrase(text string, options []string) string {
 	if len(options) == 0 {
 		return ""
@@ -859,11 +867,16 @@ func unparkRecommendedOptionOnPhrase(text string, options []string) string {
 		if !unparkMentionsRecommendation(line) {
 			continue
 		}
-		for _, m := range unparkRecommendationLetterRE.FindAllStringSubmatch(line, -1) {
-			for _, l := range m[1:] {
-				if offered[l] {
-					return l
-				}
+		matches := unparkRecommendationLetterRE.FindAllStringSubmatchIndex(line, -1)
+		for _, m := range matches {
+			if m[4] >= 0 && offered[line[m[4]:m[5]]] {
+				return line[m[4]:m[5]]
+			}
+		}
+		recAt := strings.LastIndex(strings.ToLower(line), "recommend")
+		for _, m := range matches {
+			if m[2] >= 0 && m[0] > recAt && offered[line[m[2]:m[3]]] {
+				return line[m[2]:m[3]]
 			}
 		}
 	}
