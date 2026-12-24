@@ -2143,6 +2143,9 @@ taken and when a verdict arrives, so what the list missed is refused there.
   offered to a relay for review.
 - Fixing lanes (scanner rework, `ci_queue`, the fix queue): the existing
   one-fixer rule covers the adjudication lane in both directions.
+- The listing follows the same rules: a pull request a fixer or a reviewer holds
+  is withheld as `in_flight` with its holder and does not count in
+  `offerable_total`. It is offered again once that work ends without a new head.
 
 **Delivering the verdict.** The verdict is delivered with the release, by the
 hive, not by the worker:

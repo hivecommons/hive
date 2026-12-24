@@ -203,6 +203,7 @@ func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (i
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
+	offerable, withheld = s.adjudicationClaimable(offerable, withheld)
 	claimRecords := s.clankerLaneClaims().claimRecords(role)
 	items = []clankerRoleWorkItem{}
 	for _, row := range offerable {
@@ -243,6 +244,7 @@ func (s *Server) adjudicationLaneDemand(now time.Time) int {
 	if err != nil {
 		return 0
 	}
+	offerable, _ = s.adjudicationClaimable(offerable, nil)
 	return len(offerable)
 }
 
