@@ -1,0 +1,1 @@
+- Activity Monitor: a Claimed row shows who holds the issue and for how long, with a green dot or pause bars for whether anything is moving, and **Release claim** in its **⋯** menu for a hive owner or the person who holds it ([#26716](https://github.com/hivecommons/hive/issues/26716)).
