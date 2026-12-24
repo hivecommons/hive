@@ -2129,9 +2129,10 @@ func (s *Server) clankerIssueLaneItems(role string) ([]clankerRoleWorkItem, []cl
 // the role's band reports role_mismatch.
 //
 // The standing labels run before the ladder on purpose: the lane names them
-// by the label the operator sees (blocked, needs_human, meta_tracker) rather
-// than the ladder's gate codes (workflow_blocked, human_only, umbrella), so a
-// standing-label row reads the same whichever band it is in. The claim path applies the same check
+// by the label the operator sees (blocked, needs_human, meta_tracker,
+// partially_addressed) rather than the ladder's gate codes (workflow_blocked,
+// human_only, umbrella), so a standing-label row reads the same whichever
+// band it is in. The claim path applies the same check
 // (admissionLadder.issueOffer), so listing and claim
 // agree.
 func (s *Server) classifyIssueLaneCandidate(
