@@ -20,7 +20,6 @@ import (
 
 	"github.com/emersion/go-smtp"
 
-	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/mailin/wire"
 )
 
@@ -156,27 +155,61 @@ func TestRunEndToEnd(t *testing.T) {
 	got := make(chan wire.Delivery, 1)
 	hub := fakeHubServer(t, []string{testHost}, nil, got)
 	cert, key := writeCert(t, t.TempDir(), "mx.test")
-	cfg, err := ConfigFromEnv(envOf(map[string]string{
-		EnvHubURL: hub.URL, EnvHubTokenFile: tokenFile(t, "s3cret"),
-		EnvListen: freeAddr(t), EnvHealthListen: freeAddr(t), EnvTLSCert: cert, EnvTLSKey: key,
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Resolver = &fakeResolver{txt: map[string][]string{"example.com": {"v=spf1 ip4:127.0.0.1 -all"}}}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- Run(ctx, cfg, slog.New(slog.DiscardHandler)) }()
-
-	ready := func() bool {
-		resp, err := http.Get("http://" + cfg.HealthListen + "/readyz")
+	// freeAddr releases its port before Run binds it, so another process can
+	// take it in between; when Run exits early on a bind error, retry on fresh
+	// addresses instead of flaking (same as TestRunNotReadyAndErrors, #19966).
+	var (
+		cfg    Config
+		ctx    context.Context
+		cancel context.CancelFunc
+		done   chan error
+	)
+	for attempt := 0; ; attempt++ {
+		var err error
+		cfg, err = ConfigFromEnv(envOf(map[string]string{
+			EnvHubURL: hub.URL, EnvHubTokenFile: tokenFile(t, "s3cret"),
+			EnvListen: freeAddr(t), EnvHealthListen: freeAddr(t), EnvTLSCert: cert, EnvTLSKey: key,
+		}))
 		if err != nil {
-			return false
+			t.Fatal(err)
 		}
-		_ = resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
+		cfg.Resolver = &fakeResolver{txt: map[string][]string{"example.com": {"v=spf1 ip4:127.0.0.1 -all"}}}
+		ctx, cancel = context.WithCancel(context.Background())
+		done = make(chan error, 1)
+		go func() { done <- Run(ctx, cfg, slog.New(slog.DiscardHandler)) }()
+
+		deadline := time.Now().Add(10 * time.Second)
+		early := false
+		ready := false
+		for !ready && !early {
+			resp, err := http.Get("http://" + cfg.HealthListen + "/readyz")
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					ready = true
+					break
+				}
+			}
+			select {
+			case runErr := <-done:
+				if runErr == nil || attempt >= 4 {
+					cancel()
+					t.Fatalf("run exited before the health endpoint came up: %v", runErr)
+				}
+				early = true
+			case <-time.After(10 * time.Millisecond):
+			}
+			if time.Now().After(deadline) {
+				cancel()
+				t.Fatal("hive-mx ready (condition not met within 10s)")
+			}
+		}
+		if early {
+			cancel()
+			continue
+		}
+		break
 	}
-	testutil.Eventually(t, 10*time.Second, ready, "hive-mx ready")
 	resp, err := http.Get("http://" + cfg.HealthListen + "/healthz")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz %v", err)

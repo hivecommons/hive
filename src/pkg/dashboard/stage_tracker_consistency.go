@@ -105,6 +105,10 @@ var (
 	simpleCodePushed = []string{"pushed", codeStateFixPushed, "waiting_ci"}
 )
 
+// stageTrackerPRGroupMin is how many issues one pull request covers before the
+// Simple view groups them (STAGE_TRACKER_PR_GROUP_MIN in tracker-pr-group.js).
+const stageTrackerPRGroupMin = 2
+
 // StageTrackerSimple is a row's resolved state: the Simple view renders from
 // it and derives nothing itself.
 type StageTrackerSimple struct {
@@ -137,6 +141,10 @@ type StageTrackerSimple struct {
 	nextStep *trackerNextStep
 	// PR is, on an issue, the covering pull request this state is.
 	PR int `json:"pr,omitempty"`
+	// Own is true when the decision or the marker is the issue's, not PR's:
+	// its own hold, or, where PR covers other issues too, its own question or
+	// blocker (stageTrackerKeepOwnAsks).
+	Own bool `json:"own,omitempty"`
 }
 
 // StageTrackerConsistency counts the contradictions one build resolved, over
@@ -200,11 +208,14 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		conflicts[i], held[i] = rules, simple.Marker == simpleMarkerHold
 	}
+	own := map[int]StageTrackerSimple{}
 	for i := range resp.Items {
 		if it := &resp.Items[i]; it.Kind == "issue" {
+			own[i] = *it.Simple
 			stageTrackerRidePR(it, func(number int) *StageTrackerItem { return prs[key(it.Repo, number)] })
 		}
 	}
+	stageTrackerKeepOwnAsks(resp.Items, own)
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)
@@ -278,7 +289,7 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 		return
 	}
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
-		lead.NeedsDecision, lead.Marker, lead.Why, lead.Fact = false, simpleMarkerHold, own.Why, simpleFactHold
+		lead.NeedsDecision, lead.Marker, lead.Why, lead.Fact, lead.Own = false, simpleMarkerHold, own.Why, simpleFactHold, true
 	}
 	it.Simple = lead
 	if leadWork != nil {
@@ -286,9 +297,46 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 	}
 }
 
+// stageTrackerKeepOwnAsks gives an issue back what it asks for itself. The
+// Simple view draws the issues fixed by one pull request as short lines under
+// that pull request, whose state is on the line above them, so a line is free
+// to say that this issue waits on a person, or is blocked, for a reason of its
+// own. An issue alone on its pull request has one row and keeps that state.
+// own is each issue's state, by index in items, before it rode anything.
+func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerSimple) {
+	type covering struct {
+		repo string
+		pr   int
+	}
+	riders := map[covering]int{}
+	for i := range own {
+		riders[covering{items[i].Repo, items[i].Simple.PR}]++
+	}
+	for i, mine := range own {
+		it := &items[i]
+		s := it.Simple
+		if s.PR == 0 || s.Own || riders[covering{it.Repo, s.PR}] < stageTrackerPRGroupMin {
+			continue
+		}
+		// Blocked on the pull request that fixes it is not a second wait.
+		blocked := mine.Marker == simpleMarkerBlocked && (it.BlockedOnPR == nil || it.BlockedOnPR.Number != s.PR || !strings.EqualFold(it.BlockedOnPR.Repo, it.Repo))
+		if !mine.NeedsDecision && !blocked {
+			continue
+		}
+		kept := *s
+		kept.NeedsDecision, kept.Marker, kept.Why, kept.Approve = mine.NeedsDecision, mine.Marker, mine.Why, mine.Approve
+		kept.Blocked = mine.Blocked
+		if mine.Blocked {
+			kept.Fact = mine.Fact
+		}
+		kept.Answer, kept.Actions, kept.nextStep, kept.Own = mine.Answer, mine.Actions, mine.nextStep, true
+		it.Simple = &kept
+	}
+}
+
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
-// follow the resolved rows. An issue riding its PR is never added: the PR's
-// own row carries the wait.
+// follow the resolved rows. An issue riding its PR is added only for a question
+// of its own: the PR's own row carries the PR's wait.
 func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 	waits := map[string]bool{}
 	id := func(kind, repo string, number int) string { return kind + "|" + repo + "#" + strconv.Itoa(number) }
@@ -307,7 +355,7 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 		case !it.Simple.NeedsDecision:
 			it.WaitingOnYou, it.WaitKind = false, ""
 			drop[own] = true
-		case it.Simple.PR == 0:
+		case it.Simple.PR == 0 || it.Simple.Own:
 			if !it.WaitingOnYou {
 				it.WaitingOnYou, it.WaitKind = true, waitKindOther
 			}

@@ -3419,9 +3419,13 @@
       const nodes = Array.from(el.querySelectorAll('[data-ham-key], [data-ham-sub-key]'));
       for (const n of nodes) {
         const key = n.getAttribute('data-ham-sub-key') || n.getAttribute('data-ham-key');
-        const cap = want[key];
         stageTrackerLeadBusySync(n.querySelector(':scope > .ham-row-head .ham-lead-act[data-ham-act]'), busy[key] ? busy[key].busy : '', busy[key] ? busy[key].caption : '');
-        const strip = n.querySelector(':scope > .ham-strip-row');
+        // An issue drawn under its pull request has no strip: its caption stands
+        // beside its title, unless it is the pull request's and so on that strip.
+        const inGroup = n.classList.contains('ham-pr-group-issue');
+        const strip = n.querySelector(inGroup ? ':scope > .ham-row-head > .ham-pr-group-marks' : ':scope > .ham-strip-row');
+        const over = inGroup && n.getAttribute('data-ham-own') === null && n.parentNode.parentNode;
+        const cap = over && want[over.getAttribute('data-ham-key')] ? '' : want[key];
         // The caption lives inside the lit chevron (the pill), never as a
         // separate element beside the ✓ badge (#15126); a row without a
         // lit chevron (a cap-only strip) falls back to the strip row.

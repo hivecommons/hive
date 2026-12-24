@@ -900,13 +900,19 @@
       }
       const initial = !Object.keys(old).length && !leaving;
       const diff = stageTrackerRowSetDiff(Object.keys(old), rows.map(r => r.key));
+      // An issue that joined or left a pull request group (r.subs,
+      // tracker-pr-group.js) is still on the board: nothing arrived or left.
+      const subsOf = n => (typeof n.querySelectorAll === 'function' ? Array.from(n.querySelectorAll('.ham-pr-group-issue')) : []).map(s => s.getAttribute('data-ham-sub-key'));
+      const nowDrawn = new Set(rows.flatMap(r => [r.key].concat(r.subs || [])));
+      const wasDrawn = new Set(Object.keys(old).flatMap(k => [k].concat(subsOf(old[k]))));
+      const regrouped = (key, subs, other) => other.has(key) || subs.some(k => other.has(k));
       const entering = diff.added.length, exiting = diff.removed.length;
       const animate = !initial && !opts.suppress && stageTrackerRowMotionOn(opts.effect, opts.hidden, entering + exiting);
       const out = { kept: 0, replaced: 0, entered: 0, exited: 0, deferred: 0 };
       // Departures first, so a departing row holds its place while the rows
       // below it are laid out around it.
       for (const k of diff.removed) {
-        if (k === STAGE_TRACKER_HEADER_KEY) { old[k].remove(); }
+        if (k === STAGE_TRACKER_HEADER_KEY || regrouped(k, subsOf(old[k]), nowDrawn)) { old[k].remove(); }
         else stageTrackerRowExit(old[k], animate, reduced);
         out.exited++;
       }
@@ -930,7 +936,7 @@
         if (prev && !moved && stageTrackerRowAnimating(prev)) { place(prev); out.deferred++; continue; }
         const node = stageTrackerRowNode(r.key, r.html);
         if (prev) { el.replaceChild(node, prev); out.replaced++; }
-        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY) stageTrackerRowEnter(node, opts); }
+        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY && !regrouped(r.key, r.subs || [], wasDrawn)) stageTrackerRowEnter(node, opts); }
         place(node);
       }
       return out;

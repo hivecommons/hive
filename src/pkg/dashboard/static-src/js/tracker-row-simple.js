@@ -180,21 +180,37 @@
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
     }
+    // Pure: links, by number, to an issue's other open pull requests.
+    function stageTrackerSimpleOtherPRs(item, subject) {
+      return (Array.isArray(item.linked_prs) ? item.linked_prs : []).filter(lp => lp && Number(lp.number) !== Number(subject.number) && stageTrackerLinkedPROpen(lp, item))
+        .map(lp => stageTrackerPRRef(lp.number, lp.url, lp.author_kind || '', lp.author, lp.title, lp.title || '', false));
+    }
     // Line 1: the issue on the left, its PR on the right. Line 2: the title.
     function stageTrackerSimpleHeadHtml(item, subject, ctx, chips) {
       const issue = item.kind === 'issue';
       const slot = issue ? { number: item.number, url: item.url, soft: !!item.claim_reference } : stageTrackerPRIssueSlot(item);
       const base = subject.kind === 'pr' ? subject : null;
-      const others = issue && base ? (Array.isArray(item.linked_prs) ? item.linked_prs : []).filter(lp => lp && Number(lp.number) !== Number(base.number) && stageTrackerLinkedPROpen(lp, item)) : [];
       const chip = (ctx.repoChips ? stageTrackerRepoChipHtml(item.repo, ctx) : '') + (base ? stageTrackerBasePillHtml(base.base_ref, base.number) : '');
       const icon = issue ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico');
       const number = Number(slot.number) || 0;
       const ref = number ? `<a class="ham-ref" href="${esc(slot.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>` : `<span class="ham-title ham-no-issue-t">${esc(slot.text || '')}</span>`;
       const refs = slot.soft ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
       const lead = `<div class="ham-head-main">${icon}${chip}${ref}${refs}</div>`;
-      const link = (pr, title) => stageTrackerPRRef(pr.number, pr.url, pr.author_kind || '', pr.author, pr.title, pr.title || '', title);
-      const links = base ? [link(base, issue)].concat(others.map(lp => link(lp, false))) : [];
+      const links = base ? [stageTrackerPRRef(base.number, base.url, base.author_kind || '', base.author, base.title, base.title || '', issue)].concat(issue ? stageTrackerSimpleOtherPRs(item, base) : []) : [];
       return stageTrackerHeadColsHtml(links, lead, chips, '', stageTrackerTitleHtml(item.title || ''));
+    }
+    // The chevrons and the age, once per row (or per pull request group).
+    function stageTrackerSimpleStripRowHtml(item, subject, state, train, key, open, nowMs) {
+      const age = stageTrackerSimpleAge(subject);
+      const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
+      const words = stageTrackerSimpleWords(state, subject, seated ? train.place : 0);
+      // Is somebody on it? Asked of PR in progress and of Review; the mark
+      // takes the column icon's place, so the words keep their room.
+      const review = state.stage === STAGE_TRACKER_SIMPLE_REVIEW;
+      const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR) && typeof stageTrackerWorkLine === 'function';
+      const parked = typeof stageTrackerParkedLine === 'function' ? stageTrackerParkedLine(Object.assign({}, subject, { simple: state, hold: item.hold || subject.hold })) : '';
+      const work = { line: parked || (worked ? stageTrackerWorkLine(item, nowMs, review) : ''), mark: worked ? stageTrackerWorkMarkHtml(item, nowMs, review) : '' };
+      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
     }
     function stageTrackerSimpleRowHtml(item, stages, ctx) {
       ctx = ctx || {};
@@ -203,22 +219,12 @@
       const state = stageTrackerSimpleState(item);
       const key = stageTrackerItemKey(item);
       const open = _stageTrackerSimpleExpanded.has(key);
-      const age = stageTrackerSimpleAge(subject);
-      const train = stageTrackerSimpleTrain(item, stages);
-      const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
-      const words = stageTrackerSimpleWords(state, subject, seated ? train.place : 0);
       const notes = stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       const prKeys = stageTrackerRowPRKeys(item);
-      // Is somebody on it? Asked of PR in progress and of Review; the mark
-      // takes the column icon's place, so the words keep their room.
-      const review = state.stage === STAGE_TRACKER_SIMPLE_REVIEW;
-      const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR) && typeof stageTrackerWorkLine === 'function';
-      const parked = typeof stageTrackerParkedLine === 'function' ? stageTrackerParkedLine(Object.assign({}, subject, { simple: state, hold: item.hold || subject.hold })) : '';
-      const work = { line: parked || (worked ? stageTrackerWorkLine(item, nowMs, review) : ''), mark: worked ? stageTrackerWorkMarkHtml(item, nowMs, review) : '' };
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
-        <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(subject, state) + notes)}</div>
-        <div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>
+        <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(state.own ? item : subject, state) + notes)}</div>
+        ${stageTrackerSimpleStripRowHtml(item, subject, state, stageTrackerSimpleTrain(item, stages), key, open, nowMs)}
         ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
       </div>`;
     }
@@ -265,14 +271,15 @@
     }
 
     // ---- actions and toasts ----
-    // Pure: what a Simple row's button acts on: the item the row speaks for.
+    // Pure: what a Simple row's button acts on: the item the row speaks for,
+    // or the issue itself when the question is its own (simple.own).
     // null when the click did not come from a row that asks for a decision,
     // so the Detailed view's own mapping stands.
     const STAGE_TRACKER_SIMPLE_VERBS = ['decide:approve', 'decide:direction', 'decide:queue-merge', 'decide:merge-now', 'decide:delegate', 'gate:confirm-sentinel'];
     function stageTrackerSimpleActionItems(items, id) {
       if (STAGE_TRACKER_SIMPLE_VERBS.indexOf(id) < 0 || !items.length || !stageTrackerSimpleOn()) return null;
       const rows = _stageTracker && _stageTracker.items;
-      return items.every(it => stageTrackerSimpleState(it).needs_decision) ? items.map(it => stageTrackerSimpleSubject(it, rows)) : null;
+      return items.every(it => stageTrackerSimpleState(it).needs_decision) ? items.map(it => stageTrackerSimpleState(it).own ? it : stageTrackerSimpleSubject(it, rows)) : null;
     }
     const STAGE_TRACKER_SIMPLE_UNREACHABLE = 'could not reach GitHub, try again';
     const STAGE_TRACKER_SIMPLE_FAILED = 'not done, try again';

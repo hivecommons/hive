@@ -30,7 +30,7 @@ func TestStageTrackerRepoGroupingWiring(t *testing.T) {
 		`repoChip: stageTrackerRepoChipSetting(), group: _stageTrackerGroup }));`,
 		`function stageTrackerRepoChipHtml(repo, ctx)`,
 		`function stageTrackerGroups(rows, opts)`,
-		`function stageTrackerGroupPage(groups, f)`,
+		`function stageTrackerGroupPage(groups, f, weightOf)`,
 		`function stageTrackerGroupHeaderHtml(g, stages, ctx)`,
 		`function hamRepoChip(repo)`,
 		`function hamGroupToggle(repo)`,
