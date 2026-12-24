@@ -226,7 +226,7 @@ test('Release claim is in the menu of a Claimed row, for those the endpoint lets
   assert.equal(action(sam, owner, elsewhere).enabled, true, 'an owner keeps it where it was');
 });
 
-// Which of the two a browser shows is measured in stage_tracker_chevron_fit.test.mjs.
+// Which of the two a browser shows is measured in webstatic/testdata/tracker-chevron-fit.js.
 test('a chevron too narrow for its words has a short form that keeps the qualifier', () => {
   const short = (words, parked, live) => ctx.stageTrackerChevronShort(words, parked, live);
   for (const [words, want] of Object.entries({

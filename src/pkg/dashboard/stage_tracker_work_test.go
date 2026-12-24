@@ -138,6 +138,11 @@ func TestStageTrackerWorkOfAClaimedIssue(t *testing.T) {
 	}
 	s := &Server{}
 	s.stageTrackerApplyWork(items, nil, now)
+	reviewed := items[1]
+	reviewed.Claimant = &StageTrackerClaimant{Kind: claimantKindHiveAgent, Agent: "reviewer", Since: &since, Source: claimantSourceClaimComment}
+	if held := s.stageTrackerHoldersOf(reviewed, nil, nil); len(held) != 0 {
+		t.Errorf("a review agent counts as working on the issue: %+v", held)
+	}
 	underWay := items[0]
 	underWay.Stage = stagelabels.PRInProgress.Number()
 	if held := s.stageTrackerHoldersOf(underWay, nil, nil); len(held) != 0 {

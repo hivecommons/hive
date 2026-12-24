@@ -201,7 +201,9 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 	// until there is a pull request: an assignee is not somebody working on that.
 	if c := it.Claimant; c != nil && stageTrackerIssueWithoutPR(it) {
 		kind := map[string]string{claimantKindHiveAgent: workKindHive, claimantKindClanker: workKindClanker}[c.Kind]
-		add(nonEmpty(kind, workKindPerson), nonEmpty(c.Login, c.Agent), c.Since, false)
+		if kind != workKindHive || !reviews(c.Agent) {
+			add(nonEmpty(kind, workKindPerson), nonEmpty(c.Login, c.Agent), c.Since, false)
+		}
 	}
 	return out
 }
