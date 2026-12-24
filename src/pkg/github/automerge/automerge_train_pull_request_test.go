@@ -142,10 +142,10 @@ func (f *trainPRFake) ReadTrainPullRequest(ctx context.Context, repo string, num
 	if !ok {
 		return nil, fmt.Errorf("no such pull request #%d", number)
 	}
-	// A fresh read: the base tip moves with the fake's base, the head is
-	// whatever the branch holds, the state is the stored one.
+	// A fresh read: the head is whatever the branch holds, the state is the
+	// stored one. base.sha stays at the tip the pull request was opened on,
+	// as on GitHub.
 	out := *pr
-	out.Base = &gh.PullRequestBranch{Ref: pr.Base.Ref, SHA: gh.Ptr(f.baseTip)}
 	if sha, ok := f.branches[pr.GetHead().GetRef()]; ok {
 		out.Head = &gh.PullRequestBranch{Ref: pr.Head.Ref, SHA: gh.Ptr(sha)}
 	}

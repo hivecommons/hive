@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -225,6 +226,32 @@ type authorOwnedLaneVerdict struct {
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
+	v := s.reworkLaneVerdictOf(it, role, presence, claims)
+	if v.admitted {
+		if train, held := s.openTrainHold(it.Repo, it.Number); held {
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: openTrainHoldDetail(train)}
+		}
+	}
+	return v
+}
+
+// openTrainHold reports the open train pull request repo#number is, or is a
+// member of. A worker's push would void it, so neither is offered as rework
+// (hivecommons/hive#26761).
+func (s *Server) openTrainHold(repo string, number int) (int, bool) {
+	if s == nil || s.deps == nil || s.deps.GHClient == nil {
+		return 0, false
+	}
+	return s.deps.GHClient.TrainHold(s.canonicalLaneRepo(repo), number)
+}
+
+func openTrainHoldDetail(train int) string {
+	return "it lands through the open train pull request #" + strconv.Itoa(train) + ": a push now would throw that train's checks away"
+}
+
+// reworkLaneVerdictOf is authorOwnedReworkLaneVerdict before the open train
+// pull request's hold.
+func (s *Server) reworkLaneVerdictOf(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
 	if s.simpleWorkflow() {
 		return s.simpleReworkLaneVerdict(it, claims)
 	}
