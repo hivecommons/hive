@@ -490,7 +490,7 @@ func (c *Client) closeDoneTracker(ctx context.Context, in IssueStageInput, store
 	}
 	hash := trackerEvidenceHash(items)
 	done := trackerAllDone(items)
-	if !trackerSettled(key, now, hash, done, trackerAllDelivered(items)) {
+	if !trackerSettled(key, now, hash, done, trackerCovered(items, explicit, issue.GetBody())) {
 		return false
 	}
 	if by, kept := c.parentKeptOpenBy(ctx, owner, name, in.Number, logger); kept || by != "" {
