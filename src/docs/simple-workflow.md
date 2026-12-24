@@ -92,7 +92,7 @@ The umbrella rules of `hub.contribute_umbrella` also keep an issue back; see the
 - **The push credential.** A worker needs push access, its own or a key lent by `hub.contribute_fix_lent_push`. Nobody is handed an outside contributor's fork; the hive's adoption carries those.
 - **Work the hive itself has in hand:** its fixer on the head, a rebase it was handed, or a maintainer's rebase-then-merge.
 - **A decision for the owner.** An issue with two pull requests closed without merging, or two merged ones that were not marked as covering part of it (`issue_churn`), asks the owner to close it or give it back. `hive: churn-triaged` or a decision gives it back.
-- **A finished issue.** `hive/likely-done`, `hive/already-done` or `hive/verify-close` asks the owner to close it, unless a direction was given after the last merge.
+- **A finished issue.** On a partly done issue, `hive/likely-done`, `hive/already-done`, `hive/covered-by-pr` or `hive/verify-close` asks the owner to close it, unless a direction was given after the last merge.
 - **A pull request parked for your decision** (`stage/085-needs-decision`). While it waits for you its conflict or red check is not offered to a fixer; the row shows the question instead.
 - **Drafts**, and an issue flagged as a tracker or with open sub-issues, whose sub-issues are the work.
 - **A `blocked` label** on an issue, or on an issue an approved pull request links.

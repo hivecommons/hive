@@ -263,8 +263,11 @@ func (c IssueChurn) Since(at time.Time) IssueChurn {
 // the worker who finds nothing left says so. Only pull requests closed without
 // merging then count. An issue without the label keeps the whole count.
 func (c IssueChurn) WithoutPartialMerges(labels []string) IssueChurn {
-	if issueHasLabel(labels, PartiallyAddressedLabel) {
-		c.Merged = nil
+	for _, l := range labels {
+		// The bare spelling of the label counts, as on the offer path.
+		if l = strings.TrimSpace(l); strings.EqualFold(l[strings.LastIndexAny(l, "/:")+1:], "partially-addressed") {
+			c.Merged = nil
+		}
 	}
 	return c
 }

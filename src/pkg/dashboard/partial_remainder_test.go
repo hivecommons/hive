@@ -262,3 +262,53 @@ func TestWithheldRowNeverSaysItWaitsForTheScanner(t *testing.T) {
 		t.Fatalf("rule counted %d, want 1", n)
 	}
 }
+
+// A worker's blocked report names the blocker until it lapses or somebody
+// decides, in either workflow.
+func TestWorkerBlockedReportStands(t *testing.T) {
+	for _, simple := range []bool{true, false} {
+		s, hub, it := issueFindingServer(t, &stallFallbackGH{})
+		simpleMode(s, simple)
+		const key = "myorg/repo1#7"
+		now := time.Now()
+		book := func(rec noWorkVerdictRecord) string {
+			hub.completedMu.Lock()
+			hub.noWorkVerdicts[key] = rec
+			hub.completedMu.Unlock()
+			return s.workerBlockedReport(it.Repo, it.Number, now)
+		}
+		rec := noWorkVerdictRecord{RecordedAt: now.Add(-time.Hour), SuppressHours: 24, Blocked: true, Reason: "the vendor has not released"}
+		if got := book(rec); got != "the vendor has not released" {
+			t.Fatalf("simple=%v: report = %q", simple, got)
+		}
+		rec.Blocked = false
+		if got := book(rec); got != "" {
+			t.Fatalf("simple=%v: nothing left is no blocker: %q", simple, got)
+		}
+		rec.Blocked = true
+		if !simple {
+			rec.RecordedAt = now.Add(-25 * time.Hour)
+			if got := book(rec); got != "" {
+				t.Fatalf("a lapsed report still names a blocker: %q", got)
+			}
+			rec.RecordedAt = now.Add(-time.Hour)
+		}
+		s.stageStore.NoteDirection(stagelabels.Key(it.Repo, it.Number), now.Add(-time.Minute), false)
+		if got := book(rec); got != "" {
+			t.Fatalf("simple=%v: a report from before the decision still counts: %q", simple, got)
+		}
+	}
+}
+
+// Two partial merges are no churn under either spelling of the label.
+func TestPartialMergesAreNoChurn(t *testing.T) {
+	churn := github.IssueChurn{Merged: make([]github.IssuePRRecord, 2)}
+	for _, l := range []string{github.PartiallyAddressedLabel, " Hive/Partially-Addressed ", "partially-addressed"} {
+		if churn.WithoutPartialMerges([]string{"bug", l}).NeedsHumanTriage() {
+			t.Errorf("%q: merges still count", l)
+		}
+	}
+	if !churn.WithoutPartialMerges([]string{"bug", ""}).NeedsHumanTriage() {
+		t.Error("without the label the merges must count")
+	}
+}

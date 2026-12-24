@@ -147,15 +147,22 @@ func nextStepPolicyAsk(d delegatedecision.Decision) string {
 
 // workerBlockedReport is the blocker the last worker reported on the issue, ""
 // when none stands.
-func (s *Server) workerBlockedReport(repo string, number int) string {
+func (s *Server) workerBlockedReport(repo string, number int, now time.Time) string {
 	if s.contributeHub == nil {
 		return ""
 	}
 	key := worksource.Ref{Repo: s.canonicalLaneRepo(repo), Number: number}.Key()
-	if rec, ok := s.contributeHub.noWorkVerdictRecordKey(key); ok && rec.Blocked && !rec.RecordedAt.Before(s.contributeHub.simpleDecidedAtKey(key)) {
-		return workerFindingText(rec.Reason)
+	rec, ok := s.contributeHub.simpleIssueFinding(key, now)
+	if !s.simpleWorkflow() {
+		// Without the finding rule, a report counts for as long as it withholds
+		// the issue.
+		rec, ok = s.contributeHub.noWorkVerdictRecordKey(key)
+		ok = ok && now.Sub(rec.RecordedAt) < rec.suppressWindow() && !rec.RecordedAt.Before(s.contributeHub.simpleDecidedAtKey(key))
 	}
-	return ""
+	if !ok || !rec.Blocked {
+		return ""
+	}
+	return workerFindingText(rec.Reason)
 }
 
 // nextStepBlockedAnswer is a blocked sentence as the clause after "the hive
@@ -171,7 +178,7 @@ func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem
 	if stageTrackerHasLabel(row.Labels, ghpkg.BlockedLabel) && !stageTrackerHasLabel(in.Labels, ghpkg.BlockedLabel) {
 		return nextStepAlreadyUnblocked("the label is no longer on the issue"), nil
 	}
-	wait := ghpkg.ReadBlockedWait(in.Repo, in.Body, bodies, s.workerBlockedReport(in.Repo, in.Number))
+	wait := ghpkg.ReadBlockedWait(in.Repo, in.Body, bodies, s.workerBlockedReport(in.Repo, in.Number, now))
 	// The board's own blockers, GitHub's "blocked by" links among them, are
 	// read live like the rest: the board can lag.
 	for _, on := range row.BlockedOn {
