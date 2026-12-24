@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.411.2)
+
+### Fixed
+
+- The hub no longer hands a returned pull request back to a relay as fix work when the hive's own triage says every failing check only needs a re-run, so contributors stop spending runs that end with nothing to push (#26841).
+
 ## 2026-12-24 (v6.411.1)
 
 ### Fixed
