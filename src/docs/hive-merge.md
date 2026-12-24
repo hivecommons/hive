@@ -2097,7 +2097,10 @@ activation are not prerequisites for detection and are not made by this change.
 
 Every lane groups its candidates on one base whose changed files overlap
 into a **merge train** (`auto_merge.merge_train.*`, [#15117](https://github.com/hivecommons/hive/issues/15117))
-and merges one front at a time; the siblings park at stage/080 with lane
+— the exception is a base that `auto_merge.train_pull_request` serves, where
+the ready pull requests of a lane ride one train whatever files they touch
+("The train pull request" below) — and merges one front at a time; the
+siblings park at stage/080 with lane
 reason `merge-train:queued-behind#<front>:<pos>/<size>:…` and, the moment
 the front merges, the incoming front is update-branched (`behind`) and a
 conflicting sibling is handed to the rebase resolver (`dirty`), so the next
@@ -2129,7 +2132,11 @@ green, approved, soaking or waiting on a sweep — leads; a head the lane has
 not evaluated since it was pushed comes next (so it is evaluated and
 sorted); a head still at CI / Review trails; a blocked head (red required
 check, terminal hold) trails everything and never fronts. Within a tier the
-old tiebreak holds (clean-mergeable first, then oldest, then number). The
+old tiebreak holds (clean-mergeable first, then oldest, then number), except
+on a base that `auto_merge.train_pull_request` serves, where the members its
+batch carries lead whatever files they touch: they come before the tiebreak,
+so the pull requests the train pull request lands front the train and a
+ready same-file sibling outside the batch waits behind them. The
 order is recomputed every pass, so a member that turns green moves up and
 one that turns red moves back. The front of a train is therefore always a
 ready member when the train has one; a train whose every member is still
