@@ -24,7 +24,6 @@ func TestDelegatedConfirmedCloseActs(t *testing.T) {
 	for name, mock := range map[string]*repoItemDecisionMock{"first click": newMock(), "click after an earlier recommendation": newMock(recommended)} {
 		t.Run(name, func(t *testing.T) {
 			srv := newDelegatedServer(t, mock)
-			in := delegatedecision.Input{}
 			in, err := srv.gatherDelegatedInput(context.Background(), "testorg/testrepo", 8, "pr", delegatedDecisionRequest{})
 			if err != nil || !in.PersonAuthored() || in.SupersededBy == nil {
 				t.Fatalf("fixture: err=%v person=%v superseded=%+v", err, in.PersonAuthored(), in.SupersededBy)
