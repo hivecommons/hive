@@ -131,6 +131,56 @@ func PacingQueueETA() time.Duration {
 	return sharedSlowStartState.queueETA(time.Now())
 }
 
+// Pacing modes PacingHealthSnapshot reports.
+const (
+	// PacingModeNormal: requests are not spaced.
+	PacingModeNormal = "normal"
+	// PacingModeCautious: a caution window is engaged and request starts are
+	// spaced GapMs apart.
+	PacingModeCautious = "cautious"
+
+	pacingReasonColdStart = "cold-start"
+)
+
+// PacingHealth is the request pacer's state for /api/health: whether GitHub
+// calls are being spaced, why, until when, and how long a call made now would
+// wait for its slot. A hive whose GitHub output has slowed with Mode "normal"
+// is not being held back by the pacer.
+type PacingHealth struct {
+	Mode string `json:"mode"`
+	// Reason is the limit that engaged the window: "primary", "secondary" or
+	// "cold-start". Empty in normal mode.
+	Reason       string    `json:"reason,omitempty"`
+	CautionUntil time.Time `json:"caution_until,omitzero"`
+	// QueueETAMs is how far ahead the next free slot is: the queue depth in
+	// time. GapMs is the minimum spacing between request starts while
+	// cautious (jitter is added on top); both are 0 in normal mode.
+	QueueETAMs int64 `json:"queue_eta_ms"`
+	GapMs      int64 `json:"gap_ms"`
+}
+
+func (st *slowStartState) health(now time.Time) PacingHealth {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !now.Before(st.cautiousUntil) {
+		return PacingHealth{Mode: PacingModeNormal}
+	}
+	return PacingHealth{
+		Mode:         PacingModeCautious,
+		Reason:       st.cautionKind,
+		CautionUntil: st.cautiousUntil,
+		QueueETAMs:   st.queueETALocked(now).Milliseconds(),
+		GapMs:        st.gap.Milliseconds(),
+	}
+}
+
+// PacingHealthSnapshot reports the shared GitHub transport's pacer state. The
+// window recovers on its own: it ends at CautionUntil and nothing extends it
+// except a new rate-limit refusal from GitHub.
+func PacingHealthSnapshot() PacingHealth {
+	return sharedSlowStartState.health(time.Now())
+}
+
 var pacingShedLog struct {
 	mu   sync.Mutex
 	last map[string]time.Time

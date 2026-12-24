@@ -198,7 +198,7 @@ func (h *ContributeWSHub) simpleIssueSpent(itemKey string, now time.Time) bool {
 	if _, found := h.simpleIssueFinding(itemKey, now); found {
 		return true
 	}
-	decided := h.server.itemDecidedAt(ref.Repo, ref.Number)
+	decided := h.simpleDecidedAtKey(itemKey)
 	h.completedMu.Lock()
 	streak := h.noPRStreaks[itemKey]
 	h.completedMu.Unlock()

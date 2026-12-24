@@ -1,1 +1,0 @@
-- The `gh` wrapper no longer marks an agent's comment as "a person must sign the CLA" because it contains words such as "signal … clanker" or "Signed-off-by: Claude", so an issue is not parked on a CLA nobody has to sign ([#26684](https://github.com/hivecommons/hive/issues/26684)).

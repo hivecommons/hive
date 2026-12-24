@@ -252,6 +252,9 @@ type clankerRoleWorkItem struct {
 	// follows it; empty when the issue carries none
 	// (hivecommons/hive#25980).
 	OwnerDirection string `json:"owner_direction,omitempty"`
+	// RemainderAsk is the job on an issue merged pull requests already did part
+	// of; the title starts with it.
+	RemainderAsk string `json:"remainder_ask,omitempty"`
 	// ClaimedBy / ClaimExpiresAt name the ledger's claim record for the item.
 	// A future ClaimExpiresAt is a live holder (the item is not offered to
 	// this caller); a past one is a lapsed record not yet pruned — the item
@@ -2130,7 +2133,7 @@ func (s *Server) clankerIssueLaneItems(role string) ([]clankerRoleWorkItem, []cl
 // partially_addressed) rather than the ladder's gate codes (workflow_blocked,
 // human_only, umbrella), so a standing-label row reads the same whichever
 // band it is in. The claim path applies the same check
-// (standingLabelReason in issueLaneClaimAdmission), so listing and claim
+// (admissionLadder.issueOffer), so listing and claim
 // agree.
 func (s *Server) classifyIssueLaneCandidate(
 	role string,
@@ -2154,17 +2157,7 @@ func (s *Server) classifyIssueLaneCandidate(
 		return nil, &w
 	}
 	seen[dedupeKey] = true
-	if repoRefusal != nil {
-		// The whole repository is withheld (disabled, unsupported forge, mint
-		// cooldown, archived, CI pressure): every issue in it says so.
-		w := clankerWithheldRow(ladder.withholdRefusal(repo, issue, ref, repoRefusal))
-		return nil, &w
-	}
-	if reason, ok := standingLabelReason(issue, hub.standingDirectionAt(repo.Full, ref.Number)); ok {
-		w := clankerWithheldRow(newWithheldItem(cand, reason))
-		return nil, &w
-	}
-	res := ladder.classifyIssue(repo, issue, ref)
+	res := ladder.issueOffer(repo, issue, ref, repoRefusal)
 	if res.heldItem != nil {
 		w := clankerWithheldRow(newWithheldItem(cand, filterOperatorHold))
 		return nil, &w
@@ -2200,7 +2193,7 @@ func (s *Server) classifyIssueLaneCandidate(
 		Role:           role,
 		Repo:           repo.Full,
 		Number:         ref.Number,
-		Title:          title,
+		Title:          remainderTitle(res.offered.RemainderAsk, title),
 		URL:            url,
 		Lane:           lane,
 		ClaimKey:       key,
@@ -2210,6 +2203,7 @@ func (s *Server) classifyIssueLaneCandidate(
 		PriorityLabel:  rank.PriorityLabel,
 		PriorityRank:   rank.PriorityRank,
 		OwnerDirection: res.offered.UnparkDecision,
+		RemainderAsk:   res.offered.RemainderAsk,
 		priorityLabels: stringSliceFromAny(issue["labels"]),
 	}
 	if claims != nil {
@@ -2227,17 +2221,16 @@ func (s *Server) classifyIssueLaneCandidate(
 	return &item, nil
 }
 
-// standingLabelReason names the four standing labels that make an
+// standingLabelReason names the three standing labels that make an
 // actionable issue a person's work, before the role-band match can hide it.
 // These are the reasons the 2026-12-21 lane could not state. The listing and
 // the claim path both call it, so an issue withheld here is refused there.
 //
 // directionAt is when the owner direction standing on the issue was recorded
-// (standingDirectionAt), zero when it has none. Partially-addressed asks a
-// person what remains, and a standing direction is that person's answer, so
-// the label withholds only without one. A pull request opened after the
-// direction spends it, and the label asks again.
-func standingLabelReason(issue map[string]any, directionAt time.Time) (string, bool) {
+// (standingDirectionAt), zero when it has none; none of these labels is
+// answered by one. hive/partially-addressed is not among them: the rest of a
+// partly done issue is work (partialRemainderRefusal).
+func standingLabelReason(issue map[string]any, _ time.Time) (string, bool) {
 	labels := stringSliceFromAny(issue["labels"])
 	switch {
 	case hasLabelFold(labels, blockedWorkflowLabel):
@@ -2246,8 +2239,6 @@ func standingLabelReason(issue map[string]any, directionAt time.Time) (string, b
 		return withheldReasonNeedsHuman, true
 	case hasStandingTrackerLabel(labels):
 		return withheldReasonMetaTracker, true
-	case directionAt.IsZero() && hasLabelSegmentFold(labels, partiallyAddressedLabelSegment):
-		return withheldReasonPartiallyAddressed, true
 	}
 	return "", false
 }
@@ -3022,6 +3013,9 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			s.simpleLaneClaimed(r.Context(), canonicalRepo, req.Number, time.Now())
 		}
 	}
+	if status == "claimed" && lane.Kind == clankerLaneIssues {
+		recordLaneRebaseDelivery(canonicalRepo, req.Number, time.Now())
+	}
 	extra := map[string]any{
 		"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit,
 		// The live claim lifetime, so a worker renews at a fraction of what
@@ -3285,4 +3279,22 @@ func (s *Server) clankerRoleRunnerFloor(role string) int {
 		return agent.ReplicaCount
 	}
 	return agent.Replicas
+}
+
+// recordLaneRebaseDelivery starts the deadline clock of a routed rebase
+// attempt when a lane worker claims the pull request. Where lane workers
+// serve the fixer role no session kick ever carries the row, so nothing else
+// records delivery and the attempt would wait out the undelivered backstop
+// (hivecommons/hive#26693). A claim on a PR with no dispatched, undelivered
+// attempt changes nothing.
+func recordLaneRebaseDelivery(repo string, number int, at time.Time) {
+	attempts := rebaseAttemptsStore()
+	if attempts == nil {
+		return
+	}
+	a, ok := attempts.Get(repo, number)
+	if !ok || !a.Dispatched() || a.Delivered() {
+		return
+	}
+	attempts.Deliver(repo, number, a.Count(), at)
 }

@@ -37,7 +37,7 @@ import { createHash } from 'node:crypto';
 import { preparationRailLayoutFixture } from './fixtures/dashboard-preparation-rail.mjs';
 import { activityDensityFixture } from './fixtures/dashboard-activity-density.mjs';
 import { topbarChipOverlapFixture } from './fixtures/dashboard-topbar-chips.mjs';
-import { waitForDashboardPaint, resetDashboardFixtureOverlays } from './fixtures/dashboard-browser-readiness.mjs';
+import { waitForDashboardPaint, waitForDashboardAuth, resetDashboardFixtureOverlays } from './fixtures/dashboard-browser-readiness.mjs';
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
@@ -495,6 +495,7 @@ async function main() {
         link.onerror = () => reject(new Error('Cannot load production stylesheet ' + name));
         link.href = url;
       })))`);
+      await evaluate('(' + waitForDashboardAuth.toString() + ')({ dedicatedPreview: true })');
     };
 
     for (const vp of viewports) {

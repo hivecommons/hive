@@ -160,6 +160,10 @@ type Dependencies struct {
 	// /api/health (hivecommons/hive#14138 stage 4). nil (in-process, or a
 	// test without a runtime) leaves the field out of the body.
 	CruxRuntimeHealth func() CruxRuntimeHealth
+	// MutationLedgerStats reports the mutation claim ledger's load for
+	// /api/health (hivecommons/hive#26208). nil, or a nil answer (the
+	// boundary is not wired), leaves the block out of the body.
+	MutationLedgerStats func() any
 	// KickOutcomes is the durable per-kick outcome record behind
 	// GET /api/kick-outcomes (hivecommons/hive#18916). Nil answers 503.
 	KickOutcomes KickOutcomeSource

@@ -137,6 +137,9 @@ type slowStartState struct {
 	secondaryStreak     int
 	secondaryBackoffEnd time.Time
 	nextSearch          time.Time
+	// cautionKind is why the current (or last) caution window was engaged:
+	// "primary", "secondary" or "cold-start". Read by PacingHealthSnapshot.
+	cautionKind string
 	// ownBucket marks the ledger of the hive's own installation bucket: the
 	// critical reserve and cold-start pacing (apibudget_reserve.go) apply to
 	// it. coldStartChecked is set once the cold-start rule has been applied.
@@ -269,6 +272,7 @@ func ResetRateLimitPacingForTest() {
 		st.secondaryStreak = 0
 		st.secondaryBackoffEnd = time.Time{}
 		st.nextSearch = time.Time{}
+		st.cautionKind = ""
 		st.coldStartChecked = false
 		st.mu.Unlock()
 	}
@@ -534,6 +538,7 @@ func (t *slowStartTransport) RoundTrip(req *http.Request) (*http.Response, error
 			resp.Header.Set(pacingLimitHeader, kind)
 			if until.After(st.cautiousUntil) {
 				st.cautiousUntil = until
+				st.cautionKind = kind
 				st.logCautionLocked(now, kind, until, req)
 			}
 			st.mu.Unlock()

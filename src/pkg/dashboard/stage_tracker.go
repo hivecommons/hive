@@ -634,6 +634,9 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// remainderDone is set with it when the worker says nothing is left of a
+	// partly done issue: the row offers Close and "Say what is left".
+	remainderDone bool
 	// likelyDone is set by applyStageTrackerLikelyDone on the one row it
 	// captions: an issue the hive marked likely done that would otherwise
 	// read 000-new (hivecommons/hive#26579). The decision dispatch reads it
@@ -760,6 +763,17 @@ type StageTrackerItem struct {
 	// lastPushAt and lastProgressAt are the stage record's newest head change
 	// and newest activity; `work` is judged on them.
 	lastPushAt, lastProgressAt time.Time
+	// What `work.review` is judged on besides the review track
+	// (stage_tracker_work_review.go): the red checks the review lane refuses
+	// this head for, a person's newest review of it, and whether this hive
+	// asks no reviewer, so a person must review.
+	reviewRefusedChecks []string
+	personReview        stageTrackerHolder
+	reviewByPerson      bool
+	// blockedWait is what a `blocked` issue says it waits for, blockedWhy the
+	// sentence made of it (stage_tracker_blocked_why.go).
+	blockedWait github.BlockedWait
+	blockedWhy  string
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
