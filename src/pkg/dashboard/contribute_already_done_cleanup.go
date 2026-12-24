@@ -98,6 +98,9 @@ type unverifiedAlreadyDoneCleanup struct {
 	DispatchedAt time.Time `json:"dispatched_at"`
 	Reporter     string    `json:"reporter,omitempty"`
 	HoldHours    float64   `json:"hold_hours,omitempty"`
+	// Checked: the refused references and reasons the comment names
+	// (alreadyDoneCheckedText); empty when the report cited nothing.
+	Checked string `json:"checked,omitempty"`
 	// Label: the relay's label is still to be taken off. Comment: the
 	// claim-worded comment is still to be posted.
 	Label      bool      `json:"label,omitempty"`
@@ -345,7 +348,7 @@ func (h *ContributeWSHub) retryUnverifiedAlreadyDoneCleanup(ctx context.Context,
 	// updated_at before the restamp. Taking the label off is the last call.
 	wrote := false
 	if next.Comment {
-		created, err := h.noteAlreadyDoneUnverified(ctx, rec.Repo, rec.Number, rec.Reporter, rec.hold())
+		created, err := h.noteAlreadyDoneUnverified(ctx, rec.Repo, rec.Number, rec.Reporter, rec.hold(), rec.Checked)
 		if err != nil {
 			next.Comment = h.unverifiedAlreadyDoneRetryable(rec.Repo, rec.Number, unverifiedAlreadyDonePartComment, next.Attempts, err)
 		} else {
