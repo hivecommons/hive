@@ -22,6 +22,9 @@ const (
 	// after this many consecutive worker turns that produced no new commit the
 	// item goes to Needs decision.
 	SimpleWorkflowMaxUnmovedTurns = 5
+	// SimpleWorkflowMaxIssueTurns is the same guard for an issue: this many
+	// workers in a row that leave no pull request send it to Needs decision.
+	SimpleWorkflowMaxIssueTurns = 2
 )
 
 // WorkflowModes lists the accepted hub.workflow_mode values.

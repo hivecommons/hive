@@ -279,9 +279,12 @@ type noWorkVerdictRecord struct {
 	OwnerAction           bool      `json:"owner_action,omitempty"`
 	// ParkedAt is when the hive asked the owner about this verdict; Asked is
 	// set once needs-human was seen on the issue (worker_finding.go).
-	ParkedAt     time.Time `json:"parked_at,omitzero"`
-	Asked        bool      `json:"asked,omitempty"`
-	TargetBranch string    `json:"target_branch,omitempty"`
+	ParkedAt time.Time `json:"parked_at,omitzero"`
+	Asked    bool      `json:"asked,omitempty"`
+	// Unmoved marks a record the hive wrote itself: the issue's turns were
+	// spent, and Reason is the sentence the owner reads.
+	Unmoved      bool   `json:"unmoved,omitempty"`
+	TargetBranch string `json:"target_branch,omitempty"`
 }
 
 // suppressWindow is how long, from RecordedAt, this verdict withholds the
@@ -321,7 +324,7 @@ func (h *ContributeWSHub) loadNoWorkVerdicts() {
 		}
 		// Drop entries already past their own suppression window so a stale
 		// verdict is never resurrected across a restart.
-		if time.Since(rec.RecordedAt) >= rec.suppressWindow() {
+		if h.verdictLapsed(rec, time.Now()) {
 			continue
 		}
 		if h.noWorkVerdicts != nil {
@@ -335,7 +338,7 @@ func (h *ContributeWSHub) saveNoWorkVerdicts() {
 	saveContributorLedger(h, &h.noWorkVerdictsSaveMu, h.noWorkVerdictsPath, func() map[string]noWorkVerdictRecord {
 		saved := make(map[string]noWorkVerdictRecord, len(h.noWorkVerdicts))
 		for k, rec := range h.noWorkVerdicts {
-			if time.Since(rec.RecordedAt) >= rec.suppressWindow() {
+			if h.verdictLapsed(rec, time.Now()) {
 				continue
 			}
 			saved[k] = rec

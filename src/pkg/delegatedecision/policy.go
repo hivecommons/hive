@@ -711,15 +711,29 @@ func OwnerOnly(in Input) bool {
 	return secretsRE.MatchString(in.headline())
 }
 
-// touchesSecurityRE is the wider net for TouchesSecurity: a mention, not an ask.
-var touchesSecurityRE = regexp.MustCompile(`(?i)\b(?:security|vulnerabilit(?:y|ies)|CVE-\d+|credentials?|secrets?)\b`)
+// securityChangeRE is an ask to grant, change or expose a credential or a
+// security control. It adds to issueOwnerAskRE the words that are too common
+// there: a bare token, exposing one, and loosening a check.
+var securityChangeRE = regexp.MustCompile(`(?i)\b(?:grant|issue|mint|rotate|renew|revoke|regenerate|provision|share|expose|publish|print|leak|store|add|set|replace|change|remove|delete|disable|enable|bypass|skip|weaken|relax|loosen|turn off|allow)\b[^\n.]{0,40}\b(?:tokens?|secrets?|credentials?|(?:api|signing|private|deploy) keys?|security (?:checks?|controls?|gates?|polic(?:y|ies)|reviews?|scans?|settings?)|sentinel|sandbox(?:ing)?)\b`)
 
-// TouchesSecurity reports an issue whose title, labels or opening lines so
-// much as name security or credentials. OwnerOnly parks an issue and so needs
-// an ask; this one only keeps the hive from moving an issue by itself.
+// TouchesSecurity reports an issue whose own ask is to grant, change or expose
+// a credential or a security control, so the hive does not move it by itself.
+// Naming one is not enough: hivecommons/hive#24795 waits for an upstream
+// product and only mentions a "bad-credential exit". The line between an ask
+// and a mention is the one OwnerOnly draws for a body (issueOwnerAskRE) and for
+// a review question (prOwnerSubjectRE: subjects that are the owner's however
+// they are named); it is applied to the title and the park reasons as well. A
+// label says what an issue is about, not what it asks, and is not read.
 func TouchesSecurity(in Input) bool {
-	opening := in.headline() + "\n" + strings.Join(in.Labels, "\n") + "\n" + firstLines(in.Body, 12)
-	return OwnerOnly(in) || secretsRE.MatchString(opening) || touchesSecurityRE.MatchString(opening)
+	if prOwnerSubjectRE.MatchString(in.headline()) || ownerAskLine(in) != "" {
+		return true
+	}
+	for _, line := range strings.Split(in.headline()+"\n"+firstLines(in.Body, 12), "\n") {
+		if issueOwnerAskRE.MatchString(line) || securityChangeRE.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 func firstLines(s string, n int) string {

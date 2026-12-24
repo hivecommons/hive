@@ -59,8 +59,8 @@ func TestIssueHolds_HumanClaimedIssueNotOfferableInQueue(t *testing.T) {
 	for number, want := range map[int]string{1: "bob", 3: "alice"} {
 		key := "myorg/repo1#" + itoa(number)
 		item, ok := findWithheld(snap.withheld, key)
-		if !ok || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, want) {
-			t.Fatalf("withheld row for %s = %+v (found %v), want in_flight naming %q", key, item, ok, want)
+		if !ok || item.Reason != withheldReasonHumanClaim || !strings.Contains(item.Detail, want) {
+			t.Fatalf("withheld row for %s = %+v (found %v), want human_claim naming %q", key, item, ok, want)
 		}
 	}
 }
@@ -145,8 +145,8 @@ func TestIssueHolds_RefusedAtCommitRecordsPersonsClaim(t *testing.T) {
 		}
 	}
 	item, found := findWithheld(snap.withheld, "myorg/repo1#1")
-	if !found || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, "clubanderson") {
-		t.Fatalf("withheld row for #1 = %+v (found %v), want in_flight naming clubanderson", item, found)
+	if !found || item.Reason != withheldReasonHumanClaim || !strings.Contains(item.Detail, "clubanderson") {
+		t.Fatalf("withheld row for #1 = %+v (found %v), want human_claim naming clubanderson", item, found)
 	}
 	if _, held := hub.issueHolds("c-other", nil, time.Now())["myorg/repo1#1"]; !held {
 		t.Fatal("assigner would still offer #1 to another contributor")
@@ -202,32 +202,21 @@ func TestIssueHolds_RelayHoldOmitsSessionLabel(t *testing.T) {
 	}
 }
 
-func TestIssueHolds_QueueNamesKickListing(t *testing.T) {
+func TestKickListingDoesNotWithholdTheIssue(t *testing.T) {
 	hub, s, l := claimsHub(t)
-	li, ok := l.MarkListed("myorg/repo1", 1, "scanner")
-	if !ok {
+	if _, ok := l.MarkListed("myorg/repo1", 1, "scanner"); !ok {
 		t.Fatal("could not list issue")
 	}
 	setStatusIssues(s, intgIssue(1, "listed in the kick", "someone", nil))
-
-	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
-	item, found := findWithheld(snap.withheld, "myorg/repo1#1")
-	want := "listed in a kick to scanner until " + li.ExpiresAt.UTC().Format(time.RFC3339)
-	if !found || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, want) {
-		t.Fatalf("withheld row = %+v (found %v), want in_flight with %q", item, found, want)
+	if snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll); len(snap.queue) != 1 || len(snap.withheld) != 0 {
+		t.Fatalf("queue = %+v withheld = %+v, want issue #1 on offer", snap.queue, snap.withheld)
 	}
-	if hold := hub.issueHolds("c-worker", nil, time.Now())["myorg/repo1#1"]; hold != want {
-		t.Fatalf("assigner hold = %q, want %q", hold, want)
+	// The agent it was listed to takes it: now it is held.
+	if _, started, err := l.ClaimOnStart("myorg/repo1", 1, "scanner", false); err != nil || !started {
+		t.Fatalf("start = %v, %v", started, err)
 	}
-	if err := l.EndKick("scanner", li.ListedAt, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	snap = hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
-	if len(snap.queue) != 1 || snap.queue[0].Number != 1 {
-		t.Fatalf("queue after turn end = %+v, want issue #1", snap.queue)
-	}
-	if msg := hub.selectTask(heldTestConn(hub)); msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
-		t.Fatalf("assignment after turn end = %+v, want issue #1", msg)
+	if item, found := findWithheld(hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll).withheld, "myorg/repo1#1"); !found || item.Reason != withheldReasonInFlight {
+		t.Fatalf("claimed issue = %+v (found %v), want in_flight", item, found)
 	}
 }
 

@@ -197,6 +197,10 @@ func staleClaimAdmission(ladder *admissionLadder, hub *ContributeWSHub, it Stage
 	if hub == nil || key == "" {
 		return w, false
 	}
+	if detail, refused := hub.partialRemainderRefusal(it.Repo, it.Number, it.Labels); refused {
+		w.Reason, w.Detail = withheldReasonPartiallyAddressed, detail
+		return w, true
+	}
 	// Gate 2, the remembered live-gate refusal (#23488): the live assign gate
 	// refused this issue on a recent forge read and the remembered refusal is
 	// still in force, so the ladder skips it everywhere else and the takeover
@@ -236,14 +240,14 @@ func staleClaimAdmission(ladder *admissionLadder, hub *ContributeWSHub, it Stage
 		return w, true
 	}
 	// Gate 4, the live issue hold (#23609): a contributor is on it right now,
+	// or a person claimed it (#25982),
 	// whatever the cached board row says about its claim — the hold is read
 	// from the ladder's own pass, the same read the queue and the dispatcher
 	// skip the issue by.
 	if ladder != nil {
 		if hold, isActive := ladder.active[key]; isActive {
-			w.Reason = withheldReasonInFlight
-			w.Detail = withheldReasonLabel(withheldReasonInFlight) + ": " + hold
-			return w, true
+			held := withheldHoldItem(withheldCandidate{repoFull: it.Repo, ref: worksource.Ref{Repo: it.Repo, Number: it.Number}, title: it.Title, url: it.URL}, hold)
+			return held, true
 		}
 	}
 	// Gate 5, the contributor-neutral admission decision (classifyIssue step
