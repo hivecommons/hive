@@ -31,9 +31,18 @@ const (
 	ownerSessionID    = "c-andy#litellm"
 	ownerLabelledAt   = "2026-12-22T03:25:19Z"
 	ownerAppBotLogin  = "hive-app[bot]"
-	ownerAssignedJSON = `{"event":"assigned","assignee":{"login":"andy"},"actor":{"login":"andy"},"created_at":"2026-12-22T03:22:11Z"}`
 	ownerLabelledJSON = `{"event":"labeled","label":{"name":"hive/claimed-by-human"},"actor":{"login":"andy"},"created_at":"2026-12-22T03:25:19Z"}`
 )
+
+// ownerAssignedAgo is the owner's self-assignment of the issue, aged by the
+// given duration from now. Since hivecommons/hive#26367 a self-assignment is
+// the person claiming and holds a session under the owner's login for 24
+// hours, so a test that pins another signal must place the assignment inside
+// or past that bound deliberately.
+func ownerAssignedAgo(age time.Duration) string {
+	at := time.Now().Add(-age).UTC().Format(time.RFC3339)
+	return fmt.Sprintf(`{"event":"assigned","assignee":{"login":"andy"},"actor":{"login":"andy"},"created_at":%q}`, at)
+}
 
 // ownerSessionRequest is a relay session's fresh claim under the owner's
 // login, as the contribute hub records it.
@@ -55,9 +64,13 @@ func TestOwnerLoginSession_HandAppliedHumanClaimLabelRefusesItsClaim(t *testing.
 	claimed := forgeClaimIssue{
 		assignees: []string{ownerLogin},
 		labels:    []string{claims.ClaimedByHumanLabel},
-		timeline:  []string{ownerAssignedJSON, ownerLabelledJSON},
-		comments:  []string{`{"user":{"login":"andy"},"author_association":"OWNER","body":"Claimed by andy (assigned). Work in progress.","created_at":"2026-12-22T03:25:17Z"}`},
-		write:     map[string]string{ownerLogin: "admin"},
+		// #25951's assignment was three minutes before the label; it is aged
+		// past the self-assignment bound (#26367) so the label is the refusal
+		// reason under test, and the session is admitted once the label's
+		// claim is released below.
+		timeline: []string{ownerAssignedAgo(25 * time.Hour), ownerLabelledJSON},
+		comments: []string{`{"user":{"login":"andy"},"author_association":"OWNER","body":"Claimed by andy (assigned). Work in progress.","created_at":"2026-12-22T03:25:17Z"}`},
+		write:    map[string]string{ownerLogin: "admin"},
 	}
 	client := appClient(t, claimed)
 	ledger := testClaimsLedger(t)
@@ -118,25 +131,51 @@ func TestOwnerLoginSession_HandAppliedHumanClaimLabelRefusesItsClaim(t *testing.
 	}
 }
 
-// Without the marker nothing changes for an owner-login session: the login's
-// own assignment and claim comment are not a claim against it.
-func TestOwnerLoginSession_WithoutMarkerIsAdmittedAsBefore(t *testing.T) {
-	client := appClient(t, forgeClaimIssue{
-		assignees: []string{ownerLogin},
-		timeline:  []string{ownerAssignedJSON},
-		comments:  []string{`{"user":{"login":"andy"},"author_association":"OWNER","body":"Claimed; fix in progress.","created_at":"2026-12-22T03:25:17Z"}`},
-		write:     map[string]string{ownerLogin: "admin"},
-	})
-	ledger := testClaimsLedger(t)
-	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
+// Without the marker, what holds an owner-login session is what #26367 made
+// of the assignment: the login's own comment never counts against it, and a
+// self-assignment is the person claiming — it refuses the session for 24
+// hours, and past that bound the session is admitted as before.
+func TestOwnerLoginSession_WithoutMarker(t *testing.T) {
+	t.Run("a fresh self-assignment refuses the session", func(t *testing.T) {
+		client := appClient(t, forgeClaimIssue{
+			assignees: []string{ownerLogin},
+			timeline:  []string{ownerAssignedAgo(time.Hour)},
+			comments:  []string{`{"user":{"login":"andy"},"author_association":"OWNER","body":"Claimed; fix in progress.","created_at":"2026-12-22T03:25:17Z"}`},
+			write:     map[string]string{ownerLogin: "admin"},
+		})
+		ledger := testClaimsLedger(t)
+		installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
 
-	res, err := ledger.Claim(ownerSessionRequest())
-	if err != nil || res.Outcome != claims.OutcomeClaimed {
-		t.Fatalf("owner-login session claim with no marker = %+v, %v; want claimed", res, err)
-	}
-	if c, ok := ledger.Lookup("o/r", 5); !ok || c.Kind != claims.KindContributor || c.HolderID != ownerSessionID {
-		t.Fatalf("ledger = %+v (held=%v), want the session's contributor claim", c, ok)
-	}
+		res, err := ledger.Claim(ownerSessionRequest())
+		if err != nil || res.Outcome != claims.OutcomeRefused {
+			t.Fatalf("owner-login session claim on the owner's fresh self-assignment = %+v, %v; want refused", res, err)
+		}
+		if want := claims.HumanClaimAssignedReason(ownerLogin, ownerLogin); res.Reason != want {
+			t.Fatalf("refusal reason = %q, want %q", res.Reason, want)
+		}
+		// The refusal records the person's claim, never the session's.
+		if c, ok := ledger.Lookup("o/r", 5); !ok || c.Kind != claims.KindHuman || c.Holder != ownerLogin || c.HolderID != "" {
+			t.Fatalf("ledger = %+v (held=%v), want the owner's KindHuman claim", c, ok)
+		}
+	})
+	t.Run("past the bound the session is admitted as before", func(t *testing.T) {
+		client := appClient(t, forgeClaimIssue{
+			assignees: []string{ownerLogin},
+			timeline:  []string{ownerAssignedAgo(25 * time.Hour)},
+			comments:  []string{`{"user":{"login":"andy"},"author_association":"OWNER","body":"Claimed; fix in progress.","created_at":"2026-12-22T03:25:17Z"}`},
+			write:     map[string]string{ownerLogin: "admin"},
+		})
+		ledger := testClaimsLedger(t)
+		installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
+
+		res, err := ledger.Claim(ownerSessionRequest())
+		if err != nil || res.Outcome != claims.OutcomeClaimed {
+			t.Fatalf("owner-login session claim past the self-assignment bound = %+v, %v; want claimed", res, err)
+		}
+		if c, ok := ledger.Lookup("o/r", 5); !ok || c.Kind != claims.KindContributor || c.HolderID != ownerSessionID {
+			t.Fatalf("ledger = %+v (held=%v), want the session's contributor claim", c, ok)
+		}
+	})
 }
 
 // The label the hive's App wrote for the session's own claim is the ledger

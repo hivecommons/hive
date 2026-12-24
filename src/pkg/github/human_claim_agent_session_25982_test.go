@@ -77,7 +77,14 @@ func claimLabelEvent(event, actor, at string) string {
 }
 
 func claimAssignEvent(assignee, actor string) string {
-	return fmt.Sprintf(`{"event":"assigned","assignee":{"login":%q},"actor":{"login":%q},"created_at":"2026-12-22T03:22:11Z"}`, assignee, actor)
+	return claimAssignEventAt(assignee, actor, time.Date(2026, 12, 22, 3, 22, 11, 0, time.UTC))
+}
+
+// claimAssignEventAt is claimAssignEvent with the event's time, so a test can
+// place a self-assignment inside or past humanSelfAssignmentTTL
+// (hivecommons/hive#26367).
+func claimAssignEventAt(assignee, actor string, at time.Time) string {
+	return fmt.Sprintf(`{"event":"assigned","assignee":{"login":%q},"actor":{"login":%q},"created_at":%q}`, assignee, actor, at.UTC().Format(time.RFC3339))
 }
 
 // sessionClient is a client with the hive's App identity installed, as on a
@@ -90,13 +97,19 @@ func sessionClient(t *testing.T, in sessionClaimForge) *Client {
 }
 
 // ownerClaimedByHand is #25951's shape: the owner assigned the issue to
-// themselves and applied hive/claimed-by-human by hand.
+// themselves and applied hive/claimed-by-human by hand. The assignment is
+// aged past humanSelfAssignmentTTL so the label is what holds here: since
+// hivecommons/hive#26367 a fresh self-assignment is a claim in its own
+// right and would mask the label's refusal reason.
 func ownerClaimedByHand() sessionClaimForge {
 	return sessionClaimForge{
 		assignees: []string{sessionOwner},
 		labels:    []string{claimedByHumanLabel},
-		timeline:  []string{claimAssignEvent(sessionOwner, sessionOwner), claimLabelEvent("labeled", sessionOwner, sessionLabeledAt)},
-		write:     map[string]string{sessionOwner: "admin"},
+		timeline: []string{
+			claimAssignEventAt(sessionOwner, sessionOwner, time.Now().Add(-humanSelfAssignmentTTL-time.Hour)),
+			claimLabelEvent("labeled", sessionOwner, sessionLabeledAt),
+		},
+		write: map[string]string{sessionOwner: "admin"},
 	}
 }
 
@@ -135,19 +148,47 @@ func TestAgentSessionHumanClaim_OwnLoginHandLabelHoldsTheSession(t *testing.T) {
 	}
 }
 
-// Without the marker a maintainer handing the issue to the session's login is
-// still not a claim against that login's session. (A self-assignment is, for
-// humanSelfAssignmentTTL: hivecommons/hive#26367.)
-func TestAgentSessionHumanClaim_WithoutMarkerHandOffIsNotAClaim(t *testing.T) {
-	c := sessionClient(t, sessionClaimForge{
-		assignees: []string{sessionOwner},
-		timeline:  []string{claimAssignEvent(sessionOwner, "carol")},
-		write:     map[string]string{sessionOwner: "admin", "carol": "admin"},
+// Without the marker, only a self-assignment holds: a comment by the login,
+// and an assignment someone else made of it (a maintainer handing the issue
+// over), are still not a claim against that login's sessions, but since
+// hivecommons/hive#26367 a self-assignment is the person claiming and holds a
+// session under that login for humanSelfAssignmentTTL — past the bound the
+// issue is work for the session again, because an assignment is standing
+// state the owner may never clear.
+func TestAgentSessionHumanClaim_WithoutMarkerOnlyASelfAssignmentHolds(t *testing.T) {
+	t.Run("a fresh self-assignment holds the session", func(t *testing.T) {
+		c := sessionClient(t, sessionClaimForge{
+			assignees: []string{sessionOwner},
+			timeline:  []string{claimAssignEventAt(sessionOwner, sessionOwner, time.Now().Add(-time.Hour))},
+			write:     map[string]string{sessionOwner: "admin"},
+		})
+		got, err := c.IssueAgentSessionHumanClaim(context.Background(), "o/r", 42, sessionOwner)
+		if err != nil || got.Reason != claims.HumanClaimAssignedReason(sessionOwner, sessionOwner) {
+			t.Fatalf("session read = %+v, %v; want the owner's self-assignment claim", got, err)
+		}
 	})
-	got, err := c.IssueAgentSessionHumanClaim(context.Background(), "o/r", 42, sessionOwner)
-	if err != nil || got.Reason != "" {
-		t.Fatalf("session read = %+v, %v; want no claim without the marker", got, err)
-	}
+	t.Run("a self-assignment past the bound holds nothing", func(t *testing.T) {
+		c := sessionClient(t, sessionClaimForge{
+			assignees: []string{sessionOwner},
+			timeline:  []string{claimAssignEventAt(sessionOwner, sessionOwner, time.Now().Add(-humanSelfAssignmentTTL-time.Minute))},
+			write:     map[string]string{sessionOwner: "admin"},
+		})
+		got, err := c.IssueAgentSessionHumanClaim(context.Background(), "o/r", 42, sessionOwner)
+		if err != nil || got.Reason != "" {
+			t.Fatalf("session read = %+v, %v; want no claim past the bound", got, err)
+		}
+	})
+	t.Run("someone else's assignment of the login is a hand-off", func(t *testing.T) {
+		c := sessionClient(t, sessionClaimForge{
+			assignees: []string{sessionOwner},
+			timeline:  []string{claimAssignEventAt(sessionOwner, "carol", time.Now().Add(-time.Hour))},
+			write:     map[string]string{"carol": "admin"},
+		})
+		got, err := c.IssueAgentSessionHumanClaim(context.Background(), "o/r", 42, sessionOwner)
+		if err != nil || got.Reason != "" {
+			t.Fatalf("session read = %+v, %v; want no claim for a hand-off", got, err)
+		}
+	})
 }
 
 // Another login's assignment refuses the session exactly as it refuses any
