@@ -32,10 +32,11 @@ const (
 // parkedFixKeptUnnamed stands in for a park that recorded no question.
 const parkedFixKeptUnnamed = "a person must decide (needs-human)"
 
-// parkedFixDefeatedReasons are the park reasons that say the red check itself
+// parkedFixDefeatedReasons are the park reasons that say the job already
 // defeated the fixer or is nobody's to fix: offering it again would only spend
-// turns, so the row keeps asking.
+// turns, so the row keeps asking. Any of them keeps back both jobs.
 var parkedFixDefeatedReasons = []string{
+	stagelabels.LaneReasonRebaseFailedTwice,
 	stagelabels.LaneReasonFixerExhaustedPrefix,
 	stagelabels.LaneReasonHiveSupersederHardStopPrefix,
 	stagelabels.LaneReasonForkGuardPrefix,
@@ -75,16 +76,13 @@ func (s *Server) simpleParkedFix(it StageTrackerItem) string {
 		return ""
 	}
 	reason := strings.ToLower(it.Reason)
+	if slices.ContainsFunc(parkedFixDefeatedReasons, func(r string) bool { return strings.Contains(reason, r) }) {
+		return ""
+	}
 	if simpleConflictsNow(it) {
-		if strings.Contains(reason, stagelabels.LaneReasonRebaseFailedTwice) {
-			return ""
-		}
 		return parkedFixRebase
 	}
 	if !s.simpleParkedFixEnabled() || !stageTrackerRedOnHead(it) {
-		return ""
-	}
-	if slices.ContainsFunc(parkedFixDefeatedReasons, func(r string) bool { return strings.Contains(reason, r) }) {
 		return ""
 	}
 	return parkedFixCI

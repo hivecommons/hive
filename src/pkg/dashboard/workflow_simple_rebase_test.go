@@ -140,13 +140,15 @@ func TestParkedPullRequestIsOfferedForItsRedChecksAlone(t *testing.T) {
 		"only an ignorable check": {func(it *StageTrackerItem) {
 			it.CIActivity.State, it.CIActivity.ChecksFailing = "unknown", []string{"tide"}
 		}, false, ""},
-		"a stranger's":           {func(it *StageTrackerItem) { it.Author, it.AuthorKind = "stranger", "" }, false, ""},
-		"the red beat the fixer": {func(it *StageTrackerItem) { it.Reason = stagelabels.LaneReasonFixerExhaustedPrefix + "unit" }, false, ""},
-		"a fork-guarded check":   {func(it *StageTrackerItem) { it.Reason = stagelabels.LaneReasonForkGuardPrefix + "unit" }, false, ""},
-		"a security alert":       {func(it *StageTrackerItem) { it.SentinelAlert = true }, false, ""},
-		"on hold":                {func(it *StageTrackerItem) { it.Modifiers = append(it.Modifiers, modHold) }, false, ""},
-		"adopted":                {func(it *StageTrackerItem) { it.AdoptedBy = 9 }, false, ""},
-		"a draft":                {func(it *StageTrackerItem) { it.Modifiers = append(it.Modifiers, modDraft) }, false, ""},
+		"a stranger's":                {func(it *StageTrackerItem) { it.Author, it.AuthorKind = "stranger", "" }, false, ""},
+		"the red beat the fixer":      {func(it *StageTrackerItem) { it.Reason = stagelabels.LaneReasonFixerExhaustedPrefix + "unit" }, false, ""},
+		"the rebase beat the fixer":   {func(it *StageTrackerItem) { it.Reason = stagelabels.LaneReasonRebaseFailedTwice }, false, ""},
+		"a fork nobody here can push": {func(it *StageTrackerItem) { it.FromFork = true }, false, ""},
+		"a fork-guarded check":        {func(it *StageTrackerItem) { it.Reason = stagelabels.LaneReasonForkGuardPrefix + "unit" }, false, ""},
+		"a security alert":            {func(it *StageTrackerItem) { it.SentinelAlert = true }, false, ""},
+		"on hold":                     {func(it *StageTrackerItem) { it.Modifiers = append(it.Modifiers, modHold) }, false, ""},
+		"adopted":                     {func(it *StageTrackerItem) { it.AdoptedBy = 9 }, false, ""},
+		"a draft":                     {func(it *StageTrackerItem) { it.Modifiers = append(it.Modifiers, modDraft) }, false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := hiveReworkTestServer(t, nil)
@@ -233,6 +235,10 @@ func TestParkedRedRowDefersItsQuestionAndAsksItAgain(t *testing.T) {
 	off := false
 	s.deps.Config.Hub.SimpleParkedFix = &off
 	asks("the setting is off", red)
+	s.deps.Config.Hub.SimpleParkedFix = nil
+	asks("a fork nobody here can push", parkedRed(func(it *StageTrackerItem) {
+		it.Repo, it.Number, it.Author, it.AuthorKind, it.FromFork = red.Repo, red.Number, "owner", "", true
+	}))
 	s.deps.Config.Hub.SimpleParkedFix = nil
 
 	// The loop guard: turns that end without a new commit stop the offer, with

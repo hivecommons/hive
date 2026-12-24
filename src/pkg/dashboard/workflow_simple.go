@@ -84,6 +84,8 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		// has no right to, and no credentialed session is handed a stranger's
 		// branch. A same-repository branch was pushed by somebody who already
 		// has write access.
+		// Deliberately not held(): nobody is coming for this branch, so the
+		// verdict carries no parkedFix and the row keeps asking its question.
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldFork}
 	}
 	// Live holders. A lane or relay claim is marked on the row by the listing
