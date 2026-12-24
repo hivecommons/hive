@@ -1527,6 +1527,9 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 	}
 	applyStageDriverOptions(&opts, cfg, live, logger)
 	opts.ScanCommitClosingKeywords = true
+	// hub.priority_items: the same classifier the engine loop's merge train
+	// reads (TestStageDriversWirePriorityItems). Safe on a nil server.
+	opts.PriorityItems = dashSrv.PriorityItemClassifier
 	// hivecommons/hive#12436: the contribute hub is the stage-072 nudge sink
 	// (relay fix-pr tasks). Guarded so a nil hub never becomes a typed-nil
 	// interface.
@@ -1545,6 +1548,10 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		opts.NativeMergeQueue = func() automerge.NativeMergeQueuePolicy {
 			q := cfg.AutoMerge.NativeMergeQueue
 			return automerge.NativeMergeQueuePolicy{Enabled: q.Enabled, Repos: q.RepoSet(), Bases: q.BaseSet(), SkipCurrentBaseGate: q.SkipCurrentBaseGate, ProbeTTL: q.EffectiveProbeTTL()}
+		}
+		opts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
+			t := cfg.AutoMerge.TrainPullRequest
+			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
 		}
 	}
 	return opts

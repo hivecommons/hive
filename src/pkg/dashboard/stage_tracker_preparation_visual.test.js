@@ -214,6 +214,26 @@ test('off-page owner remains truthful in compact header/help with real waiting o
   assert.equal(rootKeys(rows).length, 1);
 });
 
+// hivecommons/hive#26491: a train header with zero members on the page draws
+// nothing. The board floated "Merge train · 0 of 9 PRs here" above an issue
+// row with no pull request; a header earns its line only above members the
+// page draws, and the only permitted train term is "merge train".
+test('a train header with zero members on the page draws nothing', () => {
+  const { ctx } = load(), f = fixture();
+  const issue = { kind: 'issue', repo: REPO, number: 500, stage: 20, linked_prs: [] };
+  const rows = render(ctx, f, [issue], f.data.items);
+  assert.deepEqual(rootKeys(rows), [REPO + '/issue#500']);
+  assert.doesNotMatch(content(rows), /ham-preparation-head/);
+  assert.doesNotMatch(content(rows), /0 of 3 PRs here|0 confirmed PRs/);
+  assert.doesNotMatch(content(rows), /Preparation train/);
+  // The unavailable snapshot still explains itself: the missing-rows header
+  // is for a queue that cannot be read, not for one that is merely elsewhere.
+  f.q.state = 'unavailable';
+  f.q.message = 'durable snapshot read failed';
+  const unreadable = render(ctx, f, [issue], f.data.items);
+  assert.match(content(unreadable), /Merge train · unavailable/);
+});
+
 test('preparation commentary deduplicates the exact canonical clause, not a different owner-number prefix', () => {
   const { ctx } = load(), f = fixture();
   f.first.caption = 'Review swarm requested; waiting for a verdict on the current head — queued for base refresh behind PR #45';

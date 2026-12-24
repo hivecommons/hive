@@ -32,6 +32,12 @@ var (
 	_ interface {
 		CreatePR(ctx context.Context, repo, head, base, title, body string) (crux.PRResult, error)
 	} = PRCreator{}
+	// crux.AgentPRCreator's method set, spelled the same way: the adapter
+	// names the agent the pull request is opened for (hivecommons/hive
+	// #26375), which the executor and substrate broker prefer.
+	_ interface {
+		CreateAgentPR(ctx context.Context, agent, repo, head, base, title, body string) (crux.PRResult, error)
+	} = PRCreator{}
 )
 
 // direct is a Capabilities implemented in-process, the in-process mode's
@@ -44,6 +50,7 @@ type direct struct {
 	rest   []callback.RESTRecord
 	usage  []callback.UsageRecord
 	conds  []callback.ConditionReport
+	prs    []callback.CreatePRRequest
 	detect bool
 	block  bool
 	expiry time.Time
@@ -121,7 +128,46 @@ func (d *direct) CreatePR(_ context.Context, req callback.CreatePRRequest) (call
 	if d.fail != nil {
 		return callback.CreatePRResponse{}, d.fail
 	}
+	d.mu.Lock()
+	d.prs = append(d.prs, req)
+	d.mu.Unlock()
 	return callback.CreatePRResponse{Number: 7, URL: "u/" + req.Repo, Author: "bot", AlreadyExisted: true, DuplicateReason: "issue"}, nil
+}
+
+// prRequests snapshots the pull-request requests the hive side saw.
+func (d *direct) prRequests() []callback.CreatePRRequest {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]callback.CreatePRRequest(nil), d.prs...)
+}
+
+// CreateAgentPR names the agent the pull request is opened for, over both the
+// in-process and the socket path: the request the hive serves carries it
+// (hivecommons/hive#26375), and the agentless CreatePR keeps an empty name.
+func TestCreateAgentPRCarriesAgent(t *testing.T) {
+	run := func(t *testing.T, caps callback.Capabilities, d *direct) {
+		s := New(caps, 0)
+		if _, err := s.PullRequest.CreateAgentPR(context.Background(), "scanner", "o/r", "h", "v6", "t", "b"); err != nil {
+			t.Fatalf("CreateAgentPR: %v", err)
+		}
+		if _, err := s.PullRequest.CreatePR(context.Background(), "o/r", "h", "v6", "t", "b"); err != nil {
+			t.Fatalf("CreatePR: %v", err)
+		}
+	}
+	want := []callback.CreatePRRequest{
+		{Repo: "o/r", Head: "h", Base: "v6", Agent: "scanner", Title: "t", Body: "b"},
+		{Repo: "o/r", Head: "h", Base: "v6", Title: "t", Body: "b"},
+	}
+	dDirect := &direct{}
+	run(t, dDirect, dDirect)
+	if got := dDirect.prRequests(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("direct path requests = %+v, want %+v", got, want)
+	}
+	dSocket := &direct{}
+	run(t, overSocket(t, dSocket), dSocket)
+	if got := dSocket.prRequests(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("socket path requests = %+v, want %+v", got, want)
+	}
 }
 
 // overSocket serves d on a unix socket and returns a client for it: the

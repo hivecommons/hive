@@ -11,6 +11,43 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.395.0)
+
+### Added
+
+- ntfy escalation notifications now carry a button that opens the pull request or dashboard page where you act, and agent-pause and budget pages link to the dashboard when its public address is configured ([#26030](https://github.com/hivecommons/hive/issues/26030)).
+
+### Fixed
+
+- Spoke-managed release-channel upgrades now roll onto the target's immutable per-SHA image instead of the moving channel tag ([#26212](https://github.com/hivecommons/hive/issues/26212)). A roll on `:candidate` re-resolved the tag on every kubelet retry, so when CI republished the tag faster than the ~6-minute image pull, a container-start timeout sent the pod back to a full re-pull of a different digest and the rollout never converged — four outages on one spoke in 24h, two livelocked 50-70 minutes. Pinning the roll keeps every retry on the same manifest (cached layers, cheap start retries), converges the rollout regardless of tag churn, and stays one roll per upgrade: the hub leaves the pin alone until the next upgrade patches SHA → SHA.
+
+## 2026-12-23 (v6.394.0)
+
+### Added
+
+- The dashboard now raises a `reviewer-lane-waiting` system alert when PR heads the review planner counts as starved wait for a free reviewer and the lane cannot grow on its own — a fixed pool, or an autoscaled lane at its `max`. The banner names how many PRs have waited and for how long, and the exact remedy: `agents.<reviewer>.replicas` or `review.reviewers.autoscale` for a fixed pool, `review.reviewers.autoscale.max` at the ceiling ([#26493](https://github.com/hivecommons/hive/issues/26493)). Hours-long review queues on a single-reviewer hive used to surface only as Info lines in spoke logs, so an operator measured a five-hour queue by hand and filed a bug to ask whether a second reviewer lane was even possible; the scaling knobs existed all along, and the banner now puts that answer on the dashboard at the moment they are needed.
+
+### Changed
+
+- **Merge train order reads priority items** ([#26438](https://github.com/hivecommons/hive/issues/26438)). Among the ready pull requests waiting on a base, one that is a priority item under `hub.priority_items` (starred by a user whose role counts, carrying a high-priority label, or closing an open issue that is itself a priority item) now takes the refresh slot, a stack seat and a stranded-queue turn before an ordinary one. Before, the merge train gave every pull request the same class and ordered by age alone, so a pull request the hive handed out first still merged last. With `hub.priority_items.enabled: false` the order is unchanged. The train has no `ordinary_after` guard yet.
+
+## 2026-12-23 (v6.393.0)
+
+### Added
+
+- The Activity Monitor opens in a Simple view: each row shows one lit chevron, the item's real age, and "Needs decision" with Approve and Let hive decide only when your answer is what it waits for; today's rows are one click away as Detailed. The server settles contradicting signals once per row, so "Your turn" lists only rows you can decide, and counts what it had to settle ([#26566](https://github.com/hivecommons/hive/issues/26566)).
+
+### Fixed
+
+- The Activity monitor no longer says `New · waiting for the stage-label pass (→ 010 actionable), then the scanner` for an issue the hive marked `hive/likely-done`: the stage engine leaves such an issue without a stage on purpose, so that pass never places it. The row now reads `Likely done · a merged PR awaits confirmation — close it, or say what is left`, names the maintainer as its actor, no longer leads the board, and carries a decision whose lead is **Close as completed** (with *Say what is left…* recording the maintainer's direction), so the ask the caption makes has its inline answer ([#26579](https://github.com/hivecommons/hive/issues/26579)).
+
+## 2026-12-23 (v6.392.0)
+
+### Added
+
+- Exact open-PR overlap from trial merges on a read-only local mirror: `auto_merge.pr_overlap.trial_merge` (on by default) adds git's own answer to the early head comparison — a measured pair relates at `conflict` or, when git merges it, `same-file` with `measured` set, and a train's `consolidation.trial_merge` says `clean` or `conflict` — and retires the `Open PR Overlap` workflow with its `conflicts-with-open-pr` label and sweep ([#26264](https://github.com/hivecommons/hive/issues/26264)).
+- The reviewer lane's REST claims (`POST /api/contribute/role-work/claim` with role `reviewer`) are now shared in turn across reviewer contributors, as the issue lanes are: a reviewer worker that lists the lane with `instance` counts as waiting, a head in a repository the login has no verdict grant for is never kept for it, and a login does not hold a turn on its own pull request ([#26271](https://github.com/hivecommons/hive/issues/26271)).
+
 ## 2026-12-23 (v6.391.1)
 
 ### Fixed

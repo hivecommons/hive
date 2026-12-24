@@ -27,6 +27,10 @@ type funcTerminal struct {
 	sleepDuringPromptDismiss func(time.Duration)
 	captureFullLog           func(*AgentProcess) (string, error)
 	clearHistory             func(*AgentProcess)
+	// paneForegroundCommand backs the optional paneForegroundCommander method
+	// (#26528). Nil returns "" (unknown), which callers read as "no evidence",
+	// never as "the shell".
+	paneForegroundCommand func(*AgentProcess) string
 }
 
 func (f funcTerminal) CapturePane(agent *AgentProcess) string {
@@ -87,4 +91,15 @@ func (f funcTerminal) ClearHistory(agent *AgentProcess) {
 	if f.clearHistory != nil {
 		f.clearHistory(agent)
 	}
+}
+
+// PaneForegroundCommand implements the optional paneForegroundCommander
+// interface for the test fake. The nil-func zero value ("") means "unknown",
+// so a fake that does not care about the foreground process never changes the
+// crash detector's verdict (#26528).
+func (f funcTerminal) PaneForegroundCommand(agent *AgentProcess) string {
+	if f.paneForegroundCommand != nil {
+		return f.paneForegroundCommand(agent)
+	}
+	return ""
 }

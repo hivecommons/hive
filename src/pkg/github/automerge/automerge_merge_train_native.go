@@ -86,7 +86,10 @@ func (c *Engine) mergeTrainNativeAdmits(ctx context.Context, plan *mergeTrainPla
 // mergeTrainParksSibling is the lanes' sibling gate: true parks the PR
 // behind the train's front (the reason is mergeTrainSkip's), false hands it
 // to the lane's normal path — it is not a sibling, or it is one the native
-// queue admits in the train's order (mergeTrainNativeAdmits).
+// queue admits in the train's order (mergeTrainNativeAdmits). A base with
+// an open train pull request also gets its session advanced here
+// (trainPRMaybeReconcile), so a front parked away from the merge point
+// does not stall it (hivecommons/hive#26268).
 func (c *Engine) mergeTrainParksSibling(ctx context.Context, plan *mergeTrainPlan, pr *gh.PullRequest) bool {
 	if pr == nil || !plan.isSibling(pr.GetNumber()) {
 		return false
@@ -94,6 +97,9 @@ func (c *Engine) mergeTrainParksSibling(ctx context.Context, plan *mergeTrainPla
 	if c.mergeTrainNativeAdmits(ctx, plan, pr) {
 		c.debug("merge train: sibling admitted to the native merge queue in train order", "repo", plan.displayRepo, "pr", pr.GetNumber(), "lane", plan.lane)
 		return false
+	}
+	if g, ok := plan.group(pr.GetNumber()); ok {
+		c.trainPRMaybeReconcile(ctx, plan, g)
 	}
 	return true
 }

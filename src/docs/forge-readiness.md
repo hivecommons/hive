@@ -8,10 +8,10 @@ fails when it stops being true, a live-exercise row linked to something that
 actually ran — applied to the forge seam
 [ADR-0005](adr/0005-forge-abstraction.md) opened.
 
-The bar exists because the two halves of the current state disagree. The
-[roadmap](roadmap.md) lists non-GitHub forge integration as future work that
-widens deployment support, while operation-level breakage on those forges
-arrives one reactive bug at a time —
+The bar exists because "adapters available" says little about operation. The
+[roadmap](roadmap.md) records complete hive operation on a non-GitHub forge as
+not supported, and operation-level breakage on those forges has arrived one
+reactive bug at a time —
 [#25946](https://github.com/hivecommons/hive/pull/25946) (the approve verdict
 did not apply the DCO and automerge-queue labels) and
 [#25938](https://github.com/hivecommons/hive/issues/25938) (an approving
@@ -44,15 +44,16 @@ automated lane cannot drift apart silently.
 | 2. Claim | An agent claims the issue through the relay's `claim` request kind, which applies the claimed-by label and the claim gates. | `src/cmd/hive/forge_request_relay.go` |
 | 3. Code | The agent clones from the forge host, pushes a signed branch through the push relay, and opens the change request with a closing keyword for the issue. | `src/cmd/hive/forge_push_relay.go`, `src/cmd/hive/forge_remote.go` |
 | 4. Verdict | A reviewer records a verdict for the change request's exact head, and the next kick and verdict refresh read it back. | `src/cmd/hive/forge_review_relay.go` |
-| 5. Labels and gates | Every relay-opened change request carries the ready-for-review gate label; a person or an approving verdict releases it. Agent label requests cannot set or clear a hive-controlled label. The hold guard re-applies a hold when a held head moves. | `src/cmd/hive/forge_request_relay.go`, `src/pkg/forgesweep/` |
+| 5. Labels and gates | Every relay-opened change request carries the ready-for-review gate label; a person or an approving verdict releases it. Agent label requests cannot set or clear a hive-controlled label. The hold guard re-applies a hold when a held head moves. | Gate and label refusal: `src/cmd/hive/forge_request_relay.go`; release on approve: `src/cmd/hive/forge_verdict_gate_release.go`; hold guard: `enforceHoldGuard` in `src/cmd/hive/main_helpers.go`, `src/pkg/holdguard/` |
 | 6. Merge | The automerge sweep merges an eligible change request through `forge.Merger` behind the hold and review gates, and close-on-merge closes the issue. | `src/pkg/forgesweep/forgesweep.go` |
 | 7. Report | The report writes — comment, label, close and the stage reconciliation — land through the adapter, and the stage engine walks the issue's stages. | `src/cmd/hive/forge_request_relay.go`, `src/pkg/stageengine` |
 
 A forge is **operation-ready** when a live exercise (section 3) has walked all
-seven legs with linked evidence. "Adapters available" means exactly and only
-that the seams in the [supported-operations
-matrix](integrations/forges.md#supported-operations) exist and are unit-tested;
-it is the state every non-GitHub forge is in today.
+seven legs with linked evidence. "Adapters available" means that the seams in
+the [supported-operations
+matrix](integrations/forges.md#supported-operations) exist and are tested (the
+lanes in section 2), not that a live hive has walked the loop; it is the state
+every non-GitHub forge is in today.
 
 ## 2. Automated conformance today
 
@@ -63,8 +64,8 @@ records.
 
 | Evidence | Covers | Forges |
 | --- | --- | --- |
-| Adapter unit tests against `httptest` fakes, plus `merge_contract_test.go` | Every operation in the [supported-operations matrix](integrations/forges.md#supported-operations), including the merge error mapping and the hold gate | All |
-| [`forgejo-smoke.yml`](../../.github/workflows/forgejo-smoke.yml) — nightly against a real Forgejo | Six of the seven legs in section 1, driven by the test lane through the real relays: discover, claim, code, verdict, merge, report ([#22078](https://github.com/hivecommons/hive/issues/22078)). Leg 5 is not driven: the lane applies only a deliberately non-hive-controlled label and runs no label-refusal or hold-guard scenario | Forgejo |
+| Adapter unit tests against `httptest` fakes, plus `src/pkg/forge/merge_contract_test.go` | Every operation in the [supported-operations matrix](integrations/forges.md#supported-operations), including the merge error mapping and the hold gate | All |
+| [`forgejo-smoke.yml`](../../.github/workflows/forgejo-smoke.yml) — nightly against a real Forgejo | Six of the seven legs in section 1, driven by the test lane through the real relays: discover, claim, code, verdict, merge, report ([#22078](https://github.com/hivecommons/hive/issues/22078)). Leg 5 is only partly driven: the lane checks that the opened PR carries the ready-for-review gate and the seeded maintainer releases it, but its label request uses a deliberately non-hive-controlled label and it runs no label-refusal or hold-guard scenario | Forgejo |
 | [`forgejo-e2e.yml`](../../.github/workflows/forgejo-e2e.yml) — nightly | One adapter cycle: enumerate, clone, signed push, open PR with a closing keyword, release labels, merge at the pinned head through `forge.Merger`, issue closed by the forge | Forgejo |
 | [`forgejo-hive-e2e.yml`](../../.github/workflows/forgejo-hive-e2e.yml) — nightly | The spoke's relays against a real Forgejo behind an https edge: issue stages, private clone, read relay, live kick tools, push relay, request relay refusals, record-verdict, CI state, dashboard hold blocking the automerge sweep, catalog contract, contributor identities | Forgejo |
 | [`forgejo-jwt.yml`](../../.github/workflows/forgejo-jwt.yml) — nightly | The per-tier minted JWTs: scope separation (read cannot push, write can), accepted authorization schemes, the sweep REST endpoints | Forgejo |
@@ -100,8 +101,8 @@ instance — never on "merged" or on a unit test, the same rule as the
 | Forge | Exercise definition | Evidence |
 | --- | --- | --- |
 | Forgejo | One reference hive on a real Forgejo instance, driven by the agent manager from end to end: a real agent is kicked on a seeded issue, claims it, clones, pushes a signed branch, opens the change request with a closing keyword; a verdict is recorded for the head and the ready-for-review gate releases on the approving verdict; the automerge sweep merges; the issue closes and its stages reconcile. The negative legs in the same run: a hive-controlled label request is refused, a hold blocks the merge, and a head drift re-applies the hold. | ⬜ |
-| Gitea | As Forgejo, minus the review and CI reads the adapter does not have. Requires the Gitea parity gaps the [forge setup page](forge-app-setup.md#what-full-support-would-require) still records (the sweeps and the clone relay; tracker [#22079](https://github.com/hivecommons/hive/issues/22079)) to be closed in the code first. | ⬜ blocked on parity |
-| GitLab | As Forgejo in shape. Requires the GitLab gaps the [supported-operations matrix](integrations/forges.md#supported-operations) still marks `No` — the create seams (tracker [#22081](https://github.com/hivecommons/hive/issues/22081)) and the clone and push relays (tracker [#22082](https://github.com/hivecommons/hive/issues/22082)) — to be closed in the code first; until then agents cannot open work on a GitLab repository, so the exercise cannot start. | ⬜ blocked on adapter gaps |
+| Gitea | As Forgejo. Requires the automerge and close-on-merge sweeps and the clone relay, which Gitea does not have (`src/pkg/config/forge_sweeps.go`, `src/cmd/hive/forge_clone_relay.go`), to be added first. [#22079](https://github.com/hivecommons/hive/issues/22079) is closed, but these two gaps remain in the code. | ⬜ blocked on parity |
+| GitLab | As Forgejo in shape. Requires the issue and merge request create seams (absent from `src/pkg/forge/gitlab_forge.go`) and git clone and push (refused in `src/cmd/hive/forge_remote.go`) to be added first; until then agents cannot open work on a GitLab repository, so the exercise cannot start. [#22081](https://github.com/hivecommons/hive/issues/22081) and [#22082](https://github.com/hivecommons/hive/issues/22082) are closed, but these gaps remain in the code. The GitLab review and pipeline reads and sweeps are present. | ⬜ blocked on adapter gaps |
 
 A row is ticked by posting the evidence on
 [#26029](https://github.com/hivecommons/hive/issues/26029) (or the tracker the

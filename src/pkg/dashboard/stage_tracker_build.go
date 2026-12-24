@@ -462,7 +462,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerSinceUnblock(&it, rec, ok)
 		advisory := stageTrackerAdvisoryFor(issue.Labels, issue.Body, advisoryHint)
 		if advisory == nil {
-			applyStageTrackerNew(&it, stageTrackerNewState(it, ok, issueFilter, status.Governor, sweep, now))
+			applyStageTrackerIssueNew(&it, ok, issueFilter, status.Governor, sweep, now)
 		}
 		if it.Stage == trackerNumberClaimed {
 			it.ClaimantKind = s.stageTrackerClaimantKind(repoName, issue.Number)

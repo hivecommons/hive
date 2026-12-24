@@ -820,6 +820,7 @@ func TestOverviewCardSourceGuard(t *testing.T) {
 		"pkg/dashboard/overview_card.go": true, "pkg/dashboard/overview_card_rules.go": true, "pkg/dashboard/overview_card_stash.go": true, "pkg/dashboard/overview_card_waits.go": true,
 		"pkg/dashboard/overview_status.go": true, "pkg/dashboard/overview_export.go": true, "pkg/dashboard/server.go": true,
 		"pkg/dashboard/api_repo_hold.go": true, "pkg/dashboard/meetings_hive_status.go": true,
+		"pkg/dashboard/reviewer_lane_alert.go": true,
 		"pkg/dashboard/stage_tracker_build.go": true, "pkg/dashboard/critical_path.go": true,
 		"pkg/adminmcp/tools_band_ops.go": true, "pkg/adminmcp/adminmcp.go": true,
 	}

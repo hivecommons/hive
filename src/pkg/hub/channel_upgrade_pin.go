@@ -1,14 +1,15 @@
 package hub
 
-// One roll per upgrade for a release-channel follower (#17978).
+// One roll per upgrade for a release-channel follower (#17978, #26212).
 //
-// The hub and the spoke agree on one rule: pin to the target's SHA tag only
-// when the channel tag lags the target. When the tag already carries the
-// target (or newer), UpgradeChannelTag tells the spoke so and it rolls once on
-// the channel tag. When it lags, the spoke pins (#10719) and the hub leaves
-// that pin alone rather than switching straight back to a channel that is
-// still behind; the next upgrade returns the spoke to its channel tag in the
-// same roll.
+// The hub and the spoke agree on one rule: the spoke lands every instructed
+// upgrade on the target's immutable per-SHA image — a roll on the moving
+// channel tag re-resolves it on every kubelet retry, so tag churn faster than
+// a pull cycle livelocked rollouts (#26212) — and the hub leaves a pin
+// matching the target it sent alone rather than switching it straight back to
+// a channel that may still be behind. UpgradeChannelTag still tells the spoke
+// when its channel tag carries the target (older spokes roll once on the tag,
+// #17978); the next upgrade is the same one-roll SHA → SHA patch.
 
 // noteChannelUpgradeSent records that target is going on the wire as UpgradeTo
 // for hiveID and returns the UpgradeChannelTag to send with it.
