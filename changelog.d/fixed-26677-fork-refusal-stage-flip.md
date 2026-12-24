@@ -1,1 +1,0 @@
-- A fork pull request the hive could not take over no longer flips between `stage/085-needs-decision` and `stage/090-ready-for-human-merge` once it is approved and green: the stage pass and the re-derive now share one rule, and a pull request that is ready to merge stays at 090 (#26677).
