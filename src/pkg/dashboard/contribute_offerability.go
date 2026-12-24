@@ -268,8 +268,7 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		return admissionOutcome{withheld: &w}
 	}
 	if hold, isActive := lc.active[itemKey]; isActive {
-		w := newWithheldItem(cand, withheldReasonInFlight)
-		w.Detail = withheldReasonLabel(withheldReasonInFlight) + ": " + hold
+		w := withheldHoldItem(cand, hold)
 		return admissionOutcome{withheld: &w}
 	}
 	issueClaim, claimed := h.claimFromIssueMap(issue, lc.now)
@@ -365,7 +364,7 @@ func withheldFilteredKey(reason string) string {
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonInPodAdjudicator:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonHumanClaim, withheldReasonInPodAdjudicator:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
@@ -446,6 +445,11 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "claimed by @" + strings.TrimPrefix(w.ClaimedBy, "@")
 		}
 		return "already in flight"
+	case withheldReasonHumanClaim:
+		if w.ClaimedBy != "" {
+			return "claimed by @" + strings.TrimPrefix(w.ClaimedBy, "@") + " (a person)"
+		}
+		return "claimed by a person"
 	case withheldReasonOwnerWorking:
 		return "owner is working it"
 	case filterOperatorHold:

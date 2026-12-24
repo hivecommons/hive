@@ -367,6 +367,11 @@ type Client struct {
 	// exists nothing is "released in the ledger".
 	issueClaimLedgerHive  func() string
 	contributorTaskActive func(repo string, number int, now time.Time) bool
+	// humanClaimLabelRecord / humanClaimLabelRelease are the claim ledger's
+	// side of a hand-applied `hive/claimed-by-human` (SetHumanClaimLabelHooks,
+	// claim_label_reconcile.go).
+	humanClaimLabelRecord  func(repo string, number int, claim HumanClaim) bool
+	humanClaimLabelRelease func(repo string, number int, by string, at time.Time) bool
 	// issueClaimCommit is the atomic claim gate for a `claim` request
 	// (issue_request_watcher.go, SetIssueClaimCommit). It records the claim
 	// in the hub's issue-claim ledger BEFORE any forge label is written, so

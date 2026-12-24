@@ -394,6 +394,33 @@ test('render readiness has a real deadline even when animation frames never arri
   }
 });
 
+test('fixtures wait for the page sign-in lookup, whose late repaint would redraw the board over them', async () => {
+  const helpers = await import(pathToFileURL(path.join(__dirname, '../../scripts/fixtures/dashboard-browser-readiness.mjs')).href);
+  assert.throws(() => helpers.waitForDashboardAuth(), /dedicated preview/);
+  const source = '(' + helpers.waitForDashboardAuth.toString() + ')';
+  const browser = simulatedBrowser();
+  browser.context.window = {};
+  const pending = vm.runInNewContext(source, browser.context)({ dedicatedPreview: true });
+  browser.frame();
+  assert.equal(browser.frames.size, 1, 'an unsettled lookup keeps the harness waiting');
+  browser.context.window._hiveAuthKnown = true;
+  browser.frame();
+  assert.equal(await pending, true);
+  assert.equal(browser.frames.size, 0);
+  assert.equal(browser.timers.size, 0);
+
+  const stuck = simulatedBrowser();
+  stuck.context.window = {};
+  const never = vm.runInNewContext(source, stuck.context)({ dedicatedPreview: true });
+  stuck.expire();
+  await assert.rejects(never, /sign-in lookup never settled/);
+  assert.equal(stuck.frames.size, 0, 'timeout cancels the pending animation frame');
+
+  const harness = fs.readFileSync(path.join(__dirname, '../../scripts/dashboard-mobile-shots.mjs'), 'utf8');
+  const load = harness.slice(harness.indexOf('const loadDashboard = async'), harness.indexOf('for (const vp of viewports)'));
+  assert.match(load, /await evaluate\('\(' \+ waitForDashboardAuth\.toString\(\)/, 'every page load waits before a fixture is installed');
+});
+
 test('native fixture reset closes every legacy modal and waits for the production scroll-lock observer', async () => {
   const helpers = await import(pathToFileURL(path.join(__dirname, '../../scripts/fixtures/dashboard-browser-readiness.mjs')).href);
   await assert.rejects(helpers.resetDashboardFixtureOverlays(), /dedicated preview/);

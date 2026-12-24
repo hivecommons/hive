@@ -24,33 +24,34 @@ type BlockedRef struct {
 // String is owner/repo#N.
 func (r BlockedRef) String() string { return r.Repo + "#" + strconv.Itoa(r.Number) }
 
-// From is the reference as an issue of repo writes it: "#N" for its own
+// In spells the reference in full for an issue of home: a bare repository name,
+// or none, is one of home's owner.
+func (r BlockedRef) In(home string) BlockedRef {
+	if r.Repo = strings.TrimSpace(r.Repo); r.Repo == "" {
+		r.Repo = home
+	}
+	if owner, _, ok := strings.Cut(home, "/"); ok && !strings.Contains(r.Repo, "/") {
+		r.Repo = owner + "/" + r.Repo
+	}
+	return r
+}
+
+// From is the reference as an issue of home writes it: "#N" in its own
 // repository.
-func (r BlockedRef) From(repo string) string {
-	if r.key(repo) == (BlockedRef{Repo: repo, Number: r.Number}).key(repo) {
+func (r BlockedRef) From(home string) string {
+	if r = r.In(home); strings.EqualFold(r.Repo, home) {
 		return "#" + strconv.Itoa(r.Number)
 	}
 	return r.String()
 }
 
-// key folds the spellings of one reference: a bare repository name is one of
-// home's owner, and case does not matter.
-func (r BlockedRef) key(home string) string {
-	repo := strings.ToLower(strings.TrimSpace(r.Repo))
-	home = strings.ToLower(strings.TrimSpace(home))
-	if repo == "" {
-		repo = home
-	}
-	if owner, _, ok := strings.Cut(home, "/"); ok && !strings.Contains(repo, "/") {
-		repo = owner + "/" + repo
-	}
-	return repo + "#" + strconv.Itoa(r.Number)
-}
-
-// AddRef adds a blocker of an issue in home unless it is already listed, in
-// any spelling.
+// AddRef adds a blocker of an issue in home, in full spelling, unless it is
+// already listed.
 func (w *BlockedWait) AddRef(home string, ref BlockedRef) {
-	if !slices.ContainsFunc(w.Refs, func(have BlockedRef) bool { return have.key(home) == ref.key(home) }) {
+	ref = ref.In(home)
+	if !slices.ContainsFunc(w.Refs, func(have BlockedRef) bool {
+		return have.Number == ref.Number && strings.EqualFold(have.In(home).Repo, ref.Repo)
+	}) {
 		w.Refs = append(w.Refs, ref)
 	}
 }
@@ -61,6 +62,11 @@ func (w *BlockedWait) AddRef(home string, ref BlockedRef) {
 type BlockedWait struct {
 	Refs  []BlockedRef
 	Event string
+	// Owner marks an Event that is a person's step, Until a date the issue
+	// waits for, and Chain Refs that each wait on the one before.
+	Owner bool
+	Until time.Time
+	Chain bool
 }
 
 // BlockedRefState is where a blocker stands.
@@ -81,17 +87,22 @@ const blockedEventMaxRunes = 160
 var (
 	// blockedProseRefRE matches a sentence naming its blocker right after
 	// the waiting words: "blocked until #202 lands", "waits on PR #7".
-	blockedProseRefRE = regexp.MustCompile(`(?i)\b(?:blocked (?:on|by|until)|waits? (?:on|for)|waiting (?:on|for)|depends on)\s+(?:the\s+)?(?:issue\s+|pr\s+|pull request\s+)?\[?((?:[\w.-]+/[\w.-]+)?)#(\d+)\b`)
+	blockedProseRefRE = regexp.MustCompile(`(?i)\b(?:blocked (?:on|by|until)|waits? (?:on|for)|waiting (?:on|for)|depends on|must not (?:be )?start(?:ed)? before)\s+(?:the\s+)?(?:issue\s+|pr\s+|pull request\s+)?\[?((?:[\w.-]+/[\w.-]+)?)#(\d+)\b`)
+	// blockedSelfRE matches a sentence that says the issue itself is blocked:
+	// "This stays blocked until the vendor publishes the schema."
+	blockedSelfRE     = regexp.MustCompile(`(?i)^\W*(?:this|the)(?: (?:issue|work|change))?(?: is| stays| remains) blocked (?:on|by|until)\b`)
+	blockedSentenceRE = regexp.MustCompile(`[^.\n]+(?:\.[^\s.\n][^.\n]*)*`)
 	markdownLinkRE    = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 )
 
-// ReadBlockedWait reads what the issue waits for. Only a statement that is
-// about the blocker counts: the newest comment carrying a blocked-on marker,
-// else the body's markers, else the sentence the last worker gave as its
-// blocker (report), else a sentence of the body that names an issue or pull
-// request right after "blocked on", "waits for" and the like. Any other sentence with those
-// words is text, not a blocker: hivecommons/forager#337 was held "until" its own
-// instruction about not waiting for CI. comments are oldest first.
+// ReadBlockedWait reads what the issue waits for. Only a statement about the
+// blocker counts, the first of these: the newest comment carrying a blocked-on
+// marker; the body's markers; the sentence the last worker gave as its blocker
+// (report); a sentence of the body that names an issue or pull request right
+// after "blocked on" and the like, or that says the issue itself is blocked.
+// Any other sentence with such words is text: hivecommons/forager#337 was held
+// "until" its own instruction about not waiting for CI. comments are oldest
+// first.
 func ReadBlockedWait(repo, body string, comments []string, report string) BlockedWait {
 	for i := len(comments) - 1; i >= 0; i-- {
 		if w, ok := blockedWaitMarker(comments[i]); ok {
@@ -107,7 +118,14 @@ func ReadBlockedWait(repo, body string, comments []string, report string) Blocke
 		}
 		return BlockedWait{Event: PlainOneLine(report, blockedEventMaxRunes)}
 	}
-	return blockedProseRefs(repo, body)
+	w := blockedProseRefs(repo, body)
+	for _, sentence := range blockedSentenceRE.FindAllString(stripMarkerComments(body), -1) {
+		if blockedSelfRE.MatchString(sentence) && !blockedProseRefRE.MatchString(sentence) {
+			w.Event = PlainOneLine(sentence, blockedEventMaxRunes)
+			break
+		}
+	}
+	return w
 }
 
 // blockedProseRefs are the blockers a text names in a sentence.
@@ -115,11 +133,7 @@ func blockedProseRefs(repo, text string) BlockedWait {
 	var w BlockedWait
 	for _, m := range blockedProseRefRE.FindAllStringSubmatch(text, -1) {
 		if n, err := strconv.Atoi(m[2]); err == nil && n > 0 {
-			ref := BlockedRef{Repo: m[1], Number: n}
-			if ref.Repo == "" {
-				ref.Repo = repo
-			}
-			w.AddRef(repo, ref)
+			w.AddRef(repo, BlockedRef{Repo: m[1], Number: n})
 		}
 	}
 	return w
@@ -134,7 +148,7 @@ func blockedWaitMarker(text string) (BlockedWait, bool) {
 		return w, true
 	}
 	if reason, ok := ParseBlockedOwnerMarker(text); ok {
-		return BlockedWait{Event: PlainOneLine(reason, blockedEventMaxRunes)}, true
+		return BlockedWait{Event: PlainOneLine(reason, blockedEventMaxRunes), Owner: true}, true
 	}
 	if reason, recheck, ok := ParseBlockedOutsideEventMarker(text); ok {
 		event := PlainOneLine(reason, blockedEventMaxRunes)

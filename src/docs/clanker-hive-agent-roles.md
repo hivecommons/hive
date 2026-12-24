@@ -462,7 +462,8 @@ pull request, a tracker or owner-only issue, a cooldown, an issue the
 operator parked with a queue hold (`operator_hold`), a repository the
 contributor rules refuse — move an item out of `items` and into `withheld`,
 each row carrying `repo`, `number`, `reason` (the ladder's code, e.g.
-`open_pr_claim`, `tracker`, `in_flight`), `filtered` (the
+`open_pr_claim`, `tracker`, `in_flight`, `human_claim` for an issue a
+person has claimed), `filtered` (the
 `task_unavailable.filtered` key a relay already prints for the same
 refusal, e.g. `claimed_by_pr`, `excluded`), `short` ("covered by #152",
 "tracker", "claimed by @Karibhou") and `detail`, together with the evidence
@@ -965,6 +966,14 @@ status is one of:
   newer review asks for changes, the pull request starts to conflict with its
   base, or its checks settle with a different result, and it ends on its own
   while the pull request still needs work (see the `no_work_needed` outcome).
+  An issue the listing withholds because a person has
+  claimed it (`human_claim`) or because an open pull request already covers
+  it (`open_pr_claim`, `open_pr_linked`, `covering_pr_stalled`) answers
+  `not_in_lane` with that `withheld_reason` too, so a worker cannot start a
+  second fix for it. Neither check looks at whose login holds the claim or
+  opened the pull request: a person and a worker can share one login. The
+  worker that already holds the item is renewing and is not refused for the
+  pull request it opened itself.
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone

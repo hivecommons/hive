@@ -25,6 +25,7 @@ func TestReadBlockedWait(t *testing.T) {
 		{name: "a comment is not a report", comments: []string{"The other change waits on #9."}},
 		{name: "one issue under two spellings", body: "Blocked by #354. Still blocked by acme/api#354, and waiting on ACME/api#354.", refs: []BlockedRef{ref(repo, 354)}},
 		{name: "an instruction about waiting is not a blocker (forager#337)", body: "**Test before you open a PR.** If your task instructions say not to wait for CI, that applies only after the PR is open. Nothing waits for CI."},
+		{name: "the issue says it is blocked", body: "Notes.\nThis stays blocked until the vendor publishes the schema.", event: "This stays blocked until the vendor publishes the schema"},
 		{name: "a mention of an issue is not a blocker", body: "Follow-up to #12."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

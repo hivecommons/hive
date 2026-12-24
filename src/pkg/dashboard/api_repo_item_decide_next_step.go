@@ -116,7 +116,7 @@ func (s *Server) decideNextStep(ctx context.Context, row StageTrackerItem, in de
 	}
 	switch kind {
 	case nextStepBlocked:
-		d, err = s.decideNextStepBlocked(ctx, row, in, bodies, cannot)
+		d, err = s.decideNextStepBlocked(ctx, row, in, bodies, now, cannot)
 	case nextStepClaim:
 		d = s.decideNextStepClaim(row, in, comments, bodies, now, cannot)
 	case nextStepProposal:
@@ -158,14 +158,16 @@ func (s *Server) workerBlockedReport(repo string, number int) string {
 	return ""
 }
 
-func isOrAre(items []string) string {
-	if len(items) > 1 {
-		return " are"
+// nextStepBlockedAnswer is a blocked sentence as the clause after "the hive
+// cannot decide this:". The row shows it as the sentence it already had.
+func nextStepBlockedAnswer(sentence string) string {
+	if sentence = strings.TrimSuffix(sentence, "."); sentence == "" {
+		sentence = strings.TrimSuffix(ghpkg.BlockedReasonUnknown, ".")
 	}
-	return " is"
+	return strings.ToLower(sentence[:1]) + sentence[1:]
 }
 
-func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, bodies []string, cannot func(string) nextStepDecision) (nextStepDecision, error) {
+func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, bodies []string, now time.Time, cannot func(string) nextStepDecision) (nextStepDecision, error) {
 	if stageTrackerHasLabel(row.Labels, ghpkg.BlockedLabel) && !stageTrackerHasLabel(in.Labels, ghpkg.BlockedLabel) {
 		return nextStepAlreadyUnblocked("the label is no longer on the issue"), nil
 	}
@@ -183,6 +185,7 @@ func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem
 		return cannot("it names " + strconv.Itoa(len(wait.Refs)) + " blockers, more than the hive reads for one decision; unblock it, or put it on hold"), nil
 	}
 	var open, unmerged, done []string
+	var waiting []ghpkg.BlockedRef
 	for _, ref := range wait.Refs {
 		state, err := s.deps.GHClient.BlockedRefStateOf(ctx, ref)
 		if err != nil {
@@ -190,7 +193,7 @@ func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem
 		}
 		switch state {
 		case ghpkg.BlockedRefOpen:
-			open = append(open, ref.From(in.Repo))
+			open, waiting = append(open, ref.From(in.Repo)), append(waiting, ref)
 		case ghpkg.BlockedRefUnmerged:
 			unmerged = append(unmerged, ref.From(in.Repo))
 		default:
@@ -199,18 +202,26 @@ func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem
 	}
 	switch {
 	case len(open) > 0:
-		return cannot("it stays blocked until " + strings.Join(open, " and ") + isOrAre(open) + " done; unblock it if it should not wait"), nil
+		// The row's own sentence when it already names these: a chain says more.
+		if named := stageTrackerBlockedRefs(row); row.Simple != nil && row.Simple.Blocked && len(open) == 1 && len(named) == 1 && named[0] == waiting[0] {
+			return cannot(nextStepBlockedAnswer(row.Simple.Why)), nil
+		}
+		return cannot(nextStepBlockedAnswer(ghpkg.BlockedSentence(in.Repo, ghpkg.BlockedWait{Refs: waiting}, now))), nil
 	case len(unmerged) > 0:
 		return cannot("it waited for " + strings.Join(unmerged, " and ") + ", which closed without merging; unblock it if the work is still wanted"), nil
 	case wait.Event != "":
-		return cannot("it stays blocked until this happens: " + wait.Event), nil
+		return cannot(nextStepBlockedAnswer(ghpkg.BlockedSentence(in.Repo, ghpkg.BlockedWait{Event: wait.Event, Owner: wait.Owner, Until: wait.Until}, now))), nil
 	case len(done) == 0:
-		return cannot("nothing on the issue says what it waits for; unblock it, or put it on hold"), nil
+		return cannot(nextStepBlockedAnswer(ghpkg.BlockedReasonUnknown)), nil
 	case !stageTrackerHasLabel(in.Labels, ghpkg.BlockedLabel):
 		return nextStepAlreadyUnblocked("everything it waited on is done"), nil
 	}
+	doneVerb := " is"
+	if len(done) > 1 {
+		doneVerb = " are"
+	}
 	return nextStepDecision{liftBlocked: true, Decision: delegatedecision.MoveForward(delegatedecision.RuleBlockerResolved,
-		"unblocked: "+strings.Join(done, " and ")+isOrAre(done)+" done", "everything the issue waited on is done")}, nil
+		"unblocked: "+strings.Join(done, " and ")+doneVerb+" done", "everything the issue waited on is done")}, nil
 }
 
 // nextStepAlreadyUnblocked answers a board that is behind GitHub: there is
