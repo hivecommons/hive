@@ -929,10 +929,17 @@ type StageTrackerItem struct {
 	// person's action (`<!-- hive:blocked-on kind=owner-action reason="..." -->`):
 	// the reason line ("needs an owner action: ..."). The row is Needs human
 	// with that line (stage_tracker_blocked_owner.go).
-	BlockedOwnerReason string     `json:"blocked_owner_reason,omitempty"`
-	NudgeCount         int        `json:"nudge_count,omitempty"`
-	LastNudgeAt        *time.Time `json:"last_nudge_at,omitempty"`
-	AdoptedBy          int        `json:"adopted_by,omitempty"`
+	BlockedOwnerReason string `json:"blocked_owner_reason,omitempty"`
+	// BlockedOutsideReason is set on a `blocked` issue whose blocker is an
+	// event nobody in the project can bring about
+	// (`<!-- hive:blocked-on kind=outside-event reason="..." recheck="..." -->`):
+	// the reason line ("waiting on an outside event: ..."). The row is
+	// nobody's turn — never Needs human — and the sweep re-triages it on
+	// the marker's recheck date (stage_tracker_blocked_outside.go).
+	BlockedOutsideReason string     `json:"blocked_outside_reason,omitempty"`
+	NudgeCount           int        `json:"nudge_count,omitempty"`
+	LastNudgeAt          *time.Time `json:"last_nudge_at,omitempty"`
+	AdoptedBy            int        `json:"adopted_by,omitempty"`
 	// AdoptedByState qualifies AdoptedBy when the hive's copy is not simply
 	// open (hivecommons/hive#15052): "closed" — the copy was closed without
 	// merging and the hive is re-adopting; "closed-twice" — two copies were

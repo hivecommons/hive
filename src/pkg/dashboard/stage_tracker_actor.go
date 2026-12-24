@@ -271,6 +271,10 @@ func stageTrackerBlockedWhy(it StageTrackerItem) string {
 		why += " on PR #" + strconv.Itoa(it.BlockedOnPR.Number)
 	} else if len(it.BlockedOn) > 0 {
 		why += " on " + strings.Join(it.BlockedOn, ", ")
+	} else if it.BlockedOutsideReason != "" {
+		// An outside event is nobody's turn and no dependency that closes
+		// (hivecommons/hive#26504).
+		return why + " — an outside event; nobody's turn until it comes to pass"
 	}
 	return why + " — nothing moves until the dependency closes"
 }
