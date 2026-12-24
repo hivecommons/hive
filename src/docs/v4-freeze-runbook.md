@@ -22,7 +22,7 @@ Setting the variable does two things on its own, with no further merges:
 | Effect | Where | Behaviour while frozen |
 | --- | --- | --- |
 | **v4 intake gate** | `.github/workflows/v4-freeze-gate.yml` | Every PR targeting `v4` must carry `security`, `agent/security`, `priority/critical-urgent`, or `v4-freeze-exempt`; otherwise the check fails and the PR is labelled `needs-human`, which the automerge path refuses to land. |
-| **Batch-sync shutdown** | `.github/workflows/v5-topup.yml` | The `top-up` job is skipped on every trigger (release, schedule, manual) and a `frozen` job records why in the run summary. `v6-topup` (v5→v6) is unaffected. |
+| **Batch-sync shutdown** | `.github/workflows/v5-topup.yml` | The `top-up` job is skipped on every trigger (release, schedule, manual) and a `frozen` job records why in the run summary. `v6-topup` (v5→v6) is unaffected by the v4 freeze; `V5_FEATURE_FREEZE` disarms it ([#26399](https://github.com/hivecommons/hive/issues/26399)). |
 
 While the variable is unset both workflows are no-ops that pass. Unsetting it
 (`gh variable delete V4_FEATURE_FREEZE`) re-arms the cadence and disarms the
@@ -106,8 +106,10 @@ artifact** (PR, workflow run, dashboard state), never on intent.
       `top-up` job is skipped on release, schedule **and** manual dispatch,
       and a `frozen` job writes the reason into the run summary. The
       workflow automated **batch** forward-merges — exactly what the accepted
-      policy forbids post-freeze. `v6-topup` (v5→v6) is unaffected and keeps
-      running. Evidence: the workflow (this runbook's PR); after the flag is
+      policy forbids post-freeze. `v6-topup` (v5→v6) is unaffected by the
+      **v4** freeze; from the v5 freeze on it takes the same disposition
+      behind `V5_FEATURE_FREEZE` ([#26399](https://github.com/hivecommons/hive/issues/26399)).
+      Evidence: the workflow (this runbook's PR); after the flag is
       set, the first run showing `frozen` and a skipped `top-up`.
 - [x] The cherry-pick procedure replacing it is documented below
       (§ Cherry-pick procedure). Evidence: this doc.

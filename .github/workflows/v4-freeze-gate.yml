@@ -32,10 +32,12 @@ on:
     types: [opened, reopened, synchronize, labeled, unlabeled]
     branches: [v4]
 
-
+# Label events must not cancel or replace another run on the same head
+# (#18578). Same form as v5-freeze-gate.yml, which shares this job id;
+# test-required-check-concurrency.py enforces it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: v4-freeze-gate-${{ github.event.pull_request.number }}${{ contains(fromJSON('["labeled","unlabeled","reopened"]'), github.event.action) && format('-{0}-{1}', github.event.action, github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 permissions:
   contents: read
