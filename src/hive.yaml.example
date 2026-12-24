@@ -785,6 +785,11 @@ governor:
   #     anthropic:
   #       class: metered
   #       backends: [claude]
+  #       # pool_id: acme-anthropic       # Optional quota-pool identity for fleet headroom
+  #                                       # aggregation on the hub (#26148, RFC #5691 slice 2).
+  #                                       # Set it when pool identity cannot be derived safely
+  #                                       # from the credential source; unset derives it from
+  #                                       # the credential path the probe reads.
   #   agents:
   #     planner: T2                       # Capability tier: T1, T2, or T3
   #     ci-maintainer: T1
