@@ -58,8 +58,8 @@ const (
 	conflictRuleApprovedRed       = "approved-but-ci-red"
 	conflictRuleConflictInReview  = "conflict-shown-in-review"
 	conflictRuleStalledInReview   = "stalled-in-review"
-	conflictRuleUnworked          = "pr-in-progress-but-nobody-working"
 	conflictRuleMergeBlocked      = "merge-queue-but-blocked"
+	conflictRuleUnworked          = "pr-in-progress-but-nobody-working"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -357,6 +357,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Marker, out.Why = simpleMarkerBlocked, blocked
 	}
 	// Merge queue means nothing stands between the row and its merge.
+	// Read before the stage moves below: the rule counts what was contradicted.
 	queuedButBlocked := !terminal && ready && blocked != "" && (review.State == reviewStateApproved || out.Stage == simpleStageMerge)
 	if out.Stage == simpleStageMerge && !terminal {
 		switch {
