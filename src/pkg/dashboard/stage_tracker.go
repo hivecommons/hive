@@ -615,6 +615,12 @@ type StageTrackerItem struct {
 	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
 	// issue the contributor queue withholds for issue_churn.
 	issueChurnReason string
+	// likelyDone is set by applyStageTrackerLikelyDone on the one row it
+	// captions: an issue the hive marked likely done that would otherwise
+	// read 000-new (hivecommons/hive#26579). The decision dispatch reads it
+	// (decisionForLikelyDoneIssue) so the row the caption calls the
+	// maintainer's move carries the maintainer's lead action.
+	likelyDone bool
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>

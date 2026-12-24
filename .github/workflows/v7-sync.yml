@@ -2,9 +2,10 @@ name: v7 Sync
 
 # Keeps the v7 maintainer line a durable, always-current copy of v6.
 #
-# v7 is not a release line (see .github/release-lines.yml): it mints no tags,
-# owns no channel, and is never the default branch. It exists as a parallel
-# maintainer integration line, cut once from a v6 tip and then kept level by
+# v7 has been a release line since the #23260 re-cut (see
+# .github/release-lines.yml): it owns the `edge` channel and `v7-latest`, and
+# is never the default branch. It exists as a parallel maintainer integration
+# line, cut once from a v6 tip and then kept level by
 # this workflow. Without it, v7 silently ages against v6 and every branch cut
 # from v7 starts from a stale base.
 #
@@ -13,9 +14,11 @@ name: v7 Sync
 # keeps v7 level within minutes at exactly the cadence v6 changes. The daily
 # schedule is a safety net only.
 #
-# LOOP SAFETY. The only push trigger names v6. A push to v7 (the sync merge, or
-# any v7-targeted PR) cannot re-enter this workflow, so there is no feedback
-# loop between the two lines.
+# LOOP SAFETY. The push trigger names v6 and v7 (v7 is a release line, so a
+# pinned workflow must cover it). A push to v7 — the sync merge, or any
+# v7-targeted PR — re-enters this workflow; the re-entry is bounded, because
+# a run that finds v7 already level with v6 merges nothing, so the runs
+# cannot chain between the two lines.
 #
 # FORK SAFETY. The job is gated on github.repository == 'hivecommons/hive'. A
 # fork that mirrors the branch runs nothing here, and the push token is never

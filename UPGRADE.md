@@ -15,11 +15,12 @@ entrypoint in `src/deploy/` remain the source of truth.
 > [ROADMAP.md](ROADMAP.md#v5-lifecycle-decided-2026-12-23) and the
 > [v5 → v6 migration guide](src/docs/migration-v5-v6.md)). The release
 > channels were re-based the same day (`latest` and `candidate` followed v5,
-> `edge` followed v6); they have since moved again — `candidate` and `edge`
-> follow v6 and `latest` follows the v6 `stable` digest; v5 now publishes only
-> `v5-latest` (#23194, #25615; see `src/docs/release-channels.md`). v4 reached
-> its EOL on 2026-12-21 and is closed — retired from CI on 2026-12-11, no
-> further releases, retags, or fixes. For the operator runbook, see the
+> `edge` followed v6); they have since moved again with the #23260 re-cut —
+> `candidate` follows v6, `edge` follows v7, and `latest` follows the v6
+> `stable` digest; v5 now publishes only `v5-latest` (#23194, #25615; see
+> `src/docs/release-channels.md`). v4 reached its EOL on 2026-12-21 and is
+> closed — retired from CI on 2026-12-11, no further releases, retags, or
+> fixes. For the operator runbook, see the
 > [v4 → v5 migration guide](src/docs/migration-v4-v5.md). The v5.0.0 changelog
 > entry records **no `/data` schema migration** — the notes below on `/data`
 > ownership and per-agent UIDs describe how the shipped v5 entrypoint behaves.

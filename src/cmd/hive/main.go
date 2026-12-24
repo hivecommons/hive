@@ -2673,6 +2673,10 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// of a contributor PR whose head would not replay onto the base
 	// (hivecommons/hive#15307), with RequestedBy naming it.
 	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(b.cfg) }
+	// hub.priority_items: the merge train orders by the classifier the
+	// hand-out lanes read. Resolved lazily, like ContributorNudge above:
+	// b.dashSrv is nil here, and PriorityItemClassifier is safe on nil.
+	autoMergeOpts.PriorityItems = func() *github.PriorityItemClassifier { return b.dashSrv.PriorityItemClassifier() }
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.
 	autoMergeOpts.HotspotRecorder = hotspotRecorder{store: hotspotStore()}
