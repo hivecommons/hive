@@ -87,6 +87,11 @@ type repoItemDecisionMock struct {
 	// already-fixed rung of hivecommons/hive#15289.
 	prBody             string
 	fixedIssueClosedBy int
+	// closedUnmergedPR, when > 0, makes GET /pulls/<n> answer a PR that is
+	// closed without merging — a direction that is gone, unlike the merged
+	// PR fixedIssueClosedBy serves — for the closed-PR caution of
+	// hivecommons/hive#26502.
+	closedUnmergedPR int
 	// issueTitle / issueBody shape issue #7 (empty = untitled, no body).
 	issueTitle, issueBody string
 	// issueState shapes GET /issues/7 (empty means open).
@@ -161,6 +166,12 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"issue": map[string]any{"closedByPullRequestsReferences": map[string]any{"nodes": []map[string]any{{"number": m.fixedIssueClosedBy, "url": "https://github.com/testorg/testrepo/pull/" + strconv.Itoa(m.fixedIssueClosedBy), "merged": true, "mergedAt": "2026-10-28T11:00:00Z"}}}}}}})
 		case r.Method == http.MethodGet && m.fixedIssueClosedBy > 0 && strings.HasSuffix(path, "/pulls/"+strconv.Itoa(m.fixedIssueClosedBy)):
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": m.fixedIssueClosedBy, "state": "closed", "merged": true, "merged_at": "2026-10-28T11:00:00Z", "merge_commit_sha": "25de3ba24fa0c0ffee0000000000000000000000", "user": map[string]any{"login": "hive[bot]", "type": "Bot"}, "head": map[string]any{"sha": "cafecafecafecafecafecafecafecafecafecafe"}, "base": map[string]any{"ref": "main"}})
+		case r.Method == http.MethodGet && m.closedUnmergedPR > 0 && strings.HasSuffix(path, "/pulls/"+strconv.Itoa(m.closedUnmergedPR)):
+			// Closed without merging: the pluk#656 shape — approving the
+			// option that names it would follow a direction that is gone
+			// (hivecommons/hive#26502). No merged_at, so the merged-PR skip
+			// in closedPRRefsInText does not fire.
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": m.closedUnmergedPR, "state": "closed", "merged": false, "user": map[string]any{"login": "hive[bot]", "type": "Bot"}, "head": map[string]any{"sha": "deaddeaddeaddeaddeaddeaddeaddeaddeaddead"}, "base": map[string]any{"ref": "main"}})
 		case r.Method == http.MethodGet && strings.HasSuffix(path, "/pulls/90"):
 			if m.supersederState == "" {
 				http.NotFound(w, r)

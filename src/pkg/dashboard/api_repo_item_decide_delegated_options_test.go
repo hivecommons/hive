@@ -143,7 +143,7 @@ func TestDelegatedPlanRefusesOnDifferingLaterWriteRecommendation(t *testing.T) {
 		"user": map[string]any{"login": "alice"}, "author_association": "COLLABORATOR",
 	}}
 	mock := &repoItemDecisionMock{issueTitle: "Ship it", issueBody: body, issueLabels: []string{"stage/045-needs-decision"},
-		issueComments: later, fixedIssueClosedBy: 12}
+		issueComments: later, closedUnmergedPR: 12}
 	srv := newDelegatedServer(t, mock)
 	w := postDelegatedPlan(t, srv, 7, "writer", `{"type":"issue"}`, map[string]string{"X-Hive-Role": "merger"})
 	if w.Code != http.StatusOK {
@@ -201,7 +201,7 @@ func TestDelegatedPlanRefusesOnDifferingLaterWriteRecommendationOnNumberedPark(t
 		"user": map[string]any{"login": "alice"}, "author_association": "COLLABORATOR",
 	}}
 	mock := &repoItemDecisionMock{issueTitle: "Ship it", issueBody: body, issueLabels: []string{"stage/045-needs-decision"},
-		issueComments: later, fixedIssueClosedBy: 12}
+		issueComments: later, closedUnmergedPR: 12}
 	srv := newDelegatedServer(t, mock)
 	w := postDelegatedPlan(t, srv, 7, "writer", `{"type":"issue"}`, map[string]string{"X-Hive-Role": "merger"})
 	if w.Code != http.StatusOK {
