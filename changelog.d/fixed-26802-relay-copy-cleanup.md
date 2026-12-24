@@ -1,1 +1,0 @@
-- `hivectl relay stop <name>.2` now deletes the stopped copy's credential files, as stopping all copies already did, and `hivectl hives remove` refuses to remove a relay while one of its copies still runs, so no container is left that `hivectl` cannot stop (#26802).

@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -289,6 +291,42 @@ func TestCavemanLaunchUnregisteredIsRepairedEachLaunch(t *testing.T) {
 	}
 	if active := rec.active(crux.ClassCavemanPluginMissing); len(active) != 0 {
 		t.Fatalf("launch 3: condition still raised after the plugin registered: %+v", active)
+	}
+}
+
+// An unregistered plugin is warned about and observed only when the launch's
+// repair also leaves it unregistered (#26800). A launch the repair fixes is
+// the designed path for per-UID agents and must not feed the self-report.
+func TestCavemanLaunchUnregisteredWarnsOnlyAfterFailedRepair(t *testing.T) {
+	const warning = "caveman plugin is not registered after install"
+	for _, tc := range []struct {
+		name      string
+		registers bool
+		verdict   cavemanVerdict
+		want      int
+	}{
+		{"repair registers", true, cavemanVerdictHealthy, 0},
+		{"repair fails", false, cavemanVerdictUnregistered, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, agent, rec, installer := newCavemanLaunchManager(t, "lite")
+			installer.registers = tc.registers
+			installer.userScopeFails = true
+			writeCavemanEnabledSettings(t, installer.home)
+			var logs bytes.Buffer
+			m.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+			verdict, repaired := runCavemanLaunch(m, agent)
+			if verdict != tc.verdict || !repaired {
+				t.Fatalf("verdict %v repaired %v, want %v after a repair", verdict, repaired, tc.verdict)
+			}
+			if got := strings.Count(logs.String(), warning); got != tc.want {
+				t.Errorf("unregistered warnings = %d, want %d:\n%s", got, tc.want, logs.String())
+			}
+			if obs := rec.observations(crux.ClassCavemanPluginMissing); len(obs) != tc.want {
+				t.Errorf("caveman_plugin_missing observations = %+v, want %d", obs, tc.want)
+			}
+		})
 	}
 }
 

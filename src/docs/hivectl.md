@@ -2294,6 +2294,7 @@ hivectl relay start acme-opus --count 3     # keep 3 copies running: acme-opus, 
 hivectl relay status acme-opus              # one line: state, task, isolation, hive
 hivectl relay status acme-opus -o json      # the versioned status object
 hivectl relay status acme-opus -o json --watch   # one JSON object per line, on every change
+hivectl relay logs acme-opus                # follow the logs of the relay and all its copies as one stream
 hivectl relay stop acme-opus                # returns once the relay and its container have exited
 hivectl relay drain acme-opus               # finish the current task, then take no new work
 hivectl relay pause acme-opus               # freeze the current task's agent; take no new work
