@@ -77,12 +77,16 @@ type StageTrackerWork struct {
 type stageTrackerHolder struct {
 	kind, login string
 	since       time.Time
+	// live is true when a heartbeat says the worker has this item now.
+	live bool
 }
 
 // stageTrackerWorkOf judges the holders of one item, in order of preference.
 // The first that has moved it (or taken it) inside stageTrackerWorkIdleAfter
 // is at work; with none, the first holder is named as idle. A person's live
-// claim counts as work for as long as it lives.
+// claim counts as work for as long as it lives, except on a claimed issue with
+// no pull request: there the claim itself is what may have stalled, so a person
+// too must have moved it, while a worker's heartbeat on it is a sign of work.
 func stageTrackerWorkOf(it StageTrackerItem, holders []stageTrackerHolder, now time.Time) *StageTrackerWork {
 	progress := stageTrackerLatest(now, it.lastPushAt, it.lastProgressAt)
 	push := stageTrackerLatest(now, it.lastPushAt)
@@ -91,9 +95,10 @@ func stageTrackerWorkOf(it StageTrackerItem, holders []stageTrackerHolder, now t
 		out.Kind, out.Login, out.Since = h.kind, h.login, timePtr(h.since)
 		return out
 	}
+	claimed := it.Kind == "issue" && it.Stage != stagelabels.PRInProgress.Number() && it.Stage != stagelabels.CoveredByPR.Number()
 	for _, h := range holders {
 		moved := stageTrackerLatest(now, h.since, progress)
-		if h.kind == workKindPerson || moved.IsZero() || now.Sub(moved) <= stageTrackerWorkIdleAfter {
+		if claimed && h.live || !claimed && h.kind == workKindPerson || moved.IsZero() || now.Sub(moved) <= stageTrackerWorkIdleAfter {
 			out.Active = true
 			return name(h)
 		}
@@ -145,12 +150,12 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 		}
 	}
 	var out []stageTrackerHolder
-	add := func(kind, login string, since *time.Time) {
+	add := func(kind, login string, since *time.Time, live bool) {
 		login = strings.TrimSpace(login)
 		if login == "" || slices.ContainsFunc(out, func(h stageTrackerHolder) bool { return strings.EqualFold(h.login, login) }) {
 			return
 		}
-		h := stageTrackerHolder{kind: kind, login: login}
+		h := stageTrackerHolder{kind: kind, login: login, live: live}
 		if since != nil {
 			h.since = *since
 		}
@@ -159,14 +164,14 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 	reviews := func(role string) bool { return strings.Contains(strings.ToLower(role), workReviewRole) }
 	for _, n := range numbers {
 		if h := s.stageTrackerLiveHolderOn(it.Repo, n, status); h != nil && !reviews(h.Role) && !reviews(h.Kind) {
-			add(workKindClanker, h.Login, h.Since)
+			add(workKindClanker, h.Login, h.Since, true)
 		}
 		if w, ok := stageTrackerWorkerOn(workers, it.Repo, n); ok && !reviews(w.Agent) {
-			add(workKindHive, w.Agent, timePtr(w.At))
+			add(workKindHive, w.Agent, timePtr(w.At), true)
 		}
 	}
 	if r := it.Rework; r != nil && r.State == reworkStateInProgress {
-		add(workKindClanker, r.Actor, r.Since)
+		add(workKindClanker, r.Actor, r.Since, false)
 	}
 	for _, n := range numbers {
 		c := s.stageTrackerLedgerClaim(it.Repo, n)
@@ -183,15 +188,20 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 		// Only an agent's holder is a role word; a contributor's or a person's
 		// is their login, whatever it spells.
 		if kind != workKindHive || !reviews(c.Holder) {
-			add(kind, c.Holder, timePtr(c.ClaimedAt))
+			add(kind, c.Holder, timePtr(c.ClaimedAt), false)
 		}
+	}
+	// A claim only GitHub knows (a comment, an assignee) still names a holder.
+	if c := it.Claimant; it.Kind == "issue" && c != nil {
+		kind := map[string]string{claimantKindHiveAgent: workKindHive, claimantKindClanker: workKindClanker}[c.Kind]
+		add(nonEmpty(kind, workKindPerson), nonEmpty(c.Login, c.Agent), c.Since, false)
 	}
 	return out
 }
 
 // stageTrackerApplyWork sets `work` on every open PR, on the nested mirror of
-// a PR the board does not list, and on every issue at "PR in progress" (one
-// whose pull request is not linked yet, is elsewhere or is gone).
+// a PR the board does not list, and on every issue that is claimed or at "PR in
+// progress" (one whose pull request is not linked yet, is elsewhere or is gone).
 // stageTrackerRidePR copies a PR's answer to the issue it is drawn under.
 func (s *Server) stageTrackerApplyWork(items []StageTrackerItem, status *StatusPayload, now time.Time) {
 	workers := stageTrackerWorkersFromStatus(status)
@@ -217,7 +227,7 @@ func (s *Server) stageTrackerApplyWork(items []StageTrackerItem, status *StatusP
 		if stageTrackerCoverMerged(*it) && it.Claimant == nil {
 			it.Claimant = stageTrackerIssueClaimant(stageTrackerClaimInputs{Ledger: s.stageTrackerLedgerClaim(it.Repo, it.Number), HiveID: s.configuredHiveID()})
 		}
-		if it.Kind == "pr" || it.Stage == stagelabels.PRInProgress.Number() || it.Stage == stagelabels.CoveredByPR.Number() {
+		if it.Kind == "pr" || it.LiveHolder != nil || it.Claimant != nil || it.Stage == stagelabels.Claimed.Number() || it.Stage == stagelabels.PRInProgress.Number() || it.Stage == stagelabels.CoveredByPR.Number() {
 			it.Work = work(*it)
 		}
 		for j := range it.LinkedPRs {

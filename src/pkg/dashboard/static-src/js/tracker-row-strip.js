@@ -522,6 +522,7 @@
     // Only the active chevron carries hover text (stage name, description,
     // whose move it is); passed and upcoming chevrons have none.
     function stageTrackerStripItems(item, stages, range, nowMs, ctx) {
+      const claimedColumn = 20;
       const segs = stageTrackerSegments(item, stages, nowMs, ctx);
       const trains = ctx && ctx.trains;
       const curStage = Number(item.stage) || 0;
@@ -668,12 +669,14 @@
           if (waitingOnTracks && !sg.cap) tip = (tracksRunning === 2 ? 'Waiting on CI and review, both running' : 'Waiting on ' + (stageTrackerTrackRunning(item, 'ci') ? 'CI' : 'review') + ', running') + ' — ' + tip;
         }
         // Whether anybody is on it leads the hover, and wears a mark.
-        const workLine = active && !waitingOnTracks && typeof stageTrackerWorkLine === 'function' && sg.number === STAGE_TRACKER_PR_COLUMN ? stageTrackerWorkLine(item, nowMs) : '';
+        const workLine = active && !waitingOnTracks && typeof stageTrackerWorkLine === 'function' && (sg.number === STAGE_TRACKER_PR_COLUMN || sg.number === claimedColumn) ? stageTrackerWorkLine(item, nowMs) : '';
+        // A Claimed chevron always shows who holds it and for how long.
+        const claim = active && !sg.cap && !waitingOnTracks && !sg.detour && sg.number === claimedColumn && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
         const workMark = workLine ? stageTrackerWorkMarkHtml(item, nowMs) : '';
         // A row on hold or blocked says so in the lit chevron, and why.
         const parked = active && !sg.cap && !waitingOnTracks && typeof stageTrackerParkedWord === 'function' ? stageTrackerParkedWord(item) : '';
         // The hover opens with the chevron's own text (stageTrackerChevronHover).
-        const hover = (words, detail) => typeof stageTrackerChevronHover === 'function' ? stageTrackerChevronHover(words, [parked ? stageTrackerParkedLine(item) : workLine, detail]) : [workLine, detail].filter(Boolean).join(' · ');
+        const hover = (words, detail) => typeof stageTrackerChevronHover === 'function' ? stageTrackerChevronHover(words, [parked ? stageTrackerParkedLine(item) : '', claim ? stageTrackerClaimLine(item, nowMs) : '', parked ? '' : workLine, detail]) : [workLine, detail].filter(Boolean).join(' · ');
         let inner;
         const naTip = sg.na && !sg.cap ? sg.short + '\nNot applicable: waiting on a person (' + String((item.needs_human_why && item.needs_human_why.reason) || STAGE_TRACKER_NEEDS_HUMAN_WORD).trim() + ')' : '';
         // A lit chevron on a row parked on a person ("Needs human decision",
@@ -717,7 +720,7 @@
         const detourText = incident && sg.detour.text.indexOf(incident) >= 0 ? esc(sg.detour.text).replace(esc(incident), `<a class="ham-incident-link" href="${esc(item.deferral.incident_url)}" target="_blank" rel="noopener" title="${esc('Shared-CI incident ' + incident)}">${esc(incident)}</a>`) : (sg.detour ? esc(sg.detour.text) : '');
         // A held / waived SHA requirement rides the lit chevron as a note (#18866).
         const shaHoldNote = active && !sg.cap && !sg.detour && !gateWord && typeof stageTrackerSHAHoldNoteHtml === 'function' ? stageTrackerSHAHoldNoteHtml(item) : '';
-        const word = sg.detour ? `<span class="ham-detour${detourHolder ? ' ham-has-holder' : ''}">${detourText}${detourHolder}${reasonHtml}</span>` : (gateWord || `<span class="ham-seg-t${progressHolderHtml ? ' ham-has-holder' : ''}">${esc(sg.short)}${progressHolderHtml}${reasonHtml}${shaHoldNote}</span>`);
+        const word = sg.detour ? `<span class="ham-detour${detourHolder ? ' ham-has-holder' : ''}">${detourText}${detourHolder}${reasonHtml}</span>` : (gateWord || `<span class="ham-seg-t${progressHolderHtml ? ' ham-has-holder' : ''}">${claim && claim.age ? `<span class="ham-claim-word">${esc(sg.short)}</span><span class="ham-claim-age"> · ${esc(claim.age)}</span>` : esc(sg.short)}${progressHolderHtml}${reasonHtml}${shaHoldNote}</span>`);
         const gateCue = gateWord && typeof stageTrackerGateCueHtml === 'function' ? stageTrackerGateCueHtml(item, nowMs, trains) : '';
         // The agent-working spinner (tracker-cues) names the agent and what
         // it did, so a spinning glyph is never unexplained.
@@ -742,7 +745,7 @@
           // popover rides the human-gate pill's status segment then, so no
           // dim "Needs human …" words sit in the PR-in-progress slot
           // (hivecommons/hive#17470).
-          const content = waitingOnTracks && !sg.cap ? stageTrackerIcon(sg.number, 'ham-ico') : `${gateCue}${workIco}<span class="ham-chevron-copy">${text}</span>${actorIco || holderIco || progressIco}${workMark}`;
+          const content = waitingOnTracks && !sg.cap ? stageTrackerIcon(sg.number, 'ham-ico') : `${gateCue}${workIco}<span class="ham-chevron-copy">${text}</span>${claim ? stageTrackerClaimFaceHtml(item) : actorIco || holderIco || progressIco}${workMark}`;
           // A decision's dialog is its sole hover/focus detail surface.
           inner = decision ? `<span class="ham-chevron-info ham-chevron-decision">${content}</span>` : `<span class="ham-chevron-info config-info" tabindex="0" title="" aria-label="${esc(fullTip)}" aria-describedby="${esc(tipID)}">${content}<span id="${esc(tipID)}" class="config-tooltip ham-chevron-tip" role="tooltip">${typeof stageTrackerChevronTipHtml === 'function' ? stageTrackerChevronTipHtml(fullTip) : esc(fullTip)}</span></span>`;
         } else if (fixPushed) {

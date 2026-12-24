@@ -32,7 +32,7 @@ func TestStageTrackerWorkOf(t *testing.T) {
 		{"at the threshold", bot, hoursAgo(30), hoursAgo(30), holder(workKindClanker, now.Add(-stageTrackerWorkIdleAfter)), true, workKindClanker, ""},
 		{"held for 35h with nothing done", bot, hoursAgo(40), hoursAgo(40), holder(workKindClanker, hoursAgo(35)), false, workKindClanker, workIdleNoPush},
 		{"a person's live claim", bot, hoursAgo(40), hoursAgo(40), holder(workKindPerson, hoursAgo(35)), true, workKindPerson, ""},
-		{"a second holder is the one at work", bot, hoursAgo(40), hoursAgo(40), append(holder(workKindClanker, hoursAgo(35)), stageTrackerHolder{workKindHive, "scanner", hoursAgo(0.1)}), true, workKindHive, ""},
+		{"a second holder is the one at work", bot, hoursAgo(40), hoursAgo(40), append(holder(workKindClanker, hoursAgo(35)), stageTrackerHolder{kind: workKindHive, login: "scanner", since: hoursAgo(0.1)}), true, workKindHive, ""},
 		{"nobody", bot, hoursAgo(27), hoursAgo(27), nil, false, "", workIdleNobody},
 		{"a clanker's push without a holder", bot, hoursAgo(1), hoursAgo(1), nil, false, "", workIdleNobody},
 		{"a person who pushed an hour ago", human, hoursAgo(1), hoursAgo(1), nil, true, workKindPerson, ""},
@@ -103,5 +103,48 @@ func TestStageTrackerIssueCarriesItsPRsWork(t *testing.T) {
 	got := resp.Items[0]
 	if got.Work != pr.Work || got.LinkedPRs[0].Work != pr.Work {
 		t.Fatalf("issue work = %+v, nested = %+v", got.Work, got.LinkedPRs[0].Work)
+	}
+}
+
+// A claimed issue without a pull request: the claim is what may have stalled,
+// so a person has to have moved it too, and a heartbeat is a sign of work.
+func TestStageTrackerWorkOfAClaimedIssue(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	ago := func(h float64) time.Time { return now.Add(-time.Duration(h * float64(time.Hour))) }
+	for _, tc := range []struct {
+		name     string
+		holder   stageTrackerHolder
+		progress time.Time
+		active   bool
+	}{
+		{"just claimed", stageTrackerHolder{kind: workKindPerson, login: "ann", since: ago(1)}, time.Time{}, true},
+		{"a person's claim gone quiet", stageTrackerHolder{kind: workKindPerson, login: "ann", since: ago(30)}, time.Time{}, false},
+		{"a person who commented lately", stageTrackerHolder{kind: workKindPerson, login: "ann", since: ago(30)}, ago(1), true},
+		{"a clanker's claim gone quiet", stageTrackerHolder{kind: workKindClanker, login: "sam", since: ago(30)}, ago(20), false},
+		{"a clanker with a heartbeat", stageTrackerHolder{kind: workKindClanker, login: "sam", since: ago(30), live: true}, time.Time{}, true},
+	} {
+		it := StageTrackerItem{Kind: "issue", Stage: trackerNumberClaimed, lastProgressAt: tc.progress}
+		if w := stageTrackerWorkOf(it, []stageTrackerHolder{tc.holder}, now); w.Active != tc.active || w.Login != tc.holder.login {
+			t.Errorf("%s: %+v, want active=%v", tc.name, *w, tc.active)
+		}
+	}
+	// Every row at Claimed has an answer, whoever recorded the claim.
+	since := ago(3)
+	items := []StageTrackerItem{
+		{Repo: "acme/api", Number: 1, Kind: "issue", Stage: trackerNumberClaimed, Claimant: &StageTrackerClaimant{Kind: claimantKindPerson, Login: "ann", Since: &since, Source: claimantSourceAssignee}},
+		{Repo: "acme/api", Number: 2, Kind: "issue", Stage: trackerNumberClaimed},
+	}
+	s := &Server{}
+	s.stageTrackerApplyWork(items, nil, now)
+	resp := StageTrackerResponse{Items: items, GeneratedAt: now}
+	s.stageTrackerApplyConsistency(&resp)
+	if w := resp.Items[0].Work; w == nil || w.Login != "ann" || w.Kind != workKindPerson || w.Active {
+		t.Errorf("an assignee's claim: %+v", w)
+	}
+	if n := resp.Consistency.ByRule[conflictRuleClaimUnanswered]; n != 0 {
+		t.Errorf("claimed rows without an answer = %d", n)
+	}
+	if bare := consistencyApply(items[1]); bare.Items[0].Simple.Stage != simpleStageClaimed {
+		t.Errorf("stage = %q", bare.Items[0].Simple.Stage)
 	}
 }

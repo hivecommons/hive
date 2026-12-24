@@ -23,6 +23,43 @@
       if (!h.by && !day) return 'On hold: a person parked this; the hive leaves it alone.';
       return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + '.';
     }
+    // ---- who holds a Claimed row, and for how long ----
+    const STAGE_TRACKER_CLAIM_KINDS = { person: 'person', clanker: 'clanker', 'hive-agent': 'hive agent' };
+    // Pure: { who, kind, age }: age counts from when the claim was taken
+    // (claimant.since); a renewal does not move it. null when nobody is named.
+    function stageTrackerClaimFacts(item, nowMs) {
+      const c = item && item.claimant;
+      const who = c && String((c.kind === 'hive-agent' ? c.agent || c.login : c.login) || '').replace(/^@/, '');
+      if (!who) return null;
+      const since = Date.parse(c.since || '');
+      return { who, kind: STAGE_TRACKER_CLAIM_KINDS[c.kind] || String(c.kind || ''), age: since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '' };
+    }
+    // Pure: "Claimed by sam (clanker) 3h ago. No pull request yet."
+    function stageTrackerClaimLine(item, nowMs) {
+      const f = stageTrackerClaimFacts(item, nowMs);
+      return f ? 'Claimed by ' + f.who + (f.kind ? ' (' + f.kind + ')' : '') + (f.age ? ' ' + (f.age === 'now' ? 'just now' : f.age + ' ago') : '') + '. No pull request yet.' : '';
+    }
+    // Pure: a chevron's words with the claim's age in an element of its own, so a
+    // narrow chevron cuts the words and never the age.
+    function stageTrackerClaimWordsHtml(words, age) {
+      const end = age ? ' · ' + age : '';
+      return end && words.endsWith(end) ? `${esc(words.slice(0, -end.length))}</span><span class="ham-claim-age">${esc(end)}` : esc(words);
+    }
+    // The holder's face for the chevron: a person's or a clanker's GitHub
+    // avatar (a clanker's with the robot on its corner), the hive's own mark for its
+    // agent. The chevron's hover names them, so the face has no title.
+    function stageTrackerClaimFaceHtml(item) {
+      const c = item && item.claimant;
+      const f = stageTrackerClaimFacts(item, 0);
+      if (!f) return '';
+      const kind = { clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human';
+      const label = f.who + ' (' + f.kind + ')';
+      const face = kind !== 'hive' && typeof clankerFace === 'function'
+        ? clankerFace(kind, f.who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
+        : stageTrackerIcon(kind, 'ham-ico', label);
+      return `<span class="ham-claim-who" data-claim-kind="${esc(String(c.kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+    }
+    const STAGE_TRACKER_CLAIM_FACE_PX = 14;
     // The hover of a chevron, in lines. It opens with the chevron's own text at
     // full length, from the very string the chevron draws, so text the strip
     // cut off can be read; the detail follows.

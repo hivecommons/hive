@@ -179,3 +179,48 @@ test('a blocked row says why beside its pill, with the numbers as links', () => 
   const answered = html({ needs_decision: true, answer: 'Waiting for #194, then acme/web#4.', actions: [] });
   assert.equal(answered.split('Waiting for <a').length, 2, 'the hive\'s answer is the same sentence, shown once');
 });
+
+// ---- the Claimed chevron ----
+Object.assign(ctx, { STAGE_TRACKER_WHY_WRITE: 'Sign in with write access to this repo', STAGE_TRACKER_ACTION_LABELS: { 'claim:release': 'Release claim' }, ghAvatarURL: (login, px) => 'https://avatars.test/' + login + '?s=' + px, CLANKER_FACE_PX: 12 });
+ctx.stageTrackerIcon = (kind, cls, label) => '<svg data-icon="' + kind + '"' + (label ? ' aria-label="' + label + '"' : '') + '></svg>';
+const lift = (file, name) => vm.runInContext(new RegExp('    function ' + name + '\\([^]*?\\n    \\}').exec(src(file))[0], ctx);
+lift('contributors', 'clankerFace');
+lift('tracker-actions', 'stageTrackerClaimReleaseAction');
+const CLAIMED = Object.assign({}, PR, { kind: 'issue', number: 9, stage: 20, lit: 20, simple: { stage: 'Claimed' }, work: { active: true, kind: 'clanker', login: 'sam' } });
+const claims = {
+  person: [{ kind: 'person', login: 'ann', source: 'claim-ledger', since: ago(3) }, 'Claimed by ann (person) 3h ago. No pull request yet.', /src="https:\/\/avatars\.test\/ann/],
+  clanker: [{ kind: 'clanker', login: 'sam', source: 'claim-ledger', since: ago(0.2), expires_at: ago(-1) }, 'Claimed by sam (clanker) 12m ago. No pull request yet.', /src="https:\/\/avatars\.test\/sam[^>]*>[^]*data-icon="clanker"/],
+  'hive agent': [{ kind: 'hive-agent', agent: 'scanner', source: 'claim-ledger', since: ago(50) }, 'Claimed by scanner (hive agent) 2d ago. No pull request yet.', /data-icon="hive"/],
+};
+test('a Claimed chevron shows who holds it, for how long, and whether they are on it', () => {
+  for (const [name, [claimant, line, face]] of Object.entries(claims)) {
+    const age = / (\w+) ago/.exec(line)[1];
+    for (const work of [CLAIMED.work, { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(9) }]) {
+      const item = Object.assign({}, CLAIMED, { claimant, work });
+      const chevrons = { Simple: [lit(views.Simple(item)), 'Claimed · ' + age], Detailed: [lit(views.Detailed(item)), 'x · ' + age] };
+      for (const [view, [html, words]] of Object.entries(chevrons)) {
+        const chevron = html.replace(/<span id="[^]*/, '');
+        assert.ok(hoverOf(html)[0].startsWith(words), name + ' ' + view + ': ' + hoverOf(html)[0]);
+        assert.deepEqual(hoverOf(html).slice(1, 3), [line, ctx.stageTrackerWorkLine(item, NOW)], name + ' ' + view);
+        const who = /<span class="ham-claim-who"[^]*?<\/span>/.exec(chevron)[0];
+        assert.match(who, face, name + ' ' + view);
+        assert.ok(!/ title=/.test(who), name + ' ' + view + ': the chevron\'s hover is the one hover');
+        assert.equal((chevron.match(work.active ? /ham-work-active/g : /ham-work-idle/g) || []).length, 1, name + ' ' + view);
+      }
+    }
+  }
+});
+
+test('Release claim is in the menu of a Claimed row, for those the endpoint lets', () => {
+  const [ann] = claims.person, [sam] = claims.clanker;
+  const action = (claimant, who, over) => ctx.stageTrackerClaimReleaseAction(Object.assign({}, CLAIMED, { claimant }, over), who);
+  const owner = { user: true, owner: true, login: 'boss' }, writer = { user: true, login: 'ann' }, nobody = { user: false };
+  assert.equal(action(sam, owner).enabled, true);
+  assert.equal(action(ann, writer).enabled, true, 'a person\'s own claim');
+  assert.deepEqual([action(sam, writer).enabled, action(sam, writer).why], [false, 'Needs the owner role']);
+  assert.deepEqual([action(sam, nobody).enabled, action(sam, nobody).why], [false, 'Sign in with write access to this repo']);
+  assert.match(action(Object.assign({}, sam, { source: 'assignee' }), owner).why, /did not record this claim/);
+  const elsewhere = { simple: { stage: 'PR in progress' } };
+  assert.equal(action(sam, writer, elsewhere), null);
+  assert.equal(action(sam, owner, elsewhere).enabled, true, 'an owner keeps it where it was');
+});

@@ -697,17 +697,23 @@
       if (!url) return '';
       return /\/pull\/\d+\/?$/.test(url) ? url.replace(/\/$/, '') + '/files' : url;
     }
-    // Pure: an owner's "Release claim…" on an issue whose claim the ledger
-    // holds (hivecommons/hive#24823). It releases whoever holds it, with a
-    // reason, through DELETE /api/claims with force, the request `hivectl
-    // unclaim --force` sends. Owners only: nobody else sees it, and the
-    // endpoint refuses a forced release from anyone else.
+    // Pure: "Release claim…" (hivecommons/hive#24823), through DELETE
+    // /api/claims with force, the request `hivectl unclaim --force` sends. It
+    // follows that endpoint's bar: a hive owner releases anybody's claim, a
+    // person their own, and only a claim the hive's ledger holds. A row at
+    // Claimed always lists it, greyed with the reason when it is not on offer;
+    // elsewhere it is an owner's alone.
     function stageTrackerClaimReleaseAction(item, ctx) {
       const c = item && item.claimant;
-      if (!ctx || !ctx.owner || ctx.authPending || !item || item.kind !== 'issue' || !c || c.source !== 'claim-ledger') return null;
-      if (String(item.state || '').toLowerCase() === 'closed') return null;
+      if (!ctx || !item || item.kind !== 'issue' || !c || String(item.state || '').toLowerCase() === 'closed') return null;
+      const ledger = c.source === 'claim-ledger';
+      const owner = !!ctx.owner && !ctx.authPending;
+      const claimed = !!item.simple && item.simple.stage === 'Claimed';
+      if (!claimed && !(owner && ledger)) return null;
       const who = c.login || c.agent || c.session || c.kind || 'its holder';
-      return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: true, why: '' };
+      const mine = !ctx.authPending && !!ctx.login && c.kind === 'person' && String(ctx.login).toLowerCase() === String(c.login || '').toLowerCase();
+      const why = owner || mine ? (ledger ? '' : 'The hive did not record this claim: take ' + who + ' off the issue on GitHub') : ctx.user && !ctx.authPending ? 'Needs the owner role' : STAGE_TRACKER_WHY_WRITE;
+      return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: !why, why };
     }
     function stageTrackerRowActions(item, ctx) {
       ctx = ctx || {};
@@ -3011,8 +3017,12 @@
           // The reason is required and recorded in the claim ledger comment
           // and the audit log, so this prompt is never skipped; its
           // confirm button is the confirmation.
-          const holders = items.map(it => { const c = it.claimant || {}; return c.login || c.agent || c.session || c.kind || 'its holder'; });
-          const v = await hivePrompt({ title: 'Release claim — ' + refs, label: 'Release the claim ' + holders.join(', ') + ' holds on ' + refs + ' as ' + who + '? The issue becomes free for the next pass, and the claim ledger comment and the audit log record your reason. Reason', placeholder: 'e.g. the work merged in another PR', confirmLabel: 'Release claim', danger: true, validate: x => String(x || '').trim() ? true : 'A reason is required to release a claim.' });
+          const holders = items.map(it => {
+            const c = it.claimant || {};
+            const f = typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(it, Date.now()) : null;
+            return f ? f.who + ' (' + f.kind + ')' + (f.age && f.age !== 'now' ? ', held for ' + f.age + ',' : '') : c.login || c.agent || c.session || c.kind || 'its holder';
+          });
+          const v = await hivePrompt({ title: 'Release claim — ' + refs, label: 'Release the claim of ' + holders.join(' and ') + ' on ' + refs + ' as ' + who + '? The issue becomes free for the next pass, and the claim ledger comment and the audit log record your reason. Reason', placeholder: 'e.g. the work merged in another PR', confirmLabel: 'Release claim', danger: true, validate: x => String(x || '').trim() ? true : 'A reason is required to release a claim.' });
           if (v == null) return null;
           const reason = String(typeof v === 'object' ? v.value : v).trim();
           return reason ? { comment: reason } : null;

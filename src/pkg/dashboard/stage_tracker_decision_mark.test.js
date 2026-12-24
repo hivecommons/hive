@@ -371,3 +371,40 @@ test('reduced motion stills the stripes', () => {
   const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
   assert.ok(css.includes('@media (prefers-reduced-motion: reduce) { .cue-acting > .ham-strip-row .ham-seg.active { animation: none; } }'));
 });
+
+test('a released claim animates until the row leaves Claimed; a claim that came back is said', async () => {
+  const claimant = { kind: 'clanker', login: 'sam', source: 'claim-ledger', since: new Date(START - 3 * 60 * MINUTE).toISOString() };
+  const claimed = over => Object.assign({ repo: PR.repo, kind: 'issue', number: 9, title: '', stage: 20, claimant, simple: { stage: 'Claimed' } }, over);
+  const key = 'acme/api/issue#9';
+  const release = async app => {
+    const calls = [];
+    app.repoParts = r => ({ owner: r.split('/')[0], repo: r.split('/')[1] });
+    vm.runInContext(src('tracker-actions').match(/    function stageTrackerActionRequest\([^]*?\n    \}/)[0], app);
+    app.fetch = async (url, req) => { if (String(url).startsWith('/api/claims')) calls.push([url, req.method, JSON.parse(req.body)]); return ok({ released: true }); };
+    app.draw([claimed()]);
+    await app.stageTrackerRunActions([claimed()], 'claim:release', { comment: 'stalled' }, [claimed()]);
+    return calls;
+  };
+  const app = load();
+  assert.deepEqual(await release(app), [['/api/claims/acme/api/9', 'DELETE', { force: true, reason: 'stalled' }]]);
+  assert.equal(app.moving(key), true);
+  app.clock.now += 10 * MINUTE;
+  app.draw([claimed()]);
+  assert.equal(app.moving(key), true, 'the age ticking on is no change');
+  app.draw([claimed({ stage: 10, claimant: null, simple: { stage: 'Actionable' } })]);
+  assert.equal(app.moving(key), false, 'back at Actionable');
+
+  const back = load();
+  await release(back);
+  back.clock.now += 31 * MINUTE;
+  back.draw([claimed()]);
+  assert.equal(back.moving(key), false);
+  assert.match(back.lit().getAttribute('title'), /^Claimed · \d+\w\nRelease was recorded but the claim came back\.\n/);
+
+  const failed = load();
+  failed.draw([claimed()]);
+  failed.answer = () => ({ ok: false, status: 403, json: async () => ({ released: false, error: 'only a hive owner can release a claim another person holds' }) });
+  const results = await failed.decide('claim:release', claimed());
+  assert.equal(failed.moving(key), false, 'a refusal stops it');
+  assert.equal(results[0].ok, false);
+});
