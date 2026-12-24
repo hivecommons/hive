@@ -147,3 +147,16 @@ func TestDelegatedLeftBehindText(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestDelegatedCloseConfirmed(t *testing.T) {
+	for chosen, want := range map[string]bool{
+		"":                 false,
+		"Let hive do that": false,
+		"Let hive do that · previewed close-superseded": true,
+		"Let hive do that · previewed approve":          false,
+	} {
+		if got := delegatedCloseConfirmed(chosen); got != want {
+			t.Errorf("%q: got %v", chosen, got)
+		}
+	}
+}

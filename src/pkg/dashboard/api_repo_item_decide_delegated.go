@@ -887,7 +887,7 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 	var report delegatedGatherReport
 	var push adoptedPushFacts
 	in.Reasons = delegatedRequestReasons(req)
-	in.OwnerConfirmed = strings.TrimSpace(req.Chosen) != ""
+	in.OwnerConfirmed = delegatedCloseConfirmed(req.Chosen)
 	// A row the board lists as a PR is read as issue and PR at once: the
 	// two reads do not depend on each other.
 	pull := delegatedPullAhead(ctx, api, owner, repoName, number, itemType == "pr")

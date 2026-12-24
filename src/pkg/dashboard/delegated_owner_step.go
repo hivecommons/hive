@@ -151,3 +151,15 @@ func (s *Server) delegatedPRFiles(ctx context.Context, repoFull string, number i
 		opts.Page = resp.NextPage
 	}
 }
+
+// delegatedPreviewedMark separates the pressed button's label from the verdict
+// the dialog showed ("Let hive do that · previewed close-superseded").
+const delegatedPreviewedMark = " · previewed "
+
+// delegatedCloseConfirmed reports that the person pressed the button under a
+// preview of the close. An item that changed since, so that a close is now
+// decided where something else was shown, is not confirmed.
+func delegatedCloseConfirmed(chosen string) bool {
+	_, previewed, ok := strings.Cut(chosen, delegatedPreviewedMark)
+	return ok && strings.TrimSpace(previewed) == string(delegatedecision.VerdictCloseSuperseded)
+}
