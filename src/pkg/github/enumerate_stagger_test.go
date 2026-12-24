@@ -45,6 +45,10 @@ func TestEnumerateActionableFirstPassStaggered(t *testing.T) {
 	org := "testorg"
 	repos := []string{"r1", "r2", "r3", "r4", "r5"}
 	server := newEmptyRepoServer(t, org, repos)
+	// The claim is process-level (a rebuilt client must not re-arm the
+	// stagger), so this test claims the process's first pass itself: any
+	// earlier enumeration in the test binary has spent it.
+	resetInitialEnumerationForTest()
 	c := newTestClient(t, server, org, repos)
 	gaps := recordInitialEnumerationGaps(t)
 
@@ -70,6 +74,19 @@ func TestEnumerateActionableFirstPassStaggered(t *testing.T) {
 	}
 	if len(*gaps) != before {
 		t.Errorf("second pass added %d gaps, want 0", len(*gaps)-before)
+	}
+
+	// A rebuilt client must not re-arm it either (#26772 review): every
+	// rebuild path (credential rotation, the config watcher, heartbeat
+	// credential delivery) constructs a fresh Client, and the claim lives
+	// at process level, so the replacement's first pass is not the
+	// process's first pass.
+	rebuilt := newTestClient(t, server, org, repos)
+	if _, err := rebuilt.EnumerateActionable(context.Background()); err != nil {
+		t.Logf("rebuilt client EnumerateActionable: %v (not under test)", err)
+	}
+	if len(*gaps) != before {
+		t.Errorf("rebuilt client's first pass added %d gaps, want 0 (the stagger must not re-arm on a client rebuild)", len(*gaps)-before)
 	}
 }
 

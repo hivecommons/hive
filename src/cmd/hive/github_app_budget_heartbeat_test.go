@@ -21,13 +21,20 @@ import (
 // the configured App/installation IDs as installation budget pressure.
 
 // seedCoreBudgetReading records one daemon-credential core response so
-// CoreRateLimitEvidence holds a reading. The store is process-global; the
-// reset is a real-clock hour out and the remaining is high, so the window
-// neither expires before the assertion nor drags the lowest-remaining pick
-// away from a later test's own seeding (proxy_rest_accounting_test seeds
-// 1234 after this file runs).
+// CoreRateLimitEvidence holds exactly that reading. The store is
+// process-global and its evidence picks the LOWEST remaining across windows
+// reported within the peer span, so the seed first empties the shared
+// snapshot: without the reset the gate test's 4999/5000 seeding (this file,
+// earlier in source order) either folds into this window — the two seeds'
+// reset headers land in the same Unix second, and observeCoreLocked keeps
+// the minimum remaining while overwriting the limit — or outbids it as a
+// separate window, and the assertion below reads a stale minimum. The
+// seeded reset is a real-clock hour out, so the window does not expire
+// before the assertion; proxy_rest_accounting_test seeds its own 1234 after
+// this file runs and only asserts its own record's visibility.
 func seedCoreBudgetReading(t *testing.T, limit int) {
 	t.Helper()
+	github.ResetRESTAccountingCoreForTest()
 	h := http.Header{}
 	h.Set("X-RateLimit-Resource", "core")
 	h.Set("X-RateLimit-Remaining", strconv.Itoa(limit-1))

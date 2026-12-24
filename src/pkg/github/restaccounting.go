@@ -230,6 +230,20 @@ func coreRateLimitEvidence() (RateLimitEntry, bool) {
 	return sharedRESTAccounting().coreEvidence()
 }
 
+// ResetRESTAccountingCoreForTest empties the shared core-bucket snapshot: the
+// observed windows and the limit fingerprint sameCoreBucketLocked compares
+// agent readings against. The per-caller event log is left alone. Exported
+// for tests in other packages (cmd/hive), which seed a core reading through
+// RecordRESTRequest but cannot reach the unexported store pointer to start
+// from an empty snapshot; never called in production.
+func ResetRESTAccountingCoreForTest() {
+	store := sharedRESTAccounting()
+	store.mu.Lock()
+	store.coreWindows = nil
+	store.coreLimit = 0
+	store.mu.Unlock()
+}
+
 func (s *restAccountingStore) record(ev restAccountingEvent, h http.Header, daemonCredential bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

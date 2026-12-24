@@ -90,10 +90,6 @@ type Client struct {
 	// transiently refused fetch does not publish the repo as empty
 	// (enumerate_lastgood.go). Zero value is ready to use.
 	lastGoodEnum lastGoodEnumeration
-	// initialEnumDone marks that this client has run (or claimed) one
-	// enumeration pass, so the bringup stagger below applies to the first
-	// pass only (enumerate_stagger.go). Zero value (first pass) paces.
-	initialEnumDone atomic.Bool
 	// openSnapshots keeps each repo's newest set of open issue numbers so a
 	// parent's tracker progress counts children filed in another managed
 	// repo (cross_repo_children.go, hivecommons/hive#18680). Zero value is
@@ -2541,10 +2537,10 @@ func (c *Client) EnumerateActionable(ctx context.Context) (*ActionableResult, er
 	}
 	itemPatches := map[string]ItemPatchMeta{}
 	// Bringup stagger (hivecommons/hive#26148, RFC #5691 slice 3): the
-	// FIRST pass this client runs spaces its repo walk out with jitter, so
+	// FIRST pass this process runs spaces its repo walk out with jitter, so
 	// a new spoke sharing a GitHub App installation does not spend the
 	// budget other spokes still need (enumerate_stagger.go).
-	firstEnumPass := c.claimInitialEnumeration()
+	firstEnumPass := claimInitialEnumeration()
 	for i, repo := range repos {
 		c.maybePaceInitialEnumeration(ctx, firstEnumPass, len(repos), i)
 		// With a state cache attached the listing comes from it; the

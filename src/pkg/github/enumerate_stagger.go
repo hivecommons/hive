@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"math/rand"
+	"sync/atomic"
 	"time"
 )
 
@@ -43,11 +44,23 @@ const (
 // staggered gaps without sleeping through them.
 var initialEnumerationAfter = time.After
 
-// claimInitialEnumeration reports whether this call is the client's FIRST
-// enumeration pass, marking it claimed either way so a later pass never
-// paces twice.
-func (c *Client) claimInitialEnumeration() bool {
-	return !c.initialEnumDone.Swap(true)
+// initialEnumDoneProcess marks that this process has run (or claimed) one
+// enumeration pass. It is process-level, NOT a field of Client: every client
+// rebuild path (credential rotation through ReinitGitHubFunc, the config
+// watcher, heartbeat credential delivery) constructs a fresh Client, and a
+// per-instance flag would re-arm the bringup stagger on every rebuild —
+// re-pacing a warm hive's repo walk and re-logging the pacing line each time
+// (#26772 review). One process is one spoke bringup, so one claim.
+var initialEnumDoneProcess atomic.Bool
+
+// resetInitialEnumerationForTest restores the process's unclaimed first pass.
+func resetInitialEnumerationForTest() { initialEnumDoneProcess.Store(false) }
+
+// claimInitialEnumeration reports whether this call is the process's FIRST
+// enumeration pass, marking it claimed either way so a later pass — on this
+// client or any rebuilt one — never paces twice.
+func claimInitialEnumeration() bool {
+	return !initialEnumDoneProcess.Swap(true)
 }
 
 // paceInitialEnumeration blocks for one jittered gap between the repos of
