@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.395.1)
+
+### Fixed
+
+- The operator line-status table in `src/docs/roadmap.md` matches the release configuration again after the v6 re-cut (it still told operators `stable` followed v5, that v4 had a future EOL window, and that v6 published `edge`), and a new default-branch CI check now asserts both roadmap tables against `.github/release-lines.yml` and docker.yml's channel rows, so the next release-line cut that forgets the docs fails red instead of shipping stale guidance ([#26017](https://github.com/hivecommons/hive/issues/26017)).
+
 ## 2026-12-23 (v6.395.0)
 
 ### Added
