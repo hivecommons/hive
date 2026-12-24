@@ -198,6 +198,11 @@ func TestStageTrackerConsistencyCountsUnreviewedRows(t *testing.T) {
 	if n := resp.Consistency.ByRule[conflictRuleUnreviewed]; n != 1 {
 		t.Fatalf("unreviewed rows = %d (%v), want 1: not the reviewed or the held one", n, resp.Consistency.ByRule)
 	}
+	// Approved and waiting for its merge train slot: nobody is due to review it.
+	done := row(4, &StageTrackerWork{Finished: true})
+	if stageTrackerInReviewUnreviewed(done, StageTrackerSimple{Stage: simpleStageReview, Fact: simpleFactTrainSlot}) {
+		t.Error("a finished review counts as unattended")
+	}
 }
 
 // An issue whose pull requests are all merged has nothing in progress.

@@ -49,7 +49,8 @@
       const at = text.indexOf('\n');
       return at < 0 ? esc(text) : `<span class="ham-tip-first">${esc(text.slice(0, at))}&#10;</span><span class="ham-tip-rest">${stageTrackerHoverAttr(text.slice(at + 1))}</span>`;
     }
-    // Pure: the plain text of chevron markup, without its icons.
+    // Pure: the plain text of chevron markup, without its icons. The entities are
+    // the ones esc() writes (debug-logs.js); keep the two lists the same.
     function stageTrackerChevronText(html) {
       const text = String(html || '').replace(/<(svg)\b[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>/g, '');
       const entity = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#96': '`' };

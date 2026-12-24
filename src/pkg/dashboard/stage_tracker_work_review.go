@@ -172,10 +172,11 @@ func stageTrackerReviewedWaits(it StageTrackerItem, a StageTrackerActivity, simp
 }
 
 // stageTrackerInReviewUnreviewed is the consistency rule: the row reads
-// "Review", no person is asked and nothing marks it, and nobody is reviewing.
+// "Review", no person is asked and nothing marks it, and nobody is reviewing. A
+// finished review owes no reviewer: such a row waits for its merge.
 func stageTrackerInReviewUnreviewed(it StageTrackerItem, simple StageTrackerSimple) bool {
 	return it.Kind == "pr" && simple.Stage == simpleStageReview && !simple.NeedsDecision && !simple.parked() &&
-		it.Work != nil && it.Work.Review != nil && !it.Work.Review.Active
+		it.Work != nil && it.Work.Review != nil && !it.Work.Review.Active && !it.Work.Review.Finished
 }
 
 // stageTrackerWorkUnanswered names the rule a resolved row breaks when its lit

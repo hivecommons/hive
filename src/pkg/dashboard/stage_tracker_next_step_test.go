@@ -538,3 +538,11 @@ func TestNextStepUnblockLiftsTheLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestNextStepBlockedAnswerIsAClause(t *testing.T) {
+	for in, want := range map[string]string{"Waiting for #42 to be done.": "waiting for #42 to be done", "": "blocked, and nobody recorded why"} {
+		if got := nextStepBlockedAnswer(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

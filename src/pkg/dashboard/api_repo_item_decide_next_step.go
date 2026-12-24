@@ -145,7 +145,9 @@ func nextStepPolicyAsk(d delegatedecision.Decision) string {
 // nextStepBlockedAnswer is a blocked sentence as the clause after "the hive
 // cannot decide this:". The row shows it as the sentence it already had.
 func nextStepBlockedAnswer(sentence string) string {
-	sentence = strings.TrimSuffix(sentence, ".")
+	if sentence = strings.TrimSuffix(sentence, "."); sentence == "" {
+		sentence = strings.TrimSuffix(ghpkg.BlockedReasonUnknown, ".")
+	}
 	return strings.ToLower(sentence[:1]) + sentence[1:]
 }
 
