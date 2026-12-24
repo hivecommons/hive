@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.403.6)
+
+### Fixed
+
+- A relay worker's claim now ends after 15 minutes without a progress report, or 30 minutes without a pull request, commit or comment on the issue, and an author assigning themself while filing an issue is no longer read as a claim, so idle issues go back on offer ([#26654](https://github.com/hivecommons/hive/issues/26654)).
+
 ## 2026-12-24 (v6.403.5)
 
 ### Fixed
