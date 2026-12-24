@@ -126,7 +126,8 @@ func TestUnparkNoticeMoveHonoursWritebackGate(t *testing.T) {
 		{ID: gh.Ptr(int64(72)), Body: gh.Ptr(unparkNoticeMarker + "\nold wording"), User: hive},
 		{ID: gh.Ptr(int64(73)), Body: gh.Ptr("Apply the change, then reply `/hive done`.\n\n<!-- hive:owner-step -->"), User: hive},
 	}
-	if err := c.ensureUnparkNoticeComment(context.Background(), "org", "repo", issue, comments, false); err != nil {
+	menu := c.unparkMenuFor(issue.GetBody(), issue.GetUser(), comments)
+	if err := c.ensureUnparkNoticeComment(context.Background(), "org", "repo", issue, menu, comments, false); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	if len(rec.posted[18]) != 0 || len(rec.deleted) != 0 {
