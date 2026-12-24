@@ -60,6 +60,13 @@ func TestRunEvalCycle_ForgeOnlyQuietHiveLogsNoWarnings(t *testing.T) {
 	origOutcomes := review.ReviewOutcomesPath
 	review.ReviewOutcomesPath = filepath.Join(t.TempDir(), review.ReviewOutcomesFile)
 	t.Cleanup(func() { review.ReviewOutcomesPath = origOutcomes })
+	// It also writes the merge-eligible and ci-failing work files; keep them
+	// off /var/run, which a non-root CI runner cannot create either.
+	origMerge, origFail := mergeEligiblePath, ciFailingPath
+	metricsDir := t.TempDir()
+	mergeEligiblePath = filepath.Join(metricsDir, "merge-eligible.json")
+	ciFailingPath = filepath.Join(metricsDir, "ci-failing.json")
+	t.Cleanup(func() { mergeEligiblePath, ciFailingPath = origMerge, origFail })
 
 	// The cycle also rewrites merge-eligible.json and ci-failing.json under
 	// /var/run/hive-metrics. On a hosted CI runner that directory cannot be
