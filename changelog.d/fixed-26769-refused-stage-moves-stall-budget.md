@@ -1,0 +1,1 @@
+- A stage move the flap guard refuses no longer counts against the stall budget: the refused move is taken out of the record instead of being answered with a second one, so a pull request whose label never moved is not given `needs-human` for going in circles (#26769).
