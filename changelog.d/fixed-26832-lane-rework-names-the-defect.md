@@ -1,1 +1,0 @@
-- A relay handed a pull request to fix is told what is wrong with it (the reviewers' findings, the failing checks or the conflict) when the hive's record still says only `check-pending`, so a worker no longer ends its turn with nothing to do (#26832).
