@@ -1,1 +1,0 @@
-- An issue the hive parked as `blocked` behind a GitHub "blocked by" link goes back to the queue within minutes of that blocker closing, instead of being sent to a maintainer with the wrong question "what is it waiting on?" ([#26779](https://github.com/hivecommons/hive/issues/26779)).
