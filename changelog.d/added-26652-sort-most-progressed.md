@@ -1,1 +1,0 @@
-- The Activity Monitor's Sort menu offers **Most progressed first**, which puts the merge queue at the top and open issues at the bottom in both the Simple and Detailed views; the arrow beside it flips the order ([#26652](https://github.com/hivecommons/hive/issues/26652)).
