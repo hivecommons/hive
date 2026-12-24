@@ -69,12 +69,31 @@
         return heading + (rows ? `<ol class="ham-merged-list ham-queue-list ham-preparation-list">${rows}</ol>` : `<div class="ham-empty">${esc(q.message || 'No currently eligible merge-train tickets')}</div>`) + `<div class="ham-merged-pop-foot">Persisted FIFO tickets of one merge train, not GitHub native queue membership; ticket order is not guaranteed merge order. ${inactive ? esc(String(inactive)) + ' inactive tickets excluded. ' : ''}Front head changes are not yet confirmed here. Read ${esc(Number.isFinite(observed) ? new Date(observed).toISOString() : 'time unknown')}; CI / Review stages remain unchanged.</div>`;
       }).join('');
     }
-    function stageTrackerQueuePopHtml(items, nowMs, preparation) {
+    // Pure: the merge trains tested as a stack (hivecommons/hive#26342), one
+    // block per base with the refs being tested and the running totals. The
+    // totals name the two numbers the one-at-a-time refresh caps: members
+    // merged per CI cycle (1 there) and heads per merged pull request (at
+    // least one refresh head there, 0 here).
+    function stageTrackerTrainStacksPopHtml(stacks) {
+      return (Array.isArray(stacks) ? stacks : []).map(st => {
+        const checks = (Array.isArray(st.required_checks) ? st.required_checks : []).join(', ');
+        const heading = `<div class="ham-queue-train">${stageTrackerTrainIconHtml('ham-train-icon')} ${esc(String(st.repo || ''))} → ${esc(String(st.base_ref || 'base'))} · merge train stack${st.enabled ? '' : ' · stacking off'}${checks ? ' · checks: ' + esc(checks) : ''}${st.paused_why ? ' · paused: ' + esc(String(st.paused_why)) : ''}</div>`;
+        const rows = (Array.isArray(st.slots) ? st.slots : []).map(s => {
+          const state = s.proven ? 'required checks passed, merges when the ones ahead have merged' : (s.waiting ? 'waiting for required check ' + String(s.waiting) : 'required checks running');
+          return `<li><span class="ham-merged-num">${esc(String(s.position || ''))}. #${esc(String(s.number || ''))}</span><span class="ham-merged-title" title="${esc(String(s.ref || ''))}">${esc(String(s.ref || ''))}</span><span class="ham-merged-meta">${esc(state)}</span></li>`;
+        }).join('');
+        const perCycle = Number(st.merges_per_cycle) || 0;
+        const totals = `${esc(String(st.merged || 0))} members merged in ${esc(String(st.rounds || 0))} CI cycles (${esc(String(Math.round(perCycle * 10) / 10))} per cycle; one at a time: 1) · ${esc(String(st.refs_built || 0))} refs built · ${esc(String(st.refs_wasted || 0))} wasted · ${esc(String(st.ejected || 0))} members ejected · ${esc(String(st.heads_pushed || 0))} heads pushed to stacked pull requests (must stay 0; one at a time: at least one refresh head per merged pull request)`;
+        return heading + (rows ? `<ol class="ham-merged-list ham-queue-list">${rows}</ol>` : '<div class="ham-empty">No ref being tested on this base right now</div>') + `<div class="ham-merged-pop-foot">${totals}</div>`;
+      }).join('');
+    }
+    function stageTrackerQueuePopHtml(items, nowMs, preparation, stacks) {
       nowMs = typeof nowMs === 'number' ? nowMs : Date.now();
       const trains = stageTrackerQueueTrains(items);
       const prep = typeof stageTrackerPreparationPopHtml === 'function' ? stageTrackerPreparationPopHtml(preparation, nowMs) : '';
+      const stackHtml = typeof stageTrackerTrainStacksPopHtml === 'function' ? stageTrackerTrainStacksPopHtml(stacks) : '';
       const head = `<div class="ham-merged-pop-head"><span>Merge queue</span><span class="ham-merged-pop-sum">${trains.length ? esc(String(trains.reduce((n, t) => n + t.members.length, 0))) + ' PRs in ' + esc(String(trains.length)) + (trains.length === 1 ? ' train' : ' trains') : 'no train right now'}</span></div>`;
-      if (!trains.length) return head + prep + '<div class="ham-empty">No merge train right now. PRs that touch the same files queue here and merge one at a time, in order.</div>';
+      if (!trains.length) return head + prep + stackHtml + '<div class="ham-empty">No merge train right now. PRs that touch the same files queue here and merge one at a time, in order.</div>';
       const body = trains.map(t => {
         const place = stageTrackerTrainPlace(t.mt);
         const stalled = stageTrackerTrainStalledWord(t.mt);
@@ -92,17 +111,19 @@
         return title + `<ol class="ham-merged-list ham-queue-list">${rows}</ol>`;
       }).join('');
       const foot = '<div class="ham-merged-pop-foot">Hive merges one train member at a time, head first; the rest rebase or update and take the next turn. The ETA is an estimate: the head\u2019s remaining soak, one sweep per PR ahead without a clock, and the wait for the next sweep.</div>';
-      return head + prep + body + foot;
+      return head + prep + stackHtml + body + foot;
     }
     var _stageTrackerQueueItems = [];
     var _stageTrackerPreparationQueues = [];
+    var _stageTrackerMergeTrainStacks = [];
     function stageTrackerQueueChip() { return document.getElementById('activity-monitor-queue'); }
     // The visible preparation rail owns preparation context. Keep this
     // popover only for actual ready trains, with the old fallback off-rail.
-    function stageTrackerQueueSync(items, nowMs, preparation) {
+    function stageTrackerQueueSync(items, nowMs, preparation, stacks) {
       _stageTrackerQueueItems = Array.isArray(items) ? items : [];
       const preparationRail = typeof stageTrackerPreparationInlineRows === 'function';
       _stageTrackerPreparationQueues = !preparationRail && Array.isArray(preparation) ? preparation : [];
+      _stageTrackerMergeTrainStacks = Array.isArray(stacks) ? stacks : [];
       const chip = stageTrackerQueueChip();
       if (!chip) return;
       const trains = stageTrackerQueueTrains(_stageTrackerQueueItems);
@@ -113,12 +134,18 @@
       const prepUnverified = _stageTrackerPreparationQueues.reduce((n, q) => n + (q.waiting || []).filter(p => p.state === 'unverified').length, 0);
       const prepSummary = prepOwners + ' front · ' + prepWaiting + ' waiting' + (prepUnverified ? ' · ' + prepUnverified + ' tickets not yet confirmed' : '');
       const prepUnknown = _stageTrackerPreparationQueues.some(q => q.state !== 'observed');
-      chip.hidden = !trains.length && !_stageTrackerPreparationQueues.length;
+      const stackCount = _stageTrackerMergeTrainStacks.length;
+      chip.hidden = !trains.length && !_stageTrackerPreparationQueues.length && !stackCount;
       if (chip.hidden && typeof hamQueueToggle === 'function') hamQueueToggle(false);
       const nEl = chip.querySelector('.ham-queue-n');
-      const count = _stageTrackerPreparationQueues.length ? n + ' train PRs · ' + (prepUnknown ? 'merge train unknown' : prepSummary) : String(n);
+      let count = String(n);
+      if (_stageTrackerPreparationQueues.length) count = n + ' train PRs · ' + (prepUnknown ? 'merge train unknown' : prepSummary);
+      // The separator is unconditional: with no train PRs the count is the
+      // bare "0", and dropping the separator there glued the stack count to
+      // it ("01 stack").
+      if (stackCount) count += ' · ' + stackCount + (stackCount === 1 ? ' stack' : ' stacks');
       if (nEl && nEl.textContent !== count) nEl.textContent = count;
-      const title = (trains.length ? 'Merge queue: ' + n + ' PRs in ' + trains.length + (trains.length === 1 ? ' train' : ' trains') + (stalled ? ' · stalled' : '') : 'Merge queue: no ready train') + (_stageTrackerPreparationQueues.length ? ' · merge train: ' + (prepUnknown ? 'state unknown' : prepSummary + ' (not readiness; excludes inactive tickets)') : '');
+      const title = (trains.length ? 'Merge queue: ' + n + ' PRs in ' + trains.length + (trains.length === 1 ? ' train' : ' trains') + (stalled ? ' · stalled' : '') : 'Merge queue: no ready train') + (_stageTrackerPreparationQueues.length ? ' · merge train: ' + (prepUnknown ? 'state unknown' : prepSummary + ' (not readiness; excludes inactive tickets)') : '') + (stackCount ? ' · ' + stackCount + (stackCount === 1 ? ' base tested as a stack' : ' bases tested as a stack') : '');
       if (chip.title !== title) chip.title = title;
       chip.classList.toggle('ham-queue-stalled', stalled);
       stageTrackerQueuePopDraw(nowMs);
@@ -128,7 +155,7 @@
       if (!pop) return;
       const sheet = stageTrackerPopSheet('queue');
       if (pop.hidden && !sheet) return;
-      const html = stageTrackerQueuePopHtml(_stageTrackerQueueItems, nowMs || Date.now(), _stageTrackerPreparationQueues);
+      const html = stageTrackerQueuePopHtml(_stageTrackerQueueItems, nowMs || Date.now(), _stageTrackerPreparationQueues, _stageTrackerMergeTrainStacks);
       if (sheet) { stageTrackerPopSheetDraw(sheet, html); return; }
       if (pop.innerHTML !== html) pop.innerHTML = html;
     }
@@ -142,7 +169,7 @@
         pop.hidden = true;
         if (want && !sheet) {
           if (chip) chip.setAttribute('aria-expanded', 'true');
-          stageTrackerPopSheetOpen('queue', 'Merge queue', stageTrackerQueuePopHtml(_stageTrackerQueueItems, Date.now(), _stageTrackerPreparationQueues), chip);
+          stageTrackerPopSheetOpen('queue', 'Merge queue', stageTrackerQueuePopHtml(_stageTrackerQueueItems, Date.now(), _stageTrackerPreparationQueues, _stageTrackerMergeTrainStacks), chip);
         } else if (!want && sheet && sheet.hiveDialogClose) sheet.hiveDialogClose();
         return want;
       }

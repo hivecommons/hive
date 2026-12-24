@@ -185,6 +185,9 @@ func splitLaneClaimHolder(holder string) (login, instance string) {
 // For every 070/072 PR with a live holder it:
 //   - sets the chevron/caption state word to Remediating, naming the holder
 //     (role and instance) in the detail/tooltip;
+//   - names the holder, not the PR's author, as the row's stage actor and
+//     claimant, so the chevron's face is the worker's
+//     (stageTrackerApplyLiveHolderIdentity);
 //   - clears the author-owned wait: presence, rework, deferral, decision
 //     and adoption text;
 //   - withdraws the takeover affordances (adoption, takeover, adoptable and
@@ -221,6 +224,7 @@ func (s *Server) stageTrackerApplyLiveHolderPresentation(items []StageTrackerIte
 			ObservedAt: timePtr(now),
 			Active:     true,
 		}
+		stageTrackerApplyLiveHolderIdentity(it, holder)
 		it.Remediation = nil
 		it.Deferral = nil
 		// The author-owned wait is over while the item is worked.
@@ -238,6 +242,72 @@ func (s *Server) stageTrackerApplyLiveHolderPresentation(items []StageTrackerIte
 		it.Adoptable = false
 		it.AdoptionQueued = false
 		it.DecisionNeeded = stageTrackerDecisionWithoutAdopt(it.DecisionNeeded)
+	}
+}
+
+// stageTrackerLiveHolderWhySuffix follows the holder's name in the actor's
+// why sentence: "@alice's scanner clanker is remediating it".
+const stageTrackerLiveHolderWhySuffix = " is remediating it"
+
+// stageTrackerApplyLiveHolderIdentity makes the two fields the chevron draws
+// its face and holder name from describe the live holder instead of the PR's
+// author (hivecommons/hive#25986: pluk PR 642, authored by one login and
+// remediated by a scanner under another, wore the author's avatar on its
+// Remediating chevron):
+//
+//   - stage_actor, the chevron's actor icon and "Next move" hover, becomes
+//     the holder: kind clanker (a live holder is always a worker acting for
+//     a contributor login), the holder's login, and a why that names it in
+//     the words Name() uses;
+//   - claimant, the " · @login's clanker" holder name after the chevron word,
+//     becomes the holder too, but only when it is absent or is the
+//     PR-author fallback (claimantSourceAuthor). A recorded claim (claim
+//     ledger, claim comment, assignee, kick history) is somebody's real
+//     claim and is never overwritten here.
+//
+// The ask outlives the face: a held row can still need a person (the pass
+// clears Adoption and Presence but not AuthorKind, so NeedsHuman keeps its
+// conservative reading), and stageTrackerHumanAttention reads the ask's
+// owner and specific reason from a human stage_actor. When the actor being
+// replaced is a person, it is stashed on the item (heldHumanActor) so the
+// ask keeps its owner instead of degrading to an ownerless generic one
+// while the chevron wears the worker.
+//
+// The row's author field is untouched, so the face beside the PR number
+// stays the author's. A holder with no login names nobody: both fields are
+// left as the earlier passes derived them. Runs before
+// stageTrackerResolveLinkedPRs and stageTrackerResolveActors, so a nested
+// PR sub-row and an issue riding its covering PR inherit the same identity.
+func stageTrackerApplyLiveHolderIdentity(it *StageTrackerItem, holder *StageTrackerLiveHolder) {
+	if it == nil || holder == nil {
+		return
+	}
+	login := strings.TrimSpace(holder.Login)
+	if login == "" {
+		return
+	}
+	since := it.StageSince
+	if holder.Since != nil && !holder.Since.IsZero() {
+		since = holder.Since
+	}
+	// Stash the person the actor named before the holder takes the face:
+	// human_attention keeps asking them by name (see the comment above).
+	if it.StageActor != nil && it.StageActor.Kind == StageActorHuman {
+		it.heldHumanActor = it.StageActor
+	}
+	it.StageActor = &StageTrackerActor{
+		Kind:  StageActorClanker,
+		Login: login,
+		Since: since,
+		Why:   holder.Name() + stageTrackerLiveHolderWhySuffix,
+	}
+	if it.Claimant == nil || it.Claimant.Source == claimantSourceAuthor {
+		it.Claimant = &StageTrackerClaimant{
+			Kind:   claimantKindClanker,
+			Login:  login,
+			Since:  since,
+			Source: holder.Source,
+		}
 	}
 }
 

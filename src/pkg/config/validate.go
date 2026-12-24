@@ -371,6 +371,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.AutoMerge.MergeTrain.Validate(); err != nil {
 		return err
 	}
+	if err := c.AutoMerge.TrainPullRequest.Validate(); err != nil {
+		return err
+	}
 	if err := c.AutoMerge.ContributorLane.Validate(); err != nil {
 		return err
 	}
