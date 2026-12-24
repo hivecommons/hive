@@ -11,6 +11,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.411.2)
+
+### Fixed
+
+- The hub no longer hands a returned pull request back to a relay as fix work when the hive's own triage says every failing check only needs a re-run, so contributors stop spending runs that end with nothing to push (#26841).
+
+## 2026-12-24 (v6.411.1)
+
+### Fixed
+
+- A relay handed a pull request to fix is told what is wrong with it (the reviewers' findings, the failing checks or the conflict) when the hive's record still says only `check-pending`, so a worker no longer ends its turn with nothing to do (#26832).
+
+## 2026-12-24 (v6.411.0)
+
+### Added
+
+- Spokes that authenticate as a GitHub App installation now report its rate-limit remaining and reset on every heartbeat (the passive core-bucket snapshot, no API call spent), and the hub renders budget pressure keyed by App/installation ID behind `GET /api/saas/admin/fleet-app-budget` and on the owner's My Hives rows — below a fifth of the hourly limit reads as pressure, and readings older than 30 minutes read as stale. A spoke's first enumeration pass is now staggered with jitter when it walks many repos, so a new spoke sharing an installation's budget trickles its bringup instead of failing every repo with 403 API rate limit exceeded (#26148).
+
+### Fixed
+
+- A pull request parked on a reviewer's decision whose head then conflicts with its base now goes to rework for the rebase instead of waiting on the person: a conflicting PR cannot merge whatever the decision is, so the rebase is offered within one sweep and the decision only gates the merge (the question re-parks the PR once a clean head asks again). A plain comment from someone who may answer the question now gets one reply naming the exact form the hive reads (`/hive decision …` or a GitHub review), instead of being ignored in silence while the question stays open ([#26482](https://github.com/hivecommons/hive/issues/26482)).
+
 ## 2026-12-24 (v6.410.1)
 
 ### Fixed
