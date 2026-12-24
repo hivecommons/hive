@@ -431,6 +431,32 @@ func FixingStage(o stageObservation) stagelabels.Stage {
 	return stagelabels.FixingStageFor(o.Lane == stageLaneSelf, o.AuthorKind)
 }
 
+// conflictingHeadReasons are the lane reasons that say a head does not merge
+// cleanly with its base: the conflict vocabulary the stage reasons, the
+// rework lanes (reworkReasonsConflicting) and the human route
+// (automerge's humanConflictReasons) all share. Exact tokens only — a reason
+// that merely contains "conflict" is not evidence the head is dirty.
+var conflictingHeadReasons = map[string]bool{
+	stagelabels.LaneReasonConflicting: true,
+	"not-mergeable":                   true,
+	"label:needs-rebase":              true,
+}
+
+// ConflictingHead reports an observation whose head conflicts with its base
+// branch: the lane's own reason says so, the reason a route left behind says
+// so, or the PR wears prow's needs-rebase label. It is the one defect the
+// pending decision must not withhold: a conflicting head cannot merge
+// whatever the person decides, so the rebase is owed now and the decision
+// only gates the merge (hivecommons/hive#26482). Both the stage reason and
+// the lane reason are read: by the time the route ran, Reason may carry the
+// reviewer verdict's decision token while LaneReason still holds the lane's
+// conflict finding.
+func ConflictingHead(o stageObservation) bool {
+	return conflictingHeadReasons[strings.ToLower(strings.TrimSpace(o.Reason))] ||
+		conflictingHeadReasons[strings.ToLower(strings.TrimSpace(o.LaneReason))] ||
+		HasLabelFold(o.Labels, "needs-rebase")
+}
+
 // forkWorkflowUpdateToAuthor reports whether the 085 park ClassifyStage
 // gives a fork-workflow-update head goes back to the PR's author instead.
 // GitHub refused the App's update-branch on a fork head because the base
@@ -815,10 +841,14 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// instruction, ahead of the decision-requested verdict below.
 		return v
 	}
-	if o.Detail.VerdictKnown && o.Detail.Verdict.DecisionRequested {
+	if o.Detail.VerdictKnown && o.Detail.Verdict.DecisionRequested && !ConflictingHead(o) {
 		// A posted decision question outranks mergeability: no fixer is kicked
-		// for a decision-requested head, and a conflict is moot if the answer
-		// is to close it (hivecommons/hive#14607).
+		// for a decision-requested head, and red CI is moot if the answer is
+		// to close it (hivecommons/hive#14607). A conflict is the exception
+		// (hivecommons/hive#26482): the head cannot merge whatever the person
+		// decides, so the rebase is owed now — the question still gates the
+		// merge through the lanes' review gate — and the PR returns to 085
+		// once a clean head asks again.
 		if v, ok := RequiresHumanStage(o, stageRankOwned); ok {
 			return v
 		}
@@ -1086,7 +1116,8 @@ func PreserveStageOnStaleDecisionAnswer(prev stagelabels.Record, hadPrev bool, o
 // on 085 for this head with a recorded decision question, until a human
 // reply, a new push, or an explicit /hive command. Checks re-running on the
 // same head (e.g. triggered by the hive's own label write) are not new
-// information (#16974).
+// information (#16974). A head that conflicts with its base is: the rebase
+// is owed whatever the person decides (hivecommons/hive#26482).
 func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs stageObservation, verdict stageVerdict) (stageVerdict, bool) {
 	if !hadPrev || prev.Stage != stagelabels.NeedsDecision || verdict.Terminal {
 		return stageVerdict{}, false
@@ -1096,6 +1127,15 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 		return stageVerdict{}, false
 	}
 	if prev.ActivityHead == "" || !strings.EqualFold(prev.ActivityHead, head) {
+		return stageVerdict{}, false
+	}
+	if ConflictingHead(obs) {
+		// The head conflicts with its base: the rebase is owed whatever the
+		// person decides, because a conflicting PR cannot merge either way,
+		// so the park does not withhold it (hivecommons/hive#26482). The
+		// question stays open — the lanes' review gate still waits for the
+		// answer — and a clean head re-parks at 085 when its own verdict asks
+		// again.
 		return stageVerdict{}, false
 	}
 	d := NormalizeStageDetail(obs.Detail)
