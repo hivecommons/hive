@@ -1091,13 +1091,41 @@ func TestCloseSupersededAtCreateFailures(t *testing.T) {
 // lookups createPR makes (per-head PRs, head commit trees, the open and
 // closed PR lists, the issue) and, on POST /pulls, adds the created PR to the
 // open list the way GitHub would, so a later check sees it. Every per-head
-// lookup is slowed down to widen the check-then-create window: without the
-// per-repository create lock, two concurrent callers both sit in their checks
-// while the other's PR does not exist yet, and both create.
+// lookup waits at a barrier until a second head has reached its checks, which
+// pins the check-then-create window open: without the per-repository create
+// lock, both callers are inside their checks at once while the other's PR does
+// not exist yet, and both create. With the lock the second caller cannot
+// arrive, so the barrier gives up after a bounded wait (a deliberate negative
+// wait: proving the second caller is held out) and the first proceeds.
 type raceCreateServer struct {
 	mu      sync.Mutex
 	created int
 	open    []map[string]any
+
+	heads    map[string]bool
+	bothSeen chan struct{}
+}
+
+// awaitSecondHead records head as having reached its checks and blocks until
+// two distinct heads have, or until the negative-wait bound passes.
+func (s *raceCreateServer) awaitSecondHead(head string) {
+	s.mu.Lock()
+	if s.heads == nil {
+		s.heads = map[string]bool{}
+		s.bothSeen = make(chan struct{})
+	}
+	if !s.heads[head] {
+		s.heads[head] = true
+		if len(s.heads) == 2 {
+			close(s.bothSeen)
+		}
+	}
+	both := s.bothSeen
+	s.mu.Unlock()
+	select {
+	case <-both:
+	case <-time.After(150 * time.Millisecond):
+	}
 }
 
 func (s *raceCreateServer) start(t *testing.T) *httptest.Server {
@@ -1114,7 +1142,7 @@ func (s *raceCreateServer) start(t *testing.T) *httptest.Server {
 		case r.Method == "POST" && strings.HasSuffix(path, "/comments"):
 			fmt.Fprint(w, `{"id":1}`)
 		case r.Method == "GET" && strings.HasSuffix(path, "/pulls") && r.URL.Query().Get("head") != "":
-			time.Sleep(150 * time.Millisecond)
+			s.awaitSecondHead(r.URL.Query().Get("head"))
 			fmt.Fprint(w, `[]`)
 		case r.Method == "GET" && strings.HasSuffix(path, "/pulls"):
 			s.mu.Lock()
