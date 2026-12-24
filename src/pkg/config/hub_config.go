@@ -493,6 +493,12 @@ type HubConfig struct {
 	// WorkflowMode is the issue-to-merge workflow: detailed (default) or
 	// simple. Resolved by EffectiveWorkflowMode (workflow_mode.go).
 	WorkflowMode string `yaml:"workflow_mode,omitempty"`
+	// SimpleParkedFix lets the simple workflow offer a pull request that waits
+	// on a person's decision for its red checks alone, and draw such a row as
+	// PR in progress with the decision deferred. The question and its label
+	// stay. Unset is on; it has no effect in detailed mode. Resolved by
+	// SimpleParkedFixEnabled (workflow_mode.go).
+	SimpleParkedFix *bool `yaml:"simple_parked_fix,omitempty"`
 	// ContributeRepoFilters are optional, full owner/name keyed admission
 	// filters layered on top of the hive-wide title/author/label filters.
 	ContributeRepoFilters map[string]ContributeRepoFilter `yaml:"contribute_repo_filters,omitempty" json:"contribute_repo_filters,omitempty"`

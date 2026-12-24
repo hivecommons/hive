@@ -857,6 +857,10 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		return false, err
 	}
 	menu := c.unparkMenuFor(issue.GetBody(), issue.GetUser(), comments)
+	// The recommended option may name a PR that has since closed
+	// (hivecommons/hive#26502): the notice and `/hive help` say so, so an
+	// approve does not follow a direction that is already gone.
+	menu.closedPRNote = c.unparkClosedPRNote(ctx, owner, repo, menu)
 	if menu.releaseStep != nil || c.issueOwnerStepProposed(issue, comments) {
 		c.rememberIssueOwnerStep(displayRepo, number, menu.releaseStep)
 	}
@@ -871,7 +875,7 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 			if err := c.settleSelfClearingWaitNotice(ctx, owner, repo, issue, comments, selfClearingWaitNotice(owner+"/"+repo, prRepo, pr)); err != nil {
 				return false, err
 			}
-		} else if err := c.ensureUnparkNoticeComment(ctx, owner, repo, issue, comments, releasePolicy.enabled); err != nil {
+		} else if err := c.ensureUnparkNoticeComment(ctx, owner, repo, issue, menu, comments, releasePolicy.enabled); err != nil {
 			return false, err
 		}
 	}
@@ -2241,7 +2245,9 @@ func unparkOptionLetter(line string) string {
 // ensureUnparkNoticeComment keeps the "What to reply" block as the newest
 // comment on a parked issue, so a maintainer reading the bottom of the issue
 // always sees the current commands. Options and owner-only steps the hive
-// posted in comments count as well as the body.
+// posted in comments count as well as the body. The menu is the one the
+// caller built for the same issue and comments, with its closed-PR note
+// already filled in.
 //
 // While nothing newer buries it, the notice is edited in place when the
 // options change. Once a later comment buries it (an agent's new owner step,
@@ -2252,7 +2258,7 @@ func unparkOptionLetter(line string) string {
 // issue. Earlier notices left by an interrupted move are deleted too. Moving
 // and deleting consult the write-back gate (KindNeedsDecisionComment, as the
 // park re-check note does); a refusal keeps the in-place edit.
-func (c *Client) ensureUnparkNoticeComment(ctx context.Context, owner, repo string, issue *gh.Issue, comments []*gh.IssueComment, releaseOnApprove bool) error {
+func (c *Client) ensureUnparkNoticeComment(ctx context.Context, owner, repo string, issue *gh.Issue, menu unparkMenu, comments []*gh.IssueComment, releaseOnApprove bool) error {
 	number := issue.GetNumber()
 	// A write here changes the comments the sweep cached for the item.
 	wrote := false
@@ -2261,7 +2267,7 @@ func (c *Client) ensureUnparkNoticeComment(ctx context.Context, owner, repo stri
 			c.forgetUnparkRead(ctx, owner, repo, number)
 		}
 	}()
-	desired := renderUnparkNoticeForPolicy(c.unparkMenuFor(issue.GetBody(), issue.GetUser(), comments), releaseOnApprove)
+	desired := renderUnparkNoticeForPolicy(menu, releaseOnApprove)
 	var notices []*gh.IssueComment
 	last := -1
 	for i, cm := range comments {

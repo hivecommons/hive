@@ -102,3 +102,21 @@ configure_container_git_identity() {
   git config --global user.email "${identity#* }"
   echo "Git identity: ${identity%% *} <${identity#* }>"
 }
+
+# configure_container_commit_hook <hook-script>
+#
+# Installs <hook-script> as the commit-msg hook of every repository the
+# container clones from here on (hivecommons/hive#26730). It goes through
+# init.templateDir, not a global core.hooksPath: the latter would switch off
+# the hooks a target repository installs for itself.
+configure_container_commit_hook() {
+  local hook="$1" template="${HOME}/.hive-git-template"
+
+  mkdir -p "${template}/hooks" "${template}/info" || return 1
+  # Start from git's own template so a clone still gets info/exclude.
+  if [[ -d /usr/share/git-core/templates ]]; then
+    cp -R /usr/share/git-core/templates/. "$template/" || return 1
+  fi
+  install -m 0755 "$hook" "${template}/hooks/commit-msg" || return 1
+  git config --global init.templateDir "$template"
+}

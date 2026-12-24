@@ -11,6 +11,72 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.408.1)
+
+### Fixed
+
+- In the simple workflow, a pull request whose conflict was already fixed is no longer parked as "workers could not move this": a rework hand-out that is dropped before any worker gets it is not counted as a worker turn ([#26639](https://github.com/hivecommons/hive/issues/26639)).
+
+## 2026-12-24 (v6.408.0)
+
+### Added
+
+- The Claude model dropdowns and price table now include claude-opus-5-6, claude-sonnet-5-6, which the pinned Claude Code 2.1.357 accepts.
+
+### Changed
+
+- v5 feature-freeze mechanics are wired behind the repository variable `V5_FEATURE_FREEZE`: the `freeze-gate` check fails and escalates `needs-human` any post-freeze v5 PR not labelled `security`/`agent/security`/`priority/critical-urgent`/`v5-freeze-exempt`, and `v6-topup` skips its batch forward-merge while frozen (v5→v6 movement becomes cherry-pick-only); the freeze date is 2026-12-23 per the owner decision on v5's lifecycle (#26018, tracker #26399).
+
+## 2026-12-24 (v6.407.0)
+
+### Added
+
+- **ClankeR isolation: host-name egress policy and a boundary probe, opt-in and off by default.** `HIVE_K8S_EGRESS_FQDN_POLICY=cilium` (on `just contribute-k8s` with `HIVE_K8S_ISOLATION=hardened`, and on `just contribute-k8s-brokered`) emits a CiliumNetworkPolicy that names the hive (every hub of a comma-separated `HIVE_HUB`; an entry that is not an `http(s)`/`ws(s)` URL refuses the generation rather than silently leaving that hub unreachable), model and GitHub hosts exactly instead of allowing public addresses, and the standard NetworkPolicy drops its address rule so the names are the only external destinations; enforced only where Cilium is the network plugin, and it fails closed elsewhere. `HIVE_K8S_EGRESS_FQDN_HOSTS` (`just contribute-k8s` only) names a provider host for backends that choose their own (goose, cline). The contributor image also ships `bin/lib/clanker-egress-probe.js`, which confirms by attempt from inside the task pod that direct connections out fail, the broker answers, and off-allowlist routes are refused. See `src/docs/clanker-isolation.md` ([#26332](https://github.com/hivecommons/hive/issues/26332)).
+
+## 2026-12-24 (v6.406.1)
+
+### Fixed
+
+- A pair of same-issue pull requests the duplicate-fix sweep already settled no longer parks at `stage/085-needs-decision` as an undecided `claim-conflict`: the merge train reads the sweep's authorship-verified superseded notice, admits the settled keeper instead of holding the survivor behind its own loser, and holds the settled loser out behind its keeper — parked with its author and out of review and branch refresh, whatever its CI state, so a superseded relay PR stops receiving "fix your CI" nudges and fix sessions that kept pushing heads to it (hivecommons/hive#26367).
+- An issue the hive withholds from agents no longer reads "Triaged and eligible; waiting for the scanner" — its caption, actor and next-move line say what holds it and what releases it, an issue withheld for churn (several PRs already merged or closed) counts as the maintainer's turn, and its row offers "Give it back to agents" (applying `hive: churn-triaged`) next to Close instead of requiring the label by hand on GitHub (hivecommons/hive#26501).
+- The "What to reply" notice and the "Let hive decide" preview no longer follow an outdated recommendation silently: when a person with write access has commented after the park text with different options or a different recommendation, on a lettered or a numbered park alike, both are shown and flagged as differing, "Let hive decide" leaves the choice to a person instead of approving the older option, and a same-repo PR the recommended option names that is closed without merging is called out in the preview and the notice (#26502).
+
+## 2026-12-24 (v6.406.0)
+
+### Added
+
+- Spokes now report per-provider capacity headroom (RFC #5698 limit windows with freshness and error category) on every heartbeat, and the hub aggregates it by quota pool behind `GET /api/saas/admin/fleet-headroom`, so a fleet sharing provider accounts can see which unscoped limit binds before it exhausts — model-scoped caps are excluded from provider-level availability, and pool identity comes from the new `governor.rotation.providers.<name>.pool_id` or the credential path by default. Readings older than 30 minutes read as stale and stop feeding the binding pace, so a spoke that stopped reporting cannot keep its pool green (#26148).
+
+## 2026-12-24 (v6.405.4)
+
+### Fixed
+
+- An open train pull request can now land: the hive no longer merges one of its members alone, refreshes a member's branch or offers a member as fix work while it is open, its title and body pass the `PR Type` and `PR Issue` checks, every lane pass checks on it, and a base that moved is detected from the branch itself. ([#26761](https://github.com/hivecommons/hive/issues/26761))
+
+## 2026-12-24 (v6.405.3)
+
+### Fixed
+
+- **Let hive decide** no longer answers "make CI green" for a pull request whose only red check is `native-queue-policy`, which is red only because `needs-human` is on. The preview and the decision now read the head's checks through the same rule as the Activity Monitor row, which has left that check out since #26629. Pressing it used to take the label off and send the pull request to workers with nothing to push, and it was parked again after 5 turns without a commit. With every other check green, the preview now gives its ordinary answer for a green head, which is an approval a person still has to press; any other red check is counted as before ([#26759](https://github.com/hivecommons/hive/issues/26759)).
+
+## 2026-12-24 (v6.405.2)
+
+### Fixed
+
+- Simple workflow: a pull request that waits on a person's decision and has a red check on its head is now offered to workers for that check alone, without anybody pressing **Let hive decide** first. The owner was pressing it only to be told "send it back with one instruction: make CI green, nothing else". The worker's title starts with `CI only:`, the same way a parked conflict is offered as `Rebase only:`, and the Activity Monitor row reads *PR in progress · red, decision deferred* (or *conflicts, decision deferred*) instead of asking. Nothing is approved and the question is kept: `needs-human` stays on, and the row asks again once the head is green and up to date, or after 5 worker turns with no new commit. A park that is a person's alone (a security hand-off, a sentinel flag, an owner-only or hive-policy question, `needs-owner`, `human-only`) is not offered this job and keeps asking as before. A hold, a draft, an adopted pull request, a stranger's pull request and a red check that already defeated the fixer are left as they were too. New setting `hub.simple_parked_fix` (default on, simple workflow only); `consistency.by_rule` counts such rows as `needs-decision-while-mechanical-fix-offered`, and each automatic hand-out logs one line with the instruction and the kept question ([#26750](https://github.com/hivecommons/hive/issues/26750)).
+
+## 2026-12-24 (v6.405.1)
+
+### Fixed
+
+- Commits made in a contributor container carry one sign-off, for the account they are pushed as, and no co-author line for a coding tool. Claude Code's own attribution is off in the container's settings, a commit hook removes stray trailers and refuses a commit made as the tool itself, and the hub no longer lets its own agents push a coding tool's sign-off. ([#26730](https://github.com/hivecommons/hive/issues/26730))
+
+## 2026-12-24 (v6.405.0)
+
+### Added
+
+- With `tokens.source.mode` set to `ccusage` or `hybrid`, the collector now runs the pinned, offline ccusage source next to Hive's own scanners (`tokens.source.ccusage.parallel_diff`) and reports the differences in token diagnostics and at `GET /api/cost/source-diff`, with the ccusage version, covered backends and mode; for claude, codex and gemini the ccusage side reads the same shared and per-agent session trees Hive's scanners read (via `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GEMINI_DATA_DIR`, re-derived at every run so agent homes created after boot are covered), so those deltas measure parser agreement rather than directory layout; for copilot, ccusage reads Copilot's OTEL exports rather than the session-state tree Hive scans, so copilot deltas compare different recording surfaces and are not by themselves evidence of parser agreement; totals and budget input do not change, mode stays `current` by default, and the image now bundles the pinned ccusage binary (#26111, stage 3).
+
 ## 2026-12-24 (v6.404.0)
 
 ### Added

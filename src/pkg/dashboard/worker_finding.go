@@ -348,15 +348,30 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		return
 	}
 	claims := s.clankerLaneClaims()
+	deferQuestion := s.simpleParkedFixEnabled()
 	for i := range items {
 		it := &items[i]
-		if it.LiveHolder != nil || stageTrackerOnHold(*it) || it.Mirrored {
+		if stageTrackerOnHold(*it) || it.Mirrored {
+			continue
+		}
+		var v authorOwnedLaneVerdict
+		if it.Kind == "pr" {
+			v = s.simpleReworkLaneVerdict(*it, claims)
+			// On offer for its mechanical job, or a worker has it: the row is
+			// work in progress and its question waits behind the job.
+			// A person-only park is offered its conflict as before and keeps
+			// asking.
+			if deferQuestion && v.parkedFix != "" && v.withheldReason != completionVerdictNeedsDecision && !parkedPersonOnly(*it) {
+				it.ParkedFix = v.parkedFix
+			}
+		}
+		if it.LiveHolder != nil {
 			continue
 		}
 		finding, done := "", false
 		switch it.Kind {
 		case "pr":
-			if v := s.simpleReworkLaneVerdict(*it, claims); v.withheldReason == completionVerdictNeedsDecision && !v.rebaseOnly && s.simpleReworkUnheld(*it) {
+			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it) {
 				finding = v.detail
 			}
 		case "issue":

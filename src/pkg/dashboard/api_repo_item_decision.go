@@ -702,6 +702,8 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 			Result: repoItemDecisionResult(repoFull, number, itemType, decision, event.Decision, "", ghpkg.HumanAckLabel, nil)})
 	case repoItemDecisionReleaseFiledForHelp:
 		s.handleRepoItemReleaseFiledForHelp(ctx, w, repoFull, number, itemType, user, comment, body.Issue)
+	case repoItemDecisionGiveBackToAgents:
+		s.handleRepoItemGiveBackToAgents(ctx, w, repoFull, number, itemType, user, comment)
 	case repoItemDecisionReroute:
 		if itemType != "pr" {
 			jsonError(w, "reroute applies to pull requests", http.StatusBadRequest)
@@ -772,7 +774,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 		s.handlePullRequestMergeDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment, strings.TrimSpace(body.Head))
 	default:
-		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, release-filed-for-help, adopt, reroute, release-queue, re-author, merge-now or queue-merge", http.StatusBadRequest)
+		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, release-filed-for-help, give-back-to-agents, adopt, reroute, release-queue, re-author, merge-now or queue-merge", http.StatusBadRequest)
 	}
 }
 

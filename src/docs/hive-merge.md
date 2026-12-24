@@ -2623,7 +2623,28 @@ native-queue entry gets) naming the pull request that lands it. A behind
 member of the batch skips its current-base refresh: the train branch
 merges it onto the tip itself. The session survives a restart — the
 marker comment in the pull request's body is the ledger, and a restarted
-hive adopts the open pull request back from GitHub.
+hive adopts the open pull request back from GitHub on its first lane pass.
+Every lane pass checks on the open train pull request, at most once per
+`check_every`: it lands a green one and closes one whose members or base
+moved.
+
+**What the hive leaves alone meanwhile**
+([#26761](https://github.com/hivecommons/hive/issues/26761)). The hive does
+not merge a member on its own (the lanes, the merge relay and the forge
+adapter all refuse; a relay request stays queued without spending an
+attempt), does not update a member's branch, and does not offer a member or
+the train pull request itself as rework or fix work. A push or a merge by a
+person or another bot is outside its control and voids the train, and so
+does a person's own merge from the dashboard. The merge relay is held back
+for members only: when it merges another pull request on the same base, the
+base moves and the train is rebuilt.
+
+**Title and body.** The title starts with the weightiest type among the
+members' own titles (breaking, feature, fix, docs, other) and gives their
+number, for example `✨ hive train onto v6: 2 pull requests`, so the `PR Type`
+and `PR Issue` checks accept it. The body names every member, its head and
+the issues in the member's own description. It uses no closing keyword: the
+members close their issues.
 
 **Failures.**
 
@@ -2634,7 +2655,9 @@ hive adopts the open pull request back from GitHub.
   head; the rest re-form. After `max_builds` (default 8) builds the train
   gives the base back to the one-front-at-a-time drain for an hour.
 - An outside merge that moves the base voids the proof; the train pull
-  request is closed and rebuilt from the new tip.
+  request is closed and rebuilt from the new tip. The branch's own tip is
+  read for this. A move that changed only release notes does not count, as in
+  the current-base gate.
 - A member that conflicts with the combined tree (two members changing
   the same lines, both clean against the base alone) leaves the batch;
   the members ahead of it land and the train re-plans it.
@@ -3898,7 +3921,18 @@ nothing to fix, and adopting it would land the issue twice. Its one notice
 is the duplicate-fix sweep's gated `<!-- hive:duplicate-fix -->` comment;
 the tracker pill reads *Duplicate of #winner · needs a pick*, and *Let hive
 decide* on either row closes it as superseded
-([#15469](https://github.com/hivecommons/hive/issues/15469)). Upstream of
+([#15469](https://github.com/hivecommons/hive/issues/15469)). The guard
+also reads the sweep's superseded notice directly — once per head — when
+the lane reason still names an older state: a loser parked for its red CI
+before the sweep resolved its pair keeps reason `check-failing:…` until the
+next lane pass records the duplicate-of hold, and without the notice read
+the 07x pass would nudge its relay into a fix session that keeps pushing
+heads to a superseded PR (hivecommons/pluk#714,
+[#26367](https://github.com/hivecommons/hive/issues/26367)). A remembered
+notice only stands while the keeper it named is still open — the keeper's
+live state is re-read each pass, so a settlement voided by its keeper
+closing lifts the suppression on an unchanged head exactly as the gate's
+fresh read un-settles the pair. Upstream of
 the train, an open PR's webhook that covers an issue also releases any
 contributor task already dispatched on it (see
 [operator-reference.md § Open-PR dispatch guard](operator-reference.md#open-pr-dispatch-guard-and-duplicate-fix-sweep-scanner)),
@@ -3924,7 +3958,24 @@ and #B claim issue #N. Keep #B, close #A — or keep #A, close #B"). A
 recorded trusted decision on a PR's head (the tracker's Approve, or any
 `/hive decision` on it — the downstream gates still judge the merge) is
 what lifts the gate for that PR; closing the other ends it
-([#15810](https://github.com/hivecommons/hive/issues/15810)).
+([#15810](https://github.com/hivecommons/hive/issues/15810)). One decision
+the gate no longer waits for: a pair the **duplicate-fix sweep already
+settled**. The sweep's superseded notice on the losing PR names the keeper,
+and the gate reads it through the same authorship-verified marker read the
+sweep's own announced-close retry uses — a marker anyone else typed is not
+the hive's word, a notice the hive cannot attribute settles nothing, and
+the named keeper is re-read and must still be open before its name parks
+anything. The settled keeper is admitted (the survivor no longer
+sits behind its own loser, as #26145 sat behind #26161), and the settled
+loser is held out as the sweep's duplicate behind the keeper the notice
+names — parked with its author exactly like a loser the winner rule
+picked — instead of waiting on a person at 085. This binds the claim gate
+above, the pair the lanes split; a settled pair within one lane still
+yields to the winner rule's own pick, which sees both PRs where the gate
+sees one. An escalation notice (a
+red or stale keeper against a green loser) settles nothing: the owner is
+already picking
+([#26367](https://github.com/hivecommons/hive/issues/26367)).
 
 Both rules judge **heads at the merge gate only**: a head the lane last saw
 green with every required verdict recorded, the readiness a train seat needs
@@ -3934,7 +3985,12 @@ the lane evaluates it on its normal path, so its row reads CI running /
 review pending, never *needs a pick* or *needs decision*. Should that head
 reach the merge point it is held there instead of merging — on an undecided
 claim conflict, or behind the PR that already holds its issue — and from the
-next pass it is held at the gate like any other. Within one lane the first
+next pass it is held at the gate like any other. The duplicate-fix sweep's
+settled loser is the one exception: it is held whatever its head's
+readiness, because the settlement does not depend on it — a red-CI loser
+kept riding its normal path to a "fix your CI" nudge and another pushed
+head otherwise (hivecommons/pluk#714,
+[#26367](https://github.com/hivecommons/hive/issues/26367)). Within one lane the first
 PR at the merge point takes the issue; when several are already at the gate
 the pick is the usual green-first, then earlier-opened. The pick then
 **stands** until the kept PR closes or is blocked for good (a person merges
