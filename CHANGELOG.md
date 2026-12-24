@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.410.0)
+
+### Added
+
+- `hivectl relay logs <name>` and `just contribute-logs <name>` follow the logs of a saved relay and all its running copies as one stream, each line marked with its copy, so a contributor running several copies no longer needs one terminal per container (#26818).
+
 ## 2026-12-24 (v6.409.5)
 
 ### Fixed
