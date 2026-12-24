@@ -316,7 +316,7 @@ const (
 	DefaultAgentTTL = 2 * time.Hour
 	// DefaultContributorTTL matches the relay task lease (wsTaskTimeout) so a
 	// contributor's claim and lease expire together.
-	DefaultContributorTTL = 30 * time.Minute
+	DefaultContributorTTL = 15 * time.Minute
 	// DefaultExternalTTL is the hold an outside bot gets.
 	DefaultExternalTTL = 4 * time.Hour
 	// DefaultMaxTTL clamps any requested TTL.
@@ -948,6 +948,14 @@ const humanClaimAssignedTo = "assigned to "
 // "hive/claimed-by-human label"), login who.
 func HumanClaimReason(via, login string) string {
 	return ReasonHumanClaim + ": " + strings.TrimSpace(via) + humanClaimBy + strings.TrimSpace(login)
+}
+
+// HumanClaimLabelRemovedReason renders the release reason for a person's claim
+// that ended because its `hive/claimed-by-human` label was taken off by hand
+// (hivecommons/hive#25982). It is not a HumanClaimReason: nobody claimed
+// anything, so it must never trigger the contributor yank.
+func HumanClaimLabelRemovedReason(by string) string {
+	return ClaimedByHumanLabel + " label removed by " + strings.TrimSpace(by)
 }
 
 // HumanClaimAssignedReason renders the reason for an assignment claim: the

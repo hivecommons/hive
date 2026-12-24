@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -31,17 +32,21 @@ func consistencyInvariants(t *testing.T, name string, it StageTrackerItem) {
 	if s == nil || !slices.Contains(simpleStages, s.Stage) {
 		t.Fatalf("%s: resolved to %+v, want one of the seven columns", name, s)
 	}
-	if s.NeedsDecision && (s.Stage == simpleStagePR || s.Stage == simpleStageClaimed || s.Marker != "") {
+	if s.NeedsDecision && (s.Stage == simpleStagePR || s.Stage == simpleStageClaimed && s.nextStep == nil || s.Marker != "") {
 		t.Fatalf("%s: a decision is asked while a worker or a hold has the item: %+v", name, *s)
 	}
-	if s.NeedsDecision && s.PR == 0 && (!stageTrackerOffersDecision(it.DecisionNeeded) || s.Approve == "") {
+	if s.Marker == simpleMarkerBlocked && s.Stage == simpleStageMerge {
+		t.Fatalf("%s: blocked and in the merge queue at once: %+v", name, *s)
+	}
+	if s.NeedsDecision && s.PR == 0 && (!stageTrackerOffersDecision(it.DecisionNeeded) || s.Approve == "" && s.nextStep == nil) {
 		t.Fatalf("%s: a decision with no way to give it: %+v, decision %+v", name, *s, it.DecisionNeeded)
 	}
 	if s.PR == 0 && it.WaitingOnYou != s.NeedsDecision {
 		t.Fatalf("%s: waiting_on_you=%v, needs_decision=%v", name, it.WaitingOnYou, s.NeedsDecision)
 	}
 	if it.Kind == "pr" && it.Stage < stageTrackerHumanGateTerminal && !slices.Contains(it.Modifiers, "merged") &&
-		(it.baseConflict || slices.Contains(it.Modifiers, modNeedsRebase)) && s.Stage != simpleStagePR {
+		(it.baseConflict || slices.Contains(it.Modifiers, modNeedsRebase)) && s.Stage != simpleStagePR &&
+		!(it.Stage == trackerNumberNeedsDecision && s.NeedsDecision) {
 		t.Fatalf("%s: a PR that conflicts with its base reads %q, want %q", name, s.Stage, simpleStagePR)
 	}
 }
@@ -142,20 +147,79 @@ func TestStageTrackerResolveRow(t *testing.T) {
 			}(), stage: simpleStagePR, fact: simpleFactFixOwed},
 		{name: "a bot's dependency dashboard waits on nobody",
 			item: StageTrackerItem{Repo: "acme/api", Number: 50, Kind: "issue", Bucket: repoWorkBucketDependencyDashboard, NeedsHuman: true}, stage: simpleStageOpen, rule: conflictRuleNoDecisionControl},
+		{name: "in review with a red check and no known required set (hive#25807's shape)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(50, "unknown", "not_started")
+				it.CIActivity.ChecksPassed, it.CIActivity.ChecksTotal, it.CIActivity.ChecksFailed, it.CIActivity.ChecksFailing = 97, 98, 1, []string{"unit"}
+				return it
+			}(), stage: simpleStagePR, fact: simpleFactRed},
+		{name: "a red check the merge policy ignores keeps the review",
+			item: func() StageTrackerItem {
+				it := consistencyPR(50, "unknown", "not_started")
+				it.CIActivity.ChecksPassed, it.CIActivity.ChecksTotal, it.CIActivity.ChecksFailed, it.CIActivity.ChecksFailing = 97, 98, 1, []string{"Playwright"}
+				return it
+			}(), stage: simpleStageReview},
+		{name: "parked on a decision, conflicting and red: no lane offers it, so the owner is asked (hive#26002)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(85, "failing", "not_started")
+				it.baseConflict, it.NeedsHuman, it.Ownership = true, true, person
+				it.DecisionNeeded = &StageTrackerDecision{Question: "Who signs off?", Options: []StageTrackerDecisionOption{decisionOption(decisionActionDirection, "Give direction", true, "")}}
+				return it
+			}(), stage: simpleStageReview, decision: true, rule: conflictRuleConflictInReview},
 		{name: "CI running outranks a review", item: consistencyPR(50, "running", "reviewing"), stage: simpleStageCI},
+		{name: "an old change request on an approved head is a person's to answer (hive#26167)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(85, "passing", "approved")
+				it.Reason, it.ChangesRequestedBy = "re-review-requested:reviewer", []string{"reviewer"}
+				it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerChanges, Text: "held by the change request"}
+				return it
+			}(), stage: simpleStageReview, decision: true, fact: simpleFactPassed, rule: conflictRuleMergeBlocked},
+		{name: "an approved head another blocker holds is not in the merge queue",
+			item: func() StageTrackerItem {
+				it := consistencyPR(80, "passing", "approved")
+				it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerBlocked, Text: "held by the blocked label"}
+				return it
+			}(), stage: simpleStageReview, fact: simpleFactBlocked, marker: simpleMarkerBlocked, rule: conflictRuleMergeBlocked},
+		{name: "nor is one on hold",
+			item: func() StageTrackerItem {
+				it := consistencyPR(80, "passing", "approved")
+				it.Modifiers = []string{modHold}
+				return it
+			}(), stage: simpleStageReview, fact: simpleFactHold, marker: simpleMarkerHold},
+		{name: "nor one still waiting for a base-refresh slot",
+			item: func() StageTrackerItem {
+				it := consistencyPR(50, "passing", "approved")
+				it.Reason = baseRefreshSlotsInUse
+				return it
+			}(), stage: simpleStageReview, fact: simpleFactTrainSlot},
+		{name: "a slot wait recorded for an older head says nothing",
+			item: func() StageTrackerItem {
+				it := consistencyPR(80, "passing", "approved")
+				it.Reason, it.reasonOnOtherHead = baseRefreshSlotsInUse, true
+				return it
+			}(), stage: simpleStageMerge},
 		{name: "a hold outranks the decision",
 			item: func() StageTrackerItem {
 				it := consistencyPR(85, "passing", "human_decision")
 				it.Modifiers, it.HumanGate = []string{modHold, modNeedsDecision}, &StageTrackerHumanGate{Reasons: []string{gateReasonReview, gateReasonHold}}
 				return it
-			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerHold},
+			}(), stage: simpleStageReview, fact: simpleFactHold, marker: simpleMarkerHold},
 		{name: "a claimed issue is the worker's",
 			item: StageTrackerItem{Repo: "acme/api", Number: 8, Kind: "issue", Stage: 20, NeedsHuman: true}, stage: simpleStageClaimed, rule: conflictRuleNoDecisionControl},
+		{name: "parked on a person before any review began (hive#26343)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(85, "unknown", reviewStateNotStarted)
+				it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
+				return it
+			}(), stage: simpleStageReview, decision: true},
+		{name: "a review that has not started is still owed when nobody is asked",
+			item: consistencyPR(50, "passing", reviewStateNotStarted), stage: simpleStageReview},
 		{name: "blocked on another issue",
-			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, marker: simpleMarkerBlocked},
+			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, decision: true, fact: simpleFactBlocked},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			stageTrackerSetNextStep(&tc.item, time.Now(), nextStepClaimStallTest)
 			got, rules := stageTrackerResolveRow(tc.item)
 			if got.Stage != tc.stage || got.NeedsDecision != tc.decision || got.Fact != tc.fact || got.Marker != tc.marker {
 				t.Fatalf("got %+v, want stage %q decision %v fact %q marker %q", got, tc.stage, tc.decision, tc.fact, tc.marker)
@@ -240,6 +304,80 @@ func TestStageTrackerIssueRidesItsPR(t *testing.T) {
 	}
 }
 
+// An issue speaks for the pull request drawn on its own row, and never for one
+// it is only blocked on.
+func TestStageTrackerIssueRidesItsOwnPR(t *testing.T) {
+	ci := consistencyPR(50, "running", "reviewing")
+	ci.NestedUnder = 3
+	review := consistencyPR(50, "passing", "reviewing")
+	review.Number, review.NestedUnder = 8, 4
+	fixing := consistencyPR(70, "passing", "changes_requested")
+	fixing.Number, fixing.NestedUnder = 9, 4
+	both := StageTrackerItem{Repo: "acme/api", Number: 3, Kind: "issue", Stage: 40,
+		LinkedPRs: []StageTrackerLinkedPR{{Number: 7, Stage: 50, DrawnUnder: 3}, {Number: 8, Stage: 50, DrawnUnder: 4}}}
+	blocked := StageTrackerItem{Repo: "acme/api", Number: 5, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked},
+		BlockedOnPR: &StageTrackerBlockedOnPR{Repo: "acme/api", Number: 9}, LinkedPRs: []StageTrackerLinkedPR{{Number: 9, Stage: 70, DrawnUnder: 4}}}
+	resp := consistencyApply(both, blocked, ci, review, fixing)
+	if s := resp.Items[0].Simple; s.PR != 7 || s.Stage != simpleStageCI {
+		t.Fatalf("issue = %+v, want its own PR #7 in CI, not #8 drawn under another issue", s)
+	}
+	if s := resp.Items[1].Simple; s.PR != 0 || s.Stage != simpleStageOpen || s.Marker != simpleMarkerBlocked || s.Why != "Waiting for #9 to be done." || s.Fact != simpleFactBlocked {
+		t.Fatalf("blocked issue = %+v, want Open and Blocked, not the stage of the PR it waits for", s)
+	}
+}
+
+// Issues that share a pull request are drawn as lines under it, so each keeps
+// its own question or blocker; an issue alone on its pull request does not.
+func TestStageTrackerIssueKeepsItsOwnAskInAGroup(t *testing.T) {
+	issue := func(number, pr int) StageTrackerItem {
+		return StageTrackerItem{Repo: "acme/api", Number: number, Kind: "issue", Stage: 40, Mirrored: true,
+			LinkedPRs: []StageTrackerLinkedPR{{Number: pr, Stage: 80}}}
+	}
+	first := consistencyPR(80, "passing", "approved")
+	alone := first
+	alone.Number = 8
+	plain, blocked, held, single := issue(3, 7), issue(4, 7), issue(5, 7), issue(6, 8)
+	for _, it := range []*StageTrackerItem{&blocked, &single} {
+		it.Modifiers = []string{"blocked"}
+	}
+	held.Hold = &StageTrackerHold{Pill: "waits for the vendor"}
+	waits := blocked
+	waits.Number, waits.BlockedOnPR = 9, &StageTrackerBlockedOnPR{Repo: "acme/api", Number: 7}
+	resp := consistencyApply(plain, blocked, held, single, waits, first, alone)
+	for i, want := range []struct {
+		marker string
+		own    bool
+	}{{"", false}, {simpleMarkerBlocked, true}, {simpleMarkerHold, true}, {"", false}, {"", false}} {
+		s := resp.Items[i].Simple
+		if s.Marker != want.marker || s.Own != want.own || s.PR == 0 {
+			t.Errorf("issue #%d = %+v, want marker %q own %v", resp.Items[i].Number, s, want.marker, want.own)
+		}
+		if s.Stage != resp.Items[5].Simple.Stage {
+			t.Errorf("issue #%d is at %q, want its pull request's %q", resp.Items[i].Number, s.Stage, resp.Items[5].Simple.Stage)
+		}
+	}
+}
+
+// A question of the issue's own is on the issue's line and in Your turn, though
+// it rides a pull request that asks nothing.
+func TestStageTrackerIssueInAGroupWaitsForItsOwnAnswer(t *testing.T) {
+	issue := func(number int) StageTrackerItem {
+		return StageTrackerItem{Repo: "acme/api", Number: number, Kind: "issue", Stage: 40, Mirrored: true, LinkedPRs: []StageTrackerLinkedPR{{Number: 7, Stage: 80}}}
+	}
+	asking := issue(4)
+	asking.workerFinding = "Which of the two endpoints should go?"
+	resp := consistencyApply(issue(3), asking, consistencyPR(80, "passing", "approved"))
+	if s := resp.Items[1].Simple; !s.Own || !s.NeedsDecision || s.PR != 7 {
+		t.Fatalf("asking issue = %+v, want its own question kept", s)
+	}
+	if resp.Items[0].WaitingOnYou || !resp.Items[1].WaitingOnYou {
+		t.Errorf("waiting = %v, %v; want the asking issue alone", resp.Items[0].WaitingOnYou, resp.Items[1].WaitingOnYou)
+	}
+	if w := resp.WaitingOnHuman; w.Count != 1 || w.Items[0].Number != 4 {
+		t.Errorf("your turn = %+v, want #4", w)
+	}
+}
+
 // A decision the resolver has to add carries both answers the row offers.
 func TestStageTrackerOwedDecisionHasBothAnswers(t *testing.T) {
 	d := decisionForOwed(StageTrackerItem{Kind: "issue"}, "why")
@@ -263,5 +401,13 @@ func TestStageTrackerOwedDecisionKeepsTheQuestionAsked(t *testing.T) {
 	}
 	if len(asked.Options) != 1 {
 		t.Fatalf("the original decision was changed: %+v", asked)
+	}
+}
+
+// A held issue keeps who filed it, so the Author filters find it.
+func TestHeldIssueKeepsItsAuthor(t *testing.T) {
+	issue, ok := frontendIssue(github.HoldItem{Repo: "acme/api", Number: 3, Type: "issue", Author: "reporter", AuthorIsHuman: true})
+	if !ok || issue.Author != "reporter" || !issue.AuthorIsHuman {
+		t.Fatalf("held issue = %+v, want its reporter kept", issue)
 	}
 }

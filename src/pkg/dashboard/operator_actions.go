@@ -739,6 +739,10 @@ func (s *Server) settleOperatorAction(repoFull string, number int, job *delegate
 func settledDelegatedOutcome(job *delegatedDecisionJob) (outcome, detail string) {
 	outcome, detail = operatorActionOutcomeApplied, ""
 	verdict, rule := "", ""
+	// An early-stage answer is its own sentence: the row shows it.
+	if job.Status != delegatedJobStatusFailed && job.Decision != nil && delegatedecision.IsEarlyStageRule(job.Decision.Rule) {
+		return operatorActionOutcomeApplied, job.Decision.Text
+	}
 	if job.Decision != nil {
 		verdict, rule = string(job.Decision.Verdict), job.Decision.Rule
 		detail = delegatedDecidedDetail(verdict, rule)
@@ -1095,6 +1099,9 @@ func operatorActionClosedGrace() time.Duration {
 // closed issue or PR.
 var operatorClosedActions = []string{operatorActionCloseSuperseded, operatorActionWontFix, operatorActionCloseRead, operatorActionCloseIssue}
 
+// delegatedCloseVerdicts are the delegate's verdicts that close an issue.
+var delegatedCloseVerdicts = []string{string(delegatedecision.VerdictClose), string(delegatedecision.VerdictNotNow), string(delegatedecision.VerdictCloseDuplicate)}
+
 // operatorActionClosedItem reports whether the item's newest recorded
 // action closed it from the dashboard within grace of now: GitHub's list
 // (and the poller's snapshot of it) lags the close by up to a poll, and
@@ -1103,7 +1110,14 @@ var operatorClosedActions = []string{operatorActionCloseSuperseded, operatorActi
 // real — reopened, or the close never landed — and shows again.
 func operatorActionClosedItem(it StageTrackerItem, now time.Time, grace time.Duration) bool {
 	a := it.LastOperatorAction
-	if a == nil || a.Outcome != operatorActionOutcomeApplied || a.Detail != operatorActionClosedDetail || !slices.Contains(operatorClosedActions, a.Action) {
+	if a == nil || a.Outcome != operatorActionOutcomeApplied {
+		return false
+	}
+	// Let hive decide closes too, and Approve does on an issue the hive
+	// verified as done.
+	delegatedClose := it.Kind == "issue" && a.Action == operatorActionLetHiveDecide && slices.Contains(delegatedCloseVerdicts, a.Verdict)
+	closed := a.Detail == operatorActionClosedDetail && (a.Action == operatorActionApprove || slices.Contains(operatorClosedActions, a.Action))
+	if !delegatedClose && !closed {
 		return false
 	}
 	return !a.At.IsZero() && now.Sub(a.At) < grace

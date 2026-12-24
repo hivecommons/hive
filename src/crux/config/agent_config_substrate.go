@@ -110,8 +110,9 @@ type SandboxSubstrateConfig struct {
 	// agent's next kick resumes that actor (same atespace and pinned image)
 	// instead of cold-booting a new one. At most one snapshot is retained
 	// per agent per hive process — the next suspend replaces it — and actors
-	// left from before a hive restart are not reclaimed (the Control API has
-	// no ListActors), so the first kick after a restart cold-boots. Default
+	// left from before a hive restart are reclaimed from the actor ledger on
+	// the first kick after it (the Control API has no ListActors, so hive
+	// records them in a ledger file), so that kick cold-boots. Default
 	// false: a kick is one-shot and snapshots cost object storage.
 	SnapshotOnIdle bool `yaml:"snapshot_on_idle,omitempty" json:"snapshot_on_idle,omitempty"`
 	// AllowHosts are additional egress hosts (host or host:port, leading

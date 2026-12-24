@@ -60,6 +60,9 @@ type fakeSubstrate struct {
 	getErrOnce error
 	// onRun and onPull run inside Run and Pull, for checks mid-kick.
 	onRun, onPull func()
+	// deleteTemplateErr fails DeleteActorTemplate, standing in for a
+	// control plane that cannot delete the per-kick template.
+	deleteTemplateErr error
 }
 
 func (f *fakeSubstrate) note(c string, ctx context.Context) {
@@ -89,7 +92,7 @@ func (f *fakeSubstrate) DeleteActorTemplate(ctx context.Context, ref *substratea
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deletedTemplates = append(f.deletedTemplates, ref.GetName())
-	return nil
+	return f.deleteTemplateErr
 }
 
 func (f *fakeSubstrate) CreateActor(ctx context.Context, a *substrateapi.Actor) (*substrateapi.Actor, error) {

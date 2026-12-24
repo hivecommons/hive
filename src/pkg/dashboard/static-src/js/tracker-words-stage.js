@@ -98,7 +98,7 @@
     // Label families a chip row is built from, in display order; other
     // labels follow when at least two items carry them.
     const STAGE_TRACKER_LABEL_FAMILIES = ['stage/', 'needs-', 'author/', 'role/', 'hold', 'on-hold', 'do-not-merge', 'hive-pause/'];
-    const STAGE_TRACKER_SORTS = ['furthest', 'waiting', 'newest', 'number', 'finisher', 'column'];
+    const STAGE_TRACKER_SORTS = ['furthest', 'progress', 'waiting', 'newest', 'number', 'finisher', 'column'];
     // Attention tiers within a column (stageTrackerAttentionTier; same
     // values as Go): the pills that sink a row, and the direction button's
     // note that the arrow never flips the tier.
@@ -107,6 +107,7 @@
     const STAGE_TRACKER_TIER_SUNK = 2;
     const STAGE_TRACKER_SUNK_MODS = ['hold', 'draft'];
     const STAGE_TRACKER_DIR_TIER_NOTE = ' · Attention-first within each column; arrow flips age order';
+    const STAGE_TRACKER_PROGRESS_DIR_NOTE = ' · Flips to least progressed first; oldest first within a stage either way';
     // Repo chip + group-by-repo. The chip before an item's number names its
     // repo (short name; owner/repo in the tooltip; click = the Repo filter)
     // and is shown always / only when the payload spans several repos
@@ -135,7 +136,7 @@
     const STAGE_TRACKER_SHARED_COLLAPSED_KEY = 'hive.tracker.shared.collapsed';
     var _stageTrackerSharedCollapsed = {};
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, starred: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', stages: [], labels: [], needsHuman: false, onHold: false, starred: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     var _stageTrackerFilter = stageTrackerDefaultFilter();
     // Type-to-filter text of the "all labels" dialog (not persisted).

@@ -314,6 +314,15 @@ func stageTrackerModifiers(labels []string, hiveID string, rec stagelabels.Recor
 	return shown, deferred
 }
 
+// reviewOffHeldCaption is the held-row wording for contributor-lane:review-off:
+// the lane requires a verdict while review dispatch is off, a configuration
+// contradiction rather than ordinary review wait, so the row names it and the
+// one-line fix the dashboard's config-error banner gives (hivecommons/hive#25484).
+const reviewOffHeldCaption = "waiting for a review that is switched off: " + reviewOffConfigFix
+
+// reviewOffConfigFix is the one-line remedy for the review-off contradiction.
+const reviewOffConfigFix = "set review.require_approval: true, or auto_merge.contributor_lane.require_reviewer_verdict: false"
+
 // noVerdictClause is the bare no-verdict clause; stageTrackerCaption swaps
 // in "awaiting review of head <sha7>" when the item's head is known.
 const noVerdictClause = "no review verdict yet"
@@ -443,7 +452,7 @@ func humanizeStageReason(reason string) string {
 	case "contributor-lane:no-verdict":
 		return noVerdictClause
 	case stageengineprstage.ContributorLaneReasonReviewOff:
-		return "needs a reviewer verdict, but this hive's review swarm is off, so none will be requested"
+		return reviewOffHeldCaption
 	case "contributor-lane:no-claim":
 		return "no verified claim links this PR to an issue"
 	case "contributor-lane:claim-tier-untrusted":
@@ -869,6 +878,30 @@ func joinClause(head, clause string) string {
 // rest (stageengine.ReasonIsOwnerDirection).
 const stageTrackerOwnerDirectionCaption = "Owner gave a direction; offered to the scanner with it until a PR opened after the direction covers the issue"
 
+// stageTrackerOnOfferCaption is the caption of an ordinary issue on offer.
+const stageTrackerOnOfferCaption = "Triaged and eligible; waiting for the scanner to pick it up"
+
+// stageTrackerSaysOnOffer reports a caption that promises a worker. No row the
+// lane withholds may wear one (stageTrackerNotOnOffer).
+func stageTrackerSaysOnOffer(it StageTrackerItem) bool {
+	return it.Kind == "issue" && (strings.HasPrefix(it.Caption, stageTrackerOnOfferCaption) || it.Caption == stageTrackerOwnerDirectionCaption)
+}
+
+// stageTrackerNotOnOffer replaces such a caption with the lane's own reason. An
+// empty why keeps what the caption already says after the promise: the blockers
+// an open dependency names.
+func stageTrackerNotOnOffer(it *StageTrackerItem, why string) {
+	if !stageTrackerSaysOnOffer(*it) {
+		return
+	}
+	const head = "Not on offer to workers"
+	if rest, ok := strings.CutPrefix(it.Caption, stageTrackerOnOfferCaption); ok && why == "" {
+		it.Caption = head + rest
+		return
+	}
+	it.Caption = joinClause(head, strings.TrimSpace(why))
+}
+
 const stageTrackerRemediationNeededCaption = "CI failed or review changes requested; remediation needed"
 
 // stageTrackerNativeQueuedCaption and stageTrackerNativeQueuedActor are the
@@ -916,7 +949,7 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 		if kind == "issue" && stageengine.ReasonIsOwnerDirection(reason) {
 			return stageTrackerOwnerDirectionCaption, "scanner"
 		}
-		return joinClause("Triaged and eligible; waiting for the scanner to pick it up", clause), "scanner"
+		return joinClause(stageTrackerOnOfferCaption, clause), "scanner"
 	case stagelabels.TriageNeeded:
 		// The lane reason ("triage needed: carries needs-triage") would say
 		// triage a third time after the chevron word; the caption is the ask.

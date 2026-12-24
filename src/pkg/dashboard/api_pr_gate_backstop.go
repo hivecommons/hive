@@ -11,8 +11,8 @@ const (
 	// prGateBackstopInterval is how often the PR gate's backstop sweep looks
 	// for open PR heads the webhook path missed.
 	prGateBackstopInterval = 10 * time.Minute
-	// prGateBackstopTimeout bounds one sweep (a page of open PRs per scoped
-	// repository plus a bounded number of status reads and posts).
+	// prGateBackstopTimeout bounds one sweep (three pages of open PRs per
+	// scoped repository plus a bounded number of status reads and posts).
 	prGateBackstopTimeout = 5 * time.Minute
 )
 

@@ -55,9 +55,14 @@ type prReviewState struct {
 	latestHumanBy             string
 	latestHumanAt             time.Time
 	latestHumanCommit         string
-	comments                  int
-	reviewThreads             int
-	linkedIssues              []PRLinkedIssue
+	// lastReviewBy, At and Commit are the newest trusted human review of any
+	// kind, a plain comment included.
+	lastReviewBy     string
+	lastReviewAt     time.Time
+	lastReviewCommit string
+	comments         int
+	reviewThreads    int
+	linkedIssues     []PRLinkedIssue
 }
 
 func newProtectionCollector(c *Client) *protectionCollector {
@@ -93,6 +98,7 @@ func (pc *protectionCollector) attach(ctx context.Context, pr *PullRequest, repo
 		f.LatestHumanReviewBy = rs.latestHumanBy
 		f.LatestHumanReviewSubmittedAt = rs.latestHumanAt
 		f.LatestHumanReviewCommit = rs.latestHumanCommit
+		f.LastHumanReviewBy, f.LastHumanReviewAt, f.LastHumanReviewCommit = rs.lastReviewBy, rs.lastReviewAt, rs.lastReviewCommit
 		// Triage signals go on the PR itself, not under Protection: they
 		// are not branch-protection facts, and they are wanted even when
 		// GitHub returned no review decision at all (#8968).
@@ -358,6 +364,7 @@ const reviewSignalsQuery = `query($owner:String!,$name:String!,$cursor:String){
         number
         reviewDecision
         latestOpinionatedReviews(first:50){nodes{state submittedAt authorAssociation author{__typename login} commit{oid}}}
+        latestReviews(first:20){nodes{state submittedAt authorAssociation author{__typename login} commit{oid}}}
         comments(first:1){totalCount}
         reviewThreads(first:1){totalCount}
         closingIssuesReferences(first:20){nodes{number title state stateReason url repository{nameWithOwner}}}
@@ -365,6 +372,23 @@ const reviewSignalsQuery = `query($owner:String!,$name:String!,$cursor:String){
     }
   }
 }`
+
+// reviewNodes is one of GitHub's per-author review lists.
+type reviewNodes struct {
+	Nodes []struct {
+		State             string    `json:"state"`
+		SubmittedAt       time.Time `json:"submittedAt"`
+		AuthorAssociation string    `json:"authorAssociation"`
+		Author            *struct {
+			Typename string `json:"__typename"`
+			Login    string `json:"login"`
+		} `json:"author"`
+		// Commit is the head the review was submitted against.
+		Commit *struct {
+			Oid string `json:"oid"`
+		} `json:"commit"`
+	} `json:"nodes"`
+}
 
 type reviewDecisionResponse struct {
 	Repository struct {
@@ -379,24 +403,13 @@ type reviewDecisionResponse struct {
 }
 
 type reviewDecisionNode struct {
-	Number                   int    `json:"number"`
-	ReviewDecision           string `json:"reviewDecision"`
-	LatestOpinionatedReviews struct {
-		Nodes []struct {
-			State             string    `json:"state"`
-			SubmittedAt       time.Time `json:"submittedAt"`
-			AuthorAssociation string    `json:"authorAssociation"`
-			Author            *struct {
-				Typename string `json:"__typename"`
-				Login    string `json:"login"`
-			} `json:"author"`
-			// Commit is the head the review was submitted against.
-			Commit *struct {
-				Oid string `json:"oid"`
-			} `json:"commit"`
-		} `json:"nodes"`
-	} `json:"latestOpinionatedReviews"`
-	Comments struct {
+	Number                   int         `json:"number"`
+	ReviewDecision           string      `json:"reviewDecision"`
+	LatestOpinionatedReviews reviewNodes `json:"latestOpinionatedReviews"`
+	// LatestReviews is each reviewer's newest review of any kind, a plain
+	// comment included. Display only: absent from the fallback query.
+	LatestReviews reviewNodes `json:"latestReviews"`
+	Comments      struct {
 		TotalCount int `json:"totalCount"`
 	} `json:"comments"`
 	ReviewThreads struct {
@@ -512,6 +525,11 @@ func (c *Client) reviewStateFromNode(n reviewDecisionNode) prReviewState {
 			if r.Commit != nil {
 				st.latestHumanCommit = strings.TrimSpace(r.Commit.Oid)
 			}
+		}
+	}
+	for _, r := range n.LatestReviews.Nodes {
+		if r.Author != nil && r.Commit != nil && r.SubmittedAt.After(st.lastReviewAt) && c.isTrustedHumanReviewAuthor(r.Author.Login, r.Author.Typename, r.AuthorAssociation) {
+			st.lastReviewBy, st.lastReviewAt, st.lastReviewCommit = r.Author.Login, r.SubmittedAt, strings.TrimSpace(r.Commit.Oid)
 		}
 	}
 	return st

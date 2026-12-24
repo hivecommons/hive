@@ -151,6 +151,7 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 			Stack             *mergeTrainStackPatch `json:"stack"`
 		} `json:"merge_train"`
 		NativeMergeQueue *nativeQueueSettingsPatch `json:"native_merge_queue"`
+		TrainPullRequest *trainPullRequestPatch    `json:"train_pull_request"`
 		SelfAuthored     *bool                     `json:"self_authored"`
 		MaxMerges        *int                      `json:"max_merges"`
 		MinHeadAge       *string                   `json:"min_head_age"`
@@ -245,6 +246,11 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	nativeQueue, err := updateNativeQueueSettings(s.deps.Config.AutoMerge.NativeMergeQueue, body.NativeMergeQueue)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	trainPullRequest, msg := s.updateTrainPullRequestSettings(body.TrainPullRequest, nativeQueue)
+	if msg != "" {
+		jsonError(w, msg, http.StatusBadRequest)
 		return
 	}
 	var mergeTrainStack config.MergeTrainStackConfig
@@ -454,6 +460,9 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	if body.NativeMergeQueue != nil {
 		cfg.AutoMerge.NativeMergeQueue = nativeQueue
 	}
+	if body.TrainPullRequest != nil {
+		cfg.AutoMerge.TrainPullRequest = trainPullRequest
+	}
 	if body.QueueAwareBaseSync != nil {
 		cfg.AutoMerge.QueueAwareBaseSync = queueAwareBaseSync
 	}
@@ -592,7 +601,7 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		// A per-repository fence scope can let workflow edits past the fence,
 		// so it is rolled back the same way, and so is a promotion rule, which
 		// lets the promotion lane merge pull requests with no person.
-		if body.NativeMergeQueue != nil || body.MergeTrain != nil || body.HumanMergePinOnly != nil || body.Promotions != nil || body.RepoRequiredChecks != nil || len(fenceScopeChanges) > 0 {
+		if body.NativeMergeQueue != nil || body.TrainPullRequest != nil || body.MergeTrain != nil || body.HumanMergePinOnly != nil || body.Promotions != nil || body.RepoRequiredChecks != nil || len(fenceScopeChanges) > 0 {
 			cfg.AutoMerge = previousAutoMerge
 			if len(fenceScopeChanges) > 0 {
 				cfg.Project.RepoPolicies = previousRepoPolicies
@@ -609,6 +618,9 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	auditKV = append(auditKV, mergePolicyAuditKV(previousAutoMerge, cfg.AutoMerge)...)
 	if stackRepos := changedMergeTrainStackRepos(previousAutoMerge.MergeTrain.Stack, cfg.AutoMerge.MergeTrain.Stack); len(stackRepos) > 0 {
 		auditKV = append(auditKV, "merge_train_stack", strings.Join(stackRepos, "; "))
+	}
+	if keys := changedTrainPullRequestKeys(previousAutoMerge.TrainPullRequest, cfg.AutoMerge.TrainPullRequest); len(keys) > 0 {
+		auditKV = append(auditKV, "train_pull_request", strings.Join(keys, "; "))
 	}
 	if len(fenceScopeChanges) > 0 {
 		auditKV = append(auditKV, "workflow_fence_scope_repos", strings.Join(fenceScopeChanges, "; "))
@@ -818,6 +830,7 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 			"skip_current_base_gate": am.NativeMergeQueue.SkipCurrentBaseGate,
 			"probe_ttl":              am.NativeMergeQueue.EffectiveProbeTTL().String(),
 		},
+		"train_pull_request":          autoMergeTrainPullRequestResponse(am.TrainPullRequest),
 		"queue_aware_base_sync":       am.EffectiveQueueAwareBaseSync(),
 		"queue_aware_base_sync_modes": config.QueueAwareBaseSyncModes,
 		"trusted_authors": map[string]interface{}{
@@ -978,15 +991,9 @@ func updateNativeQueueSettings(current config.NativeMergeQueueAutoMergeConfig, p
 		next.Bases = make([]string, 0, len(patch.Bases))
 		seen := map[string]bool{}
 		for _, scope := range patch.Bases {
-			repo, base, ok := strings.Cut(strings.TrimSpace(scope), "#")
-			if !ok || !nativeQueueRepoPattern.MatchString(repo) || !nativeQueueBasePattern.MatchString(base) ||
-				strings.Contains(base, "..") || strings.Contains(base, "//") || strings.HasSuffix(base, "/") || strings.HasSuffix(base, ".") {
-				return current, fmt.Errorf("native_merge_queue.bases must contain exact owner/repo#base pairs (no wildcards)")
-			}
-			for _, part := range strings.Split(base, "/") {
-				if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
-					return current, fmt.Errorf("native_merge_queue.bases contains an invalid branch name")
-				}
+			repo, base, err := splitMergeScope(scope)
+			if err != nil {
+				return current, fmt.Errorf("native_merge_queue.bases %w", err)
 			}
 			key := strings.ToLower(repo) + "#" + base
 			if !seen[key] {

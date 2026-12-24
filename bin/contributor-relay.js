@@ -1740,7 +1740,7 @@ function contributorQuotaReadingWithFreshness(reading, nowMs = Date.now()) {
 //
 // An unreadable reading is `unknown`, which the guard holds on: refusing to
 // start work because we cannot see the quota is the safe direction.
-function readContributorQuotaReading() {
+function readContributorQuotaReading({ quiet = false } = {}) {
   if (QUOTA_GUARD_MODE === 'off') return { state: 'available', limits: [] };
   const parse = (label, fn) => {
     try {
@@ -1750,7 +1750,7 @@ function readContributorQuotaReading() {
       }
       return contributorQuotaReadingWithFreshness(reading);
     } catch (e) {
-      console.warn(`Contributor quota reading (${label}) could not be read: ${e.message}. Treating quota as unknown.`);
+      if (!quiet) console.warn(`Contributor quota reading (${label}) could not be read: ${e.message}. Treating quota as unknown.`);
       return { state: 'unknown', limits: [] };
     }
   };
@@ -3624,7 +3624,7 @@ function relayQuotaStatus() {
   const value = { source: 'unprovisioned', left_percent: null, reserve_percent: null };
   try {
     if (QUOTA_GUARD_MODE !== 'off') {
-      const reading = readContributorQuotaReading();
+      const reading = readContributorQuotaReading({ quiet: true });
       if (reading && reading.state !== 'unprovisioned') {
         value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
         if (reading.state === 'available') {
@@ -5243,7 +5243,7 @@ function broadcastKnowledgeStateIfChanged() {
 let knowledgeStateTimer = setInterval(broadcastKnowledgeStateIfChanged, KNOWLEDGE_STATE_POLL_MS);
 if (typeof knowledgeStateTimer.unref === 'function') knowledgeStateTimer.unref();
 let relayControlTimer = setInterval(() => {
-  try { checkRelayControl(); } catch (err) { console.error('Error reading relay control:', err); }
+  try { checkRelayControl(); refreshRelayQuotaStatus(); } catch (err) { console.error('Error reading relay control:', err); }
 }, RELAY_CONTROL_POLL_MS);
 if (typeof relayControlTimer.unref === 'function') relayControlTimer.unref();
 let commonsStatusTimer = null;
@@ -5285,7 +5285,7 @@ const PR_ASK_POLL_MS = 500;
 const PR_ASK_HUB_TIMEOUT_MS = 10000;
 // Requests older than this are leftovers no wrapper is waiting for anymore.
 const PR_ASK_SWEEP_MS = 60000;
-const HUB_LEASE_TTL_MS = 30 * 60 * 1000;
+const HUB_LEASE_TTL_MS = 15 * 60 * 1000;
 // prAskPending maps the seq of an in-flight pr_open_ask to its resolver.
 const prAskPending = new Map();
 // prAskInFlight holds the ask files a scan is already answering, so the
@@ -10262,7 +10262,7 @@ function taskDisplay(task) {
 
 // headlessProgressTick is the headless analogue of progressTick(), armed on the
 // same progressInterval handle and on the same PROGRESS_REPORT_INTERVAL_MS
-// cadence so the hub's 30-minute progress lease is renewed for a headless task
+// cadence so the hub's 15-minute progress lease is renewed for a headless task
 // the way it is for an interactive one (hivecommons/hive#7778). Every task-exit
 // path already clears progressInterval, so a tick can only run while the relay
 // believes the task is live; the guards below make it a no-op if the child has
@@ -11800,8 +11800,9 @@ function runHeadlessTask(task) {
   }
   // #7778: keep the hub's progress lease alive for as long as the child is.
   // Without this the hub heard exactly one task_progress per headless task and
-  // reclaimed it at wsTaskTimeout (30 min), two hours or more before the
-  // ceiling above — killing a live run and cooling down its issue. Reuses the
+  // reclaimed it at wsTaskTimeout (then 30 min, now 15 min), two hours or
+  // more before the ceiling above — killing a live run and cooling down its
+  // issue. Reuses the
   // interactive path's handle so every task-exit path (completion, failure,
   // revoke, shutdown) already stops it.
   if (progressInterval) clearInterval(progressInterval);
@@ -13461,7 +13462,7 @@ function confirmPromptSubmitted(beforeDeliveryFingerprint = null) {
     sleepMs(PROMPT_SUBMIT_RETRY_DELAY_MS);
   }
   // Deliberately NOT a silent give-up, and deliberately not left for the
-  // 30-minute lease to notice either. The prompt is still in the widget, so the
+  // 15-minute lease to notice either. The prompt is still in the widget, so the
   // agent has been told nothing — say so at the moment it is known, and let the
   // chrome-idle veto turn the resulting empty pane into a FAILURE the hub
   // re-offers rather than the false completion #6717 reports.
@@ -19306,6 +19307,20 @@ if (!CHECK_ADMISSION) {
     try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
     clearTaskFooter();
   });
+}
+
+// refreshRelayQuotaStatus rewrites the status file when the quota in it is no
+// longer what the reading says (hivecommons/hive#26667). The file is
+// otherwise written only when something happens, and nothing happens on a relay
+// that is drained, held or idle, so it kept the percentage from before a reset.
+// The control timer calls this; relayQuotaStatus's cache limits it to one read
+// of the reading in five seconds, and an unchanged quota writes nothing. The
+// cached value is what the file has: writeRelayStatus and this function are the
+// only callers.
+function refreshRelayQuotaStatus() {
+  if (!relayQuotaStatusCache) return;
+  const written = JSON.stringify(relayQuotaStatusCache.value);
+  if (JSON.stringify(relayQuotaStatus()) !== written) writeRelayStatus();
 }
 
 // Test hook: when HIVE_RELAY_TEST_MODE=1 the relay exposes its internals and

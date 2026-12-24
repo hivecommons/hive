@@ -524,6 +524,10 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 			c.info("trusted-author automerge sweep skipped repo", "repo", displayRepo, "reason", skipReason)
 			continue
 		}
+		if opts.Targets == nil {
+			// prs is the whole open list only on a full pass.
+			c.settlePreparationTickets(ctx, owner, repoName, prs)
+		}
 		repoCtx := c.contextWithBranchUpdateBudget(ctx)
 		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneTrusted, displayRepo, owner, repoName, prs, func(pr *gh.PullRequest) string {

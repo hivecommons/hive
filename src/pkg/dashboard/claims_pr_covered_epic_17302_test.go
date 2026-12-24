@@ -202,6 +202,14 @@ func TestClaims_ContributorPRCoveredIssueRefusesEpicDrivenPR(t *testing.T) {
 		t.Fatalf("contributor claim = %+v ok=%v, want held by %s", c, ok, identity)
 	}
 
+	// 2b. While the relay works it reports progress, and each report renews
+	// the claim. The incident's quarter hour between claim and pull request
+	// spans more than one claim window now that the contributor TTL is
+	// fifteen minutes (hivecommons/hive#26654): without the renewals a live
+	// task's claim would lapse mid-work.
+	setNow(15, 24, 49)
+	hub.renewClaimForLease(identity, coveredRepo, coveredIssue)
+
 	// 3. The contributor's PR opens with Closes #N; the issue is covered.
 	now = setNow(15, 26, 49)
 	delivery := ghpkg.PRClaimDelivery{

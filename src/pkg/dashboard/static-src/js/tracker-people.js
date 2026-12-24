@@ -76,7 +76,7 @@
         const id = '@' + person;
         if (!by[id]) by[id] = { repo: id, key: STAGE_TRACKER_GROUP_KEY_PREFIX + id, person, rows: [], count: 0, attention: 0, cols: [], collapsed: !!(opts.collapsed && opts.collapsed[id]) };
         by[id].rows.push(it);
-        by[id].count++;
+        by[id].count += opts.membersOf ? opts.membersOf(it).length : 1;
       }
       return Object.keys(by).map(k => by[k]).sort((a, b) => ((a.person ? 0 : 1) - (b.person ? 0 : 1)) || (b.count - a.count) || a.person.localeCompare(b.person));
     }
