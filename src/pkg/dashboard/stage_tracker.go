@@ -43,13 +43,19 @@ type StageTrackerResponse struct {
 	// underlying repository scan was complete.
 	Source string `json:"source"`
 	// CacheTTLSeconds is the effective dashboard.stage_tracker.cache_ttl_s.
-	CacheTTLSeconds      int64                          `json:"cache_ttl_s"`
-	HiveID               string                         `json:"hive_id,omitempty"`
-	Stages               []StageTrackerStage            `json:"stages"`
-	Items                []StageTrackerItem             `json:"items"`
-	BasePreparation      []StageTrackerPreparationQueue `json:"base_preparation,omitempty"`
-	IntegrationQueues    []forgequeue.QueueObservation  `json:"integration_queues,omitempty"`
-	IntegrationExecution *IntegrationExecutionTracker   `json:"integration_execution,omitempty"`
+	CacheTTLSeconds int64                          `json:"cache_ttl_s"`
+	HiveID          string                         `json:"hive_id,omitempty"`
+	Stages          []StageTrackerStage            `json:"stages"`
+	Items           []StageTrackerItem             `json:"items"`
+	BasePreparation []StageTrackerPreparationQueue `json:"base_preparation,omitempty"`
+	// MergeTrainStacks lists, per repository and base that has one, the
+	// merge train tested as a stack on throwaway refs
+	// (stage_tracker_merge_train_stack.go): the refs being tested with their
+	// members and checks, and the base's running totals, next to the
+	// one-at-a-time numbers. Absent when no ledger has anything to show.
+	MergeTrainStacks     []StageTrackerMergeTrainStack `json:"merge_train_stacks,omitempty"`
+	IntegrationQueues    []forgequeue.QueueObservation `json:"integration_queues,omitempty"`
+	IntegrationExecution *IntegrationExecutionTracker  `json:"integration_execution,omitempty"`
 	// OpenIssues and OpenPRs count Items by kind. Items is the canonical
 	// open-items set (open_items.go), so these equal the Overview tile's
 	// total open issues and PRs; the SPA prints them in the section header
@@ -494,6 +500,13 @@ type StageTrackerItem struct {
 	// While it is set the row reads Remediating, carries no author-owned
 	// wait, and offers no takeover (stage_tracker_live_holder.go).
 	LiveHolder *StageTrackerLiveHolder `json:"live_holder,omitempty"`
+	// heldHumanActor keeps the person the chevron's actor named before a
+	// live holder took the face (stageTrackerApplyLiveHolderIdentity): the
+	// row can still need that person (the pass clears Adoption and Presence
+	// but not AuthorKind, so NeedsHuman keeps its conservative reading), and
+	// stageTrackerHumanAttention reads the ask's owner and specific reason
+	// from a human stage_actor. Server-side only, never in the payload.
+	heldHumanActor *StageTrackerActor
 	// attrAgent / attrBackend / attrModel are a PR's `— hive:` attribution
 	// trailer values (github.PullRequest.HiveAgent / HiveBackend /
 	// HiveModel). Server-side only: the People block carries the newest
@@ -735,6 +748,9 @@ type StageTrackerItem struct {
 	// for (stage_tracker_real_blocker.go).
 	baseConflict bool
 	noChangeWait string
+	// lastPushAt and lastProgressAt are the stage record's newest head change
+	// and newest activity; `work` is judged on them.
+	lastPushAt, lastProgressAt time.Time
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
@@ -851,6 +867,9 @@ type StageTrackerItem struct {
 	// Simple is the row's one resolved answer to which column it is in and
 	// whether a person must decide it (stage_tracker_consistency.go).
 	Simple *StageTrackerSimple `json:"simple,omitempty"`
+	// Work is who is working on the item right now, or why nobody counts as
+	// doing so (stage_tracker_work.go). On an issue it is its covering PR's.
+	Work *StageTrackerWork `json:"work,omitempty"`
 	// UnauthorizedStep is set when the item wears hive:unauthorized: the
 	// step the hive's GitHub App is not permitted to take, in words
 	// ("approve workflow runs"), from the `unauthorized:<step>` stage
@@ -922,10 +941,17 @@ type StageTrackerItem struct {
 	// person's action (`<!-- hive:blocked-on kind=owner-action reason="..." -->`):
 	// the reason line ("needs an owner action: ..."). The row is Needs human
 	// with that line (stage_tracker_blocked_owner.go).
-	BlockedOwnerReason string     `json:"blocked_owner_reason,omitempty"`
-	NudgeCount         int        `json:"nudge_count,omitempty"`
-	LastNudgeAt        *time.Time `json:"last_nudge_at,omitempty"`
-	AdoptedBy          int        `json:"adopted_by,omitempty"`
+	BlockedOwnerReason string `json:"blocked_owner_reason,omitempty"`
+	// BlockedOutsideReason is set on a `blocked` issue whose blocker is an
+	// event nobody in the project can bring about
+	// (`<!-- hive:blocked-on kind=outside-event reason="..." recheck="..." -->`):
+	// the reason line ("waiting on an outside event: ..."). The row is
+	// nobody's turn — never Needs human — and the sweep re-triages it on
+	// the marker's recheck date (stage_tracker_blocked_outside.go).
+	BlockedOutsideReason string     `json:"blocked_outside_reason,omitempty"`
+	NudgeCount           int        `json:"nudge_count,omitempty"`
+	LastNudgeAt          *time.Time `json:"last_nudge_at,omitempty"`
+	AdoptedBy            int        `json:"adopted_by,omitempty"`
 	// AdoptedByState qualifies AdoptedBy when the hive's copy is not simply
 	// open (hivecommons/hive#15052): "closed" — the copy was closed without
 	// merging and the hive is re-adopting; "closed-twice" — two copies were
@@ -1216,6 +1242,8 @@ type StageTrackerLinkedPR struct {
 	// StageActor mirrors the nested PR's own row field so the sub-row's
 	// pill wears the same actor icon.
 	StageActor *StageTrackerActor `json:"stage_actor,omitempty"`
+	// Work is the PR row's own (stage_tracker_work.go).
+	Work *StageTrackerWork `json:"work,omitempty"`
 	// DrawnUnder is the issue whose row draws this PR's full sub-row (the
 	// PR's NestedUnder). A PR that closes several open issues (`Closes
 	// #14910` and `Closes #14911` in one body) is listed by each of them,

@@ -126,26 +126,46 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 				)
 				continue
 			}
-			// Carry the evidence with the verdict: the last pane lines hold the
-			// CLI's own exit message (e.g. `error: unknown option '--mcp-server'`),
-			// which otherwise only an operator attached to the tmux session
-			// ever sees — 230 restarts of one agent went by without it.
-			m.logger.Warn("agent CLI crashed (bare shell detected)",
-				"name", name,
-				"session", agent.tmuxSession,
-				"restart_count", agent.RestartCount,
-				"uptime_seconds", int(uptimeSeconds),
-				"recovery_owner", deadSessionRecoveryOwner(m.deadSessionRecoveryOwnedElsewhere),
-				"exit_code", crashExitCode(pane),
-				"pane_tail", crashPaneTail(pane),
-			)
-			if !m.deadSessionRecoveryOwnedElsewhere {
-				crashed = append(crashed, crashCandidate{name: name})
-				continue
+			// #26528: "bare shell" is a claim about the pane, and a turn
+			// still running in it refutes that claim exactly the way live
+			// output refutes the fatal-network detector's premise. The
+			// detector reads only the VISIBLE pane; while a turn runs, the
+			// turn's own output can scroll every CLI marker out of the
+			// visible area, so a healthy mid-turn pane reads as a bare shell
+			// and the restart destroys the in-flight model request. Check
+			// for signs of life before declaring the crash.
+			if evidence := m.barePaneStillRunning(agent, time.Now()); evidence != "" {
+				m.logger.Info("agent pane bare but a turn is still running; not restarting",
+					"name", name,
+					"session", agent.tmuxSession,
+					"evidence", evidence,
+					"restart_count", agent.RestartCount,
+					"uptime_seconds", int(uptimeSeconds),
+					"recovery_owner", deadSessionRecoveryOwner(m.deadSessionRecoveryOwnedElsewhere),
+				)
+			} else {
+				// Carry the evidence with the verdict: the last pane lines hold the
+				// CLI's own exit message (e.g. `error: unknown option '--mcp-server'`),
+				// which otherwise only an operator attached to the tmux session
+				// ever sees — 230 restarts of one agent went by without it.
+				m.logger.Warn("agent CLI crashed (bare shell detected)",
+					"name", name,
+					"session", agent.tmuxSession,
+					"restart_count", agent.RestartCount,
+					"uptime_seconds", int(uptimeSeconds),
+					"recovery_owner", deadSessionRecoveryOwner(m.deadSessionRecoveryOwnedElsewhere),
+					"exit_code", crashExitCode(pane),
+					"pane_tail", crashPaneTail(pane),
+				)
+				if !m.deadSessionRecoveryOwnedElsewhere {
+					crashed = append(crashed, crashCandidate{name: name})
+					continue
+				}
 			}
-			// Recovery is the watchdog's, but a bare pane is still a live
-			// session: fall through so the consent/stall checks below — which
-			// are nobody else's job — still run for this agent.
+			// Recovery is the watchdog's, a skipped restart, or a crash
+			// verdict: either way the pane is a live session, so fall through
+			// so the consent/stall checks below — which are nobody else's
+			// job — still run for this agent.
 		}
 		// An inference agent parked on a consent screen has a live CLI, so
 		// it is not "crashed" — but it is stuck. Restarting would loop back

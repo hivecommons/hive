@@ -23,6 +23,9 @@ func TestBlockedRowSignalNamesMarker(t *testing.T) {
 		// A same-repository PR is "#N" (hivecommons/hive#23073).
 		{reason: "blocked on projectbluefin/finpilot#456", want: "waiting on #456 (clears itself)"},
 		{reason: "blocked until 2026-11-07T00:00:00Z", want: "blocked until 2026-11-07T00:00:00Z — re-checked then"},
+		// An outside event is nobody's turn (hivecommons/hive#26504).
+		{reason: "blocked outside-event: the first outside usage report", want: "waiting on an outside event: the first outside usage report"},
+		{reason: "blocked outside-event:", want: "waiting on an outside event"},
 		{reason: "blocked", want: blockedNoReasonSignal},
 		{reason: "", want: blockedNoReasonSignal},
 	} {
@@ -45,6 +48,8 @@ func TestBlockedReasonSignal(t *testing.T) {
 		"blocked on o/r#notanum": "",
 		"  blocked on o/r#12  ":  "waiting on o/r#12 (clears itself)",
 		"blocked until tomorrow": "blocked until tomorrow — re-checked then",
+		"blocked outside-event: an upstream change": "waiting on an outside event: an upstream change",
+		"blocked owner-action: grant a permission":  "",
 	} {
 		if got := blockedReasonSignal(reason, "x/y"); got != want {
 			t.Errorf("blockedReasonSignal(%q) = %q, want %q", reason, got, want)

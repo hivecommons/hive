@@ -16,7 +16,7 @@ Each entry answers the same questions in the same order:
 6. When the section appears.
 7. Which settings change it.
 
-Hive has two release lines. **v5** is the stable line. **v6** is the newer line. Where something exists on only one line, the entry says so.
+Hive has three release lines. **v6** is the default branch: its builds publish the `candidate` channel, and the newest build that passes the soak gate is promoted to `stable`. **v7** publishes the `edge` channel, and **v5** is the older line. Where something exists on only one line, the entry says so.
 
 For short definitions of the names the dashboard uses, see the [dashboard glossary](dashboard-glossary.md). For how the dashboard is built, see the [spoke dashboard guide](dashboard.md).
 
