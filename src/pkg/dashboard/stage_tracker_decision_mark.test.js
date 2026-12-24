@@ -52,7 +52,7 @@ function parse(html) {
   for (const [, close, tag, attrs, words] of html.matchAll(/<(\/?)([a-z]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/g)) {
     if (words !== undefined) at.appendChild(text(words));
     else if (close) at = at.parentNode;
-    else { const el = new El(tag); for (const [, n, v] of attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) el.attrs[n] = v || ''; at = at.appendChild(el); }
+    else { const el = new El(tag); for (const [, n, v] of attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) el.attrs[n] = (v || '').replace(/&#10;/g, '\n'); at = at.appendChild(el); }
   }
   return root.children.find(c => c.nodeValue === null);
 }
@@ -92,7 +92,7 @@ function load(opts) {
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
   // The request table and the toasts are other tests' business.
-  vm.runInContext([src('tracker-row-simple'), src('tracker-actions'), src('tracker-decision-mark'),
+  vm.runInContext([src('tracker-work-mark'), src('tracker-row-simple'), src('tracker-actions'), src('tracker-decision-mark'),
     'stageTrackerDecisionTarget = () => null; stageTrackerActionRequest = () => ({ url: "/api/decide", body: {}, poll: true }); stageTrackerProgressToast = () => ({ update() {}, done() {} }); stageTrackerResultToast = () => ({}); stageTrackerLinkedPRItem = (it, lp) => Object.assign({ kind: "pr", repo: it.repo }, lp);',
     'function hasPending() { return _stageTrackerPending.length > 0; }'].join('\n'), ctx);
   // One tracker refresh: new row nodes, then the sync the renderer runs.
@@ -177,7 +177,7 @@ test('a choice left to the owner stops it, and the hover says what is owed', asy
   assert.equal(app.moving(), false);
   app.draw([PR]);
   assert.equal(app.moving(), false);
-  assert.equal(app.lit().getAttribute('title'), 'Your decision is needed: Stays at Review; owner to confirm.');
+  assert.equal(app.lit().getAttribute('title'), 'Review · passed\nYour decision is needed: Stays at Review; owner to confirm.');
 
   // The same answer read from the row, after a reload mid-request.
   const other = load();
@@ -185,7 +185,7 @@ test('a choice left to the owner stops it, and the hover says what is owed', asy
   other.stageTrackerDecisionMark('decide:delegate', [KEY], 'Hive deciding…');
   other.draw([pr({ last_operator_action: { action: 'let-hive-decide', at: '2026-12-23T12:00:01Z', state: 'waiting', verdict: 'owner-only', human: 'Release the hold once done.' } })]);
   assert.equal(other.moving(), false);
-  assert.equal(other.lit().getAttribute('title'), 'Your decision is needed: Release the hold once done.');
+  assert.equal(other.lit().getAttribute('title'), 'Review · passed\nYour decision is needed: Release the hold once done.');
 });
 
 test('a failed or refused request stops it at once', async () => {
@@ -236,12 +236,12 @@ test('it ends after the limit without another refresh', async () => {
   app.clock.now = START + 30 * MINUTE + 1;
   app.timers.filter(t => t.at <= app.clock.now).forEach(t => t.fn());
   assert.equal(app.moving(), false);
-  assert.equal(app.lit().getAttribute('title'), 'Decision recorded 30m ago; the row has not moved yet');
+  assert.equal(app.lit().getAttribute('title'), 'Review · passed\nDecision recorded 30m ago; the row has not moved yet');
   app.draw([PR]);
   assert.equal(app.moving(), false);
   assert.match(app.lit().getAttribute('title'), /has not moved yet/, 'a refresh keeps the line');
   app.draw([pr({ simple: { stage: 'CI' } })]);
-  assert.equal(app.lit().getAttribute('title'), null, 'gone once the row changes');
+  assert.equal(app.lit().getAttribute('title'), 'CI', 'gone once the row changes');
 });
 
 test('it ends when the server says the decision has not taken effect', async () => {
@@ -304,7 +304,7 @@ test('Detailed rows: the quiet line leads the hover and leaves with the change',
   app.stageTrackerPendingSync(app.panel);
   app.stageTrackerPendingSync(app.panel);
   const line = 'Decision recorded 31m ago; the row has not moved yet';
-  assert.equal(app.lit().getAttribute('title'), line + ' · own words');
+  assert.equal(app.lit().getAttribute('title'), 'own words\n' + line);
   assert.equal(app.lit().querySelector('.ham-chevron-tip').textContent.split(line).length, 2, 'said once');
   app.stageTrackerDecisionUnmark([KEY]);
   assert.equal(app.lit().getAttribute('title'), 'own words');

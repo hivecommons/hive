@@ -36,7 +36,7 @@ function load(store) {
     renderStageTracker() {},
   };
   vm.createContext(ctx);
-  for (const file of ['tracker-words-stage', 'tracker-row-acted', 'tracker-waiting', 'tracker-row-simple', 'tracker-people', 'tracker-filter', 'tracker-filter-state', 'tracker-row-render', 'tracker-pr-group']) {
+  for (const file of ['tracker-words-stage', 'tracker-row-acted', 'tracker-waiting', 'tracker-work-mark', 'tracker-row-simple', 'tracker-people', 'tracker-filter', 'tracker-filter-state', 'tracker-row-render', 'tracker-pr-group']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js', file + '.js'), 'utf8'), ctx);
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-display.js'), 'utf8').match(/function stageTrackerDisplayCapPage[\s\S]*?\n    \}/)[0], ctx);

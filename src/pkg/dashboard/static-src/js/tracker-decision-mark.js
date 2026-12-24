@@ -165,7 +165,9 @@
       if (!line && had === null) return;
       if (had === null) lit.setAttribute('data-ham-quiet', lit.getAttribute('title') || '');
       const own = lit.getAttribute('data-ham-quiet');
-      const title = [line, own].filter(Boolean).join(' · ');
+      // The chevron's own words stay the first line.
+      const [words, ...rest] = own.split('\n');
+      const title = [words, line, ...rest].filter(Boolean).join('\n');
       if (title) lit.setAttribute('title', title); else lit.removeAttribute('title');
       if (!line) lit.removeAttribute('data-ham-quiet');
       const tip = lit.querySelector('.ham-chevron-tip');
@@ -175,8 +177,8 @@
       if (line) {
         const el = document.createElement('span');
         el.className = 'ham-quiet-line';
-        el.appendChild(document.createTextNode(line + ' · '));
-        tip.insertBefore(el, tip.firstChild);
+        el.appendChild(document.createTextNode(line + '\n'));
+        tip.insertBefore(el, tip.querySelector('.ham-tip-rest') || tip.firstChild);
       }
     }
     // Run by stageTrackerPendingSync, so on every render: drop the marks whose

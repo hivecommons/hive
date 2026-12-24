@@ -46,6 +46,7 @@ function load(overrides) {
   }, overrides || {});
   ctx.renderStageTracker = () => { ctx.renders++; };
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-work-mark.js'), 'utf8'), ctx);
   vm.runInContext(source, ctx);
   return ctx;
 }
@@ -211,6 +212,7 @@ test('issues fixed by one pull request are one heading with one strip, and a lin
   assert.deepEqual(lit(row.html), ['PR in progress · fixing'], 'one strip');
   assert.equal(row.html.split('Fix the thing').length - 1, 1, 'the title once');
   assert.equal((row.html.match(/ham-simple-age/g) || []).length, 1, 'one age');
+  assert.match(row.html, /aria-current="step" title="PR in progress · fixing"/, 'its hover opens with the chevron\'s text');
   const lines = linesOf(row.html);
   assert.deepEqual(lines.map(l => /Issue \d/.exec(l)[0]), ['Issue 3', 'Issue 4', 'Issue 5']);
   for (const l of lines) assert.ok(!l.includes('ham-strip') && !l.includes('ham-lead-act') && !l.includes('#7'), l);

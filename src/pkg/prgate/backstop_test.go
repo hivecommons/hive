@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -20,6 +21,16 @@ type sweepAPI struct {
 	listErr  error
 	postErr  error
 
+	// onStatusRead and onPost, when set, run before the fake answers (outside
+	// mu), so a test can make one head slow or fail.
+	onStatusRead func(ctx context.Context, sha string) error
+	onPost       func(ctx context.Context, number int) error
+	// startedExpired counts the calls that arrived on a context already done.
+	startedExpired int
+	readOrder      []string
+
+	// mu guards the counters and records: a sweep works several heads at once.
+	mu                        sync.Mutex
 	lists, statusReads, reads int
 	posts                     []string // "number@head|context"
 	postNumbers               []int
@@ -35,6 +46,8 @@ func (a *sweepAPI) addPR(repo string, pr OpenPR) {
 }
 
 func (a *sweepAPI) ListOpenPRs(_ context.Context, repo string, limit int) ([]OpenPR, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.lists++
 	if limit != MaxBackstopPRsPerRepo {
 		return nil, fmt.Errorf("limit %d", limit)
@@ -42,17 +55,48 @@ func (a *sweepAPI) ListOpenPRs(_ context.Context, repo string, limit int) ([]Ope
 	return a.prs[repo], a.listErr
 }
 
-func (a *sweepAPI) HeadStatuses(_ context.Context, _ string, sha string) (map[string]Status, error) {
+func (a *sweepAPI) noteStart(ctx context.Context) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ctx.Err() != nil {
+		a.startedExpired++
+	}
+}
+
+func (a *sweepAPI) HeadStatuses(ctx context.Context, _ string, sha string) (map[string]Status, error) {
+	a.noteStart(ctx)
+	if a.onStatusRead != nil {
+		if err := a.onStatusRead(ctx, sha); err != nil {
+			a.mu.Lock()
+			a.statusReads++
+			a.readOrder = append(a.readOrder, sha)
+			a.mu.Unlock()
+			return nil, err
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.statusReads++
+	a.readOrder = append(a.readOrder, sha)
 	return a.statuses[sha], nil
 }
 
 func (a *sweepAPI) ReadSubject(_ context.Context, _ string, number int) (Subject, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.reads++
 	return a.subjects[number], nil
 }
 
-func (a *sweepAPI) PostStatus(_ context.Context, _ string, number int, sha, statusContext, _, _ string) error {
+func (a *sweepAPI) PostStatus(ctx context.Context, _ string, number int, sha, statusContext, _, _ string) error {
+	a.noteStart(ctx)
+	if a.onPost != nil {
+		if err := a.onPost(ctx, number); err != nil {
+			return err
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.posts = append(a.posts, fmt.Sprintf("%d@%s|%s", number, sha[:1], statusContext))
 	a.postNumbers = append(a.postNumbers, number)
 	return a.postErr
@@ -60,13 +104,17 @@ func (a *sweepAPI) PostStatus(_ context.Context, _ string, number int, sha, stat
 
 func sweepHead(n int) string { return fmt.Sprintf("%040x", n) }
 
+// newSweepGate builds a gate whose sweep works one head at a time, so the
+// tests that assert an order see the sweep's own order.
 func newSweepGate(api *sweepAPI, mode Mode) *Gate {
-	return New(api, func(repo string) Mode {
+	g := New(api, func(repo string) Mode {
 		if repo == "o/r" || repo == "o/second" {
 			return mode
 		}
 		return ModeOff
 	}, quiet())
+	g.SweepWorkers = 1
+	return g
 }
 
 // A head with no gate status (a webhook the hive missed) gets it; a draft is
@@ -275,6 +323,9 @@ func TestSweepDefersRemainingHeadsWhenItsDeadlineExpires(t *testing.T) {
 			}
 			var logs bytes.Buffer
 			g := New(api, func(string) Mode { return ModeShadow }, slog.New(slog.NewTextHandler(&logs, nil)))
+			// One worker, so the head read when the deadline expires is the
+			// only one started (#26184).
+			g.SweepWorkers = 1
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			exp := &expiringSweepAPI{sweepAPI: api, cancel: cancel, expireOn: tc.expireOn}

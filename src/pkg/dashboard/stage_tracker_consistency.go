@@ -52,17 +52,21 @@ const (
 
 // The contradictions counted in StageTrackerConsistency.ByRule.
 const (
-	conflictRuleCIUnknownPassed   = "ci-unknown-but-all-passed"
-	conflictRuleNoDecisionControl = "needs-human-without-control"
-	conflictRuleHumanAndWorker    = "needs-human-while-fix-owed"
-	conflictRuleNotYourTurn       = "waiting-on-you-but-not-your-turn"
-	conflictRuleApprovedFixOwed   = "approved-but-fix-owed"
-	conflictRuleApprovedRed       = "approved-but-ci-red"
-	conflictRuleConflictInReview  = "conflict-shown-in-review"
-	conflictRuleStalledInReview   = "stalled-in-review"
-	conflictRuleNextStepNoControl = "early-stage-stuck-without-control"
-	conflictRuleMergeBlocked      = "merge-queue-but-blocked"
-	conflictRuleUnworked          = "pr-in-progress-but-nobody-working"
+	conflictRuleCIUnknownPassed    = "ci-unknown-but-all-passed"
+	conflictRuleNoDecisionControl  = "needs-human-without-control"
+	conflictRuleHumanAndWorker     = "needs-human-while-fix-owed"
+	conflictRuleNotYourTurn        = "waiting-on-you-but-not-your-turn"
+	conflictRuleApprovedFixOwed    = "approved-but-fix-owed"
+	conflictRuleApprovedRed        = "approved-but-ci-red"
+	conflictRuleConflictInReview   = "conflict-shown-in-review"
+	conflictRuleStalledInReview    = "stalled-in-review"
+	conflictRuleNextStepNoControl  = "early-stage-stuck-without-control"
+	conflictRuleMergeBlocked       = "merge-queue-but-blocked"
+	conflictRuleUnworked           = "pr-in-progress-but-nobody-working"
+	conflictRuleUnreviewed         = "review-but-nobody-reviewing"
+	conflictRuleWorkUnanswered     = "pr-in-progress-without-work-answer"
+	conflictRuleReviewUnanswered   = "review-without-work-answer"
+	conflictRuleBlockedUnexplained = "blocked-without-reason"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -116,6 +120,9 @@ type StageTrackerSimple struct {
 	// Marker is "hold" or "blocked" on a row that waits on neither the hive
 	// nor an answer.
 	Marker string `json:"marker,omitempty"`
+	// Blocked is true on a row that waits on something named by Why, whether
+	// it wears the marker or asks for a decision.
+	Blocked bool `json:"blocked,omitempty"`
 	// Why is the reason behind the decision or the marker, for its tooltip.
 	Why string `json:"why,omitempty"`
 	// Approve is the row action behind "Approve" when NeedsDecision is true;
@@ -158,8 +165,10 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	stageTrackerSetBlockedWhy(resp.Items, now)
 	hiveID := s.configuredHiveID()
 	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
+	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		it.hiveID = hiveID
@@ -178,16 +187,18 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			rules = append(rules, conflictRuleUnworked)
 		}
 		if it.Kind == "pr" {
+			stageTrackerReviewIdle(*it, simple)
+		}
+		if stageTrackerInReviewUnreviewed(*it, simple) {
+			rules = append(rules, conflictRuleUnreviewed)
+		}
+		if simple.Blocked && github.BlockedReasonMissing(simple.Why) {
+			rules = append(rules, conflictRuleBlockedUnexplained)
+		}
+		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = it
 		}
-		if len(rules) == 0 || simple.Marker == simpleMarkerHold {
-			continue
-		}
-		resp.Consistency.Rows++
-		resp.Consistency.Resolved += len(rules)
-		for _, rule := range rules {
-			resp.Consistency.ByRule[rule]++
-		}
+		conflicts[i], held[i] = rules, simple.Marker == simpleMarkerHold
 	}
 	own := map[int]StageTrackerSimple{}
 	for i := range resp.Items {
@@ -197,6 +208,19 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 	}
 	stageTrackerKeepOwnAsks(resp.Items, own)
+	for i, rules := range conflicts {
+		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
+			rules = append(rules, rule)
+		}
+		if len(rules) == 0 || held[i] {
+			continue
+		}
+		resp.Consistency.Rows++
+		resp.Consistency.Resolved += len(rules)
+		for _, rule := range rules {
+			resp.Consistency.ByRule[rule]++
+		}
+	}
 	stageTrackerAlignWaiting(resp)
 	if s != nil && s.deps != nil && s.deps.Logger != nil {
 		s.deps.Logger.Info("activity monitor rows resolved", "rows", len(resp.Items), "conflicting_rows", resp.Consistency.Rows, "conflicts", resp.Consistency.Resolved, "by_rule", resp.Consistency.ByRule)
@@ -227,14 +251,13 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 		if !own && it.BlockedOnPR != nil && it.BlockedOnPR.Number == lp.Number {
 			continue
 		}
-		pr := StageTrackerItem{Repo: it.Repo, Number: lp.Number, Kind: "pr", Stage: lp.Stage, Head: lp.Head, Modifiers: lp.Modifiers,
-			CIActivity: lp.CIActivity, ReviewActivity: lp.ReviewActivity, CodeActivity: lp.CodeActivity, MergeBlocker: lp.MergeBlocker,
-			MidFlight: lp.MidFlight, DecisionNeeded: lp.DecisionNeeded, HumanGate: lp.HumanGate}
 		var state StageTrackerSimple
 		if row := listed(lp.Number); row != nil && row.Simple != nil {
 			state = *row.Simple
 		} else {
+			pr := stageTrackerLinkedPRRow(it.Repo, lp)
 			state, _ = stageTrackerResolveRow(pr)
+			stageTrackerReviewIdle(pr, state)
 		}
 		state.PR = lp.Number
 		if !own {
@@ -258,9 +281,12 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 		return
 	}
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
-		lead.NeedsDecision, lead.Marker, lead.Why, lead.Own = false, simpleMarkerHold, own.Why, true
+		lead.NeedsDecision, lead.Marker, lead.Why, lead.Fact, lead.Own = false, simpleMarkerHold, own.Why, simpleFactHold, true
 	}
-	it.Simple, it.Work = lead, leadWork
+	it.Simple = lead
+	if leadWork != nil {
+		it.Work = leadWork
+	}
 }
 
 // stageTrackerKeepOwnAsks gives an issue back what it asks for itself. The
@@ -291,6 +317,10 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 		}
 		kept := *s
 		kept.NeedsDecision, kept.Marker, kept.Why, kept.Approve = mine.NeedsDecision, mine.Marker, mine.Why, mine.Approve
+		kept.Blocked = mine.Blocked
+		if mine.Blocked {
+			kept.Fact = mine.Fact
+		}
 		kept.Answer, kept.Actions, kept.nextStep, kept.Own = mine.Answer, mine.Actions, mine.nextStep, true
 		it.Simple = &kept
 	}
@@ -437,6 +467,11 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		}
 	case it.LiveHolder != nil:
 		out.Stage = simpleStageClaimed
+	case stageTrackerCoverMerged(it):
+		out.Stage, ready = stageTrackerNextStepColumn(it), it.Claimant == nil
+		if out.Stage == "" { // held: the marker says so
+			out.Stage = simpleStageActionable
+		}
 	default:
 		ready = stage != stagelabels.Claimed.Number()
 	}
@@ -488,6 +523,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			out.Why = why
 		}
 	}
+
+	stageTrackerParkedFact(it, &out)
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
@@ -636,12 +673,12 @@ func stageTrackerWaitsForTrainSlot(it StageTrackerItem) bool {
 // nothing recorded says so.
 func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 	switch {
+	case it.Kind == "issue" && it.blockedWhy != "":
+		return it.blockedWhy
 	case len(it.ChangesRequestedBy) > 0 && blocker == mergeBlockerChanges:
 		return simpleOldRequest(it)
-	case it.BlockedOnPR != nil:
-		return "Waits on PR #" + strconv.Itoa(it.BlockedOnPR.Number)
-	case len(it.BlockedOn) > 0:
-		return "Waits on issue #" + it.BlockedOn[0][strings.LastIndex(it.BlockedOn[0], "#")+1:]
+	case it.BlockedOnPR != nil || len(it.BlockedOn) > 0:
+		return github.BlockedSentence(it.Repo, github.BlockedWait{Refs: stageTrackerBlockedRefs(it)}, time.Time{})
 	case it.BlockedOwnerReason != "":
 		return it.BlockedOwnerReason
 	case it.BlockedOutsideReason != "":
@@ -650,10 +687,12 @@ func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 		return "A maintainer must " + strings.TrimSpace(it.UnauthorizedStep) + " on GitHub"
 	case it.Blocker != nil && strings.TrimSpace(it.Blocker.Short) != "":
 		return strings.TrimSpace(it.Blocker.Short)
-	case blocker == mergeBlockerPermission || blocker == mergeBlockerBlocked:
+	case blocker == mergeBlockerPermission:
 		return it.MergeBlocker.Text
-	case slices.Contains(it.Modifiers, modBlocked), slices.Contains(it.Modifiers, modUnauthorized):
-		return "Waits on something outside the hive"
+	case slices.Contains(it.Modifiers, modUnauthorized):
+		return "Waiting for a permission only a maintainer can give."
+	case blocker == mergeBlockerBlocked, slices.Contains(it.Modifiers, modBlocked):
+		return github.BlockedReasonUnknown
 	}
 	return ""
 }

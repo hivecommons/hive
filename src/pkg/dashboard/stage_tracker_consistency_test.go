@@ -179,13 +179,13 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it := consistencyPR(80, "passing", "approved")
 				it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerBlocked, Text: "held by the blocked label"}
 				return it
-			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerBlocked, rule: conflictRuleMergeBlocked},
+			}(), stage: simpleStageReview, fact: simpleFactBlocked, marker: simpleMarkerBlocked, rule: conflictRuleMergeBlocked},
 		{name: "nor is one on hold",
 			item: func() StageTrackerItem {
 				it := consistencyPR(80, "passing", "approved")
 				it.Modifiers = []string{modHold}
 				return it
-			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerHold},
+			}(), stage: simpleStageReview, fact: simpleFactHold, marker: simpleMarkerHold},
 		{name: "nor one still waiting for a base-refresh slot",
 			item: func() StageTrackerItem {
 				it := consistencyPR(50, "passing", "approved")
@@ -203,7 +203,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it := consistencyPR(85, "passing", "human_decision")
 				it.Modifiers, it.HumanGate = []string{modHold, modNeedsDecision}, &StageTrackerHumanGate{Reasons: []string{gateReasonReview, gateReasonHold}}
 				return it
-			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerHold},
+			}(), stage: simpleStageReview, fact: simpleFactHold, marker: simpleMarkerHold},
 		{name: "a claimed issue is the worker's",
 			item: StageTrackerItem{Repo: "acme/api", Number: 8, Kind: "issue", Stage: 20, NeedsHuman: true}, stage: simpleStageClaimed, rule: conflictRuleNoDecisionControl},
 		{name: "parked on a person before any review began (hive#26343)",
@@ -215,7 +215,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 		{name: "a review that has not started is still owed when nobody is asked",
 			item: consistencyPR(50, "passing", reviewStateNotStarted), stage: simpleStageReview},
 		{name: "blocked on another issue",
-			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, decision: true},
+			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, decision: true, fact: simpleFactBlocked},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -321,7 +321,7 @@ func TestStageTrackerIssueRidesItsOwnPR(t *testing.T) {
 	if s := resp.Items[0].Simple; s.PR != 7 || s.Stage != simpleStageCI {
 		t.Fatalf("issue = %+v, want its own PR #7 in CI, not #8 drawn under another issue", s)
 	}
-	if s := resp.Items[1].Simple; s.PR != 0 || s.Stage != simpleStageOpen || s.Marker != simpleMarkerBlocked || s.Why != "Waits on PR #9" {
+	if s := resp.Items[1].Simple; s.PR != 0 || s.Stage != simpleStageOpen || s.Marker != simpleMarkerBlocked || s.Why != "Waiting for #9 to be done." || s.Fact != simpleFactBlocked {
 		t.Fatalf("blocked issue = %+v, want Open and Blocked, not the stage of the PR it waits for", s)
 	}
 }

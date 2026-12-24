@@ -33,7 +33,7 @@ the board renders it as one merge train — the front as *merge train · 1st of 
 refreshing on the new base*, a waiting pull request as *merge train · k of n* —
 never as a second queue with its own name.
 
-Every row carries `simple`: `{stage, needs_decision, fact?, marker?, why?,
+Every row carries `simple`: `{stage, needs_decision, fact?, marker?, blocked?, why?,
 approve?, answer?, actions?, pr?, own?}`, its signals settled into one column name and one yes/no
 decision (the Simple view draws only this). `own` is true on an issue riding `pr` when the
 decision or the marker is the issue's own: its hold, or, when `pr` covers two or
@@ -45,10 +45,16 @@ contradictions, and the count per rule. A PR row's `first_commit_at?` is when
 its earliest commit was authored, once the stage pass has read its commits, and
 `settings.view` is the default row view.
 
-An open PR row, its `linked_prs[]` mirrors and the issue it is drawn under carry `work`: `{active, kind?,
-login?, since?, idle?, last_push_at?, last_progress_at?}`, whether somebody is
+An open PR row, its `linked_prs[]` mirrors, the issue it is drawn under and every issue at *PR in progress* carry `work`: `{active, kind?,
+login?, since?, idle?, last_push_at?, last_progress_at?, review?}`, whether somebody is
 on the item now. `kind` is `hive`, `clanker` or `person`; `idle` is `nobody`, or
-`no-push` when the named worker holds it without moving it.
+`no-push` when the named worker holds it without moving it. `review` is the same
+answer for the *Review* column: `{active, kind?, login?, since?, idle?, finished?,
+done?, total?, checks?, why?}`, whether somebody is reviewing the current head now.
+Its `idle` is `no-reviewer` (with `login` when one was asked and has not started),
+`red-check` (`checks` names them), `ci`, `person`, `decision` or `reviewed`;
+`finished` with `done` of `total` says the review is complete, and `why` what it
+still waits on.
 
 A PR row whose review is complete and that is not in the merge queue carries
 `merge_blocker`: `{kind, text, detail?}`, the one thing that holds it and what

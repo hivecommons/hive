@@ -3410,6 +3410,8 @@
     // keeps its caption and a re-rendered one gets it back.
     function stageTrackerPendingSync(el) {
       if (!el || typeof el.querySelectorAll !== 'function') return;
+      const actingHover = typeof stageTrackerActingHover === 'function' ? stageTrackerActingHover : null;
+      if (actingHover) actingHover(el.querySelectorAll('[data-ham-own-title]'), '');
       if (typeof stageTrackerDecisionMarkSync === 'function') stageTrackerDecisionMarkSync(el);
       const want = {}, busy = {};
       for (const p of _stageTrackerPending) for (const k of p.keys) { want[k] = p.caption; if (p.busy) busy[k] = p; }
@@ -3433,7 +3435,8 @@
           n.classList.add('cue-acting');
           if (capEl && capEl.parentNode !== host) { capEl.remove(); capEl = null; }
           if (host && !capEl) { capEl = document.createElement('span'); capEl.className = 'cue-acting-cap'; capEl.setAttribute('role', 'status'); const sp = document.createElement('span'); sp.className = 'toast-spinner cue-acting-spin'; capEl.appendChild(sp); capEl.appendChild(document.createTextNode('')); host.appendChild(capEl); }
-          if (capEl) { capEl.lastChild.nodeValue = cap; capEl.title = cap; capEl.setAttribute('aria-label', cap); capEl.setAttribute('tabindex', '0'); }
+          if (actingHover && host && host !== strip) actingHover([host], cap);
+          if (capEl) { capEl.lastChild.nodeValue = cap; if (!actingHover) capEl.title = cap; capEl.setAttribute('aria-label', cap); capEl.setAttribute('tabindex', '0'); }
         } else {
           n.classList.remove('cue-acting');
           if (capEl) capEl.remove();
