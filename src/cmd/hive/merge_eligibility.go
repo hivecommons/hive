@@ -2301,6 +2301,17 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 			// authorship class: the `requested` flag above is structurally
 			// false for hive-authored and adopted PRs, so this gate reads
 			// the ledger, not the flag.
+			//
+			// The seat is read from the live stage store, after whichever
+			// stage pass wrote it last. A parked sibling's lane reason is the
+			// seat itself (mergeTrainSkip re-stamps it every sweep), so the
+			// store carries it between passes. A member GitHub reports dirty
+			// stays seated only when the train asked for its rebase, which
+			// the ledger leg dispatches; any other dirty PR leaves the train
+			// and the pass records "conflicting", so this gate finds no seat
+			// and the fixer rebases it as before. Reading a record whose seat
+			// was replaced can only fall back to today's dispatch, never
+			// withhold a rebase the train did not own.
 			ledgerRequested := false
 			if prior, ok := rebaseAttempts().Get(fullRepo, pr.Number); ok && prior.RequestedBy != "" {
 				ledgerRequested = github.ReachableAction(pr) == github.ReachableActionPush && !github.DependencyBotBranch(pr.HeadRef, pr.Author)

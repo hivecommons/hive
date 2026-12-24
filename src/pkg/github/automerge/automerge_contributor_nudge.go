@@ -780,6 +780,12 @@ func (c *Engine) withholdsTrainMemberRework(rec stagelabels.Record, obs stageObs
 	if len(checks) > 0 || human {
 		return false
 	}
+	// Every ask must be the base-conflict one, and there must be one: an
+	// empty diagnosis (a reason nudgeDiagnosis maps to no check and no ask)
+	// is not base-only rework, so it is not withheld by a vacuous pass.
+	if len(asks) == 0 {
+		return false
+	}
 	for _, a := range asks {
 		if a != baseConflictAsk {
 			return false

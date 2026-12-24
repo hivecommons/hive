@@ -205,3 +205,24 @@ func TestDefaultMergeTrainPolicyWithholdsRework(t *testing.T) {
 		t.Fatal("an explicit policy without Handout must not invent one")
 	}
 }
+
+// TestWithholdNeedsTheBaseConflictAsk: the withhold reads past the
+// base-conflict ask only. A seated member whose diagnosis came back empty
+// (no failing check, no ask) has no base-only rework, so the empty asks list
+// must not pass the filter vacuously and withhold its nudge.
+func TestWithholdNeedsTheBaseConflictAsk(t *testing.T) {
+	h, done := trainWithholdHarness(t, true)
+	defer done()
+	seatTrainMember(h, "aaa")
+	rec, ok := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7))
+	if !ok {
+		t.Fatal("seated record missing")
+	}
+	obs := stageObservation{Owner: "acme", Repo: "widget", Display: "acme/widget", Number: 7, HeadSHA: "aaa", Author: "alice", Reason: "conflicting"}
+	if !h.e.withholdsTrainMemberRework(rec, obs, nil, []string{baseConflictAsk}, false) {
+		t.Fatal("a base-only seated member must be withheld")
+	}
+	if h.e.withholdsTrainMemberRework(rec, obs, nil, nil, false) {
+		t.Fatal("an empty diagnosis was withheld: the asks filter passed vacuously")
+	}
+}
