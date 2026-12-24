@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -331,7 +332,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			if _, ok := claims.ParseHumanClaimReason(human.Reason); !ok {
 				return "", nil
 			}
-			if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) || handLabelClaimLapsed(cfg, human, time.Now()) {
+			if handedBackForgeClaim(ledger, cfg, req.Repo, req.Issue, human) || ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) || handLabelClaimLapsed(cfg, human, time.Now()) {
 				return "", nil
 			}
 			recordForgeHumanClaim(ledger, cfg, req.Repo, req.Issue, human)
@@ -356,7 +357,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		if herr != nil {
 			return "", nil
 		}
-		if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) || handLabelClaimLapsed(cfg, human, time.Now()) {
+		if handedBackForgeClaim(ledger, cfg, req.Repo, req.Issue, human) || ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) || handLabelClaimLapsed(cfg, human, time.Now()) {
 			return "", nil
 		}
 		if !held {
@@ -415,6 +416,30 @@ func ownerUnclaimedForgeClaim(ctx context.Context, gh *github.Client, cfg *confi
 	return true
 }
 
+// handedBackForgeClaim reports a person's forge claim that was already released
+// by hand from the dashboard: the assignment it is read from is still there, and
+// must not claim the issue again (hivecommons/hive#26654).
+func handedBackForgeClaim(ledger *claims.Ledger, cfg *config.Config, repo string, issue int, human github.HumanClaim) bool {
+	login, ok := claims.ParseHumanClaimReason(human.Reason)
+	return ok && human.Forge && slices.ContainsFunc(claimRepoSpellings(cfg, repo), func(r string) bool {
+		return ledger.HandedBackSince(r, issue, login, human.At)
+	})
+}
+
+// claimRepoSpellings are the names the ledger's writers key one repository by:
+// repo as given, then its bare and its owner-qualified name.
+func claimRepoSpellings(cfg *config.Config, repo string) []string {
+	org := ""
+	if cfg != nil {
+		org = cfg.Project.Org
+	}
+	names := []string{repo}
+	if i := strings.LastIndex(repo, "/"); i >= 0 {
+		names = append(names, repo[i+1:])
+	}
+	return append(names, qualifyClaimRepo(org, repo))
+}
+
 // handLabelClaimLapsed reports whether a hand-applied hive/claimed-by-human
 // has outlived the human claim TTL (governor.claims.human_ttl_s) counted from
 // when it was applied (hivecommons/hive#25982). The label holds every agent
@@ -452,23 +477,11 @@ func handLabelClaimTTL(cfg *config.Config, human github.HumanClaim, now time.Tim
 // label off. The claim returned carries the spelling it is keyed by, so a
 // release targets that key.
 func lookupHumanLabelClaim(l *claims.Ledger, cfg *config.Config, repo string, issue int) (claims.Claim, bool) {
-	if c, ok := l.Lookup(repo, issue); ok {
-		return c, true
-	}
-	org := ""
-	if cfg != nil {
-		org = cfg.Project.Org
-	}
-	alts := make([]string, 0, 2)
-	if i := strings.LastIndex(repo, "/"); i >= 0 {
-		alts = append(alts, repo[i+1:])
-	}
-	alts = append(alts, qualifyClaimRepo(org, repo))
-	for _, alt := range alts {
-		if alt == "" || alt == repo {
+	for _, name := range claimRepoSpellings(cfg, repo) {
+		if name == "" {
 			continue
 		}
-		if c, ok := l.Lookup(alt, issue); ok {
+		if c, ok := l.Lookup(name, issue); ok {
 			return c, true
 		}
 	}
@@ -483,8 +496,8 @@ func lookupHumanLabelClaim(l *claims.Ledger, cfg *config.Config, repo string, is
 // record registers the labeler as the issue's claim holder, dated by the
 // label, so the board names who holds the issue and every lane reads the
 // hold from the ledger. It answers false, so the sweep removes the label,
-// when the label's claim has lapsed (handLabelClaimLapsed) or names no
-// person; an issue someone already holds keeps its label — under either repo
+// when the label's claim has lapsed (handLabelClaimLapsed), was already released
+// by hand (handedBackForgeClaim) or names no person; an issue someone already holds keeps its label — under either repo
 // spelling, so a claim the ledger holds under the other one is not recorded
 // a second time — and so does one whose ledger write failed: the label is
 // then the only record of the claim, and the next sweep tries again.
@@ -497,7 +510,7 @@ func humanClaimLabelHooks(ledger func() *claims.Ledger, cfg *config.Config) (rec
 	record = func(repo string, issue int, human github.HumanClaim) bool {
 		l := ledger()
 		login, ok := claims.ParseHumanClaimReason(human.Reason)
-		if l == nil || !ok || !human.Forge || handLabelClaimLapsed(cfg, human, time.Now()) {
+		if l == nil || !ok || !human.Forge || handLabelClaimLapsed(cfg, human, time.Now()) || handedBackForgeClaim(l, cfg, repo, issue, human) {
 			return false
 		}
 		if _, held := lookupHumanLabelClaim(l, cfg, repo, issue); held {
@@ -523,13 +536,20 @@ func humanClaimLabelHooks(ledger func() *claims.Ledger, cfg *config.Config) (rec
 		reason := claims.HumanClaimLabelRemovedReason(by)
 		if strings.EqualFold(by, prev.Holder) {
 			_, released, err := l.Release(prev.Repo, issue, prev.Holder, claims.KindHuman, reason)
+			if released {
+				l.NoteHandedBack(prev)
+			}
 			if err != nil {
 				slog.Warn("[claims] human claim not released after its label was removed", "repo", repo, "issue", issue, "by", by, "error", err)
 			}
 			return released
 		}
 		if owner := hiveOwnerCheck(cfg); owner != nil && owner(by) {
-			return l.ForceReleaseClaim(prev, by, reason)
+			released := l.ForceReleaseClaim(prev, by, reason)
+			if released {
+				l.NoteHandedBack(prev)
+			}
+			return released
 		}
 		return false
 	}
@@ -955,8 +975,8 @@ func composeInflight(lookups ...scheduler.InflightLookup) scheduler.InflightLook
 // attempt: a kick names up to governor.kick_limits.max_issues issues and the
 // agent starts on few of them, so claiming the whole list put a 🔒 comment on
 // every listed issue every agent TTL and made the escalation gate count
-// issues nobody started. The listing holds the issue back from other agents
-// and relay contributors while the kick is live; the agent's first start
+// issues nobody started. The listing keeps the issue out of other agents'
+// kicks while this one is live, but on offer to workers; the agent's first start
 // signal on it (recordAgentStart) records the real claim.
 //
 // Kick refs carry github.Issue.Repo, which is the bare project.repos entry on
