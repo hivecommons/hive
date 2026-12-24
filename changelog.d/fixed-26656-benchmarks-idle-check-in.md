@@ -1,0 +1,1 @@
+- A hive with no new benchmark records now sends the hub an empty check-in each hour, and `GET /api/hub/benchmarks` reports the date of each hive hash's last contact in `last_contact`. An idle hive can now be told apart from one whose benchmark export broke; before, both simply went quiet on the leaderboard. Hives with `benchmarks.publish: false` send nothing, as before (#26656).
