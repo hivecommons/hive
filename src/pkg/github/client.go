@@ -1981,14 +1981,14 @@ func (p PullRequest) FailingGatingChecks() []string {
 	// A known required set is authoritative: its failures are the gate, and
 	// an ignorable name inside it still never gates.
 	if f := p.Protection; f != nil && f.RequiredChecksKnown && len(f.FailingRequiredChecks) > 0 {
-		return nonIgnorableChecks(f.FailingRequiredChecks)
+		return withoutHeldPolicyChecks(p.Labels, nonIgnorableChecks(f.FailingRequiredChecks))
 	}
 	// The required set is unknown, or known and fully reported with nothing
 	// required failing: filter the observed failures by name.
 	if p.OnlyNonRequiredChecksFailing() {
 		return nil
 	}
-	return nonIgnorableChecks(p.FailingChecks)
+	return withoutHeldPolicyChecks(p.Labels, nonIgnorableChecks(p.FailingChecks))
 }
 
 // nonIgnorableChecks drops the checks isIgnorableCICheck treats as advisory
