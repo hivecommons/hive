@@ -2105,9 +2105,12 @@ kick: pull requests that are escalated, authored by the hive, and carry none of
 `reviewer-passed`, `reviewer-recommend-close` or `reviewer-handoff`, oldest
 first. `GET /api/contribute/role-work?role=adjudicator` lists them.
 `offerable_total` is the lane's demand and the number to size a pool on: every
-pull request waiting for a farm adjudicator, including the ones farm workers
-hold a claim on at that moment (each still needs the worker that holds it). It
-is a count of lane items, not a match on board text. `lane_total` adds the withheld rows.
+pull request waiting for a farm adjudicator, including the ones another
+adjudicator holds a claim on at that moment (each still needs the worker that
+holds it) but not the ones a fixing lane, a relay, the hive's own fixer or a
+reviewer holds — those are withheld as `in_flight` under "One pull request,
+one worker" below. It is a count of lane items, not a match on board text.
+`lane_total` adds the withheld rows.
 
 After a restart the lane is empty, with a `reason` that says so, until the
 hive's first eval cycle has written the work list; claims answer `not_in_lane`
@@ -2150,6 +2153,9 @@ taken and when a verdict arrives, so what the list missed is refused there.
   offered to a relay for review.
 - Fixing lanes (scanner rework, `ci_queue`, the fix queue): the existing
   one-fixer rule covers the adjudication lane in both directions.
+- The listing follows the same rules: a pull request a fixer or a reviewer holds
+  is withheld as `in_flight` with its holder and does not count in
+  `offerable_total`. It is offered again once that work ends without a new head.
 
 **Delivering the verdict.** The verdict is delivered with the release, by the
 hive, not by the worker:
