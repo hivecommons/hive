@@ -508,14 +508,22 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// On an issue whose row asks "the hive verified this is done, close
-	// it?", Approve is the yes to that question. The labels are the row's
-	// own, so a stale row whose verified-done label is already gone keeps
-	// Approve on the ordinary path.
+	// it?", Approve is the yes to that question. The labels are read from
+	// GitHub: the row's own can be as stale as its question, and an issue
+	// whose verified-done label is already gone keeps Approve on the
+	// ordinary path.
 	if itemType == "issue" && decision == repoItemDecisionApprove {
-		if it, ok := s.stageTrackerItemFor(repoFull, number); ok {
-			if s.delegatedVerifiedDoneAsk(repoFull, number, it.Labels) {
-				decision = repoItemDecisionCloseIssue
-			}
+		issue, _, err := gh.GoGitHub().Issues.Get(ctx, owner, repoName, number)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		labels := make([]string, 0, len(issue.Labels))
+		for _, l := range issue.Labels {
+			labels = append(labels, l.GetName())
+		}
+		if s.delegatedVerifiedDoneAsk(repoFull, number, labels) {
+			decision = repoItemDecisionCloseIssue
 		}
 	}
 
