@@ -3137,7 +3137,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	// kept out of every repair and merge lane below. detectStackedPRs reads
 	// the body-line signal reconciled with #22623, GitHub native stacks and
 	// head containment, under the stacked_prs policy.
-	carried := c.detectStackedPRs(ctx, owner, repoName, allPRs)
+	carried := c.withTrainMembers(owner+"/"+repoName, allPRs, c.detectStackedPRs(ctx, owner, repoName, allPRs))
 
 	holdSources := c.newHoldSourceDetector(HoldKindPR, owner, repoName, now)
 	defer holdSources.flush()

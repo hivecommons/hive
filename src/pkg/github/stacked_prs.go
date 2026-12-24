@@ -184,8 +184,11 @@ type stackedPRTracker struct {
 	mu       sync.Mutex
 	policyFn func(repo string) config.StackedPRsPolicy
 	repos    map[string]*stackRepoState
-	commits  map[string]stackCommitSet
-	pairs    map[string]bool
+	// trains is the open train pull requests per repository and base
+	// (train_members.go).
+	trains  map[string]map[string]openTrain
+	commits map[string]stackCommitSet
+	pairs   map[string]bool
 	// nativeSupport is the feature detection of PullRequest.stackEntry:
 	// 0 unknown, 1 present, -1 absent; nativeCheckedAt is when it was
 	// last asked (an error retries after an hour).
@@ -238,6 +241,9 @@ func (c *Client) CarriedIn(repo string, number int, headSHA string) (CarriedPR, 
 	key := c.stackRepoKey(repo)
 	c.stacked.mu.Lock()
 	defer c.stacked.mu.Unlock()
+	if cp, ok := c.trainCarriedLocked(key, number, headSHA); ok {
+		return cp, true
+	}
 	st := c.stacked.repos[key]
 	if st == nil {
 		return CarriedPR{}, false
