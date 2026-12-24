@@ -1,1 +1,0 @@
-- A `/hive decision` or `/hive approve` on an issue now takes `stage/045-needs-decision` off even when the hive added that label less than two minutes earlier. Before, the hive answered "Un-parked" but the issue stayed parked and no worker was offered it ([#26808](https://github.com/hivecommons/hive/issues/26808)).
