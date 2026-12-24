@@ -260,3 +260,68 @@ func TestSweepUnparkNoticeNamesClosedPRInRecommendedOption(t *testing.T) {
 		t.Fatalf("a merged PR must not be named closed, got %v", rec3.posted[33])
 	}
 }
+
+// The later comment's recommendation is read from the recommendation
+// phrase, not first-token-wins: "A no longer works, so I recommend B"
+// recommends B (hivecommons/hive#26502). First-token-wins would read A —
+// silently missing the caution when the park recommends A, and naming the
+// wrong option when the park recommends B.
+func TestUnparkMenuLaterVoiceRecommendationIsPhraseAnchored(t *testing.T) {
+	c := menuTestClient()
+	review := writeComment("alice", "COLLABORATOR", "A no longer works, so I recommend B.")
+	body := "Recommendation: option A.\n\nOption A: rewrite the store\nOption B: patch the store\n"
+	m := c.unparkMenuFor(body, menuTestHiveUser, []*gh.IssueComment{review})
+	if m.laterVoice == nil || !m.laterVoice.differs || m.laterVoice.recommended != "B" {
+		t.Fatalf("later voice = %+v, want a differing recommendation of B", m.laterVoice)
+	}
+	notice := renderUnparkNotice(m)
+	if !strings.Contains(notice, "recommends option B, while the park text recommends option A") {
+		t.Fatalf("notice must name B as the later recommendation:\n%s", notice)
+	}
+	// The same comment on a park that recommends B agrees: no caution.
+	agreeing := "Recommendation: option B.\n\nOption A: rewrite the store\nOption B: patch the store\n"
+	if m := c.unparkMenuFor(agreeing, menuTestHiveUser, []*gh.IssueComment{review}); m.laterVoice != nil && m.laterVoice.differs {
+		t.Fatalf("a comment recommending the park's own option must not be flagged, got %+v", m.laterVoice)
+	}
+}
+
+// A write-access comment posted before the hive comment a numbered park's
+// options came from was read with the park text, not after it: it must not
+// be reported as "a later comment" (hivecommons/hive#26502).
+func TestUnparkMenuNumberedParkLaterVoiceMustFollowTheParkComment(t *testing.T) {
+	c := menuTestClient()
+	park := ghComment("hive[bot]", "Pick one:\n\n1. rewrite the store\n2. patch the store\n")
+	early := writeComment("alice", "MEMBER", "I recommend option 2.")
+	m := c.unparkMenuFor("no options", menuTestHiveUser, []*gh.IssueComment{early, park})
+	if len(m.numberedOptions) != 2 || m.numberedRecommended != "" {
+		t.Fatalf("numbered park = options %v recommended %q, want 1, 2 recommending none", m.numberedOptions, m.numberedRecommended)
+	}
+	if m.laterVoice != nil {
+		t.Fatalf("a write-access comment before the numbered park comment must not count, got %+v", m.laterVoice)
+	}
+	late := writeComment("bob", "OWNER", "On reflection I recommend option 1.")
+	m = c.unparkMenuFor("no options", menuTestHiveUser, []*gh.IssueComment{early, park, late})
+	if m.laterVoice == nil || !m.laterVoice.differs || m.laterVoice.recommended != "1" {
+		t.Fatalf("a comment after the numbered park comment must count, got %+v", m.laterVoice)
+	}
+}
+
+// The closed-PR caution reaches the notice on a numbered park too
+// (hivecommons/hive#26502): the recommended numbered option's summary is
+// read, not only the lettered optionText — the utah#920 shape.
+func TestSweepUnparkNoticeNamesClosedPRInNumberedPark(t *testing.T) {
+	issue := parkedIssue(34)
+	issue.Body = "Pick one:\n\n1. document only\n2. merge the roadmap change alongside PR #645\n\nRecommendation: option 2.\n"
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, nil)
+	rec.register(unparkWireIssue{Number: 645, State: "closed", PullRequest: &unparkWirePRLink{URL: "https://example.com/pull/645"}})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetAppBotLogin("hive[bot]")
+
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	joined := strings.Join(rec.posted[34], "\n")
+	if !strings.Contains(joined, "the recommended option names PR #645, which is closed") {
+		t.Fatalf("notice must name the closed PR on a numbered park, got %v", rec.posted[34])
+	}
+}

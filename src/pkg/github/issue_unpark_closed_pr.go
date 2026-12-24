@@ -55,12 +55,20 @@ func (c *Client) closedPRRefsInText(ctx context.Context, owner, repo, text strin
 // unparkClosedPRNote is the caution naming the closed PRs the menu's
 // recommended option relies on (hivecommons/hive#26502): approving that
 // option would follow a direction that is already gone. "" when there is no
-// recommended option or it names no closed PR.
+// recommended option or it names no closed PR. Lettered and numbered parks
+// alike: the recommended option's summary comes from optionText or its
+// numbered twin, so the caution reaches the notice on the utah#920 shape
+// too, not only the delegated preview.
 func (c *Client) unparkClosedPRNote(ctx context.Context, owner, repo string, m unparkMenu) string {
-	if m.recommended == "" {
+	recommended := m.parkRecommended()
+	if recommended == "" {
 		return ""
 	}
-	return closedPRNoteForRefs(c.closedPRRefsInText(ctx, owner, repo, m.optionText[m.recommended]))
+	summary := m.optionText[recommended]
+	if summary == "" {
+		summary = m.numberedOptionText[recommended]
+	}
+	return closedPRNoteForRefs(c.closedPRRefsInText(ctx, owner, repo, summary))
 }
 
 // IssueDecisionClosedPRRefs lists the same-repository PRs the recommended

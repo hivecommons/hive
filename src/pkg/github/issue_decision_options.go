@@ -29,7 +29,7 @@ func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, co
 	}
 	// No lettered options: the newest park text with a numbered option list
 	// wins, as for letters.
-	source, fromBody := c.numberedParkSource(issueBody, comments)
+	source, fromBody, _ := c.numberedParkSource(issueBody, comments)
 	if source == "" {
 		return nil, ""
 	}
@@ -43,32 +43,36 @@ func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, co
 }
 
 // numberedParkSource is the newest park text that offers numbered options —
-// the issue body, or the newest hive comment that lists them — and whether
-// it is the body. A withdrawn ask takes its options with it. The hive's own
-// notices, replies and the delegate's verdicts are not park text.
-// unparkMenuFor reads the same source for the later-voice comparison, so
-// the "Let hive decide" conflict note cannot disagree with the options
-// IssueDecisionOptions itself read (hivecommons/hive#26502).
-func (c *Client) numberedParkSource(issueBody string, comments []*gh.IssueComment) (source string, fromBody bool) {
+// the issue body, or the newest hive comment that lists them — whether it is
+// the body, and the index of the comment it was read from (-1 for the body;
+// a withdrawn ask takes its options with it and leaves the index where the
+// ask was withdrawn). The hive's own notices, replies and the delegate's
+// verdicts are not park text. unparkMenuFor reads the same source for the
+// later-voice comparison, so the "Let hive decide" conflict note cannot
+// disagree with the options IssueDecisionOptions itself read, and the index
+// tells it which comments were posted after the park text
+// (hivecommons/hive#26502).
+func (c *Client) numberedParkSource(issueBody string, comments []*gh.IssueComment) (source string, fromBody bool, at int) {
+	at = -1
 	if numberedDecisionOptions(issueBody) != nil {
 		source, fromBody = issueBody, true
 	}
-	for _, cm := range comments {
+	for i, cm := range comments {
 		if cm == nil || !c.isHiveAccount(cm.GetUser()) {
 			continue
 		}
 		body := cm.GetBody()
 		switch {
 		case strings.Contains(body, parkWithdrawnMarkerPrefix):
-			source, fromBody = "", false
+			source, fromBody, at = "", false, i
 		case strings.Contains(body, unparkNoticeMarker), strings.Contains(body, unparkReplyMarkerPrefix),
 			strings.Contains(body, unparkAcceptedMarker), strings.Contains(body, parkRecheckMarker),
 			delegatedecision.IsDelegatedComment(body):
 		case numberedDecisionOptions(body) != nil:
-			source, fromBody = body, false
+			source, fromBody, at = body, false, i
 		}
 	}
-	return source, fromBody
+	return source, fromBody, at
 }
 
 // numberedOptionLabels lists the labels of the numbered options text offers.

@@ -2,6 +2,7 @@ package github
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -86,6 +87,11 @@ type unparkMenu struct {
 	// decide" would keep approving an outdated recommendation there.
 	numberedOptions     []string
 	numberedRecommended string
+	// numberedOptionText maps a numbered option label to its summary, the
+	// numbered twin of optionText: the closed-PR caution reads the
+	// recommended option's summary on a numbered park too, not only on a
+	// lettered one (hivecommons/hive#26502).
+	numberedOptionText map[string]string
 	// closedPRNote says the recommended option names a same-repo PR that is
 	// closed (hivecommons/hive#26502); "" when it names none or none is
 	// closed. Callers that can read PR state fill it in; the render
@@ -378,10 +384,22 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 		// it the later-voice comparison would be lettered-only and "Let
 		// hive decide" would keep approving an outdated recommendation on a
 		// numbered park (hivecommons/hive#26502).
-		if src, _ := c.numberedParkSource(issueBody, comments); src != "" {
+		if src, _, at := c.numberedParkSource(issueBody, comments); src != "" {
 			if opts := numberedDecisionOptions(src); len(opts) >= 2 {
 				m.numberedOptions = numberedOptionLabels(src)
 				m.numberedRecommended = numberedRecommendedOption(src, opts)
+				m.numberedOptionText = make(map[string]string, len(opts))
+				for _, o := range opts {
+					m.numberedOptionText[o.Label] = o.Summary
+				}
+			}
+			if at > readAt {
+				// The numbered park text came from that hive comment (it
+				// names no recommendation, so the loop above did not
+				// advance readAt past it): a write-access comment before it
+				// was read with the park, not after it, and only a comment
+				// past it is a later voice.
+				readAt = at
 			}
 		}
 	}
@@ -418,9 +436,11 @@ func laterVoiceFrom(candidates []unparkLaterCandidate, readAt int, m unparkMenu)
 		v := &unparkLaterVoice{author: cand.author, url: cand.url, letters: cand.letters, numbers: cand.numbers}
 		// The recommendation is parsed against the labels either text
 		// offers, so "I now recommend B" (or "option 2") names it wherever
-		// it is listed.
+		// it is listed — and read from the recommendation phrase, so "A no
+		// longer works, so I recommend B" recommends B, not the first
+		// offered letter on the line.
 		if unparkMentionsRecommendation(cand.body) {
-			if v.recommended = unparkRecommendedOption(cand.body, append(append([]string(nil), m.options...), cand.letters...)); v.recommended == "" {
+			if v.recommended = unparkRecommendedOptionOnPhrase(cand.body, append(append([]string(nil), m.options...), cand.letters...)); v.recommended == "" {
 				offered := append(append([]string(nil), m.numberedOptions...), cand.numbers...)
 				v.recommended = numberedRecommendedOptionLabel(cand.body, offered)
 			}
@@ -805,6 +825,45 @@ func unparkRecommendedOption(text string, options []string) string {
 		for _, tok := range strings.FieldsFunc(line, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 			if offered[tok] {
 				return tok
+			}
+		}
+	}
+	return ""
+}
+
+// unparkRecommendationLetterRE names a lettered option on a recommendation
+// line, anchored on the phrase the way numberedOptionRefRE anchors a number:
+// "option B", "choice C", or a bare letter right after the word
+// ("Recommendation: A.", "I recommend **B**"). A letter elsewhere in the line
+// is not the recommendation, so "A no longer works, so I recommend B"
+// recommends B; a lowercase capture ("recommend a pause") never matches the
+// uppercase offered labels.
+var unparkRecommendationLetterRE = regexp.MustCompile(`(?i)\b(?:option|choice|alternative)\s*\**\s*([A-F])\b|\brecommend\w*(?:\s+is)?\s*[:—–-]?\s*\**\s*([A-F])\**(?:[.):,;]|\s|$)`)
+
+// unparkRecommendedOptionOnPhrase reads the recommendation for a person's
+// later comment (hivecommons/hive#26502): like unparkRecommendedOption, but
+// the letter must sit on the recommendation phrase rather than being the
+// first offered letter on the line. First-token-wins would read "A no longer
+// works, so I recommend B" as recommending A — when the park recommends A,
+// the caution the whole feature exists for would be silently missed, and when
+// the park recommends B it would fire naming the wrong option.
+func unparkRecommendedOptionOnPhrase(text string, options []string) string {
+	if len(options) == 0 {
+		return ""
+	}
+	offered := map[string]bool{}
+	for _, opt := range options {
+		offered[opt] = true
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if !unparkMentionsRecommendation(line) {
+			continue
+		}
+		for _, m := range unparkRecommendationLetterRE.FindAllStringSubmatch(line, -1) {
+			for _, l := range m[1:] {
+				if offered[l] {
+					return l
+				}
 			}
 		}
 	}
