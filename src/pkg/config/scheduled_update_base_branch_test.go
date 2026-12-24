@@ -1,8 +1,6 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,10 +17,7 @@ func TestScheduledUpdateWorkflowsTargetTheirOwnBranch(t *testing.T) {
 		"cli-pin-bump.yml",
 		"price-table-refresh.yml",
 	} {
-		body, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", name))
-		if err != nil {
-			t.Fatal(err)
-		}
+		body := readRepoFile(t, ".github", "workflows", name)
 		var wf struct {
 			On struct {
 				Dispatch struct {
@@ -36,7 +31,7 @@ func TestScheduledUpdateWorkflowsTargetTheirOwnBranch(t *testing.T) {
 			} `yaml:"concurrency"`
 			Env map[string]string `yaml:"env"`
 		}
-		if err := yaml.Unmarshal(body, &wf); err != nil {
+		if err := yaml.Unmarshal([]byte(body), &wf); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		base, ok := wf.On.Dispatch.Inputs["base"]
