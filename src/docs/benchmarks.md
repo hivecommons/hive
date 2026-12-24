@@ -92,8 +92,12 @@ spoke (/data/evidence)  --hourly POST /api/benchmarks/ingest-->  hub (/data/benc
    watermark the spoke still POSTs an empty batch as a check-in, and the hub
    records the UTC date per hash in `last_contact`. That is how an idle hive is
    told apart from a broken export: a hive with old records and a recent
-   `last_contact` simply has no new agent-authored or agent-reviewed PR. No
+   `last_contact` has produced no new evidence since its last batch. No
    check-in is sent when publishing is off or no evidence bundle is readable.
+   A recent `last_contact` proves only that the spoke is alive and its
+   evidence root is readable — a hive whose evidence writer has stopped (for
+   example `evidence.enabled: false` with old readable bundles left behind)
+   still checks in, so it looks idle rather than broken.
 2. **Hub → GitHub (hourly).** The hub merges records by id into month files
    under `/data/benchmarks/`, marks changed files pending, and once an hour
    (ten minutes after start, at most 60 files per run) writes them to
