@@ -59,7 +59,7 @@ different organization migrates the hive to that organization. To request
 a *new* hosted hive instead, use
 [Request a hosted hive for a repo](hosted-hub.md#2-request-a-hosted-hive-for-a-repo).
 
-The same tab has a **Parent auto-close** card (owner only, `repos.<key>.parent_autoclose`): per monitored repo, choose "Close finished parents (default)", "Also close epics and holds", "Also close trackers whose work is done" or "Never auto-close parents". It shows the effective value for each repo, applies on save without a restart, and is audited. A parent a person reopened is never re-closed, and issues marked as tracking issues are never auto-closed. See [stage-labels](labels-and-control-signals/stage-labels.md#decomposed-parents--closed-by-their-children-never-stalled).
+The same tab has a **Parent auto-close** card (owner only, `repos.<key>.parent_autoclose`): per monitored repo, choose "Close finished parents (default)", "Also close epics and holds", "Also close trackers whose work is done" or "Never auto-close parents". It shows the effective value for each repo, applies on save without a restart, and is audited. A parent a person reopened is never re-closed, and issues marked as tracking issues are never auto-closed. See [stage-labels](labels-and-control-signals/stage-labels.md#decomposed-parents--closed-by-their-children-never-stalled). When the hive will not close a finished parent by itself, the Activity Monitor row asks "All N child issues are closed. Close this tracker?" with **Close as completed** first. A parent carrying the `consolidate` marker, which the hive does not close on the general all-children-closed rule, is closed when a merged pull request closed every child.
 
 ### Open PRs per repo
 
@@ -84,7 +84,7 @@ project:
   - A `hive-open-pr` request must name the handed-off issue (`--issues <n>`, which the hand-off kick tells the agent to pass). The hand-off must have gone to that agent for that repo within the last 8 hours, and must not yet be settled (its deliverable has not shown up, and it was not marked as not started). A request that names no issue, or another issue, is refused, so the same agent's cadence PRs stay off.
   - A sandboxed kick may push and open its PR only when its kick text is exactly a hand-off kick the hive planned for that agent and repo.
   - A hand-off of a pull-request item (rather than an issue) cannot open a new PR through `hive-open-pr` in a **Workflow only** repo.
-- A runtime outside the hive process (the sidecar callback) cannot see those records, so a sandboxed kick there opens no PR in a **Workflow only** repo.
+- The sidecar callback is served by the hive process, so it sees those records too: a create that names an agent holding a live planned hand-off for the repo is allowed in a **Workflow only** repo, and any other create is refused.
 - Who can trigger a hand-off matters: a hand-off is planned when an item enters a workflow state, so anyone who can move items into that state can cause the hive to hand work to the profile's agent.
 - Each kick tells the agent about a limited repo: "PRs are off for `<repo>`" or "only workflow hand-off PRs".
 - A workflow profile that opens a PR resolves to no agent in an **Off** repo.

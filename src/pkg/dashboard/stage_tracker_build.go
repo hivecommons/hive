@@ -166,6 +166,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 				it.DCOTotal, it.DCOUnsigned = total, unsigned
 			}
 			it.FirstCommitAt = timePtr(rec.FirstCommitAt)
+			it.lastPushAt, it.lastProgressAt = rec.LastHeadChange(), rec.LastActivityAt
 		}
 		if hasRec && rec.LabelsSuppressed && rec.Stage != stagelabels.None {
 			it.LabelsSuppressed = nonEmpty(rec.LabelsSuppressedReason, "write-back gate")
@@ -407,6 +408,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.IsTracker = github.RendersAsTracker(issue.IsTracker, issue.Labels, it.Children)
 		it.Umbrella, it.OwnerOnly = stageTrackerOwnerFlags(cfg, repoName, issue)
+		if it.Children != nil && it.Children.AllClosed() {
+			it.finishedParentWhy, _ = github.FinishedParentWaits(qualifyRepo(repoName), issue.Number)
+		}
 		it.ClaimReference = issue.ClaimContext != nil && !issue.ClaimContext.MergedPR && issue.ClaimContext.Reference && issue.ClaimContext.Decision != github.ClaimDecisionReleasedRedStalePR
 		if issue.AuthorIsHuman {
 			it.AuthorKind, it.AuthorKindSource = authorKindHuman, authorKindSrcInfer
@@ -827,6 +831,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
+	resp.MergeTrainStacks = s.stageTrackerMergeTrainStacks(now)
 	preparationState := s.stageTrackerPRStateResolver(nil, resp.Merged24h)
 	resp.BasePreparation = s.stageTrackerPreparation(resp.Items, now, func(repo string, number int) string {
 		for _, merged := range resp.Merged24h {
@@ -872,6 +877,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveHumanAttention(resp.Items)
 	stageTrackerResolveHumanGates(resp.Items, now)
 	stageTrackerResolveMergeBlockers(resp.Items)
+	s.stageTrackerApplyWork(resp.Items, status, now)
 	s.stageTrackerApplyConsistency(&resp)
 	s.stageTrackerLogMergeQueueBlockers(resp.Items)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
@@ -1368,6 +1374,17 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	hashResp.BasePreparation = slices.Clone(resp.BasePreparation)
 	for i := range hashResp.BasePreparation {
 		hashResp.BasePreparation[i].ObservedAt = time.Time{}
+	}
+	// Slots is a slice inside each row: cloning the outer slice alone would
+	// leave the hash pass zeroing BuiltAt through the shared backing array
+	// into the body this request serves, so every slots[].built_at would
+	// read as the zero time. Clone each row's Slots too.
+	hashResp.MergeTrainStacks = slices.Clone(resp.MergeTrainStacks)
+	for i := range hashResp.MergeTrainStacks {
+		hashResp.MergeTrainStacks[i].Slots = slices.Clone(resp.MergeTrainStacks[i].Slots)
+		for j := range hashResp.MergeTrainStacks[i].Slots {
+			hashResp.MergeTrainStacks[i].Slots[j].BuiltAt = time.Time{}
+		}
 	}
 	if err := json.NewEncoder(&hashBuf).Encode(hashResp); err != nil {
 		logOverviewEncodeFailure(err)

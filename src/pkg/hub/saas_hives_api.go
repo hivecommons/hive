@@ -997,6 +997,12 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			// Betty improvement themes derive from attendee questions; same
 			// owner/admin-only gate as Compliance.
 			result[i].Improve = nil
+			// The override's provenance names the hub admin: same gate.
+			if co := result[i].CharterOverride; co != nil {
+				scrubbed := *co
+				scrubbed.UpdatedBy = ""
+				result[i].CharterOverride = &scrubbed
+			}
 		}
 		// Who-has-access is shown only to owners (and admin), matching
 		// handleAccessList's rule (AccessRole, so a self-registered spoke's

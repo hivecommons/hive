@@ -1050,7 +1050,7 @@ An agent whose backend is a model gateway (OpenRouter, LiteLLM, vLLM, llm-d, wat
 Static lists drift as vendors ship models, so two checks keep them honest:
 
 - `TestStaticModelListsShape` (in `src/pkg/dashboard`) fails a PR if any static list is empty or has duplicates, or if a first-paint copy in `static/index.html` disagrees with its Go list.
-- The weekly [Static model list freshness](../../.github/workflows/static-model-freshness.yml) workflow compares the lists with public, keyless sources. It reports on every release line that ships the lists, one section per line: v5 (which still ships the lists and publishes only `v5-latest`, [#25245](https://github.com/hivecommons/hive/issues/25245)) and the repository's default branch, v6 (which owns `candidate`, `edge` and the `stable`/`latest` promotion), so drift on the branch new work lands on is never hidden by a hardcoded checkout. The OpenRouter catalog is used directly for the curated OpenRouter suggestions, and for Claude, Gemini and OpenAI ids mapped onto `anthropic/`, `google/` and `openai/`. A curated OpenRouter id missing from that catalog is verified drift and keeps the tracking issue actionable; a miss or a newer same-family id in a CLI fallback list is only a hint, because confirming it needs the CLI's own catalog, so it appears under "Needs a human check (not actionable)" and does not count as drift. npm release versions of the CLIs are included as context. The workflow keeps one tracking issue (label `static-model-freshness`) up to date. Catalogs that need auth (Claude OAuth `/v1/models`, the Copilot SDK, the Codex app server, Kiro, agy, omp, goose, bob) are not compared; the CLIs are probed live at runtime instead.
+- The weekly [Static model list freshness](../../.github/workflows/static-model-freshness.yml) workflow compares the lists with public, keyless sources. It reports on every release line that ships the lists, one section per line: v5 (which still ships the lists and publishes only `v5-latest`, [#25245](https://github.com/hivecommons/hive/issues/25245)) and the repository's default branch, v6 (which owns `candidate` and the `stable`/`latest` promotion; `edge` is built from `v7`), so drift on the branch new work lands on is never hidden by a hardcoded checkout. The OpenRouter catalog is used directly for the curated OpenRouter suggestions, and for Claude, Gemini and OpenAI ids mapped onto `anthropic/`, `google/` and `openai/`. A curated OpenRouter id missing from that catalog is verified drift and keeps the tracking issue actionable; a miss or a newer same-family id in a CLI fallback list is only a hint, because confirming it needs the CLI's own catalog, so it appears under "Needs a human check (not actionable)" and does not count as drift. npm release versions of the CLIs are included as context. The workflow keeps one tracking issue (label `static-model-freshness`) up to date. Catalogs that need auth (Claude OAuth `/v1/models`, the Copilot SDK, the Codex app server, Kiro, agy, omp, goose, bob) are not compared; the CLIs are probed live at runtime instead.
 
 ### Model pinning and auto-switching
 
@@ -1222,6 +1222,8 @@ Every agent has a **queue category** (`queue_effect`) describing what it does to
 | `gates` — reviews or checks work | reviewer, final-review, supervisor |
 
 These are the same classes as in [Queue-effect classes, Drain mode and the auto-balancer](#queue-effect-classes-drain-mode-and-the-auto-balancer). The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `effect` (`unknown` when uncategorised), and Drain mode and the auto-balancer act on that same value.
+
+The class also decides what a contributor relay holding the role is handed. A relay whose role is `produces` and has no work lane (for example `redteam` or `strategist`; see the lane column in [clanker-hive-agent-roles.md](clanker-hive-agent-roles.md)) is never given issue or pull request fix work, pulled or pushed: its turns come from its own cadence, so a request for work is answered at once with `task_unavailable`, reason `agent_role_no_work_lane` and a message beginning "nothing due". To let such a role take fix work, set `agents.<name>.queue_effect: resolves`; it is then no longer a producer and is offered fixes like any other relay ([#26207](https://github.com/hivecommons/hive/issues/26207)). Such a relay is idle in the coverage sense: after the two-minute window described under `contributor_first` below it stops covering its role, so its presence alone never withholds the resident agent's kicks. A role that is not a producer but still gets `agent_role_no_work_lane` — the selector refuses a lane to any role whose work is not issues, for example `ci-maintainer` — is answered by that refusal instead and counts as idle the same way.
 
 A mode can then set cadences for a whole category in one line with `policies`:
 
@@ -2175,13 +2177,26 @@ A relay counts as covering the role only when all of these hold:
 - it is not idle on an empty queue: a relay holding no task whose every
   request for work has been answered `no_matching_work` (or `repo_unmintable`,
   the same answer when the hub had to skip a repository it cannot get a token
-  for) for two minutes is connected but working nothing, so it stops covering.
-  An idle relay asks again about every 30 seconds, so one empty answer between
-  two tasks never drops it. A task or a fix-pr task handed to the relay ends
-  the idle stretch at once. An `app_not_installed` answer (the GitHub App is
-  missing on the hub) does not count as idle: it is a hub configuration state
-  an operator has to fix, not an empty queue, so the relay keeps covering
-  until the App is installed.
+  for, or `agent_role_no_work_lane`, the answer for any role the selector will
+  never hand work over `ready`: a producer role with no work lane, answered
+  "nothing due" before the selection lock, and every other role the selector
+  refuses a lane, for example `ci-maintainer`, whose work is pull requests
+  served by `GET /api/contribute/role-work` rather than issues) for two
+  minutes is
+  connected but working nothing, so it stops covering. An idle relay asks
+  again about every 30 seconds, so one empty answer between two tasks never
+  drops it. A task or a fix-pr task handed to the relay ends the idle stretch
+  at once. An `app_not_installed` answer (the GitHub App is missing on the
+  hub) does not count as idle: it is a hub configuration state an operator
+  has to fix, not an empty queue, so the relay keeps covering until the App
+  is installed. An `agent_role_no_work_lane` relay never gets that ending —
+  the selector will not answer its `ready` with work for as long as it stays
+  connected — which is exactly why it stops covering after the window instead
+  of keeping a `contributor_first` lane's resident agent withheld forever
+  ([#26207](https://github.com/hivecommons/hive/issues/26207)). Before
+  [#26207](https://github.com/hivecommons/hive/issues/26207) only
+  `no_matching_work`-shaped answers ended coverage, so such a relay counted
+  as covering its role indefinitely.
 
 A relay that is busy on a task still counts, including one holding its
 tier's `max_concurrent` tasks.

@@ -2348,6 +2348,25 @@ proof, merge, discard and ejection is one `merge train stack` log line with the
 base's running totals: `rounds` (CI cycles), `merged`, `refs_built`,
 `refs_wasted`, `ejected` and `heads_pushed`, which counts branch updates the
 hive made to a stacked pull request and must stay 0.
+
+The same numbers are on the dashboard, so following a stack needs no log
+([#26342](https://github.com/hivecommons/hive/issues/26342)). The Activity
+Monitor's **Merge queue** popover carries one block per base with a stack:
+each ref being tested with its member and what its checks say, the
+repository's required checks, and the base's totals — members merged per CI
+cycle, refs built, refs wasted, members ejected, and heads pushed to stacked
+pull requests. The totals name the two numbers to compare with the
+one-at-a-time refresh: merges per CI cycle (1 there) and heads per merged
+pull request (at least one refresh head there; 0 here, and it must stay 0).
+A base whose repository turned the setting off keeps its block with its
+totals until the ledger is empty, marked `stacking off`.
+
+The eight settings are on **Settings → Auto-merge → Merge train**: the
+per-repository opt-in with its required checks and depth, the hive-wide
+depth, the stacks per repository, the one re-run of a failed ref, the proof
+timeout and the read interval. A repository left on with no check named is
+refused on save, exactly as hive.yaml is refused at load.
+
 ### Merge trains seen early: every open head compared
 
 The merge train above starts at the merge queue: a pull request has a place
@@ -2523,6 +2542,103 @@ drawing of these fields is
 from trial merges is described below
 ([#26264](https://github.com/hivecommons/hive/issues/26264)).
 
+### The train pull request: one pull request lands a train
+
+`auto_merge.train_pull_request`
+([#26268](https://github.com/hivecommons/hive/issues/26268)) is the other
+landing path of the hybrid merge queue, for a base that has no usable native
+merge queue: where the native queue tests stacked entries in merge groups,
+the train pull request tests them as what they are — one pull request. Off
+by default and opt-in per repository and base.
+
+**What it does.** When the front of a train on a served base reaches the
+merge point (every lane gate passed), the hive builds one throwaway branch,
+`hive-train-pr/<base>/<front>`, by merging the members' **exact heads**
+onto the current base tip in train order — through GitHub's own
+"Merge a branch" endpoint, so the hive needs no local mirror of the
+repository — and opens **one** pull request from that branch. The batch is
+the train's first `batch_size` ready members (default 5, capped at 8); a
+train of one gains nothing and merges the ordinary way. The pull request
+passes through the base's own required checks and review rules like any
+other, and the hive merges it with a merge commit, pinned to its head.
+Every member's head commit is then an ancestor of the base, so GitHub
+marks every member's pull request merged. No member branch gets a new
+head: the current-base refresh a behind member would otherwise pay is the
+merge the train branch already made, and it is tested on exactly the tree
+the base will have. One CI cycle lands `k` members instead of one.
+
+**No repository CI change is needed.** The train branch is an ordinary
+branch and the train pull request an ordinary pull request: the base's own
+`pull_request`-triggered workflows report their checks on it. A repository
+whose workflows also need to run on the branch itself can add
+`hive-train-pr/**` to their `push` triggers, but nothing requires it.
+
+**What the hive checks itself.** GitHub evaluates only the train pull
+request, so the hive verifies every member's per-head policy before the
+build and again before the merge: open, not a draft, no hold label, no
+open change request, its head unchanged, and its own required checks
+green. A member that fails any of these leaves the batch and the train
+pull request is rebuilt without it.
+
+**While it is open.** One train pull request per base, whatever train
+built it: any other merge on the base would void the proof, so every pull
+request that reaches the merge point on the base parks instead, with the
+lane reason `train-pr:open#<n>` (stage 100, the same merge-queue wait a
+native-queue entry gets) naming the pull request that lands it. A behind
+member of the batch skips its current-base refresh: the train branch
+merges it onto the tip itself. The session survives a restart — the
+marker comment in the pull request's body is the ledger, and a restarted
+hive adopts the open pull request back from GitHub.
+
+**Failures.**
+
+- A required check red on the combined tree: the batch is **bisected** —
+  halved, rebuilt and retested, about log2(k) builds per broken batch —
+  until one member fails alone. That member leaves the train with
+  `required-check-failing:<check>` and is not tested again at the same
+  head; the rest re-form. After `max_builds` (default 8) builds the train
+  gives the base back to the one-front-at-a-time drain for an hour.
+- An outside merge that moves the base voids the proof; the train pull
+  request is closed and rebuilt from the new tip.
+- A member that conflicts with the combined tree (two members changing
+  the same lines, both clean against the base alone) leaves the batch;
+  the members ahead of it land and the train re-plans it.
+- Checks that never finish within `proof_ttl` (default 90m) close the
+  train pull request and give the base to the ordinary drain for six
+  hours.
+- A merge GitHub refuses for a missing approving review parks the members
+  at `merge-refused:review-required` (085): a person approves the train
+  pull request itself, and the landing proceeds.
+
+**Where it does not run.** The native merge queue wins wherever
+`auto_merge.native_merge_queue` serves the base; a base GitHub refuses
+direct merges on as merge-queue-only is not served; a repository that
+does not allow merge commits cannot land one (GitHub would not mark the
+members merged) and is not served. Per-member DCO and changelog policy is
+the hive's to check (above), but the base's own checks must also be able
+to pass a combined pull request: a repository whose required checks are
+bound to a pull request's own number or author (a number-bound changelog
+guard, a DCO gate that does not exclude the App's merge commits) cannot
+use the train pull request. Setting `auto_merge.train_pull_request` off
+restores the one-front-at-a-time drain; an open train pull request is
+left for a person or closes when its checks fail.
+
+**Cost.** One CI run per batch when green (`ceil(N/k)` for a train of N),
+plus about log2(k) per broken batch; one pull request and one merge
+commit per batch on the base; no new head on any member branch. While a
+train pull request is open the base's other pull requests wait (any
+landing would void the proof), exactly as they wait behind a front today.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `auto_merge.train_pull_request.enabled` | `false` | Turns the train pull request on. |
+| `auto_merge.train_pull_request.repos` | unset (every watched repo once enabled) | `owner/repo` allow-list, matched case-insensitively. |
+| `auto_merge.train_pull_request.bases` | unset (all served bases of allowed repos) | Exact `owner/repo#base` allow-list; branch names are case-sensitive. |
+| `auto_merge.train_pull_request.batch_size` | `5` | Members one train pull request carries (2–8). |
+| `auto_merge.train_pull_request.max_builds` | `8` | Builds (bisection included) one train may spend before the base drains one front at a time. |
+| `auto_merge.train_pull_request.proof_ttl` | `90m` | How long a train pull request may wait for its checks. |
+| `auto_merge.train_pull_request.check_every` | `3m` | How often an open train pull request is re-read. |
+
 ### Outside merge trains first
 
 Every merge into a base can make the members of a merge train stale again,
@@ -2576,9 +2692,18 @@ that same lane, so they follow it too. The rule is one function, `github.DecideM
 `github.ArrangeMergeTrainHandout`, fed by the facts the stage-tracker build leaves
 in memory; a hand-out point that has no facts younger than ten minutes (or than
 two tracker cache lifetimes, `dashboard.stage_tracker.cache_ttl_s`, when that
-is longer) hands out as before. It does not yet order the hive's own fixer, the fix queue's
-stored order, or the branch-update and merge slot
-([#26258](https://github.com/hivecommons/hive/issues/26258)).
+is longer) hands out as before. It does not yet order the fix queue's stored
+order, or the branch-update and merge slot
+([#26258](https://github.com/hivecommons/hive/issues/26258)). The hive's own
+fixer and the contributor nudge (the fix queue's entry point) follow the rule
+too ([#26289](https://github.com/hivecommons/hive/pull/26289)): they read the
+member's seat from the stage record instead of the tracker's facts, so a
+waiting member whose only problem is its base gets no fixer rebase and no fix
+task, a rebase the train itself requested still dispatches, and the same
+`train_member_max_wait_minutes` bound releases a seat that waited too long.
+The priority exemption is the lane's: the engine's paths cannot see stars or
+end-user issues, so a priority member's rebase waits for its front, a worker
+the lane hands it to, or the max-wait release.
 
 **Seeing it.** A train member's row carries `head_overlap.handout` with the
 reason and the line "merge train · worked after 3 pull requests outside
@@ -3092,7 +3217,14 @@ A PR merges through this tier only when all of the following hold:
   ever asked, so a head with no verdict skips with
   `contributor-lane:review-off` instead and parks at
   `085-needs-decision`: a person merges it, or the owner turns the swarm on
-  or `require_reviewer_verdict` off. A `requires_human` verdict a
+  or `require_reviewer_verdict` off. The pair is a configuration
+  contradiction, so the hive reports it on its own dashboard as a config
+  error (alert `config-review-verdict-without-dispatch`) at boot, after
+  every `hive.yaml` reload and after every config save, naming both
+  settings and the fix; the held rows read "waiting for a review that is
+  switched off" with the same fix, and the review-stall fleet report keeps
+  firing until the pair is resolved. Neither setting is changed for the
+  owner (hivecommons/hive#25484). A `requires_human` verdict a
   trusted merger answered on the head clears this gate; on a PR no diff
   fence trips, the lane itself records a trusted merger's typed
   `/hive decision approve` posted after the head as that answer (the same

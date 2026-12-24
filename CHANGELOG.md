@@ -11,6 +11,82 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.399.0)
+
+### Added
+
+- **A spoke can now declare a charter — a one-line scope statement — and the hub's fleet view shows it with its source** ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 1). A hive owner sets `project.charter` in `hive.yaml` (one plain-text line, at most 200 characters, no markup or links); the spoke reports it on every heartbeat and `GET /api/registry` serves `charter` (the effective value), `charterSource` (`spoke` or `hub`), `charterSpoke` and `charterOverride`, so a repo-claim overlap between two spokes can be read against both charters instead of appearing as a bare collision. A hub operator can re-scope or retire a spoke's charter fleet-side without a spoke redeploy (`PUT`/`DELETE /api/saas/hives/{id}/charter`, admin-only, provenance recorded); the override survives every heartbeat, and the fleet table marks a hub-sourced charter with a `(hub override)` label.
+- Activity Monitor: the lit *PR in progress* chevron now shows whether anybody is on the item. A filled dot means a clanker, the hive or a person is working on it now; a struck hollow ring means nobody is. The hover says who, or why not and for how long: *No one is working on this. Last push 27h ago.*, or *Held by sam (clanker) for 35h with no push.* A worker that has moved nothing for 2 hours counts as idle. Works in the Simple and the Detailed view. The tracker payload carries the answer as `work`, and `consistency.by_rule` counts the non-draft rows nobody is on ([#26615](https://github.com/hivecommons/hive/issues/26615)).
+
+### Changed
+
+- The Betty audio RFC's open Q2 (where smart-turn runs) is decided and recorded: end-of-turn detection runs in the desktop companion behind its off-by-default `smart_turn` toggle, nothing is added for Discord until consented real speech has been scored, and the merged sidecar stays undeployed tooling ([#21411](https://github.com/hivecommons/hive/issues/21411)).
+
+### Fixed
+
+- A hive whose contributor lane requires a reviewer verdict (`auto_merge.contributor_lane.require_reviewer_verdict`) while review dispatch is off (`review.require_approval: false`) now shows a configuration error on its own dashboard at boot, on reload and on every config save, naming both settings and the one-line fix, and its held PR rows read "waiting for a review that is switched off" instead of ordinary review wait; neither setting is changed for the owner ([#25484](https://github.com/hivecommons/hive/issues/25484)).
+- Relays are no longer closed for a missed pong while they wait for work ([#26207](https://github.com/hivecommons/hive/issues/26207)): the hub ran task selection on the goroutine that reads each relay's socket, so a `ready` waiting behind the rest of the fleet left that relay's pongs unread and the heartbeat loop closed it at 90 seconds. Liveness frames are now read independently of the other frames, which a per-connection worker handles in order; a repeated `ready` is coalesced, a closed connection's pending request is dropped instead of being selected for, a fix the hub pushes stays queued for a relay that is still connected instead of being booked to a socket nobody reads, a second `auth_response` on an already authenticated socket is ignored, and the verification-note check behind the candidate scan is made once per claim and reused for a minute instead of once per candidate per relay. A relay whose role produces work on its own cadence and has no work lane (for example `redteam`) is answered at once with nothing due and is no longer handed fix-queue work — set `agents.<name>.queue_effect: resolves` to let such a role take fixes — and it stops covering its role after the usual two-minute idle window, as now does every `agent_role_no_work_lane` answer, including the selector's own no-lane refusal to roles such as `ci-maintainer`, which previously kept covering indefinitely.
+- Let hive decide on a Needs decision issue with no parking label (an `issue_churn` or `hive/partially-addressed` hold) now records the owner's direction and applies `approved-direction` instead of only commenting, and a standing direction releases the scanner lane's partially-addressed hold and the hive agents' churn hold for pull requests opened before it.
+
+## 2026-12-24 (v6.398.0)
+
+### Added
+
+- The merge train tested as a stack is now set on the dashboard (Settings → Auto-merge → Merge train: per-repository opt-in with required checks and depth, stack depth, stacks per repository, one re-run, proof timeout, read interval) and its per-base state and running totals — refs being tested with their members and checks, members merged per CI cycle, refs built, refs wasted, members ejected, heads pushed to stacked pull requests — are on the Activity Monitor's Merge queue popover beside the one-at-a-time numbers, so following a stack no longer needs the log (#26342).
+- Added the outside-event form of the blocked-on marker, `<!-- hive:blocked-on kind=outside-event reason="<one line>" recheck="<RFC3339>" -->`: an issue that waits on something nobody in the project can bring about (a first usage report, an upstream change, a date) now reads "Waiting on an outside event", is nobody's turn, is never offered to agents and is re-triaged on the marker's recheck date, instead of showing as blocked on an owner action ([#26504](https://github.com/hivecommons/hive/issues/26504)).
+
+### Fixed
+
+- Activity Monitor: while a live holder works a `stage/070-fixing` or `stage/072-returned-to-contributor` PR, the **Remediating** chevron now wears the worker's face and name instead of the PR author's — the avatar beside the PR number stays the author's, a recorded claim is not overwritten, a row nobody holds is unchanged, and a row that still needs a person keeps that person as its human ask's owner ([#25986](https://github.com/hivecommons/hive/issues/25986)).
+- Claim scans that fail because the hive has no route to GitHub (`no route to host`, `network is unreachable`) now log once per repo at Info as transient instead of repeating a Warn every tick and filing `pr-claim scan failed for repo` as an `unclassified_error_repeated` self-report, and the same failures now count toward the "GitHub is unreachable" status with classification `no_route` (#26568).
+- The issue stage pass no longer removes a `stage/045-needs-decision` park that was placed after the pass read the issue. Before, a pass that had read the issue just before a worker parked it for a maintainer's decision replaced the park with the stage it derived from the older labels, so the question left the decide band with nobody having answered it ([#26577](https://github.com/hivecommons/hive/issues/26577)).
+
+## 2026-12-24 (v6.397.0)
+
+### Added
+
+- The published `hive-contributor` image is now the Agent Substrate sandbox image: it carries `crux substrate-bridge` and a `dev`-writable `/workspace`, and `src/deploy/substrate.md` shows how to pin its digest as `sandbox.substrate.image` (hivecommons/hive#26155).
+
+## 2026-12-24 (v6.396.0)
+
+### Added
+
+- Added `auto_merge.train_pull_request` (off by default, opt-in per repository and base): on a base with no usable native merge queue, a merge train's ready members land as one pull request — a branch merging their exact heads onto the base tip, tested once, merged with a merge commit so GitHub marks every member merged — with bisection of a failed batch, no new head on any member branch and no repository CI change needed (hivecommons/hive#26268).
+- A relay worker's `gh pr create` now asks the hive for permission for its task's issue before opening: the hub answers from the claim it holds (yes only while that worker's claim is live, and once per issue, with a stale grant superseded once the ledger names a new live claim holder), preemption of a covered issue spares the granted session instead of every session of the PR author's login, and the sidecar runtime's pull-request create call carries the agent so the per-repo open-PRs gate can compare it with the hive's own records. The ask directory is validated on both ends — a real directory owned by the relay's user with mode 700, answers written exclusive-create — so a pre-created `/tmp` directory cannot forge or deny an answer (hivecommons/hive#26375).
+
+### Fixed
+
+- `GET /api/health` and `GET /api/health/deep`, which need no sign-in, no longer give the absolute path of a busy or replaced state lock file or the raw error text of a failed lock replacement: each lock is named by its file name with a `reason` of `busy`, `replace_failed` or `replaced`, and the error text stays in the health summary behind the header pill ([#26437](https://github.com/hivecommons/hive/issues/26437)).
+- A contributor claim kept alive only by its holder's presence (connection live, task current, lease renewing on `task_progress`) is now released after `governor.claims.no_evidence_release_s` (default 2h) with no pull request behind it, its task revoked and the item cooled down for that worker; issues labelled `hive/partially-addressed` are no longer offered as contributor work (the row already renders them as trackers), and the Activity Monitor no longer draws a merge-train header with zero members on the page ([#26491](https://github.com/hivecommons/hive/issues/26491)).
+- The crash detector no longer restarts an agent mid-turn even when the pane shows no CLI marker at all: a pane that is still producing output, or that has a kicked turn running as its foreground process, is no longer read as a bare shell, closing the marker-gap class of mid-turn restarts beyond the headless running marker (#26528).
+- The transport's own WARN while the GitHub API core budget sits below `github.api_critical` ("only enumeration may spend until the reset", one per caller per minute until the reset) is now treated as a benign rate-limit stand-down in the fleet-report feed, so a budget episode no longer self-reports `unclassified_error_repeated` for it; the WARN stays in local logs and every caller retries on its next tick ([#26600](https://github.com/hivecommons/hive/issues/26600)).
+
+## 2026-12-24 (v6.395.1)
+
+### Fixed
+
+- The operator line-status table in `src/docs/roadmap.md` matches the release configuration again after the v6 re-cut (it still told operators `stable` followed v5, that v4 had a future EOL window, and that v6 published `edge`), and a new default-branch CI check now asserts both roadmap tables against `.github/release-lines.yml` and docker.yml's channel rows, so the next release-line cut that forgets the docs fails red instead of shipping stale guidance ([#26017](https://github.com/hivecommons/hive/issues/26017)).
+
+## 2026-12-23 (v6.395.0)
+
+### Added
+
+- ntfy escalation notifications now carry a button that opens the pull request or dashboard page where you act, and agent-pause and budget pages link to the dashboard when its public address is configured ([#26030](https://github.com/hivecommons/hive/issues/26030)).
+
+### Fixed
+
+- Spoke-managed release-channel upgrades now roll onto the target's immutable per-SHA image instead of the moving channel tag ([#26212](https://github.com/hivecommons/hive/issues/26212)). A roll on `:candidate` re-resolved the tag on every kubelet retry, so when CI republished the tag faster than the ~6-minute image pull, a container-start timeout sent the pod back to a full re-pull of a different digest and the rollout never converged — four outages on one spoke in 24h, two livelocked 50-70 minutes. Pinning the roll keeps every retry on the same manifest (cached layers, cheap start retries), converges the rollout regardless of tag churn, and stays one roll per upgrade: the hub leaves the pin alone until the next upgrade patches SHA → SHA.
+
+## 2026-12-23 (v6.394.0)
+
+### Added
+
+- The dashboard now raises a `reviewer-lane-waiting` system alert when PR heads the review planner counts as starved wait for a free reviewer and the lane cannot grow on its own — a fixed pool, or an autoscaled lane at its `max`. The banner names how many PRs have waited and for how long, and the exact remedy: `agents.<reviewer>.replicas` or `review.reviewers.autoscale` for a fixed pool, `review.reviewers.autoscale.max` at the ceiling ([#26493](https://github.com/hivecommons/hive/issues/26493)). Hours-long review queues on a single-reviewer hive used to surface only as Info lines in spoke logs, so an operator measured a five-hour queue by hand and filed a bug to ask whether a second reviewer lane was even possible; the scaling knobs existed all along, and the banner now puts that answer on the dashboard at the moment they are needed.
+
+### Changed
+
+- **Merge train order reads priority items** ([#26438](https://github.com/hivecommons/hive/issues/26438)). Among the ready pull requests waiting on a base, one that is a priority item under `hub.priority_items` (starred by a user whose role counts, carrying a high-priority label, or closing an open issue that is itself a priority item) now takes the refresh slot, a stack seat and a stranded-queue turn before an ordinary one. Before, the merge train gave every pull request the same class and ordered by age alone, so a pull request the hive handed out first still merged last. With `hub.priority_items.enabled: false` the order is unchanged. The train has no `ordinary_after` guard yet.
+
 ## 2026-12-23 (v6.393.0)
 
 ### Added

@@ -16,7 +16,7 @@ Registry (**GHCR**).
 
 **Choose `stable` for the conservative starting route.** Then
 [switch as the owner](#switching-a-hive-to-a-channel), check the
-[version pill](#the-version-pill-stable-v5), and follow the
+[version pill](#the-version-pill-stable-v6), and follow the
 [update timeline](#what-happens-to-your-hive-after-stable-moves).
 Changing channels is **not** a digest-verified rollback; use the
 [rollback runbook](release-rollback.md) when you need one specific prior build.
@@ -87,11 +87,11 @@ Because a channel tag is a moving (mutable) tag, a channel-tracking hive is auto
 
 </details>
 
-## The version pill: `stable (v5)`
+## The version pill: `stable (v6)`
 
 A channel is a moving pointer, so the dashboard shows what it currently points at. The pill on a channel-tracking hive reads, for example:
 
-- `stable (v5)` — the channel currently resolves to a build of branch `v5`;
+- `stable (v6)` — the channel currently resolves to a build of branch `v6`;
 - `stable (49e53e6)` — the channel resolves to a digest the hub could not attribute to a tracked branch (short digest shown);
 - `stable (?)` — the channel tag could not be resolved on GHCR at all.
 
