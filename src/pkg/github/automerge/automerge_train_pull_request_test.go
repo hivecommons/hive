@@ -828,6 +828,7 @@ func TestTrainPRSiblingsPassReconcilesAnOpenSession(t *testing.T) {
 		t.Fatal("no session after the build")
 	}
 	s.LastRead = s.LastRead.Add(-2 * c.trainPRPolicy().checkEvery())
+	c.trainPRSetSession(trainPRSessionKey("acme", "widget", "main"), s)
 
 	if !c.mergeTrainParksSibling(trainPRContext(plan, 11), plan, sibling) {
 		t.Fatal("the sibling must still park")
