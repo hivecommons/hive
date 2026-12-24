@@ -132,6 +132,7 @@ func (st *slowStartState) observeColdStartLocked(now time.Time, req *http.Reques
 		return
 	}
 	st.cautiousUntil = until
+	st.cautionKind = pacingReasonColdStart
 	slog.Warn("github cold-start pacing engaged: the remaining core budget is below the window's share",
 		"remaining", ev.Remaining, "limit", ev.Limit, "reserve", reserve,
 		"reset_in", ev.Reset.Sub(now).Round(time.Second), "until", until, "path", req.URL.Path)
