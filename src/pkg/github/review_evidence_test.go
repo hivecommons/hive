@@ -30,6 +30,13 @@ type evidencePRFixture struct {
 	head   string
 	status int
 	gets   int
+	// files is the raw JSON the changed-file listing serves for the PR
+	// (GET /repos/o/r/pulls/7/files); empty serves an empty list. Used by
+	// the checked-ruling audit tests.
+	files string
+	// filesStatus, when non-zero, makes that listing fail, so the audit
+	// sees an incomplete changed-file list.
+	filesStatus int
 }
 
 func (f *evidencePRFixture) fetches() int {
@@ -43,22 +50,39 @@ func newEvidencePRServer(t *testing.T, f *evidencePRFixture) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if r.Method != http.MethodGet || r.URL.Path != "/repos/o/r/pulls/7" {
+		if r.Method != http.MethodGet {
 			t.Logf("unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		f.gets++
-		if f.status != 0 {
-			w.WriteHeader(f.status)
-			return
+		switch r.URL.Path {
+		case "/repos/o/r/pulls/7":
+			f.gets++
+			if f.status != 0 {
+				w.WriteHeader(f.status)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number": 7,
+				"user":   map[string]any{"login": "alice", "type": "User"},
+				"base":   map[string]any{"sha": "base000"},
+				"head":   map[string]any{"sha": f.head},
+			})
+		case "/repos/o/r/pulls/7/files":
+			if f.filesStatus != 0 {
+				w.WriteHeader(f.filesStatus)
+				return
+			}
+			body := f.files
+			if body == "" {
+				body = "[]"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		default:
+			t.Logf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"number": 7,
-			"user":   map[string]any{"login": "alice", "type": "User"},
-			"base":   map[string]any{"sha": "base000"},
-			"head":   map[string]any{"sha": f.head},
-		})
 	}))
 	t.Cleanup(srv.Close)
 	return srv
