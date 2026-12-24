@@ -3424,7 +3424,8 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	if !spokeUpgradesPausedNow && !digestPinnedNow && switchTag == "" && saasHive != nil && isReleaseChannel(saasHive.TrackedChannel) &&
 		!payload.Upgrading && payload.ImageRef != "" && !pinnedToSentTarget &&
-		imageTagOf(sanitizeImageRef(payload.ImageRef)) != saasHive.TrackedChannel {
+		imageTagOf(sanitizeImageRef(payload.ImageRef)) != saasHive.TrackedChannel &&
+		!s.switchSettledByDigest(payload.HiveID, saasHive.TrackedChannel, payload.ImageDigest, time.Now()) {
 		switchTag = saasHive.TrackedChannel
 		s.mu.Lock()
 		s.heartbeatSwitchTag[payload.HiveID] = switchTag
@@ -3454,12 +3455,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		// today's completion behaviour exactly. Reads the resolved channel
 		// cache (peekChannelTargets), never a fresh GHCR round-trip: the
 		// heartbeat path must not block on a registry.
-		switchDigestDone := false
-		if payload.ImageDigest != "" && isReleaseChannel(switchTag) && s.switchInstructionSent(payload.HiveID, switchTag) {
-			if d := channelTargetDigest(switchTag); d != "" && d == payload.ImageDigest {
-				switchDigestDone = true
-			}
-		}
+		switchDigestDone := s.switchSettledByDigest(payload.HiveID, switchTag, payload.ImageDigest, time.Now())
 		// git_branch is completion evidence ONLY for a spoke too old to report
 		// its image ref. A release-channel image is built from a branch, so a
 		// :stable spoke reports git_branch "v4" while its Deployment still
@@ -3471,10 +3467,10 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		if switchDone || switchDigestDone || legacyBranchDone {
 			s.mu.Lock()
 			delete(s.heartbeatSwitchTag, payload.HiveID)
-			// A digest-only settle leaves the reported tag lagging the
-			// channel, so the re-arm guard fires again next beat. Keep the
-			// sent record so switchRecentlySent throttles that re-delivery;
-			// it is dropped once the reported tag converges (below).
+			// A digest-only settle leaves the reported tag behind. Keep the
+			// sent record: it stops the re-arm until switchResendInterval has
+			// passed, and then the tag is sent again. It is dropped once the
+			// reported tag converges (above).
 			if switchDone || legacyBranchDone {
 				delete(s.heartbeatSwitchSent, payload.HiveID)
 			}

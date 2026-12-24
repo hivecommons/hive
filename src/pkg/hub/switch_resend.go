@@ -52,3 +52,18 @@ func (s *HubServer) switchInstructionSent(hiveID, tag string) bool {
 	s.mu.RUnlock()
 	return ok && sent.Tag == tag
 }
+
+// switchSettledByDigest reports whether the digest hiveID runs settles its
+// switch to the release channel tag: the instruction was sent within
+// switchResendInterval and the digest is the one the channel resolves to. After
+// the interval a digest match no longer settles it. A spoke that still reports
+// its old tag by then did not apply the switch, so the tag is sent again.
+func (s *HubServer) switchSettledByDigest(hiveID, tag, digest string, now time.Time) bool {
+	if digest == "" || !isReleaseChannel(tag) {
+		return false
+	}
+	if _, recent := s.switchRecentlySent(hiveID, tag, now); !recent {
+		return false
+	}
+	return channelTargetDigest(tag) == digest
+}
