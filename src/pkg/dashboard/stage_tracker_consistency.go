@@ -89,7 +89,7 @@ const unparkedIssueApproval = "go with the recommendation"
 
 // simpleReviewOwed are the review states in which a reviewer still owes this
 // head a verdict.
-var simpleReviewOwed = []string{"unassigned", "assigned", "reviewing", "adjudicating", "waiting_ci", "not_started"}
+var simpleReviewOwed = []string{"unassigned", "assigned", "reviewing", "adjudicating", "waiting_ci", reviewStateNotStarted}
 
 // simpleCodeWorked are the code states in which a worker is on this head;
 // simpleCodePushed those in which its fix has landed.
@@ -193,20 +193,27 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 }
 
 // stageTrackerRidePR gives an issue the state of its covering pull request:
-// one that needs a decision first, then the furthest along. A hold on the
-// issue itself holds the row, and a PR drawn under another issue is decided
-// on that issue's row. It also copies each listed PR's `work` to its nested
-// mirror, and the lead PR's to the issue.
+// one drawn on this row before one drawn under another issue, then one that
+// needs a decision, then the furthest along. A hold on the issue itself holds
+// the row, a PR drawn under another issue is decided on that issue's row, and
+// a PR the issue is only blocked on is not its work: the issue stays blocked.
+// It also copies each listed PR's `work` to its nested mirror, and the lead
+// PR's to the issue.
 func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrackerItem) {
 	order := []string{simpleStageMerge, simpleStageReview, simpleStageCI, simpleStagePR}
 	var lead *StageTrackerSimple
 	var leadWork *StageTrackerWork
+	leadOwn := false
 	for i := range it.LinkedPRs {
 		if row := listed(it.LinkedPRs[i].Number); row != nil {
 			it.LinkedPRs[i].Work = row.Work
 		}
 		lp := it.LinkedPRs[i]
 		if !stageTrackerHumanGateOpenLinkedPR(lp) {
+			continue
+		}
+		own := lp.DrawnUnder == 0 || lp.DrawnUnder == it.Number
+		if !own && it.BlockedOnPR != nil && it.BlockedOnPR.Number == lp.Number {
 			continue
 		}
 		pr := StageTrackerItem{Repo: it.Repo, Number: lp.Number, Kind: "pr", Stage: lp.Stage, Head: lp.Head, Modifiers: lp.Modifiers,
@@ -219,12 +226,21 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 			state, _ = stageTrackerResolveRow(pr)
 		}
 		state.PR = lp.Number
-		if lp.DrawnUnder > 0 && lp.DrawnUnder != it.Number {
+		if !own {
 			state.NeedsDecision = false
 		}
-		if lead == nil || (state.NeedsDecision && !lead.NeedsDecision) ||
-			(state.NeedsDecision == lead.NeedsDecision && slices.Index(order, state.Stage) < slices.Index(order, lead.Stage)) {
-			lead, leadWork = &state, lp.Work
+		better := lead == nil
+		switch {
+		case better:
+		case own != leadOwn:
+			better = own
+		case state.NeedsDecision != lead.NeedsDecision:
+			better = state.NeedsDecision
+		default:
+			better = slices.Index(order, state.Stage) < slices.Index(order, lead.Stage)
+		}
+		if better {
+			lead, leadOwn, leadWork = &state, own, lp.Work
 		}
 	}
 	if lead == nil {
@@ -335,6 +351,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	stranded := parked || pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
 	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
 
+	// Parked on a person before any review began: no reviewer is coming until
+	// the person answers, so the answer is what is owed, not a review.
+	parkedBeforeReview := pr && stage == trackerNumberNeedsDecision && review.State == reviewStateNotStarted && flight == "" && slices.Contains(reasons, gateReasonDecision)
+
 	terminal := stage >= stageTrackerHumanGateTerminal || slices.Contains(it.Modifiers, "merged")
 	out := StageTrackerSimple{Stage: simpleStageFor(stage, pr)}
 	// ready: no machine step is ahead of a person's answer.
@@ -361,7 +381,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Stage, out.Fact = simpleStagePR, simpleFactDraft
 	case pr && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI || flight == midFlightKindHead):
 		out.Stage, out.Fact = simpleStageCI, simpleCount(ci.ChecksPassed, ci.ChecksTotal)
-	case pr && !parked && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
+	case pr && !parked && !parkedBeforeReview && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
 		out.Stage, out.Fact = simpleStageReview, simpleCount(review.PerspectivesDone, review.PerspectivesTotal)
 	case pr:
 		ready = true

@@ -24,7 +24,6 @@ const src = [
   'const _stageTracker = { stages: [{ number: 85, short: "Merge gate" }, { number: 100, short: "Merged" }] };',
   'function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }',
   'function agentNowClockTime(ms) { return new Date(ms).toISOString().slice(11, 16); }',
-  'function stageTrackerDecisionTarget(item) { return item && item.parked ? item : null; }',
   pick(/function stageTrackerStageWord\(n\) \{[\s\S]*?\n    \}\n/, 'stageTrackerStageWord'),
   pick(/const STAGE_TRACKER_ADOPT_LABEL = [^\n]*\n/, 'STAGE_TRACKER_ADOPT_LABEL'),
   pick(/const STAGE_TRACKER_ACTED_LABELS = \{[\s\S]*?\n    \};\n/, 'STAGE_TRACKER_ACTED_LABELS'),
@@ -59,13 +58,14 @@ function row(over) {
 }
 
 test('no recorded action: no badge, acted filters exclude, awaiting includes parked rows', () => {
-  const bare = { repo: 'r', number: 1, kind: 'pr', stage: 85, parked: true };
+  const bare = { repo: 'r', number: 1, kind: 'pr', stage: 85, simple: { stage: 'Review', needs_decision: true } };
   assert.strictEqual(api.badge(bare, NOW), '');
   assert.strictEqual(api.matches(bare, 'any', NOW), true);
   assert.strictEqual(api.matches(bare, 'acted', NOW), false);
   assert.strictEqual(api.matches(bare, 'stuck', NOW), false);
   assert.strictEqual(api.matches(bare, 'awaiting', NOW), true);
   assert.strictEqual(api.matches({ repo: 'r', number: 2, kind: 'pr', stage: 30 }, 'awaiting', NOW), false);
+  assert.strictEqual(api.matches({ repo: 'r', number: 3, kind: 'pr', stage: 85, parked: true, simple: { stage: 'PR in progress', needs_decision: false } }, 'awaiting', NOW), false, 'parked at 085, but the row says a fix is owed first');
 });
 
 test('fresh action: history badge (clock + arrow, count 1) with an in-app tooltip, no native title', () => {
@@ -103,6 +103,7 @@ test('addressed: stage moved on, badge stays green, tooltip says addressed — n
 test('stuck: server-derived or aged client-side past the window → amber, "requested … still at …; hive says"', () => {
   const server = row({ last_operator_action: act({ state: 'stuck', at: new Date(NOW - 42 * 60000).toISOString() }) });
   assert.match(api.badge(server, NOW), /ham-acted-stuck/);
+  assert.strictEqual(api.matches(Object.assign({}, server, { simple: { stage: 'Review', needs_decision: true } }), 'awaiting', NOW), true, 'the answer went nowhere and the row asks again');
   assert.strictEqual(api.tip(server, NOW).split('\n')[0], 'Still at Merge gate 42 min after you asked — hive says: waiting on merge gate.');
   assert.strictEqual(api.matches(server, 'stuck', NOW), true);
   // Still `waiting` in the payload but older than the window by now.
@@ -116,7 +117,7 @@ test('pending and failed states', () => {
   assert.match(api.badge(pending, NOW), /ham-acted-pending config-info"[^>]*><svg class="ham-ico ham-history-ico"/);
   assert.doesNotMatch(api.badge(pending, NOW).split('<span id=')[0], /[✓✗…]/, 'glyph slot carries no text mark');
   assert.match(api.tip(pending, NOW), /^At Merge gate while the hive decides\.\nYou chose Let hive decide · .* · the hive is deciding…\.$/);
-  const failed = row({ last_operator_action: act({ outcome: 'failed', detail: 'github 502', state: 'failed' }) });
+  const failed = row({ simple: { stage: 'Review', needs_decision: true }, last_operator_action: act({ outcome: 'failed', detail: 'github 502', state: 'failed' }) });
   assert.match(api.badge(failed, NOW), /ham-acted-failed config-info"[^>]*><svg class="ham-ico ham-history-ico"/);
   assert.doesNotMatch(api.badge(failed, NOW).split('<span id=')[0], /[✓✗]/);
   assert.match(api.tip(failed, NOW), /^Still at Merge gate — try again, or act on GitHub\.\n.* · failed — github 502\./);

@@ -148,6 +148,7 @@ func TestStageTrackerColumnSortJS(t *testing.T) {
 		jsConstLine(t, html, "STAGE_TRACKER_URL_PREFIX"),
 		jsConstLine(t, html, "STAGE_TRACKER_URL_KEYS"),
 		jsConstLine(t, html, "STAGE_TRACKER_URL_BOOLS"),
+		jsConstLine(t, html, "STAGE_TRACKER_URL_LISTS"),
 		jsConstLine(t, html, "STAGE_TRACKER_URL_CREDENTIAL_PARAMS"),
 		jsFunc(t, html, "stageTrackerViewUrl"),
 		jsFunc(t, html, "stageTrackerHeaderHtml"),
