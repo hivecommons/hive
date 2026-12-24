@@ -228,7 +228,13 @@ func stageTrackerPersonHold(it StageTrackerItem) bool {
 		switch {
 		case ghpkg.IsHiveGateLabel(l):
 			gate = true
-		case strings.HasPrefix(lower, ghpkg.HiveHoldLabelPrefix), strings.HasPrefix(lower, "do-not-merge"), containsAnyHoldLabel(lower, holdLabelSpellings):
+		case strings.HasPrefix(lower, ghpkg.HiveHoldLabelPrefix):
+			// Only this hive's own pause holds the issue; another hive's is
+			// stale here, as holdLabels reads it.
+			if it.ownPauseLabel != "" && strings.EqualFold(lower, it.ownPauseLabel) {
+				return true
+			}
+		case strings.HasPrefix(lower, "do-not-merge"), containsAnyHoldLabel(lower, holdLabelSpellings):
 			return true
 		}
 	}

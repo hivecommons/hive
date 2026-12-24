@@ -11,6 +11,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -68,6 +69,17 @@ func (s *Server) decideNextStep(ctx context.Context, row StageTrackerItem, in de
 	cannot := func(ask string) nextStepDecision {
 		return nextStepDecision{Decision: delegatedecision.CannotDecide(kind, ask)}
 	}
+	if b := row.Blocker; b != nil && (kind == nextStepParked || kind == nextStepBlocked) {
+		// The hive recorded what it cannot do itself (a missing App
+		// permission, a CLA). A lane that can push workflow files takes such a
+		// change on the ordinary path; otherwise say exactly what is missing.
+		if blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
+			if lane, _ := s.workflowsHandoffState(ctx, in.Repo, in.Labels); lane != "" {
+				return d, false, nil
+			}
+		}
+		return cannot(ghpkg.PlainOneLine(strings.TrimPrefix(blocker.Kind(b.Kind).CantDo(), "Hive can't do this one: "), 0)), true, nil
+	}
 	bodies := make([]string, 0, len(comments))
 	for _, c := range comments {
 		// The hive's own answers quote what the issue waits for; read back,
@@ -117,6 +129,12 @@ func nextStepPolicyAsk(d delegatedecision.Decision) string {
 func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, bodies []string, cannot func(string) nextStepDecision) (nextStepDecision, error) {
 	if len(row.BlockedOn) > 0 {
 		return cannot("it stays blocked until " + strings.Join(row.BlockedOn, " and ") + " closes; unblock it if it should not wait"), nil
+	}
+	if stageTrackerHasLabel(row.Labels, ghpkg.BlockedLabel) && !stageTrackerHasLabel(in.Labels, ghpkg.BlockedLabel) {
+		// The board is behind GitHub: the label is already off.
+		d := delegatedecision.MoveForward(delegatedecision.RuleBlockerResolved, "already unblocked", "the label is no longer on the issue")
+		d.Actions = nil
+		return nextStepDecision{Decision: d}, nil
 	}
 	wait := ghpkg.ReadBlockedWait(in.Repo, in.Body, bodies)
 	var open, unmerged, done []string

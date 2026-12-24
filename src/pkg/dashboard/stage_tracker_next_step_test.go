@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
@@ -56,6 +57,9 @@ func TestStageTrackerNextStepStuck(t *testing.T) {
 		{"a person's hold", func(it *StageTrackerItem) {
 			it.Stage, it.Labels, it.Modifiers = 5, []string{"decision-needed", "hold"}, []string{modHold}
 		}, ""},
+		{"the gate label beside another hive's stale pause", func(it *StageTrackerItem) {
+			it.Stage, it.Labels, it.Modifiers = 5, []string{"decision-needed", "hive-pause/gone"}, []string{modHold}
+		}, nextStepGate},
 		{"filtered", func(it *StageTrackerItem) {
 			it.Stage, it.Bucket, it.Reason = 5, repoWorkBucketFiltered, "outside the pipeline: filtered"
 		}, nextStepFiltered},
@@ -159,6 +163,10 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "nothing on the issue says what it waits for", column: simpleStageOpen},
 		{name: "a resolved blocker on a credential issue is the owner's", edit: blocked, mock: &repoItemDecisionMock{issueTitle: "Rotate the deploy token", issueLabels: []string{"blocked"}, fixedIssueClosedBy: 41, issueBody: "Blocked on #42"},
 			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: nextStepSecurityAsk, column: simpleStageOpen},
+		{name: "parked on a missing permission", edit: func(it *StageTrackerItem) {
+			it.Stage, it.Reason, it.Blocker = 0, "parked on a person: stage/045-needs-decision", &StageTrackerBlocker{Kind: string(blocker.CapabilityWorkflowsPermission)}
+		}, mock: &repoItemDecisionMock{issueLabels: []string{"stage/045-needs-decision"}},
+			rule: delegatedecision.CannotDecideRule(nextStepParked), says: "workflow", column: simpleStageOpen},
 		{name: "the hive's gate label", edit: func(it *StageTrackerItem) {
 			it.Stage, it.Labels, it.Modifiers = 5, []string{"decision-needed"}, []string{modHold}
 		}, mock: &repoItemDecisionMock{issueLabels: []string{"decision-needed"}},
@@ -313,5 +321,20 @@ func TestStageTrackerSimpleActionWire(t *testing.T) {
 	_ = json.Unmarshal(raw, &got)
 	if !reflect.DeepEqual(got["actions"], []any{map[string]any{"id": "hold", "label": "Put on hold"}}) {
 		t.Fatalf("wire = %s", raw)
+	}
+}
+
+// A board that lags behind GitHub does not send the owner to undo a block that
+// is already gone.
+func TestNextStepAlreadyUnblocked(t *testing.T) {
+	mock := &repoItemDecisionMock{issueLabels: []string{"stage/010-actionable"}}
+	srv := newDelegatedServer(t, mock)
+	resp := consistencyApply(nextStepIssue(func(it *StageTrackerItem) {
+		it.Stage, it.Labels, it.Modifiers = 5, []string{"blocked"}, []string{modBlocked}
+	}))
+	srv.stageTrackerCache.items, srv.stageTrackerCache.generatedAt = resp.Items, time.Now()
+	job := decodeDelegatedJob(t, postDelegated(t, srv, 7, "writer", `{"type":"issue"}`, nil))
+	if job.Decision == nil || job.Decision.Rule != delegatedecision.RuleBlockerResolved || len(mock.comments)+len(mock.removed) != 0 {
+		t.Fatalf("job=%+v comments=%v removed=%v", job.Decision, mock.comments, mock.removed)
 	}
 }
