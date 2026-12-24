@@ -99,6 +99,13 @@ func (set *ProfileSet) savedInstance(name string) bool {
 	return p != nil
 }
 
+// IsRelayCopy reports whether name is a copy such as <name>.2, and not a saved
+// relay or hive that happens to be spelled that way.
+func (set *ProfileSet) IsRelayCopy(name string) bool {
+	_, _, ok := SplitRelayCopyName(name)
+	return ok && !set.savedInstance(name)
+}
+
 // CheckRelayCopies refuses a --count that cannot give every copy its own name
 // and its own hive session.
 func (set *ProfileSet) CheckRelayCopies(name string, count int) error {

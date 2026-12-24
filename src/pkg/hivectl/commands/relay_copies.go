@@ -206,3 +206,21 @@ func (e *commandEnv) stopRelayCopies(ctx context.Context, cmd *cobra.Command, na
 	}
 	return stopped, nil
 }
+
+// forgetStoppedRelayCopy deletes the credential copies of a stopped copy such
+// as <name>.2; its next start writes them again. A saved relay or hive keeps
+// its files.
+func (e *commandEnv) forgetStoppedRelayCopy(cmd *cobra.Command, name string) error {
+	deps, err := e.hivesDeps()
+	if err != nil {
+		return err
+	}
+	set, err := loadProfiles(cmd, deps, false)
+	if err != nil {
+		return err
+	}
+	if !set.IsRelayCopy(name) {
+		return nil
+	}
+	return deps.store.ForgetInstanceCredentials(name)
+}
