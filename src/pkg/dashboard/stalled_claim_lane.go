@@ -236,14 +236,14 @@ func staleClaimAdmission(ladder *admissionLadder, hub *ContributeWSHub, it Stage
 		return w, true
 	}
 	// Gate 4, the live issue hold (#23609): a contributor is on it right now,
+	// or a person claimed it (#25982),
 	// whatever the cached board row says about its claim — the hold is read
 	// from the ladder's own pass, the same read the queue and the dispatcher
 	// skip the issue by.
 	if ladder != nil {
 		if hold, isActive := ladder.active[key]; isActive {
-			w.Reason = withheldReasonInFlight
-			w.Detail = withheldReasonLabel(withheldReasonInFlight) + ": " + hold
-			return w, true
+			held := withheldHoldItem(withheldCandidate{repoFull: it.Repo, ref: worksource.Ref{Repo: it.Repo, Number: it.Number}, title: it.Title, url: it.URL}, hold)
+			return held, true
 		}
 	}
 	// Gate 5, the contributor-neutral admission decision (classifyIssue step

@@ -929,7 +929,7 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandQueued, code, reason)
 	case contributorAdmissionReasonOwnerGrace:
 		return cardBand(cardBandQueued, code, "An owner or maintainer filed it moments ago and gets the first claim.")
-	case withheldReasonInFlight, withheldReasonOwnerWorking, contributorAdmissionReasonIssueClaim, withheldReasonAssignedToOther:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonHumanClaim, contributorAdmissionReasonIssueClaim, withheldReasonAssignedToOther:
 		return cardBand(cardBandWorking, code, "Someone is already on it.")
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
 		return cardBand(cardBandCoveredByPR, code, "An open PR"+cardClaimPRRef(item)+" already covers it; follow the PR.")
