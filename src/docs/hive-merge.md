@@ -2600,9 +2600,13 @@ whose workflows also need to run on the branch itself can add
 **What the hive checks itself.** GitHub evaluates only the train pull
 request, so the hive verifies every member's per-head policy before the
 build and again before the merge: open, not a draft, no hold label, no
-open change request, its head unchanged, and its own required checks
-green. A member that fails any of these leaves the batch and the train
-pull request is rebuilt without it.
+open change request, its head unchanged, its own required checks green,
+the CI-awareness merge gate, and in the self-authored lane the approval
+desk — the last two because those lanes ask them only after the point a
+waiting member is evaluated to, so the batch asks them for every member
+([#26719](https://github.com/hivecommons/hive/issues/26719)). A member
+that fails any of these leaves the batch and the train pull request is
+rebuilt without it.
 
 **While it is open.** One train pull request per base, whatever train
 built it: any other merge on the base would void the proof, so every pull
