@@ -64,7 +64,7 @@ const STAGE_TRACKER_DEFAULT_PAGE_SIZE = 50;
 const STAGE_TRACKER_MS_PER_HOUR = 60 * 60 * 1000, STAGE_TRACKER_MS_PER_DAY = 24 * STAGE_TRACKER_MS_PER_HOUR, STAGE_TRACKER_MS_PER_WEEK = 7 * STAGE_TRACKER_MS_PER_DAY;
 const STAGE_TRACKER_AGE_MS = { '1h': STAGE_TRACKER_MS_PER_HOUR, '1d': STAGE_TRACKER_MS_PER_DAY, '1w': STAGE_TRACKER_MS_PER_WEEK, 'stage-1h': STAGE_TRACKER_MS_PER_HOUR, 'stage-1d': STAGE_TRACKER_MS_PER_DAY };
 const STAGE_TRACKER_ACTED_FILTERS = ['any', 'awaiting', 'acted', 'stuck'];
-const STAGE_TRACKER_SORTS = ['furthest', 'waiting', 'newest', 'number', 'finisher', 'column'];
+const STAGE_TRACKER_SORTS = ['furthest', 'progress', 'waiting', 'newest', 'number', 'finisher', 'column'];
 // The Your turn sub-filter vocabulary, verbatim from the spoke's
 // tracker-waiting.js: the shared view asset normalises am.* filter state
 // against it, so both hosts must draw the same list.
@@ -132,7 +132,7 @@ function activityUnappliedKeys(filter) {
   if (f.attention) out.push('am.attention');
   if (f.age !== 'any') out.push('am.age');
   if (f.acted !== 'any') out.push('am.acted');
-  if (f.sort === 'newest' || f.sort === 'column') out.push('am.sort');
+  if (f.sort === 'newest' || f.sort === 'column' || f.sort === 'progress') out.push('am.sort');
   return out;
 }
 
@@ -168,8 +168,9 @@ function activityAttentionTier(it) {
 // The spoke's sort orders (stageTrackerSort) on the digest's fields:
 // furthest strip column first, attention tier, then longest in stage;
 // longest in stage; or repo + number. dir flips the column and age order,
-// never the tier. newest needs a creation time the digest lacks, and column
-// needs the spoke's strip lanes, so both sort as furthest (and
+// never the tier. newest needs a creation time the digest lacks, column the
+// spoke's strip lanes and progress its resolved stage, so all three sort as
+// furthest (and
 // activityUnappliedKeys says so).
 function activitySortItems(items, f) {
   const sign = f.dir === 'asc' ? -1 : 1;
