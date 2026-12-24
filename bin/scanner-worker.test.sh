@@ -1034,6 +1034,19 @@ if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
 else
   bad "the no_work_needed turn did not release with its reason"
 fi
+for word in not_writable blocked; do
+  reset_requests
+  STUB_OUTCOME="$word the branch belongs to its author" \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case17/ledger" \
+    "$WORKER" run --once >"$tmp/case17/out.log" 2>&1
+  if jq -e --arg word "$word" 'select(.method == "POST" and (.path|endswith("/release")))
+            | .body | select(.outcome == $word and .reason == "the branch belongs to its author")' \
+      "$requests" >/dev/null 2>&1; then
+    ok "a $word turn releases with its reason"
+  else
+    bad "the $word turn did not release with its reason"
+  fi
+done
 for junk in "superseded" "closed it myself #71"; do
   reset_requests
   STUB_OUTCOME="$junk" \
@@ -1443,9 +1456,11 @@ else
 fi
 
 # ── 21. a turn that may not push says so, and the release carries it ────────
-# hivecommons/hive#25999: the single word `not_writable` in the outcome file
-# becomes the release's reason (the outcome stays completed), so the hive
-# stops offering the head to workers that cannot act on it.
+# hivecommons/hive#25999: a rework turn that cannot push the head branch
+# reports `not_writable` with the sentence of what is still owed (#26624's
+# outcome word; the worker-side `reason` spelling this branch first wired was
+# folded into it on the v6 merge), so the hive stops offering the head to
+# workers that cannot act on it.
 state="$(instance case21)"
 reset_requests
 lane <<'JSON'
@@ -1453,15 +1468,15 @@ lane <<'JSON'
   {"repo":"acme/widget","number":67,"claim_key":"k67","source":"rework_author_owned"}
 ]}
 JSON
-STUB_OUTCOME="not_writable" \
+STUB_OUTCOME="not_writable the head still owes the marker comment" \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case21/ledger" \
   "$WORKER" run --once >"$tmp/case21/out.log" 2>&1
 if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
-          | .body | select(.number == 67 and .outcome == "completed" and .reason == "not_writable" and (has("superseded_by")|not))' \
+          | .body | select(.number == 67 and .outcome == "not_writable" and .reason == "the head still owes the marker comment" and (has("superseded_by")|not))' \
   "$requests" >/dev/null 2>&1; then
-  ok "a turn that may not push releases with reason not_writable"
+  ok "a turn that may not push releases with outcome not_writable and its reason"
 else
-  bad "the not-writable turn did not release with reason not_writable"
+  bad "the not-writable turn did not release with outcome not_writable and its reason"
 fi
 if [[ ! -e "$state/turn-outcome" ]]; then
   ok "the turn's outcome file is removed once it is read"

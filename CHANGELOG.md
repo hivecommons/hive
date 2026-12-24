@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.401.1)
+
+### Fixed
+
+- `hivectl relay status` no longer shows an old quota percentage for a relay that is drained, held or idle ([#26667](https://github.com/hivecommons/hive/issues/26667)): the relay wrote its status file only when something else happened, so the first reading or a weekly reset could stay invisible. It now rewrites the file within about 7 seconds of a change in the reading, and only then.
+
 ## 2026-12-24 (v6.401.0)
 
 ### Added

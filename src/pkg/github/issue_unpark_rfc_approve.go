@@ -76,7 +76,7 @@ func (c *Client) recordRFCApproval(ctx context.Context, displayRepo, owner, repo
 	if decision == "" {
 		decision = "approve"
 	}
-	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderRFCApprovalReply(actor, decision)); err != nil {
+	if err := c.postIssueDecisionReply(ctx, owner, repo, number, candidate.GetID(), renderRFCApprovalReply(actor, decision)); err != nil {
 		return false, err
 	}
 	notifyItemRefresh(owner+"/"+repo, number, false)

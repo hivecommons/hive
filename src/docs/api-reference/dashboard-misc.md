@@ -34,7 +34,7 @@ refreshing on the new base*, a waiting pull request as *merge train Â· k of n* â
 never as a second queue with its own name.
 
 Every row carries `simple`: `{stage, needs_decision, fact?, marker?, why?,
-approve?, pr?}`, its signals settled into one column name and one yes/no
+approve?, answer?, actions?, pr?}`, its signals settled into one column name and one yes/no
 decision (the Simple view draws only this). `waiting_on_you` equals
 `needs_decision`, except that an issue riding its pull request leaves the wait
 to that pull request's row. The top-level `consistency` is `{rows, resolved,

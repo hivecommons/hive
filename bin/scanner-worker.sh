@@ -716,26 +716,38 @@ Hard rules:
     in place of SHA) and says in a few sentences what is still owed on this
     head and that this hive could not push it. Never post a second comment on
     the same head, and never repeat proposed patches an earlier comment
-    already carries. Then write the single word not_writable to the Outcome
-    file named above and stop: the hive stops offering this head to workers
-    that cannot act on it.
+    already carries. Then write `not_writable` and a short sentence naming
+    what is still owed to the Outcome file named above and stop: the hive
+    takes the item off the lane and asks the owner with that sentence, so it
+    stops offering this head to workers that cannot act on it.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
-  out of scope), say so in your exit message instead of forcing a change.
+  out of scope), report that instead of forcing a change.
 - If gh pr create is refused because an open pull request already closes this
   issue (reason=issue_covered_by_open_pr), another worker got there first: do
   not retry, do not open the pull request another way and do not push to that
   pull request. Stop; the worker records the outcome.
-- If the item is a pull request with nothing left to push, do not exit as a
-  silent no-op and do not close it: write ONE line to the Outcome file named
-  above and stop.
+- When you can do nothing with the item, do not exit as a silent no-op: write
+  ONE line to the Outcome file named above and stop. The hive then asks the
+  owner with your sentence and stops offering the item until something changes,
+  so write that sentence for a reader who has not seen this turn.
+  For a pull request:
     superseded <owner/repo>#<n>    its change already landed through that
-                                   MERGED pull request (same base branch)
+                                   MERGED pull request (same base branch).
+                                   Check EVERY commit of the branch against the
+                                   base tip, not only the merge message; if one
+                                   is missing, it is not superseded
+    not_writable <what is owed>    it still needs a push and you may not push
+                                   to its branch
     no_work_needed <one-line why>  it needs no change at its current head
+  For an issue:
+    no_work_needed <one-line why>  nothing is left to do; name the merged pull
+                                   request that did it
+    blocked <one-line why>         the next step is a person's or is outside
+                                   this repository
   The hive verifies a superseded report itself, then closes the pull request
-  or asks the owner once; either line stops the hive offering this head to
-  another worker until the head moves.
+  or asks the owner once.
 - Do not invent evidence: if you cannot verify something, say so.
 
 When the pull request is open (or its head is pushed for rework), or you have
@@ -792,20 +804,16 @@ stop_agent() {
 }
 
 # read_turn_outcome reads the one line the agent may leave in OUTCOME_FILE
-# and sets TURN_OUTCOME (completed, superseded, no_work_needed or an
-# adjudicator's verdict), TURN_OUTCOME_ARG (the superseding pull request, the
-# reason or the verdict's evidence) and, for a hand-off, TURN_OUTCOME_STEP
-# (its next step). For the single word not_writable it sets
-# TURN_OUTCOME_REASON (the release reason that tells the hub this worker may
-# not push to the pull request's branch, so it stops offering that head to the
-# lane, hivecommons/hive#25999). Anything else in the file, including
+# and sets TURN_OUTCOME (completed, superseded, no_work_needed, not_writable,
+# blocked or an adjudicator's verdict), TURN_OUTCOME_ARG (the superseding
+# pull request, the reason or the verdict's evidence) and, for a hand-off,
+# TURN_OUTCOME_STEP (its next step). Anything else in the file, including
 # `superseded` with nothing named, is an ordinary completed turn: the hub acts
 # only on an outcome it can check.
 read_turn_outcome() {
   local line="" word rest
   TURN_OUTCOME="completed"
   TURN_OUTCOME_ARG=""
-  TURN_OUTCOME_REASON=""
   TURN_OUTCOME_STEP=""
   [[ -r "$OUTCOME_FILE" ]] || return 0
   IFS= read -r line <"$OUTCOME_FILE" || true
@@ -820,12 +828,9 @@ read_turn_outcome() {
       TURN_OUTCOME="superseded"
       TURN_OUTCOME_ARG="${rest%% *}"
       ;;
-    no_work_needed)
-      TURN_OUTCOME="no_work_needed"
+    no_work_needed|not_writable|blocked)
+      TURN_OUTCOME="$word"
       TURN_OUTCOME_ARG="$rest"
-      ;;
-    not_writable)
-      TURN_OUTCOME_REASON="not_writable"
       ;;
     # An adjudicator's verdict. A verdict with no evidence, or a hand-off
     # with no next step or no evidence, is not a verdict: the turn stays a
@@ -900,13 +905,13 @@ read_cover_outcome() {
   fi
 }
 
-release_claim() { # <repo> <number> <outcome> [outcome-arg] [release-reason] [next-step]
-  local repo="$1" number="$2" outcome="$3" arg="${4:-}" reason="${5:-}" step="${6:-}" verdict=0
+release_claim() { # <repo> <number> <outcome> [outcome-arg] [next-step]
+  local repo="$1" number="$2" outcome="$3" arg="${4:-}" step="${5:-}" verdict=0
   CURRENT_REPO=""
   CURRENT_NUMBER=""
   case "$outcome" in
     superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" ;;
-    no_work_needed) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
+    no_work_needed|not_writable|blocked) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
     covered) lane_claims_release "$repo" "$number" "$outcome" "" "an open pull request already closes this issue: $arg" ;;
     # An adjudication verdict: the hive records it on the pull request before
     # it frees the claim.
@@ -914,7 +919,7 @@ release_claim() { # <repo> <number> <outcome> [outcome-arg] [release-reason] [ne
       verdict=1
       lane_claims_release "$repo" "$number" "$outcome" "" "$arg" "$step"
       ;;
-    *) lane_claims_release "$repo" "$number" "$outcome" "" "$reason" ;;
+    *) lane_claims_release "$repo" "$number" "$outcome" ;;
   esac
   if [[ "$verdict" == "1" && ( "$LANE_CLAIM_STATUS" == "already_ruled" || "$LANE_CLAIM_STATUS" == "item_gone" ) ]]; then
     # The head already has a verdict, or the pull request closed during the
@@ -942,7 +947,7 @@ release_claim() { # <repo> <number> <outcome> [outcome-arg] [release-reason] [ne
     log "verdict recorded for $repo#$number (outcome=$outcome needs_human_lifted=${lifted}${kept:+ needs_human_kept=$kept})"
   fi
   case "$LANE_CLAIM_STATUS" in
-    released) log "released $repo#$number (outcome=$outcome${reason:+, reason=$reason})" ;;
+    released) log "released $repo#$number (outcome=$outcome)" ;;
     not_held) log "released $repo#$number locally; the hive already had no claim (outcome=$outcome)" ;;
     held) log "could not release $repo#$number: the hive says another holder has it" ;;
     *) log "released $repo#$number locally; the hive release answer was '${LANE_CLAIM_STATUS:-none}' (outcome=$outcome)" ;;
@@ -1229,12 +1234,12 @@ one_cycle() {
     return 0
   fi
   if [[ "$turn_rc" == "0" ]]; then
-    log "finished $chosen_repo#$chosen_number (outcome=$TURN_OUTCOME${TURN_OUTCOME_ARG:+: $TURN_OUTCOME_ARG}${TURN_OUTCOME_REASON:+, reason=$TURN_OUTCOME_REASON})"
-    release_claim "$chosen_repo" "$chosen_number" "$TURN_OUTCOME" "$TURN_OUTCOME_ARG" "$TURN_OUTCOME_REASON" "$TURN_OUTCOME_STEP"
+    log "finished $chosen_repo#$chosen_number (outcome=$TURN_OUTCOME${TURN_OUTCOME_ARG:+: $TURN_OUTCOME_ARG})"
+    release_claim "$chosen_repo" "$chosen_number" "$TURN_OUTCOME" "$TURN_OUTCOME_ARG" "$TURN_OUTCOME_STEP"
     return 0
   fi
   log "agent turn failed for $chosen_repo#$chosen_number (rc=$turn_rc); releasing the claim"
-  release_claim "$chosen_repo" "$chosen_number" failed "" "$TURN_OUTCOME_REASON"
+  release_claim "$chosen_repo" "$chosen_number" failed
   return 1
 }
 

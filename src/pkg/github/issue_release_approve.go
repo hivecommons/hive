@@ -43,6 +43,10 @@ func (c *Client) approveIssueRelease(ctx context.Context, displayRepo, owner, re
 		return true, nil
 	}
 	body := renderUnparkAcceptedReply(actor, event.Decision, removed) + "\n\nRelease: " + event.ReleaseURL
+	// Plain postUnparkReply, not postIssueDecisionReply: a release approval
+	// is not a standing direction on the issue's work — the release itself
+	// and the parking-label removal end the owner step, so there is no
+	// question left for a booked direction to answer.
 	if err := c.postUnparkReply(ctx, owner, repo, issue.GetNumber(), candidate.GetID(), body); err != nil {
 		return false, err
 	}

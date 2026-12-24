@@ -174,15 +174,14 @@ lane_claims_claim() {
 
 # lane_claims_release <repo> <number> <outcome> [superseded-by] [reason] — give
 # the lease back (contract property 4). Outcomes are advisory words the hub
-# records: completed, failed, abandoned. Two more are acted on for a pull
+# records: completed, failed, abandoned. Three more are acted on for a pull
 # request on a fix lane: `superseded` (with the merged pull request that
-# carries the change as superseded-by, which the hub verifies itself) and
-# `no_work_needed` (with a one-line reason); the hub then withholds that head
-# from the fix lanes until it moves. The optional reason is the turn's own
-# account of how it ended; `not_writable` tells the hub this worker may not
-# push to the pull request's branch, so the hub stops offering that head to the
-# lane instead of handing it to the next worker (hivecommons/hive#25999).
-# Best-effort: never fails a turn.
+# carries the change as superseded-by, which the hub verifies itself),
+# `no_work_needed` and `not_writable` (each with a one-line reason; a
+# `not_writable` reason says what the head still owes, because this worker
+# may not push to its branch); the hub then withholds that head from the fix
+# lanes until it moves, instead of handing it to the next worker
+# (hivecommons/hive#25999, #26624). Best-effort: never fails a turn.
 lane_claims_release() {
   local repo="$1" number="$2" outcome="$3" by="${4:-}" reason="${5:-}" step="${6:-}" url body
   LANE_CLAIM_STATUS=""

@@ -1453,6 +1453,18 @@ if grep -q '"outcome": "no_work_needed"' "$scanner_claims_log" \
 else
   bad "a no-change scanner turn did not report no_work_needed: $(cat "$tmp/ws-out-55.log")"
 fi
+
+# hivecommons/hive#26624: a farm worker that may not push says so once.
+export SCANNER_OUTCOME_LINE="not_writable it still needs a rebase"
+scanner_outcome_case '{"items":[
+  {"repo":"acme/widget","number":56,"title":"not ours to push","url":"https://example/pull/56","source":"rework_author_owned","head_sha":"cde777fa0123"}
+]}' 56
+if grep -q '"outcome": "not_writable"' "$scanner_claims_log" \
+  && grep -q '"reason": "it still needs a rebase"' "$scanner_claims_log"; then
+  ok "a not_writable scanner turn releases carrying its reason"
+else
+  bad "a scanner turn that may not push did not report not_writable: $(cat "$tmp/ws-out-56.log")"
+fi
 unset SCANNER_OUTCOME_LINE
 
 # The presence item's kind follows the role (a scanner holding a fix-lane PR

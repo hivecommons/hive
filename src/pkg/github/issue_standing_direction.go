@@ -55,7 +55,12 @@ func claimAnswersDirection(c *IssueClaimContext, directionAt time.Time) bool {
 // row, or an actionable row whose comment read was over budget or failed -
 // keeps the direction already on record, so a busy repository cannot erase
 // a standing direction and flap the issue back to its covered rest; the
-// claim such a row carries still answers the recorded direction. A nil
+// claim such a row carries still answers the recorded direction. Nor can a
+// row read before the decision was posted: one whose UpdatedAt predates the
+// recorded direction was enumerated too early to say the issue carries
+// none, so the recorded direction stands until a row that is both fresh
+// and direction-read clears it (a newer enumeration whose comment read
+// finds no direction). A nil
 // store leaves the row without a standing direction, which is the behaviour
 // before the rule existed.
 func withStandingDirection(in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) IssueStageInput {
@@ -65,7 +70,9 @@ func withStandingDirection(in IssueStageInput, store *stagelabels.Store, key str
 	}
 	rec, _ := store.Get(key)
 	at := in.DirectionAt
-	if !in.DirectionRead {
+	// A row last updated before the recorded direction was read before the
+	// decision was posted, so it cannot say the issue carries none.
+	if !in.DirectionRead || (!in.UpdatedAt.IsZero() && in.UpdatedAt.Before(rec.DirectionAt) && at.Before(rec.DirectionAt)) {
 		at = rec.DirectionAt
 	}
 	changed := store.NoteDirection(key, at, claimAnswersDirection(in.Claim, at))
