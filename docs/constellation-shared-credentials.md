@@ -12,13 +12,15 @@ Several spokes may intentionally consume **one provider account** by mounting th
 ## Rules
 
 - **The directory is sensitive credential material and stays spoke-side.** The hub never stores, reads or proxies it. Do not copy it into hub config, the registry, or a heartbeat.
-- **Set `pool_id` explicitly when identity cannot be derived safely.** By default the hub derives pool identity from the credential source (mount path or secret reference), because spokes sharing a credential share a pool. If two spokes mount the same account through different paths, or two paths that look different resolve to different accounts, set the same `pool_id` on every spoke in the pool (operator-supplied `pool_id` always wins). Provider-only aggregation is the last resort and is marked low-confidence.
+- **Set `pool_id` explicitly when identity cannot be derived safely.** By default the hub derives pool identity from the credential source (mount path or secret reference), because spokes sharing a credential share a pool. When that derivation is unsafe, set `pool_id` explicitly: if two spokes mount the same account through paths or secret references that look different, set the same `pool_id` on every spoke in that pool; if sources that look the same actually serve different accounts, give each account its own `pool_id` so distinct accounts are not merged into one pool (operator-supplied `pool_id` always wins). Provider-only aggregation is the last resort and is marked low-confidence.
+
+The `pool_id` rules above are specified by [RFC #5691](rfc-5691-constellation.md) and not yet enforced — no `pool_id` setting exists in the code today ([#26148](https://github.com/hivecommons/hive/issues/26148) tracks the remaining slices). The Kubernetes constraints, the spoke-side-only rule and the concurrent-refresh guidance are valid now.
 
 ## Kubernetes constraints
 
 | Constraint | Consequence |
 | --- | --- |
-| `ReadWriteOnce` volumes bind to **one node**. | Spokes sharing one RWO volume must be co-scheduled on that node (pod affinity), or use a storage class that supports `ReadWriteMany` / `ReadWriteOncePod`-compatible access for your layout. |
+| `ReadWriteOnce` volumes bind to **one node**. | Spokes sharing one RWO volume must be co-scheduled on that node (pod affinity), or use a storage class that supports `ReadWriteMany` access for your layout. `ReadWriteOncePod` is stricter still — one pod — and cannot serve a shared directory. |
 | PVCs are **namespaced**. | Spokes in different namespaces cannot mount the same PVC. Cross-namespace sharing needs an explicit storage design (for example an RWX volume exposed through a PV bound per namespace, or an external secret store that materialises the directory per spoke). |
 | `hostPath` copies. | Do not copy the directory to a node `hostPath` to work around the above. It escapes the access control of the volume and leaves credential material on the node. |
 
@@ -31,4 +33,4 @@ Some providers use single-use refresh tokens. Two spokes refreshing the same OAu
 1. Decide that the spokes should share one account.
 2. Pick a storage design that fits the constraints above.
 3. Mount the directory in each spoke; never in the hub.
-4. Set the same `pool_id` on each spoke if the mount source differs or is ambiguous.
+4. Set the same `pool_id` on each spoke if the mount source differs or is ambiguous (this setting does not exist yet — see the status note under Rules).
