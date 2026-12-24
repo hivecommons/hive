@@ -2523,6 +2523,103 @@ drawing of these fields is
 from trial merges is described below
 ([#26264](https://github.com/hivecommons/hive/issues/26264)).
 
+### The train pull request: one pull request lands a train
+
+`auto_merge.train_pull_request`
+([#26268](https://github.com/hivecommons/hive/issues/26268)) is the other
+landing path of the hybrid merge queue, for a base that has no usable native
+merge queue: where the native queue tests stacked entries in merge groups,
+the train pull request tests them as what they are — one pull request. Off
+by default and opt-in per repository and base.
+
+**What it does.** When the front of a train on a served base reaches the
+merge point (every lane gate passed), the hive builds one throwaway branch,
+`hive-train-pr/<base>/<front>`, by merging the members' **exact heads**
+onto the current base tip in train order — through GitHub's own
+"Merge a branch" endpoint, so the hive needs no local mirror of the
+repository — and opens **one** pull request from that branch. The batch is
+the train's first `batch_size` ready members (default 5, capped at 8); a
+train of one gains nothing and merges the ordinary way. The pull request
+passes through the base's own required checks and review rules like any
+other, and the hive merges it with a merge commit, pinned to its head.
+Every member's head commit is then an ancestor of the base, so GitHub
+marks every member's pull request merged. No member branch gets a new
+head: the current-base refresh a behind member would otherwise pay is the
+merge the train branch already made, and it is tested on exactly the tree
+the base will have. One CI cycle lands `k` members instead of one.
+
+**No repository CI change is needed.** The train branch is an ordinary
+branch and the train pull request an ordinary pull request: the base's own
+`pull_request`-triggered workflows report their checks on it. A repository
+whose workflows also need to run on the branch itself can add
+`hive-train-pr/**` to their `push` triggers, but nothing requires it.
+
+**What the hive checks itself.** GitHub evaluates only the train pull
+request, so the hive verifies every member's per-head policy before the
+build and again before the merge: open, not a draft, no hold label, no
+open change request, its head unchanged, and its own required checks
+green. A member that fails any of these leaves the batch and the train
+pull request is rebuilt without it.
+
+**While it is open.** One train pull request per base, whatever train
+built it: any other merge on the base would void the proof, so every pull
+request that reaches the merge point on the base parks instead, with the
+lane reason `train-pr:open#<n>` (stage 100, the same merge-queue wait a
+native-queue entry gets) naming the pull request that lands it. A behind
+member of the batch skips its current-base refresh: the train branch
+merges it onto the tip itself. The session survives a restart — the
+marker comment in the pull request's body is the ledger, and a restarted
+hive adopts the open pull request back from GitHub.
+
+**Failures.**
+
+- A required check red on the combined tree: the batch is **bisected** —
+  halved, rebuilt and retested, about log2(k) builds per broken batch —
+  until one member fails alone. That member leaves the train with
+  `required-check-failing:<check>` and is not tested again at the same
+  head; the rest re-form. After `max_builds` (default 8) builds the train
+  gives the base back to the one-front-at-a-time drain for an hour.
+- An outside merge that moves the base voids the proof; the train pull
+  request is closed and rebuilt from the new tip.
+- A member that conflicts with the combined tree (two members changing
+  the same lines, both clean against the base alone) leaves the batch;
+  the members ahead of it land and the train re-plans it.
+- Checks that never finish within `proof_ttl` (default 90m) close the
+  train pull request and give the base to the ordinary drain for six
+  hours.
+- A merge GitHub refuses for a missing approving review parks the members
+  at `merge-refused:review-required` (085): a person approves the train
+  pull request itself, and the landing proceeds.
+
+**Where it does not run.** The native merge queue wins wherever
+`auto_merge.native_merge_queue` serves the base; a base GitHub refuses
+direct merges on as merge-queue-only is not served; a repository that
+does not allow merge commits cannot land one (GitHub would not mark the
+members merged) and is not served. Per-member DCO and changelog policy is
+the hive's to check (above), but the base's own checks must also be able
+to pass a combined pull request: a repository whose required checks are
+bound to a pull request's own number or author (a number-bound changelog
+guard, a DCO gate that does not exclude the App's merge commits) cannot
+use the train pull request. Setting `auto_merge.train_pull_request` off
+restores the one-front-at-a-time drain; an open train pull request is
+left for a person or closes when its checks fail.
+
+**Cost.** One CI run per batch when green (`ceil(N/k)` for a train of N),
+plus about log2(k) per broken batch; one pull request and one merge
+commit per batch on the base; no new head on any member branch. While a
+train pull request is open the base's other pull requests wait (any
+landing would void the proof), exactly as they wait behind a front today.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `auto_merge.train_pull_request.enabled` | `false` | Turns the train pull request on. |
+| `auto_merge.train_pull_request.repos` | unset (every watched repo once enabled) | `owner/repo` allow-list, matched case-insensitively. |
+| `auto_merge.train_pull_request.bases` | unset (all served bases of allowed repos) | Exact `owner/repo#base` allow-list; branch names are case-sensitive. |
+| `auto_merge.train_pull_request.batch_size` | `5` | Members one train pull request carries (2–8). |
+| `auto_merge.train_pull_request.max_builds` | `8` | Builds (bisection included) one train may spend before the base drains one front at a time. |
+| `auto_merge.train_pull_request.proof_ttl` | `90m` | How long a train pull request may wait for its checks. |
+| `auto_merge.train_pull_request.check_every` | `3m` | How often an open train pull request is re-read. |
+
 ### Outside merge trains first
 
 Every merge into a base can make the members of a merge train stale again,
