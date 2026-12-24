@@ -110,6 +110,19 @@ func TestFleetAppBudgetReadingAged(t *testing.T) {
 	if !fleetAppBudgetReadingAged(old, now) {
 		t.Error("31-minute-old reading must age")
 	}
+	// The bound itself is the freshest a stale reading can be: exactly
+	// fleetAppBudgetFreshBound old is still fresh (the comparison is strict),
+	// one second past it is stale — the same boundary pair as
+	// TestFleetHeadroomReadingAged, and the boundary gremlins' surviving
+	// CONDITIONALS_BOUNDARY mutant at fleet_app_budget.go:63 flipped.
+	atBound := &spoke.GitHubAppBudgetReport{CapturedAt: now.Add(-fleetAppBudgetFreshBound).UTC().Format(time.RFC3339)}
+	if fleetAppBudgetReadingAged(atBound, now) {
+		t.Error("reading exactly at the fresh bound must not age")
+	}
+	pastBound := &spoke.GitHubAppBudgetReport{CapturedAt: now.Add(-fleetAppBudgetFreshBound - time.Second).UTC().Format(time.RFC3339)}
+	if !fleetAppBudgetReadingAged(pastBound, now) {
+		t.Error("reading one second past the fresh bound must age")
+	}
 	if fleetAppBudgetReadingAged(&spoke.GitHubAppBudgetReport{}, now) {
 		t.Error("reading without captured_at cannot be age-checked")
 	}
