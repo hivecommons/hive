@@ -7837,6 +7837,17 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	if n := h.reapStaleHolderClaims(now); n > 0 {
 		h.logger.Info("[claims] stale claims released: absent holder, connected holder not working the item, or agent not running", "count", n)
 	}
+
+	// The no-evidence bound (claims_evidence.go,
+	// hivecommons/hive#26491): a claim the holder's presence alone kept
+	// alive — connection live, current task the item, lease renewing on
+	// task_progress — is released once no_evidence_release_s has passed
+	// with no pull request behind it, its task revoked and the item cooled
+	// down for that worker. The 20-hour claim on an alert issue with no
+	// branch, no PR and no comment is the measured failure.
+	if n := h.releaseEvidencelessClaims(now); n > 0 {
+		h.logger.Info("[claims] no-evidence claims released: holder present, no sign of work on the item", "count", n)
+	}
 }
 
 // Close terminates the hub's background cleanup loop and blocks until it
