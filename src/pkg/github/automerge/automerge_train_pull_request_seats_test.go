@@ -33,6 +33,8 @@ func trainPRSeatFixture(t *testing.T, served bool) (*Engine, func() string, []*g
 			return TrainPullRequestPolicy{Enabled: true, Repos: map[string]bool{"acme/widget": true}, Bases: map[string]bool{"acme/widget#v5": true}, BatchSize: 2}
 		}
 	}
+	// The planning server serves no pull request list to adopt from.
+	c.noteTrainPRAdoptionAsked(trainPRSessionKey("acme", "widget", "v5"))
 	return c, logs.String, []*gh.PullRequest{mtPR(60, t0, ""), mtPR(61, t0.Add(time.Minute), ""), mtPR(62, t0.Add(2*time.Minute), "")}
 }
 
