@@ -120,7 +120,10 @@
         out.members.forEach(m => { m.place = m.role === 'owner' ? 1 : m.position > 0 ? m.position + ahead : 0; });
         const total = Math.max(out.members.filter(m => m.state === 'current').length,
           ...out.members.filter(m => m.state === 'current' && m.role === 'waiting').map(m => m.place));
-        out.members.forEach(m => { m.total = total; });
+        // seat: the place among the members with a row, as the Simple view
+        // counts them (stageTrackerSimpleTrain).
+        let seat = 0;
+        out.members.forEach(m => { m.total = total; m.seat = m.row ? ++seat : 0; });
         return out;
       });
     }
@@ -134,7 +137,10 @@
     function stageTrackerPreparationPlace(entry) {
       if (entry.state === 'unverified') return entry.role === 'owner' ? 'Recorded first for the base refresh' : 'Recorded base-refresh ticket';
       if (entry.role === 'owner') return 'merge train · 1st' + (entry.total >= 2 ? ' of ' + entry.total : '') + ' · refreshing on the new base';
-      return entry.place > 0 ? 'merge train · ' + stageTrackerOrdinal(entry.place) + (entry.total >= 2 ? ' of ' + entry.total : '') : 'merge train · position not yet confirmed';
+      if (entry.place > 0) return 'merge train · ' + stageTrackerOrdinal(entry.place) + (entry.total >= 2 ? ' of ' + entry.total : '');
+      // Behind a ticket whose head just changed: the place the Simple row
+      // shows, and that it is not settled.
+      return 'merge train · ' + (entry.seat > 0 ? stageTrackerOrdinal(entry.seat) + ', ' : '') + 'position not yet confirmed';
     }
     // Why a recorded ticket is not (yet) confirmed, in plain language. The
     // server's Detail strings are the signal; this is their wording. '' when

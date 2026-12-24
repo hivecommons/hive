@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -87,6 +88,14 @@ func TestStageTrackerNextStepStuck(t *testing.T) {
 			it.LinkedPRs = []StageTrackerLinkedPR{{Number: 9, Stage: 50}}
 		}, ""},
 		{"a pull request", func(it *StageTrackerItem) { it.Kind = "pr" }, ""},
+		{"worked on before", withheld(contributorAdmissionReasonIssueChurn), nextStepRemainder},
+		{"worked on before, and a person decided it", func(it *StageTrackerItem) {
+			withheld(contributorAdmissionReasonIssueChurn)(it)
+			it.decisionRecorded = true
+		}, ""},
+		{"decided, then blocked on something new", func(it *StageTrackerItem) {
+			it.decisionRecorded, it.Stage, it.Modifiers = true, 5, []string{modBlocked}
+		}, nextStepBlocked},
 		{"an advisory", func(it *StageTrackerItem) { it.Stage, it.Advisory = 0, &StageTrackerAdvisory{} }, ""},
 		{"a covered stage", func(it *StageTrackerItem) { it.Stage = 40 }, ""},
 	} {
@@ -190,7 +199,7 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 		}, rule: delegatedecision.CannotDecideRule(nextStepTracker), says: "tracks 19 child issues and 1 are still open", column: simpleStageActionable},
 		{name: "worked on before", edit: func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: contributorAdmissionReasonIssueChurn, Short: "churn"}
-		}, rule: delegatedecision.CannotDecideRule(nextStepRemainder), says: "say what is left, or close it", column: simpleStageActionable},
+		}, rule: delegatedecision.CannotDecideRule(nextStepRemainder), says: "say what is left, approve it to hand it out as it is, or close it", column: simpleStageActionable},
 		{name: "withheld for a person", edit: func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: withheldReasonHumanOnly, Short: "owner-only"}
 		}, rule: delegatedecision.CannotDecideRule(nextStepWithheld), says: "only a person can do", column: simpleStageActionable},
@@ -386,6 +395,45 @@ func TestNextStepYieldsToTheChurnAsk(t *testing.T) {
 	s := resp.Items[0].Simple
 	if !s.NeedsDecision || s.nextStep != nil || s.Approve == "" || resp.Consistency.ByRule[conflictRuleNextStepNoControl] != 0 {
 		t.Fatalf("simple = %+v, consistency = %+v", s, resp.Consistency)
+	}
+}
+
+// One worker finding is one ask, in the worker's words.
+func TestNextStepYieldsToAWorkerFinding(t *testing.T) {
+	it := nextStepIssue(func(it *StageTrackerItem) {
+		it.Withheld = &StageTrackerWithheld{Reason: withheldReasonHumanOnly, Short: "owner-only"}
+		it.workerFinding = "A worker says this issue is blocked: the key is missing"
+	})
+	s := consistencyApply(it).Items[0].Simple
+	if !s.NeedsDecision || s.nextStep != nil || s.Why != it.workerFinding {
+		t.Fatalf("simple = %+v, want the worker's sentence alone", s)
+	}
+}
+
+// A row the hive just moved keeps the words of that move over the general
+// fact of a recorded decision.
+func TestNextStepMoveKeepsItsOwnFact(t *testing.T) {
+	it := nextStepIssue(func(it *StageTrackerItem) {
+		it.decisionRecorded = true
+		it.LastOperatorAction = &StageTrackerOperatorAction{Action: operatorActionLetHiveDecide, Rule: delegatedecision.RuleBlockerResolved, Outcome: operatorActionOutcomeApplied, At: time.Now()}
+	})
+	if s := consistencyApply(it).Items[0].Simple; s.Fact != nextStepMoves[delegatedecision.RuleBlockerResolved].fact {
+		t.Fatalf("simple = %+v, want the move's own fact", s)
+	}
+}
+
+// The preview of an answer the hive cannot act on does not promise to do it.
+func TestNextStepPlanNamesWhatThePressDoes(t *testing.T) {
+	srv := newDelegatedServer(t, &repoItemDecisionMock{})
+	resp := consistencyApply(nextStepIssue(func(it *StageTrackerItem) { it.Stage = 17 }))
+	srv.stageTrackerCache.items, srv.stageTrackerCache.generatedAt = resp.Items, time.Now()
+	var plan delegatedDecisionPlan
+	in := delegatedecision.Input{Repo: "testorg/testrepo", Number: 7, Kind: delegatedecision.KindIssue}
+	if !srv.nextStepPlan(context.Background(), &plan, in, srv.delegatedCommentsOnce(context.Background(), in.Repo, in.Number)) {
+		t.Fatal("the early-stage rule did not answer")
+	}
+	if plan.Primary != nextStepSayButton || plan.Cannot {
+		t.Fatalf("plan = %+v, want the button to say what it does and still record the answer", plan)
 	}
 }
 

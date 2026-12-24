@@ -1491,6 +1491,12 @@ func IsAcceptedDecisionReply(body string) bool {
 	return strings.Contains(body, unparkAcceptedMarker)
 }
 
+// IsOwnAcceptedDecisionReply is IsAcceptedDecisionReply for a comment one of
+// the hive's own accounts wrote: a marker pasted by anybody else is not one.
+func (c *Client) IsOwnAcceptedDecisionReply(cm *gh.IssueComment) bool {
+	return IsAcceptedDecisionReply(cm.GetBody()) && c.markerAuthorTrusted(cm.GetUser())
+}
+
 // IssueHasParkingLabel is hasIssueParkingLabel for the dashboard's decision
 // paths.
 func IssueHasParkingLabel(labels []string) bool { return hasIssueParkingLabel(labels) }
@@ -2326,6 +2332,8 @@ func (c *Client) postUnparkReply(ctx context.Context, owner, repo string, number
 // decision on an issue and books it on the issue's stage record at once. The
 // stage sweep reads the same reply back, but only on the next enumeration,
 // and until then the board kept asking a question that was just answered.
+// Only a reply that carries a "Decision:" line is booked: any other reply
+// answers the commenter and decides nothing.
 func (c *Client) postIssueDecisionReply(ctx context.Context, owner, repo string, number int, commentID int64, body string) error {
 	if err := c.postUnparkReply(ctx, owner, repo, number, commentID, body); err != nil {
 		return err

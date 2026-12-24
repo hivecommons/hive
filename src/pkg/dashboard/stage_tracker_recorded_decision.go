@@ -46,6 +46,7 @@ func (s *Server) stageTrackerApplyRecordedDecision(it *StageTrackerItem, rec sta
 // changes with the click whatever came of it.
 const (
 	simpleFactReleased     = "released to agents"
+	simpleFactStillHeld    = "decided, still held: " // followed by what holds it
 	simpleFactDeciding     = "hive is deciding"
 	simpleFactNotApplied   = "decision not applied"
 	simpleFactOwnerDecides = "owner must decide"
@@ -61,7 +62,7 @@ func stageTrackerDecisionFact(it StageTrackerItem, needsDecision bool) (fact, wh
 	}
 	if it.decisionRecorded && !needsDecision {
 		if w := it.Withheld; w != nil {
-			return "decided, still held: " + w.Short, w.Detail
+			return simpleFactStillHeld + w.Short, w.Detail
 		}
 		return simpleFactReleased, ""
 	}

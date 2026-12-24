@@ -65,8 +65,8 @@ var nextStepSelfEnding = []string{
 // claimed stage's dwell.
 func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall time.Duration) *trackerNextStep {
 	column := stageTrackerNextStepColumn(it)
-	if column == "" {
-		return nil
+	if column == "" || it.workerFinding != "" {
+		return nil // a worker's finding already asks, in its own words
 	}
 	if column == simpleStageClaimed {
 		since := nextStepClaimSince(it)
@@ -83,6 +83,9 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 	}
 	if why := stageTrackerRowBlocked(it, ""); why != "" {
 		return stuck(nextStepBlocked, why)
+	}
+	if it.decisionRecorded {
+		return nil // a person already decided it: the row says what came of that
 	}
 	switch stageByNumber(it.Stage) {
 	case stagelabels.IssueNeedsDecision:
@@ -247,7 +250,7 @@ func nextStepApprove(kind string) string {
 	switch kind {
 	case nextStepTriage:
 		return decisionActionAcceptTriage
-	case nextStepParked, nextStepProposal, nextStepWithheld, nextStepUnplaced, nextStepAuthor, nextStepLikelyDone:
+	case nextStepParked, nextStepProposal, nextStepWithheld, nextStepUnplaced, nextStepAuthor, nextStepLikelyDone, nextStepRemainder:
 		return decisionActionApprove
 	}
 	return ""
@@ -264,7 +267,7 @@ func nextStepOwnerActions(kind string) []StageTrackerSimpleAction {
 	case nextStepGate:
 		return []StageTrackerSimpleAction{{decisionActionRelease, "Release"}, closeIt}
 	case nextStepRemainder:
-		return []StageTrackerSimpleAction{{decisionActionDirection, "Say what is left"}, closeIt}
+		return []StageTrackerSimpleAction{{decisionActionDirection, "Say what is left"}, {decisionActionApprove, "Approve"}, closeIt}
 	case nextStepTriage:
 		return []StageTrackerSimpleAction{{decisionActionAcceptTriage, "Approve"}, closeIt}
 	case nextStepParked, nextStepProposal, nextStepWithheld, nextStepUnplaced, nextStepAuthor, nextStepLikelyDone:

@@ -204,8 +204,26 @@ test('a decision still being worked out when polling gives up keeps moving', asy
   app.draw([PR]);
   app.answer = () => ok({ status: 'running' });
   app.stageTrackerAwaitDelegated = async (url, job) => job;
-  await app.decide();
+  const results = await app.decide();
   assert.equal(app.moving(), true);
+  assert.equal(results.toasts.length, 0, 'no error toast');
+  assert.equal(results[0].ok, true);
+  assert.match(vm.runInContext('stageTrackerDelegateTally', app)(results), /0 decided · 0 no-op · 1 still deciding/);
+  assert.equal(app.hasPending(), false);
+});
+
+// The other rows of a shared pending entry keep waiting.
+test('a finished row leaves its pending entry, the others stay in it', () => {
+  const app = load();
+  const other = pr({ number: 8 });
+  app.draw([PR, other]);
+  const keys = [KEY, 'acme/api/pr#8'];
+  app.stageTrackerDecisionMark('decide:delegate', keys, 'Hive deciding…');
+  vm.runInContext(`_stageTrackerPending.push({ keys: ${JSON.stringify(keys)}, marked: ${JSON.stringify(keys)}, key: '${KEY}', caption: 'Hive deciding…', at: Date.now() })`, app);
+  app.stageTrackerDecisionUnmark([KEY]);
+  assert.equal(vm.runInContext('JSON.stringify(_stageTrackerPending.map(p => p.keys))', app), JSON.stringify([['acme/api/pr#8']]));
+  app.stageTrackerDecisionUnmark(['acme/api/pr#8']);
+  assert.equal(app.hasPending(), false);
 });
 
 test('it ends after the limit without another refresh', async () => {
@@ -331,6 +349,11 @@ test('a no-op on an action that is not a decision stops it; on a decision it kee
   app.answer = () => decided('noop-already-applied');
   await app.decide('hold');
   assert.equal(app.moving(), false);
+  const decision = load();
+  decision.draw([PR]);
+  decision.answer = () => decided('noop-already-applied');
+  await decision.decide('decide:delegate');
+  assert.equal(decision.moving(), true);
 });
 
 test('a hold is visible as its marker: that ends its animation', async () => {

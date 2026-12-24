@@ -57,11 +57,14 @@ A worker that reports nothing is counted: five turns in a row with no new commit
 
 A claim that was kept because its issue is `hive/partially-addressed` ends once every covering pull request has merged and its holder is not working on it.
 
+A required check that is red only because the pull request wears `needs-human` (`native-queue-policy`) is not a failure: the pull request stays on offer to reviewers and is not offered to fixers. The label still blocks the merge.
+
 ## What still keeps an item back
 
 - **The push credential.** A worker needs push access, its own or a key lent by `hub.contribute_fix_lent_push`. Nobody is handed an outside contributor's fork; the hive's adoption carries those.
 - **Work the hive itself has in hand:** its fixer on the head, a rebase it was handed, or a maintainer's rebase-then-merge.
 - **A decision for the owner.** An issue that several pull requests already merged or closed on (`issue_churn`) asks the owner to close it or give it back.
+- **A pull request parked for your decision** (`stage/085-needs-decision`). While it waits for you its conflict or red check is not offered to a fixer; the row shows the question instead.
 - **Drafts**, and an issue flagged as a tracker or with open sub-issues, whose sub-issues are the work.
 - **A `blocked` label** on an issue, or on an issue an approved pull request links.
 - **The first minutes of an owner's new issue** (`governor.claims.contributor_grace_s`, 15 minutes). A negative value in `hive.yaml` turns it off.

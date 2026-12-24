@@ -32,6 +32,10 @@ const nextStepSecurityAsk = "it touches security or credentials, so read it and 
 // nextStepAskMaxRunes bounds text quoted from the issue or a rule in an answer.
 const nextStepAskMaxRunes = 300
 
+// nextStepSayButton is the preview's button when the hive cannot decide:
+// pressing it posts the sentence shown and changes the row, nothing else.
+const nextStepSayButton = "Say this on the issue"
+
 // nextStepClaimRetries bounds the attempts to release a claim its holder
 // renews at the same moment.
 const nextStepClaimRetries = 3
@@ -101,6 +105,9 @@ func (s *Server) decideNextStep(ctx context.Context, row StageTrackerItem, in de
 			bodies = append(bodies, c.GetBody())
 		}
 	}
+	if kind == nextStepLikelyDone && in.VerifiedDone {
+		return d, false, nil // the verified-done rule closes it
+	}
 	switch kind {
 	case nextStepBlocked:
 		d, err = s.decideNextStepBlocked(ctx, row, in, bodies, cannot)
@@ -129,14 +136,7 @@ func (s *Server) decideNextStep(ctx context.Context, row StageTrackerItem, in de
 // nextStepPolicyAsk is a policy answer that keeps the park, as the sentence
 // after "the hive cannot decide this:".
 func nextStepPolicyAsk(d delegatedecision.Decision) string {
-	text := strings.TrimSpace(d.Text)
-	if text == "" {
-		text = d.Rationale
-	}
-	for _, lead := range []string{"hive recommends: ", "owner action required: "} {
-		text = strings.TrimPrefix(text, lead)
-	}
-	return ghpkg.PlainOneLine(strings.TrimSuffix(text, "; owner to confirm"), nextStepAskMaxRunes)
+	return ghpkg.PlainOneLine(delegatedecision.OwnerStep(d), nextStepAskMaxRunes)
 }
 
 func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, bodies []string, cannot func(string) nextStepDecision) (nextStepDecision, error) {
@@ -273,7 +273,7 @@ func nextStepAsk(row StageTrackerItem, kind string) string {
 	case nextStepTriage:
 		return "a maintainer has not accepted it; approve it, or close it"
 	case nextStepRemainder:
-		return "it was worked on before and nobody has said what is left; say what is left, or close it"
+		return "it was worked on before and nobody has said what is left; say what is left, approve it to hand it out as it is, or close it"
 	case nextStepLikelyDone:
 		return "a merged pull request may have finished it; close it, or approve it if work is left"
 	case nextStepWithheld:
@@ -420,6 +420,7 @@ func (s *Server) nextStepPlan(ctx context.Context, plan *delegatedDecisionPlan, 
 	plan.Summary = delegatedecision.CapitalizeFirst(d.Text) + "."
 	plan.Why = row.Simple.Why + "."
 	if d.KeepsPark {
+		plan.Primary = nextStepSayButton
 		plan.Consequences = []string{"The hive says this on the issue, and the row offers what you can do."}
 	} else {
 		plan.Consequences = []string{"The hive does this now and says so on the issue."}

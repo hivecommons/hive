@@ -436,7 +436,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		}
 	}
 
-	if fact, why := stageTrackerDecisionFact(it, out.NeedsDecision); fact != "" {
+	// A row the early-stage rule moved or answered already says what came of
+	// the decision, in more words than the fact has.
+	if fact, why := stageTrackerDecisionFact(it, out.NeedsDecision); fact != "" && it.nextStepMoved == nil && out.Answer == "" {
 		out.Fact = fact
 		if why != "" {
 			out.Why = why

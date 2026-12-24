@@ -10,6 +10,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -155,6 +156,32 @@ func TestADecisionStartsTheIssueCountOver(t *testing.T) {
 	}
 }
 
+// Let hive decide on an early-stage issue writes no direction, but the turns
+// before it do not count either.
+func TestAnEarlyStageMoveStartsTheIssueCountOver(t *testing.T) {
+	prevPath := operatorActionsPath
+	operatorActionsPath = filepath.Join(t.TempDir(), "actions.json")
+	t.Cleanup(func() { operatorActionsPath = prevPath })
+	s, hub, it := issueFindingServer(t, &stallFallbackGH{})
+	now := time.Now()
+	s.stageStore.SetReworkRequeue(stagelabels.Key(it.Repo, it.Number), stagelabels.ReworkRequeue{Count: 5, At: now.Add(-20 * time.Minute), PushChecked: true})
+	s.operatorActions().Record(it.Repo, it.Number, OperatorAction{Action: operatorActionLetHiveDecide, Rule: "hive-policy", Outcome: operatorActionOutcomeApplied, At: now.Add(-10 * time.Minute)})
+	if !hub.simpleIssueSpent("myorg/repo1#7", now) {
+		t.Fatal("a decision that moved nothing must not clear the count")
+	}
+	s.operatorActions().Record(it.Repo, it.Number, OperatorAction{Action: operatorActionLetHiveDecide, Rule: delegatedecision.RuleStaleClaim, Outcome: operatorActionOutcomeApplied, At: now.Add(-5 * time.Minute)})
+	if hub.simpleIssueSpent("myorg/repo1#7", now) {
+		t.Fatal("turns from before the claim was released still count")
+	}
+}
+
+// A worker's sentence cannot put a link into the hive's comment.
+func TestWorkerFindingTextDropsLinks(t *testing.T) {
+	if got := workerFindingText("see [the fix](https://example.com/x) by @dana."); got != "see the fix by dana" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 // hivecommons/crux#209: "nothing left to ship here", and the issue went back on
 // offer.
 func TestNothingLeftOnAnIssueAsksToCloseIt(t *testing.T) {
@@ -213,11 +240,12 @@ func TestLaneReleaseOnAnIssueIsBooked(t *testing.T) {
 func TestPartialHoldEndsOnlyWithoutALiveHolder(t *testing.T) {
 	s := newQueueServer(t, statusWith("acme/repo"))
 	hub := s.contributeHub
-	if hub.simpleEndsPartialHold(claimHoldPartiallyAddressed, false) {
+	idle, working := func() bool { return false }, func() bool { return true }
+	if hub.simpleEndsPartialHold(claimHoldPartiallyAddressed, idle) {
 		t.Fatal("detailed mode must keep the claim")
 	}
 	simpleMode(s, true)
-	if !hub.simpleEndsPartialHold(claimHoldPartiallyAddressed, false) || hub.simpleEndsPartialHold(claimHoldPartiallyAddressed, true) || hub.simpleEndsPartialHold(claimHoldPRNotMerged, false) {
+	if !hub.simpleEndsPartialHold(claimHoldPartiallyAddressed, idle) || hub.simpleEndsPartialHold(claimHoldPartiallyAddressed, working) || hub.simpleEndsPartialHold(claimHoldPRNotMerged, idle) {
 		t.Fatal("only a partial hold with nobody working ends")
 	}
 }

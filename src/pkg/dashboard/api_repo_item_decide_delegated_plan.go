@@ -55,6 +55,9 @@ type delegatedDecisionPlan struct {
 	// offers no "Let hive do that", which would change nothing.
 	Cannot      bool                        `json:"cannot,omitempty"`
 	OwnerAction *StageTrackerDecisionOption `json:"owner_action,omitempty"`
+	// Primary labels the dialog's main button when "Let hive do that" would
+	// say more than the press does; empty keeps that label.
+	Primary string `json:"primary,omitempty"`
 	// Consequences lists what follows — at most two short items.
 	Consequences []string `json:"consequences"`
 	// Ladder is the contributor-PR rung the decision landed on, its reason

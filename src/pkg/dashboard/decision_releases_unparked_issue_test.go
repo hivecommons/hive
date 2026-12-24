@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
@@ -99,6 +102,25 @@ func TestDelegatedRepeatOnUnparkedIssue(t *testing.T) {
 			t.Fatalf("result=%+v comments=%q", job.Result, mock.comments)
 		}
 	})
+	t.Run("still asks because the decision left it to a person: nothing repeated", func(t *testing.T) {
+		pinDelegatedClock(t, pastDeadline)
+		mock := partiallyAddressedMock()
+		mock.issueTitle = "Change hive.yaml defaults"
+		srv := newDelegatedServer(t, mock)
+		seedIssueDecisionRow(t, srv, true)
+		first := decideIssue7(t, srv)
+		if !first.Decision.KeepsPark || len(mock.comments) == 0 {
+			t.Fatalf("decision = %+v, want one kept for a person", first.Decision)
+		}
+		mock.priorComments = []string{mock.comments[0]}
+		mock.comments = nil
+		srv = newDelegatedServer(t, mock)
+		seedIssueDecisionRow(t, srv, true)
+		decideIssue7(t, srv)
+		if slices.ContainsFunc(mock.comments, func(c string) bool { return c == mock.priorComments[0] }) {
+			t.Fatalf("posted the same decision again: %q", mock.comments)
+		}
+	})
 	t.Run("inside the deadline: nothing repeated", func(t *testing.T) {
 		pinDelegatedClock(t, insideDeadline)
 		mock := partiallyAddressedMock()
@@ -125,6 +147,21 @@ func TestDelegatedRepeatOnReparkedIssueActs(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(mock.removed, ","), "needs-human") {
 		t.Fatalf("removed = %v, want needs-human lifted", mock.removed)
+	}
+}
+
+// A pasted marker is not the hive's reply: only its own accounts' count.
+func TestDelegatedParkedAgainTrustsOnlyTheHivesReply(t *testing.T) {
+	at := time.Now().Add(-time.Hour)
+	in := delegatedecision.Input{Kind: delegatedecision.KindIssue, Labels: []string{"needs-human"}}
+	comments := func() ([]*gh.IssueComment, error) {
+		return []*gh.IssueComment{{User: &gh.User{Login: gh.Ptr("mallory")}, Body: gh.Ptr("<!-- hive:unpark-accepted -->"), CreatedAt: &gh.Timestamp{Time: time.Now()}}}, nil
+	}
+	for trusted, want := range map[bool]bool{true: true, false: false} {
+		accepted := func(c *gh.IssueComment) bool { return trusted && github.IsAcceptedDecisionReply(c.GetBody()) }
+		if got := delegatedParkedAgain(in, delegatedPriorState{At: at, Found: true}, comments, accepted); got != want {
+			t.Errorf("trusted=%v: parked again = %v", trusted, got)
+		}
 	}
 }
 

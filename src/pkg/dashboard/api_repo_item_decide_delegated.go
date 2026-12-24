@@ -756,7 +756,8 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 	// operator asked to re-run it. A re-adoption request older than the
 	// latest adoption marker was carried out and then orphaned again
 	// (hivecommons/hive#15052): it is not a repeat.
-	prior := s.delegatedPriorDecisionState(ctx, repoFull, number, d.Rule)
+	comments := s.delegatedCommentsOnce(ctx, repoFull, number)
+	prior := delegatedPriorStateFrom(comments, d.Rule)
 	if prior.Found && prior.Head == "" {
 		// The head the decision was recorded against comes from the
 		// let-hive-decide ledger entry, so "a new commit since the ask" is a
@@ -784,13 +785,19 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 		if repark, ok := s.delegatedReparkedAfter(ctx, repoFull, number, prior.At); ok && !d.KeepsPark {
 			deciderNotes = append(deciderNotes, "parked again at "+repark.At.UTC().Truncate(time.Second).Format(time.RFC3339)+" ("+repark.Label+") after the decision recorded at "+prior.At.UTC().Truncate(time.Second).Format(time.RFC3339)+": a new ask, deciding anew")
 			prior = delegatedPriorState{}
-		} else if !d.KeepsPark && delegatedParkedAgain(in, prior, s.delegatedCommentsOnce(ctx, repoFull, number)) {
+		} else if !d.KeepsPark && delegatedParkedAgain(in, prior, comments, s.deps.GHClient.IsOwnAcceptedDecisionReply) {
 			deciderNotes = append(deciderNotes, "the park was lifted after the decision recorded at "+prior.At.UTC().Truncate(time.Second).Format(time.RFC3339)+" and a park label is on the issue again: a new ask, deciding anew")
 			prior = delegatedPriorState{}
 		}
 	}
 	if prior.Found && !req.Force {
-		switch s.delegatedUnparkedIssueState(in, prior, delegatedDecisionNow()) {
+		state := s.delegatedUnparkedIssueState(in, prior, delegatedDecisionNow())
+		if state == delegatedIssueAsksAgain && d.KeepsPark {
+			// It keeps asking because the decision left it to a person: the
+			// same comment again would say nothing new.
+			state = delegatedIssueUnknown
+		}
+		switch state {
 		case delegatedIssueAsksAgain:
 			deciderNotes = append(deciderNotes, "the issue is not parked and its row asks for a decision again after the one recorded at "+prior.At.UTC().Truncate(time.Second).Format(time.RFC3339)+": deciding anew")
 			prior = delegatedPriorState{}

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -40,10 +41,15 @@ const (
 	workerFindingLabelLag = 30 * time.Minute
 )
 
+// workerFindingLinkRE is a markdown link or image: a worker's sentence keeps
+// the words and loses the address, so it puts no link in the hive's comment.
+var workerFindingLinkRE = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
+
 // workerFindingText makes a worker's sentence safe to show: one line, bounded,
 // no mention that would notify anybody, no closing punctuation.
 func workerFindingText(raw string) string {
 	text := strings.Join(strings.Fields(raw), " ")
+	text = workerFindingLinkRE.ReplaceAllString(text, "$1")
 	text = strings.NewReplacer("@", "", "\u2014", "-", "<!--", "", "-->", "").Replace(text)
 	if r := []rune(text); len(r) > workerFindingMaxLen {
 		text = strings.TrimSpace(string(r[:workerFindingMaxLen])) + "..."
@@ -92,7 +98,8 @@ func (rec clankerLaneNoWork) finding(conflict bool, base string) string {
 }
 
 // itemDecidedAt is when a person last decided this item: the direction on an
-// issue's stage record, or a recorded decision or review on a pull request.
+// issue's stage record, a recorded decision or review on a pull request, or a
+// Let hive decide that moved an early-stage issue (it writes no direction).
 // What workers reported before it no longer counts.
 func (s *Server) itemDecidedAt(repo string, number int) time.Time {
 	repo = s.canonicalLaneRepo(repo)
@@ -100,6 +107,11 @@ func (s *Server) itemDecidedAt(repo string, number int) time.Time {
 	at := rec.DirectionAt
 	if req, ok := review.DefaultHumanChangeRequests().Newest(repo, number); ok && req.RecordedAt.After(at) {
 		at = req.RecordedAt
+	}
+	for _, a := range s.operatorActions().List(repo, number) {
+		if _, moved := nextStepMoves[a.Rule]; moved && a.Outcome == operatorActionOutcomeApplied && a.At.After(at) {
+			at = a.At
+		}
 	}
 	return at
 }
@@ -357,10 +369,10 @@ func decisionForWorkerFinding(it StageTrackerItem, finding string, done bool) *S
 
 // simpleEndsPartialHold reports a claim kept only because its issue is marked
 // partially addressed: every covering pull request merged and the holder is not
-// working on it. In the simple workflow only a live claim keeps an item, so the
+// working on it (asked last: it reads every connection). In the simple workflow only a live claim keeps an item, so the
 // claim ends (hivecommons/crux#256 stayed claimed for a day this way).
-func (h *ContributeWSHub) simpleEndsPartialHold(held claimReleaseHeldReason, working bool) bool {
-	return h.simpleWorkflow() && held == claimHoldPartiallyAddressed && !working
+func (h *ContributeWSHub) simpleEndsPartialHold(held claimReleaseHeldReason, working func() bool) bool {
+	return h.simpleWorkflow() && held == claimHoldPartiallyAddressed && !working()
 }
 
 // simpleParkIssue is simpleParkUnmoved's reading of one issue: whether to ask

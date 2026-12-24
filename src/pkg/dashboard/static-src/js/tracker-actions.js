@@ -1955,14 +1955,14 @@
     // Pure: the delegate tally — "3 sent · 2 decided · 1 no-op[ · 1 failed]".
     // An issue decided per PR (`items`) counts each PR, not the issue.
     function stageTrackerDelegateTally(results) {
-      let sent = 0, decided = 0, noop = 0, failed = 0;
-      const one = (ok, action, error) => { sent++; if (!ok || error) failed++; else if (action === STAGE_TRACKER_ACTION_NOOP) noop++; else decided++; };
+      let sent = 0, decided = 0, noop = 0, failed = 0, waiting = 0;
+      const one = (ok, action, error) => { sent++; if (!ok || error) failed++; else if (action === STAGE_TRACKER_ACTION_DECIDING) waiting++; else if (action === STAGE_TRACKER_ACTION_NOOP) noop++; else decided++; };
       for (const r of results) {
         const subs = r && r.ok && r.data && Array.isArray(r.data.items) ? r.data.items : null;
         if (subs && subs.length) { for (const it of subs) one(true, it.result && it.result.action, it.error); continue; }
         one(!!r.ok, r.result ? r.result.action : (r.data && r.data.result ? r.data.result.action : ''), '');
       }
-      return sent + ' sent · ' + decided + ' decided · ' + noop + ' no-op' + (failed ? ' · ' + failed + ' failed' : '');
+      return sent + ' sent · ' + decided + ' decided · ' + noop + ' no-op' + (waiting ? ' · ' + waiting + ' still deciding, check the row shortly' : '') + (failed ? ' · ' + failed + ' failed' : '');
     }
     // Pure: the per-PR outcomes of an issue decided per PR, as
     // {item, result} pairs for one toast each; [] when the job had none.
@@ -2121,7 +2121,7 @@
           if (result.action === 'refused') stageTrackerNoteActionFailure(it, id, result.outcome || 'refused');
           // The hive will not carry it out, or left the choice to a person:
           // stop, and let the chevron's hover say what is owed.
-          if (pend.marked && ((result.action === STAGE_TRACKER_ACTION_NOOP && !STAGE_TRACKER_DECISION_VERB_RE.test(String(id))) || result.action === 'recommended' || result.action === 'refused' || result.action === STAGE_TRACKER_ACTION_NO_EFFECT)) stageTrackerDecisionQuiet(keys, result.action === STAGE_TRACKER_ACTION_NOOP ? '' : (result.next || result.outcome));
+          if (pend.marked && ((result.action === STAGE_TRACKER_ACTION_NOOP && !(typeof STAGE_TRACKER_DECISION_VERB_RE !== 'undefined' && STAGE_TRACKER_DECISION_VERB_RE.test(String(id)))) || result.action === 'recommended' || result.action === 'refused' || result.action === STAGE_TRACKER_ACTION_NO_EFFECT)) stageTrackerDecisionQuiet(keys, result.action === STAGE_TRACKER_ACTION_NOOP ? '' : (result.next || result.outcome));
           if (result.action === STAGE_TRACKER_ACTION_NOOP || result.action === STAGE_TRACKER_ACTION_NO_EFFECT || result.action === 'refused' || result.action === 'approved' || result.action === 'watched' || result.action === 'unwatched' || result.action === 'dispatched' || (pend.marked && result.action === 'recommended')) stageTrackerClearPending(pend);
           else {
             if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(pend, result, stageTrackerItemByKey(_stageTracker, stageTrackerTargetKey(result.target)));
@@ -2136,14 +2136,20 @@
           // An issue decided per PR: one toast per PR as well, each on its
           // own sub-row (hivecommons/hive#15009).
           for (const sub of stageTrackerDelegatedSubResults(it, data)) {
-            if (sub.result.action !== STAGE_TRACKER_ACTION_NOOP && sub.result.action !== 'error') { const sp = stageTrackerSetPending([stageTrackerItemKey(sub.item)], stageTrackerActingCaption('decide:delegate')); pending.push(sp); if (typeof stageTrackerDecisionMark === 'function' && stageTrackerDecisionMark('decide:delegate', sp.keys, sp.caption)) sp.marked = sp.keys.slice(); if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(sp, sub.result, sub.item); stageTrackerArmPending(sp, sub.result.target); }
+            if (sub.result.action !== STAGE_TRACKER_ACTION_NOOP && sub.result.action !== 'error') { const sp = stageTrackerSetPending([stageTrackerItemKey(sub.item)], stageTrackerActingCaption('decide:delegate')); pending.push(sp); if (typeof stageTrackerDecisionMark === 'function' && stageTrackerDecisionMark('decide:delegate', sp.keys, sp.caption)) sp.marked = sp.keys; if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(sp, sub.result, sub.item); stageTrackerArmPending(sp, sub.result.target); }
             if (items.length <= STAGE_TRACKER_RESULT_TOAST_MAX) toasts.push(stageTrackerResultToast(sub.result, sub.item, { id: 'decide:delegate', rowRef: stageTrackerRefOf(sub.item) }));
           }
         } catch (e) {
           const error = e && e.message ? e.message : 'network error';
+          // Still deciding is not a failure: the row keeps waiting, and
+          // nothing on it or in a toast says it failed.
+          if (e && e.deciding) {
+            results.push({ item: it, ok: true, data: {}, result: { action: STAGE_TRACKER_ACTION_DECIDING } });
+            stageTrackerClearPending(pend);
+            continue;
+          }
           results.push({ item: it, ok: false, error });
-          // Still deciding is not a failure: the row keeps waiting.
-          if (pend.marked && !(e && e.deciding)) stageTrackerDecisionUnmark(keys);
+          if (pend.marked) stageTrackerDecisionUnmark(keys);
           stageTrackerClearPending(pend);
           stageTrackerNoteActionFailure(it, id, stageTrackerActionLabel(id) + ' failed: ' + error);
           if (items.length <= STAGE_TRACKER_RESULT_TOAST_MAX) toasts.push(stageTrackerResultToast(stageTrackerErrorResult(id, it, error), it, { id, rowRef: stageTrackerRefOf(it) }));
@@ -2445,7 +2451,7 @@
       const ownerAction = plans.length === 1 && plans[0].cannot && plans[0].owner_action && plans[0].owner_action.action ? plans[0].owner_action : null;
       return {
         title: copy.title || STAGE_TRACKER_PLAN_TITLE,
-        primary: ownerAction ? ownerAction.label : copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE,
+        primary: ownerAction ? ownerAction.label : (plans.length === 1 && plans[0].primary) || copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE,
         ownerAction,
         // The nudge is never a merge: no merge button rides beside it.
         nudge: !!copy.nudge,
@@ -3077,6 +3083,8 @@
     // A recorded decision whose expected effect never showed (#14822): the
     // toast says why in plain words and carries the next actions.
     const STAGE_TRACKER_ACTION_NO_EFFECT = 'no-effect';
+    // Polling gave up while the hive was still working the decision out.
+    const STAGE_TRACKER_ACTION_DECIDING = 'deciding';
     const STAGE_TRACKER_RESULT_TOAST_MAX = 5;
     // Tracker toast lifetimes (hivecommons/hive#15813). An informational
     // result toast ("adopted", "/lgtm posted", a no-op) and the waiting-on-you
