@@ -146,11 +146,11 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	pauseLabel := s.canonicalHoldLabel()
+	hiveID := s.configuredHiveID()
 	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
 	for i := range resp.Items {
 		it := &resp.Items[i]
-		it.ownPauseLabel = pauseLabel
+		it.hiveID = hiveID
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
 		if simple.nextStep != nil {

@@ -853,11 +853,11 @@ type StageTrackerItem struct {
 	Simple *StageTrackerSimple `json:"simple,omitempty"`
 	// nextStep / nextStepMoved / nextStepAnswer are the early-stage row's
 	// answer to "is the next step being taken?" (stage_tracker_next_step.go).
-	// ownPauseLabel is this hive's own pause label, for the hold check.
+	// hiveID tells this hive's own pause label from another hive's.
 	nextStep       *trackerNextStep
 	nextStepMoved  *nextStepMove
 	nextStepAnswer string
-	ownPauseLabel  string
+	hiveID         string
 	// UnauthorizedStep is set when the item wears hive:unauthorized: the
 	// step the hive's GitHub App is not permitted to take, in words
 	// ("approve workflow runs"), from the `unauthorized:<step>` stage
