@@ -234,14 +234,6 @@ auto_merge.merge_train.max_concurrent_refreshes # disjoint merge-train fronts re
 auto_merge.merge_train.refreshed_seat_window # how long a train seat follows a head the hive refreshed (#26252, #26258); yaml-only
 auto_merge.merge_train.skip_disjoint_refresh # merge as tested when the base moved only in files the PR does not touch (#26258); yaml-only
 auto_merge.merge_train.requeue_turns_per_pass # hive-authored PRs behind a gone front re-evaluated per lane pass (#26371); yaml-only
-auto_merge.merge_train.stack.check_every # how often a stack's refs and base are read (#26315); yaml-only
-auto_merge.merge_train.stack.depth # merge-train members tested at once on throwaway refs (#26315); yaml-only
-auto_merge.merge_train.stack.max_per_repo # bases of one repository with a stack at the same time (#26315); yaml-only
-auto_merge.merge_train.stack.proof_timeout # how long a ref may wait for its required checks (#26315); yaml-only
-auto_merge.merge_train.stack.repos[].depth # per-repository stack depth (#26315); yaml-only
-auto_merge.merge_train.stack.repos[].repo # repository that opted in to stack testing (#26315); yaml-only
-auto_merge.merge_train.stack.repos[].required_checks[] # checks that prove a ref (#26315); yaml-only
-auto_merge.merge_train.stack.rerun_failed # test a failed ref once more before ejecting its member (#26315); yaml-only
 auto_merge.branch_updates.merge_ready_only_on_strict_base # strict bases update only merge-ready PRs, one at a time (#26219); yaml-only
 auto_merge.ci_rerun.enabled # opt-in bounded CI re-runs on heads nobody will push to (#26368, #26370); yaml-only
 auto_merge.ci_rerun.max_per_head # how often one workflow run is re-run per head (#26368, #26370); yaml-only
@@ -261,6 +253,13 @@ auto_merge.native_merge_queue.enabled # native merge queue hand-off opt-in (#151
 auto_merge.native_merge_queue.probe_ttl # merge-queue probe cache TTL (#15198); yaml-only
 auto_merge.native_merge_queue.repos[] # native merge queue per-repo allow-list (#15198); yaml-only
 auto_merge.native_merge_queue.skip_current_base_gate # explicit current-base bypass on queue bases (#15198); yaml-only
+auto_merge.train_pull_request.enabled # train pull request opt-in, one PR lands a train's ready members (#26268); yaml-only
+auto_merge.train_pull_request.repos[] # train pull request per-repo allow-list (#26268); yaml-only
+auto_merge.train_pull_request.bases[] # train pull request exact repo#base allow-list (#26268); yaml-only
+auto_merge.train_pull_request.batch_size # members one train pull request carries (#26268); yaml-only
+auto_merge.train_pull_request.max_builds # train pull requests one train may build before draining one at a time (#26268); yaml-only
+auto_merge.train_pull_request.proof_ttl # how long a train pull request may wait for its checks (#26268); yaml-only
+auto_merge.train_pull_request.check_every # how often an open train pull request is re-read (#26268); yaml-only
 auto_merge.pr_gate.mode # PR-contents gate posted by the hive, default off (#19038); yaml-only
 auto_merge.pr_gate.repos[] # PR-contents gate repo scope (#19038); yaml-only
 auto_merge.pr_overlap.enabled # early comparison of every open PR head (#26250); yaml-only
@@ -271,6 +270,10 @@ auto_merge.pr_overlap.consolidation_min_file_share_pct # shared-file share that 
 auto_merge.pr_overlap.outside_trains_first # PRs outside merge trains are handed out before train members (#26263); yaml-only
 auto_merge.pr_overlap.outside_trains_threshold # PRs outside trains that may wait before train members are put after them (#26263); yaml-only
 auto_merge.pr_overlap.train_member_max_wait_minutes # longest a train member is put after the others or withheld for its turn (#26263); yaml-only
+auto_merge.pr_overlap.trial_merge.enabled # exact overlap from trial merges on a local mirror (#26264); yaml-only
+auto_merge.pr_overlap.trial_merge.mirror_dir # where the read-only trial-merge mirrors live (#26264); yaml-only
+auto_merge.pr_overlap.trial_merge.max_mirror_size_mb # disk bound past which a mirror stops fetching (#26264); yaml-only
+auto_merge.pr_overlap.trial_merge.max_per_pass # merge-tree runs one trial pass may spend per repository (#26264); yaml-only
 auto_merge.hive_superseding.auto_merge # hive-authored superseding PRs auto-merge without an operator decision; yaml-only
 auto_merge.queue_on_approve_and_unhold[] # per-repo L5 opt-in; yaml-only (#13629)
 auto_merge.repos.<key>.required_checks[] # TODO #11854
@@ -1085,6 +1088,11 @@ agents.<key>.sandbox.substrate.broker.require_gateway_svid # TODO #17933 (phase-
 agents.<key>.sandbox.substrate.broker.tls_cert_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agents.<key>.sandbox.substrate.broker.tls_key_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agents.<key>.sandbox.substrate.broker.token_lifetime_s # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+tokens.source.mode # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.path # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.version # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.backends[] # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.parallel_diff[] # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
 tokens.wire_ledger.enabled # TODO #21093 (ADR-0027 P1 observation ledger: operator-only, edited in hive.yaml or HIVE_WIRE_USAGE_LEDGER; no Settings control yet)
 meetings.llm.backend_fallback # config/env-only until a Settings control lands; rate-limit fallback hardening (hivecommons/hive#21249)
 meetings.llm.rate_limit_cooldown_s # see meetings.llm.backend_fallback

@@ -878,6 +878,9 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	for _, warning := range config.ReviewHeadsWarnings(b.cfg) {
 		b.logger.Warn("review heads config", "issue", warning)
 	}
+	if msg := reviewOffVerdictConfigError(b.cfg); msg != "" {
+		b.logger.Warn("review config contradiction — owner action required", "issue", msg)
+	}
 	startupRepoTargetIssue := config.ValidateRepoTargets(b.cfg)
 	if startupRepoTargetIssue != nil {
 		b.logger.Warn("repo target misconfigured — owner action required",
@@ -1247,6 +1250,7 @@ func (b *boot) wireBootClosures() {
 			WebhookWake:             b.webhookWakeFunc(),
 			SweepNudge:              b.sweepNudgeFunc(),
 			BasePreparation:         b.basePreparationReader(),
+			MergeTrainStacks:        b.mergeTrainStackReader(),
 			ApplyWebhookItems:       b.applyWebhookItemsFunc(),
 			WebhookDelivery:         b.webhookDeliveryFunc(),
 			EvalLoop:                b.evalLoopStatusFunc(),
@@ -2553,6 +2557,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		return automerge.NativeMergeQueuePolicy{Enabled: q.Enabled, Repos: q.RepoSet(), Bases: q.BaseSet(),
 			SkipCurrentBaseGate: q.SkipCurrentBaseGate, ProbeTTL: q.EffectiveProbeTTL()}
 	}
+	autoMergeOpts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
+		t := b.cfg.AutoMerge.TrainPullRequest
+		return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(),
+			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
+	}
 	autoMergeOpts.IntegrationSelfAllowed = func() bool {
 		return b.cfg.AutoMerge.SelfAuthoredAutoMergeAllowed(b.cfg.ACMMLevel)
 	}
@@ -2666,6 +2675,10 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// of a contributor PR whose head would not replay onto the base
 	// (hivecommons/hive#15307), with RequestedBy naming it.
 	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(b.cfg) }
+	// hub.priority_items: the merge train orders by the classifier the
+	// hand-out lanes read. Resolved lazily, like ContributorNudge above:
+	// b.dashSrv is nil here, and PriorityItemClassifier is safe on nil.
+	autoMergeOpts.PriorityItems = func() *github.PriorityItemClassifier { return b.dashSrv.PriorityItemClassifier() }
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.
 	autoMergeOpts.HotspotRecorder = hotspotRecorder{store: hotspotStore()}
@@ -2959,6 +2972,9 @@ func (b *boot) bootDashboard() { b.bootDashboardWith(defaultBootDashboardDeps())
 // persistence enables injected; see bootDashboardDeps.
 func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv = deps.newServer(b.cfg.Dashboard.Port, b.cfg.Dashboard.AuthToken, b.logger)
+	// Report a contributor lane that requires a verdict review dispatch can
+	// never produce as a config error on load (hivecommons/hive#25484).
+	b.syncConfigContradictionAlerts()
 	// The dashboard server now exists, so the clanker-requested policy's
 	// mode-entry state and safety-limit seed can be reconciled for a client
 	// configured earlier in boot (#23935).
@@ -2970,7 +2986,12 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
-	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }})
+	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }, hub: func() config.HubConfig {
+		if b.cfg == nil {
+			return config.HubConfig{}
+		}
+		return b.cfg.Hub
+	}})
 	github.SetPriorityItemSource(func() (*github.PriorityItemClassifier, string) {
 		return b.dashSrv.PriorityItemClassifier(), b.cfg.Project.Org
 	})
@@ -4765,6 +4786,7 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 			b.logger.Info("github token client rebuilt after config reload")
 		}
 
+		b.syncConfigContradictionAlerts()
 		b.refreshDashboard()
 		return prevACMMLevel, nextACMMLevel
 	}
@@ -4772,7 +4794,13 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	config.SetSaveObserver(b.configWatcher.SkipNext)
 	// A save's own write is skipped above, so no reload republishes the
 	// sweeps' config copy after it; every successful save does it instead.
-	config.SetAfterSaveObserver(b.requestSweepConfigPublish)
+	// Every save also re-checks the config contradictions, so a dashboard or
+	// API save that creates or resolves one updates the banner at once
+	// (hivecommons/hive#25484).
+	config.SetAfterSaveObserver(func() {
+		b.requestSweepConfigPublish()
+		b.syncConfigContradictionAlerts()
+	})
 	b.dashSrv.SetSkipReloadFunc(b.configWatcher.SkipNext)
 	// A save that refuses to overwrite a file edited on disk asks for a
 	// reload, so the edit reaches memory even if no watch event arrived

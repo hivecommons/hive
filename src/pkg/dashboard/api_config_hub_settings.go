@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -30,6 +32,8 @@ type hubSettingsBody struct {
 	// Lent push key (hivecommons/hive#25022): off by default.
 	ContributeFixLentPush        *string `json:"contribute_fix_lent_push"`
 	ContributeFixLentPushMinTier *string `json:"contribute_fix_lent_push_min_tier"`
+	// WorkflowMode is hub.workflow_mode: simple or detailed.
+	WorkflowMode *string `json:"workflow_mode"`
 	// Priority items (hivecommons/hive#26224). The two lists are slices, not
 	// pointers: a key the request does not carry decodes to nil and leaves
 	// the config untouched, and an emptied list restores the default.
@@ -123,6 +127,13 @@ func (b hubSettingsBody) prepare(ann *config.ContributeAnnouncement) (func(*conf
 		probe.ContributeFixLentPushMinTier = v
 		steps = append(steps, func(h *config.HubConfig) { h.ContributeFixLentPushMinTier = v })
 	}
+	if b.WorkflowMode != nil {
+		v := strings.ToLower(strings.TrimSpace(*b.WorkflowMode))
+		if v != "" && !slices.Contains(config.WorkflowModes, v) {
+			return nil, fmt.Errorf("hub.workflow_mode must be one of %s", strings.Join(config.WorkflowModes, ", "))
+		}
+		steps = append(steps, func(h *config.HubConfig) { h.WorkflowMode = v })
+	}
 	priorityItems, priorityErr := b.preparePriorityItems()
 	if priorityErr != nil {
 		return nil, priorityErr
@@ -183,6 +194,8 @@ func (s *Server) hubSettingsResponse(cfg *config.Config) map[string]interface{} 
 		"contribute_fix_lent_push":          h.FixLentPushMode(),
 		"contribute_fix_lent_push_min_tier": h.FixLentPushMinTier(),
 
+		"workflow_mode": h.EffectiveWorkflowMode(),
+
 		// Priority items (hivecommons/hive#26224), resolved.
 		"priority_items_enabled":            h.PriorityItemsEnabled(),
 		"priority_items_stars":              h.PriorityItemsStars(),
@@ -200,6 +213,7 @@ func (s *Server) hubSettingsResponse(cfg *config.Config) map[string]interface{} 
 			"upgrade_drain_timeout_s":           config.DefaultUpgradeDrainTimeoutS,
 			"contribute_fix_lent_push":          config.DefaultFixLentPushMode,
 			"contribute_fix_lent_push_min_tier": config.DefaultFixLentPushMinTier,
+			"workflow_mode":                     config.DefaultWorkflowMode,
 		},
 	}
 }

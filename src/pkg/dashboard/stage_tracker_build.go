@@ -150,6 +150,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// one human-need rule must read it as no reason (human_need.go),
 			// as the ownership pass's stageReasonFor already does.
 			it.reasonOnOtherHead = stageTrackerReasonOnOtherHead(rec, it.Head)
+			it.ReasonHead = strings.TrimSpace(rec.ActivityHead)
 			stageTrackerRegression(it, rec)
 			it.NudgeCount = rec.NudgeCount
 			if !rec.LastNudgeAt.IsZero() {
@@ -164,6 +165,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			if total, unsigned, ok := rec.DCOFor(it.Head); ok {
 				it.DCOTotal, it.DCOUnsigned = total, unsigned
 			}
+			it.FirstCommitAt = timePtr(rec.FirstCommitAt)
 		}
 		if hasRec && rec.LabelsSuppressed && rec.Stage != stagelabels.None {
 			it.LabelsSuppressed = nonEmpty(rec.LabelsSuppressedReason, "write-back gate")
@@ -460,7 +462,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerSinceUnblock(&it, rec, ok)
 		advisory := stageTrackerAdvisoryFor(issue.Labels, issue.Body, advisoryHint)
 		if advisory == nil {
-			applyStageTrackerNew(&it, stageTrackerNewState(it, ok, issueFilter, status.Governor, sweep, now))
+			applyStageTrackerIssueNew(&it, ok, issueFilter, status.Governor, sweep, now)
 		}
 		if it.Stage == trackerNumberClaimed {
 			it.ClaimantKind = s.stageTrackerClaimantKind(repoName, issue.Number)
@@ -825,6 +827,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
+	resp.MergeTrainStacks = s.stageTrackerMergeTrainStacks(now)
 	preparationState := s.stageTrackerPRStateResolver(nil, resp.Merged24h)
 	resp.BasePreparation = s.stageTrackerPreparation(resp.Items, now, func(repo string, number int) string {
 		for _, merged := range resp.Merged24h {
@@ -870,6 +873,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveHumanAttention(resp.Items)
 	stageTrackerResolveHumanGates(resp.Items, now)
 	stageTrackerResolveMergeBlockers(resp.Items)
+	s.stageTrackerApplyConsistency(&resp)
 	s.stageTrackerLogMergeQueueBlockers(resp.Items)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
 	// Identity facts (relay id, tier, live role/admission, current load) are
@@ -1365,6 +1369,17 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	hashResp.BasePreparation = slices.Clone(resp.BasePreparation)
 	for i := range hashResp.BasePreparation {
 		hashResp.BasePreparation[i].ObservedAt = time.Time{}
+	}
+	// Slots is a slice inside each row: cloning the outer slice alone would
+	// leave the hash pass zeroing BuiltAt through the shared backing array
+	// into the body this request serves, so every slots[].built_at would
+	// read as the zero time. Clone each row's Slots too.
+	hashResp.MergeTrainStacks = slices.Clone(resp.MergeTrainStacks)
+	for i := range hashResp.MergeTrainStacks {
+		hashResp.MergeTrainStacks[i].Slots = slices.Clone(resp.MergeTrainStacks[i].Slots)
+		for j := range hashResp.MergeTrainStacks[i].Slots {
+			hashResp.MergeTrainStacks[i].Slots[j].BuiltAt = time.Time{}
+		}
 	}
 	if err := json.NewEncoder(&hashBuf).Encode(hashResp); err != nil {
 		logOverviewEncodeFailure(err)

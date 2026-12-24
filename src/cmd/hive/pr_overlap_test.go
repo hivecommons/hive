@@ -148,3 +148,139 @@ func TestPROverlapStoreFallsBackWhenStateIsUnreadable(t *testing.T) {
 		t.Fatal("the store must fall back to memory")
 	}
 }
+
+// The train order's starvation guard is hub.priority_items.ordinary_after
+// (hivecommons/hive#26260): the source hands it to the comparison, which
+// interleaves one ordinary member after every that many priority ones among
+// a train's not-ready members. Without a hub config the plain sort stands.
+func TestPROverlapDashSourceOrdinaryAfter(t *testing.T) {
+	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	store := prOverlapSeed(t, &at)
+	src := prOverlapDashSource{store: store, cfg: func() config.PROverlapAutoMergeConfig { return config.PROverlapAutoMergeConfig{} }}
+	guard := 1
+	src.hub = func() config.HubConfig {
+		return config.HubConfig{PriorityItems: &config.PriorityItemsConfig{OrdinaryAfter: &guard}}
+	}
+	if got := src.ordinaryAfter(); got != guard {
+		t.Fatalf("ordinary_after = %d, want %d from hub.priority_items", got, guard)
+	}
+	// The seeded heads at group_by files: #2 ready fronts, then the
+	// not-ready #1 (priority, oldest), #3 (priority) and #9 (ordinary,
+	// newest). A plain sort puts both priority members before the ordinary
+	// one; the guard interleaves one ordinary member after every single
+	// priority one, so #9 does not wait behind both.
+	src.cfg = func() config.PROverlapAutoMergeConfig {
+		return config.PROverlapAutoMergeConfig{GroupBy: config.PROverlapGroupByFiles}
+	}
+	prs := []dashboard.HeadOverlapPR{
+		{Number: 1, Head: "a1", Base: "v6", Priority: 1, CreatedAt: at},
+		{Number: 2, Head: "b1", Base: "v6", Ready: true, CreatedAt: at.Add(time.Hour)},
+		{Number: 3, Head: "c1", Base: "v6", Priority: 1, CreatedAt: at.Add(time.Hour)},
+		{Number: 9, Head: "m1", Base: "v6", CreatedAt: at.Add(2 * time.Hour)},
+	}
+	_, summary, ok := src.HeadOverlaps("acme/widget", prs, nil)
+	if !ok || len(summary.Trains) != 1 {
+		t.Fatalf("ok %v trains %+v, want one", ok, summary.Trains)
+	}
+	var order []int
+	for _, m := range summary.Trains[0].Members {
+		order = append(order, m.Number)
+	}
+	if !reflect.DeepEqual(order, []int{2, 1, 9, 3}) {
+		t.Fatalf("guarded order = %v, want [2 1 9 3]: the ready front leads, then one ordinary member after every single priority one", order)
+	}
+	// Without the hub config the guard is off and the plain sort stands:
+	// every priority member precedes the ordinary one.
+	plain := prOverlapDashSource{store: store, cfg: src.cfg}
+	if got := plain.ordinaryAfter(); got != 0 {
+		t.Fatalf("ordinary_after without a hub config = %d, want 0", got)
+	}
+	if _, summary, _ := plain.HeadOverlaps("acme/widget", prs, nil); len(summary.Trains) == 1 {
+		var plainOrder []int
+		for _, m := range summary.Trains[0].Members {
+			plainOrder = append(plainOrder, m.Number)
+		}
+		if !reflect.DeepEqual(plainOrder, []int{2, 1, 3, 9}) {
+			t.Fatalf("plain order = %v, want [2 1 3 9]", plainOrder)
+		}
+	} else {
+		t.Fatalf("plain source trains = %+v, want one", summary.Trains)
+	}
+}
+
+// The adapter feeds the store's trial measurements to the comparison: a
+// measured pair carries the conflict level and the measured flag, and the
+// train's consolidation carries the trial's verdict. Everything without a
+// measurement stays a prediction.
+func TestPROverlapDashSourceTrialMerges(t *testing.T) {
+	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	store := prOverlapSeed(t, &at)
+	store.RecordBaseTip("acme/widget", "v6", "tip1")
+	// #1 and #2 were measured conflicting; the pairs with #9, predicted
+	// same-lines, were measured clean, which takes #9 out of the train.
+	store.RecordPairTrial("acme/widget", "tip1", "a1", "b1", true)
+	store.RecordPairTrial("acme/widget", "tip1", "a1", "m1", false)
+	store.RecordPairTrial("acme/widget", "tip1", "b1", "m1", false)
+	store.RecordTrainTrial("acme/widget", "tip1", map[int]string{1: "a1", 2: "b1"}, true)
+	cfg := config.PROverlapAutoMergeConfig{}
+	src := prOverlapDashSource{store: store, cfg: func() config.PROverlapAutoMergeConfig { return cfg }}
+	prs := []dashboard.HeadOverlapPR{
+		{Number: 1, Head: "a1", Base: "v6", CreatedAt: at},
+		{Number: 2, Head: "b1", Base: "v6", CreatedAt: at},
+		{Number: 3, Head: "c1", Base: "v6", CreatedAt: at},
+		{Number: 9, Head: "m1", Base: "v6", CreatedAt: at},
+	}
+	rows, summary, ok := src.HeadOverlaps("acme/widget", prs, nil)
+	if !ok {
+		t.Fatal("the source must answer")
+	}
+	pair := func(n, with int) dashboard.StageTrackerHeadOverlapPair {
+		for _, p := range rows[n].With {
+			if p.Number == with {
+				return p
+			}
+		}
+		t.Fatalf("row #%d has no relation with #%d", n, with)
+		return dashboard.StageTrackerHeadOverlapPair{}
+	}
+	if p := pair(1, 2); p.Level != proverlap.LevelConflict || !p.Measured {
+		t.Fatalf("the measured conflict = %+v, want conflict measured", p)
+	}
+	if p := pair(1, 9); p.Level != proverlap.LevelFile || !p.Measured {
+		t.Fatalf("the measured clean pair = %+v, want same-file measured", p)
+	}
+	if p := pair(1, 3); p.Level != proverlap.LevelFile || p.Measured {
+		t.Fatalf("the unmeasured pair = %+v, want same-file estimated", p)
+	}
+	// The measured conflict still orders the train and forces the rebase.
+	if got := rows[2].RebaseAfter; !reflect.DeepEqual(got, []int{1}) {
+		t.Fatalf("#2 rebase_after = %v, want [1]", got)
+	}
+	if got := rows[1].ForcesRebaseOf; !reflect.DeepEqual(got, []int{2}) {
+		t.Fatalf("#1 forces_rebase_of = %v, want [2]", got)
+	}
+	if rows[1].Train == nil || rows[1].Train.Size != 2 || rows[1].Train.ConsolidationCandidate {
+		t.Fatalf("row #1 train = %+v, want a train of #1 and #2 that is not a candidate", rows[1].Train)
+	}
+	if rows[9].Train != nil {
+		t.Fatalf("#9 was measured clean with both members and must stand alone, got %+v", rows[9].Train)
+	}
+	var train *dashboard.StageTrackerHeadOverlapTrain
+	for i := range summary.Trains {
+		if len(summary.Trains[i].Members) == 2 {
+			train = &summary.Trains[i]
+		}
+	}
+	if train == nil {
+		t.Fatalf("trains = %+v, want one of two members", summary.Trains)
+	}
+	if train.Consolidation.TrialMerge != proverlap.TrialMergeConflict {
+		t.Fatalf("train trial merge = %q, want conflict", train.Consolidation.TrialMerge)
+	}
+	// A moved base tip makes every measurement a prediction again.
+	store.RecordBaseTip("acme/widget", "v6", "tip2")
+	rows, _, _ = src.HeadOverlaps("acme/widget", prs, nil)
+	if p := pair(1, 2); p.Level != proverlap.LevelLines || p.Measured {
+		t.Fatalf("after the base moved = %+v, want the same-lines prediction", p)
+	}
+}

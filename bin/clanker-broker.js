@@ -14,8 +14,12 @@
 // route family:
 //
 //   /hive/<path>    -> HIVE_BROKER_HIVE_URL     (the role's contribute routes)
-//   /github/<path>  -> https://api.github.com   (GET/HEAD under /repos/<allowed repo>/)
-//   /git/<o>/<r>... -> https://github.com       (fetch only: git-upload-pack)
+//   /github/<path>  -> https://api.github.com   (GET/HEAD under /repos/<allowed repo>/;
+//                                                for role scanner also POST .../pulls
+//                                                from a head under the push prefix)
+//   /git/<o>/<r>... -> https://github.com       (fetch: git-upload-pack; for role
+//                                                scanner also a push whose every ref
+//                                                is a branch under the push prefix)
 //   /model/<path>   -> HIVE_BROKER_MODEL_URL    (inference routes only)
 //
 // It is a reverse proxy, not a forward proxy: there is no CONNECT, no
@@ -24,7 +28,12 @@
 //
 // What it refuses, always:
 //   - any route, method or repository that is not on the allowlist;
-//   - GraphQL, every GitHub write, git push (git-receive-pack);
+//   - GraphQL and every GitHub write; git push (git-receive-pack). The one
+//     exception is role scanner: a push whose ref updates all name branches
+//     under HIVE_BROKER_PUSH_PREFIX (read from the start of the push body
+//     before a byte goes upstream), and POST /repos/<o>/<n>/pulls whose head
+//     is such a branch. Never a delete, a tag, the default branch, a merge,
+//     a label or an issue edit;
 //   - websocket upgrades and CONNECT;
 //   - forwarding without a credential (a missing credential is a 503, never
 //     an unauthenticated pass-through);
@@ -38,8 +47,14 @@
 // set, otherwise from <NAME>; a file is re-read per request so a rotated
 // Secret volume is picked up without a restart):
 //
-//   HIVE_BROKER_ROLE            worker role whose hive routes are allowed.
-//                               Only "reviewer" is implemented.
+//   HIVE_BROKER_ROLE            worker role whose hive routes are allowed:
+//                               "reviewer" (default, read-only on GitHub) or
+//                               "scanner" (adds the push / pull-request
+//                               allowlist below).
+//   HIVE_BROKER_PUSH_PREFIX     role scanner only, and required for it: the
+//                               branch prefix the worker owns, ending in "/"
+//                               (for example "clanker/"). Pushes and pull
+//                               request heads must be branches under it.
 //   HIVE_BROKER_LISTEN_HOST     listen address (default 0.0.0.0)
 //   HIVE_BROKER_LISTEN_PORT     listen port (default 8377)
 //   HIVE_BROKER_REPOS           comma-separated owner/name (or owner/*) list.
@@ -47,7 +62,9 @@
 //                               applied to hive calls that name a repository.
 //   HIVE_BROKER_HIVE_URL        hive base URL
 //   HIVE_BROKER_HIVE_TOKEN[_FILE]    the worker's hive bearer token
-//   HIVE_BROKER_GITHUB_TOKEN[_FILE]  GitHub token (read access is enough)
+//   HIVE_BROKER_GITHUB_TOKEN[_FILE]  GitHub token (read access is enough for
+//                                    reviewer; scanner needs contents and pull
+//                                    request write on the listed repositories)
 //   HIVE_BROKER_GITHUB_API_URL  default https://api.github.com
 //   HIVE_BROKER_GITHUB_GIT_URL  default https://github.com
 //   HIVE_BROKER_MODEL_URL       model endpoint base (what precedes /v1/...)
@@ -78,6 +95,21 @@ const UPSTREAM_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const GIT_BASIC_USER = 'x-access-token';
 const MAX_PORT = 65535;
 const GIT_UPLOAD_PACK = 'git-upload-pack';
+const GIT_RECEIVE_PACK = 'git-receive-pack';
+// The ref-update commands of a push sit before its pack data. They are read
+// and checked before anything is sent upstream; this caps how much of the
+// body that may take (one command is ~100 bytes).
+const MAX_PUSH_COMMANDS_BYTES = 1024 * 1024;
+// The fields a pull-request create may carry. Anything else (head_repo,
+// issue, ...) is refused: each would change which branch or issue is used.
+const PULL_CREATE_FIELDS = ['title', 'body', 'head', 'base', 'draft', 'maintainer_can_modify'];
+// Roles that may write to GitHub through the narrow allowlist.
+const GITHUB_WRITE_ROLES = ['scanner'];
+// A branch name (or the part of one after the prefix): plain segments, no
+// "." or ".." segment, no segment that starts with "." or ends in ".lock".
+const BRANCH_SEGMENT_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+const OID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const ZERO_OID_RE = /^0+$/;
 // The body fields the hive routes are checked on.
 const INSPECTED_BODY_FIELDS = ['role', 'repo', 'items'];
 // The hive matches JSON field names the way Go's strings.EqualFold does.
@@ -112,6 +144,17 @@ const HIVE_ROUTES = {
     { method: 'POST', path: '/api/contribute/role-work/release', role: 'body', repo: 'body' },
     { method: 'POST', path: '/api/contribute/worker-presence', role: 'body', items: true },
   ],
+  // bin/scanner-worker.sh: the gate, the ranked lane, the lane claim and its
+  // lease, and presence. A turn's result is recorded with the release
+  // (outcome, superseded_by, reason), so there is no separate result route.
+  scanner: [
+    { method: 'GET', path: '/api/contribute/role-trust', role: 'query' },
+    { method: 'GET', path: '/api/contribute/role-work', role: 'query' },
+    { method: 'POST', path: '/api/contribute/role-work/claim', role: 'body', repo: 'body' },
+    { method: 'POST', path: '/api/contribute/role-work/renew', role: 'body', repo: 'body' },
+    { method: 'POST', path: '/api/contribute/role-work/release', role: 'body', repo: 'body' },
+    { method: 'POST', path: '/api/contribute/worker-presence', role: 'body', items: true },
+  ],
 };
 
 // Inference only: no key management, no file upload, no admin surface.
@@ -133,6 +176,9 @@ const DROPPED_REQUEST_HEADERS = new Set([
   // An upstream that honours a method override would turn an allowed GET
   // into a write the allowlist never saw.
   'x-http-method-override', 'x-http-method', 'x-method-override',
+  // The broker answers the caller's 100-continue itself; the upstream gets
+  // the body without waiting for one.
+  'expect',
 ]);
 // Headers the hive reads as identity when a trusted proxy sends them. The
 // task is not that proxy.
@@ -180,6 +226,34 @@ function parseBase(name, value) {
   return { origin: u.origin, prefix: u.pathname.replace(/\/+$/, '') };
 }
 
+// branchSegmentsValid reports whether every "/"-separated part of `name` is
+// a plain branch-name segment.
+function branchSegmentsValid(name) {
+  if (typeof name !== 'string' || name === '') return false;
+  return name.split('/').every((seg) => BRANCH_SEGMENT_RE.test(seg) && !seg.endsWith('.lock'));
+}
+
+function parsePushPrefix(role, value) {
+  const prefix = String(value || '').trim();
+  if (!GITHUB_WRITE_ROLES.includes(role)) {
+    if (prefix) throw new Error(`HIVE_BROKER_PUSH_PREFIX only applies to role ${GITHUB_WRITE_ROLES.join(', ')}`);
+    return '';
+  }
+  if (!prefix) throw new Error(`HIVE_BROKER_PUSH_PREFIX is required for role ${role}: the branch prefix the worker owns, ending in "/"`);
+  if (!prefix.endsWith('/') || !branchSegmentsValid(prefix.slice(0, -1))) {
+    throw new Error('HIVE_BROKER_PUSH_PREFIX must be branch-name segments ending in "/" (for example "clanker/")');
+  }
+  return prefix;
+}
+
+// branchAllowed reports whether `branch` (a name, not a ref) is a branch the
+// worker owns: under the push prefix, with something after it.
+function branchAllowed(cfg, branch) {
+  if (!cfg.pushPrefix || typeof branch !== 'string') return false;
+  if (!branch.startsWith(cfg.pushPrefix) || branch.length === cfg.pushPrefix.length) return false;
+  return branchSegmentsValid(branch);
+}
+
 function parseRepos(value) {
   const out = [];
   for (const raw of String(value || '').split(',')) {
@@ -218,6 +292,7 @@ function loadConfig(env) {
     host: env.HIVE_BROKER_LISTEN_HOST || DEFAULT_LISTEN_HOST,
     port,
     modelAuth,
+    pushPrefix: parsePushPrefix(role, env.HIVE_BROKER_PUSH_PREFIX),
     repos: parseRepos(env.HIVE_BROKER_REPOS),
     hiveBase: env.HIVE_BROKER_HIVE_URL ? parseBase('HIVE_BROKER_HIVE_URL', env.HIVE_BROKER_HIVE_URL) : null,
     modelBase: env.HIVE_BROKER_MODEL_URL ? parseBase('HIVE_BROKER_MODEL_URL', env.HIVE_BROKER_MODEL_URL) : null,
@@ -340,6 +415,9 @@ function forward(cfg, req, res, plan, log) {
   // declared for a body that is really sent.
   headers.connection = 'close';
   const bodyless = req.method === 'GET' || req.method === 'HEAD';
+  // plan.head is the start of a body that was read for inspection; the rest
+  // is still in `req`. The two together are the whole body as received, so a
+  // declared length still holds.
   if (plan.body) headers['content-length'] = plan.body.length;
   else if (!bodyless && /^[0-9]+$/.test(req.headers['content-length'] || '')) {
     headers['content-length'] = req.headers['content-length'];
@@ -392,12 +470,26 @@ function forward(cfg, req, res, plan, log) {
   res.on('close', () => upstream.destroy());
   if (plan.body) {
     upstream.end(plan.body);
+  } else if (plan.head) {
+    upstream.write(plan.head);
+    req.pipe(upstream);
   } else if (bodyless) {
     req.resume();
     upstream.end();
   } else {
     req.pipe(upstream);
   }
+}
+
+// readJsonObject parses an inspected body; null unless it is a JSON object.
+function readJsonObject(body) {
+  let parsed;
+  try {
+    parsed = JSON.parse(body.toString('utf8'));
+  } catch {
+    return null;
+  }
+  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
 }
 
 async function planHive(cfg, req, target, rest) {
@@ -419,14 +511,8 @@ async function planHive(cfg, req, target, rest) {
         ? { status: STATUS_TOO_LARGE, reason: 'the request body is too large' }
         : { status: STATUS_BAD_REQUEST, reason: 'the request body could not be read' };
     }
-    try {
-      parsed = JSON.parse(body.toString('utf8'));
-    } catch {
-      parsed = null;
-    }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { status: STATUS_BAD_REQUEST, reason: 'the request body must be a JSON object' };
-    }
+    parsed = readJsonObject(body);
+    if (!parsed) return { status: STATUS_BAD_REQUEST, reason: 'the request body must be a JSON object' };
     // The hive decodes JSON with case-insensitive field names, so "Role" or
     // "REPO" beside the checked field could carry a second value past the
     // checks below. Such a key is refused, and the body is re-serialised so
@@ -472,9 +558,63 @@ function githubSecrets(token) {
   return [token, Buffer.from(`${GIT_BASIC_USER}:${token}`).toString('base64')];
 }
 
+// planPullCreate checks POST /repos/<owner>/<name>/pulls for a write role:
+// the head must be a branch under the push prefix in the SAME repository,
+// and the body may carry only the plain create fields.
+async function planPullCreate(cfg, req, target, rest) {
+  if (target.query !== '') return { status: STATUS_FORBIDDEN, reason: 'a pull request create takes no query' };
+  let body;
+  try {
+    body = await readBody(req, MAX_INSPECTED_BODY_BYTES);
+  } catch (err) {
+    return err.tooLarge
+      ? { status: STATUS_TOO_LARGE, reason: 'the request body is too large' }
+      : { status: STATUS_BAD_REQUEST, reason: 'the request body could not be read' };
+  }
+  const parsed = readJsonObject(body);
+  if (!parsed) return { status: STATUS_BAD_REQUEST, reason: 'the request body must be a JSON object' };
+  const extra = Object.keys(parsed).filter((key) => !PULL_CREATE_FIELDS.includes(key));
+  if (extra.length > 0) {
+    return { status: STATUS_FORBIDDEN, reason: `a pull request create may carry only ${PULL_CREATE_FIELDS.join(', ')}` };
+  }
+  let head = parsed.head;
+  if (typeof head === 'string' && head.includes(':')) {
+    // "owner:branch" names a branch in owner's repository; only this
+    // repository's own owner is a branch the push allowlist could have made.
+    const owner = head.slice(0, head.indexOf(':'));
+    if (owner.toLowerCase() !== String(rest[1]).toLowerCase()) {
+      return { status: STATUS_FORBIDDEN, reason: 'the pull request head must be a branch of the same repository' };
+    }
+    head = head.slice(head.indexOf(':') + 1);
+  }
+  if (!branchAllowed(cfg, head)) {
+    return { status: STATUS_FORBIDDEN, reason: `the pull request head must be a branch under ${cfg.pushPrefix}` };
+  }
+  if (!branchSegmentsValid(parsed.base)) {
+    return { status: STATUS_BAD_REQUEST, reason: 'the pull request base must be a branch name' };
+  }
+  const token = readCredential(cfg.env, 'HIVE_BROKER_GITHUB_TOKEN');
+  if (!token) return { status: STATUS_UNAVAILABLE, reason: 'the GitHub credential is not available' };
+  return {
+    family: 'github', base: cfg.githubApiBase, path: `/${rest.join('/')}`, query: '',
+    // Re-serialised, so GitHub decodes exactly the object that was checked.
+    body: Buffer.from(JSON.stringify(parsed)),
+    auth: { authorization: `Bearer ${token}` }, secrets: githubSecrets(token),
+  };
+}
+
 function planGithubApi(cfg, req, target, rest) {
+  const pullCreate = req.method === 'POST' && rest.length === 4 && rest[0] === 'repos' && rest[3] === 'pulls';
+  if (pullCreate && GITHUB_WRITE_ROLES.includes(cfg.role) && SEGMENT_RE.test(rest[1]) && SEGMENT_RE.test(rest[2])) {
+    if (!repoAllowed(cfg, rest[1], rest[2])) {
+      return { status: STATUS_FORBIDDEN, reason: 'the repository is not on this broker\'s allowlist' };
+    }
+    return planPullCreate(cfg, req, target, rest);
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    return { status: STATUS_FORBIDDEN, reason: 'GitHub is read-only through this broker' };
+    return { status: STATUS_FORBIDDEN, reason: GITHUB_WRITE_ROLES.includes(cfg.role)
+      ? 'the only GitHub write through this broker is opening a pull request'
+      : 'GitHub is read-only through this broker' };
   }
   if (rest.length < 3 || rest[0] !== 'repos' || !SEGMENT_RE.test(rest[1]) || !SEGMENT_RE.test(rest[2])) {
     return { status: STATUS_FORBIDDEN, reason: 'only /repos/<owner>/<name>/... is allowed on GitHub' };
@@ -490,9 +630,127 @@ function planGithubApi(cfg, req, target, rest) {
   };
 }
 
+// checkPushCommand checks one pkt-line payload of a push's update request.
+// It returns null when the line is allowed, else the reason it is not.
+function checkPushCommand(cfg, payload, first) {
+  let line = payload.toString('latin1');
+  if (line.endsWith('\n')) line = line.slice(0, -1);
+  if (line.startsWith('shallow ')) {
+    return OID_RE.test(line.slice('shallow '.length)) ? null : 'a shallow line is malformed';
+  }
+  // A signed push carries its commands inside a certificate block; it is
+  // refused rather than parsed a second way.
+  if (line.startsWith('push-cert')) return 'signed pushes are not supported through this broker';
+  const nul = line.indexOf('\0');
+  if (nul !== -1) {
+    // Capabilities follow a NUL on the first command only.
+    if (!first) return 'a ref update is malformed';
+    line = line.slice(0, nul);
+  }
+  const parts = line.split(' ');
+  if (parts.length !== 3 || !OID_RE.test(parts[0]) || !OID_RE.test(parts[1])) return 'a ref update is malformed';
+  const ref = parts[2];
+  if (!ref.startsWith('refs/heads/') || !branchAllowed(cfg, ref.slice('refs/heads/'.length))) {
+    return `only branches under ${cfg.pushPrefix} may be pushed (refused ${ref.slice(0, 200)})`;
+  }
+  if (ZERO_OID_RE.test(parts[1])) return 'deleting a branch is not allowed through this broker';
+  return null;
+}
+
+// readPushCommands reads the start of a git-receive-pack request body up to
+// the flush packet that ends its ref-update commands, and checks every
+// command. It resolves { head } (the bytes read so far, which may run into
+// the pack) or { reason }. The rest of the body is left unread in `req`,
+// paused; piping `req` afterwards sends it on (and ends the upstream request
+// even when the body had already ended).
+function readPushCommands(cfg, req) {
+  return new Promise((resolve) => {
+    let buf = Buffer.alloc(0);
+    let pos = 0;
+    let commands = 0;
+    // A body that is nothing but a flush packet is git's auth probe, sent
+    // before a push too large for one buffer. It updates no ref; it is
+    // forwarded only once the body is known to hold nothing else.
+    let probe = false;
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      req.pause();
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.removeListener('error', onError);
+      resolve(result);
+    };
+    // parse walks the complete pkt-lines in buf. It returns true once it has
+    // settled the request (the flush was reached, or a line was refused) and
+    // false when it needs more input.
+    const parse = () => {
+      while (buf.length - pos >= 4) {
+        const hex = buf.subarray(pos, pos + 4).toString('latin1');
+        const len = /^[0-9a-f]{4}$/i.test(hex) ? parseInt(hex, 16) : -1;
+        if (len === 0) {
+          if (commands > 0) {
+            finish({ head: buf });
+            return true;
+          }
+          if (buf.length > pos + 4) {
+            finish({ reason: 'a push with no ref update is not allowed' });
+            return true;
+          }
+          probe = true;
+          return false;
+        }
+        if (len < 4) {
+          // Not hex, or a v2 delimiter / response-end packet: not a v0/v1
+          // update request.
+          finish({ reason: 'the push body is not a git pkt-line update request' });
+          return true;
+        }
+        if (buf.length - pos < len) return false;
+        const payload = buf.subarray(pos + 4, pos + len);
+        const shallow = payload.toString('latin1', 0, 8) === 'shallow ';
+        const refused = checkPushCommand(cfg, payload, commands === 0 && !shallow);
+        if (refused) {
+          finish({ reason: refused });
+          return true;
+        }
+        if (!shallow) commands += 1;
+        pos += len;
+      }
+      return false;
+    };
+    function onData(chunk) {
+      if (probe) {
+        finish({ reason: 'a push with no ref update is not allowed' });
+        return;
+      }
+      buf = Buffer.concat([buf, chunk]);
+      if (parse()) return;
+      if (buf.length > MAX_PUSH_COMMANDS_BYTES) finish({ reason: 'the push ref-update list is too large' });
+    }
+    function onEnd() {
+      if (probe) {
+        finish({ head: buf });
+        return;
+      }
+      finish({ reason: 'the push body ended before its ref-update list did' });
+    }
+    function onError() {
+      finish({ reason: 'the request body could not be read' });
+    }
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+  });
+}
+
 function planGit(cfg, req, target, rest) {
   // /git/<owner>/<name>[.git]/info/refs?service=git-upload-pack   (GET)
   // /git/<owner>/<name>[.git]/git-upload-pack                     (POST)
+  // and, for a write role only:
+  // /git/<owner>/<name>[.git]/info/refs?service=git-receive-pack  (GET)
+  // /git/<owner>/<name>[.git]/git-receive-pack                    (POST)
   if (rest.length < 3 || !SEGMENT_RE.test(rest[0]) || !SEGMENT_RE.test(rest[1])) {
     return { status: STATUS_FORBIDDEN, reason: 'not a git fetch route' };
   }
@@ -500,8 +758,13 @@ function planGit(cfg, req, target, rest) {
   const tail = rest.slice(2).join('/');
   const refs = req.method === 'GET' && tail === 'info/refs' && target.query === `service=${GIT_UPLOAD_PACK}`;
   const pack = req.method === 'POST' && tail === GIT_UPLOAD_PACK && target.query === '';
-  if (!refs && !pack) {
-    return { status: STATUS_FORBIDDEN, reason: 'only git fetch (git-upload-pack) is allowed; pushes are refused' };
+  const writes = GITHUB_WRITE_ROLES.includes(cfg.role) && Boolean(cfg.pushPrefix);
+  const pushRefs = writes && req.method === 'GET' && tail === 'info/refs' && target.query === `service=${GIT_RECEIVE_PACK}`;
+  const push = writes && req.method === 'POST' && tail === GIT_RECEIVE_PACK && target.query === '';
+  if (!refs && !pack && !pushRefs && !push) {
+    return { status: STATUS_FORBIDDEN, reason: writes
+      ? `only git fetch and a push to branches under ${cfg.pushPrefix} are allowed`
+      : 'only git fetch (git-upload-pack) is allowed; pushes are refused' };
   }
   if (!name || !repoAllowed(cfg, rest[0], name)) {
     return { status: STATUS_FORBIDDEN, reason: 'the repository is not on this broker\'s allowlist' };
@@ -509,10 +772,20 @@ function planGit(cfg, req, target, rest) {
   const token = readCredential(cfg.env, 'HIVE_BROKER_GITHUB_TOKEN');
   if (!token) return { status: STATUS_UNAVAILABLE, reason: 'the GitHub credential is not available' };
   const secrets = githubSecrets(token);
-  return {
+  const plan = {
     family: 'git', base: cfg.githubGitBase, path: `/${rest[0]}/${name}.git/${tail}`, query: target.query,
     auth: { authorization: `Basic ${secrets[1]}` }, secrets,
   };
+  if (!push) return plan;
+  // The ref names are read from the body itself, so a body the broker cannot
+  // read as plain bytes is refused rather than passed on unchecked.
+  const encoding = String(req.headers['content-encoding'] || 'identity').trim().toLowerCase();
+  if (encoding !== 'identity') {
+    return { status: STATUS_FORBIDDEN, reason: 'a compressed push body cannot be checked; it is refused' };
+  }
+  return readPushCommands(cfg, req).then((got) => (got.reason
+    ? { status: STATUS_FORBIDDEN, reason: got.reason }
+    : { ...plan, head: got.head }));
 }
 
 function planModel(cfg, req, target, rest) {
@@ -543,7 +816,9 @@ function createBroker(cfg, log = () => {}) {
       const [family, ...rest] = target.segments;
       if (family === 'healthz' && rest.length === 0 && req.method === 'GET') {
         req.resume();
-        const body = JSON.stringify({ ok: true, role: cfg.role });
+        const body = JSON.stringify(cfg.pushPrefix
+          ? { ok: true, role: cfg.role, push_prefix: cfg.pushPrefix }
+          : { ok: true, role: cfg.role });
         res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
         res.end(body);
         return;
@@ -554,6 +829,12 @@ function createBroker(cfg, log = () => {}) {
       else if (family === 'git') plan = planGit(cfg, req, target, rest);
       else if (family === 'model') plan = planModel(cfg, req, target, rest);
       else plan = { status: STATUS_FORBIDDEN, reason: 'unknown route family' };
+      // Only a plan that must read the body (a pull request create, a push)
+      // is awaited. Any other plan is settled in this tick: a refusal is
+      // written before the parser reaches bytes a client sent unframed after
+      // a GET or DELETE, which would otherwise end in a clientError that
+      // destroys the socket before the refusal is sent.
+      if (plan && typeof plan.then === 'function') plan = await plan;
 
       if (plan.status) {
         req.resume();
@@ -597,7 +878,7 @@ function main() {
   const log = (line) => console.log(`${new Date().toISOString()} [clanker-broker] ${line}`);
   const server = createBroker(cfg, log);
   server.listen(cfg.port, cfg.host, () => {
-    log(`listening on ${cfg.host}:${server.address().port} role=${cfg.role} repos=${cfg.repos.length} hive=${cfg.hiveBase ? 'yes' : 'no'} model=${cfg.modelBase ? 'yes' : 'no'}`);
+    log(`listening on ${cfg.host}:${server.address().port} role=${cfg.role}${cfg.pushPrefix ? ` push_prefix=${cfg.pushPrefix}` : ''} repos=${cfg.repos.length} hive=${cfg.hiveBase ? 'yes' : 'no'} model=${cfg.modelBase ? 'yes' : 'no'}`);
   });
   const stop = () => server.close(() => process.exit(0));
   process.on('SIGTERM', stop);

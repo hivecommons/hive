@@ -146,8 +146,9 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		MergeTrain *struct {
-			Enabled           *bool `json:"enabled"`
-			MaxRebaseAttempts *int  `json:"max_rebase_attempts"`
+			Enabled           *bool                 `json:"enabled"`
+			MaxRebaseAttempts *int                  `json:"max_rebase_attempts"`
+			Stack             *mergeTrainStackPatch `json:"stack"`
 		} `json:"merge_train"`
 		NativeMergeQueue *nativeQueueSettingsPatch `json:"native_merge_queue"`
 		SelfAuthored     *bool                     `json:"self_authored"`
@@ -245,6 +246,14 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	var mergeTrainStack config.MergeTrainStackConfig
+	if body.MergeTrain != nil {
+		mergeTrainStack, err = updateMergeTrainStackSettings(s.deps.Config.AutoMerge.MergeTrain.Stack, body.MergeTrain.Stack)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	var queueAwareBaseSync string
 	if body.QueueAwareBaseSync != nil {
@@ -438,6 +447,9 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		if body.MergeTrain.MaxRebaseAttempts != nil {
 			cfg.AutoMerge.MergeTrain.MaxRebaseAttempts = *body.MergeTrain.MaxRebaseAttempts
 		}
+		if body.MergeTrain.Stack != nil {
+			cfg.AutoMerge.MergeTrain.Stack = mergeTrainStack
+		}
 	}
 	if body.NativeMergeQueue != nil {
 		cfg.AutoMerge.NativeMergeQueue = nativeQueue
@@ -595,6 +607,9 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	// Which merge-policy fields changed, per repo: the history agents see in
 	// the kick's MERGE POLICY section (merge_policy_history.go).
 	auditKV = append(auditKV, mergePolicyAuditKV(previousAutoMerge, cfg.AutoMerge)...)
+	if stackRepos := changedMergeTrainStackRepos(previousAutoMerge.MergeTrain.Stack, cfg.AutoMerge.MergeTrain.Stack); len(stackRepos) > 0 {
+		auditKV = append(auditKV, "merge_train_stack", strings.Join(stackRepos, "; "))
+	}
 	if len(fenceScopeChanges) > 0 {
 		auditKV = append(auditKV, "workflow_fence_scope_repos", strings.Join(fenceScopeChanges, "; "))
 	}
@@ -610,6 +625,40 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	s.invalidateMergePolicyHistory()
 	s.refreshAndPersist()
 	jsonResponse(w, s.autoMergeSectionResponseWithBots(cfg))
+}
+
+// changedMergeTrainStackRepos lists, sorted, the repositories whose stack
+// opt-in or stack settings changed between two auto_merge.merge_train.stack
+// values, including repositories added or removed.
+func changedMergeTrainStackRepos(prev, next config.MergeTrainStackConfig) []string {
+	key := func(r config.MergeTrainStackRepo) string {
+		return strings.ToLower(strings.TrimSpace(r.Repo))
+	}
+	entry := func(s config.MergeTrainStackConfig) map[string]config.MergeTrainStackRepo {
+		out := make(map[string]config.MergeTrainStackRepo, len(s.Repos))
+		for _, r := range s.Repos {
+			out[key(r)] = r
+		}
+		return out
+	}
+	p, n := entry(prev), entry(next)
+	same := func(a, b config.MergeTrainStackRepo) bool {
+		return a.Depth == b.Depth && slices.Equal(a.RequiredChecks, b.RequiredChecks)
+	}
+	var changed []string
+	for k, r := range n {
+		if old, ok := p[k]; ok && same(old, r) {
+			continue
+		}
+		changed = append(changed, r.Repo)
+	}
+	for k, r := range p {
+		if _, ok := n[k]; !ok {
+			changed = append(changed, r.Repo)
+		}
+	}
+	sort.Strings(changed)
+	return changed
 }
 
 // autoMergeSectionResponse renders AutoMergeConfig for the dashboard. The
@@ -760,6 +809,7 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 		"merge_train": map[string]interface{}{
 			"enabled":             am.MergeTrain.IsEnabled(),
 			"max_rebase_attempts": am.MergeTrain.EffectiveMaxRebaseAttempts(),
+			"stack":               autoMergeMergeTrainStackResponse(am.MergeTrain.Stack),
 		},
 		"native_merge_queue": map[string]interface{}{
 			"enabled":                am.NativeMergeQueue.Enabled,
@@ -808,6 +858,90 @@ type nativeQueueSettingsPatch struct {
 	Bases               []string `json:"bases"`
 	SkipCurrentBaseGate *bool    `json:"skip_current_base_gate"`
 	ProbeTTL            *string  `json:"probe_ttl"`
+}
+
+// mergeTrainStackPatch is the merge_train.stack part of an auto-merge PUT
+// (hivecommons/hive#26342): the eight keys of the merge train tested as a
+// stack. Repos is the FULL desired opt-in list, replaced whole like
+// HumanMergePaths; every other field is nilable, so an absent key leaves
+// that setting untouched.
+type mergeTrainStackPatch struct {
+	Repos []struct {
+		Repo           string   `json:"repo"`
+		RequiredChecks []string `json:"required_checks"`
+		Depth          *int     `json:"depth"`
+	} `json:"repos"`
+	Depth        *int    `json:"depth"`
+	MaxPerRepo   *int    `json:"max_per_repo"`
+	RerunFailed  *bool   `json:"rerun_failed"`
+	ProofTimeout *string `json:"proof_timeout"`
+	CheckEvery   *string `json:"check_every"`
+}
+
+// updateMergeTrainStackSettings applies patch to current and returns the
+// next value, without touching current on error. Validation is the config
+// package's own (MergeTrainStackConfig.Validate), so a value the dialog
+// writes is exactly as valid as the same value in hive.yaml.
+func updateMergeTrainStackSettings(current config.MergeTrainStackConfig, patch *mergeTrainStackPatch) (config.MergeTrainStackConfig, error) {
+	if patch == nil {
+		return current, nil
+	}
+	next := current
+	if patch.Repos != nil {
+		next.Repos = make([]config.MergeTrainStackRepo, 0, len(patch.Repos))
+		for _, r := range patch.Repos {
+			entry := config.MergeTrainStackRepo{Repo: strings.TrimSpace(r.Repo), RequiredChecks: normalizeAutoMergeRepoList(r.RequiredChecks)}
+			if r.Depth != nil {
+				entry.Depth = *r.Depth
+			}
+			next.Repos = append(next.Repos, entry)
+		}
+	}
+	if patch.Depth != nil {
+		next.Depth = *patch.Depth
+	}
+	if patch.MaxPerRepo != nil {
+		next.MaxPerRepo = *patch.MaxPerRepo
+	}
+	if patch.RerunFailed != nil {
+		next.RerunFailed = *patch.RerunFailed
+	}
+	if patch.ProofTimeout != nil {
+		next.ProofTimeout = strings.TrimSpace(*patch.ProofTimeout)
+	}
+	if patch.CheckEvery != nil {
+		next.CheckEvery = strings.TrimSpace(*patch.CheckEvery)
+	}
+	if err := next.Validate(); err != nil {
+		return current, err
+	}
+	return next, nil
+}
+
+// autoMergeMergeTrainStackResponse renders auto_merge.merge_train.stack for
+// the Auto-merge section: the repositories that opted in, each with its
+// required checks and depth, and the hive-wide values with their effective
+// defaults resolved (hivecommons/hive#26342).
+func autoMergeMergeTrainStackResponse(stack config.MergeTrainStackConfig) map[string]interface{} {
+	repos := make([]map[string]interface{}, 0, len(stack.Repos))
+	for _, r := range stack.Repos {
+		// depth is the stored per-repository value (0: the hive-wide depth),
+		// not the resolved one, so a control prefilled from it does not turn
+		// an inherited default into an explicit override.
+		repos = append(repos, map[string]interface{}{
+			"repo":            r.Repo,
+			"required_checks": emptyIfNilStrings(r.RequiredChecks),
+			"depth":           r.Depth,
+		})
+	}
+	return map[string]interface{}{
+		"repos":         repos,
+		"depth":         stack.EffectiveDepth(config.MergeTrainStackRepo{}),
+		"max_per_repo":  stack.EffectiveMaxPerRepo(),
+		"rerun_failed":  stack.RerunFailed,
+		"proof_timeout": stack.EffectiveProofTimeout().String(),
+		"check_every":   stack.EffectiveCheckEvery().String(),
+	}
 }
 
 var nativeQueueRepoPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_.-]+$`)

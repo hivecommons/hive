@@ -56,6 +56,10 @@ type Client struct {
 	// blockedOwnerReasons maps repo#N to the owner-action reason the blocked
 	// sweep read from a comment marker (blockedReasonFor). Zero value ready.
 	blockedOwnerReasons sync.Map
+	// blockedOutsideReasons maps repo#N to the outside-event reason the
+	// blocked sweep read from a comment marker (blockedReasonFor,
+	// hivecommons/hive#26504). Zero value ready.
+	blockedOutsideReasons sync.Map
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
 	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
@@ -1423,9 +1427,10 @@ type Issue struct {
 	// maintainer commented after it.
 	WaitForRunDecidedAt time.Time `json:"wait_for_run_decided_at,omitzero"`
 	// UnparkDecision is the decision text from the newest accepted un-park
-	// reply (unparkAcceptedMarker, hivecommons/hive#23238) when no maintainer
-	// commented after it. Empty when there is no standing accepted un-park or
-	// when a maintainer commented after it.
+	// reply (unparkAcceptedMarker, hivecommons/hive#23238) while it stands. Empty
+	// when there is no standing accepted un-park or when a maintainer changed
+	// the direction after it (a newer decision command or an explicit
+	// withdrawal, hivecommons/hive#26503); other maintainer comments leave it.
 	UnparkDecision string `json:"unpark_decision,omitempty"`
 	// UnparkDecisionAt is when the hive posted that accepted reply: the
 	// instant the owner direction dates from (hivecommons/hive#25980). The

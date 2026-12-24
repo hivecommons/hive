@@ -486,16 +486,21 @@ Intent.
 ## Acting on an escalation
 
 Escalation email and push (`escalation.email`, `escalation.push`; design:
-[escalation-surfaces](design/escalation-surfaces.md)) are notify-only.
-Replying to the mail, or acknowledging the page in ntfy, Pushover or PagerDuty,
-changes nothing in the hive. Act on the surface that owns the decision:
+[escalation-surfaces](design/escalation-surfaces.md)) do not accept an
+answer. Replying to the mail, or acknowledging the page in ntfy, Pushover or
+PagerDuty, changes nothing in the hive. Act on the surface that owns the
+decision.
+
+An ntfy notification with a link also carries a button, **Open on GitHub** or
+**Open dashboard**, that opens that link. The button approves and denies
+nothing: you sign in and act there, under the usual permission checks.
 
 | Escalation | Severity | Where it links | How to act |
 |---|---|---|---|
 | `HUMAN DECISION NEEDED: owner/repo#N` (a review verdict needs a person) | `decision` | The pull request on GitHub | On the PR, as a trusted merger: an **Approve** or **Request changes** review, or, on a hive-authored PR, a comment `/hive decision approve <rationale>` or `/hive decision <instruction>`. The dashboard activity monitor offers the same decisions. See [who can answer, and how](adr/0019-escalation-over-stalling.md#current-action-boundary). |
 | A run checkpoint waited past `runs.wait_timeout_seconds` | `runs.wait_severity` (default `decision`) | The run's dashboard page, when `dashboard.public_url` is set | The run page, or an owner in chat: `!runs approve <key>` or `!runs reject <key> <reason>`. |
-| `Agent paused: <agent>` | `page` | No link | An owner in chat: `!resume <agent>`, or resume the agent on the dashboard. Read the pause reason in the message first. |
-| `Governor budget exhausted: kicks stopped` | `page` | No link | An owner changes or resets the budget in the dashboard's Governor settings, or waits for the window to end (the message says when). There is no chat command for it. |
+| `Agent paused: <agent>` | `page` | The dashboard, when its public address is configured (`dashboard.public_url` or the hub's) | An owner in chat: `!resume <agent>`, or resume the agent on the dashboard. Read the pause reason in the message first. |
+| `Governor budget exhausted: kicks stopped` | `page` | The dashboard, when its public address is configured (`dashboard.public_url` or the hub's) | An owner changes or resets the budget in the dashboard's Governor settings, or waits for the window to end (the message says when). There is no chat command for it. |
 
 Two things to know when setting this up:
 
@@ -1051,20 +1056,22 @@ prompt-only rule drifts. Set `HIVE_SCANNER_NOTE_UPSERT=off` (or `0`,
 
 ### Per-PR workflow comments post only on a finding
 
-Three workflow comments used to land on every PR regardless of outcome, and
+Workflow comments used to land on every PR regardless of outcome, and
 after the runtime's own reducers they were ~70% of the comments on a merged
 PR ([#17863](https://github.com/hivecommons/hive/issues/17863)). Each now
 posts only when it has something to say; the full report, including the
-clean case, still goes to the job's step summary:
+clean case, still goes to the job's step summary. (The third, the open-PR
+overlap report, is retired with its workflow: the exact conflict answer now
+lives on the stage tracker's `head_overlap`
+([#26264](https://github.com/hivecommons/hive/issues/26264)).)
 
 | Workflow / script | Comment | Behaviour |
 | --- | --- | --- |
-| Open PR Overlap (`.github/workflows/pr-overlap.yml`, `.github/scripts/pr-overlap.sh`) | `<!-- hive-pr-overlap -->` table of conflicting / same-file open PRs | **Posts** only when at least one sibling PR conflicts or shares a file; **edits** the one marker comment in place on later pushes; when a later run finds nothing and a comment exists, **edits it** to a one-line "✅ Resolved" note; a PR that never had an overlap gets no comment. The `conflicts-with-open-pr` label is recomputed on the PR's own push, when a referenced sibling closes or merges (`pull_request: closed`), and by a bounded 30-minute schedule that re-reads only already-labelled PRs. A sibling that cannot land — merged, closed, or `dirty`/unmergeable — does not set or keep the label; the table's State column and the "Not blocking" note name it, and the runtime's overlap-label sweep clears a stale label the same way (#21222). A push to a release line lists the labelled PRs once and removes the label only from those, instead of one `DELETE` per open PR; and an API call refused for a rate limit ends the run green with a `Rate limited:` warning, because the report is advisory and the next push or scheduled pass recomputes it (#26198). |
 | Mutation (advisory) (`.github/workflows/mutation-advisory.yml`, `src/scripts/mutation-report.sh post`) | `<!-- hive-mutation -->` surviving / uncovered mutant report | **Posts** only for a finding verdict (`lived`, `uncovered`, `misrouted`); an `error` verdict (gremlins wrote no report, so nothing for the author to act on) goes to the job summary and the failing verdict step only and never creates a comment (#18607); **edits** the one marker comment on later pushes (an `error` run edits an earlier finding comment so it is not stale); a later `pass` **edits** the existing comment to a one-line "✅ Resolved" note; a PR whose every run passes or errors gets no comment. |
 | Feedback Wanted (`.github/workflows/feedback.yml` → `hivecommons/infra` `reusable-feedback.yml`, gated by `src/scripts/feedback-gate.sh`) | "Thank you for your contribution! Your PR has been merged." | **Posts** only for a person's first merged PR in the repo. Skipped for `[bot]` / App authors, hive-managed head branches (`scanner/*`, `hive/*`), PR bodies carrying a `<!-- hive:` marker (hive-agent PRs on any branch, e.g. `fix-*`), and any author with another merged PR. Knobs are the workflow's `env:` (`FEEDBACK_SKIP_BOTS`, `FEEDBACK_SKIP_BRANCHES`, `FEEDBACK_SKIP_HIVE_ORIGIN`, `FEEDBACK_SKIP_LOGINS`, `FEEDBACK_FIRST_TIME_ONLY`); a failed merged-PR lookup skips the comment rather than guessing. |
 
-`.github/scripts/test-pr-overlap.sh`, `src/scripts/test-mutation-report.sh`
-and `src/scripts/test-feedback-gate.sh` pin these rules.
+`src/scripts/test-mutation-report.sh` and `src/scripts/test-feedback-gate.sh`
+pin these rules.
 
 **Outside Hive's control.** Comments from external bots, such as Prow, tide
 and kubestellar-prow, are posted by their own services and cannot be edited,

@@ -868,6 +868,11 @@ type WSMessage struct {
 	// admission or routing authority.
 	Team   *ContributorTeamMetadata `json:"team,omitempty"`
 	TaskID string                   `json:"task_id,omitempty"`
+	// Allowed is the pr_open_ask_result's verdict (hivecommons/hive#26375):
+	// whether the hive grants this worker permission to open its pull
+	// request for the issue it asked about. Additive; absent (an older hub)
+	// reads as false and the relay falls back to its own unreachable rule.
+	Allowed bool `json:"allowed,omitempty"`
 	// TaskGen is the assignment GENERATION / lease token for this task (kubestellar/
 	// hive#2568, the Gate). The hub stamps it on task_assign; the relay echoes it back
 	// on task_progress / task_complete / task_failed. The hub rejects any completion or
@@ -1816,6 +1821,13 @@ type ContributeWSHub struct {
 	clankerReviewQueue  func(time.Time) ([]ghpkg.ReviewQueueEntry, error)
 	clankerReviewSubmit func(context.Context, ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error)
 	clankerReviewRun    func(func())
+	// prOpenGrants records the pull-request open permission (hivecommons/hive
+	// #26375; contribute_pr_open_permission.go): per issue, the one session
+	// the hive granted the open to. Keyed by the claims key "owner/repo#N",
+	// bounded by the claim TTL. prOpenGrantMu is a leaf lock: never taken
+	// while holding another hub lock, and no other hub lock is taken under it.
+	prOpenGrantMu sync.Mutex
+	prOpenGrants  map[string]prOpenGrant
 	// fixSched is the red-PR fix scheduler behind stage 072 — per-contributor
 	// FIFO, per-relay-connection slot budget (hivecommons/hive#12436,
 	// hivecommons/hive#25905; contribute_fixqueue.go). fixOwners maps a
@@ -1879,6 +1891,9 @@ type ContributeWSHub struct {
 	// fixPushAccessHook replaces fixPushAccessFor's GitHub reads (PR facts
 	// and repository permission) with a direct answer; a test hook.
 	fixPushAccessHook func(login, repo string, number int) fixAccess
+	// unfinishedDraftHook replaces readUnfinishedDraftFacts's GitHub read of
+	// the draft pull request that covers an issue; a test hook.
+	unfinishedDraftHook func(ctx context.Context, repo string, number int) (unfinishedDraftFacts, error)
 	// fixPushFacts caches the PR facts fixPushAccessFor reads (author, head
 	// repository, maintainer_can_modify) by repo#number, and fixPushLevels
 	// the write-permission answer by repository and login
@@ -2383,6 +2398,7 @@ func NewContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
 	hub := &ContributeWSHub{
 		reworkOffers:              make(map[string]*reworkOfferState),
 		connections:               make(map[string]*ContributorConnection),
+		prOpenGrants:              make(map[string]prOpenGrant),
 		completedTasks:            make(map[string]time.Time),
 		completedTaskCooldown:     make(map[string]time.Duration),
 		completedTaskPRURL:        make(map[string]string),
@@ -2649,7 +2665,7 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 		AdvisorModel:  adv.Model,
 		AdvisorEffort: adv.Effort,
 		Task:          task,
-		Reason:        activityFailureReason(reason),
+		Reason:        activityFeedReason(reason, task),
 	}
 	if action == "completed" {
 		entry.PRURL, entry.PRRef = activityPRLink(verifiedPR)
@@ -3951,6 +3967,10 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 		case "console_diag":
 			// #22607: stored off the read loop; never delays the frames above.
 			s.handleConsoleDiag(msg)
+		case "pr_open_ask":
+			// hivecommons/hive#26375: a relay worker's ask for permission to
+			// open its pull request, answered from the hive claim.
+			s.handlePROpenAsk(msg)
 		case "pong":
 			if s.contributor != nil {
 				s.contributor.mu.Lock()
@@ -7833,6 +7853,17 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// fact move and the issue is claimable on the next eval cycle.
 	if n := h.reapStaleHolderClaims(now); n > 0 {
 		h.logger.Info("[claims] stale claims released: absent holder, connected holder not working the item, or agent not running", "count", n)
+	}
+
+	// The no-evidence bound (claims_evidence.go,
+	// hivecommons/hive#26491): a claim the holder's presence alone kept
+	// alive — connection live, current task the item, lease renewing on
+	// task_progress — is released once no_evidence_release_s has passed
+	// with no pull request behind it, its task revoked and the item cooled
+	// down for that worker. The 20-hour claim on an alert issue with no
+	// branch, no PR and no comment is the measured failure.
+	if n := h.releaseEvidencelessClaims(now); n > 0 {
+		h.logger.Info("[claims] no-evidence claims released: holder present, no sign of work on the item", "count", n)
 	}
 }
 
