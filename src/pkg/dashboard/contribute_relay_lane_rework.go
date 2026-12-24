@@ -330,6 +330,9 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			Summary:  strings.Join(append(checks, asks...), "; "),
 			Author:   author,
 		}
+		if row.RebaseOnly {
+			item.Cause.Check, item.Summary = "", rebaseOnlyAsk
+		}
 		if _, cached := h.fixCachedPushAccess(login, repo, row.Number); !cached && h.fixPushAccessHook == nil {
 			if accessReads >= laneReworkMaxAccessReads {
 				filtered[filterReworkNotChecked]++

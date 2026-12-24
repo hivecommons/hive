@@ -188,19 +188,27 @@
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
       const sorted = f.sort === 'progress' ? stageTrackerProgressSort(visible, d, f.dir, stages) : simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
-      const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
+      // Simple view: the issues one pull request fixes are one entry from here
+      // to the page's rows (tracker-pr-group.js). membersOf is what it holds.
+      const fold = simple && typeof stageTrackerPRGroupFold === 'function' ? stageTrackerPRGroupFold(sorted, stageTrackerPRGroups(d.items)) : null;
+      const membersOf = fold ? it => stageTrackerPRGroupMembers(it, fold.units) : undefined;
+      const weightOf = fold ? it => membersOf(it).length : undefined;
+      const lined = fold ? fold.rows : sorted;
+      const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, lined, stages) : lined;
       // Starred rows lead in every order, filtered or grouped (then within
       // each group). A TV display is a shared screen, nobody's own stars.
       // Shared-PR contiguity still keeps secondary rows with their primary.
       const pinStars = typeof stageTrackerStarredFirst === 'function' && !(typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv());
-      const preparedPinned = pinStars ? stageTrackerStarredFirst(prepared, d, f.kind, stages, _hamStars) : prepared;
+      const preparedPinned = pinStars ? (fold ? stageTrackerPRGroupStarredFirst(prepared, fold.units, d, f.kind, stages, _hamStars) : stageTrackerStarredFirst(prepared, d, f.kind, stages, _hamStars)) : prepared;
       // Shared-PR groups last, so a secondary issue always sits right after
       // its primary whatever the lead sort or train put between them; the
       // groups a viewer folded leave their secondaries out of the list.
       // Guarded: test harnesses lift renderStageTracker without tracker-words-core.
       const sharing = typeof stageTrackerSharedPRContiguous === 'function';
-      ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(preparedPinned, stages), { collapsed: _stageTrackerSharedCollapsed }) : null;
-      const ordered = sharing ? stageTrackerSharedPRContiguous(preparedPinned, stages, _stageTrackerSharedCollapsed) : preparedPinned;
+      // Only the Detailed view draws the fold's caret, so only it folds.
+      const collapsedShared = simple || !sharing ? {} : _stageTrackerSharedCollapsed;
+      ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(preparedPinned, stages), { collapsed: collapsedShared }) : null;
+      const ordered = sharing ? stageTrackerSharedPRContiguous(preparedPinned, stages, collapsedShared) : preparedPinned;
       const foldedShared = preparedPinned.length - ordered.length;
       // A TV display (display=1&density=tv) shows the rows that fit the
       // screen, ungrouped, with "+N more" in place of the pager.
@@ -210,10 +218,10 @@
       const byPerson = _stageTrackerGroup === 'contributor' && typeof stageTrackerPersonGroups === 'function';
       const grouping = (_stageTrackerGroup === 'repo' || byPerson) && !tv;
       const page = tv
-        ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap())
+        ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap(), weightOf)
         : grouping
-          ? stageTrackerGroupPage(byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages }), f)
-          : stageTrackerPage(ordered, f);
+          ? stageTrackerGroupPage(byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed, membersOf }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages, membersOf }), f, weightOf)
+          : stageTrackerPage(ordered, f, weightOf);
       if (!tv && page.page !== f.page) f.page = page.page;
       // Rows bound to a workflow model wear its columns (tracker-workflows.js),
       // so the header over them must be that model's too (hivecommons/hive#18002:
@@ -233,6 +241,7 @@
       // only when that row is actually on screen. Kept beside the payload,
       // not on it — the payload object stays the server's.
       _stageTrackerRows = page.rows.map(e => grouping ? e.item : e).filter(Boolean);
+      if (membersOf) _stageTrackerRows = _stageTrackerRows.flatMap(membersOf);
       if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(d, ordered, page.rows, stages, nowMs);
       if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
       if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(d, nowMs, f.repo);
@@ -313,6 +322,8 @@
       const drawRow = simple ? stageTrackerSimpleRowHtml : stageTrackerRowHtml;
       const itemRow = (it, i, rail) => {
         const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index, simpleTrain: rail });
+        const unit = fold && fold.units.get(stageTrackerItemKey(it));
+        if (unit) return stageTrackerPRGroupRow(unit, it, stages, near);
         return { key: stageTrackerItemKey(it), html: drawRow(it, stages, near) };
       };
       const rowOf = (e, i, rail) => grouping && !e.item
@@ -327,7 +338,7 @@
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept
       // node stays selected across the refresh and a departed row leaves it.
-      stageTrackerSelectionSync(el, rows.map(r => r.key));
+      stageTrackerSelectionSync(el, rows.flatMap(r => [r.key].concat(r.subs || [])));
       if (typeof stageTrackerHeaderSortSync === 'function') stageTrackerHeaderSortSync(el, f);
       if (typeof stageTrackerPendingSync === 'function') stageTrackerPendingSync(el);
       stageTrackerCueAgeSync(el, nowMs);

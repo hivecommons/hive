@@ -11,6 +11,49 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.403.6)
+
+### Fixed
+
+- A relay worker's claim now ends after 15 minutes without a progress report, or 30 minutes without a pull request, commit or comment on the issue, and an author assigning themself while filing an issue is no longer read as a claim, so idle issues go back on offer ([#26654](https://github.com/hivecommons/hive/issues/26654)).
+
+## 2026-12-24 (v6.403.5)
+
+### Fixed
+
+- An issue that a merged pull request did part of is no longer treated as a tracker. In the simple workflow it goes back on offer once per merged pull request, with the job stated for the worker; when a worker says nothing is left, the row asks to close it, and merged partial pull requests no longer count as churn. "Let hive decide" also names a blocker only when a marker, a worker's report or the issue says so, names each blocker once, and leaves an issue to the owner for security only when it asks for a change to a credential or a security control. A row the scanner lane withholds no longer says it is waiting for the scanner ([#26711](https://github.com/hivecommons/hive/issues/26711)).
+
+## 2026-12-24 (v6.403.4)
+
+### Fixed
+
+- A sandbox kick whose clone-token mint hit its own short deadline (the GitHub host not answering during workspace prep, before any Job was launched) is now reported as a `forge_unreachable` condition instead of `sandbox_job_deadline_exceeded`, so a fleet self-report no longer claims the Job was terminated at its deadline and send operators to the Job's timeout during an egress outage ([#26710](https://github.com/hivecommons/hive/issues/26710)).
+
+## 2026-12-24 (v6.403.3)
+
+### Changed
+
+- Activity Monitor: in the Simple view, issues fixed by one pull request are drawn as short lines under one line for that pull request, with one chevron strip, one age and one set of buttons, instead of a full row each. An issue with a question, hold or blocker of its own still shows it ([#26695](https://github.com/hivecommons/hive/issues/26695)).
+
+## 2026-12-24 (v6.403.2)
+
+### Changed
+
+- Activity Monitor: the lit chevron says more, in both views. Pause bars or a green dot show whether anybody is on it, now on Review as well as PR in progress; a row on hold or blocked reads *Open · hold* or *Open · blocked* with one plain sentence on why it is blocked; every chevron's hover starts with its full text; and an issue whose pull requests are all merged no longer reads PR in progress ([#26700](https://github.com/hivecommons/hive/issues/26700)).
+
+### Fixed
+
+- A person's claim now keeps the hive's agents off an issue even when those agents run under the person's own GitHub login. On a hive whose Clanker agents (a relay, a scanner or reviewer farm) authenticate as the owner, the claim gate read every signal the owner made as the agent session's own, so a scanner took an issue the owner had assigned to themselves and labelled `hive/claimed-by-human` minutes earlier and opened a second pull request for it; the stage sweep had also removed the owner's hand-applied label as a stale mirror of the ledger. A `hive/claimed-by-human` applied by hand by someone with write access is now a claim on every hive: the sweep and the claim gate record it in the ledger as that person's claim, it holds every agent lane for one `governor.claims.human_ttl_s` from when it was applied, and removing it by hand releases the claim (the holder, or a hive owner). A claim made as a person in the dashboard or with `hivectl claim` likewise refuses a session under the same login. The withheld lists name the hold with the new reason `human_claim` instead of `in_flight`, and `POST /api/contribute/role-work/claim` on an issue lane now refuses (`not_in_lane` with `withheld_reason`) an issue withheld for a person's claim, a session under the holder's own login included. A hive owner's hand-opened pull request (one with no hive agent marker) now also stops a relay session under the owner's login that is still working the same issue. See [Maintainer commands](src/docs/maintainer-commands.md#claiming-an-issue) ([#25982](https://github.com/hivecommons/hive/issues/25982)).
+- A rebase attempt routed to a role that lane workers serve now starts its deadline when a lane worker claims the pull request, instead of waiting out the 2h undelivered backstop per attempt (#26693).
+- The `mobile-shots` check no longer fails now and then on unrelated pull requests: the screenshot script waits for the page's sign-in lookup to settle before it puts its test rows on the Activity Monitor, so the page cannot redraw over them (#26702).
+
+## 2026-12-24 (v6.403.1)
+
+### Fixed
+
+- GitHub writes no longer queue behind the mutation claim ledger on a busy hive, which had the PR gate's `PR Type`, `PR Issue` and `verify PR contents` statuses landing an hour late or never and the required `native-queue-policy` check expiring on its 20 minute wait (#26208). Every ledger call used to re-read and re-parse the whole `claims.json` under one mutex, and Released entries were kept forever, so the cost of each write grew with the hive's history: two goroutine dumps on a hive with about 220 open PRs showed 95 writes (labels, comments, statuses) parked on that mutex. The ledger now re-reads its file only when another writer changed it, drops Released entries an hour after their window ended and keeps at most 4096 entries, with the highest pruned epoch persisted as `epoch_floor` so a key's epochs still only go up and a stale owner stays fenced. The gate's backstop sweep keeps making progress under load: each head has its own 45 second deadline instead of sharing the sweep's 5 minutes, four heads are worked at once, no head is started on an expired context, untried heads go before the ones that failed, up to 300 open PRs per repository are listed (three pages, was one) and up to 60 heads are posted per sweep (was 25). `GET /api/health` gains `github_pacing` (the request pacer's mode, reason, end time and queue depth) and `mutation_ledger` (entries, waiters, last and longest call, `slow`), and a ledger call of 5 seconds or more logs `mutation claim ledger is slow: external writes are queueing on it`. The first write after the upgrade reads the old file once and shrinks it; no setting changes. The whisper transcription sandbox's stderr is also drained through a pipe the hive owns, so a sandbox that fails fast reports the engine's own `error=` line instead of a bare exit status.
+- Rows you star in the Activity Monitor now come first in every sort order, also with filters set, and starring one issue of a shared pull request or one member of a merge train brings the whole group up ([#26690](https://github.com/hivecommons/hive/issues/26690)).
+
 ## 2026-12-24 (v6.403.0)
 
 ### Added

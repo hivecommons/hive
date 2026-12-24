@@ -601,12 +601,14 @@ func TestStaleGeneration_RevokedWorkerCannotOverwriteNewOwner(t *testing.T) {
 		Result:  "no_pr",
 		PRURL:   "",
 	})
-	time.Sleep(60 * time.Millisecond)
-
-	p = findContributor(reg["contributor_id"])
-	if p.TasksCompleted != 1 {
-		t.Fatalf("a current-generation completion was not recorded (TasksCompleted=%d) — the guard is over-fencing", p.TasksCompleted)
-	}
+	// The completion is booked by the hub's read loop, which can still be
+	// finishing the ready handler that delivered assign2 — the task_assign
+	// frame is on the wire before that handler's post-send tail (audit,
+	// activity, the "task assigned" log) — so a fixed sleep races the handler
+	// under -race load on a busy runner and once cost CI a false "the guard is
+	// over-fencing". Poll the profile the handler persists instead of guessing
+	// when the write landed.
+	waitForContributorTasksCompleted(t, reg["contributor_id"], 1)
 }
 
 // TestAtMostOneAuthoritativeLease is the concurrency half of the Gate: after a task is

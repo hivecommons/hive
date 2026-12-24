@@ -862,6 +862,7 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": false})
 	default:
 		s.AuditLog(holder, "claim_release", claimReleaseAuditDetail(c, reason), "")
+		l.NoteHandedBack(c)
 		s.fireClaimHook(r, hooks.TransitionIssueReleased, c, holder)
 		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": true, "claim": c, "owner_override": override, "reason": reason})
 	}

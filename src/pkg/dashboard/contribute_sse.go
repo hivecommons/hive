@@ -130,6 +130,9 @@ type ReadyQueueItem struct {
 	// github.Issue.UnparkDecision (hivecommons/hive#23238) so standby
 	// dispatch passes it into the contributor prompt too.
 	UnparkDecision string `json:"unpark_decision,omitempty"`
+	// RemainderAsk is what a worker is asked to do on an issue merged pull
+	// requests already did part of (partialRemainderAsk).
+	RemainderAsk string `json:"remainder_ask,omitempty"`
 	// MatchesInterest is set true, per VIEWER, when at least one of the issue's
 	// labels exactly matches (case-insensitive) a label the viewing contributor
 	// declared interest in (issue #2637). It is a SOFT signal the Operations tab
