@@ -144,6 +144,11 @@ var (
 		`You[’']ve hit your (?:(?:org|channel)[’']s monthly (?:spend|usage) |(?:(?:5-hour|weekly|session|daily|monthly|usage|spend|credits?|opus|sonnet|haiku|fable) ){0,2})limit\b|` +
 		`You[’']re out of usage credits\b|` +
 		`Your API project has reached its spend limit\b)`)
+	// providerQuotaAPIErrorRE is the muse CLI's refusal when the plan's usage
+	// window is spent: "API error 429 [request_id=…]: Subscription quota
+	// exhausted", after the agent loop's own framing. Any other 429 is a rate
+	// limit that passes in seconds, not a quota (hivecommons/hive#26778).
+	providerQuotaAPIErrorRE = regexp.MustCompile(`(?i)^(?:(?:agent loop|model) failed: )*API error 429(?: \[request_id=[^\]\s]+\])?: Subscription quota exhausted\b`)
 	// providerQuotaRelayHoldRE is the reason a relay that parked itself on a
 	// quota banner reports.
 	providerQuotaRelayHoldRE = regexp.MustCompile(`(?i)^provider quota exhausted for \S`)
@@ -162,6 +167,8 @@ var (
 	providerQuotaResetInRE     = regexp.MustCompile(`(?i)\bresets?\s+in\s+((?:\d+\s*[a-z]+\s*)+)`)
 	providerQuotaResetInPartRE = regexp.MustCompile(`(?i)(\d+)\s*([a-z]+)`)
 	providerQuotaResetAtRE     = regexp.MustCompile(`(?i)\bresets\s+(?:([a-z]{3,9})\s+(\d{1,2}),\s*(?:(\d{4}),\s*)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*\(([A-Za-z0-9_+/-]+)\)`)
+	// providerQuotaResetStampRE is "resets at 2026-12-28T00:00:00Z".
+	providerQuotaResetStampRE = regexp.MustCompile(`(?i)\bresets?\s+at\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))`)
 )
 
 var providerQuotaResetUnits = map[string]time.Duration{
@@ -202,7 +209,7 @@ func isProviderQuotaExhaustion(reason string) bool {
 	if diag == "" || providerQuotaAuthorizationRE.MatchString(diag) {
 		return false
 	}
-	if providerQuotaHitLimitRE.MatchString(diag) || providerQuotaRelayHoldRE.MatchString(diag) {
+	if providerQuotaHitLimitRE.MatchString(diag) || providerQuotaRelayHoldRE.MatchString(diag) || providerQuotaAPIErrorRE.MatchString(diag) {
 		return true
 	}
 	lower := strings.ToLower(diag)
@@ -251,6 +258,7 @@ func isContributorEnvironmentFailure(reason string) bool {
 //   - "resets Dec 1, 3pm (UTC)": this year's date, or next year's when this
 //     year's has passed;
 //   - "resets Jan 2, 2027, 9am (UTC)": that date; a past one is unreadable.
+//   - "resets at 2026-12-28T00:00:00Z": that time; a past one is unreadable.
 //
 // The zone is resolved with time.LoadLocation; a name it does not know (an
 // abbreviation such as "PST", or "Local") is unreadable. So is any wait over
@@ -270,6 +278,13 @@ func parseProviderQuotaReset(reason string, now time.Time) (time.Time, bool) {
 			return time.Time{}, false
 		}
 		return now.UTC().Add(wait), true
+	}
+	if m := providerQuotaResetStampRE.FindStringSubmatch(reason); m != nil {
+		reset, err := time.Parse(time.RFC3339, strings.ToUpper(m[1]))
+		if err != nil || reset.Before(now) || reset.Sub(now) > contributorQuotaHoldMaxWait {
+			return time.Time{}, false
+		}
+		return reset.UTC(), true
 	}
 	m := providerQuotaResetAtRE.FindStringSubmatch(reason)
 	if m == nil || strings.EqualFold(m[7], "local") {
