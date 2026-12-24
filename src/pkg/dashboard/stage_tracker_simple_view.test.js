@@ -165,6 +165,7 @@ test('toasts are one line and never a status code', () => {
   assert.equal(line({ action: 'approved' }), 'crux#299: approved');
   assert.equal(line({ action: 'directed' }), 'crux#299: sent back for rework');
   assert.equal(line({ action: 'recommended' }), 'crux#299: left to you');
+  assert.equal(line({ action: 'noop-already-applied', rule: 'small-low-risk', outcome: 'Approved at 18:29; it is still taking effect.' }), 'crux#299: Approved at 18:29; it is still taking effect.');
   assert.equal(line({ action: 'error', outcome: 'HTTP 502 from the gateway' }), 'crux#299: could not reach GitHub, try again');
   assert.equal(line({ action: 'error', outcome: 'issue is not waiting on a decision' }), 'crux#299: not done, try again');
   assert.equal(line({ action: 'error', outcome: 'HTTP 409' }, { repo: 'hivecommons/hive', number: 26333, changes_requested_by: ['Danathar'] }), 'hive#26333: not approved, old change request from Danathar is still open');

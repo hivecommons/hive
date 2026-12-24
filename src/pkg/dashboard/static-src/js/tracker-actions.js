@@ -2297,6 +2297,11 @@
     const STAGE_TRACKER_PLAN_MERGE_ACTIONS = ['decide:queue-merge', 'decide:merge-now'];
     const STAGE_TRACKER_PLAN_TITLE = 'Let hive decide';
     const STAGE_TRACKER_PLAN_EYEBROW = 'Hive would';
+    // A step the hive cannot take: the dialog names it and its button does it.
+    const STAGE_TRACKER_PLAN_EYEBROW_CANNOT = 'Hive cannot do this; you need to';
+    // Owner steps that run as they are; the click in the dialog confirmed
+    // them. Any other opens its own prompt (a direction needs its words).
+    const STAGE_TRACKER_PLAN_DIRECT_ACTIONS = ['decide:approve', 'decide:close-wontfix', 'release'];
     const STAGE_TRACKER_PLAN_NEXT_MAX = 2;
     // Rendered size of a Clanker face in the preview, in CSS pixels. Same
     // visual language as the activity monitor's rows (13px) but a touch larger:
@@ -2415,6 +2420,7 @@
       }
       const decisions = plans.map(pl => ({
         ref: pl.ref || ('#' + pl.number),
+        cannot: !!pl.cannot,
         sentence: stageTrackerPlanSentence(pl),
         why: pl.why ? String(pl.why).trim() : '',
         unchecked: pl.unchecked ? String(pl.unchecked).trim() : '',
@@ -2430,9 +2436,11 @@
         ? pl.why_not.map(w => w.because ? w.option + ' — ' + w.because : w.option)
         : ((pl.ladder && pl.ladder.ruled_out) || [])));
       const mergeable = stageTrackerDelegatePlanMergeable(plans);
+      const ownerAction = plans.length === 1 && plans[0].cannot && plans[0].owner_action && plans[0].owner_action.action ? plans[0].owner_action : null;
       return {
         title: copy.title || STAGE_TRACKER_PLAN_TITLE,
-        primary: copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE,
+        primary: ownerAction ? ownerAction.label : copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE,
+        ownerAction,
         // The nudge is never a merge: no merge button rides beside it.
         nudge: !!copy.nudge,
         subject,
@@ -2461,7 +2469,7 @@
         const multi = view.decisions.length > 1;
         return '<div class="ham-plan-decision">'
           + (multi ? '<div class="ham-plan-ref">' + esc(d.ref) + '</div>' : '')
-          + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
+          + '<div class="ham-plan-eyebrow">' + esc(d.cannot ? STAGE_TRACKER_PLAN_EYEBROW_CANNOT : STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
           + '<p class="ham-plan-sentence">' + esc(d.sentence) + '</p>'
           + (d.why ? '<p class="ham-plan-why"><span class="ham-plan-label">Why</span> ' + esc(d.why) + '</p>' : '')
           + (d.unchecked ? '<p class="ham-plan-why ham-plan-unchecked">' + esc(d.unchecked) + '</p>' : '')
@@ -2805,7 +2813,7 @@
           const at = document.activeElement;
           if (at && at.classList && at.classList.contains('ham-plan-retry')) { run(); return; }
           if (at && at.classList && at.classList.contains('cancel')) { done(null); return; }
-          if (view) done({ chosen: (view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + ' · previewed ' + would });
+          if (view) done(Object.assign({ chosen: (view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + ' · previewed ' + would }, view.ownerAction ? { owner: view.ownerAction } : {}));
         });
         if (merge) merge.addEventListener('click', () => { if (view && view.mergeable) close({ chosen: view.mergeLabel + ' · previewed ' + would, merge: view.mergeAction }); });
         content.addEventListener('click', e => { if (e.target.closest && e.target.closest('.ham-plan-retry')) { e.preventDefault(); run(); } });
@@ -2836,6 +2844,7 @@
             merge.textContent = view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE;
             if (!view.mergeable) { merge.disabled = true; merge.setAttribute('aria-disabled', 'true'); merge.setAttribute('title', view.mergeWhy); }
           }
+          primary.textContent = view.primary;
           primary.classList.toggle('btn-danger', !!view.danger);
           primary.classList.toggle('btn-primary', !view.danger);
           primary.disabled = false;
@@ -2882,7 +2891,18 @@
         await stageTrackerRunActions(items, picked.merge, { comment: '', chosen: picked.chosen }, items);
         return null;
       }
+      if (picked.owner) {
+        await stageTrackerRunOwnerStep(items, picked.owner, picked.chosen);
+        return null;
+      }
       return { chosen: picked.chosen };
+    }
+    // The owner's step from the preview: a link opens, a step the click
+    // already confirmed runs, any other goes through its own prompt.
+    async function stageTrackerRunOwnerStep(items, step, chosen) {
+      if (step.url) { window.open(step.url, '_blank', 'noopener'); return; }
+      if (STAGE_TRACKER_PLAN_DIRECT_ACTIONS.indexOf(step.action) >= 0) { await stageTrackerRunActions(items, step.action, { comment: '', chosen }, items); return; }
+      await runRowAction(step.action, items);
     }
     async function stageTrackerActionPayload(items, id, rows) {
       const refs = items.map(stageTrackerRefOf).join(', ');
