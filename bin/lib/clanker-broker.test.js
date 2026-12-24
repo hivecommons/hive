@@ -1275,10 +1275,15 @@ test('relay role: git fetch works for the task in hand and the listed repos; pus
     ['POST', '/git/acme/widget/git-receive-pack', relayPushBody(`${'0'.repeat(40)} ${'a'.repeat(40)} refs/tags/v1`)], // tag
     ['POST', '/git/acme/widget/git-receive-pack', relayPushBody(`${'0'.repeat(40)} ${'a'.repeat(40)} refs/pull/9/head`)], // not a branch
     ['POST', '/git/acme/widget/git-receive-pack', 'not a pkt-line stream at all'],
+    // The relay role enforces the same identity check the scanner role does:
+    // a body the broker cannot read as plain bytes cannot have its ref
+    // commands inspected, so it is refused rather than passed on unchecked
+    // (hivecommons/hive#26382 review).
+    ['POST', '/git/acme/widget/git-receive-pack', relayPushBody(newBranch), { 'content-encoding': 'gzip' }],
   ];
   const seenBefore = f.git.seen.length;
-  for (const [method, target, body] of refused) {
-    const got = await call(f.broker.url, method, target, { body });
+  for (const [method, target, body, headers] of refused) {
+    const got = await call(f.broker.url, method, target, headers ? { headers, body } : { body });
     assert.equal(got.status, 403, `${method} ${target} answered ${got.status}`);
   }
   assert.equal(f.git.seen.length, seenBefore, 'GitHub must not see a refused push');

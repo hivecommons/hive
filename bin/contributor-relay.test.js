@@ -28088,7 +28088,14 @@ test('remote-task mode: a task is declared to the broker, claimed by a task pod,
     assert.strictEqual(bundle.task_gen, 4);
     assert.strictEqual(bundle.command.bin, 'fake-claude');
     assert.ok(bundle.command.args.includes('fix the thing'), 'the prompt the relay built is in the command');
+    // The broker note must reach the CLI the pod actually executes: the
+    // runner runs bundle.command and pipes bundle.stdin and never reads
+    // bundle.prompt, so the note has to travel in the argv itself
+    // (hivecommons/hive#26382 review).
+    assert.ok(bundle.command.args.some((a) => String(a).includes('Credential broker mode') && String(a).includes('$HIVE_CLANKER_GITHUB_API')),
+      'the broker note must be appended to the prompt inside the command argv');
     assert.ok(bundle.prompt.includes('fix the thing'));
+    assert.ok(bundle.prompt.includes('Credential broker mode'), 'the bundle prompt documents the same text the CLI was invoked with');
     assert.strictEqual(bundle.timeout_ms > 0, true);
     // The one property the whole split exists for: no token in the bundle.
     const bundleText = JSON.stringify(bundle);
@@ -28115,6 +28122,54 @@ test('remote-task mode: a task is declared to the broker, claimed by a task pod,
     // The scope died with the task: the broker's write allowlist and the
     // credential it injects never outlive the assignment.
     await splitWaitFor(() => broker.seen.some(s => s.method === 'DELETE' && s.path === '/internal/task'), 'the scope clearing');
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: an oversize result is answered 413 the pod can act on, not a cut connection', async () => {
+  // The 413 is the pod's instruction to refit its body and resend smaller.
+  // It only works if the refusal actually arrives: readJsonBody used to
+  // destroy the request the moment the limit tripped, so the route's 413 was
+  // written to a dead socket — the broker turned the reset into a 502, the
+  // pod treated it like any other failure and re-POSTed the identical
+  // oversize body until the watchdog killed the task
+  // (hivecommons/hive#26382 review). The body must be drained and the 413
+  // delivered on the same connection, and the task must stay claimable so
+  // the refit resend can be accepted.
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: { ...remoteSplitEnv(broker.url), HIVE_RELAY_MAX_OUTPUT_BYTES: String(1024) } });
+  try {
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-413', task_gen: 2, kind: 'issue',
+      repo: 'org/repo', number: 21, title: 'big output', prompt: 'fix the thing', github_token: 'ghs_413' }), hub);
+    assert.ok(sentA.some(m => m.type === 'task_accepted' && m.task_id === 'rm-413'), 'the task was not accepted');
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claim.status, 200);
+
+    // Over the read limit (cap + 1 MiB overhead) but well under the broker's
+    // 32 MiB hand-off ceiling: the shape a pod fits under a cap that shrank
+    // after its claim.
+    const limit = 1024 + 1024 * 1024;
+    const oversize = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-413', task_gen: 2, code: 0, signal: null, timed_out: false,
+      output: 'x'.repeat(2 * 1024 * 1024),
+    });
+    assert.strictEqual(oversize.status, 413,
+      `the oversize result must be answered 413, not a reset (got ${oversize.status})`);
+    const named = JSON.parse(oversize.body);
+    assert.strictEqual(named.limit_bytes, limit, 'the 413 names the read limit to fit under');
+
+    // The refusal ended nothing: the run is still claimed, so the pod's
+    // refit-and-resend can be accepted and the task can complete.
+    const again = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test-2' });
+    assert.strictEqual(again.status, 204, 'the refused result must not end or re-offer the run');
+    const refit = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-413', task_gen: 2, code: 0, signal: null, timed_out: false,
+      output: 'did the work\nHIVE_VERDICT: complete — did the thing\n',
+    });
+    assert.strictEqual(refit.status, 200, `the refit resend must be accepted (got ${refit.status})`);
+    await splitWaitFor(() => sentA.some(m => m.type === 'task_complete' && m.task_id === 'rm-413'), 'task_complete');
   } finally { teardown(relay); await broker.close(); }
 });
 
@@ -28241,7 +28296,11 @@ test('remote-task mode: the backstop covers the task pod\'s preparation before i
     env: { ...remoteSplitEnv('http://127.0.0.1:1'), HIVE_HEADLESS_TASK_TIMEOUT_MS: String(90 * 60 * 1000) } });
   try {
     const task = { task_id: 'rm-wd', task_gen: 1, kind: 'issue', repo: 'org/repo', number: 15, title: 'slow prep', prompt: 'do the thing' };
-    const bundle = relay.remoteTaskBundle(task, { bin: 'fake-claude', args: [] }, 'do the thing');
+    // The bundle is built the way runHeadlessTask builds it: the broker note
+    // is appended to the prompt BEFORE the argv, so command and prompt carry
+    // the same text (hivecommons/hive#26382 review).
+    const noted = `do the thing\n\n${relay.remoteTaskPromptNote(task)}`;
+    const bundle = relay.remoteTaskBundle(task, relay.buildHeadlessArgv(noted), noted);
     assert.strictEqual(bundle.timeout_ms, 90 * 60 * 1000, 'the bundle carries the deadline the pod enforces from spawn');
     assert.ok(bundle.prompt.startsWith('do the thing') && bundle.prompt.includes('$HIVE_CLANKER_GITHUB_API'),
       'the prompt carries the broker note: gh has no login in the task pod');
@@ -28382,11 +28441,20 @@ test('remote-task mode: the task pod\'s prompt note names the task\'s real push 
   const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
     env: { ...remoteSplitEnv('http://127.0.0.1:1'), HIVE_CONTRIBUTOR_USERNAME: 'test-login' } });
   try {
-    const built = { bin: 'fake-claude', args: [] };
-    const plain = relay.remoteTaskBundle({ task_id: 'note-1', task_gen: 1, kind: 'issue', repo: 'org/widget', number: 30, title: 't', prompt: 'do the thing' }, built, 'do the thing');
+    // Built the way runHeadlessTask builds it: the note appended to the
+    // prompt before the argv, so the wording under test is the wording the
+    // task pod's CLI is actually invoked with.
+    const mk = (task) => {
+      const noted = `do the thing\n\n${relay.remoteTaskPromptNote(task)}`;
+      const bundle = relay.remoteTaskBundle(task, relay.buildHeadlessArgv(noted), noted);
+      assert.ok(bundle.command.args.some((a) => String(a).includes('Credential broker mode')),
+        'the note must be inside the argv the pod executes, not only bundle.prompt');
+      return bundle;
+    };
+    const plain = mk({ task_id: 'note-1', task_gen: 1, kind: 'issue', repo: 'org/widget', number: 30, title: 't', prompt: 'do the thing' });
     assert.ok(/Push your branch to the task repository itself/.test(plain.prompt), 'a plain task is told to push to the repository itself');
     assert.ok(!/push-to-fork/.test(plain.prompt), 'a plain task must not be told about a fork');
-    const forked = relay.remoteTaskBundle({ task_id: 'note-2', task_gen: 1, kind: 'issue', repo: 'org/widget', number: 31, title: 't', prompt: 'do the thing', push_to_fork: true }, built, 'do the thing');
+    const forked = mk({ task_id: 'note-2', task_gen: 1, kind: 'issue', repo: 'org/widget', number: 31, title: 't', prompt: 'do the thing', push_to_fork: true });
     assert.ok(/push-to-fork/.test(forked.prompt), 'a push-to-fork task must be told it is one');
     assert.ok(/https:\/\/github\.com\/test-login\/widget/.test(forked.prompt), 'the note must name the fork on the task\'s write allowlist');
     for (const note of [plain.prompt, forked.prompt]) {

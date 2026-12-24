@@ -12045,6 +12045,11 @@ function remoteTaskPromptNote(task) {
 // deadlines to enforce, the child-environment deltas that are not credentials,
 // and the knowledge text. No token of any kind is in here; the task pod's
 // GitHub and model calls go through the broker, which holds them.
+//
+// `prompt` is the text the CLI is invoked with — the caller (runHeadlessTask,
+// via startRemoteHeadlessRun) appends the broker note BEFORE building the
+// argv, so this field and command/stdin carry one and the same prompt and the
+// note cannot exist in one and miss the other.
 function remoteTaskBundle(task, built, prompt) {
   const env = {
     HIVE_CONTRIBUTOR_FOOTER_MODE: 'environment',
@@ -12070,7 +12075,7 @@ function remoteTaskBundle(task, built, prompt) {
     repo: task.repo,
     number: task.number,
     title: task.title,
-    prompt: `${prompt}\n\n${remoteTaskPromptNote(task)}`,
+    prompt,
     command: { bin: built.bin, args: built.args },
     stdin: built.input || '',
     timeout_ms: HEADLESS_TASK_TIMEOUT_MS,
@@ -12081,15 +12086,36 @@ function remoteTaskBundle(task, built, prompt) {
   };
 }
 
+// The drain ceiling for a body that was already refused as too large: the
+// broker refuses any hand-off body declaring more than MAX_RELAY_BODY_BYTES
+// (32 MiB, bin/clanker-broker.js), so every body that legitimately reaches
+// this loopback server fits under this, and a stream past it is not a result
+// at all — it is cut, not drained forever.
+const REMOTE_DRAIN_MAX_BYTES = 32 * 1024 * 1024;
+
 function readJsonBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let over = false;
     req.on('data', (chunk) => {
+      if (over) {
+        // Draining, not buffering: the caller has been told the body is too
+        // large and is writing its refusal on this same socket. The remaining
+        // bytes must still be read — destroying the request here would turn
+        // the written 413 into a connection reset, which the broker reports
+        // to the task pod as a 502, and the pod would re-POST the identical
+        // oversize body until the watchdog killed the task
+        // (hivecommons/hive#26382 review). The bytes are never kept.
+        size += chunk.length;
+        if (size > REMOTE_DRAIN_MAX_BYTES) req.destroy();
+        return;
+      }
       size += chunk.length;
       if (size > limit) {
+        over = true;
+        chunks.length = 0;
         reject(Object.assign(new Error('body too large'), { tooLarge: true }));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
@@ -12162,7 +12188,11 @@ function startRemoteTaskAPI() {
             // Not 409: the pod treats 409 as "the relay already ended it" and
             // stops; 413 tells it to resend a smaller body, and limit_bytes
             // names the read limit to fit under (the cap can shrink after
-            // the claim, e.g. a relay restarted with a smaller env).
+            // the claim, e.g. a relay restarted with a smaller env). The
+            // refusal is written on the connection the oversize body is still
+            // arriving on: readJsonBody drains the remainder rather than
+            // destroying the socket, so this answer actually reaches the pod
+            // through the broker instead of a reset it would read as a 502.
             sendJson(res, 413, { error: 'result body too large', limit_bytes: HEADLESS_MAX_OUTPUT_BYTES + REMOTE_RESULT_OVERHEAD_BYTES });
             return;
           }
@@ -12317,6 +12347,13 @@ function cancelRemoteRun() {
 
 function runHeadlessTask(task) {
   const prompt = resolveTaskPrompt(task);
+  // Remote mode: the broker note has to travel inside the prompt the CLI is
+  // invoked with. The task pod's runner executes bundle.command and pipes
+  // bundle.stdin — it never reads bundle.prompt — so the note is appended
+  // HERE, before the argv is built: one text then drives the argv, the stdin
+  // and the bundle's prompt field alike, and they can never disagree again
+  // (hivecommons/hive#26382 review). The local path is unchanged.
+  const cliPrompt = REMOTE_TASKS ? `${prompt}\n\n${remoteTaskPromptNote(task)}` : prompt;
   // Start state for the end-of-turn head check: the one-shot child's exit IS
   // the end of the turn.
   captureTaskForgeBaseline(task);
@@ -12335,7 +12372,7 @@ function runHeadlessTask(task) {
   markModelRotationDispatched();
   let built;
   try {
-    built = buildHeadlessArgv(prompt);
+    built = buildHeadlessArgv(cliPrompt);
   } catch (e) {
     const reason = e.message;
     writeHeadlessStatus(HEADLESS_STATE_FAILED, { task_id: task.task_id, task_gen: task.task_gen, result: 'failed', reason });
@@ -12546,7 +12583,7 @@ function runHeadlessTask(task) {
     // lease, budgets) and the closure just defined (verdict detection, PR
     // finding, head check, task_complete) are shared with the local path;
     // only the process is remote, and only the task pod holds no credential.
-    startRemoteHeadlessRun(task, built, prompt, {
+    startRemoteHeadlessRun(task, built, cliPrompt, {
       onHeadlessOutput,
       onHeadlessClose,
       noteSpawnError: err => { spawnError = err; },
@@ -20560,6 +20597,7 @@ if (CHECK_ADMISSION) {
     // loaded relay and a fake broker.
     remoteTasksEnabled: () => REMOTE_TASKS,
     remoteTaskWriteRepos,
+    remoteTaskPromptNote,
     remoteTaskBundle,
     remoteWatchdogDelayMs,
     declareRemoteTaskScope,

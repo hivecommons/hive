@@ -1081,6 +1081,14 @@ async function planGit(cfg, req, target, rest, scope) {
       : { ...plan, head: got.head }));
   }
   if (pushPack) {
+    // The same identity check the scanner branch above enforces: the ref
+    // commands are read from the body itself, so a body the broker cannot
+    // read as plain bytes is refused rather than passed on unchecked
+    // (hivecommons/hive#26382 review).
+    const encoding = String(req.headers['content-encoding'] || 'identity').trim().toLowerCase();
+    if (encoding !== 'identity') {
+      return { status: STATUS_FORBIDDEN, reason: 'a compressed push body cannot be checked; it is refused' };
+    }
     // The ref commands are inspected before anything is forwarded: only
     // branch creates and updates of the task's repository pass, and the
     // packfile behind them is streamed, not buffered (a push can be large).
