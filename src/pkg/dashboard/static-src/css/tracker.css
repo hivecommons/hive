@@ -1819,6 +1819,7 @@
     .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
+    .ham-simple-answer { font-size: var(--fs-xs); color: var(--muted); }
     .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
     .ham-simple-toast-more { font-size: var(--fs-xs); }

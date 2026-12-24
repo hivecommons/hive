@@ -873,6 +873,13 @@ type StageTrackerItem struct {
 	// Simple is the row's one resolved answer to which column it is in and
 	// whether a person must decide it (stage_tracker_consistency.go).
 	Simple *StageTrackerSimple `json:"simple,omitempty"`
+	// nextStep / nextStepMoved / nextStepAnswer are the early-stage row's
+	// answer to "is the next step being taken?" (stage_tracker_next_step.go).
+	// hiveID tells this hive's own pause label from another hive's.
+	nextStep       *trackerNextStep
+	nextStepMoved  *nextStepMove
+	nextStepAnswer string
+	hiveID         string
 	// Work is who is working on the item right now, or why nobody counts as
 	// doing so (stage_tracker_work.go). On an issue it is its covering PR's.
 	Work *StageTrackerWork `json:"work,omitempty"`

@@ -453,6 +453,9 @@ func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision
 	// The dialog's button is the confirmation: preview what it will do.
 	in.OwnerConfirmed = true
 	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: unread}
+	if s.nextStepPlan(ctx, plan, in, comments) {
+		return plan
+	}
 	if in.Kind == delegatedecision.KindIssue {
 		if b := s.delegatedBlocker(ctx, repoFull, number, delegatedCommentTextsFrom(comments())); b != nil && blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
 			held := len(holdLabels(in.Labels, s.delegateHiveID())) > 0

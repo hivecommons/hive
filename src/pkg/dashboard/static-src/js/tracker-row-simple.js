@@ -137,15 +137,20 @@
       const cols = STAGE_TRACKER_SIMPLE_COLUMNS.map(c => `<li class="ham-seg" data-ham-sort-col="${c.sort}"><span class="ham-seg-t">${esc(c.name)}</span></li>`).join('');
       return `<div class="ham-cols" aria-hidden="true"><div class="ham-strip-row"><ol class="ham-strip">${cols}<li class="ham-seg cap"></li></ol><span class="ham-simple-age">age</span></div></div>`;
     }
-    // The only pill of a Simple row, and the only two buttons. They come and
-    // go together: a decision nobody can press would say nothing.
+    // The only pill of a Simple row, and its buttons. They come and go
+    // together: a decision nobody can press would say nothing. "Approve" is
+    // drawn where approving moves the item.
     function stageTrackerSimpleMarkerHtml(subject, state) {
       const why = esc(stageTrackerSimpleClip(state.why));
       if (state.marker) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc(STAGE_TRACKER_SIMPLE_MARKERS[state.marker])}</span>`;
       if (!state.needs_decision) return '';
       const ref = stageTrackerRefOf(subject);
       const button = (id, label) => `<button type="button" class="ham-lead-act ham-simple-act" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
-      return `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>${button(state.approve || 'decide:approve', 'Approve')}${button('decide:delegate', 'Let hive decide')}`;
+      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>`;
+      // The hive answered and could not decide: its sentence, and what the
+      // owner can do. "Let hive decide" would only repeat the answer.
+      if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${esc(stageTrackerSimpleClip(state.answer))}</span>${(state.actions || []).map(a => button(a.id, a.label)).join('')}`;
+      return `${pill}${state.approve ? button(state.approve, 'Approve') : ''}${button('decide:delegate', 'Let hive decide')}`;
     }
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
@@ -240,7 +245,7 @@
     // Pure: what a Simple row's button acts on: the item the row speaks for.
     // null when the click did not come from a row that asks for a decision,
     // so the Detailed view's own mapping stands.
-    const STAGE_TRACKER_SIMPLE_VERBS = ['decide:approve', 'decide:queue-merge', 'decide:merge-now', 'decide:delegate', 'gate:confirm-sentinel'];
+    const STAGE_TRACKER_SIMPLE_VERBS = ['decide:approve', 'decide:direction', 'decide:queue-merge', 'decide:merge-now', 'decide:delegate', 'gate:confirm-sentinel'];
     function stageTrackerSimpleActionItems(items, id) {
       if (STAGE_TRACKER_SIMPLE_VERBS.indexOf(id) < 0 || !items.length || !stageTrackerSimpleOn()) return null;
       const rows = _stageTracker && _stageTracker.items;
@@ -255,6 +260,9 @@
       adopted: 'sent back for rework', directed: 'sent back for rework', dispatched: 'sent back for rework', closed: 'closed', 'released-to-queue': 'sent back for rework',
       recommended: 'left to you', refused: 'left to you', 'no-effect': 'left to you', 'noop-already-applied': 'already done', 'decided-each': 'decided for each PR',
     };
+    // The rules whose outcome is already one plain sentence (the early-stage
+    // answers, pkg/delegatedecision/early_stage.go).
+    const STAGE_TRACKER_SIMPLE_SENTENCE_RE = /^(owner-must-choose-|blocker-resolved$|stale-claim-released$|claim-already-done$|open-proposal-accepted$)/;
     // Pure: "crux#299: approved". A failure is a person's old change request,
     // or an error worth a retry; status codes stay behind "details".
     function stageTrackerSimpleToastLine(result, item) {
@@ -262,11 +270,13 @@
       const repo = String(t.repo || item.repo || '');
       const who = Array.isArray(item.changes_requested_by) ? item.changes_requested_by.map(w => String(w).replace(/^@/, '')).filter(Boolean).join(', ') : '';
       const failed = result.action === 'error' || result.action === 'refused';
+      const ref = repo.split('/').pop() + '#' + (Number(t.number) || Number(item.number) || 0) + ': ';
+      if (!failed && result.outcome && STAGE_TRACKER_SIMPLE_SENTENCE_RE.test(String(result.rule || ''))) return ref + result.outcome.replace(/\.$/, '');
       const what = failed && who ? 'not approved, old change request from ' + who + ' is still open'
         : result.action === 'noop-already-applied' && result.rule && result.outcome && !/^No change/.test(result.outcome) ? stageTrackerSimpleClip(result.outcome)
         : result.action === 'error' ? (STAGE_TRACKER_SIMPLE_NETWORK_RE.test(String(result.outcome || '')) ? STAGE_TRACKER_SIMPLE_UNREACHABLE : STAGE_TRACKER_SIMPLE_FAILED)
           : STAGE_TRACKER_SIMPLE_OUTCOMES[result.action] || STAGE_TRACKER_ACTION_WORDS[result.action] || 'done';
-      return repo.split('/').pop() + '#' + (Number(t.number) || Number(item.number) || 0) + ': ' + what;
+      return ref + what;
     }
     // The toast's one line, and the element its long text goes into.
     function stageTrackerSimpleToastBody(el, line) {

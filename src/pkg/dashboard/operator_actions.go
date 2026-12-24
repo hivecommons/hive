@@ -739,6 +739,10 @@ func (s *Server) settleOperatorAction(repoFull string, number int, job *delegate
 func settledDelegatedOutcome(job *delegatedDecisionJob) (outcome, detail string) {
 	outcome, detail = operatorActionOutcomeApplied, ""
 	verdict, rule := "", ""
+	// An early-stage answer is its own sentence: the row shows it.
+	if job.Status != delegatedJobStatusFailed && job.Decision != nil && delegatedecision.IsEarlyStageRule(job.Decision.Rule) {
+		return operatorActionOutcomeApplied, job.Decision.Text
+	}
 	if job.Decision != nil {
 		verdict, rule = string(job.Decision.Verdict), job.Decision.Rule
 		detail = delegatedDecidedDetail(verdict, rule)

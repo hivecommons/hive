@@ -68,7 +68,10 @@ func TestRefreshSelfEditedIssueDecisionDropsStalePark(t *testing.T) {
 			s.RefreshSelfEditedItem("acme/console", 8, false)
 			s.FlushWebhookTrackerRefresh()
 			after := trackerItem(t, s.buildStageTracker(s.status, store, now), "issue", 8)
-			if hasMod(after, modNeedsHuman) || hasMod(after, modNeedsDecision) || after.DecisionNeeded != nil || after.NeedsHuman {
+			if hasMod(after, modNeedsHuman) || hasMod(after, modNeedsDecision) || after.NeedsHuman ||
+				// A blocked issue asks about its blocker (#26617), not the
+				// answered question.
+				(after.DecisionNeeded != nil && (preserved != modBlocked || after.nextStep == nil || after.nextStep.Kind != nextStepBlocked)) {
 				t.Fatalf("accepted decision still asks a person: %+v", after)
 			}
 			if preserved != "" && !hasMod(after, preserved) {

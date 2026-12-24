@@ -326,7 +326,7 @@ func (s *Server) delegatedJobFromLedger(repoFull string, number int) (delegatedD
 		// appends " — kept for the owner" exactly when the decision kept the park,
 		// so that suffix is the record of KeepsPark. The decision's own words were
 		// posted on the item as the hive's delegated-decision comment.
-		keeps := strings.HasSuffix(a.Detail, " — kept for the owner")
+		keeps := strings.HasSuffix(a.Detail, " — kept for the owner") || delegatedecision.IsCannotDecide(a.Rule)
 		job.Decision = &delegatedecision.Decision{Verdict: delegatedecision.Verdict(a.Verdict), Rule: a.Rule, KeepsPark: keeps}
 		job.Notes = append(job.Notes, "read back from the ledger: only the verdict and rule are kept here; the full recommendation is the hive's delegated-decision comment on the item")
 	}
@@ -689,6 +689,11 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 			result.Next = "Approval is recorded, not merge readiness: current review, CI, hold, sentinel and queue requirements still apply."
 			return delegatedOutcome{Decision: &d, Notes: []string{"native approval already applied; no paid re-decision or reporting replay"}, Result: &result}
 		}
+	}
+	// An early-stage issue nobody is moving: moved forward, or one sentence
+	// on what the owner must do (api_repo_item_decide_next_step.go).
+	if out, ok := s.nextStepOutcome(ctx, in, user); ok {
+		return out
 	}
 	// A structured blocker — the App lacks a permission, a CLA must be
 	// signed — is not a question the hive can answer: a direction would
@@ -1506,8 +1511,11 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 			}
 			if completed {
 				reason, what, stateReason = "advisory closed as completed by the hive delegate: its items are resolved", "advisory", issueStateReasonCompleted
-				if d.Rule == delegatedecision.RuleVerifiedDone {
+				switch d.Rule {
+				case delegatedecision.RuleVerifiedDone:
 					reason, what = "closed as completed by the hive delegate: the hive verified it is done", "verified-done issue"
+				case delegatedecision.RuleClaimAlreadyDone:
+					reason, what = "closed as completed by the hive delegate: "+d.Rationale, "verified issue"
 				}
 			}
 			if err := client.CreateIssueComment(ctx, repoFull, number, body); err != nil {
@@ -1524,7 +1532,9 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 			}); err != nil {
 				return notes, fmt.Errorf("closing %s: %w", what, err)
 			}
-			if completed {
+			if completed && d.Rule == delegatedecision.RuleClaimAlreadyDone {
+				notes = append(notes, "closed as completed (verified done)")
+			} else if completed {
 				notes = append(notes, "closed as completed ("+delegatedecision.RulePlain(d.Rule)+")")
 			} else if notNow {
 				notes = append(notes, "closed as not planned (declined for now)")
@@ -1579,7 +1589,9 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 			if in.Kind == delegatedecision.KindIssue {
 				park = delegatedecision.LabelIssueNeedsDecision
 			}
-			if d.Verdict == delegatedecision.VerdictOperatorAction {
+			if delegatedecision.IsEarlyStageRule(d.Rule) {
+				notes = append(notes, "outcome posted")
+			} else if d.Verdict == delegatedecision.VerdictOperatorAction {
 				notes = append(notes, "operator direction posted; `"+park+"` kept, no approved-direction, no implementer")
 			} else {
 				notes = append(notes, "recommendation posted; `"+park+"` kept for the owner")
