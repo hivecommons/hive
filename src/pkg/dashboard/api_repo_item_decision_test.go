@@ -63,6 +63,10 @@ type repoItemDecisionMock struct {
 	// priorComments are the comment bodies GET /comments lists (a prior
 	// delegated decision makes a repeat click a no-op).
 	priorComments []string
+	// issueComments, when set, replaces that listing verbatim, authors and
+	// author_associations included: the later write-access comment
+	// hivecommons/hive#26502 reads.
+	issueComments []map[string]any
 	// merges records PUT /pulls/8/merge bodies; reviews the POST /reviews
 	// bodies (merge-now / queue-merge, hivecommons/hive#15078).
 	merges  []map[string]any
@@ -275,6 +279,10 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 			// No author activity: the contributor reads as offline.
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == http.MethodGet && strings.HasSuffix(path, "/comments"):
+			if m.issueComments != nil {
+				_ = json.NewEncoder(w).Encode(m.issueComments)
+				return
+			}
 			prior := make([]map[string]any, 0, len(m.priorComments))
 			for i, body := range m.priorComments {
 				item := map[string]any{"id": i + 1, "body": body, "created_at": "2026-10-28T12:01:00Z"}

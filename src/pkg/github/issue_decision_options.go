@@ -147,3 +147,13 @@ func numberedRecommendedOption(text string, options []delegatedecision.Option) s
 	}
 	return ""
 }
+
+// IssueDecisionConflictNote describes, for the "Let hive decide" preview,
+// the newest comment by a person with write access, posted after the text
+// the options and the recommendation were read from, that offers different
+// options or recommends a different option (hivecommons/hive#26502): ""
+// when the thread has not moved past the park text. Text from accounts
+// without write access never conflicts.
+func (c *Client) IssueDecisionConflictNote(issueBody string, issueAuthor *gh.User, comments []*gh.IssueComment) string {
+	return c.unparkMenuFor(issueBody, issueAuthor, comments).laterVoiceConflictText()
+}

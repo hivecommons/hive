@@ -631,6 +631,13 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 		for _, o := range in.Options {
 			labels = append(labels, o.Label)
 		}
+		if conflict := strings.TrimSpace(in.ConflictingRecommendation); conflict != "" {
+			// A person with write access recommended differently after the
+			// text the recommendation came from (hivecommons/hive#26502):
+			// the preview says so instead of following the older text.
+			return fmt.Sprintf("Leave the choice to you: %s.", delegatedPlanPlain(conflict)),
+				[]string{"Nothing changes; " + ref + " stays waiting for you.", "Read the later comment named above before choosing; the recommendation in the park text is the older one.", "Use Give direction to name the option the hive should build."}
+		}
 		return fmt.Sprintf("Leave the choice to you: %s asks a person to choose between %d options (%s) and recommends none.", ref, len(in.Options), strings.Join(labels, ", ")),
 			[]string{"Nothing changes; " + ref + " stays waiting for you.", "Use Give direction to name the option the hive should build."}
 	case d.Verdict == delegatedecision.VerdictRefused:

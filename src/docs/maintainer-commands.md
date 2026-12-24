@@ -92,7 +92,16 @@ line with whitespace collapsed, HTML comments and `@mentions` removed, and cut
 to 160 characters with a trailing `…`. When the options came from a comment
 rather than the body, the notice opens with
 `The options are in this comment.`, where "this comment" is a Markdown link
-to that comment's URL, so a reader can find them.
+to that comment's URL, so a reader can find them. When a comment by a person
+with write access (`OWNER`, `MEMBER` or `COLLABORATOR`), posted after the
+text the options and the recommendation were read from, itself lists options
+or states a recommendation that differs, the notice says so above the
+commands — it names the comment, its author and what each text recommends —
+and the same caution names a same-repository PR the recommended option
+relies on that is closed. Text from accounts without write access never
+changes the notice, and "Let hive decide" refuses to pick between the two,
+leaving the choice to a person
+([#26502](https://github.com/hivecommons/hive/issues/26502)).
 `/hive approve` picks the recommended option when the text names one, else the
 first option, and records that choice as the decision ("go with the
 recommendation (option B: …)", "go with option A: …"). A "Let hive decide"

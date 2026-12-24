@@ -242,6 +242,16 @@ type Input struct {
 	// VerifiedDone: the question pending on the issue is "the hive verified
 	// this is done, close it?". It is answered before the body's options.
 	VerifiedDone bool
+	// ConflictingRecommendation describes a comment by a person with write
+	// access, posted after the text the options and the recommendation were
+	// read from, that offers different options or recommends a different
+	// option: the competing-options rule then leaves the choice to a person
+	// instead of approving the older recommendation.
+	ConflictingRecommendation string
+	// RecommendedOptionClosedPRs lists the same-repo PRs the recommended
+	// option names that are closed, so the preview says the direction it
+	// points at is gone.
+	RecommendedOptionClosedPRs []int
 	// SignOffQuestion: the caller classified Question as a policy sign-off
 	// using the reviewer's wording and the head's changed files. Scope and
 	// follow-up questions remain eligible for the superseder auto-decision.
