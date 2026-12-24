@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.403.3)
+
+### Changed
+
+- Activity Monitor: in the Simple view, issues fixed by one pull request are drawn as short lines under one line for that pull request, with one chevron strip, one age and one set of buttons, instead of a full row each. An issue with a question, hold or blocker of its own still shows it ([#26695](https://github.com/hivecommons/hive/issues/26695)).
+
 ## 2026-12-24 (v6.403.2)
 
 ### Changed
