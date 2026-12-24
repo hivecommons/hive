@@ -945,7 +945,7 @@ func (h *ContributeWSHub) renewLease(identity, taskID string, now time.Time) err
 		}
 	}
 	// #8380: the worker claim travels with the lease — renew it too, outside
-	// leaseMu, so a task that outlives the 30m claim TTL stays visibly held.
+	// leaseMu, so a task that outlives the 15m claim TTL stays visibly held.
 	if renewed != nil && renewed.number > 0 {
 		h.renewClaimForLease(identity, renewed.repo, renewed.number)
 	}
