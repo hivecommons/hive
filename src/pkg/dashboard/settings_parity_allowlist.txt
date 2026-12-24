@@ -669,6 +669,7 @@ planning.plan_labels[] # TODO #11854
 project.agent_issue_decision_policy # TODO #12851
 project.agents_md_max_bytes # TODO #11854
 project.agents_md_pin # TODO #24005 (remote AGENTS.md pin; edited in hive.yaml, Settings control pending)
+project.charter # spoke scope line; yaml-only beside repos/primary_repo by design (#26148), hub override is the fleet-side edit
 project.checkouts_dir # TODO #11854
 project.style_max_bytes # TODO #14575
 project.issue_filter.agent_proposal.labels[] # agent proposal gate; yaml-only (#15329)
