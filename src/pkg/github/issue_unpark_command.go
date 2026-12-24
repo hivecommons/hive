@@ -1485,6 +1485,12 @@ func hasIssueParkingLabel(labels []string) bool {
 	return false
 }
 
+// IsAcceptedDecisionReply reports whether body is the hive's reply recording
+// a person's decision on an item it un-parked.
+func IsAcceptedDecisionReply(body string) bool {
+	return strings.Contains(body, unparkAcceptedMarker)
+}
+
 // IssueHasParkingLabel is hasIssueParkingLabel for the dashboard's decision
 // paths.
 func IssueHasParkingLabel(labels []string) bool { return hasIssueParkingLabel(labels) }

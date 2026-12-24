@@ -111,6 +111,23 @@ func TestDelegatedRepeatOnUnparkedIssue(t *testing.T) {
 	})
 }
 
+// hivecommons/hive#26271: decided and un-parked, then parked again after
+// five worker turns moved nothing. A repeat click answers the new park, even
+// when the timeline does not show the label going back on (the mock's is
+// empty): needs-human comes off and the decision is recorded again.
+func TestDelegatedRepeatOnReparkedIssueActs(t *testing.T) {
+	pinDelegatedClock(t, "2026-10-28T14:23:00Z")
+	mock := &repoItemDecisionMock{issueLabels: []string{"needs-human", github.HumanAckLabel, stagelabels.Excluded.Label()}}
+	mock.priorComments = []string{priorIssueApproval(), "<!-- hive:unpark-reply:9879 id=0 -->\n<!-- hive:unpark-accepted -->\nUn-parked by @writer. Decision: approve"}
+	job := decideIssue7(t, newDelegatedServer(t, mock))
+	if job.Result.Action != rowActionApproved || len(mock.comments) != 2 || !github.IsAcceptedDecisionReply(mock.comments[1]) {
+		t.Fatalf("result=%+v comments=%q, want a fresh decision and its reply", job.Result, mock.comments)
+	}
+	if !strings.Contains(strings.Join(mock.removed, ","), "needs-human") {
+		t.Fatalf("removed = %v, want needs-human lifted", mock.removed)
+	}
+}
+
 // The dashboard's own Approve on the same row records the same direction.
 func TestApproveOnUnparkedIssueThatNeedsDecisionRecordsDirection(t *testing.T) {
 	mock := partiallyAddressedMock()
