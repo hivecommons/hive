@@ -46,3 +46,24 @@ func TestEffectiveLivenessGrace(t *testing.T) {
 		t.Fatalf("default liveness grace = %v, want 5m", DefaultClaimLivenessGrace)
 	}
 }
+
+func TestEffectiveNoEvidenceRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		s    int
+		want time.Duration
+	}{
+		{"unset uses the default", 0, DefaultClaimNoEvidenceRelease},
+		{"explicit", 1800, 30 * time.Minute},
+		{"negative turns the rule off", -1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := (ClaimsConfig{NoEvidenceReleaseS: tc.s}).EffectiveNoEvidenceRelease(); got != tc.want {
+				t.Fatalf("EffectiveNoEvidenceRelease() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if DefaultClaimNoEvidenceRelease != 2*time.Hour {
+		t.Fatalf("default no-evidence window = %v, want 2h", DefaultClaimNoEvidenceRelease)
+	}
+}

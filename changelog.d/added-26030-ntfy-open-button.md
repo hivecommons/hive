@@ -1,1 +1,0 @@
-- ntfy escalation notifications now carry a button that opens the pull request or dashboard page where you act, and agent-pause and budget pages link to the dashboard when its public address is configured ([#26030](https://github.com/hivecommons/hive/issues/26030)).

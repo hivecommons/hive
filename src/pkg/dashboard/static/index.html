@@ -34847,9 +34847,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerPreparationHeaderShown(group) {
       return group.queue.state !== 'observed' || group.members.length >= 2;
     }
+    // A train header earns its line only above members the page draws
+    // (hivecommons/hive#26491): an observed group with zero members on the
+    // page draws no header at all, never a floating count — the board drew
+    // "Merge train · 0 of 9 PRs here" over an issue with no PR. Where some
+    // members are on the page, stageTrackerPreparationInlineRows draws the
+    // header in front of the first member and its help says where the rest
+    // are. Only the snapshot that cannot be read ("Merge train ·
+    // unavailable") still explains itself here.
     function stageTrackerPreparationMissingRows() {
       return _stageTrackerPreparationInline.flatMap((group, index) => stageTrackerPreparationHeaderShown(group)
-        && (group.queue.state !== 'observed' || !group.members.some(e => e.location === 'page'))
+        && group.queue.state !== 'observed'
         ? [{ key: 'preparation-missing:' + index, html: stageTrackerPreparationHeaderHtml(group, 'missing', false) }] : []);
     }
     function stageTrackerPreparationInlineRows(rows, pageItems, stages) {
