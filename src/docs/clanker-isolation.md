@@ -382,14 +382,19 @@ per-task declaration is the only GitHub credential it ever holds.
 The declaration is cleared the moment the task ends — the same fence that
 drops the token cache today — so the broker's write allowlist and the
 credential it injects never outlive the assignment. A `token_refresh`
-re-declares with the new token.
+re-declares with the new token. It also dies with the relay process itself:
+the broker is a separate container in the same pod and survives the relay's
+crash or OOM kill, so a relay that starts up clears whatever declaration a
+previous process of its pod left before it accepts any work — a leftover
+scope (and the credential it injects) cannot wait around for the next task to
+overwrite it.
 
 ### What the broker allows in relay mode
 
 | Route | Allowed | Refused |
 | --- | --- | --- |
 | `/relay/...` | `claim`, `result`, `status`, forwarded to the relay on loopback | Every other path |
-| `/github/...` | `GET`/`HEAD` under `/repos/<owner>/<name>/` for the task's repositories and the `HIVE_BROKER_REPOS` list; while a task runs and only for its repositories: `POST .../pulls` (open a pull request), `PATCH .../pulls/<n>` (update one), `POST .../issues/<n>/comments` | Every other write, every other repository, anything with no task in hand (a 503, never an unauthenticated forward) |
+| `/github/...` | `GET`/`HEAD` under `/repos/<owner>/<name>/` for the task's repositories and the `HIVE_BROKER_REPOS` list; while a task runs and only for its repositories: `POST .../pulls` (open a pull request), `PATCH .../pulls/<n>` (update any pull request in the repository), `POST .../issues/<n>/comments` | Every other write, every other repository, anything with no task in hand (a 503, never an unauthenticated forward) |
 | `/git/...` | Fetch for the readable repositories; push (`git-receive-pack`) for the task's repositories, branch creates and updates only — the ref commands are parsed and a delete, a tag or any ref outside `refs/heads/` is refused before GitHub sees a byte | Pushes anywhere else, deletions, tags |
 | `/model/...` | The inference routes, as in the reviewer role | Everything else |
 | `/hive/...` | Nothing: the relay owns the websocket, a task pod has no hive routes | Everything |
@@ -469,10 +474,13 @@ the hand-off for the broker to forward.
   environment (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) is not supported in
   the task pod. OAuth-state backends (codex, copilot) have no credential to
   route through a broker at all.
-- The parallel fix workers, the sandboxed clanker review turns and the eval
-  sandbox all run a CLI beside the relay; a remote-task relay does not
-  advertise them. Fix work still arrives — serialized, as the primary task or
-  after it — but a review fleet needs the reviewer split or a local relay.
+- The parallel fix workers, the sandboxed clanker review turns, the eval
+  sandbox and the lent push credential all run a CLI (or write its records)
+  beside the relay; a remote-task relay does not advertise them. Fix work
+  still arrives — serialized, as the primary task or after it — but a review
+  fleet needs the reviewer split or a local relay, and a fix-pr that needs a
+  lent push key is never dispatched to a remote-task relay at all: those PRs
+  stay queued for a relay that can push with its own login.
 - `hivectl relay pause` freezes the relay's budgets, not a CLI in another
   pod; the task pod's own deadlines are what bound a remote turn.
 - The relay's command audit (the transcript of what the agent ran) has no
@@ -492,7 +500,7 @@ the hand-off for the broker to forward.
 | Reviewer farm worker | Brokered (this page) | |
 | Scanner farm worker | Brokered (this page) | |
 | Relay | Brokered in remote-task mode ([above](#the-brokered-relay)) | |
-| Scheduled producers — every task source the hub pushes through the relay's websocket (the issue lanes, the fix queue, batch and standby dispatch) | Brokered with the relay: the hand-off sits below the dispatch layer, so every source a remote-task relay accepts runs in a task pod | The one exception is parallel fix workers, which a remote-task relay does not advertise (see the limits above) |
+| Scheduled producers — every task source the hub pushes through the relay's websocket (the issue lanes, the fix queue, batch and standby dispatch) | Brokered with the relay: the hand-off sits below the dispatch layer, so every source a remote-task relay accepts runs in a task pod | The exceptions are parallel fix workers and fix-pr rework that needs a lent push key, which a remote-task relay does not advertise (see the limits above) |
 
 The isolation option applies to the relay workload today, with its
 credentials still in the pod.

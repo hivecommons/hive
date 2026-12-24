@@ -11605,6 +11605,11 @@ let remoteTaskServer = null;
 // The one remote run in flight: null when no task is queued or running. A
 // relay works one task at a time, exactly as the local headless path does.
 let remoteRun = null;
+// Whether THIS process has declared a task scope to the broker, and the
+// pending retry (if any) of the startup clearing below. Both exist so a
+// leftover-scope clear can never race a real declaration.
+let remoteScopeDeclared = false;
+let staleScopeClearTimer = null;
 
 function brokerLocalRequest(method, brokerPath, body) {
   return new Promise((resolve, reject) => {
@@ -11668,6 +11673,11 @@ async function declareRemoteTaskScope(task) {
   if (!token) {
     throw new Error(`task ${task.task_id} carries no GitHub token and this relay holds none; a brokered task pod would have no way to clone, push or open a pull request`);
   }
+  // This process's own declaration: the startup clearing of a previous
+  // process's leftover scope must stop here, so a retry still in flight can
+  // never wipe the scope this declaration sets.
+  remoteScopeDeclared = true;
+  if (staleScopeClearTimer) { clearTimeout(staleScopeClearTimer); staleScopeClearTimer = null; }
   await brokerLocalRequest('POST', '/internal/task', {
     task_id: String(task.task_id),
     task_gen: task.task_gen,
@@ -11686,6 +11696,41 @@ function clearRemoteTaskScope() {
   brokerLocalRequest('DELETE', '/internal/task').catch((e) => {
     console.error(`Could not clear the broker task scope: ${e.message}`);
   });
+}
+
+// clearStaleRemoteTaskScope drops whatever task-scope declaration a PREVIOUS
+// relay process left in the broker. The broker is a separate container in the
+// same pod, so it survives this process's crash or OOM kill — and every path
+// that clears a scope lives in the relay process that declared it, so nothing
+// else would drop the leftover: until the next task overwrote it, every
+// /github and /git route would keep answering for the dead task's
+// repositories with its credential (for a token-less fix-pr dispatch, this
+// relay's own long-lived token). A fresh process cannot honor a scope it did
+// not declare, so the startup path clears it before this relay accepts any
+// work. Best-effort with a few retries — a whole pod coming up may start the
+// relay before the broker is listening, and then there is nothing to clear
+// anyway — and the retries stop the moment this process declares its own
+// first task, so a slow retry can never race a real declaration (#26330).
+let remoteStaleScopeRetryMs = 5000;
+function clearStaleRemoteTaskScope() {
+  if (!REMOTE_TASKS) return;
+  const attempt = (left) => {
+    if (remoteScopeDeclared) return;
+    brokerLocalRequest('DELETE', '/internal/task').then(() => {
+      console.log('Remote: cleared the broker task scope a previous relay process may have left');
+    }, (e) => {
+      // A declaration that landed meanwhile replaced the scope: nothing left
+      // to clear, and a retry would wipe the fresh declaration.
+      if (remoteScopeDeclared) return;
+      if (left <= 0) {
+        console.error(`Could not clear a leftover broker task scope at startup: ${e.message}`);
+        return;
+      }
+      staleScopeClearTimer = setTimeout(() => attempt(left - 1), remoteStaleScopeRetryMs);
+      if (staleScopeClearTimer.unref) staleScopeClearTimer.unref();
+    });
+  };
+  attempt(5);
 }
 
 // remoteTaskKnowledge is the hive knowledge export the task pod's CLI would
@@ -20145,6 +20190,9 @@ if (CHECK_ADMISSION) {
     remoteTaskBundle,
     remoteWatchdogDelayMs,
     declareRemoteTaskScope,
+    clearStaleRemoteTaskScope,
+    __remoteScopeDeclared: () => remoteScopeDeclared,
+    __setRemoteStaleScopeRetryMs: (ms) => { remoteStaleScopeRetryMs = ms; },
     cancelRemoteRun,
     startRemoteTaskAPI,
     __remoteTaskApiPort: () => (remoteTaskServer ? remoteTaskServer.address().port : null),
@@ -20375,6 +20423,10 @@ if (CHECK_ADMISSION) {
   // forwarding parent for the new build; connecting and arming the periodic
   // check belong to that build alone.
   if (checkAndApplyUpdate({ isLaunch: true })) return;
+  // Remote-task mode (#26330): a relay that replaces a crashed process must
+  // not leave the broker serving that process's task declaration — clear any
+  // leftover before this relay accepts work (see clearStaleRemoteTaskScope).
+  clearStaleRemoteTaskScope();
   connect();
   // Arm periodic auto-update check at task boundaries
   armAutoUpdatePeriodicCheck();

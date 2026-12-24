@@ -851,10 +851,12 @@ function githubCredential(cfg, scope) {
 }
 
 // The GitHub REST writes a fixer needs, and nothing else: opening a pull
-// request, updating one it opened, and commenting on an issue or pull request
-// in the task's repository. Every other write — including creating issues,
-// editing labels, merging, and anything under another user's namespace — is
-// refused; reads of the listed repositories cover the rest of a fixer's work.
+// request, updating any pull request of the task's repositories (the broker
+// does not track which one the task opened — per-repository granularity, as
+// the docs' limits state), and commenting on any issue or pull request in
+// them. Every other write — including creating issues, editing labels,
+// merging, and anything under another user's namespace — is refused; reads of
+// the listed repositories cover the rest of a fixer's work.
 const GITHUB_WRITE_ROUTES = [
   { method: 'POST', tail: ['pulls'] },
   { method: 'PATCH', tail: ['pulls', /^\d+$/] },

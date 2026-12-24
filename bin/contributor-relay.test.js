@@ -28219,3 +28219,72 @@ test('remote-task mode: the backstop covers the task pod\'s preparation before i
       `plus the pod's deadline (${bundle.timeout_ms}ms) plus the delivery grace (${deliveryGrace}ms)`);
   } finally { teardown(relay); }
 });
+
+test('remote-task mode: a restarted relay clears the scope a previous process left in the broker', async () => {
+  // The broker is a separate container in the relay's pod, so it survives the
+  // relay process's crash — and every clearing path lives in the process that
+  // declared the scope. A relay that starts up must therefore drop whatever
+  // declaration a previous process left, or the dead task's write scope (and
+  // the credential the broker injects with it) would live on until the next
+  // task overwrote it (hivecommons/hive#26382 review).
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  try {
+    relay.clearStaleRemoteTaskScope();
+    await splitWaitFor(() => broker.seen.some(s => s.method === 'DELETE' && s.path === '/internal/task'),
+      'the leftover-scope clearing');
+    assert.strictEqual(relay.__remoteScopeDeclared(), false, 'a clearing alone declares nothing');
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: the leftover-scope clearing never wipes a scope this process declared', async () => {
+  // A clearing whose broker was unreachable retries in the background; the
+  // relay may accept its first task while a retry is still pending. The
+  // declaration must win: the retry stops, and no later DELETE may land after
+  // the POST that declared the fresh scope (hivecommons/hive#26382 review).
+  const http = require('http');
+  const seen = [];
+  let refuseDeletes = true;
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      seen.push({ method: req.method, path: req.url, body: text ? JSON.parse(text) : null });
+      if (req.method === 'DELETE' && refuseDeletes) {
+        res.writeHead(503, { 'content-length': 0 });
+        res.end();
+        return;
+      }
+      const out = '{"ok":true}';
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': out.length });
+      res.end(out);
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const brokerUrl = `http://127.0.0.1:${server.address().port}`;
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(brokerUrl) });
+  try {
+    relay.__setRemoteStaleScopeRetryMs(10);
+    // The broker refuses every clearing, so retries keep being scheduled…
+    relay.clearStaleRemoteTaskScope();
+    await splitWaitFor(() => seen.some(s => s.method === 'DELETE'), 'the refused first clearing');
+    // …and while they are pending, this process declares its own first task.
+    await relay.declareRemoteTaskScope({ task_id: 'rm-stale', task_gen: 1, repo: 'org/repo', github_token: 'ghs_fresh' });
+    const declaredIdx = seen.findIndex(s => s.method === 'POST' && s.path === '/internal/task');
+    assert.ok(declaredIdx >= 0, 'the declaration reached the broker');
+    assert.strictEqual(seen[declaredIdx].body.github_token, 'ghs_fresh');
+    assert.strictEqual(relay.__remoteScopeDeclared(), true, 'the declaration marks the scope as this process\'s own');
+    // Now the broker would accept a clearing — and none may arrive: the
+    // pending retry was cancelled, and a clearing started after the
+    // declaration no-ops.
+    refuseDeletes = false;
+    relay.clearStaleRemoteTaskScope();
+    await new Promise((r) => setTimeout(r, 150));
+    const deletesAfter = seen.filter((s, i) => s.method === 'DELETE' && i > declaredIdx);
+    assert.strictEqual(deletesAfter.length, 0,
+      `no clearing may land after this process declared its own scope, got ${JSON.stringify(seen.map(s => s.method + ' ' + s.path))}`);
+  } finally { teardown(relay); await new Promise((r) => server.close(r)); }
+});
