@@ -93,14 +93,85 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 	if s == nil || status == nil || len(items) == 0 {
 		return
 	}
-	hub := s.laneAdmissionHub()
-	ladder := hub.newAdmissionLadder(time.Now(), status.Repos)
+	// The ONE pass (#26501): the same refusals the your-turn ownership
+	// decision reads, plus the paused issues the lane skips without a
+	// refusal (an operator hold, a settlement after a push), which only the
+	// tracker's caption answers for.
+	refusals, paused := admissionWithheldRefusals(s.laneAdmissionHub(), status.Repos, time.Now(), s.clankerLaneClaims())
+	if len(refusals)+len(paused) == 0 {
+		return
+	}
+	for i := range items {
+		it := &items[i]
+		if it.Kind != "issue" || it.Number <= 0 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(it.Repo)) + "#" + strconv.Itoa(it.Number)
+		w, ok := refusals[key]
+		if !ok && qualify != nil {
+			w, ok = refusals[strings.ToLower(strings.TrimSpace(qualify(it.Repo)))+"#"+strconv.Itoa(it.Number)]
+		}
+		if !ok {
+			if why := paused[key]; why != "" {
+				stageTrackerNotOnOffer(it, why)
+			}
+			continue
+		}
+		why := nonEmpty(w.Detail, withheldReasonLabel(w.Reason))
+		if isConvergenceWithheldReason(w.Reason) {
+			why = "" // its caption already names the blockers
+		}
+		// A row that already says why it is parked keeps its own story: the
+		// hold pill, the human gate, the enumeration bucket and the advisory
+		// note are each a stronger, row-specific signal than the ladder's.
+		// A dependency refusal is the convergence surface's own vocabulary —
+		// its caption already names the blockers — so it is left to it.
+		if it.Hold != nil || it.NeedsHuman || it.OnHold || it.Bucket != "" || it.Advisory != nil ||
+			isConvergenceWithheldReason(w.Reason) || w.Reason == withheldReasonBlocked {
+			// No row the lane withholds may promise a worker, not even one
+			// that keeps its own story.
+			stageTrackerNotOnOffer(it, why)
+			continue
+		}
+		it.Withheld = &StageTrackerWithheld{
+			Reason:   w.Reason,
+			Filtered: withheldFilteredKey(w.Reason),
+			Short:    withheldShortPhrase(w),
+			Detail:   w.Detail,
+			Pill:     stageTrackerWithheldPill(*it, w),
+		}
+		// The presentation rewrites the caption the not-on-offer pass below
+		// would otherwise take first (#26501): it names what holds the row
+		// and what releases it, and the actor with it. A row whose caption
+		// never promised the scanner (an owner direction, a covered row)
+		// keeps the ladder's own wording.
+		stageTrackerWithheldPresentation(it, w)
+		stageTrackerNotOnOffer(it, why)
+	}
+}
+
+// admissionWithheldRefusals runs the ONE admission ladder once over every
+// actionable issue of repos and keys each refusal by both the full and the
+// short repository name ("owner/repo#N", "repo#N", lower-cased), so every
+// surface that asks whether the hive withholds an issue — the tracker's
+// withheld pass and the your-turn ownership decision — reads one
+// classification (hivecommons/hive#26501). A nil hub yields two empty maps.
+//
+// laneClaims, when non-nil, also keys the issues the lane skips without a
+// refusal — an operator hold, a settlement after a push — the same two ways
+// in the second map, so the tracker's pass can caption them; a caller that
+// asks only for refusals (the your-turn ownership decision) passes a nil
+// store and ignores it.
+func admissionWithheldRefusals(hub *ContributeWSHub, repos []FrontendRepo, now time.Time, laneClaims *clankerLaneClaimStore) (map[string]AdmissionWithheldItem, map[string]string) {
 	refusals := map[string]AdmissionWithheldItem{}
 	// paused are the issues the lane skips for a reason that asks nobody
 	// anything: only their caption says so.
 	paused := map[string]string{}
-	laneClaims := s.clankerLaneClaims()
-	for _, repo := range status.Repos {
+	if hub == nil {
+		return refusals, paused
+	}
+	ladder := hub.newAdmissionLadder(now, repos)
+	for _, repo := range repos {
 		if len(repo.ActionableIssues) == 0 {
 			continue
 		}
@@ -131,47 +202,81 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 			}
 		})
 	}
-	if len(refusals)+len(paused) == 0 {
+	return refusals, paused
+}
+
+// withheldRefusalAt reads one issue's refusal out of an
+// admissionWithheldRefusals map by repository and number.
+func withheldRefusalAt(refusals map[string]AdmissionWithheldItem, repo string, number int) (AdmissionWithheldItem, bool) {
+	if len(refusals) == 0 || number <= 0 {
+		return AdmissionWithheldItem{}, false
+	}
+	w, ok := refusals[strings.ToLower(strings.TrimSpace(repo))+"#"+strconv.Itoa(number)]
+	return w, ok
+}
+
+// reposHaveActionableIssues reports whether any repository of the snapshot
+// lists an actionable issue the admission ladder could classify.
+func reposHaveActionableIssues(repos []FrontendRepo) bool {
+	for _, repo := range repos {
+		if len(repo.ActionableIssues) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// stageTrackerWithheldPresentation rewrites a withheld issue row whose
+// caption still says it waits for the scanner (the stage-010 default): no
+// scanner will ever take it while the ladder refuses the issue, so the
+// caption, the chevron's actor and the next-move line each name what holds
+// the issue and what releases it instead (hivecommons/hive#26501). Rows that
+// already tell their own story (an issue_churn caption, a covered row) do not
+// carry the scanner wait and are left alone. The row must already carry its
+// Withheld pill (it.Withheld is set by the caller before this runs).
+func stageTrackerWithheldPresentation(it *StageTrackerItem, w AdmissionWithheldItem) {
+	if it == nil || it.Withheld == nil || it.Kind != "issue" {
 		return
 	}
-	for i := range items {
-		it := &items[i]
-		if it.Kind != "issue" || it.Number <= 0 {
-			continue
-		}
-		key := strings.ToLower(strings.TrimSpace(it.Repo)) + "#" + strconv.Itoa(it.Number)
-		w, ok := refusals[key]
-		if !ok && qualify != nil {
-			w, ok = refusals[strings.ToLower(strings.TrimSpace(qualify(it.Repo)))+"#"+strconv.Itoa(it.Number)]
-		}
-		if !ok {
-			if why := paused[key]; why != "" {
-				stageTrackerNotOnOffer(it, why)
-			}
-			continue
-		}
-		why := nonEmpty(w.Detail, withheldReasonLabel(w.Reason))
-		if isConvergenceWithheldReason(w.Reason) {
-			why = "" // its caption already names the blockers
-		}
-		stageTrackerNotOnOffer(it, why)
-		// A row that already says why it is parked keeps its own story: the
-		// hold pill, the human gate, the enumeration bucket and the advisory
-		// note are each a stronger, row-specific signal than the ladder's.
-		// A dependency refusal is the convergence surface's own vocabulary —
-		// its caption already names the blockers — so it is left to it.
-		if it.Hold != nil || it.NeedsHuman || it.OnHold || it.Bucket != "" || it.Advisory != nil ||
-			isConvergenceWithheldReason(w.Reason) || w.Reason == withheldReasonBlocked {
-			continue
-		}
-		it.Withheld = &StageTrackerWithheld{
-			Reason:   w.Reason,
-			Filtered: withheldFilteredKey(w.Reason),
-			Short:    withheldShortPhrase(w),
-			Detail:   w.Detail,
-			Pill:     stageTrackerWithheldPill(*it, w),
-		}
+	if !strings.HasPrefix(it.Caption, stageTrackerOnOfferCaption) {
+		return
 	}
+	// The pill is exactly "what holds it · what releases it"; a row that
+	// shows the reason elsewhere (its covering PR, a badge) has none, and
+	// the ladder's own one-line English stands in.
+	release := it.Withheld.Pill
+	if release == "" {
+		release = withheldReasonLabel(w.Reason)
+	}
+	it.Caption = "Withheld from agents — " + release
+	it.Actor = stageTrackerWithheldActor(w.Reason)
+	kind := StageActorHive
+	if it.Actor == "maintainer" {
+		kind = StageActorHuman
+	}
+	it.StageActor = &StageTrackerActor{Since: it.StageSince, Kind: kind, Why: release}
+}
+
+// stageTrackerWithheldActor names who moves a withheld issue, for the
+// chevron's next-move word: the ladder's reason says whose move it is, and
+// "scanner" — the stage-010 default — is wrong for every one of them.
+func stageTrackerWithheldActor(reason string) string {
+	switch reason {
+	case contributorAdmissionReasonMergedPRClaim, contributorAdmissionReasonMergedClaimStale, contributorAdmissionReasonIssueChurn,
+		contributorAdmissionReasonCoveringPRStalled, contributorAdmissionReasonAwaitingTriage, withheldReasonHumanOnly:
+		return "maintainer"
+	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
+		return "its PR"
+	case contributorAdmissionReasonIssueClaim, withheldReasonInFlight:
+		return "claimant"
+	case withheldReasonOwnerWorking:
+		return "the owner"
+	case contributorAdmissionReasonClosesOnNextRun:
+		return "the repository's workflow"
+	case withheldReasonDisabledRepo, filterOperatorHold:
+		return "an operator"
+	}
+	return "hive"
 }
 
 // stageTrackerCoveredIssueWord names the issues a PR row's own "Unassigned"

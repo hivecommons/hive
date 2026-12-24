@@ -637,6 +637,18 @@ func cardIssueParking(row cardIssueRow, cfg *config.Config) string {
 func decideIssueCard(row cardIssueRow, in cardInputs) OverviewCardBand {
 	o := row.ownership
 	if band, ok := cardOwnershipBand(o, ownershipKindIssue); ok {
+		if o.ReasonCode == OwnershipReasonIssueChurn {
+			// The your-turn decision now agrees an issue_churn row is a
+			// person's (hivecommons/hive#26501); the card keeps its own
+			// richer churn band — Check if finished, naming the pull
+			// requests behind the guard — instead of the decision's plain
+			// Decide, so the band, the export and the MCP tool are
+			// unchanged. Without a stashed verdict the decision's band
+			// stands.
+			if v, ok := in.verdictFor(row.repoFull, row.number()); ok {
+				return cardIssueVerdictBand(row, v, in)
+			}
+		}
 		// A decision-needed hold (#21667) says why and what holds it.
 		if o.ReasonCode == OwnershipReasonParkedNeedsDecision && row.held && issueDecisionGateOnly(row.labels(), row.holdSources) {
 			band.Reason = cardText("The hive parked it for an owner's decision. " + heldReason(row.labels(), false, "", row.holdSources))
