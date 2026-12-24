@@ -329,6 +329,16 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	ready := false
 	switch {
 	case terminal:
+	case it.workerFinding != "":
+		// No worker is offered it again: whatever it still needs, the next
+		// step is the owner's.
+		ready = true
+		switch {
+		case conflict:
+			out.Fact = simpleFactConflicts
+		case pr && ci.State == "failing":
+			out.Fact = simpleFactRed
+		}
 	case pr && conflict:
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
 	case pr && ci.State == "failing" && !stranded:
@@ -490,7 +500,7 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 	if it.Stage == stagelabels.ReadyForHumanMerge.Number() && it.AdmittedBy != "" && it.HumanMergeReason != stageengineprstage.HumanMergeReasonBreakingChange {
 		return false
 	}
-	if question != "" {
+	if question != "" || it.workerFinding != "" {
 		return true
 	}
 	if d := it.Decided; d != nil && !d.HumanMerges && (d.Effect == decidedEffectPending || d.Effect == decidedEffectDeferred || (d.Effect == decidedEffectLanded && !it.WaitingOnYou)) {
@@ -554,6 +564,9 @@ func simpleOldRequest(it StageTrackerItem) string {
 func stageTrackerRowWhy(it StageTrackerItem, question string) string {
 	if question != "" {
 		return question
+	}
+	if it.workerFinding != "" {
+		return it.workerFinding
 	}
 	if stageTrackerSentinelHeld(it) {
 		for _, d := range it.SentinelDetails {
