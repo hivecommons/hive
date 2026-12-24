@@ -25,11 +25,13 @@ const (
 	// claimReleaseReasonLaneQuiet is recorded when a lane worker's renewal is
 	// refused for the same rule.
 	claimReleaseReasonLaneQuiet = "no_evidence"
+	// claimWorkCommitEvent is a commit whose message names the issue.
+	claimWorkCommitEvent = "referenced"
 )
 
 // claimWorkEvents are the timeline events that are work when the holder made
 // them: a progress comment, a commit or a pull request that names the issue.
-var claimWorkEvents = []string{"commented", "referenced", "cross-referenced"}
+var claimWorkEvents = []string{"commented", claimWorkCommitEvent, "cross-referenced"}
 
 // claimTimelineRead reads an issue's timeline; tests replace it.
 var claimTimelineRead = func(ctx context.Context, s *Server, repo string, number int, since time.Time) ([]ghpkg.IssueEvent, error) {
@@ -84,12 +86,23 @@ func (h *ContributeWSHub) claimForgeWork(c claims.Claim, window time.Duration, n
 	delete(h.workRead, key)
 	delete(h.workSeen, key)
 	for _, ev := range events {
-		if strings.EqualFold(ev.Actor, c.Holder) && slices.Contains(claimWorkEvents, ev.Event) && ev.At.After(h.workSeen[key]) {
+		if h.claimWorkBy(c, ev) && ev.At.After(h.workSeen[key]) {
 			h.workSeen[key] = ev.At
 			h.workRead[key] = ev.At
 		}
 	}
 	return now.Sub(h.workSeen[key]) < window
+}
+
+// claimWorkBy reports a timeline event that is work by the claim's holder. The
+// hive's own agents and the hive itself post under one login, so for an agent
+// only a commit that names the issue counts here: a comment or a link may be
+// the hive's own bookkeeping.
+func (h *ContributeWSHub) claimWorkBy(c claims.Claim, ev ghpkg.IssueEvent) bool {
+	if c.Kind == claims.KindAgent {
+		return ev.Event == claimWorkCommitEvent && h.server != nil && h.server.deps != nil && h.server.deps.GHClient.IsHiveAuthorLogin(ev.Actor)
+	}
+	return strings.EqualFold(ev.Actor, c.Holder) && slices.Contains(claimWorkEvents, ev.Event)
 }
 
 // releaseQuietLaneClaim ends a lane worker's claim on an ISSUE when it renews
@@ -121,13 +134,14 @@ func (s *Server) releaseQuietLaneClaim(store *clankerLaneClaimStore, role, repo 
 }
 
 // releaseQuietAgentClaim ends one of the hive's own agents' claims on an issue
-// once the window passed since the agent last showed work on it: only such a
-// sign (a claim, a start comment, a pull request) renews an agent's claim.
+// once the window passed since the agent last showed work on it: a sign the hive
+// saw it make (a claim, a start comment, a pull request), which renews the
+// claim, or a commit that names the issue.
 func (h *ContributeWSHub) releaseQuietAgentClaim(ledger *claims.Ledger, c claims.Claim, window time.Duration, now time.Time) bool {
 	if now.Sub(ledger.LastRenewed(c)) < window || h.claimWorkEvidence(c) {
 		return false
 	}
-	if _, covered := h.agentCoveringPR(c); covered || !ledger.ForceReleaseClaim(c, "", claimReleaseReasonNoEvidence) {
+	if _, covered := h.agentCoveringPR(c); covered || h.claimForgeWork(c, window, now) || !ledger.ForceReleaseClaim(c, "", claimReleaseReasonNoEvidence) {
 		return false
 	}
 	h.logger.Info("[claims] agent claim released: no sign of work on the issue", "issue", c.Key(), "holder", c.Holder, "claimed_for", now.Sub(c.ClaimedAt).String(), "window", window.String())

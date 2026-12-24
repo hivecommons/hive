@@ -67,7 +67,7 @@ A pull request that waits on your decision is offered to nobody, except when it 
 
 The hive never ends a person's claim by itself. After the same 30 minutes without a pull request the row asks "alice claimed this 10h ago with no PR. Release it?" with a **Release** button. An author who assigns an issue to themself within ten minutes of filing it has not claimed it, and a claim you release stays released while the old assignment is still on the issue.
 
-The hive's own agents follow the same 30 minutes. An issue a kick only lists stays on offer to every worker until the agent claims it.
+The hive's own agents follow the same 30 minutes. For them a claim, a start comment, a pull request or a commit that names the issue counts; other comments do not, because the hive posts under the same login. An issue a kick only lists stays on offer to every worker until the agent claims it.
 
 A claim that was kept because its issue is `hive/partially-addressed` ends once every covering pull request has merged and its holder is not working on it.
 

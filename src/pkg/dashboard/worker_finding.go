@@ -40,6 +40,10 @@ const (
 	// needs-human label may still be the listing lagging behind. Past it, the
 	// label is off because somebody took it off.
 	workerFindingLabelLag = 30 * time.Minute
+
+	// unmovedFindingRetention is how long the detailed workflow, which has no
+	// rule against it, would keep a spent issue's finding.
+	unmovedFindingRetention = 7 * 24 * time.Hour
 )
 
 // workerFindingLinkRE is a markdown link or image: a worker's sentence keeps
@@ -315,7 +319,7 @@ func (h *ContributeWSHub) simpleIssueUnmovedFinding(itemKey string) string {
 func (h *ContributeWSHub) simpleKeepUnmoved(itemKey, finding string, now time.Time) {
 	h.completedMu.Lock()
 	if h.noWorkVerdicts != nil {
-		h.noWorkVerdicts[itemKey] = noWorkVerdictRecord{RecordedAt: now, SuppressHours: releasedClaimRetention.Hours() * 7, Reason: finding, NeedsDecision: true, Unmoved: true, ParkedAt: now}
+		h.noWorkVerdicts[itemKey] = noWorkVerdictRecord{RecordedAt: now, SuppressHours: unmovedFindingRetention.Hours(), Reason: finding, NeedsDecision: true, Unmoved: true, ParkedAt: now}
 	}
 	h.completedMu.Unlock()
 	h.saveNoWorkVerdicts()

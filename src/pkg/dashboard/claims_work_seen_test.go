@@ -258,3 +258,28 @@ func TestLaneAndRowAgreeOnAnActionableIssue(t *testing.T) {
 		})
 	}
 }
+
+// An agent posts under the hive's own login, so its commits keep the claim and
+// the hive's comments do not.
+func TestAgentClaimIsKeptByItsCommitsNotTheHivesComments(t *testing.T) {
+	const bot = "hive-test[bot]"
+	for event, kept := range map[string]bool{"referenced": true, "commented": false, "cross-referenced": false} {
+		t.Run(event, func(t *testing.T) {
+			hub, s, l := claimsHub(t)
+			s.deps.GHClient = ghpkg.NewClientForTest("http://127.0.0.1:1", "myorg", []string{"repo1"}, s.logger)
+			s.deps.GHClient.SetAppBotLogin(bot)
+			now := time.Now().Add(config.DefaultClaimNoEvidenceRelease + time.Minute)
+			stubClaimTimeline(t, func(time.Time) ([]ghpkg.IssueEvent, error) {
+				return []ghpkg.IssueEvent{{Actor: bot, Event: event, At: now.Add(-time.Minute)}}, nil
+			})
+			l.MarkListed("myorg/repo1", 5, "scanner")
+			if _, started, err := l.ClaimOnStart("myorg/repo1", 5, "scanner", false); err != nil || !started {
+				t.Fatalf("start = %v, %v", started, err)
+			}
+			hub.releaseEvidencelessClaims(now)
+			if _, held := l.Lookup("myorg/repo1", 5); held != kept {
+				t.Fatalf("held = %v, want %v", held, kept)
+			}
+		})
+	}
+}

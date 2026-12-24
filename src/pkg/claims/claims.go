@@ -1053,7 +1053,10 @@ func (l *Ledger) LastRenewed(c Claim) time.Time {
 	if l == nil {
 		return c.ClaimedAt
 	}
-	at := c.ExpiresAt.Add(-l.policy.ttlFor(c.Kind, 0))
+	l.mu.Lock()
+	ttl := l.policy.ttlFor(c.Kind, 0)
+	l.mu.Unlock()
+	at := c.ExpiresAt.Add(-ttl)
 	if at.Before(c.ClaimedAt) {
 		return c.ClaimedAt
 	}
