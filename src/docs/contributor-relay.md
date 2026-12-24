@@ -1364,6 +1364,26 @@ execution with a separate workspace:
 HIVE_WORKSPACE_DIR="$HOME/workspace/bluefin" just contribute-hive-instance bluefin "" local
 ```
 
+#### Run several copies of one relay
+
+To run the same tool and model more than once, save one relay and give a number:
+
+    just contribute-relays bluefin 3    # keep 3 copies running
+    just contribute-relays bluefin 1    # scale down to 1
+    just contribute-relays bluefin 0    # stop them all
+
+Each copy is a separate container with its own hive session, so one that dies
+does not stop the others. The copies are named `bluefin`, `bluefin.2` and
+`bluefin.3`, and every command that takes an instance name takes those names.
+They run in the background and use the saved settings of `bluefin` when they
+start. Scaling down stops idle copies first and lets a busy one finish its task;
+run the command again later to stop that one. `just contribute-stop bluefin`
+stops only the first copy. Without a checkout, use
+`hivectl relay start bluefin --count 3`.
+
+All copies share your trust-tier limit and your provider quota: copies above the
+limit connect and wait for a free slot.
+
 #### Watch, stop, and update one instance
 
 Use another terminal for management. These examples target only `bluefin`:

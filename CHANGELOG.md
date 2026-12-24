@@ -11,6 +11,41 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.409.2)
+
+### Fixed
+
+- `hivectl relay stop <name>.2` now deletes the stopped copy's credential files, as stopping all copies already did, and `hivectl hives remove` refuses to remove a relay while one of its copies still runs, so no container is left that `hivectl` cannot stop (#26802).
+
+## 2026-12-24 (v6.409.1)
+
+### Fixed
+
+- `/hive decision` now answers a pull request the simple workflow parked with `needs-human` and "Needs decision: workers could not move this" ([#26795](https://github.com/hivecommons/hive/issues/26795)). Before, a pull request with no stage label got "the hive is not asking a decision", so the question could not be answered with the command. A `needs-human` that a person added is still left alone.
+
+## 2026-12-24 (v6.409.0)
+
+### Added
+
+- `hivectl relay start <name> --count N` and `just contribute-relays <name> N` keep N copies of one saved relay running, each in its own container, so a contributor no longer saves and launches a separate relay for every copy; the same command scales up or down without interrupting a copy that is working, and `hivectl relay stop <name>` now stops the copies too (#26791).
+
+### Fixed
+
+- An issue the hive parked as `blocked` behind a GitHub "blocked by" link goes back to the queue within minutes of that blocker closing, instead of being sent to a maintainer with the wrong question "what is it waiting on?" ([#26779](https://github.com/hivecommons/hive/issues/26779)).
+
+## 2026-12-24 (v6.408.3)
+
+### Fixed
+
+- A contributor relay whose plan answers `429 … Subscription quota exhausted` (the muse CLI) is now held out of work until the reset time the provider states, and its failures no longer count as worker turns that send healthy issues to Needs decision ([#26778](https://github.com/hivecommons/hive/issues/26778)).
+
+## 2026-12-24 (v6.408.2)
+
+### Fixed
+
+- A contributor relay no longer holds work, or reports 0% left, because of a quota limit on a model it does not run ([#26660](https://github.com/hivecommons/hive/issues/26660)): Claude reports a separate weekly limit for the Fable model, and a used-up Fable limit held relays running Opus until the weekly reset. The published reading now names the model each such limit covers, and the relay leaves it out when it runs another model.
+- A maintainer's sentinel clearance now survives a clean merge of the base branch that only moves the flagged change to other line numbers, so the same change is not reviewed twice; any other difference still brings the alert back (#26784).
+
 ## 2026-12-24 (v6.408.1)
 
 ### Fixed

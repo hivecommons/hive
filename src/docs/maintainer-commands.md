@@ -548,9 +548,15 @@ the hive still asks the question. Such a PR also takes `/hive help`,
 comment posted after the question was asked answers it, so an answer to an
 earlier head's question never answers a later one. A decision given after the
 head moved past the question gets one reply saying nothing was recorded and
-that the hive asks again if the new head still needs a person. A trusted
+that the hive asks again if the new head still needs a person.
+The sweep also reads `/hive decision` while a question of the
+[simple workflow](simple-workflow.md#when-a-worker-cannot-act) is open: the
+hive added `needs-human` and commented "Needs decision: workers could not move
+this". It is answered as at 085, by a comment posted after the question. A
+`needs-human` that a person added is not such a question. A trusted
 merger's `/hive decision` on a PR the hive is not asking about (not at 085 or
-070, and no verdict on the head asking a person) is not recorded either: it
+070, no verdict on the head asking a person, and no open question of the
+simple workflow) is not recorded either: it
 gets one reply saying so (none when the hive already recorded a decision
 from that comment), naming the PR's stage and what works on it now (an
 **Approve** review or `/hive approve` after a `requires_human` verdict, a
