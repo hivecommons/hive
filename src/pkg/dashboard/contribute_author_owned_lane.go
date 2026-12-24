@@ -177,6 +177,35 @@ func (s *Server) claimInAuthorOwnedReworkLane(ctx context.Context, role, repo st
 	return "", false, true
 }
 
+// authorOwnedReworkWithheldReason is the claim answer's withheld_reason for an
+// author-owned rework row the lane lists as withheld (owner_working, in_flight,
+// no_progress): the same verdict, so the refusal names the code the listing's
+// withheld row carries. Empty when the item is not such a row — and empty for a
+// hive-authored row on purpose: the claim handler's own refusal for those names
+// who holds the head (the resident fixer with its agent, the rebase loop),
+// words a bare withheld code would drop (hivecommons/hive#26253).
+func (s *Server) authorOwnedReworkWithheldReason(ctx context.Context, role, repo string, number int) string {
+	trackerItems, ok := s.contributeTrackerItems(ctx)
+	if !ok {
+		return ""
+	}
+	want := normalizeClankerLaneRepo(repo)
+	presence := s.stageTrackerPresence()
+	claims := s.clankerLaneClaims()
+	for _, it := range trackerItems {
+		if it.Number != number || it.Kind != "pr" || !laneRepoMatches(it.Repo, want) {
+			continue
+		}
+		if s.hiveAuthoredLaneRow(it) {
+			continue
+		}
+		if reason := s.authorOwnedReworkLaneVerdict(it, role, presence, claims).withheldReason; reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
 // authorOwnedLaneVerdict is the ONE admission decision the listing and the
 // claim-time re-check share, so the two cannot drift: stage 072 only, this
 // hive's owners only, a pushable head, outside the settlement window, not held
@@ -241,6 +270,14 @@ func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, 
 	if !stageTrackerAuthorOwnedLaneOfferable(it, presence) {
 		return authorOwnedLaneVerdict{skip: true}
 	}
+	if rec, exhausted, _ := claims.noProgressAt(role, it.Repo, it.Number, it.Head); exhausted {
+		// The lane already spent its turns on this head and none of them
+		// pushed (or a worker said it cannot push here at all). Offering it
+		// again only buys the same turn, and the same comment on the pull
+		// request, once more (hivecommons/hive#25999): it stays lane work,
+		// withheld under its own reason until the head moves.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonNoProgress, detail: clankerLaneNoProgressDetail(rec)}
+	}
 	return authorOwnedLaneVerdict{admitted: true}
 }
 
@@ -275,7 +312,13 @@ func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
 	if it.FromFork && !it.MaintainerCanModify || stageTrackerAuthorOwnedLaneHold(it) != "" {
 		return false
 	}
-	if claims := s.clankerLaneClaims(); claims != nil && claims.settledAtHeadAnyRole(it.Repo, it.Number, it.Head) {
+	claims := s.clankerLaneClaims()
+	if claims != nil && claims.settledAtHeadAnyRole(it.Repo, it.Number, it.Head) {
+		return false
+	}
+	if _, exhausted := claims.noProgressExhaustedAnyRole(it.Repo, it.Number, it.Head); exhausted {
+		// The lane gave up on this head: the caption must not promise a
+		// pickup that no claim would be granted (hivecommons/hive#25999).
 		return false
 	}
 	if _, held := s.laneNoWorkWithheld(s.clankerLaneClaims(), it.Repo, it.Number, it.Head, "", ""); held {

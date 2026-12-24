@@ -263,8 +263,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		personRefused := hasRec && it.Kind == "pr" && stagelabels.AdoptBlockedOwnersPR(rec.AdoptionBlocked(it.Head))
 		if personRefused || (stage == stagelabels.ReturnedToContributor && it.Kind == "pr" && it.AuthorKind != authorKindHuman) {
 			if it.Adoption = stageTrackerAdoption(*it, rec, hasRec, presence, maintainerPolicy, adoptionClock, now, s.stageTrackerPoolOffered(*it)); it.Adoption != nil {
+				s.stageTrackerApplyLaneNoProgress(it)
 				it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
 			}
+		}
+		if it.Adoption == nil && stage == stagelabels.Fixing {
+			s.stageTrackerApplyLaneNoProgress(it)
 		}
 		it.Push = stageTrackerPushFor(*it, stage, rec, hasRec, pushStaleAfter, now)
 		pushed := it.Push != nil && (it.Push.State == pushStatePushed || it.Push.State == pushStateChecking)
