@@ -99,6 +99,12 @@ type MergeTrainPolicy struct {
 	// Stack resolves auto_merge.merge_train.stack for a repository
 	// (owner/repo); nil means off everywhere.
 	Stack MergeTrainStackSource
+	// Handout is the merge-train hand-out mode the engine's own hand-out
+	// paths follow (hivecommons/hive#26263, #26363): auto_merge.pr_overlap
+	// (outside_trains_first and its bounds), resolved by cmd/hive's
+	// mergeTrainPolicyFrom. The zero value is off; the default policy
+	// carries the setting's own default (on).
+	Handout hgithub.MergeTrainHandoutPolicy
 }
 
 // DefaultMergeTrainPolicy is the policy without an Options.MergeTrain hook:
@@ -111,6 +117,7 @@ var DefaultMergeTrainPolicy = MergeTrainPolicy{
 	MaxConcurrentRefreshes: DefaultMergeTrainMaxConcurrentRefreshes,
 	RefreshedSeatWindow:    DefaultMergeTrainRefreshedSeatWindow,
 	FrontMaxPasses:         DefaultMergeTrainFrontMaxPasses,
+	Handout:                hgithub.MergeTrainHandoutPolicy{Enabled: true},
 }
 
 // Why a front gave up the refresh slot, or a waiting member was passed over.

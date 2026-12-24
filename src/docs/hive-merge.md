@@ -1878,7 +1878,10 @@ state are also evaluated from the other lanes' full passes, in priority class
 order and then oldest first, at most
 `auto_merge.merge_train.requeue_turns_per_pass` per pass, because their own
 lane's full pass comes round far less often
-([#26371](https://github.com/hivecommons/hive/issues/26371)).
+([#26371](https://github.com/hivecommons/hive/issues/26371)). One that waits for
+the slot itself (`base-refresh:refresh-slots-in-use` or
+`base-refresh:github-requires-current-branch`) gets the same turn once no pull
+request holds the slot.
 
 Ownership and first-admission FIFO tickets live in `/data/base-preparation/`,
 with per-destination file locking and atomic durable snapshots. An update
@@ -1896,6 +1899,10 @@ former owner retains its ticket, original priority and attempt deduplication.
 Pending ownership remains bounded by the existing review-pending dwell (its
 default when stall detection is disabled), so a genuinely hung owner yields to
 successors.
+Every full pass of the trusted-author and contributor lanes also settles the line:
+a waiting ticket leaves when it expires or its pull request is no longer open on
+that base (merged by Tide or a person included), and a front past its window gives
+the slot up when others wait. This does not depend on any orchestration mode.
 Ordinary waiting tickets are removed when their head changes or stops qualifying;
 yielded owners retain their tickets through pending CI/review observations.
 Admission provenance prevents a different lane's non-admission from revoking
@@ -2692,9 +2699,18 @@ that same lane, so they follow it too. The rule is one function, `github.DecideM
 `github.ArrangeMergeTrainHandout`, fed by the facts the stage-tracker build leaves
 in memory; a hand-out point that has no facts younger than ten minutes (or than
 two tracker cache lifetimes, `dashboard.stage_tracker.cache_ttl_s`, when that
-is longer) hands out as before. It does not yet order the hive's own fixer, the fix queue's
-stored order, or the branch-update and merge slot
-([#26258](https://github.com/hivecommons/hive/issues/26258)).
+is longer) hands out as before. It does not yet order the fix queue's stored
+order, or the branch-update and merge slot
+([#26258](https://github.com/hivecommons/hive/issues/26258)). The hive's own
+fixer and the contributor nudge (the fix queue's entry point) follow the rule
+too ([#26289](https://github.com/hivecommons/hive/pull/26289)): they read the
+member's seat from the stage record instead of the tracker's facts, so a
+waiting member whose only problem is its base gets no fixer rebase and no fix
+task, a rebase the train itself requested still dispatches, and the same
+`train_member_max_wait_minutes` bound releases a seat that waited too long.
+The priority exemption is the lane's: the engine's paths cannot see stars or
+end-user issues, so a priority member's rebase waits for its front, a worker
+the lane hands it to, or the max-wait release.
 
 **Seeing it.** A train member's row carries `head_overlap.handout` with the
 reason and the line "merge train · worked after 3 pull requests outside

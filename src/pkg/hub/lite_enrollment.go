@@ -422,12 +422,17 @@ func (s *HubServer) updateRegistryForLiteSpoke(h *SaaSHive) {
 			entry.LastHeartbeat = s.registry.Hives[i].LastHeartbeat
 			entry.DashboardURL = s.registry.Hives[i].DashboardURL
 			entry.Online = s.registry.Hives[i].Online
+			// A lite re-enrollment rebuilds the row; the operator's charter
+			// override must survive it like it survives a heartbeat (#26148).
+			entry.CharterOverride = s.registry.Hives[i].CharterOverride
+			entry.refreshEffectiveCharter()
 			s.registry.Hives[i] = entry
 			s.registry.UpdatedAt = now
 			s.requestSave()
 			return
 		}
 	}
+	entry.refreshEffectiveCharter()
 	s.registry.Hives = append(s.registry.Hives, entry)
 	s.registry.UpdatedAt = now
 	s.requestSave()

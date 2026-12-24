@@ -5,8 +5,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -45,6 +47,7 @@ const (
 	simpleFactFixOwed   = "fix owed"
 	simpleFactDraft     = "draft"
 	simpleFactPassed    = "passed"
+	simpleFactTrainSlot = "waits for merge train slot"
 )
 
 // The contradictions counted in StageTrackerConsistency.ByRule.
@@ -57,6 +60,9 @@ const (
 	conflictRuleApprovedRed       = "approved-but-ci-red"
 	conflictRuleConflictInReview  = "conflict-shown-in-review"
 	conflictRuleStalledInReview   = "stalled-in-review"
+	conflictRuleNextStepNoControl = "early-stage-stuck-without-control"
+	conflictRuleMergeBlocked      = "merge-queue-but-blocked"
+	conflictRuleUnworked          = "pr-in-progress-but-nobody-working"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -83,7 +89,7 @@ const unparkedIssueApproval = "go with the recommendation"
 
 // simpleReviewOwed are the review states in which a reviewer still owes this
 // head a verdict.
-var simpleReviewOwed = []string{"unassigned", "assigned", "reviewing", "adjudicating", "waiting_ci", "not_started"}
+var simpleReviewOwed = []string{"unassigned", "assigned", "reviewing", "adjudicating", "waiting_ci", reviewStateNotStarted}
 
 // simpleCodeWorked are the code states in which a worker is on this head;
 // simpleCodePushed those in which its fix has landed.
@@ -108,8 +114,17 @@ type StageTrackerSimple struct {
 	Marker string `json:"marker,omitempty"`
 	// Why is the reason behind the decision or the marker, for its tooltip.
 	Why string `json:"why,omitempty"`
-	// Approve is the row action behind "Approve" when NeedsDecision is true.
+	// Approve is the row action behind "Approve" when NeedsDecision is true;
+	// empty when approving would move nothing.
 	Approve string `json:"approve,omitempty"`
+	// Answer is what "Let hive decide" answered when it could not decide: what
+	// the owner must do. Actions then take the place of the two buttons, so
+	// the same click is not offered for the same answer.
+	Answer  string                     `json:"answer,omitempty"`
+	Actions []StageTrackerSimpleAction `json:"actions,omitempty"`
+	// nextStep is set on a decision the early-stage rule asks for
+	// (stage_tracker_next_step.go).
+	nextStep *trackerNextStep
 	// PR is, on an issue, the covering pull request this state is.
 	PR int `json:"pr,omitempty"`
 }
@@ -131,13 +146,29 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	resp.Consistency = StageTrackerConsistency{ByRule: map[string]int{}}
 	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
 	prs := map[string]*StageTrackerItem{}
+	now := resp.GeneratedAt
+	if now.IsZero() {
+		now = time.Now()
+	}
+	hiveID := s.configuredHiveID()
+	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
 	for i := range resp.Items {
 		it := &resp.Items[i]
+		it.hiveID = hiveID
+		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
-		if simple.NeedsDecision && !stageTrackerOffersDecision(it.DecisionNeeded) {
+		if simple.nextStep != nil {
+			it.DecisionNeeded = decisionForNextStep(*it, simple)
+		} else if simple.NeedsDecision && !stageTrackerOffersDecision(it.DecisionNeeded) {
 			it.DecisionNeeded = decisionForOwed(*it, simple.Why)
 		}
+		if stageTrackerNextStepUncontrolled(*it, simple) {
+			rules = append(rules, conflictRuleNextStepNoControl)
+		}
 		it.Simple = &simple
+		if stageTrackerInProgressUnworked(*it, simple) {
+			rules = append(rules, conflictRuleUnworked)
+		}
 		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = it
 		}
@@ -162,14 +193,27 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 }
 
 // stageTrackerRidePR gives an issue the state of its covering pull request:
-// one that needs a decision first, then the furthest along. A hold on the
-// issue itself holds the row, and a PR drawn under another issue is decided
-// on that issue's row.
+// one drawn on this row before one drawn under another issue, then one that
+// needs a decision, then the furthest along. A hold on the issue itself holds
+// the row, a PR drawn under another issue is decided on that issue's row, and
+// a PR the issue is only blocked on is not its work: the issue stays blocked.
+// It also copies each listed PR's `work` to its nested mirror, and the lead
+// PR's to the issue.
 func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrackerItem) {
 	order := []string{simpleStageMerge, simpleStageReview, simpleStageCI, simpleStagePR}
 	var lead *StageTrackerSimple
-	for _, lp := range it.LinkedPRs {
+	var leadWork *StageTrackerWork
+	leadOwn := false
+	for i := range it.LinkedPRs {
+		if row := listed(it.LinkedPRs[i].Number); row != nil {
+			it.LinkedPRs[i].Work = row.Work
+		}
+		lp := it.LinkedPRs[i]
 		if !stageTrackerHumanGateOpenLinkedPR(lp) {
+			continue
+		}
+		own := lp.DrawnUnder == 0 || lp.DrawnUnder == it.Number
+		if !own && it.BlockedOnPR != nil && it.BlockedOnPR.Number == lp.Number {
 			continue
 		}
 		pr := StageTrackerItem{Repo: it.Repo, Number: lp.Number, Kind: "pr", Stage: lp.Stage, Head: lp.Head, Modifiers: lp.Modifiers,
@@ -182,12 +226,21 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 			state, _ = stageTrackerResolveRow(pr)
 		}
 		state.PR = lp.Number
-		if lp.DrawnUnder > 0 && lp.DrawnUnder != it.Number {
+		if !own {
 			state.NeedsDecision = false
 		}
-		if lead == nil || (state.NeedsDecision && !lead.NeedsDecision) ||
-			(state.NeedsDecision == lead.NeedsDecision && slices.Index(order, state.Stage) < slices.Index(order, lead.Stage)) {
-			lead = &state
+		better := lead == nil
+		switch {
+		case better:
+		case own != leadOwn:
+			better = own
+		case state.NeedsDecision != lead.NeedsDecision:
+			better = state.NeedsDecision
+		default:
+			better = slices.Index(order, state.Stage) < slices.Index(order, lead.Stage)
+		}
+		if better {
+			lead, leadOwn, leadWork = &state, own, lp.Work
 		}
 	}
 	if lead == nil {
@@ -196,7 +249,7 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
 		lead.NeedsDecision, lead.Marker, lead.Why = false, simpleMarkerHold, own.Why
 	}
-	it.Simple = lead
+	it.Simple, it.Work = lead, leadWork
 }
 
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
@@ -280,14 +333,27 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	conflict := pr && (it.baseConflict || waitsOnConflict || blocker == mergeBlockerConflict || slices.Contains(it.Modifiers, modNeedsRebase))
 	pushed := slices.Contains(simpleCodePushed, code.State) || stageTrackerPushPending(it)
 	worked := it.LiveHolder != nil || slices.Contains(simpleCodeWorked, code.State)
-	question := stageTrackerRowQuestion(it, review, conflict || ci.State == "failing" || worked)
+	// Without a known required set the row's CI state stays "unknown" beside a
+	// red check; a red one the merge policy counts is still a push somebody owes.
+	red := ci.State == "failing" || (ci.State == "unknown" && slices.ContainsFunc(ci.ChecksFailing, func(name string) bool { return !github.IsIgnorableCICheck(name) }))
+	question := stageTrackerRowQuestion(it, review, conflict || red || worked)
 	fixStage := slices.Contains([]int{trackerNumberFixing, trackerNumberNeedsAuthor, trackerNumberReturned, trackerNumberAdopted}, stage)
 	// A fix nobody is coming to make is not a worker's: the hive gave up on
 	// it, or its contributor went offline past the grace and the row already
 	// asks a person what to do (no decision there means the wait was settled
 	// another way: a human claim, an admission, maintainer_policy=never).
-	stranded := pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
+	// Neither is a pull request parked on a decision: no lane offers it to a
+	// fixer or a reviewer until a person answers (hivecommons/hive#26002).
+	parked := pr && !worked && stage == trackerNumberNeedsDecision && ci.State != "running" && ci.State != "queued" && stageTrackerOffersDecision(it.DecisionNeeded) &&
+		(it.Decided == nil || (it.Decided.Effect != decidedEffectPending && it.Decided.Effect != decidedEffectDeferred))
+	// A parked pull request's conflict does not move it out of its decision.
+	laneConflict := conflict && !parked
+	stranded := parked || pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
 	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
+
+	// Parked on a person before any review began: no reviewer is coming until
+	// the person answers, so the answer is what is owed, not a review.
+	parkedBeforeReview := pr && stage == trackerNumberNeedsDecision && review.State == reviewStateNotStarted && flight == "" && slices.Contains(reasons, gateReasonDecision)
 
 	terminal := stage >= stageTrackerHumanGateTerminal || slices.Contains(it.Modifiers, "merged")
 	out := StageTrackerSimple{Stage: simpleStageFor(stage, pr)}
@@ -295,9 +361,19 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	ready := false
 	switch {
 	case terminal:
-	case pr && conflict:
+	case it.workerFinding != "":
+		// No worker is offered it again: whatever it still needs, the next
+		// step is the owner's.
+		ready = true
+		switch {
+		case conflict:
+			out.Fact = simpleFactConflicts
+		case red:
+			out.Fact = simpleFactRed
+		}
+	case pr && laneConflict:
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
-	case pr && ci.State == "failing" && !stranded:
+	case pr && red && !stranded:
 		out.Stage, out.Fact = simpleStagePR, simpleFactRed
 	case fixOwed:
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
@@ -305,7 +381,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Stage, out.Fact = simpleStagePR, simpleFactDraft
 	case pr && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI || flight == midFlightKindHead):
 		out.Stage, out.Fact = simpleStageCI, simpleCount(ci.ChecksPassed, ci.ChecksTotal)
-	case pr && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
+	case pr && !parked && !parkedBeforeReview && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
 		out.Stage, out.Fact = simpleStageReview, simpleCount(review.PerspectivesDone, review.PerspectivesTotal)
 	case pr:
 		ready = true
@@ -324,7 +400,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	blocked := stageTrackerRowBlocked(it, blocker)
 	switch {
 	case terminal:
-	case stageTrackerOnHold(it) || it.Hold != nil:
+	case it.nextStepMoved != nil || it.nextStep != nil && slices.Contains(nextStepOutranksAsk, it.nextStep.Kind):
+		stageTrackerApplyNextStep(it, &out)
+	case (stageTrackerOnHold(it) || it.Hold != nil) && it.nextStep == nil:
 		out.Marker = simpleMarkerHold
 		if it.Hold != nil {
 			out.Why = strings.TrimSpace(it.Hold.Pill)
@@ -341,8 +419,30 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			// An issue whose pull request is gone has nothing in progress.
 			out.Stage = simpleStageActionable
 		}
+	case it.nextStep != nil:
+		stageTrackerApplyNextStep(it, &out)
 	case ready && blocked != "":
 		out.Marker, out.Why = simpleMarkerBlocked, blocked
+	}
+	// Merge queue means nothing stands between the row and its merge.
+	// Read before the stage moves below: the rule counts what was contradicted.
+	queuedButBlocked := !terminal && ready && blocked != "" && (review.State == reviewStateApproved || out.Stage == simpleStageMerge)
+	if out.Stage == simpleStageMerge && !terminal {
+		switch {
+		case out.Marker != "":
+			out.Stage, out.Fact = simpleStageReview, simpleFactPassed
+		case stageTrackerWaitsForTrainSlot(it):
+			out.Stage, out.Fact = simpleStageReview, simpleFactTrainSlot
+		}
+	}
+
+	// A row the early-stage rule moved or answered already says what came of
+	// the decision, in more words than the fact has.
+	if fact, why := stageTrackerDecisionFact(it, out.NeedsDecision); fact != "" && it.nextStepMoved == nil && out.Answer == "" {
+		out.Fact = fact
+		if why != "" {
+			out.Why = why
+		}
 	}
 
 	// The contradictions, read off the signals as they arrived.
@@ -360,8 +460,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	note(conflictRuleHumanAndWorker, it.NeedsHuman && owedByWorker)
 	note(conflictRuleNotYourTurn, it.WaitingOnYou && it.Ownership != nil && !it.Ownership.YourTurn)
 	note(conflictRuleApprovedFixOwed, approved && owedByWorker)
-	note(conflictRuleApprovedRed, approved && ci.State == "failing")
+	note(conflictRuleApprovedRed, approved && red)
 	note(conflictRuleConflictInReview, conflict && (approved || inReview || stage == trackerNumberNeedsDecision))
+	note(conflictRuleMergeBlocked, pr && queuedButBlocked)
 	note(conflictRuleStalledInReview, inReview && slices.Contains(it.Modifiers, modStalled))
 	return out, rules
 }
@@ -445,11 +546,14 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 	if it.Stage == stagelabels.ReadyForHumanMerge.Number() && it.AdmittedBy != "" && it.HumanMergeReason != stageengineprstage.HumanMergeReasonBreakingChange {
 		return false
 	}
-	if question != "" {
+	if question != "" || it.workerFinding != "" {
 		return true
 	}
 	if d := it.Decided; d != nil && !d.HumanMerges && (d.Effect == decidedEffectPending || d.Effect == decidedEffectDeferred || (d.Effect == decidedEffectLanded && !it.WaitingOnYou)) {
 		return false
+	}
+	if stageTrackerFinishedParent(it) {
+		return true
 	}
 	// A blocked issue names what it waits for; approving it moves nothing.
 	if blocked != "" && it.Kind == "issue" && it.Stage != trackerNumberIssueDecision {
@@ -458,10 +562,30 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 	if slices.ContainsFunc(reasons, func(r string) bool { return r != gateReasonHold }) {
 		return true
 	}
+	if it.MergeBlocker != nil && it.MergeBlocker.Kind == mergeBlockerChanges && len(it.ChangesRequestedBy) > 0 {
+		// The review passed and only an older change request stands: the
+		// author has nothing left to push, so a person answers it.
+		return true
+	}
 	if blocked != "" {
 		return false
 	}
 	return it.NeedsHuman || (it.WaitingOnYou && it.WaitKind != waitKindReturned && (it.WaitKind != waitKindReturnedOffline || it.DecisionNeeded != nil))
+}
+
+// The lane's reasons for a pull request that is ready and waits for a
+// base-refresh slot, before it is in the merge queue
+// (automerge_merge_train_front.go).
+const (
+	baseRefreshSlotsInUse    = "base-refresh:refresh-slots-in-use"
+	baseRefreshGitHubCurrent = "base-refresh:github-requires-current-branch"
+)
+
+// stageTrackerWaitsForTrainSlot reports whether the lane left this head
+// waiting for a base-refresh slot.
+func stageTrackerWaitsForTrainSlot(it StageTrackerItem) bool {
+	reason := strings.TrimSpace(it.Reason)
+	return !it.reasonOnOtherHead && (reason == baseRefreshSlotsInUse || reason == baseRefreshGitHubCurrent)
 }
 
 // stageTrackerRowBlocked is what a row waits for outside the hive, "" when
@@ -476,6 +600,8 @@ func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 		return "Waits on issue #" + it.BlockedOn[0][strings.LastIndex(it.BlockedOn[0], "#")+1:]
 	case it.BlockedOwnerReason != "":
 		return it.BlockedOwnerReason
+	case it.BlockedOutsideReason != "":
+		return it.BlockedOutsideReason
 	case strings.TrimSpace(it.UnauthorizedStep) != "":
 		return "A maintainer must " + strings.TrimSpace(it.UnauthorizedStep) + " on GitHub"
 	case it.Blocker != nil && strings.TrimSpace(it.Blocker.Short) != "":
@@ -504,6 +630,9 @@ func simpleOldRequest(it StageTrackerItem) string {
 func stageTrackerRowWhy(it StageTrackerItem, question string) string {
 	if question != "" {
 		return question
+	}
+	if it.workerFinding != "" {
+		return it.workerFinding
 	}
 	if stageTrackerSentinelHeld(it) {
 		for _, d := range it.SentinelDetails {

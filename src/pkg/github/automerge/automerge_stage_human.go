@@ -704,7 +704,9 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	summary, known := c.headChecks(ctx, tracker, key, obs, now)
 	e.Checks = stagelabels.CheckSummary{Total: summary.Total, Green: summary.Green, Pending: summary.Pending, Red: summary.Red, Failed: summary.Failed, Missing: summary.MissingRequired, Known: known}
 	e.ForkGuard = humanForkGuard(obs, summary.Red, known)
-	e.HeldChecks = humanHeldChecks(obs.Labels, summary.Red)
+	// The held checks the human route skips: read as a CI failure, the
+	// label's own 085 park became 070 check-failing (hivecommons/hive#26180, #26328).
+	e.HeldChecks = hgithub.HeldPolicyChecks(obs.Labels, summary.Red)
 	if c.hiveSupersedingPR(obs) {
 		e.HiveSuperseder = true
 		e.HiveSupersederHardStop, _ = hiveSupersederHardStop(e, contributorVerdict, c.sentinelAcknowledgedFor(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA))

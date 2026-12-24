@@ -99,8 +99,6 @@
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
     .ham-yourturn-filters .ham-yourturn-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
-    .ham-on-hold-chip { color: var(--text-muted); font-weight: 600; }
-    .ham-on-hold-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text); }
     .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
     .ham-label-dialog-tools .ham-input { flex: 1 1 14rem; }
     .ham-label-dialog .ham-labels { margin-bottom: var(--sp-2); }
@@ -717,6 +715,7 @@
     .cue-working .ham-seg.active:not(.cap) .ham-active-ico, .cue-spin { animation: none; }
     .cue-acting-spin { color: var(--cue-work); animation: none; border-color: currentColor; }
     .cue-acting > .ham-strip-row .ham-seg.active { background-image: repeating-linear-gradient(-45deg, transparent 0 6px, color-mix(in srgb, var(--surface-0) 28%, transparent) 6px 12px); background-size: 34px 100%; animation: cue-acting-stripes 1.1s linear infinite; }
+    @media (prefers-reduced-motion: reduce) { .cue-acting > .ham-strip-row .ham-seg.active { animation: none; } }
     .ham-sub-superseded { opacity: .55; }
     .ham-sub-superseded .ham-row-head { min-height: 0; }
     .ham-superseded-note { color: var(--muted); font-size: var(--fs-xs); flex: 0 0 auto; white-space: nowrap; }
@@ -1807,9 +1806,19 @@
     .ham-simple .ham-seg.active { animation: none; }
     .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
     .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    /* Is somebody on it? (tracker-work-mark.js) A filled dot or a struck
+       hollow ring on the lit PR in progress chevron, on its own plate. The
+       shapes are CSS (no hand-written chart markup; svg_ratchet_test.go):
+       ::before is the dot or the ring, ::after the idle ring's strike. */
+    .ham-work-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; box-sizing: border-box; width: 14px; height: 14px; margin-left: var(--sp-1); border-radius: var(--r-pill); background: var(--surface-0); }
+    .ham-work-mark::before { content: ''; display: block; box-sizing: border-box; border-radius: var(--r-pill); }
+    .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
+    .ham-work-idle::before { width: 11px; height: 11px; border: 1.5px solid var(--red); }
+    .ham-work-idle::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 1.5px; background: var(--red); transform: translate(-50%, -50%) rotate(-45deg); }
     .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
+    .ham-simple-answer { font-size: var(--fs-xs); color: var(--muted); }
     .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
     .ham-simple-toast-more { font-size: var(--fs-xs); }

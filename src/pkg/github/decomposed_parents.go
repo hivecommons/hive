@@ -379,6 +379,18 @@ func decomposedParentCloseComment(children []ChildRef, closers map[ChildRef]int)
 // gate refuses does not leave a "delivered" note every cycle.
 func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) bool {
 	owner, name := c.splitRepo(in.Repo)
+	full := owner + "/" + name
+	if in.StandingDirection {
+		// The owner said what is left after the children were filed.
+		forgetFinishedParent(full, in.Number)
+	}
+	// stays notes why a finished parent is left for the owner to close.
+	stays := func(why string) bool {
+		if !in.StandingDirection {
+			noteFinishedParent(full, in.Number, why)
+		}
+		return false
+	}
 	// Label/config exemptions cost no API call, so they run first.
 	// Actionable and work-detail rows both carry SpekUmbrella (a work-detail
 	// row has no body, hivecommons/hive#23709); the body is a fallback for an
@@ -388,7 +400,7 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 		if logger != nil {
 			logger.Debug("issue stage labels: decomposed parent not auto-closed", "repo", in.Repo, "issue", in.Number, "reason", reason)
 		}
-		return false
+		return stays(finishedParentLabelReason(reason))
 	}
 	children, open, delivered, ok, err := c.decomposedChildren(ctx, owner, name, in.Number)
 	if err != nil {
@@ -398,6 +410,7 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 		return false
 	}
 	if !ok || open > 0 {
+		forgetFinishedParent(full, in.Number)
 		return false
 	}
 	// Children closed not planned or duplicate delivered nothing; with no
@@ -407,11 +420,14 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 		if logger != nil {
 			logger.Debug("issue stage labels: decomposed parent not auto-closed, no child closed as completed", "repo", in.Repo, "issue", in.Number)
 		}
-		return false
+		return stays(finishedParentUndone)
 	}
 	// A consolidated root (hive:bundle consolidate) is its own work package:
-	// its children were folded into it, so their closes say nothing about
-	// delivery. It closes only through its own PR or by a person. Like
+	// a child folded into it closes without a pull request, and that close says
+	// nothing about delivery. The hive stamps the directive on every parent it
+	// splits, so it cannot rule the close out by itself: when a merged pull
+	// request closed every child, the work is delivered whichever way it was
+	// grouped (hivecommons/hive#24873 sat open for days). Like
 	// SpekUmbrella, the directive is carried on the input because a
 	// work-detail row has no body (hivecommons/hive#24210); the body is the
 	// fallback for an input built without it.
@@ -419,11 +435,18 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 	if directive == "" {
 		directive = ParseBundleDirective(in.Body)
 	}
+	var closers map[ChildRef]int
 	if directive == BundleDirectiveConsolidate {
-		if logger != nil {
-			logger.Debug("issue stage labels: decomposed parent not auto-closed, consolidated bundle root", "repo", in.Repo, "issue", in.Number)
+		if w, known := finishedParent(full, in.Number); known && w.why == finishedParentFolded && time.Since(w.at) < parentReopenNegativeTTL {
+			return false // asked recently; the read below costs one query per child
 		}
-		return false
+		all := false
+		if closers, all = c.childClosers(ctx, owner, name, children); !all {
+			if logger != nil {
+				logger.Debug("issue stage labels: decomposed parent not auto-closed, consolidated bundle root", "repo", in.Repo, "issue", in.Number)
+			}
+			return stays(finishedParentFolded)
+		}
 	}
 	// A Spek parent's plan is its scope: every closed child says nothing
 	// about a planned task that was never filed (hivecommons/hive#23693).
@@ -439,7 +462,7 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 			if logger != nil {
 				logger.Info("issue stage labels: Spek parent not auto-closed, planned tasks have no filed child", "repo", in.Repo, "issue", in.Number, "tasks", missing)
 			}
-			return false
+			return stays(finishedParentUnplanned)
 		}
 	}
 	// Only now, with every child confirmed closed, spend a timeline read:
@@ -448,17 +471,11 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 		if logger != nil {
 			logger.Info("issue stage labels: decomposed parent kept open, reopened by a person after a hive auto-close", "repo", in.Repo, "issue", in.Number, "reopened_by", by)
 		}
+		forgetFinishedParent(full, in.Number)
 		return false
 	}
-	closers := map[ChildRef]int{}
-	for _, ref := range children {
-		childOwner, childName := owner, name
-		if ref.Repo != "" {
-			childOwner, childName = c.splitRepo(ref.Repo)
-		}
-		if closer, found := c.closedByPullRequestReference(ctx, childOwner, childName, ref.Number, 0); found {
-			closers[ref] = closer.Number
-		}
+	if closers == nil {
+		closers, _ = c.childClosers(ctx, owner, name, children)
 	}
 	if _, err := stagelabels.Enforce(ctx, c.StageLabeler(), stagelabels.IssueItem, owner, name, in.Number, in.Labels, stagelabels.Desired{}); err != nil && logger != nil {
 		logger.Warn("issue stage labels: clearing stage labels on decomposed parent failed", "repo", in.Repo, "issue", in.Number, "error", err)
@@ -467,8 +484,9 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 		if logger != nil {
 			logger.Warn("issue stage labels: closing decomposed parent failed", "repo", in.Repo, "issue", in.Number, "children", children, "error", err)
 		}
-		return false
+		return stays(finishedParentRefused)
 	}
+	forgetFinishedParent(full, in.Number)
 	if store != nil {
 		store.Forget(key)
 	}

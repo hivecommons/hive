@@ -21,6 +21,9 @@ type humanClaimIssue struct {
 	// timeline events, as [event, subject, actor]: subject is the assignee
 	// for (un)assigned and the label for (un)labeled.
 	timeline [][3]string
+	// at, when non-zero, is the created_at reported for every timeline
+	// event, so a test can date a claim signal.
+	at time.Time
 	// comments, as [login, association, body].
 	comments [][3]string
 	// write maps a login to its repository permission.
@@ -46,11 +49,15 @@ func humanClaimServer(t *testing.T, in humanClaimIssue) *httptest.Server {
 		case r.URL.Path == "/repos/o/r/issues/42/timeline":
 			var evs []string
 			for _, e := range in.timeline {
+				at := ""
+				if !in.at.IsZero() {
+					at = fmt.Sprintf(`,"created_at":%q`, in.at.UTC().Format(time.RFC3339))
+				}
 				switch e[0] {
 				case "assigned", "unassigned":
-					evs = append(evs, fmt.Sprintf(`{"event":%q,"assignee":{"login":%q},"actor":{"login":%q}}`, e[0], e[1], e[2]))
+					evs = append(evs, fmt.Sprintf(`{"event":%q,"assignee":{"login":%q},"actor":{"login":%q}%s}`, e[0], e[1], e[2], at))
 				default:
-					evs = append(evs, fmt.Sprintf(`{"event":%q,"label":{"name":%q},"actor":{"login":%q}}`, e[0], e[1], e[2]))
+					evs = append(evs, fmt.Sprintf(`{"event":%q,"label":{"name":%q},"actor":{"login":%q}%s}`, e[0], e[1], e[2], at))
 				}
 			}
 			fmt.Fprintf(w, `[%s]`, strings.Join(evs, ","))
@@ -127,6 +134,71 @@ func TestIssueHumanClaim_AssigneeAlonePlusCommentAloneAndLabel(t *testing.T) {
 		write:    map[string]string{"andy": "maintain"},
 	}, "karibhou"); got != claims.HumanClaimReason("hive/claimed-by-human label", "andy") {
 		t.Fatalf("hand-applied label: %q", got)
+	}
+}
+
+// hivecommons/hive#26367: the owner's sessions and the owner's relays share
+// one login, so the login alone cannot tell the owner's claim from a relay's
+// work. A self-assignment is the person claiming and holds a relay working
+// under that same login — the hand-off reading (someone else assigned the
+// holder) does not apply, because the assignee assigned themself.
+func TestIssueHumanClaim_OwnerSelfAssignmentHoldsSameLoginRelay(t *testing.T) {
+	got := humanClaimReasonFor(t, humanClaimIssue{
+		assignees: []string{"andy"},
+		timeline:  [][3]string{{"assigned", "andy", "andy"}},
+		write:     map[string]string{"andy": "admin"},
+	}, "andy")
+	want := claims.HumanClaimReason("assigned", "andy")
+	if got != want {
+		t.Fatalf("reason = %q, want %q", got, want)
+	}
+	if login, ok := claims.ParseHumanClaimReason(got); !ok || login != "andy" {
+		t.Fatalf("reason %q does not parse back to the owner", got)
+	}
+}
+
+// The self-assignment holds for a bounded time only
+// (humanSelfAssignmentTTL): an assignment is standing state the owner may
+// never clear, so past the bound the issue is work for any relay under the
+// login again.
+func TestIssueHumanClaim_OwnerSelfAssignmentIsBounded(t *testing.T) {
+	fresh := humanClaimReasonFor(t, humanClaimIssue{
+		assignees: []string{"andy"},
+		timeline:  [][3]string{{"assigned", "andy", "andy"}},
+		at:        time.Now().Add(-time.Hour),
+		write:     map[string]string{"andy": "admin"},
+	}, "andy")
+	if fresh != claims.HumanClaimReason("assigned", "andy") {
+		t.Fatalf("recent self-assignment: reason = %q, want the owner's claim", fresh)
+	}
+	stale := humanClaimReasonFor(t, humanClaimIssue{
+		assignees: []string{"andy"},
+		timeline:  [][3]string{{"assigned", "andy", "andy"}},
+		at:        time.Now().Add(-humanSelfAssignmentTTL - time.Minute),
+		write:     map[string]string{"andy": "admin"},
+	}, "andy")
+	if stale != "" {
+		t.Fatalf("self-assignment older than %s: reason = %q, want none", humanSelfAssignmentTTL, stale)
+	}
+}
+
+// The self-assignment rule does not leak into the hand-off it carves out of:
+// an assignee who IS the holder because a maintainer assigned them is still
+// the maintainer handing the issue over, not a claim against the holder —
+// and a self-assignment by a login without write access is nobody's claim.
+func TestIssueHumanClaim_SameLoginHandOffStillNoClaim(t *testing.T) {
+	if got := humanClaimReasonFor(t, humanClaimIssue{
+		assignees: []string{"karibhou"},
+		timeline:  [][3]string{{"assigned", "karibhou", "andy"}},
+		write:     map[string]string{"andy": "admin"},
+	}, "karibhou"); got != "" {
+		t.Fatalf("hand-off to the holder: reason = %q, want none", got)
+	}
+	if got := humanClaimReasonFor(t, humanClaimIssue{
+		assignees: []string{"stranger"},
+		timeline:  [][3]string{{"assigned", "stranger", "stranger"}},
+	}, "stranger"); got != "" {
+		t.Fatalf("self-assignment without write access: reason = %q, want none", got)
 	}
 }
 
