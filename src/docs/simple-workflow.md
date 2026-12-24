@@ -55,7 +55,7 @@ The hive adds `needs-human` and one comment with the same sentence. A pull reque
 
 On a pull request you can answer that comment with `/hive decision approve`, whatever its stage label says. The hive records your approval for the current head and takes `needs-human` off. You must be a trusted merger, and only a comment posted after the question counts. A `needs-human` that a person added is not this question.
 
-A worker that reports nothing is counted: five turns in a row with no new commit send a pull request there too, and two workers in a row that leave no pull request send an issue there. A worker that vanishes with the claim counts as one. A new commit, or any decision you record, starts the count over; only turns after your last decision count. A hand-out that is dropped before a worker gets it, because the conflict is already gone, is not a turn.
+A worker that reports nothing is counted: five turns in a row with no new commit send a pull request there too, and two workers in a row that leave no pull request send an issue there. A worker that vanishes with the claim counts as one. A new commit, or any decision you record, starts the count over; only turns after your last decision count. A hand-out that is dropped before a worker gets it, because the conflict is already gone, is not a turn. The question waits until nobody works on the pull request: a worker or relay on its fifth turn finishes it first.
 
 ## Claimed is a short state
 
