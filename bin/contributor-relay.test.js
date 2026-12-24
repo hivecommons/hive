@@ -28026,12 +28026,25 @@ test('remote-task mode: the local-CLI capabilities are not advertised and local-
     assert.strictEqual(relay.remoteTasksEnabled(), true);
     assert.ok(!relay.RELAY_CAPABILITIES.includes('clanker_review_v1'), 'a remote-task relay must not offer the local review sandbox');
     assert.ok(!relay.RELAY_CAPABILITIES.includes('fix_lent_push_v1'), 'a remote-task relay must not offer the lent push credential');
+    assert.ok(!relay.RELAY_CAPABILITIES.includes('forgejo_contributor_v1'),
+      'a remote-task relay must not offer Forgejo work: the broker speaks GitHub only');
     assert.strictEqual(relay.relaySupportsParallelFixes(), false, 'a remote-task relay runs one hand-off at a time');
 
     const { hub, sent: sentA } = attachSingleHubSink(relay);
     relay.handleMessage(JSON.stringify({ type: 'clanker_review_assign', task_id: 'rev-1', task_gen: 1, repo: 'foo/bar', number: 3 }), hub);
     assert.ok(sentA.some(m => m.type === 'task_declined' && m.reason === 'review_remote_tasks'),
       'a review assignment must be declined, not run in a local sandbox');
+    // A Forgejo assignment must be declined too (hivecommons/hive#26382
+    // review): the task pod's egress is the broker and the broker's relay
+    // role forwards /git and /github to github.com and api.github.com, so a
+    // Forgejo task dispatched here would run against the wrong forge — the
+    // clone can even succeed against an unrelated public GitHub repository
+    // of the same owner/name, burning a model run before the push fails.
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'fj-1', task_gen: 1, kind: 'issue', forge: 'forgejo',
+      repo: 'org/repo', number: 5, host: 'forge.example.com', forge_url: 'https://forge.example.com',
+      title: 'forgejo work', prompt: 'fix the thing', github_token: 'ghs_forgejo_unused' }), hub);
+    assert.ok(sentA.some(m => m.type === 'task_declined' && m.reason === 'forgejo_remote_tasks'),
+      'a Forgejo assignment must be declined: the task pod speaks GitHub only');
     assert.strictEqual(relay.getCurrentTask(), null);
   } finally { teardown(relay); }
 
@@ -28222,6 +28235,44 @@ test('remote-task mode: a revoke cancels the hand-off so a task pod stops its CL
     const late = await splitPostJson(port, '/task/result', { task_id: 'rm-3', task_gen: 2, code: 0, output: 'too late' });
     assert.ok(late.status === 409 || !sentA.some(m => m.type === 'task_complete' && m.task_id === 'rm-3'),
       'a late result completed revoked work');
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: a re-dispatched task_id is cancelled for the pod that runs the old gen', async () => {
+  // The hub can revoke or fail a task and re-dispatch the SAME task_id with
+  // a new gen inside the old pod's 10-second cancel-poll window. Without
+  // comparing gens on the status route the old pod would read the NEW run's
+  // status and never stop its CLI — running to its own deadline, pushing
+  // under the new task's scope for the same repositories, and having its
+  // eventual result 409'd (hivecommons/hive#26382 review).
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  try {
+    const { hub } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-gen', task_gen: 2, kind: 'issue',
+      repo: 'org/repo', number: 21, title: 'first try', prompt: 'fix the thing', github_token: 'ghs_testgen1' }), hub);
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-old' });
+    assert.strictEqual(claim.status, 200);
+
+    // Revoke, then the retry: same task_id, gen 3, a fresh hand-off.
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'rm-gen', reason: 'retry with a fresh gen' }), hub);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-gen', task_gen: 3, kind: 'issue',
+      repo: 'org/repo', number: 21, title: 'second try', prompt: 'fix the thing again', github_token: 'ghs_testgen2' }), hub);
+    // The successor is a real hand-off: its declaration reaching the broker
+    // proves the new run owns the slot the old pod still polls about.
+    await splitWaitFor(() => broker.seen.some(s => s.method === 'POST' && s.path === '/internal/task' && s.body.task_id === 'rm-gen' && s.body.github_token === 'ghs_testgen2'),
+      'the successor declaration');
+    const old = await splitGet(port, '/task/status?task_id=rm-gen&task_gen=2');
+    assert.strictEqual(JSON.parse(old.body).cancelled, true,
+      'the old pod must read cancelled against the successor run, not keep its CLI going');
+    const now = await splitGet(port, '/task/status?task_id=rm-gen&task_gen=3');
+    assert.strictEqual(JSON.parse(now.body).cancelled, false, 'the successor run must answer not-cancelled');
+    // A pod that sends no gen (an older build) keeps the legacy answer: the
+    // id alone still matches, so it is not told to stop by the gen rule.
+    const legacy = await splitGet(port, '/task/status?task_id=rm-gen');
+    assert.strictEqual(JSON.parse(legacy.body).cancelled, false, 'a gen-less poll keeps the legacy answer');
   } finally { teardown(relay); await broker.close(); }
 });
 

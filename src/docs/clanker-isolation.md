@@ -491,6 +491,13 @@ the hand-off for the broker to forward.
   fleet needs the reviewer split or a local relay, and a fix-pr that needs a
   lent push key is never dispatched to a remote-task relay at all: those PRs
   stay queued for a relay that can push with its own login.
+- Forgejo tasks are not run in remote-task mode: the task pod's egress is the
+  broker, and the broker's relay role forwards its git and GitHub routes to
+  `github.com` and `api.github.com` only, so a Forgejo task would run against
+  the wrong forge (its clone can even hit an unrelated public GitHub
+  repository of the same owner/name). A remote-task relay does not advertise
+  `forgejo_contributor_v1` and declines a Forgejo assignment that arrives
+  anyway (`forgejo_remote_tasks`); Forgejo work needs a local relay.
 - `hivectl relay pause` cannot pause a remote turn: this relay holds no
   local agent process (the CLI is the task pod's), so the verb fails with
   `pause_agent_not_found` and the task keeps running — the task pod's own

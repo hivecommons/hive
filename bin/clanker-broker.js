@@ -791,25 +791,39 @@ function githubSecrets(token) {
   return [token, Buffer.from(`${GIT_BASIC_USER}:${token}`).toString('base64')];
 }
 
-// planPullCreate checks POST /repos/<owner>/<name>/pulls for a write role:
-// the head must be a branch under the push prefix in the SAME repository,
-// and the body may carry only the plain create fields.
-async function planPullCreate(cfg, req, target, rest) {
-  if (target.query !== '') return { status: STATUS_FORBIDDEN, reason: 'a pull request create takes no query' };
+// readPullCreateBody enforces the create-field allowlist every write role
+// shares: a pull request create may carry only the plain fields, so no
+// caller — scanner or task pod — can smuggle `issue` (converting an
+// arbitrary open issue of the repository into a pull request) or any other
+// field past the broker (hivecommons/hive#26382 review). Returns the
+// re-serialised body GitHub decodes exactly the object that was checked, or
+// a refusal plan.
+async function readPullCreateBody(req, target) {
+  if (target.query !== '') return { refusal: { status: STATUS_FORBIDDEN, reason: 'a pull request create takes no query' } };
   let body;
   try {
     body = await readBody(req, MAX_INSPECTED_BODY_BYTES);
   } catch (err) {
-    return err.tooLarge
+    return { refusal: err.tooLarge
       ? { status: STATUS_TOO_LARGE, reason: 'the request body is too large' }
-      : { status: STATUS_BAD_REQUEST, reason: 'the request body could not be read' };
+      : { status: STATUS_BAD_REQUEST, reason: 'the request body could not be read' } };
   }
   const parsed = readJsonObject(body);
-  if (!parsed) return { status: STATUS_BAD_REQUEST, reason: 'the request body must be a JSON object' };
+  if (!parsed) return { refusal: { status: STATUS_BAD_REQUEST, reason: 'the request body must be a JSON object' } };
   const extra = Object.keys(parsed).filter((key) => !PULL_CREATE_FIELDS.includes(key));
   if (extra.length > 0) {
-    return { status: STATUS_FORBIDDEN, reason: `a pull request create may carry only ${PULL_CREATE_FIELDS.join(', ')}` };
+    return { refusal: { status: STATUS_FORBIDDEN, reason: `a pull request create may carry only ${PULL_CREATE_FIELDS.join(', ')}` } };
   }
+  return { body: Buffer.from(JSON.stringify(parsed)), parsed };
+}
+
+// planPullCreate checks POST /repos/<owner>/<name>/pulls for a write role:
+// the head must be a branch under the push prefix in the SAME repository,
+// and the body may carry only the plain create fields.
+async function planPullCreate(cfg, req, target, rest) {
+  const checked = await readPullCreateBody(req, target);
+  if (checked.refusal) return checked.refusal;
+  const parsed = checked.parsed;
   let head = parsed.head;
   if (typeof head === 'string' && head.includes(':')) {
     // "owner:branch" names a branch in owner's repository; only this
@@ -831,7 +845,7 @@ async function planPullCreate(cfg, req, target, rest) {
   return {
     family: 'github', base: cfg.githubApiBase, path: `/${rest.join('/')}`, query: '',
     // Re-serialised, so GitHub decodes exactly the object that was checked.
-    body: Buffer.from(JSON.stringify(parsed)),
+    body: checked.body,
     auth: { authorization: `Bearer ${token}` }, secrets: githubSecrets(token),
   };
 }
@@ -869,13 +883,16 @@ function githubWriteRoute(method, tail) {
     r.tail.every((want, i) => (want instanceof RegExp ? want.test(tail[i]) : want === tail[i])));
 }
 
-function planGithubApi(cfg, req, target, rest, scope) {
+async function planGithubApi(cfg, req, target, rest, scope) {
   if (rest.length < 3 || rest[0] !== 'repos' || !SEGMENT_RE.test(rest[1]) || !SEGMENT_RE.test(rest[2])) {
     return { status: STATUS_FORBIDDEN, reason: 'only /repos/<owner>/<name>/... is allowed on GitHub' };
   }
   const owner = rest[1];
   const name = rest[2];
   const tail = rest.slice(3);
+  // Set only for a relay-role pull create, whose body the allowlist check
+  // below reads and re-serialises; null means "stream the caller's body".
+  let forwardBody = null;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     if (cfg.role !== ROLE_RELAY) {
       if (GITHUB_WRITE_ROLES.includes(cfg.role)) {
@@ -895,6 +912,17 @@ function planGithubApi(cfg, req, target, rest, scope) {
     if (!scope.writeRepo(owner, name)) {
       return { status: STATUS_FORBIDDEN, reason: 'writes are allowed only for the repository of the task in hand' };
     }
+    // A pull create gets the same field allowlist the scanner role enforces
+    // (hivecommons/hive#26382 review): the task's agent may open a pull
+    // request, not convert an arbitrary open issue of the repository into
+    // one (`issue`) or reach for fields the create route never needed. The
+    // head/base branch checks stay scanner-only — the relay role pushes and
+    // opens on any branch of the declared repositories, with no push prefix.
+    if (req.method === 'POST' && tail.length === 1 && tail[0] === 'pulls') {
+      const checked = await readPullCreateBody(req, target);
+      if (checked.refusal) return checked.refusal;
+      forwardBody = checked.body;
+    }
   } else if (!(cfg.role === ROLE_RELAY ? scope.readRepo(cfg, owner, name) : repoAllowed(cfg, owner, name))) {
     return { status: STATUS_FORBIDDEN, reason: 'the repository is not on this broker\'s allowlist' };
   }
@@ -906,6 +934,9 @@ function planGithubApi(cfg, req, target, rest, scope) {
   }
   return {
     family: 'github', base: cfg.githubApiBase, path: `/${rest.join('/')}`, query: target.query,
+    // Set only for a pull create, whose body was read and re-serialised by
+    // the allowlist check above; every other write streams through as-is.
+    body: forwardBody,
     auth: { authorization: `Bearer ${cred.token}` }, secrets: cred.secrets,
   };
 }

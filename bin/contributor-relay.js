@@ -2353,15 +2353,19 @@ function ownsGitHubCredential(env = process.env) {
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1'];
 if (!CHECK_ADMISSION && fixPush.supportsGit() && !REMOTE_TASKS) RELAY_CAPABILITIES.push('fix_lent_push_v1');
 if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.push('no_own_github_credential_v1');
-// Remote-task mode (#26330) runs every CLI in a task pod, so the two
+// Remote-task mode (#26330) runs every CLI in a task pod, so the
 // capabilities whose work this process would run LOCALLY are not advertised:
 // the sandboxed clanker review turn (its scratch checkout and verdict files
 // live beside this process) and the lent push credential (the fix-push
-// record it writes is read by a CLI in this pod's filesystem). The hub never
-// dispatches either to a remote-task relay, and the handlers below decline
-// one that arrives anyway from an older hub.
+// record it writes is read by a CLI in this pod's filesystem). Forgejo work
+// is not advertised either: the task pod's egress is the broker, and the
+// broker's relay role speaks GitHub only (/git and /github forward to
+// github.com and api.github.com), so a Forgejo task dispatched here would
+// run against the wrong forge. The hub never dispatches any of the three to
+// a remote-task relay, and the handlers below decline one that arrives
+// anyway from an older hub.
 if (REMOTE_TASKS) {
-  for (const cap of ['clanker_review_v1', 'fix_lent_push_v1']) {
+  for (const cap of ['clanker_review_v1', 'fix_lent_push_v1', 'forgejo_contributor_v1']) {
     const i = RELAY_CAPABILITIES.indexOf(cap);
     if (i >= 0) RELAY_CAPABILITIES.splice(i, 1);
   }
@@ -12218,9 +12222,18 @@ function startRemoteTaskAPI() {
         }
         if (route === 'GET /task/status') {
           const id = String(url.searchParams.get('task_id') || '');
+          const gen = url.searchParams.get('task_gen');
           // Unknown task means cancelled: the run it asks about is gone, and
           // the only safe answer for a CLI still running under it is "stop".
-          const cancelled = !remoteRun || remoteRun.taskId !== id || remoteRun.cancelled;
+          // The gen closes the re-dispatch window (hivecommons/hive#26382
+          // review): the hub can revoke or fail a task and re-dispatch the
+          // SAME task_id with a new gen to this relay inside a pod's poll
+          // window, and without comparing it the OLD pod would read the NEW
+          // run's status and never stop its CLI. A pod that sends no gen (an
+          // older build) keeps the legacy answer; the result route has
+          // always compared gens.
+          const cancelled = !remoteRun || remoteRun.taskId !== id || remoteRun.cancelled ||
+            (gen != null && gen !== '' && String(remoteRun.task.task_gen) !== String(gen));
           sendJson(res, 200, { cancelled });
           return;
         }
@@ -19185,6 +19198,24 @@ function handleMessage(data, hub) {
           (msg.forge === 'forgejo' && (!forgejoBase(msg) || !/^[1-9]\d*$/.test(String(msg.number || '')))) ||
           (currentTask && msg.kind === FIX_PR_KIND && (msg.forge === 'forgejo' || currentTask.forge === 'forgejo'))) {
         sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Invalid or unsupported Forgejo assignment', failure_kind: 'environment' });
+        break;
+      }
+      // Remote-task mode (#26330, hivecommons/hive#26382 review): the task
+      // pod's egress is the broker, and the broker's relay role speaks
+      // GitHub only — /git and /github forward to github.com and
+      // api.github.com, injecting the task token as the credential. A
+      // Forgejo task dispatched here would run against the wrong forge: the
+      // clone can even succeed against an unrelated public GitHub repository
+      // of the same owner/name (reads need no valid token), burning a full
+      // model run before the push or PR fails on auth and books the task
+      // failed with a misleading reason. Declined, not failed — the work
+      // item is fine, this relay just cannot run it with its CLIs in a
+      // GitHub-only task pod. forgejo_contributor_v1 is not advertised
+      // either; this covers a hub that dispatches on an older capability
+      // snapshot.
+      if (REMOTE_TASKS && msg.forge === 'forgejo') {
+        console.log(`Declining ${taskKey(msg)} — remote-task mode runs GitHub tasks only (the broker has no Forgejo route)`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'forgejo_remote_tasks' });
         break;
       }
       if (hub.disabled) {

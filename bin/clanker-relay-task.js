@@ -396,9 +396,13 @@ async function runOne(bundle) {
   }
   // While the CLI runs, watch for the relay cancelling the task (a revoke, a
   // shutdown): this pod's only channel is the broker, and the only safe
-  // reading of "the task is gone" is "stop the CLI".
+  // reading of "the task is gone" is "stop the CLI". The poll names this
+  // run's gen too, so the relay can tell it from a successor that reuses the
+  // task_id (a revoke-and-retry inside this poll window) and answers
+  // "cancelled" for the run that no longer is (hivecommons/hive#26382
+  // review); the result POST carries the same pair.
   cancelTimer = setInterval(() => {
-    request('GET', `/relay/task/status?task_id=${encodeURIComponent(taskId)}`)
+    request('GET', `/relay/task/status?task_id=${encodeURIComponent(taskId)}&task_gen=${encodeURIComponent(String(bundle.task_gen))}`)
       .then((res) => {
         if (res.body && res.body.cancelled === true) {
           log(`task ${taskId} was cancelled by the relay; stopping the CLI`);

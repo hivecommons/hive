@@ -1202,6 +1202,19 @@ test('relay role: GitHub writes are the fixer allowlist, for the task in hand on
   assert.equal(f.api.seen.length, writes.length);
   for (const got of f.api.seen) assert.equal(got.headers.authorization, `Bearer ${FAKE_TASK_TOKEN}`);
 
+  // A pull create carries only the plain create fields, exactly as the
+  // scanner role enforces (hivecommons/hive#26382 review): `issue` would
+  // convert an arbitrary open issue of the repository into a pull request —
+  // a write the doc table never promised the task pod.
+  for (const body of [
+    '{"title":"x","issue":5}',
+    '{"title":"x","head":"fix/x","base":"main","issue":"https://github.com/acme/widget/issues/9"}',
+  ]) {
+    const got = await call(f.broker.url, 'POST', '/github/repos/acme/widget/pulls', { headers: { 'content-type': 'application/json' }, body });
+    assert.equal(got.status, 403, `a pull create with a smuggled field answered ${got.status}: ${body}`);
+  }
+  assert.equal(f.api.seen.length, writes.length, 'GitHub must not see a refused pull create');
+
   const refused = [
     ['POST', '/github/repos/octo/gadget/pulls'], // listed for reads, not the task's write repo
     ['POST', '/github/repos/acme/widget/issues'],

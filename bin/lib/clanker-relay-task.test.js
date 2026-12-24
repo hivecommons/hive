@@ -52,7 +52,7 @@ function listen(server) {
 // of {status, body} answers drained before the result route's default 200,
 // for scripting a refused delivery (e.g. the relay's 413).
 async function fakeBroker() {
-  const state = { bundle: null, claims: [], results: [], resultReplies: [], status: { cancelled: false } };
+  const state = { bundle: null, claims: [], results: [], resultReplies: [], statusQueries: [], status: { cancelled: false } };
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
@@ -84,6 +84,7 @@ async function fakeBroker() {
         return;
       }
       if (req.method === 'GET' && req.url.startsWith('/relay/task/status')) {
+        state.statusQueries.push(req.url);
         const out = JSON.stringify({ cancelled: state.status.cancelled });
         res.writeHead(200, { 'content-type': 'application/json', 'content-length': out.length });
         res.end(out);
@@ -268,6 +269,29 @@ test('a cancelled task stops its CLI: the runner kills the child when the relay 
     const result = await waitFor(() => broker.state.results[0], 'the cancelled result', 15000);
     assert.equal(result.timed_out, false);
     assert.ok(result.signal === 'SIGTERM' || result.signal === 'SIGKILL', `unexpected signal ${result.signal}`);
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the cancel poll names the task\'s gen, so a re-dispatched task_id cannot keep an old pod running', async () => {
+  // The relay compares the gen on the status route (hivecommons/hive#26382
+  // review): a hub that revokes a task and re-dispatches the SAME task_id
+  // with a new gen inside this pod's poll window must be able to tell the
+  // old pod from the new one. The poll therefore carries the same id+gen
+  // pair the result POST always has.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-cancel-gen-');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir));
+  try {
+    broker.state.bundle = mkBundle({ command: { bin: '/bin/sh', args: ['-c', 'echo starting; sleep 60'] }, timeout_ms: 60000 });
+    await waitFor(() => broker.state.claims.length > 0, 'the claim');
+    const polled = await waitFor(() => broker.state.statusQueries.find(q => q.includes('task_gen=')) || null,
+      'a status poll carrying the task gen', 15000);
+    assert.ok(polled.includes('task_id=task-1'), `the poll must name the task id, got ${polled}`);
+    assert.ok(polled.includes('task_gen=7'), `the poll must name the claimed gen (7), got ${polled}`);
   } finally {
     runner.child.kill('SIGTERM');
     await runner.done;
