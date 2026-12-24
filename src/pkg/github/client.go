@@ -56,6 +56,10 @@ type Client struct {
 	// blockedOwnerReasons maps repo#N to the owner-action reason the blocked
 	// sweep read from a comment marker (blockedReasonFor). Zero value ready.
 	blockedOwnerReasons sync.Map
+	// blockedOutsideReasons maps repo#N to the outside-event reason the
+	// blocked sweep read from a comment marker (blockedReasonFor,
+	// hivecommons/hive#26504). Zero value ready.
+	blockedOutsideReasons sync.Map
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
 	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.

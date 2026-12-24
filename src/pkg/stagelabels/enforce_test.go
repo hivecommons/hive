@@ -339,3 +339,104 @@ func TestEnforce_StripsForeignFamilyStage(t *testing.T) {
 		t.Fatalf("issue wearing a PR stage: out=%+v", out)
 	}
 }
+
+// The incident of hivecommons/hive#26577. The issue stage pass read the
+// issue while a contributor held it (020) and derived 040 from those labels.
+// Before its write the contributor's task ended with a question for a
+// maintainer: 020 came off and stage/045-needs-decision went on. The fresh
+// read shows the park, the hint does not. On an issue that label is the only
+// record of the park, so nothing may be written.
+func TestEnforceKeepsDecisionParkPlacedAfterTheHint(t *testing.T) {
+	f := &fakeLabeler{truth: []string{"roadmap", IssueNeedsDecision.Label()}}
+	hint := []string{"roadmap", Claimed.Label()}
+	out, err := Enforce(context.Background(), f, IssueItem, "acme", "widgets", 26029, hint, Desired{Stage: CoveredByPR})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.removed) != 0 || len(f.added) != 0 {
+		t.Fatalf("removed %v added %v, want no label write: the park was placed after the hint was read", f.removed, f.added)
+	}
+	if !reflect.DeepEqual(f.truth, []string{"roadmap", IssueNeedsDecision.Label()}) {
+		t.Fatalf("item carries %v, want the park label kept and nothing else changed", f.truth)
+	}
+	if !out.ParkKept || !out.Reread || len(out.Added)+len(out.Removed) != 0 || f.reads != 1 {
+		t.Fatalf("outcome %+v reads=%d: want ParkKept and Reread set, nothing written, one fresh read", out, f.reads)
+	}
+	if out.Stage != IssueNeedsDecision || out.Wanted != CoveredByPR || out.Healed {
+		t.Fatalf("outcome %+v: want Stage 045 (what the issue wears), Wanted 040 (what was asked), Healed false", out)
+	}
+	// The next pass reads the park label, derives 045 and has nothing to write.
+	out, err = Enforce(context.Background(), f, IssueItem, "acme", "widgets", 26029, f.truth, Desired{Stage: IssueNeedsDecision})
+	if err != nil || out.Changed() || out.Reread || out.ParkKept || f.reads != 1 {
+		t.Fatalf("next pass: out=%+v err=%v reads=%d, want no read and no write", out, err, f.reads)
+	}
+}
+
+// A caller whose hint already carries the park has seen it and decided: the
+// un-park path and a pass whose derivation outranks the park still take the
+// label off (hivecommons/hive#26577 leaves this as it was).
+func TestEnforceRemovesDecisionParkTheHintAlreadyCarried(t *testing.T) {
+	f := &fakeLabeler{truth: []string{"roadmap", IssueNeedsDecision.Label()}}
+	out, err := Enforce(context.Background(), f, IssueItem, "acme", "widgets", 26029, []string{"roadmap", IssueNeedsDecision.Label()}, Desired{Stage: Actionable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.removed, []string{IssueNeedsDecision.Label()}) || !reflect.DeepEqual(f.added, []string{Actionable.Label()}) {
+		t.Fatalf("removed %v added %v, want 045 removed and 010 added: the hint carried the park", f.removed, f.added)
+	}
+	if out.ParkKept || out.Stage != Actionable {
+		t.Fatalf("outcome %+v: want ParkKept false and Stage 010", out)
+	}
+}
+
+// hivecommons/hive#12512 is unchanged: a claim stage placed after the hint is
+// replaced, because the claim is recorded outside the label and the next pass
+// derives it again. Only the 045 park is kept (hivecommons/hive#26577).
+func TestEnforceKeepsReplacingAClaimStagePlacedAfterTheHint(t *testing.T) {
+	f := &fakeLabeler{truth: []string{Claimed.Label()}}
+	out, err := Enforce(context.Background(), f, IssueItem, "acme", "widgets", 26029, []string{Actionable.Label()}, Desired{Stage: CoveredByPR})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.removed, []string{Claimed.Label()}) || !reflect.DeepEqual(f.added, []string{CoveredByPR.Label()}) {
+		t.Fatalf("removed %v added %v, want 020 removed and 040 added", f.removed, f.added)
+	}
+	if out.ParkKept || !out.Reread || out.Stage != CoveredByPR {
+		t.Fatalf("outcome %+v: want ParkKept false, Reread true and Stage 040", out)
+	}
+}
+
+// The guard is for issues only: a pull request's decision park (085) placed
+// after the hint is replaced as before (hivecommons/hive#26577 does not
+// change pull requests).
+func TestEnforcePRDecisionParkIsNotKept(t *testing.T) {
+	f := &fakeLabeler{truth: []string{"size/L", NeedsDecision.Label()}}
+	out, err := Enforce(context.Background(), f, PRItem, "acme", "widgets", 26029, []string{"size/L", ReviewPending.Label()}, Desired{Stage: Reviewed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.removed, []string{NeedsDecision.Label()}) || !reflect.DeepEqual(f.added, []string{Reviewed.Label()}) {
+		t.Fatalf("removed %v added %v, want 085 removed and 060 added", f.removed, f.added)
+	}
+	if out.ParkKept || out.Stage != Reviewed {
+		t.Fatalf("outcome %+v: want ParkKept false and Stage 060", out)
+	}
+}
+
+// A caller that wants no stage at all still clears a park placed after its
+// hint: the hive's close paths clear the stage labels just before they close
+// an issue, and no later pass would take the label off a closed issue
+// (hivecommons/hive#26577 keeps this).
+func TestEnforceClearsDecisionParkWhenNoStageIsWanted(t *testing.T) {
+	f := &fakeLabeler{truth: []string{"bug", IssueNeedsDecision.Label()}}
+	out, err := Enforce(context.Background(), f, IssueItem, "acme", "widgets", 26029, []string{"bug", Actionable.Label()}, Desired{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.removed, []string{IssueNeedsDecision.Label()}) || len(f.added) != 0 {
+		t.Fatalf("removed %v added %v, want 045 removed and nothing added", f.removed, f.added)
+	}
+	if out.ParkKept || out.Stage != None {
+		t.Fatalf("outcome %+v: want ParkKept false and Stage none", out)
+	}
+}
