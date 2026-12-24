@@ -160,7 +160,7 @@ const MAX_INTERNAL_BODY_BYTES = 64 * 1024;
 // and ends with the packfile. Only the command list is inspected; it is a few
 // hundred bytes even for a wide push, and anything past the flush packet is
 // packfile bytes the broker forwards without reading.
-const MAX_PUSH_COMMAND_BYTES = 64 * 1024;
+const MAX_RELAY_PUSH_LIST_BYTES = 64 * 1024;
 const MAX_PUSH_COMMANDS = 64;
 // The exact routes of the relay task hand-off. Like every other route table
 // here the paths are family-stripped — what follows the /relay family prefix
@@ -496,7 +496,7 @@ function parsePushCommands(buf) {
 
 // readPushCommands reads the head of a git-receive-pack request stream: the
 // bytes up to and including the command list's flush packet, bounded by
-// MAX_PUSH_COMMAND_BYTES. The stream is paused at whatever boundary was
+// MAX_RELAY_PUSH_LIST_BYTES. The stream is paused at whatever boundary was
 // reached, so the caller can forward the remainder plus any bytes read past
 // the flush without re-reading; `buffered` is everything consumed so far
 // (which may include packfile bytes that arrived in the same chunk as the
@@ -519,7 +519,7 @@ function readPushCommands(req) {
       const buf = Buffer.concat(chunks);
       const parsed = parsePushCommands(buf);
       if (!parsed.incomplete) finish({ ...parsed, buffered: buf });
-      else if (size > MAX_PUSH_COMMAND_BYTES) {
+      else if (size > MAX_RELAY_PUSH_LIST_BYTES) {
         finish({ ok: false, reason: 'the push command list is too large' });
       }
     };

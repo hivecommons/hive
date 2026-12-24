@@ -11903,6 +11903,20 @@ async function declareRemoteTaskScope(task) {
   });
 }
 
+// redeclareRemoteTaskScope re-sends the declaration for the run in flight (a
+// refreshed token, or the keepalive that heals a broker restart). Fenced like
+// the assignment-time declaration: only while that run is still the live one,
+// and if the run ended while the POST was in flight the scope is cleared again
+// so a late declaration can never outlive the task on the broker.
+function redeclareRemoteTaskScope(run) {
+  if (remoteRun !== run) return;
+  declareRemoteTaskScope(run.task).then(() => {
+    if (remoteRun !== run) clearRemoteTaskScope();
+  }, (e) => {
+    console.error(`Could not update the broker task scope: ${e.message}`);
+  });
+}
+
 // clearRemoteTaskScope drops the declaration when the task ends, so the
 // broker's write allowlist and the credential it injects never outlive the
 // assignment (the same fence dropTaskCredential keeps for the token cache).
@@ -11955,7 +11969,11 @@ function clearStaleRemoteTaskScope() {
 // keeps it fresh (the entrypoint's knowledge sync writes $HOME/agent.md
 // here); each claim carries the current text and the task pod writes it where
 // its CLI reads it. Capped so a pathological export cannot bloat every claim.
-const REMOTE_KNOWLEDGE_MAX_BYTES = 2 * 1024 * 1024;
+const REMOTE_KNOWLEDGE_MAX_BYTES = 2 * 1024 * 1024; // mirrored by MAX_KNOWLEDGE_BYTES in bin/clanker-relay-task.js
+const REMOTE_SCOPE_KEEPALIVE_MS = 30 * 1000;
+// A result body may exceed the output cap by this much (the runner stays under
+// it with its own, smaller RESULT_OVERHEAD_BYTES in bin/clanker-relay-task.js).
+const REMOTE_RESULT_OVERHEAD_BYTES = 1024 * 1024;
 function remoteTaskKnowledge() {
   try {
     const text = fs.readFileSync(path.join(process.env.HOME || '', 'agent.md'), 'utf8');
@@ -11965,6 +11983,21 @@ function remoteTaskKnowledge() {
   }
 }
 
+// REMOTE_TASK_PROMPT_NOTE tells the agent in the task pod what the hub prompt
+// cannot know: gh has no login here, so its fork / pr create / api calls fail.
+// The broker serves git over the rewritten github.com remote and the GitHub
+// REST API (writes included, limited to this task's repositories) at
+// $HIVE_CLANKER_GITHUB_API; the broker supplies the credential.
+const REMOTE_TASK_PROMPT_NOTE = [
+  'Credential broker mode (this overrides any instruction above about gh):',
+  '- This pod holds no GitHub credential and gh has no login: do not run gh auth, and do not use gh repo fork, gh pr create or gh api; they fail here.',
+  '- git clone, fetch and push to https://github.com/<owner>/<repo> work unchanged; the broker authenticates them. Push your branch to the task repository itself (no fork is needed or possible).',
+  '- Open or update the pull request, and comment, with the GitHub REST API through the broker:',
+  '    curl -sS -X POST "$HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo>/pulls" -H "Content-Type: application/json" -d \'{"title":"...","head":"<branch>","base":"<default branch>","body":"..."}\'',
+  '  Reads are the same URLs with GET (for example $HIVE_CLANKER_GITHUB_API/user for the contributor login). Do not send an Authorization header.',
+  '- Every other host is refused by design.',
+].join('\n');
+
 // remoteTaskBundle is what a task pod may ask for, and all it gets: the task's
 // identity, the prompt and CLI command the relay built (the argv is the
 // relay's own — the task pod executes it, it does not choose it), the
@@ -11972,11 +12005,10 @@ function remoteTaskKnowledge() {
 // and the knowledge text. No token of any kind is in here; the task pod's
 // GitHub and model calls go through the broker, which holds them.
 function remoteTaskBundle(task, built, prompt) {
-  const env = {};
-  if (task) {
-    env.HIVE_CONTRIBUTOR_FOOTER_MODE = 'environment';
-    env.HIVE_PLAIN_TEXT_AGENT_FOOTER = task.plain_text_agent_footer === true ? 'true' : 'false';
-  }
+  const env = {
+    HIVE_CONTRIBUTOR_FOOTER_MODE: 'environment',
+    HIVE_PLAIN_TEXT_AGENT_FOOTER: task.plain_text_agent_footer === true ? 'true' : 'false',
+  };
   if (BACKEND === 'openhands' && MODEL && !process.env.LLM_MODEL) env.LLM_MODEL = MODEL;
   // The task pod's HOME is a fresh emptyDir with no git config, so without an
   // identity its first commit fails ("Author identity unknown") and the agent
@@ -11997,7 +12029,7 @@ function remoteTaskBundle(task, built, prompt) {
     repo: task.repo,
     number: task.number,
     title: task.title,
-    prompt,
+    prompt: `${prompt}\n\n${REMOTE_TASK_PROMPT_NOTE}`,
     command: { bin: built.bin, args: built.args },
     stdin: built.input || '',
     timeout_ms: HEADLESS_TASK_TIMEOUT_MS,
@@ -12077,7 +12109,7 @@ function startRemoteTaskAPI() {
         }
         if (route === 'POST /task/result') {
           let oversize = false;
-          const body = await readJsonBody(req, HEADLESS_MAX_OUTPUT_BYTES + (1024 * 1024)).catch((e) => {
+          const body = await readJsonBody(req, HEADLESS_MAX_OUTPUT_BYTES + REMOTE_RESULT_OVERHEAD_BYTES).catch((e) => {
             if (!e.tooLarge) throw e;
             oversize = true;
             return null;
@@ -12087,7 +12119,7 @@ function startRemoteTaskAPI() {
             // stops; 413 tells it to resend a smaller body, and limit_bytes
             // names the read limit to fit under (the cap can shrink after
             // the claim, e.g. a relay restarted with a smaller env).
-            sendJson(res, 413, { error: 'result body too large', limit_bytes: HEADLESS_MAX_OUTPUT_BYTES + (1024 * 1024) });
+            sendJson(res, 413, { error: 'result body too large', limit_bytes: HEADLESS_MAX_OUTPUT_BYTES + REMOTE_RESULT_OVERHEAD_BYTES });
             return;
           }
           const run = remoteRun;
@@ -12191,6 +12223,15 @@ function startRemoteHeadlessRun(task, built, prompt, hooks) {
   declareRemoteTaskScope(task).then(() => {
     if (remoteRun !== run) return; // the task ended while the declaration was in flight
     run.ready = true;
+    // The broker keeps the scope in memory only: a broker container restart
+    // mid-task would drop it, and nothing else re-declares. Re-send it on a
+    // timer while this run is live (idempotent overwrite); the timer ends
+    // itself with the run.
+    const keepalive = setInterval(() => {
+      if (remoteRun !== run) { clearInterval(keepalive); return; }
+      redeclareRemoteTaskScope(run);
+    }, REMOTE_SCOPE_KEEPALIVE_MS);
+    if (keepalive.unref) keepalive.unref();
     startRemoteTaskAPI().then(() => {
       console.log(`Remote: task ${task.task_id} queued for a task pod (${built.bin} one-shot, ${task.repo}#${task.number})`);
     }, (e) => {
@@ -19316,10 +19357,8 @@ function handleMessage(data, hub) {
         // task pod's GitHub calls, so a renewed token must reach the broker
         // the moment this process has it — the task pod's next push or PR
         // call carries the new credential, not the expired one.
-        if (REMOTE_TASKS) {
-          declareRemoteTaskScope(currentTask).catch((e) => {
-            console.error(`Could not update the broker task scope with the refreshed credential: ${e.message}`);
-          });
+        if (REMOTE_TASKS && remoteRun && remoteRun.task === currentTask) {
+          redeclareRemoteTaskScope(remoteRun);
         }
         tokenExpiresAt = msg.token_expires_at ? new Date(msg.token_expires_at).getTime() : null;
         // A delivered credential resolves any earlier renewal failure, and

@@ -28212,6 +28212,8 @@ test('remote-task mode: the backstop covers the task pod\'s preparation before i
     const task = { task_id: 'rm-wd', task_gen: 1, kind: 'issue', repo: 'org/repo', number: 15, title: 'slow prep', prompt: 'do the thing' };
     const bundle = relay.remoteTaskBundle(task, { bin: 'fake-claude', args: [] }, 'do the thing');
     assert.strictEqual(bundle.timeout_ms, 90 * 60 * 1000, 'the bundle carries the deadline the pod enforces from spawn');
+    assert.ok(bundle.prompt.startsWith('do the thing') && bundle.prompt.includes('$HIVE_CLANKER_GITHUB_API'),
+      'the prompt carries the broker note: gh has no login in the task pod');
     const prepBudget = (10 + 10) * 60 * 1000; // the pod's clone + toolchain ceilings
     const deliveryGrace = 10 * 60 * 1000;     // REMOTE_RESULT_GRACE_MS
     assert.ok(relay.remoteWatchdogDelayMs() >= bundle.timeout_ms + prepBudget + deliveryGrace,

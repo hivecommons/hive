@@ -37,12 +37,14 @@ const STATUS_FILE = process.env.HIVE_HEADLESS_STATUS_FILE || '/tmp/clanker-relay
 const POLL_MS = positiveInt('HIVE_CLANKER_TASK_POLL_MS', 5000);
 const CANCEL_POLL_MS = positiveInt('HIVE_CLANKER_TASK_CANCEL_POLL_MS', 10000);
 const MAX_OUTPUT_BYTES = positiveInt('HIVE_RELAY_MAX_OUTPUT_BYTES', 16 * 1024 * 1024);
-// The relay reads a result body under its output cap + 1MiB; stay inside it.
+// The relay reads a result body under its output cap + 1MiB (REMOTE_RESULT_OVERHEAD_BYTES in
+// bin/contributor-relay.js); stay inside it.
 const RESULT_OVERHEAD_BYTES = 512 * 1024;
 const RESULT_RETRIES = 5;
 const RESULT_RETRY_MS = 2000;
 const CLONE_TIMEOUT_MS = 10 * 60 * 1000;
 const TOOLCHAIN_TIMEOUT_MS = 10 * 60 * 1000;
+// Mirrors REMOTE_KNOWLEDGE_MAX_BYTES in bin/contributor-relay.js (sender side); keep them equal.
 const MAX_KNOWLEDGE_BYTES = 2 * 1024 * 1024;
 // The workspace layout every task prompt names: $HIVE_WORKSPACE_DIR/<owner>/<name>.
 const REPO_SHAPE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -418,8 +420,7 @@ async function main() {
       continue;
     }
     idleBackoffMs = POLL_MS;
-    if (res.status === 204 || (res.status === 200 && !validBundle(res.body))) {
-      if (res.status !== 204) log(`claim answer was ${res.status} with no usable task`);
+    if (res.status === 204) {
       writeStatus('waiting');
       await sleep(POLL_MS);
       continue;
@@ -429,12 +430,17 @@ async function main() {
       await sleep(POLL_MS);
       continue;
     }
+    // A 200 is a claim: the relay has already marked the run claimed, so an
+    // unusable bundle must be reported as a spawn failure (runOne does that)
+    // rather than polled past, which would leave the task to the relay's
+    // watchdog.
+    const claimed = res.body && typeof res.body === 'object' ? res.body : {};
     try {
-      await runOne(res.body);
+      await runOne(claimed);
     } catch (e) {
       // runOne reports its own failures; this is a bug guard, not a path.
-      log(`task ${res.body.task_id} run raised: ${e.message}`);
-      writeStatus('failed', { task_id: res.body.task_id, result: 'failed', reason: e.message });
+      log(`task ${claimed.task_id} run raised: ${e.message}`);
+      writeStatus('failed', { task_id: claimed.task_id, result: 'failed', reason: e.message });
     }
   }
   log('stopped; exiting');
