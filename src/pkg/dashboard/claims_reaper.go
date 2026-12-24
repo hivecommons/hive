@@ -130,9 +130,6 @@ type claimAbsenceRecord struct {
 type claimLivenessReaperState struct {
 	reaperMu     sync.Mutex
 	absentClaims map[string]claimAbsenceRecord
-	// workSeen is when each holder's claim last showed work on the forge, and
-	// workRead when the forge was last asked (claims_work_seen.go).
-	workSeen, workRead map[string]time.Time
 	// gate is the last gate/scope description the reaper logged, so the
 	// operator sees a disabled reaper (or a missing agent liveness source)
 	// once per state instead of never or every 30 seconds.

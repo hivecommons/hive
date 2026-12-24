@@ -121,7 +121,8 @@ type ownerUnclaimCacheEntry struct {
 //     assignee assigned themself, which is that person claiming: the owner's
 //     sessions and the owner's relays share one login, so a self-assignment
 //     binds a relay under that login too, for humanSelfAssignmentTTL
-//     (hivecommons/hive#26367));
+//     (hivecommons/hive#26367). An author assigning themself while filing
+//     the issue is not a claim at all);
 //   - a `/claim` (or plain "Claimed...") comment from an OWNER, MEMBER or
 //     COLLABORATOR, not later withdrawn by `/unclaim`;
 //   - `hive/claimed-by-human` applied by hand rather than by the hive.
@@ -413,7 +414,7 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		} else if strings.EqualFold(ev.actor, holder) {
 			continue
 		}
-		if filingAssignment(issue, login, ev) {
+		if assignedWhileFiling(issue, login, ev) {
 			continue
 		}
 		ok, err := c.isMaintainerLogin(ctx, owner, name, ev.actor)
@@ -445,19 +446,19 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 	return HumanClaim{}, nil
 }
 
-// filingAssignmentWindow is how soon after filing an author's assignment of
-// themself is part of the filing. An agent that files under a person's login
-// assigns the issue seconds to three minutes later.
-const filingAssignmentWindow = 10 * time.Minute
+// filingAssignWindow is how soon after an issue is filed its author's
+// self-assignment still counts as part of filing it.
+const filingAssignWindow = time.Minute
 
-// filingAssignment reports an author who assigned the issue to themself while
-// filing it. That says whose issue it is, not that they started: such issues sat
-// Claimed for ten hours with nobody on them (hivecommons/hive#26482, #26501,
-// #26502). A later assignment, a `/claim` comment or a hand-applied
-// `hive/claimed-by-human` still claims it.
-func filingAssignment(issue *gh.Issue, login string, ev claimEvent) bool {
-	author, filed := issue.GetUser().GetLogin(), issue.GetCreatedAt().Time
-	return strings.EqualFold(login, author) && strings.EqualFold(ev.actor, author) && !filed.IsZero() && !ev.at.IsZero() && ev.at.Sub(filed) <= filingAssignmentWindow
+// assignedWhileFiling reports whether the author assigned the issue to
+// themself while filing it. Filing is not claiming (hivecommons/hive#26654),
+// and the assignment stays on the issue, so it never counts later either.
+func assignedWhileFiling(issue *gh.Issue, assignee string, ev claimEvent) bool {
+	author := strings.TrimSpace(issue.GetUser().GetLogin())
+	filed := issue.GetCreatedAt().Time
+	return author != "" && !filed.IsZero() && !ev.at.IsZero() &&
+		strings.EqualFold(assignee, author) && strings.EqualFold(ev.actor, author) &&
+		ev.at.Sub(filed) <= filingAssignWindow
 }
 
 // labelsAsApp reports whether the hive writes its labels under an App

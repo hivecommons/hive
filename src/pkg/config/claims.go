@@ -52,7 +52,8 @@ type ClaimsConfig struct {
 	// connection is live, its current task IS the item, the lease keeps
 	// renewing on task_progress — while NOTHING on the item shows work: no
 	// pull request behind the claim, no open pull request by the holder
-	// covering the issue. A relay that parks an issue for hours of empty
+	// covering the issue, and no recent comment or commit by the holder on
+	// it (hivecommons/hive#26654). A relay that parks an issue for hours of empty
 	// progress pings keeps every other producer off it, which is the
 	// failure this window bounds (hivecommons/hive#26491: a scanner
 	// worker's claim on an alert issue was renewed for 20 hours with no
@@ -60,8 +61,9 @@ type ClaimsConfig struct {
 	// and the item enters the reclaim cooldown for that holder, exactly as
 	// for a task the wedged-task backstop reclaimed. The clock runs from
 	// the claim's ClaimedAt, which a renewal does not move, so pinging
-	// cannot reset it; evidence (a pull request) lifts the rule for good.
-	// 0 → DefaultClaimNoEvidenceRelease (2h); negative turns the rule off.
+	// cannot reset it; a comment or commit by the holder on the issue
+	// restarts it and a pull request lifts the rule for good.
+	// 0 → DefaultClaimNoEvidenceRelease (30m); negative turns the rule off.
 	NoEvidenceReleaseS int `yaml:"no_evidence_release_s,omitempty" json:"no_evidence_release_s,omitempty"`
 	// Comment posts claim / takeover / release comments on the GitHub issue.
 	// Nil defaults to on when claims are enabled.
@@ -144,23 +146,16 @@ const DefaultContributorGrace = 15 * time.Minute
 // outlast the relay's reconnect backoff (1s–60s) plus dial, TLS, auth and the
 // lease resume, with margin for one blip inside another, so a reconnect can
 // never race a release that was decided while the socket was down. It is
-// deliberately far shorter than the 30-minute contributor claim/lease TTL:
+// deliberately far shorter than the 15-minute contributor claim/lease TTL:
 // the whole point is to free an issue long before an abandoned claim lapses,
 // while still never touching a holder that is merely reconnecting.
 const DefaultClaimLivenessGrace = 5 * time.Minute
 
 // DefaultClaimNoEvidenceRelease is the no_evidence_release_s default: thirty
-// minutes. Claimed is a short state: a claim means a worker is on the issue now,
-// and with many workers waiting an issue is better offered to the next one than
-// kept for one that shows nothing. A pull request, a referencing commit or a
-// comment by the holder counts as work and starts the window over. An operator
-// whose workers need longer before the first of those raises it.
+// minutes without a pull request, commit or comment on the issue
+// (hivecommons/hive#26654). An operator whose relays legitimately run longer
+// before their first sign of work raises it.
 const DefaultClaimNoEvidenceRelease = 30 * time.Minute
-
-// ClaimNoHeartbeatRelease ends a claim sooner when the worker's session is
-// connected but has sent no progress for the task: a relay reports every two
-// minutes, so this is several missed reports in a row.
-const ClaimNoHeartbeatRelease = 15 * time.Minute
 
 // EffectiveNoEvidenceRelease returns no_evidence_release_s with the default
 // applied; 0 means the rule is off.

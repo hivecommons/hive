@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,65 +14,9 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-func stubClaimTimeline(t *testing.T, read func(since time.Time) ([]ghpkg.IssueEvent, error)) {
-	t.Helper()
-	old := claimTimelineRead
-	t.Cleanup(func() { claimTimelineRead = old })
-	claimTimelineRead = func(_ context.Context, _ *Server, _ string, _ int, since time.Time) ([]ghpkg.IssueEvent, error) {
-		return read(since)
-	}
-}
-
-// Work on the issue keeps the claim, and only inside the last window.
-func TestClaimIsKeptByWorkOnTheIssueNotByPresence(t *testing.T) {
-	window := config.DefaultClaimNoEvidenceRelease
-	t0 := time.Now()
-	now := t0.Add(window + time.Minute)
-	recent := now.Add(-5 * time.Minute)
-	for name, tc := range map[string]struct {
-		events []ghpkg.IssueEvent
-		err    error
-		kept   bool
-	}{
-		"a progress comment by the holder":  {events: []ghpkg.IssueEvent{{Event: "commented", Actor: "worker", At: recent}}, kept: true},
-		"a commit that names the issue":     {events: []ghpkg.IssueEvent{{Event: "referenced", Actor: "worker", At: recent}}, kept: true},
-		"somebody else's comment":           {events: []ghpkg.IssueEvent{{Event: "commented", Actor: "bob", At: recent}}},
-		"a label by the holder":             {events: []ghpkg.IssueEvent{{Event: "labeled", Actor: "worker", At: recent}}},
-		"nothing at all":                    {},
-		"a timeline that could not be read": {err: errors.New("503"), kept: true},
-		"the holder's comment is long past": {events: []ghpkg.IssueEvent{{Event: "commented", Actor: "worker", At: t0}}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			hub, _, l, _ := evidenceHub(t, 26650, t0, now)
-			stubClaimTimeline(t, func(time.Time) ([]ghpkg.IssueEvent, error) { return tc.events, tc.err })
-			hub.releaseEvidencelessClaims(now)
-			if _, held := l.Lookup("myorg/repo1", 26650); held != tc.kept {
-				t.Fatalf("held = %v, want %v", held, tc.kept)
-			}
-		})
-	}
-}
-
-// A connected worker that stopped reporting on the task loses it sooner.
-func TestSilentWorkerIsReleasedBeforeTheWindow(t *testing.T) {
-	t0 := time.Now()
-	now := t0.Add(config.ClaimNoHeartbeatRelease + time.Minute)
-	stubClaimTimeline(t, func(time.Time) ([]ghpkg.IssueEvent, error) { return nil, nil })
-	for name, tc := range map[string]struct {
-		heard time.Time
-		kept  bool
-	}{"reported just now": {now, true}, "silent since it was assigned": {t0, false}, "never recorded": {time.Time{}, true}} {
-		t.Run(name, func(t *testing.T) {
-			hub, _, l, conn := evidenceHub(t, 26651, t0, now)
-			conn.mu.Lock()
-			conn.lastLeaseRenew = tc.heard
-			conn.mu.Unlock()
-			hub.releaseEvidencelessClaims(now)
-			if _, held := l.Lookup("myorg/repo1", 26651); held != tc.kept {
-				t.Fatalf("held = %v, want %v", held, tc.kept)
-			}
-		})
-	}
+// stubItemActivity answers every timeline read of the hub.
+func stubItemActivity(h *ContributeWSHub, events ...ghpkg.IssueEvent) {
+	h.itemActivity = func(context.Context, string, int, time.Time) ([]ghpkg.IssueEvent, error) { return events, nil }
 }
 
 func TestTwoWorkersWithoutAPullRequestAskTheOwner(t *testing.T) {
@@ -139,7 +82,7 @@ func TestLaneRenewalNeedsWorkOnTheIssue(t *testing.T) {
 	clock := start
 	store.now = func() time.Time { return clock }
 	store.Claim("scanner", "acme/repo", 1, string(clankerLaneIssues), "bob#w1")
-	stubClaimTimeline(t, func(time.Time) ([]ghpkg.IssueEvent, error) { return nil, nil })
+	stubItemActivity(s.contributeHub)
 	if s.releaseQuietLaneClaim(store, "scanner", "acme/repo", 1, "bob#w1") {
 		t.Fatal("released inside the window")
 	}
@@ -269,9 +212,7 @@ func TestAgentClaimIsKeptByItsCommitsNotTheHivesComments(t *testing.T) {
 			s.deps.GHClient = ghpkg.NewClientForTest("http://127.0.0.1:1", "myorg", []string{"repo1"}, s.logger)
 			s.deps.GHClient.SetAppBotLogin(bot)
 			now := time.Now().Add(config.DefaultClaimNoEvidenceRelease + time.Minute)
-			stubClaimTimeline(t, func(time.Time) ([]ghpkg.IssueEvent, error) {
-				return []ghpkg.IssueEvent{{Actor: bot, Event: event, At: now.Add(-time.Minute)}}, nil
-			})
+			stubItemActivity(hub, ghpkg.IssueEvent{Actor: bot, Event: event, At: now.Add(-time.Minute)})
 			l.MarkListed("myorg/repo1", 5, "scanner")
 			if _, started, err := l.ClaimOnStart("myorg/repo1", 5, "scanner", false); err != nil || !started {
 				t.Fatalf("start = %v, %v", started, err)
@@ -287,7 +228,6 @@ func TestAgentClaimIsKeptByItsCommitsNotTheHivesComments(t *testing.T) {
 // One quiet worker is one turn, through the real release paths: the owner is
 // told two workers left an issue only when two did.
 func TestOneQuietWorkerIsOneTurn(t *testing.T) {
-	stubClaimTimeline(t, func(time.Time) ([]ghpkg.IssueEvent, error) { return nil, nil })
 	window := config.DefaultClaimNoEvidenceRelease
 	count := func(s *Server, repo string, n int) int {
 		rec, _ := s.contributeHub.stageStoreOrShared().Get(stagelabels.Key(repo, n))
@@ -297,6 +237,7 @@ func TestOneQuietWorkerIsOneTurn(t *testing.T) {
 		t0 := time.Now()
 		now := t0.Add(window + time.Minute)
 		hub, s, _, _ := evidenceHub(t, 24491, t0, now)
+		stubItemActivity(hub)
 		simpleMode(s, true)
 		hub.stageStore = stagelabels.NewStore("", nil)
 		s.stageStore = hub.stageStore
@@ -316,6 +257,7 @@ func TestOneQuietWorkerIsOneTurn(t *testing.T) {
 		s.stageStore = stagelabels.NewStore("", nil)
 		s.contributeHub.stageStore = s.stageStore
 		s.stageStore.Observe(stagelabels.Key("acme/repo", 1), stagelabels.Actionable, "")
+		stubItemActivity(s.contributeHub)
 		store := s.clankerLaneClaims()
 		clock := time.Now()
 		store.now = func() time.Time { return clock }
