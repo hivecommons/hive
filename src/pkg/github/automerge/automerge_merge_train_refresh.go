@@ -92,7 +92,9 @@ func mergeTrainSeatRefreshMove(seat mergeTrainSeat, head string) bool {
 // ends the carry, and the member is ejected with that reason.
 func (c *Engine) mergeTrainRefreshPending(lane, owner, repo string, number int, head string) bool {
 	v, ok := c.mergeTrainVerdictFor(lane, owner, repo, number, head)
-	if !ok {
+	if !ok || (v.landable && v.readiness == mergeTrainReadinessUnknown) {
+		// A base-refresh wait is kept for the train pull request alone
+		// (mergeTrainHeadReadiness); here it is no verdict.
 		return true
 	}
 	if v.blocked || v.humanMerge {

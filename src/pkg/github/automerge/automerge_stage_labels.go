@@ -2163,7 +2163,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			forkStalled := hadPrev && prevRec.AdoptionEscalated(obs.HeadSHA) &&
 				prevRec.AdoptEscalatedReason == stagelabels.LaneReasonAdoptionStalledPrefix+adoptStallForkRehomeRefused
 			if hadPrev && !prevRec.AdoptionLive(obs.HeadSHA) && prevRec.ForkRehomeRefused(obs.HeadSHA) &&
-				(verdict.Stage == stagelabels.ReturnedToContributor || forkStalled) {
+				stageengine.ForkEscalationApplies(verdict, forkStalled) {
 				// A fork PR the hive declined to adopt waits with its author
 				// for the 072 dwell, then goes to a person - unless the hive
 				// can move it itself (escalateUnadoptableFork supersedes it).

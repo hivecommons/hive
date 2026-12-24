@@ -279,6 +279,9 @@ type clankerRoleWorkItem struct {
 	// order offers it after rework with a defect of its own
 	// (contribute.rework_base_only_last).
 	BaseOnly bool `json:"base_only,omitempty"`
+	// RebaseOnly marks a pull request that waits on a decision and is offered
+	// for its conflict alone; the title starts with the ask.
+	RebaseOnly bool `json:"rebase_only,omitempty"`
 	// residentFixer marks a row whose claimed_by is the hive's resident
 	// fixer (markResidentFixerHolders), so a relay's idle answer can name
 	// that reason apart from another worker's claim. Never serialised.
@@ -3065,6 +3068,14 @@ func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Reque
 	if s.releaseGoneClaimOnRenew(r.Context(), claims, role, repo, req.Number, holder) {
 		writeClaimResult(w, clankerLaneStatusItemGone, clankerLaneClaim{}, nil, map[string]any{
 			"role": role, "repo": repo, "number": req.Number,
+		})
+		return
+	}
+	// A renewal needs a sign of work on the issue, not only a live worker.
+	if s.releaseQuietLaneClaim(claims, role, repo, req.Number, holder) {
+		writeClaimResult(w, "not_held", clankerLaneClaim{}, nil, map[string]any{
+			"role": role, "repo": repo, "number": req.Number,
+			"reason": "this claim showed no comment, commit or pull request on the issue for " + s.contributeHub.claimNoEvidenceWindow().String() + ", so it was released to the next worker",
 		})
 		return
 	}
