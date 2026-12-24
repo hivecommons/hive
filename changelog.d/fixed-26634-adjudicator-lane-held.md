@@ -1,0 +1,1 @@
+- The adjudicator lane no longer offers a pull request that a fixer or a reviewer holds. Such a row is withheld as `in_flight`, names its holder, and does not count in `offerable_total`, so adjudicator workers stop polling for work every claim refuses (#26634).

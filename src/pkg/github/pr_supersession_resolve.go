@@ -256,7 +256,10 @@ func (c *Client) releaseDissolvedDuplicateFixPark(ctx context.Context, prRepo, o
 	if err != nil {
 		return false, err
 	}
-	keeper := duplicateFixEscalationKeeper(notice)
+	if notice == nil {
+		return false, nil
+	}
+	keeper := duplicateFixEscalationKeeper(notice.GetBody())
 	if keeper <= 0 {
 		return false, nil
 	}

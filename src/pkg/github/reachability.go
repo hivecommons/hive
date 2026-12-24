@@ -25,6 +25,7 @@ type ReachabilityClass string
 const (
 	ReachClassDNS               ReachabilityClass = "dns"
 	ReachClassConnectionRefused ReachabilityClass = "connection_refused"
+	ReachClassNoRoute           ReachabilityClass = "no_route"
 	ReachClassTimeout           ReachabilityClass = "timeout"
 	ReachClassTLS               ReachabilityClass = "tls"
 	ReachClassAuth              ReachabilityClass = "auth"

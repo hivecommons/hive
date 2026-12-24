@@ -366,6 +366,10 @@ type Options struct {
 	// policy (hivecommons/hive#15198); nil means off, so no lane probes,
 	// enqueues or withdraws a native merge queue entry.
 	NativeMergeQueue func() NativeMergeQueuePolicy
+	// TrainPullRequest returns the live auto_merge.train_pull_request.*
+	// policy (hivecommons/hive#26268); nil means off, so no lane builds,
+	// adopts, reconciles or merges a train pull request.
+	TrainPullRequest func() TrainPullRequestPolicy
 	// RebaseResolver receives the train's rebase-resolve requests for a
 	// conflicting PR; nil leaves a dirty front on its conflicting path.
 	RebaseResolver RebaseResolver
@@ -436,6 +440,8 @@ type Engine struct {
 	claimants   map[string][]*gh.PullRequest
 
 	nativeMergeQueuePolicy func() NativeMergeQueuePolicy
+	trainPullRequestPolicy func() TrainPullRequestPolicy
+	trainPRState           trainPRState
 	integrationAdmission   func(context.Context, string, *gh.PullRequest) (string, error)
 	integrationExecution   IntegrationExecutionHook
 	integrationOptions     Options
@@ -781,6 +787,7 @@ func New(transport Transport, opts Options) *Engine {
 		mergeTrainPolicy:                  mergeTrainPolicyOption(opts),
 		priorityItems:                     opts.PriorityItems,
 		nativeMergeQueuePolicy:            opts.NativeMergeQueue,
+		trainPullRequestPolicy:            opts.TrainPullRequest,
 		integrationAdmission:              opts.IntegrationAdmission,
 		integrationExecution:              opts.IntegrationExecution,
 		integrationOptions:                opts,

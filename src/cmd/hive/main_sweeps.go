@@ -1549,6 +1549,10 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 			q := cfg.AutoMerge.NativeMergeQueue
 			return automerge.NativeMergeQueuePolicy{Enabled: q.Enabled, Repos: q.RepoSet(), Bases: q.BaseSet(), SkipCurrentBaseGate: q.SkipCurrentBaseGate, ProbeTTL: q.EffectiveProbeTTL()}
 		}
+		opts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
+			t := cfg.AutoMerge.TrainPullRequest
+			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
+		}
 	}
 	return opts
 }
@@ -1726,10 +1730,13 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 }
 
 // runDuplicateFixSweepIfDue resolves same-issue duplicate open PRs
-// (hivecommons/hive#14799) at most once per duplicateFixSweepInterval: the
-// earlier green-or-pending PR stays, the later hive PR is closed as
-// duplicate-of:<keeper>, a person's later PR gets the comment only, and the
-// earlier-red-later-green case is parked for the owner. It follows the
+// (hivecommons/hive#14799, hivecommons/hive#26367) at most once per
+// duplicateFixSweepInterval: on each base line the most ready PR stays
+// (merge labels, head approval, green checks, a green mergeable fresh head,
+// the more complete diff, then the older), every other hive PR is closed as
+// duplicate-of:<keeper>, a person's PR gets the comment only, a close the
+// sweep announced but could not finish is retried, and the rare
+// keeper-red-loser-green case is parked for the owner. It follows the
 // pre-dispatch guard's switch: scanner.skip_issues_with_open_pr off turns
 // this off too, since both exist to keep one issue on one PR.
 func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {

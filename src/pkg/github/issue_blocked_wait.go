@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // What a `blocked` issue says it waits for, read for a person who asked the
@@ -103,6 +104,16 @@ func blockedWaitMarker(text string) (BlockedWait, bool) {
 	}
 	if reason, ok := ParseBlockedOwnerMarker(text); ok {
 		return BlockedWait{Event: PlainOneLine(reason, blockedEventMaxRunes)}, true
+	}
+	if reason, recheck, ok := ParseBlockedOutsideEventMarker(text); ok {
+		event := PlainOneLine(reason, blockedEventMaxRunes)
+		if event == "" {
+			event = "an outside event"
+		}
+		if !recheck.IsZero() {
+			event += " (the hive checks again on " + recheck.UTC().Format(time.DateOnly) + ")"
+		}
+		return BlockedWait{Event: event}, true
 	}
 	if name, ok := ParseBlockedArtifactMarker(text); ok {
 		return BlockedWait{Event: "the file " + PlainOneLine(name, blockedEventMaxRunes) + " is attached"}, true
