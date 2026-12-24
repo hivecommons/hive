@@ -491,8 +491,10 @@ the hand-off for the broker to forward.
   fleet needs the reviewer split or a local relay, and a fix-pr that needs a
   lent push key is never dispatched to a remote-task relay at all: those PRs
   stay queued for a relay that can push with its own login.
-- `hivectl relay pause` freezes the relay's budgets, not a CLI in another
-  pod; the task pod's own deadlines are what bound a remote turn.
+- `hivectl relay pause` cannot pause a remote turn: this relay holds no
+  local agent process (the CLI is the task pod's), so the verb fails with
+  `pause_agent_not_found` and the task keeps running — the task pod's own
+  deadlines are what bound a remote turn.
 - The relay's command audit (the transcript of what the agent ran) has no
   path here: the commands run in the task pod, and the audit shim lives
   beside the relay. The CLI's captured output is still reported in full.
