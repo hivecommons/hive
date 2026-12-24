@@ -137,6 +137,7 @@ func stageTrackerRepoGroupingHarness(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerFilterActive"),
 		jsFunc(t, html, "stageTrackerAgeMs"),
 		jsFunc(t, html, "stageTrackerMatches"),
+		stageTrackerRowFilterJS(t, html),
 		jsFunc(t, html, "stageTrackerSort"),
 		jsFunc(t, html, "stageTrackerPage"),
 		jsFunc(t, html, "stageTrackerIcon"),

@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+// stageTrackerRowFilterJS lifts what the filters read besides their own
+// predicate: the rows with their members, a row's stage and its age.
+func stageTrackerRowFilterJS(t *testing.T, html string) string {
+	t.Helper()
+	parts := []string{jsConstBlock(t, html, "STAGE_TRACKER_SIMPLE_COLUMNS")}
+	for _, name := range []string{"STAGE_TRACKER_SIMPLE_MARKERS", "STAGE_TRACKER_SIMPLE_DECISION_WORD", "STAGE_TRACKER_SIMPLE_DATE_CHARS"} {
+		parts = append(parts, jsConstLine(t, html, name))
+	}
+	for _, name := range []string{"stageTrackerSimpleState", "stageTrackerSimpleSubject", "stageTrackerSimpleAge", "stageTrackerRowStage", "stageTrackerLabelsOn", "stageTrackerRowSet"} {
+		parts = append(parts, jsFunc(t, html, name))
+	}
+	return strings.Join(parts, "\n")
+}
+
 // stageTrackerRowsPreludeJS lifts everything the pure row renderer needs
 // out of index.html; stageTrackerRowsFixtureJS is the stage table and the
 // row-inspection helpers the row tests share.
@@ -63,6 +77,7 @@ func stageTrackerRowsPreludeJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerFilterActive"),
 		jsFunc(t, html, "stageTrackerAgeMs"),
 		jsFunc(t, html, "stageTrackerMatches"),
+		stageTrackerRowFilterJS(t, html),
 		jsConstLine(t, html, "STAGE_TRACKER_FINISHER_RANK"),
 		jsFunc(t, html, "stageTrackerFinisherRank"),
 		jsFunc(t, html, "stageTrackerSort"),

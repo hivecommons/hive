@@ -471,6 +471,10 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 			c.info("contributor-lane automerge sweep skipped repo", "repo", displayRepo, "reason", skipReason)
 			continue
 		}
+		if opts.Targets == nil {
+			// prs is the whole open list only on a full pass.
+			c.settlePreparationTickets(ctx, owner, repoName, prs)
+		}
 		repoCtx := c.contextWithBranchUpdateBudget(ctx)
 		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneContributor, displayRepo, owner, repoName, prs, func(pr *gh.PullRequest) string {
