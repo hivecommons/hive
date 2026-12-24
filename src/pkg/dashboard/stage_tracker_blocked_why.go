@@ -68,17 +68,17 @@ func stageTrackerSetBlockedWhy(items []StageTrackerItem, now time.Time) {
 // stageTrackerBlockedRefs are the open issues and the pull request the row's
 // own blocked fields name.
 func stageTrackerBlockedRefs(it StageTrackerItem) []github.BlockedRef {
-	var out []github.BlockedRef
+	var out github.BlockedWait
 	if on := it.BlockedOnPR; on != nil {
-		out = append(out, github.BlockedRef{Repo: nonEmpty(on.Repo, it.Repo), Number: on.Number})
+		out.AddRef(it.Repo, github.BlockedRef{Repo: on.Repo, Number: on.Number})
 	}
 	for _, on := range it.BlockedOn {
 		repo, number, _ := strings.Cut(on, "#")
 		if n, err := strconv.Atoi(number); err == nil && n > 0 {
-			out = append(out, github.BlockedRef{Repo: nonEmpty(repo, it.Repo), Number: n})
+			out.AddRef(it.Repo, github.BlockedRef{Repo: repo, Number: n})
 		}
 	}
-	return out
+	return out.Refs
 }
 
 // stageTrackerIssueBlocked reports an issue row that waits on something: the

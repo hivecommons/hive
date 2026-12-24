@@ -257,6 +257,21 @@ func (c IssueChurn) Since(at time.Time) IssueChurn {
 	return IssueChurn{Repo: c.Repo, Issue: c.Issue, Open: after(c.Open), Merged: after(c.Merged), ClosedUnmerged: after(c.ClosedUnmerged)}
 }
 
+// WithoutPartialMerges returns the churn that still asks a person what is left,
+// in the simple workflow. A merged pull request that covered part of the issue
+// (hive/partially-addressed) is progress: it puts the rest back on offer, and
+// the worker who finds nothing left says so. Only pull requests closed without
+// merging then count. An issue without the label keeps the whole count.
+func (c IssueChurn) WithoutPartialMerges(labels []string) IssueChurn {
+	for _, l := range labels {
+		// The bare spelling of the label counts, as on the offer path.
+		if l = strings.TrimSpace(l); strings.EqualFold(l[strings.LastIndexAny(l, "/:")+1:], "partially-addressed") {
+			c.Merged = nil
+		}
+	}
+	return c
+}
+
 // NeedsHumanTriage reports whether this issue has churned enough that the next
 // attempt should go to a maintainer instead of to an agent or a contributor.
 func (c IssueChurn) NeedsHumanTriage() bool {
