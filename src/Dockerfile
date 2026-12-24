@@ -528,6 +528,18 @@ RUN attempt=1; \
 RUN npm install -g --ignore-scripts --no-fund --no-audit @openai/codex@${CODEX_VERSION} && npm cache clean --force || \
     echo "WARN: OpenAI Codex CLI install failed — skipping"
 
+# --- ccusage (pinned; report-only token-metering parallel run, #26111) ---
+# The accepted token-metering design (docs/design/token-metering-ccusage.md)
+# bundles an exact ccusage release in the image; Hive never fetches it at
+# runtime and always runs it with --offline. Hive reads it only when
+# tokens.source.mode is ccusage or hybrid, with tokens.source.ccusage.path
+# /usr/local/bin/ccusage and version equal to this pin; the default (current)
+# never runs it. --ignore-scripts: no postinstall code runs during the build.
+# Keep CCUSAGE_VERSION in step with tokens.source.ccusage.version.
+ARG CCUSAGE_VERSION=20.0.20
+RUN npm install -g --ignore-scripts --no-fund --no-audit "ccusage@${CCUSAGE_VERSION}" && npm cache clean --force || \
+    echo "WARN: ccusage install failed — skipping (parallel run reports a source failure)"
+
 # --- Layer 7: Claude Code (most frequent updates) ---
 ARG CLAUDE_CODE_VERSION=2.1.357
 # --ignore-scripts (kept, deliberately: no arbitrary postinstall runs during the
