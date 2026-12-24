@@ -10335,7 +10335,21 @@ function taskDisplay(task) {
 // lease for work that is not happening.
 function headlessProgressTick(task) {
   if (!currentTask || currentTask.task_id !== task.task_id || currentTask.task_gen !== task.task_gen) return;
-  if (!headlessChild || headlessChild.killed) return;
+  if (REMOTE_TASKS) {
+    // Remote-task mode has no local child for the guard below to point at —
+    // headlessChild is only ever assigned on the local spawn path — so without
+    // this branch every tick returned early, the hub heard exactly one
+    // task_progress at dispatch, and reclaimExpiredLeases took the task back
+    // at wsTaskTimeout (30min), booking a live run as wedged hours inside the
+    // HEADLESS_TASK_TIMEOUT_MS ceiling this mode itself enforces through the
+    // task pod (#26330, hivecommons/hive#26382 review). The live hand-off IS
+    // the work: remoteRun holds it from dispatch until the pod's result POST
+    // (or the run's cancellation), and every remote end path clears this
+    // interval through the run's dispose, so the guard below stays a no-op
+    // once the hand-off is gone.
+    if (!remoteRun || remoteRun.taskId !== String(task.task_id) ||
+        String(remoteRun.task.task_gen) !== String(task.task_gen)) return;
+  } else if (!headlessChild || headlessChild.killed) return;
   // hivecommons/hive#24535: a paused task's child is frozen; the hub holds its
   // lease on task_paused, as progressTick() leaves it for an interactive one.
   if (pausedTaskIsCurrent()) return;
@@ -11905,13 +11919,22 @@ async function declareRemoteTaskScope(task) {
 
 // redeclareRemoteTaskScope re-sends the declaration for the run in flight (a
 // refreshed token, or the keepalive that heals a broker restart). Fenced like
-// the assignment-time declaration: only while that run is still the live one,
-// and if the run ended while the POST was in flight the scope is cleared again
-// so a late declaration can never outlive the task on the broker.
+// the assignment-time declaration: only while that run is still the live one.
+// When the response returns past a task transition, what happens next is
+// decided by who holds the slot THEN, not by this response: a successor's
+// declaration was sent after this one, so the broker holds it (or is about
+// to), and an unconditional DELETE here could land after it and wipe the live
+// task's scope — 503s on the new task pod's /github and /git routes until its
+// own 30-second keepalive re-declared (hivecommons/hive#26382 review).
+// Re-declaring the successor instead is idempotent when its scope is already
+// live and is the heal when this late landing means the broker holds OUR
+// stale scope; only an empty slot needs the clear, which is how a late
+// declaration can never outlive its task on the broker.
 function redeclareRemoteTaskScope(run) {
   if (remoteRun !== run) return;
   declareRemoteTaskScope(run.task).then(() => {
-    if (remoteRun !== run) clearRemoteTaskScope();
+    if (remoteRun && remoteRun !== run) redeclareRemoteTaskScope(remoteRun);
+    else if (!remoteRun) clearRemoteTaskScope();
   }, (e) => {
     console.error(`Could not update the broker task scope: ${e.message}`);
   });

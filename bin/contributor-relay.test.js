@@ -28364,6 +28364,136 @@ test('remote-task mode: the task pod\'s prompt note names the task\'s real push 
     }
   } finally { teardown(relay); }
 });
+
+test('remote-task mode: a live hand-off renews the hub progress lease the way a live child does', async () => {
+  // The hub renews a task's lease only on assignment and task_progress, and
+  // reclaimExpiredLeases takes it back at wsTaskTimeout (30min). The local
+  // path's tick renewed it while its child lived (#7778); the remote path has
+  // no child — headlessChild is only ever assigned on the local spawn path —
+  // so the tick returned early and every remote task that legitimately ran
+  // past 30 minutes was reclaimed as wedged, hours inside the
+  // HEADLESS_TASK_TIMEOUT_MS ceiling this mode itself enforces through the
+  // task pod (hivecommons/hive#26382 review).
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  try {
+    const { hub, sent } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-lease', task_gen: 6, kind: 'issue',
+      repo: 'org/repo', number: 16, title: 'long remote work', prompt: 'fix the thing', github_token: 'ghs_lease' }), hub);
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claim.status, 200);
+    const task = relay.getCurrentTask();
+    const frames = () => sent.filter(m => m.type === 'task_progress' && m.task_id === 'rm-lease' && m.status === 'working');
+    assert.ok(frames().length >= 1, 'the dispatch itself reports one progress frame');
+    relay.headlessProgressTick(task);
+    assert.strictEqual(frames().length, 2,
+      'a live hand-off must renew the hub lease on every tick, with no local child to point at');
+    // The hand-off ends: no lease renewal past its result, exactly as no tick
+    // renews a lease for a child that has exited.
+    const result = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-lease', task_gen: 6, code: 0, signal: null, timed_out: false,
+      output: 'did the long work\nHIVE_VERDICT: complete — outlived the lease window\n',
+    });
+    assert.strictEqual(result.status, 200);
+    await splitWaitFor(() => sent.some(m => m.type === 'task_complete' && m.task_id === 'rm-lease'), 'task_complete');
+    relay.headlessProgressTick(task);
+    assert.strictEqual(frames().length, 2, 'a tick after the hand-off ended must not renew the lease');
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: a late keepalive response cannot wipe the next task\'s scope', async () => {
+  // A keepalive re-declaration whose response returns after the task
+  // transitioned used to fence-clear unconditionally: the DELETE could land
+  // after the NEXT task's declaration and wipe it, 503ing the new task pod's
+  // /github and /git routes until its own 30-second keepalive re-declared
+  // (hivecommons/hive#26382 review). A successor in the slot is re-declared
+  // instead — idempotent when its scope is already live, the heal when the
+  // late landing left the broker holding the dead task's scope — and only an
+  // empty slot is cleared.
+  const http = require('http');
+  const seen = [];
+  const held = [];
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      const body = text ? JSON.parse(text) : null;
+      seen.push({ method: req.method, path: req.url, body });
+      // A re-declaration the test stalls: the broker has processed it, the
+      // relay has not heard back.
+      if (req.method === 'POST' && body && body.github_token === 'ghs_held') {
+        held.push(res);
+        return;
+      }
+      const out = '{"ok":true}';
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': out.length });
+      res.end(out);
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const brokerUrl = `http://127.0.0.1:${server.address().port}`;
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(brokerUrl) });
+  const release = () => {
+    for (const res of held.splice(0)) {
+      try { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); } catch (_) {}
+    }
+  };
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  const deletes = () => seen.filter(s => s.method === 'DELETE' && s.path === '/internal/task').length;
+  try {
+    const { hub } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-race-a', task_gen: 1, kind: 'issue',
+      repo: 'org/repo', number: 17, title: 'first task', prompt: 'fix the thing', github_token: 'ghs_race_a' }), hub);
+    await splitWaitFor(() => seen.some(s => s.method === 'POST' && s.path === '/internal/task' && s.body.task_id === 'rm-race-a'), 'the first declaration');
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claim.status, 200);
+    relay.handleMessage(JSON.stringify({ type: 'token_refresh', task_id: 'rm-race-a', github_token: 'ghs_held',
+      token_expires_at: new Date(Date.now() + 3600_000).toISOString() }), hub);
+    await splitWaitFor(() => held.length === 1, 'the held re-declaration');
+    // The task ends and a successor is declared while that response is out.
+    const result = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-race-a', task_gen: 1, code: 0, signal: null, timed_out: false,
+      output: 'done\nHIVE_VERDICT: complete — first task\n',
+    });
+    assert.strictEqual(result.status, 200);
+    await splitWaitFor(() => deletes() === 1, 'the ended task\'s own scope clearing');
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-race-b', task_gen: 1, kind: 'issue',
+      repo: 'org/other', number: 18, title: 'second task', prompt: 'fix the other thing', github_token: 'ghs_race_b' }), hub);
+    const declaredB = await splitWaitFor(() => seen.find(s => s.method === 'POST' && s.path === '/internal/task' && s.body.task_id === 'rm-race-b'), 'the successor declaration');
+    const declaredBIdx = seen.indexOf(declaredB);
+    // Now the stalled response returns, past both transitions. The old
+    // unconditional fence clear would DELETE here and wipe rm-race-b's scope.
+    release();
+    await splitWaitFor(() => seen.filter(s => s.method === 'POST' && s.path === '/internal/task' && s.body.task_id === 'rm-race-b').length === 2,
+      'the successor re-declaration instead of a clearing');
+    assert.ok(!seen.some((s, i) => s.method === 'DELETE' && s.path === '/internal/task' && i > declaredBIdx),
+      `no fence-clear DELETE may land after the successor's declaration, got ${JSON.stringify(seen.map(s => `${s.method} ${s.body && s.body.task_id || ''}`))}`);
+    // The empty-slot half of the fence: the same late response with no
+    // successor in the slot must still clear, or a late landing would leave
+    // the dead task's scope live on the broker.
+    relay.handleMessage(JSON.stringify({ type: 'token_refresh', task_id: 'rm-race-b', github_token: 'ghs_held',
+      token_expires_at: new Date(Date.now() + 3600_000).toISOString() }), hub);
+    await splitWaitFor(() => held.length === 1, 'the second held re-declaration');
+    const resultB = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-race-b', task_gen: 1, code: 0, signal: null, timed_out: false,
+      output: 'done too\nHIVE_VERDICT: complete — second task\n',
+    });
+    assert.strictEqual(resultB.status, 200);
+    await splitWaitFor(() => deletes() === 2, 'the second task\'s own scope clearing');
+    release();
+    await splitWaitFor(() => deletes() === 3, 'the fence-clear for the ended task');
+  } finally {
+    console.log = log; console.error = err;
+    release();
+    teardown(relay); await new Promise((r) => server.close(r));
+  }
+});
 // ── Pull-request open permission asks (hivecommons/hive#26375) ───────────────
 //
 // A relay worker's `gh pr create` asks the hive for permission first: the
