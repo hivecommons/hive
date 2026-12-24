@@ -1967,3 +1967,20 @@ func TestDataDiskPressureLogFedKeyIdleClears(t *testing.T) {
 		t.Fatalf("TakeCleared = %+v, want the log-fed key", cleared)
 	}
 }
+
+// The sandbox clone-token mint deadline is reported by crux/agent under
+// ClassForgeUnreachable with a message containing "github host unreachable"
+// (crux/agent TestClassifySandboxFailureMintMessageStable). crux may not import
+// this package, so the allow-list half of that contract is pinned here.
+func TestForgeUnreachableKeywordMatchesSandboxMintMessage(t *testing.T) {
+	spec, ok := Classes[ClassForgeUnreachable]
+	if !ok {
+		t.Fatalf("class %q missing from the allow-list", ClassForgeUnreachable)
+	}
+	for _, kw := range spec.Keywords {
+		if kw == "github host unreachable" {
+			return
+		}
+	}
+	t.Fatalf("keywords %v lack %q", spec.Keywords, "github host unreachable")
+}
