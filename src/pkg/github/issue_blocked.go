@@ -771,7 +771,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 			if scan.owner {
 				ownerReason, owner = scan.ownerReason, true
-				outside = false
+				ok, outside = false, false
 			}
 			if scan.outside {
 				outsideReason, outside = scan.outsideReason, true
@@ -792,6 +792,13 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 				artifact = false
 			case artifact && scanned:
 				artifactLanded = artifactLinkedIn(scan.bodies, artifactName)
+			}
+			if scan.owner || scan.outside || scan.artifact != "" {
+				// The newest marker names no PR or issue, so a blocker an
+				// earlier pass read from an older one no longer holds the
+				// block; kept, it would stay the row's reason
+				// (hivecommons/hive#26816).
+				forgetBlockedOnSeen(t.repo, t.number)
 			}
 			// An outside-event block is re-triaged on its date like a
 			// recheck-after deadline (the event may have come to pass); an
@@ -897,6 +904,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 					continue
 				}
 				if ySettled {
+					c.noteBlockersClosed(ctx, t.repo, t.number, blockedOnRef{repo: prRepo, number: supersededBy})
 					if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 						res.Errors++
 						logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
@@ -947,6 +955,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 				continue
 			}
 
+			c.noteBlockersClosed(ctx, t.repo, t.number, blockedOnRef{repo: prRepo, number: prNumber})
 			if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 				res.Errors++
 				logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
@@ -1379,7 +1388,7 @@ func parseBlockedOnReason(reason string) (repo string, number int, issue bool, o
 func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarget, repo string, number int, scanned bool, res *BlockedIssueResult, logger *slog.Logger) {
 	ref := repo + "#" + strconv.Itoa(number)
 	owner, name := c.splitRepo(repo)
-	_, closed, err := c.IssueClosedAt(ctx, owner, name, number)
+	closedAt, closed, err := c.IssueClosedAt(ctx, owner, name, number)
 	if err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: tracked issue lookup failed", "repo", t.repo, "issue", t.number, "blocker", ref, "error", err)
@@ -1392,6 +1401,7 @@ func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarge
 	if blockedSuccessorRetargetIssue(ctx, c, t, repo, number, scanned, res, logger) {
 		return
 	}
+	c.noteBlockerClosedAt(t.repo, t.number, closedAt)
 	if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
@@ -1438,6 +1448,7 @@ func reconcileBlockedOnAll(ctx context.Context, c *Client, t blockedIssueTarget,
 		}
 	}
 	if len(open) == 0 {
+		c.noteBlockersClosed(ctx, t.repo, t.number, settled...)
 		if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 			res.Errors++
 			logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)

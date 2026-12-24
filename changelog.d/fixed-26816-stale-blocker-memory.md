@@ -1,0 +1,1 @@
+- An issue whose newest blocked marker waits on an owner action, an outside event or a file no longer keeps naming the pull request or issue an older marker named, and an owner-action block is no longer lifted when that old blocker closes ([#26816](https://github.com/hivecommons/hive/issues/26816)).

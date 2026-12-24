@@ -1294,6 +1294,9 @@ func TestReconcileBlockedIssuesCommentMarkerOverridesBody(t *testing.T) {
 //	#92 open native "blocked by" link (relay)    → left alone
 //	#95 blocked-on marker in a comment (open PR) → left alone; the row names the PR
 func TestSweepBlockedIssuesAsksHumanOnRelayMarkerlessBlock(t *testing.T) {
+	// The sweep remembers #95's blocker process-wide, where a shuffled run
+	// would hand it to the next test using o/r#95 (hivecommons/hive#26816).
+	t.Cleanup(func() { forgetBlockedOnSeen("o/r", 95) })
 	var mu sync.Mutex
 	var calls []string
 	gone := map[int]bool{}

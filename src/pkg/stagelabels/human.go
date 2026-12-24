@@ -294,7 +294,8 @@ type Evidence struct {
 	// nor a person's merge click can land it. Conflict is what routes the
 	// PR to its author; HeadDirty only keeps a dirty head from being
 	// called ready (060 / 090) when nothing else sent it back. A decision
-	// still owed is asked first (hivecommons/hive#14607).
+	// still owed is asked first only when no layer spelled the conflict
+	// (Conflict routes to fixing before the decide block, hivecommons/hive#26482).
 	HeadDirty bool
 	// TrustedAuthorMerges is true when the trusted-author lane admitted
 	// this head's author and its review gate does not enforce

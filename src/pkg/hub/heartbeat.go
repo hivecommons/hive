@@ -319,7 +319,14 @@ type HeartbeatPayload struct {
 	// from a spoke with no rotation manager or headroom publisher) preserves
 	// the hub's stored value. Keep in step with
 	// spoke.HeartbeatPayload.ProviderHeadroom.
-	ProviderHeadroom             []spoke.FleetProviderHeadroom   `json:"provider_headroom,omitempty"`
+	ProviderHeadroom []spoke.FleetProviderHeadroom `json:"provider_headroom,omitempty"`
+	// GitHubAppBudget is the spoke's reading of the GitHub App installation
+	// budget it spends (hivecommons/hive#26148, RFC #5691 slice 3):
+	// installation rate-limit remaining and reset from the passive
+	// core-bucket snapshot. Nil (older spokes, PAT-authed hives, no reading
+	// yet) preserves the hub's stored value. Keep in step with
+	// spoke.HeartbeatPayload.GitHubAppBudget.
+	GitHubAppBudget              *spoke.GitHubAppBudgetReport    `json:"github_app_budget,omitempty"`
 	Health                       map[string]any                  `json:"health"`
 	DashboardURL                 string                          `json:"dashboard_url"`
 	LastWriteCapableKickAt       string                          `json:"last_write_capable_kick_at,omitempty"`

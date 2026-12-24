@@ -292,6 +292,10 @@ type clankerRoleWorkItem struct {
 	// fixer (markResidentFixerHolders), so a relay's idle answer can name
 	// that reason apart from another worker's claim. Never serialised.
 	residentFixer bool
+	// reworkAsk is what the row's current head needs repaired (laneReworkAsk),
+	// for a hand-out whose recorded stage reason names only a wait. Never
+	// serialised.
+	reworkAsk string
 }
 
 // clankerRoleWorkWithheld is one lane item the hive withholds from offer and

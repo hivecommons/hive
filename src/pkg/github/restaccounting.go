@@ -213,10 +213,35 @@ func CoreRateLimitSnapshot() (remaining int, reset time.Time, ok bool) {
 	return sharedRESTAccounting().coreSnapshot()
 }
 
-// coreRateLimitEvidence is CoreRateLimitSnapshot with the window's limit and
-// the time a response last reported it, for the budget reader and the card.
+// CoreRateLimitEvidence is CoreRateLimitSnapshot with the window's limit and
+// the time a response last reported it. The heartbeat's GitHub App budget
+// block (hivecommons/hive#26148, RFC #5691 slice 3) reads it so the spoke
+// can report the installation's budget pressure without spending an API
+// call: the evidence is the passive snapshot the transport already keeps.
+func CoreRateLimitEvidence() (RateLimitEntry, bool) {
+	return coreRateLimitEvidence()
+}
+
+// coreRateLimitEvidence is the shared core of CoreRateLimitEvidence above —
+// same function, same comment; the exported wrapper exists for the
+// heartbeat's budget block. The in-package readers (the API budget reserve
+// and pacing, the client's rate-limit clock) call this one directly.
 func coreRateLimitEvidence() (RateLimitEntry, bool) {
 	return sharedRESTAccounting().coreEvidence()
+}
+
+// ResetRESTAccountingCoreForTest empties the shared core-bucket snapshot: the
+// observed windows and the limit fingerprint sameCoreBucketLocked compares
+// agent readings against. The per-caller event log is left alone. Exported
+// for tests in other packages (cmd/hive), which seed a core reading through
+// RecordRESTRequest but cannot reach the unexported store pointer to start
+// from an empty snapshot; never called in production.
+func ResetRESTAccountingCoreForTest() {
+	store := sharedRESTAccounting()
+	store.mu.Lock()
+	store.coreWindows = nil
+	store.coreLimit = 0
+	store.mu.Unlock()
 }
 
 func (s *restAccountingStore) record(ev restAccountingEvent, h http.Header, daemonCredential bool) {
