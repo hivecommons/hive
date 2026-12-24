@@ -1,7 +1,11 @@
 package tokens
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -13,6 +17,15 @@ import (
 // source next to Hive's own scanners and stores the structured delta in
 // Diagnostics. It is report-only: nothing here is merged into the collector's
 // aggregate, so totals and budget input are exactly what mode current reports.
+//
+// Both sides must read the same session trees, or the deltas measure
+// directory layout rather than parser agreement. The scanners read the shared
+// home (/data/home) plus every per-agent home beside it (#17031), while the
+// hive server process runs with its own HOME, so SetSourceDiff points the
+// ccusage binary at the scanner trees through the per-backend environment it
+// understands (CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_DATA_DIR or HOME); see
+// sourceDiffEnv for what each backend gets and where the alignment is best
+// effort.
 
 // sourceDiffInterval spaces ccusage runs. The collector scans every 30s, but a
 // ccusage run re-reads every transcript, so the report refreshes on a slower
@@ -86,9 +99,11 @@ type sourceDiffState struct {
 }
 
 // SetSourceDiff enables the report-only parallel run. A mode of current, or an
-// empty parallel_diff list, leaves it off. Unknown backends or a bad binary
-// path are an error, and the run stays off.
+// empty parallel_diff list, leaves it off. Unknown backends, a bad binary path
+// or a backend whose session trees ccusage cannot be pointed at are an error,
+// and the run stays off.
 func (c *Collector) SetSourceDiff(s SourceDiffSettings) error {
+	// "current" mirrors config.TokenSourceModeCurrent (pkg/config).
 	if s.Mode == "" || s.Mode == "current" || len(s.ParallelDiff) == 0 {
 		c.diff.mu.Lock()
 		c.diff.sources = nil
@@ -97,7 +112,11 @@ func (c *Collector) SetSourceDiff(s SourceDiffSettings) error {
 	}
 	sources := make(map[string]Source, len(s.ParallelDiff))
 	for _, b := range s.ParallelDiff {
-		src, err := NewCCUsageSource(b, s.Path, s.Version, nil)
+		env, err := c.sourceDiffEnv(b)
+		if err != nil {
+			return err
+		}
+		src, err := NewCCUsageSource(b, s.Path, s.Version, env)
 		if err != nil {
 			return err
 		}
@@ -108,6 +127,114 @@ func (c *Collector) SetSourceDiff(s SourceDiffSettings) error {
 	c.diff.sources = sources
 	c.diff.mu.Unlock()
 	return nil
+}
+
+// sourceDiffEnv builds the environment the ccusage binary runs with for
+// backend, so its side of the diff reads the same session trees Hive's own
+// scanners read instead of the hive server process's HOME. The pinned ccusage
+// release discovers a backend's transcripts through CLAUDE_CONFIG_DIR,
+// CODEX_HOME or GEMINI_DATA_DIR — each a comma-separated list of directories
+// that replaces the adapter's HOME default — or through HOME itself:
+//
+//   - claude gets every tree the claude scanner reads (the shared
+//     .claude/projects plus each per-agent tree beside it, #17031) as a
+//     CLAUDE_CONFIG_DIR list;
+//   - codex gets the per-agent CODEX_HOME directories (<root>/.codex-<agent>)
+//     the rollout scanner reads, as a CODEX_HOME list;
+//   - gemini gets every <home>/.gemini/tmp the gemini scanner reads, as a
+//     GEMINI_DATA_DIR list;
+//   - every other backend runs against the shared HOME only, best effort:
+//     ccusage's copilot adapter reads Copilot's OTEL exports rather than the
+//     session-state tree Hive scans and offers no env to point elsewhere, and
+//     the backends without a Hive scanner (goose, kilo, opencode, pi) have no
+//     current side to align with. Their deltas compare recording surfaces,
+//     not just parsers, until the stage-4 cutover decides otherwise.
+//
+// HOME always names the shared home the session trees live under, never the
+// process's own. An empty list leaves the variable unset, so ccusage keeps
+// its HOME-default discovery under that shared home.
+func (c *Collector) sourceDiffEnv(backend string) ([]string, error) {
+	env := []string{"HOME=" + c.sourceDiffHome(), "NO_COLOR=1"}
+	switch backend {
+	case sourceClaude:
+		dirs, err := claudeConfigDirs(ClaudeSessionTrees(c.claudeSessionsDir))
+		if err != nil {
+			return nil, err
+		}
+		if len(dirs) > 0 {
+			env = append(env, "CLAUDE_CONFIG_DIR="+strings.Join(dirs, ","))
+		}
+	case sourceCodex:
+		if homes := codexAgentHomes(c.codexHomesRoot); len(homes) > 0 {
+			env = append(env, "CODEX_HOME="+strings.Join(homes, ","))
+		}
+	case sourceGemini:
+		if dirs := geminiDataDirs(GeminiSessionTrees(c.geminiSessionsDir)); len(dirs) > 0 {
+			env = append(env, "GEMINI_DATA_DIR="+strings.Join(dirs, ","))
+		}
+	}
+	return env, nil
+}
+
+// sourceDiffHome is the HOME handed to the ccusage binary: the shared home
+// the session trees live under, or the deployment default /data/home when the
+// claude sessions dir is not in the <home>/.claude/projects layout.
+func (c *Collector) sourceDiffHome() string {
+	if home := SharedHomeOfDir(c.claudeSessionsDir, claudeProjectsRel); home != "" {
+		return home
+	}
+	return "/data/home"
+}
+
+// claudeConfigDirs lists the Claude config directories covering every tree
+// Hive's claude scanner reads — the shared .claude/projects plus each
+// per-agent tree beside it (#17031) — for ccusage's comma-separated
+// CLAUDE_CONFIG_DIR. ccusage accepts a config root or the projects directory
+// itself (it normalizes a trailing "projects" component to its parent), but
+// no layout it cannot express as <config-root>/projects, so a sessions dir in
+// any other shape is refused rather than silently diffed against disjoint
+// trees.
+func claudeConfigDirs(trees []SessionTree) ([]string, error) {
+	var dirs []string
+	for _, tree := range trees {
+		if filepath.Base(filepath.Clean(tree.Dir)) != "projects" {
+			return nil, fmt.Errorf("ccusage cannot follow claude sessions dir %q: CLAUDE_CONFIG_DIR reads a <home>/.claude/projects layout; point data.claude_sessions_dir at that layout or drop claude from tokens.source.ccusage.parallel_diff", tree.Dir)
+		}
+		dirs = append(dirs, tree.Dir)
+	}
+	return dirs, nil
+}
+
+// codexAgentHomes lists the per-agent CODEX_HOME directories under root
+// (<root>/.codex-<agent>) that Hive's codex scanner reads rollouts from, for
+// ccusage's comma-separated CODEX_HOME. The shared <root>/.codex stays off
+// the list: Hive's scanner does not read it (it has no owner).
+func codexAgentHomes(root string) []string {
+	if root == "" {
+		return nil
+	}
+	matches, err := filepath.Glob(filepath.Join(root, codexAgentHomePrefix+"*"))
+	if err != nil {
+		return nil
+	}
+	var homes []string
+	for _, m := range matches {
+		if info, err := os.Stat(m); err == nil && info.IsDir() {
+			homes = append(homes, m)
+		}
+	}
+	return homes
+}
+
+// geminiDataDirs lists the Gemini data directories (<home>/.gemini/tmp, where
+// the CLI writes its chat recordings) covering every tree Hive's gemini
+// scanner reads, for ccusage's comma-separated GEMINI_DATA_DIR.
+func geminiDataDirs(trees []SessionTree) []string {
+	dirs := make([]string, 0, len(trees))
+	for _, tree := range trees {
+		dirs = append(dirs, filepath.Join(tree.Dir, "tmp"))
+	}
+	return dirs
 }
 
 // SourceDiff returns the last parallel-run report, or nil when the run is off

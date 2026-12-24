@@ -2,6 +2,9 @@ package tokens
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -68,6 +71,120 @@ func TestSetSourceDiffOffForModeCurrent(t *testing.T) {
 	}
 	if err := c.SetSourceDiff(SourceDiffSettings{Mode: "hybrid", Path: "relative", Version: "1", ParallelDiff: []string{"claude"}}); err == nil {
 		t.Error("relative binary path must be refused")
+	}
+}
+
+// TestSetSourceDiffPointsCCUsageAtScannerTrees proves the ccusage side of the
+// diff reads the same session trees Hive's scanners read: the shared home plus
+// every per-agent home (#17031), through the per-backend env ccusage
+// understands, and never the hive server process's HOME.
+func TestSetSourceDiffPointsCCUsageAtScannerTrees(t *testing.T) {
+	home := t.TempDir()
+	mustDir := func(parts ...string) string {
+		dir := filepath.Join(append([]string{home}, parts...)...)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	sharedClaude := mustDir(".claude", "projects")
+	mustDir("agents", "guide", ".claude", "projects")
+	mustDir("agents", "scanner", ".claude", "projects")
+	mustDir(".copilot", "session-state")
+	mustDir("agents", "scanner", ".copilot", "session-state")
+	mustDir(".gemini")
+	mustDir("agents", "scanner", ".gemini")
+	mustDir(".codex-guide")
+	mustDir(".codex-scanner")
+
+	c := NewCollector(t.TempDir(), nil)
+	c.SetClaudeSessionsDir(sharedClaude)
+	c.SetCopilotSessionsDir(filepath.Join(home, ".copilot", "session-state"))
+	c.SetGeminiSessionsDir(filepath.Join(home, ".gemini"))
+	c.SetCodexHomesRoot(home)
+
+	err := c.SetSourceDiff(SourceDiffSettings{
+		Mode:         "hybrid",
+		Path:         "/usr/local/bin/ccusage",
+		Version:      "20.0.20",
+		ParallelDiff: []string{"claude", "copilot", "gemini", "codex"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envOf := func(backend string) []string {
+		src, ok := c.diff.sources[backend].(*ccusageSource)
+		if !ok {
+			t.Fatalf("backend %q has no ccusage source: %T", backend, c.diff.sources[backend])
+		}
+		return src.env
+	}
+	has := func(env []string, kv string) bool {
+		for _, e := range env {
+			if e == kv {
+				return true
+			}
+		}
+		return false
+	}
+	for _, backend := range []string{"claude", "copilot", "gemini", "codex"} {
+		if !has(envOf(backend), "HOME="+home) {
+			t.Errorf("%s: env %v lacks HOME=%s", backend, envOf(backend), home)
+		}
+		if !has(envOf(backend), "NO_COLOR=1") {
+			t.Errorf("%s: env %v lacks NO_COLOR=1", backend, envOf(backend))
+		}
+	}
+	wantClaude := "CLAUDE_CONFIG_DIR=" + strings.Join([]string{
+		sharedClaude,
+		filepath.Join(home, "agents", "guide", ".claude", "projects"),
+		filepath.Join(home, "agents", "scanner", ".claude", "projects"),
+	}, ",")
+	if !has(envOf("claude"), wantClaude) {
+		t.Errorf("claude env = %v, want entry %q", envOf("claude"), wantClaude)
+	}
+	wantCodex := "CODEX_HOME=" + strings.Join([]string{
+		filepath.Join(home, ".codex-guide"),
+		filepath.Join(home, ".codex-scanner"),
+	}, ",")
+	if !has(envOf("codex"), wantCodex) {
+		t.Errorf("codex env = %v, want entry %q", envOf("codex"), wantCodex)
+	}
+	wantGemini := "GEMINI_DATA_DIR=" + strings.Join([]string{
+		filepath.Join(home, ".gemini", "tmp"),
+		filepath.Join(home, "agents", "scanner", ".gemini", "tmp"),
+	}, ",")
+	if !has(envOf("gemini"), wantGemini) {
+		t.Errorf("gemini env = %v, want entry %q", envOf("gemini"), wantGemini)
+	}
+	// copilot: no env can point ccusage at the session-state trees (it reads
+	// Copilot's OTEL exports instead), so it runs against the shared HOME
+	// only — the documented best-effort case.
+	for _, e := range envOf("copilot") {
+		if strings.Contains(e, "CLAUDE_CONFIG_DIR") || strings.Contains(e, "CODEX_HOME") || strings.Contains(e, "GEMINI_DATA_DIR") {
+			t.Errorf("copilot env unexpectedly carries %q", e)
+		}
+	}
+}
+
+// TestSetSourceDiffRefusesUnalignableClaudeLayout proves a claude sessions dir
+// ccusage cannot express (not a <home>/.claude/projects shape) is refused
+// rather than silently diffed against disjoint trees.
+func TestSetSourceDiffRefusesUnalignableClaudeLayout(t *testing.T) {
+	c := NewCollector(t.TempDir(), nil)
+	c.SetClaudeSessionsDir(filepath.Join(t.TempDir(), "sessions"))
+	err := c.SetSourceDiff(SourceDiffSettings{
+		Mode:         "hybrid",
+		Path:         "/usr/local/bin/ccusage",
+		Version:      "20.0.20",
+		ParallelDiff: []string{"claude"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "CLAUDE_CONFIG_DIR") {
+		t.Fatalf("want a CLAUDE_CONFIG_DIR layout error, got %v", err)
+	}
+	c.maybeRunSourceDiff(diffTestAgg())
+	if c.SourceDiff() != nil || c.diff.running {
+		t.Error("an unalignable backend must leave the parallel run off")
 	}
 }
 

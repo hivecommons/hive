@@ -73,14 +73,30 @@ and tracked stage by stage in
 3. **Parallel-run diff.** Run existing scanners and ccusage side by side for
    overlapping sources, reporting structured deltas without changing budget
    input. Shipped: with `tokens.source.mode` `ccusage` or `hybrid`, the
-   collector runs each `tokens.source.ccusage.parallel_diff` backend (claude,
-   copilot) through ccusage at most every five minutes, in the background, and
-   keeps the per-backend totals, per-agent and per-model deltas, or the source
-   failure, in `Diagnostics.SourceDiff` and at `GET /api/cost/source-diff`
-   together with the ccusage version, covered backends and mode. It is
-   report-only: totals and budget input are those of mode `current`. The image
-   bundles the pinned binary at `/usr/local/bin/ccusage`
-   (`CCUSAGE_VERSION` in `src/Dockerfile`).
+   collector runs each `tokens.source.ccusage.parallel_diff` backend — any
+   backend `tokens.source.ccusage.backends` covers — through ccusage at most
+   every five minutes, in the background, and keeps the per-backend totals,
+   per-agent and per-model deltas, or the source failure, in
+   `Diagnostics.SourceDiff` and at `GET /api/cost/source-diff` together with
+   the ccusage version, covered backends and mode. It is report-only: totals
+   and budget input are those of mode `current`. The image bundles the pinned
+   binary at `/usr/local/bin/ccusage` (`CCUSAGE_VERSION` in `src/Dockerfile`).
+   The ccusage side reads the same session trees Hive's scanners read — the
+   shared home plus every per-agent home — through the per-backend environment
+   ccusage understands (`CLAUDE_CONFIG_DIR` for claude, `CODEX_HOME` for the
+   per-agent codex homes, `GEMINI_DATA_DIR` for gemini, `HOME` for the rest),
+   so the deltas measure parser agreement rather than directory layout; a
+   `claude_sessions_dir` ccusage cannot express as `<home>/.claude/projects`
+   refuses the run instead of diffing disjoint trees. Copilot is the
+   documented best-effort exception: ccusage reads Copilot's OTEL exports
+   under the shared home rather than the session-state tree Hive scans, and
+   backends without a Hive scanner (goose, kilo, opencode, pi) also run
+   against the shared home only, so those rows compare recording surfaces
+   until the stage-4 cutover decides otherwise. Hive's scanners also apply
+   their own recency windows and metering markers (codex usage before the
+   metering marker, for example, is dropped) that ccusage does not replicate;
+   those differences show up in the deltas and are part of what stage 4 must
+   read before cutting a backend over.
 4. **Per-backend cutover.** Move one backend at a time to ccusage when the diff
    is understood; keep Bob on Hive's scanner until upstream coverage exists.
 
@@ -154,6 +170,7 @@ The collector keeps a non-secret `Diagnostics` snapshot alongside the aggregate 
 - `last_scan_error` — the flat-JSONL scan of `data.metrics_dir` failed. This aborts the whole scan cycle: the previous aggregate is kept and no other field is refreshed until the next cycle.
 - `last_claude_scan_error`, `last_copilot_scan_error`, `last_bob_scan_error`, `last_gemini_scan_error` — a per-source scan failed. Only that source is skipped for the cycle; the other sources still merge. Each field is rebuilt every scan, so a source error clears on the next successful pass over that source.
 - `live_capture_enabled` — the Copilot proxy's live usage capture is active (set at boot via `SetCopilotLiveCapture`).
+- `source_diff` — the last report-only ccusage parallel-run report (#26111 stage 3, `tokens.source` opt-in; see stage 3 above). Present only when the parallel run is configured and has completed; it changes no total.
 
 The deep-health `tokens` check sent in spoke heartbeats (`HealthSummary` in `pkg/dashboard/server.go`) uses this to replace the bare "zero consumed" warning with a reason, evaluated in precedence order:
 

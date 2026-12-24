@@ -83,7 +83,10 @@ var ccusageCommands = map[string]string{
 // NewCCUsageSource returns the ccusage Source for one backend. path must be
 // the absolute path of the bundled binary and version its exact pinned
 // release. env is the complete environment the binary runs with; nil means
-// HOME (from this process) and NO_COLOR only.
+// HOME (from this process) and NO_COLOR only. The parallel run instead passes
+// the per-backend data-directory variables (CLAUDE_CONFIG_DIR, CODEX_HOME or
+// GEMINI_DATA_DIR) naming the same trees Hive's scanners read, plus that
+// shared home as HOME — see sourceDiffEnv.
 func NewCCUsageSource(backend, path, version string, env []string) (Source, error) {
 	if _, ok := ccusageCommands[backend]; !ok {
 		return nil, fmt.Errorf("ccusage: backend %q has no ccusage adapter", backend)
