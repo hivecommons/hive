@@ -2290,6 +2290,7 @@ See the [adoption and refresh reference](#hub-adoption-and-refresh-reference) fo
 ```bash
 hivectl relay start acme-opus               # launch under a detached supervisor; returns at the first status
 hivectl relay start acme-opus --quota-reserve 25   # this run's quota reserve, over the saved one
+hivectl relay start acme-opus --count 3     # keep 3 copies running: acme-opus, acme-opus.2, acme-opus.3
 hivectl relay status acme-opus              # one line: state, task, isolation, hive
 hivectl relay status acme-opus -o json      # the versioned status object
 hivectl relay status acme-opus -o json --watch   # one JSON object per line, on every change
