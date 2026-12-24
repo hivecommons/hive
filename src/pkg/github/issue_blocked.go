@@ -771,7 +771,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 			if scan.owner {
 				ownerReason, owner = scan.ownerReason, true
-				outside = false
+				ok, outside = false, false
 			}
 			if scan.outside {
 				outsideReason, outside = scan.outsideReason, true
@@ -792,6 +792,13 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 				artifact = false
 			case artifact && scanned:
 				artifactLanded = artifactLinkedIn(scan.bodies, artifactName)
+			}
+			if scan.owner || scan.outside || scan.artifact != "" {
+				// The newest marker names no PR or issue, so a blocker an
+				// earlier pass read from an older one no longer holds the
+				// block; kept, it would stay the row's reason
+				// (hivecommons/hive#26816).
+				forgetBlockedOnSeen(t.repo, t.number)
 			}
 			// An outside-event block is re-triaged on its date like a
 			// recheck-after deadline (the event may have come to pass); an
