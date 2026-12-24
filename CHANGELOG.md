@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.404.0)
+
+### Added
+
+- Review evidence bundles now carry a report-only checked-ruling audit: each finding a recorded reviewer verdict cites is checked against the PR diff the verdict was recorded for, and the counts and failures land in the bundle's `ruling_audit` block (off with `evidence.ruling_audit: false`), so a ruling that rests on a location the change does not have is visible to the operator reading the evidence — it never gates a verdict or a merge (hivecommons/hive#26175).
+
+### Fixed
+
+- A closed or merged item opened in the delegated-decision preview is now logged at info instead of warn, so the expected not-open answer no longer raises a runtime self-report (#26746).
+
 ## 2026-12-24 (v6.403.10)
 
 ### Fixed
