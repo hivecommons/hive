@@ -43,6 +43,10 @@ const quotaDefaultPublisherMarkerFile = () => 'publisher.json';
 const quotaPublisherMarkerFresh = () => true;
 const warnQuotaGuardAwaitingPublisherOnce = () => {};
 const contributorQuotaReadingWithFreshness = (reading) => reading;
+// The relay requires the quota-window-scope lib at the top of its file, outside
+// every function sliced below, so the sliced relayQuotaStatus reaches it through
+// this binding. Resolved against the relay's own path, it loads the real lib.
+const quotaWindowScope = require('./lib/quota-window-scope.js');
 const quotaWindowAppliesToModel = () => true;
 const quotaWindowReserve = () => 20;
 const writeRelayStatus = () => { const q = relayQuotaStatus(); written.push(q.source + ' ' + q.left_percent); };
