@@ -485,7 +485,9 @@ type Engine struct {
 	// duplicateFixSupersededOnHead): the notice is head-independent state,
 	// but a head that changes re-reads it, so the 07x interrupt guard sees
 	// a settlement that landed between pushes without walking comments on
-	// every pass.
+	// every pass. A cached keeper is not the whole answer — it only stands
+	// while the keeper is still open, re-checked fresh each pass, so a
+	// settlement voided by its keeper closing yields without a head move.
 	duplicateFixCheckedMu sync.Mutex
 	duplicateFixChecked   map[string]duplicateFixCheck
 	mergerAuthz           MergerAuthorizer

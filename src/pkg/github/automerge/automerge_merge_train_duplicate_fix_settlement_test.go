@@ -201,7 +201,10 @@ func TestPlanClaimConflictsUnreadableOrUnattributedSettlementKeepsHold(t *testin
 // ("parallel fix session") that kept pushing heads to a superseded PR.
 // The sweep's notice on the PR is read once per head and treated exactly
 // like the duplicate-of lane reason (hivecommons/hive#15469): no nudge, no
-// adoption. A PR without the notice keeps the interrupt.
+// adoption. A PR without the notice keeps the interrupt, and a settlement
+// whose keeper closed without merging voids on an unchanged head — the
+// cached answer yields to the keeper's live state, matching the fresh
+// read the claim-conflict gate makes.
 func TestDuplicateFixSupersededPRAt072WithoutNudgeDespiteOlderReason(t *testing.T) {
 	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "spawn", Online: true}, adoptPolicy())
 	defer done()
@@ -235,5 +238,30 @@ func TestDuplicateFixSupersededPRAt072WithoutNudgeDespiteOlderReason(t *testing.
 	h.observe(adoptPR(15474, "bbb", "role/contributor", "author/clanker"), "check-failing:unit")
 	if len(h.sink.nudges) != 1 || len(nudgeComments(h.api)) != 1 {
 		t.Fatalf("an ordinary red-CI PR must be nudged: nudges=%d comments=%v", len(h.sink.nudges), h.api.comments)
+	}
+	// A cached keeper is only an answer while the keeper is still open:
+	// the settlement voids when its keeper closes without merging, and
+	// that void does not move the loser's head — the suppression itself
+	// keeps the relay from pushing, so a cached answer that ignored it
+	// would park the interrupt forever (the review's medium finding on
+	// hivecommons/hive#26367: the guard must yield to the gate's fresh
+	// void). The keeper closing lifts the suppression on the unchanged
+	// head, and the nudge the 072 machinery exists for returns.
+	h.api.reset()
+	h.adopt.setSuperseder(15470, "closed", false)
+	h.observe(adoptPR(15473, "aaa", "stage/072-returned-to-contributor", "role/contributor", "author/clanker"), "check-failing:unit")
+	if len(h.sink.nudges) != 2 || len(nudgeComments(h.api)) != 1 {
+		t.Fatalf("a voided settlement must not keep the interrupt suppressed on an unchanged head: nudges=%d comments=%v", len(h.sink.nudges), h.api.comments)
+	}
+	// And it re-suppresses when the void goes away: the cache entry keeps
+	// its keeper, so a keeper that reopens binds again without another
+	// comment walk. The failing set changes for this observe (a changed
+	// set on the same head re-arms the nudge, ciNudgeDue), so a guard
+	// that had recorded the void would let it through.
+	h.api.reset()
+	h.adopt.setSuperseder(15470, "open", false)
+	h.observe(adoptPR(15473, "aaa", "stage/072-returned-to-contributor", "role/contributor", "author/clanker"), "check-failing:e2e")
+	if len(h.sink.nudges) != 2 || len(nudgeComments(h.api)) != 0 {
+		t.Fatalf("a settlement whose keeper reopened must suppress again: nudges=%d comments=%v", len(h.sink.nudges), h.api.comments)
 	}
 }

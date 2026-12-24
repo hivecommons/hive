@@ -382,7 +382,11 @@ func (c *Engine) claimConflictOtherOpen(ctx context.Context, owner, repo, displa
 // only the 07x interrupt guard may use the per-head cache
 // (duplicateFixSupersededOnHead), because a settlement posted on an
 // unchanged head must bind the next sweep while the guard only trades
-// freshness for one comment walk per head.
+// freshness for one comment walk per head — and the guard's cached keeper
+// still yields to the same void this read applies: it is re-checked
+// against the keeper's live state, so a keeper that closed without
+// merging un-settles the guard exactly as a fresh read here un-settles
+// the gate.
 func (c *Engine) duplicateFixSettlement(ctx context.Context, owner, repo, displayRepo string, number int) int {
 	if c == nil {
 		return 0
@@ -440,14 +444,15 @@ func (c *Engine) planClaimConflicts(ctx context.Context, plan *mergeTrainPlan, l
 	held := map[int]mergeTrainClaimConflict{}
 	superseded := map[int]mergeTrainDuplicateHold{}
 	// The notice read walks comments on GitHub, so within one pass each PR
-	// is read once no matter how many pairs name it.
-	notices := map[int]int{}
+	// is read once no matter how many pairs name it. The memo keeps the
+	// keeper each read named (0 = not settled).
+	keepers := map[int]int{}
 	settlementFor := func(number int) int {
-		if k, ok := notices[number]; ok {
+		if k, ok := keepers[number]; ok {
 			return k
 		}
 		k := c.duplicateFixSettlement(ctx, owner, repo, displayRepo, number)
-		notices[number] = k
+		keepers[number] = k
 		return k
 	}
 	for _, pr := range prs {

@@ -795,8 +795,10 @@ between. Two mechanisms close that gap
   person's in another) is not parked `claim-conflict` at 085 for a person
   to re-decide — the keeper the notice named is admitted, the loser is
   held out as the sweep's duplicate behind it whatever its gate readiness,
-  and the 07x interrupt guard reads the notice directly (once per head)
-  when the loser's lane reason still names an older state such as
+  and the 07x interrupt guard reads the notice directly (once per head,
+  its remembered keeper re-checked against the keeper's live state each
+  pass so a settlement voided by its keeper closing lifts on an unchanged
+  head) when the loser's lane reason still names an older state such as
   `check-failing`, which would otherwise nudge its relay into a fix
   session that keeps pushing heads to a superseded PR (hivecommons/pluk#714,
   [#26367](https://github.com/hivecommons/hive/issues/26367)). Only when the keeper is **red or stale**

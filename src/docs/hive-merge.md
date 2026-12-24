@@ -3905,7 +3905,11 @@ before the sweep resolved its pair keeps reason `check-failing:…` until the
 next lane pass records the duplicate-of hold, and without the notice read
 the 07x pass would nudge its relay into a fix session that keeps pushing
 heads to a superseded PR (hivecommons/pluk#714,
-[#26367](https://github.com/hivecommons/hive/issues/26367)). Upstream of
+[#26367](https://github.com/hivecommons/hive/issues/26367)). A remembered
+notice only stands while the keeper it named is still open — the keeper's
+live state is re-read each pass, so a settlement voided by its keeper
+closing lifts the suppression on an unchanged head exactly as the gate's
+fresh read un-settles the pair. Upstream of
 the train, an open PR's webhook that covers an issue also releases any
 contributor task already dispatched on it (see
 [operator-reference.md § Open-PR dispatch guard](operator-reference.md#open-pr-dispatch-guard-and-duplicate-fix-sweep-scanner)),
@@ -3942,7 +3946,10 @@ anything. The settled keeper is admitted (the survivor no longer
 sits behind its own loser, as #26145 sat behind #26161), and the settled
 loser is held out as the sweep's duplicate behind the keeper the notice
 names — parked with its author exactly like a loser the winner rule
-picked — instead of waiting on a person at 085. An escalation notice (a
+picked — instead of waiting on a person at 085. This binds the claim gate
+above, the pair the lanes split; a settled pair within one lane still
+yields to the winner rule's own pick, which sees both PRs where the gate
+sees one. An escalation notice (a
 red or stale keeper against a green loser) settles nothing: the owner is
 already picking
 ([#26367](https://github.com/hivecommons/hive/issues/26367)).

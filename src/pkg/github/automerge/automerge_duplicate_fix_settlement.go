@@ -26,6 +26,18 @@ type duplicateFixCheck struct {
 // hold planClaimConflicts now writes, so the notice is the word that
 // settles it. A transport without the hook (a bare Engine in tests)
 // answers 0, as does a read that fails.
+//
+// A cached keeper is only an answer while the keeper is still open. The
+// settlement voids when the keeper is no longer open
+// (DuplicateFixSupersededBy re-reads it and refuses to settle), and that
+// void does not change this PR's head — the suppression itself keeps the
+// relay from pushing, so nothing else would ever lift it. The cached
+// answer therefore yields to the gate's fresh void: the keeper's open
+// state is re-read with the same fresh single-PR read the claim-conflict
+// gate uses (claimConflictOtherOpen; a read that fails keeps the cached
+// answer, failing safe), and a keeper no longer open settles nothing. The
+// cache entry keeps its keeper rather than recording the void, so a
+// keeper that reopens re-suppresses without another comment walk.
 func (c *Engine) duplicateFixSupersededOnHead(ctx context.Context, obs prstage.Observation) int {
 	if c == nil || obs.Number <= 0 {
 		return 0
@@ -34,8 +46,13 @@ func (c *Engine) duplicateFixSupersededOnHead(ctx context.Context, obs prstage.O
 	key := stageKey(obs.Owner, obs.Repo, obs.Number)
 	c.duplicateFixCheckedMu.Lock()
 	if check, ok := c.duplicateFixChecked[key]; ok && check.head == head {
+		keeper := check.keeper
 		c.duplicateFixCheckedMu.Unlock()
-		return check.keeper
+		if keeper > 0 && !c.claimConflictOtherOpen(ctx, obs.Owner, obs.Repo, obs.Display, keeper) {
+			c.info("stage labels: duplicate-fix settlement voided, its keeper no longer open; the interrupt returns", "repo", obs.Display, "pr", obs.Number, "keeper", keeper)
+			return 0
+		}
+		return keeper
 	}
 	c.duplicateFixCheckedMu.Unlock()
 	keeper := c.duplicateFixSettlement(ctx, obs.Owner, obs.Repo, obs.Display, obs.Number)
