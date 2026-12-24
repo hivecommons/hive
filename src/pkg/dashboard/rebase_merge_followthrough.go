@@ -319,6 +319,12 @@ func (s *Server) driveRebaseMerge(ctx context.Context, store *rebasemerge.Store,
 			f.FailNow(now, "merge-refused: "+sentinelMergeRefusal(f.Number, on[0]), nil)
 			break
 		}
+		if train, held := gh.TrainHold(f.Repo, f.Number); held {
+			if s.logger != nil {
+				s.logger.Info("rebase-then-merge: waiting for the open train pull request", "repo", f.Repo, "number", f.Number, "train", train)
+			}
+			return
+		}
 		res, err := gh.MergePRVia(ctx, f.Repo, f.Number, "", head, ghpkg.PRAuditPathDashboard)
 		switch {
 		case err != nil:

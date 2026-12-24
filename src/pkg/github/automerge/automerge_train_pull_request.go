@@ -203,6 +203,9 @@ type trainPRState struct {
 	sessions map[string]*trainPRSession
 	// cooldowns maps owner/repo#base to when it may try again.
 	cooldowns map[string]time.Time
+	// adoptionAsked marks the bases whose open train pull requests this
+	// process already listed.
+	adoptionAsked map[string]bool
 }
 
 func (c *Engine) trainPRPolicy() TrainPullRequestPolicy {
@@ -246,6 +249,7 @@ func (c *Engine) trainPRSessionFor(key string) *trainPRSession {
 
 func (c *Engine) trainPRSetSession(key string, s *trainPRSession) {
 	stored := *s
+	c.publishOpenTrain(key, s)
 	st := &c.memory().trainPR
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -266,6 +270,7 @@ func (c *Engine) trainPRTouchSession(key string, number int, at time.Time) {
 }
 
 func (c *Engine) trainPRClearSession(key string) {
+	c.publishOpenTrain(key, nil)
 	st := &c.memory().trainPR
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -531,10 +536,17 @@ func (c *Engine) routeTrainPullRequest(ctx context.Context, pr *gh.PullRequest) 
 		return "", nil
 	}
 	plan := trainPRPlanFromContext(ctx)
+	base := pr.GetBase().GetRef()
 	if plan == nil {
+		// A merge path that carries no plan (a refresh slot owner's turn)
+		// builds nothing, but it must not land on a base an open train pull
+		// request is being tested on.
+		owner, repo := prBaseRepo(pr)
+		if s := c.trainPRSessionFor(trainPRSessionKey(owner, repo, base)); s != nil && c.trainPRServesBase(owner, repo, base) {
+			return trainPROpenReason(s.Number, 0, len(s.Members)), nil
+		}
 		return "", nil
 	}
-	base := pr.GetBase().GetRef()
 	if !c.trainPRServesBase(plan.owner, plan.repo, base) {
 		return "", nil
 	}
@@ -616,6 +628,7 @@ func (c *Engine) trainPRAdopt(ctx context.Context, owner, repo, base string) *tr
 		c.debug("train pull request: adoption listing failed", "repo", owner+"/"+repo, "base", base, "error", err)
 		return nil
 	}
+	c.noteTrainPRAdoptionAsked(trainPRSessionKey(owner, repo, base))
 	// Newest first: the marker of the latest attempt is the session.
 	sort.Slice(prs, func(i, j int) bool { return prs[i].GetNumber() > prs[j].GetNumber() })
 	for _, pr := range prs {
@@ -731,8 +744,12 @@ func (c *Engine) trainPRBuild(ctx context.Context, plan *mergeTrainPlan, g *merg
 		Branch: branch, Base: g.Base, BaseSHA: baseSHA, HeadSHA: headSHA,
 		Members: merged, Builds: builds, BuiltAt: c.clock(), LastRead: c.clock(),
 	}
-	title := "🚂 hive train onto " + g.Base + ": " + trainPRMemberNumbers(merged)
-	body := trainPRBody(plan.displayRepo, s)
+	members := make([]*gh.PullRequest, 0, len(merged))
+	for _, m := range merged {
+		members = append(members, plan.trainPRMembers[m.PR])
+	}
+	title := trainPRTitle(g.Base, members)
+	body := trainPRBody(plan.displayRepo, s, members)
 
 	// The pull request itself is journaled: an ambiguous open is adopted
 	// back by number rather than duplicated.
@@ -790,19 +807,25 @@ func trainPRMemberKey(members []trainPRMemberRef) string {
 // trainPRBody is the train pull request's body: what it is, the members
 // with their pinned heads, and the marker a restarted hive adopts the
 // session from.
-func trainPRBody(displayRepo string, s *trainPRSession) string {
+func trainPRBody(displayRepo string, s *trainPRSession, members []*gh.PullRequest) string {
 	var b strings.Builder
 	b.WriteString("One pull request for the merge train on `")
 	b.WriteString(s.Base)
 	b.WriteString("` (")
 	b.WriteString(displayRepo)
 	b.WriteString("): the members' exact heads merged onto the base tip in train order, tested once here, and merged with a merge commit so GitHub marks every member merged. No member branch gets a new head.\n\n")
-	for _, m := range s.Members {
+	for i, m := range s.Members {
 		b.WriteString("## #")
 		b.WriteString(strconv.Itoa(m.PR))
 		b.WriteString("\n\nHead `")
 		b.WriteString(m.Head)
 		b.WriteString("`.\n\n")
+		if i < len(members) {
+			if issues := trainPRLinkedIssues(members[i], displayRepo); issues != "" {
+				b.WriteString(issues)
+				b.WriteString("\n\n")
+			}
+		}
 	}
 	b.WriteString(trainPRMarker(s))
 	b.WriteString("\n")
@@ -822,6 +845,7 @@ func (c *Engine) trainPRMemberEligible(ctx context.Context, plan *mergeTrainPlan
 	if err != nil {
 		return false, "", err
 	}
+	plan.noteTrainPRMember(pr)
 	if pr.GetState() != "open" {
 		return false, "closed", nil
 	}
@@ -915,7 +939,13 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 		c.trainPRVoid(ctx, plan, s)
 		return c.trainPRRebuild(ctx, plan, g, s.Builds+1)
 	}
-	if pr.GetBase().GetSHA() != s.BaseSHA {
+	// The branch's own tip: GitHub keeps a pull request's base.sha at the tip
+	// of its last push, so it never shows that the base moved since.
+	tip, err := t.ReadBranchSHA(ctx, full, s.Base)
+	if err != nil {
+		return "", err
+	}
+	if tip != s.BaseSHA && !c.trainPRBaseMovedByChangelog(ctx, plan, s) {
 		c.info("train pull request: the base moved under the proof; voiding and rebuilding from the new tip", "repo", plan.displayRepo, "pr", s.Number)
 		c.trainPRVoid(ctx, plan, s)
 		return c.trainPRRebuild(ctx, plan, g, s.Builds+1)

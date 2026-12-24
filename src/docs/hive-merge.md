@@ -2623,7 +2623,26 @@ native-queue entry gets) naming the pull request that lands it. A behind
 member of the batch skips its current-base refresh: the train branch
 merges it onto the tip itself. The session survives a restart — the
 marker comment in the pull request's body is the ledger, and a restarted
-hive adopts the open pull request back from GitHub.
+hive adopts the open pull request back from GitHub on its first lane pass.
+Every lane pass checks on the open train pull request, at most once per
+`check_every`: it lands a green one and closes one whose members or base
+moved.
+
+**What the hive leaves alone meanwhile**
+([#26761](https://github.com/hivecommons/hive/issues/26761)). The hive does
+not merge a member on its own (the lanes, the merge relay and the forge
+adapter all refuse; a relay request stays queued without spending an
+attempt), does not update a member's branch, and does not offer a member or
+the train pull request itself as rework or fix work. A push or a merge by a
+person or another bot is outside its control and voids the train, and so
+does a person's own merge from the dashboard.
+
+**Title and body.** The title starts with the weightiest type among the
+members' own titles (breaking, feature, fix, docs, other) and gives their
+number, for example `✨ hive train onto v6: 2 pull requests`, so the `PR Type`
+and `PR Issue` checks accept it. The body names every member, its head and
+the issues in the member's own description. It uses no closing keyword: the
+members close their issues.
 
 **Failures.**
 
@@ -2634,7 +2653,9 @@ hive adopts the open pull request back from GitHub.
   head; the rest re-form. After `max_builds` (default 8) builds the train
   gives the base back to the one-front-at-a-time drain for an hour.
 - An outside merge that moves the base voids the proof; the train pull
-  request is closed and rebuilt from the new tip.
+  request is closed and rebuilt from the new tip. The branch's own tip is
+  read for this. A move that changed only release notes does not count, as in
+  the current-base gate.
 - A member that conflicts with the combined tree (two members changing
   the same lines, both clean against the base alone) leaves the batch;
   the members ahead of it land and the train re-plans it.

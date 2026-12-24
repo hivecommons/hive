@@ -361,6 +361,11 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 		c.debug("automerge head is behind a merge-queue-only base; not updating", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy())
 		return AutoMergeSweepEvent{}, "", false, nil
 	}
+	if hold := c.trainPRHoldReason(owner, repo, number, ""); hold != "" {
+		// Before the base's refresh slot is taken for a refresh a member of
+		// an open train pull request must not get.
+		return AutoMergeSweepEvent{}, hold, true, nil
+	}
 	if c.trainPRBypassCurrentBase(ctx, owner, repo, baseBranch, number) {
 		// The train pull request (hivecommons/hive#26268) merges this
 		// head onto the current base tip itself and tests the combined
