@@ -715,11 +715,12 @@ always resolved server-side from the validated token.
 | `GET` | `/openrouter/callback` | Hub handler-specific | Hub Open Router Callback | `pkg/hub/openrouter.go:30` |
 | `GET` | `/dashboard` | Hub handler-specific | Dashboard | `pkg/hub/saas.go:405` |
 | `GET` | `/access-denied` | Hub handler-specific | Access Denied | `pkg/hub/saas.go:406` |
-| `GET` | `/api/hub/clusters` | Hub auth | List Clusters | `pkg/hub/saas.go:599` |
+| `GET` | `/api/hub/clusters` | Hub auth | List Clusters | `pkg/hub/saas.go:605` |
 | `GET` | `/api/hub/image-pulls` | Hub auth | Per-Release Image Pull Series | `pkg/hub/saas.go:413` |
 | `GET` | `/api/reach` | Hub admin | PR Reach Report (?pr=NNN or ?recent=K) | `pkg/hub/saas.go:576` |
 | `GET` | `/api/saas/admin/fleet-headroom` | Hub admin | Fleet Provider Headroom ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 2): heartbeat-reported provider capacity readings aggregated by quota pool, with the binding unscoped window's pace; readings older than 30 minutes read as `stale` and drop out of the pace | `pkg/hub/saas.go:586` |
 | `GET` | `/api/saas/admin/fleet-app-budget` | Hub admin | Fleet GitHub App Budget ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 3): heartbeat-reported GitHub App installation rate-limit readings aggregated by App/installation ID, keyed by forge host; below a fifth of the hourly limit reads as `pressure`, and readings older than 30 minutes read as `stale` | `pkg/hub/saas.go:591` |
+| `POST` | `/api/route` | Hub admin | Route Recommendation ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 5): ranks the spokes for `{github_host, org, repo}` by charter match, org coverage, repo overlap, headroom, App budget pressure and heartbeat freshness; `status` is `recommended`, `unassigned` or `refused` (repo already claimed and `allow_shared` not set). Recommendation-only: never writes spoke config | `pkg/hub/saas.go:597` |
 | `GET` | `/fleet` | Hub handler-specific | My-Hives Fleet Page (static; data via `/api/saas/my-hives`) | `pkg/hub/server.go:2050` |
 | `GET` | `/my-hives` | Hub handler-specific | 301 redirect to `/fleet` (query preserved) | `pkg/hub/server.go:2051` |
 | `POST` | `/api/shared-agent-pool/leases` | Hub handler-specific | Acquire or renew a shared CLI session lease | `pkg/hub/server.go:1943` |
