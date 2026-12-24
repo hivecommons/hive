@@ -118,6 +118,7 @@ js/tracker-row-anchor.js
 js/tracker-row.js
 js/tracker-stage-icons.js
 js/tracker-row-strip.js
+js/tracker-work-mark.js
 js/tracker-workflows.js
 js/tracker-row-acted.js
 js/tracker-row-producer.js

@@ -515,9 +515,14 @@ func (p *mergeTrainPlan) issueTurnOf(number int) (mergeTrainIssueTurn, bool) {
 type mergeTrainIssueTurnKey struct{}
 
 // mergeTrainEvalContext is the context a lane evaluates number under: its
-// same-issue turn, if any, and its train candidate hold. The merge point
-// asks mergeTrainCandidateHold, which settles the turn first.
+// same-issue turn, if any, its train candidate hold, and the train plan
+// itself (the merge point's train-pull-request routing reads it,
+// hivecommons/hive#26268). The merge point asks
+// mergeTrainCandidateHold, which settles the turn first.
 func (c *Engine) mergeTrainEvalContext(ctx context.Context, plan *mergeTrainPlan, number int) context.Context {
+	if plan != nil {
+		ctx = context.WithValue(ctx, mergeTrainPlanKey{}, mergeTrainPlanContext{plan: plan, number: number})
+	}
 	if t, ok := plan.issueTurnOf(number); ok {
 		ctx = context.WithValue(ctx, mergeTrainIssueTurnKey{}, func() string {
 			return c.mergeTrainIssueTurnHold(plan, number, t)

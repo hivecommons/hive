@@ -230,6 +230,10 @@ type ContributorConnection struct {
 	// field is derived from it, and a relay that did not clear the grant gate
 	// never sets it (see ClankerAgentRoles).
 	clankerAgent bool
+	// selectionCancelled is set when this connection's read loop has exited
+	// (ws_inbox.go): a selection that has not committed anything yet gives up
+	// instead of scanning for, or assigning to, a socket nobody reads.
+	selectionCancelled atomic.Bool
 	// clankerAgentAdmitted records the same admission permanently. clankerAgent
 	// is cleared by RevalidateClankerAgents when a grant is revoked, so a
 	// reader that must re-check the live grant (RoleCoverage) needs a marker
@@ -428,8 +432,10 @@ type ContributorConnection struct {
 	// forbids concurrent writes to one connection ("Applications are responsible
 	// for ensuring that no more than one goroutine calls the write methods
 	// concurrently"), yet a live connection is written from many goroutines: the
-	// per-connection heartbeat ping ticker, the message-handling read loop, and
-	// the operator revoke/yank/reassign + lease-reclaim paths. Without this the
+	// per-connection heartbeat ping ticker, the read loop's own pong reply and
+	// the per-connection worker that runs every other handler (ws_inbox.go,
+	// #26207), and the operator revoke/yank/reassign + lease-reclaim paths.
+	// Without this the
 	// races surface as a "concurrent write to websocket connection" panic (seen in
 	// TestStaleGeneration_RevokedWorkerCannotOverwriteNewOwner). It is a SEPARATE
 	// lock from mu (which guards the state fields above): no write path holds mu
@@ -868,6 +874,11 @@ type WSMessage struct {
 	// admission or routing authority.
 	Team   *ContributorTeamMetadata `json:"team,omitempty"`
 	TaskID string                   `json:"task_id,omitempty"`
+	// Allowed is the pr_open_ask_result's verdict (hivecommons/hive#26375):
+	// whether the hive grants this worker permission to open its pull
+	// request for the issue it asked about. Additive; absent (an older hub)
+	// reads as false and the relay falls back to its own unreachable rule.
+	Allowed bool `json:"allowed,omitempty"`
 	// TaskGen is the assignment GENERATION / lease token for this task (kubestellar/
 	// hive#2568, the Gate). The hub stamps it on task_assign; the relay echoes it back
 	// on task_progress / task_complete / task_failed. The hub rejects any completion or
@@ -1778,8 +1789,13 @@ func (c *ContributorConnection) modelSourceInfo() advisorInfo {
 }
 
 type ContributeWSHub struct {
-	connections map[string]*ContributorConnection
-	mu          sync.RWMutex
+	// verdictDisproofs memoizes recordedVerdictDisproved's forge read, and
+	// verdictDisproofRead replaces that read in tests (nil in production).
+	// hivecommons/hive#26207.
+	verdictDisproofs    verdictDisproofMemo
+	verdictDisproofRead func(repoFull string, number int, claim ghpkg.IssueClaim) bool
+	connections         map[string]*ContributorConnection
+	mu                  sync.RWMutex
 	// releasedClaims remembers contributor claims that were released on
 	// purpose (a person's DELETE /api/claims, a takeover, a lease end), keyed
 	// by releasedClaimKey, so a progress renewal does not re-record a claim
@@ -1816,6 +1832,13 @@ type ContributeWSHub struct {
 	clankerReviewQueue  func(time.Time) ([]ghpkg.ReviewQueueEntry, error)
 	clankerReviewSubmit func(context.Context, ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error)
 	clankerReviewRun    func(func())
+	// prOpenGrants records the pull-request open permission (hivecommons/hive
+	// #26375; contribute_pr_open_permission.go): per issue, the one session
+	// the hive granted the open to. Keyed by the claims key "owner/repo#N",
+	// bounded by the claim TTL. prOpenGrantMu is a leaf lock: never taken
+	// while holding another hub lock, and no other hub lock is taken under it.
+	prOpenGrantMu sync.Mutex
+	prOpenGrants  map[string]prOpenGrant
 	// fixSched is the red-PR fix scheduler behind stage 072 — per-contributor
 	// FIFO, per-relay-connection slot budget (hivecommons/hive#12436,
 	// hivecommons/hive#25905; contribute_fixqueue.go). fixOwners maps a
@@ -2386,6 +2409,7 @@ func NewContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
 	hub := &ContributeWSHub{
 		reworkOffers:              make(map[string]*reworkOfferState),
 		connections:               make(map[string]*ContributorConnection),
+		prOpenGrants:              make(map[string]prOpenGrant),
 		completedTasks:            make(map[string]time.Time),
 		completedTaskCooldown:     make(map[string]time.Duration),
 		completedTaskPRURL:        make(map[string]string),
@@ -3846,6 +3870,10 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	defer s.releaseOnDisconnect()
+	// Runs before releaseOnDisconnect: the frames already read are finished
+	// (a pending `ready` is dropped instead) so teardown still sees a quiet
+	// connection, exactly as it did when the read loop ran every handler.
+	defer s.stopInbound()
 
 	for {
 		_, raw, err := conn.ReadMessage()
@@ -3874,7 +3902,7 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 				if code == websocket.CloseAbnormalClosure {
 					h.logger.Info("[contribute-ws] contributor connection dropped without close frame",
 						"id", connID,
-						"username", contributorUsername(s.contributor),
+						"username", s.username(),
 						"close_source", source,
 						"close_code", code,
 						"close_reason", reason,
@@ -3883,7 +3911,7 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 				}
 				h.logger.Warn("[contribute-ws] read error",
 					"id", connID,
-					"username", contributorUsername(s.contributor),
+					"username", s.username(),
 					"close_source", source,
 					"close_code", code,
 					"close_reason", reason,
@@ -3897,89 +3925,137 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		switch msg.Type {
-		case "auth_response":
-			if s.handleAuthResponse(msg) {
+		// hivecommons/hive#26207: once the relay is registered, only the
+		// liveness frames are handled on this goroutine. Every other frame is
+		// handed, in arrival order, to the connection's worker (ws_inbox.go),
+		// so a `ready` whose task selection waits behind the rest of the fleet
+		// can no longer leave this connection's pongs unread until the
+		// heartbeat loop closes it.
+		if s.contributor != nil && !wsHandledOnReadLoop(msg.Type) {
+			if msg.Type == "auth_response" {
+				// The socket is already authenticated; a second handshake
+				// answer has nothing to answer.
+				h.logger.Warn("[contribute-ws] ignoring auth_response on an authenticated connection", "id", connID)
+				continue
+			}
+			if !s.enqueueInbound(msg) {
 				return
 			}
-		case "ready":
-			if s.handleReady(msg) {
-				return
-			}
-		case "task_accepted":
-			s.handleTaskAccepted(msg)
-		case "task_declined":
-			s.handleTaskDeclined(msg)
-		case "repo_scope":
-			s.handleRepoScope(msg)
-		case "task_progress":
-			s.handleTaskProgress(msg)
-		case "task_complete":
-			s.handleTaskComplete(msg)
-		case "task_failed":
-			s.handleTaskFailed(msg)
-		case "eval_result":
-			// #22316/#22336: an eval run's terminal report. Stored in the
-			// separate eval log only - never the task-run log.
-			s.handleEvalResult(msg)
-		case clankerReviewResultType:
-			// hivecommons/hive#25133: an owner-assigned ClankeR review's result.
-			s.handleClankerReviewResult(msg)
-		case "standby_declare":
-			s.handleStandbyDeclare(msg)
-		case "standby_release":
-			s.handleStandbyRelease(msg)
-		case "quota_hold":
-			s.handleQuotaHold(msg)
-		case "login_hold":
-			s.handleLoginHold(msg)
-		case "task_paused":
-			s.handleTaskPaused(msg)
-		case "task_resumed":
-			s.handleTaskResumed(msg)
-		case "task_release":
-			s.handleTaskRelease(msg)
-		case "rework_accept":
-			s.handleReworkAccept(msg)
-		case "task_park":
-			s.handleTaskPark(msg)
-		case "task_unpark":
-			s.handleTaskUnpark(msg)
-		case "busy_elsewhere":
-			s.handleBusyElsewhere(msg)
-		case "knowledge_state":
-			s.handleKnowledgeState(msg)
-		case "console_sharing":
-			s.handleConsoleSharing(msg)
-		case "console_diag":
-			// #22607: stored off the read loop; never delays the frames above.
-			s.handleConsoleDiag(msg)
-		case "pong":
-			if s.contributor != nil {
-				s.contributor.mu.Lock()
-				s.contributor.lastPong = time.Now()
-				s.contributor.mu.Unlock()
-			}
+			continue
+		}
+		if s.dispatch(msg) {
+			return
+		}
+	}
+}
 
-		case "ping":
-			// Once registered, this reply shares the connection with the heartbeat
-			// loop and the operator paths, so it MUST take the write lock; a ping that
-			// somehow arrives pre-registration has no ContributorConnection and is
-			// still single-writer on the bare conn.
-			if s.contributor != nil {
-				_ = s.contributor.send(WSMessage{Type: "pong", Seq: msg.Seq})
-			} else {
-				_ = sendJSON(s.conn, WSMessage{Type: "pong", Seq: msg.Seq})
-			}
-		default:
-			if strings.HasPrefix(msg.Type, "ext_") && s.contributor != nil {
-				if err := s.contributor.deliverExternal(msg); err != nil {
-					h.logger.Warn("[contribute-ws] external peer frame refused", "id", connID, "type", msg.Type, "error", err)
-					return
-				}
+// username is the connection's login for the read loop's own log lines. It
+// takes the connection lock: a handler on the worker may be replacing the
+// profile (handleKnowledgeState) while the read loop reports a closed socket.
+func (s *wsSession) username() string {
+	c := s.contributor
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return contributorUsername(c)
+}
+
+// dispatch handles one inbound frame and reports whether the connection must
+// stop. Before registration it runs on the read goroutine; afterwards the
+// connection's worker runs it for everything except the liveness frames
+// (wsHandledOnReadLoop), one frame at a time and in arrival order, which is
+// the ordering the handlers were written for.
+func (s *wsSession) dispatch(msg WSMessage) (stop bool) {
+	h := s.h
+	switch msg.Type {
+	case "auth_response":
+		if s.handleAuthResponse(msg) {
+			return true
+		}
+	case "ready":
+		if s.handleReady(msg) {
+			return true
+		}
+	case "task_accepted":
+		s.handleTaskAccepted(msg)
+	case "task_declined":
+		s.handleTaskDeclined(msg)
+	case "repo_scope":
+		s.handleRepoScope(msg)
+	case "task_progress":
+		s.handleTaskProgress(msg)
+	case "task_complete":
+		s.handleTaskComplete(msg)
+	case "task_failed":
+		s.handleTaskFailed(msg)
+	case "eval_result":
+		// #22316/#22336: an eval run's terminal report. Stored in the
+		// separate eval log only - never the task-run log.
+		s.handleEvalResult(msg)
+	case clankerReviewResultType:
+		// hivecommons/hive#25133: an owner-assigned ClankeR review's result.
+		s.handleClankerReviewResult(msg)
+	case "standby_declare":
+		s.handleStandbyDeclare(msg)
+	case "standby_release":
+		s.handleStandbyRelease(msg)
+	case "quota_hold":
+		s.handleQuotaHold(msg)
+	case "login_hold":
+		s.handleLoginHold(msg)
+	case "task_paused":
+		s.handleTaskPaused(msg)
+	case "task_resumed":
+		s.handleTaskResumed(msg)
+	case "task_release":
+		s.handleTaskRelease(msg)
+	case "rework_accept":
+		s.handleReworkAccept(msg)
+	case "task_park":
+		s.handleTaskPark(msg)
+	case "task_unpark":
+		s.handleTaskUnpark(msg)
+	case "busy_elsewhere":
+		s.handleBusyElsewhere(msg)
+	case "knowledge_state":
+		s.handleKnowledgeState(msg)
+	case "console_sharing":
+		s.handleConsoleSharing(msg)
+	case "console_diag":
+		// #22607: stored off the read loop; never delays the frames above.
+		s.handleConsoleDiag(msg)
+	case "pr_open_ask":
+		// hivecommons/hive#26375: a relay worker's ask for permission to
+		// open its pull request, answered from the hive claim.
+		s.handlePROpenAsk(msg)
+	case "pong":
+		if s.contributor != nil {
+			s.contributor.mu.Lock()
+			s.contributor.lastPong = time.Now()
+			s.contributor.mu.Unlock()
+		}
+
+	case "ping":
+		// Once registered, this reply shares the connection with the heartbeat
+		// loop and the operator paths, so it MUST take the write lock; a ping that
+		// somehow arrives pre-registration has no ContributorConnection and is
+		// still single-writer on the bare conn.
+		if s.contributor != nil {
+			_ = s.contributor.send(WSMessage{Type: "pong", Seq: msg.Seq})
+		} else {
+			_ = sendJSON(s.conn, WSMessage{Type: "pong", Seq: msg.Seq})
+		}
+	default:
+		if strings.HasPrefix(msg.Type, "ext_") && s.contributor != nil {
+			if err := s.contributor.deliverExternal(msg); err != nil {
+				h.logger.Warn("[contribute-ws] external peer frame refused", "id", s.connID, "type", msg.Type, "error", err)
+				return true
 			}
 		}
 	}
+	return false
 }
 
 // wsSession is the per-socket state HandleWS threads through its phases: the
@@ -3994,6 +4070,9 @@ type wsSession struct {
 	authDone        chan *ContributorConnection
 	contributor     *ContributorConnection
 	pendingReleased bool
+	// inbound is the ordered queue of frames the connection's worker handles
+	// off the read goroutine (ws_inbox.go, hivecommons/hive#26207).
+	inbound wsInbound
 }
 
 // disconnectBeforeReleaseHedge, when set, runs in releaseOnDisconnect after the
@@ -5407,6 +5486,10 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		"role", s.contributor.role,
 	)
 	var task *WSMessage
+	if s.contributor.selectionCancelled.Load() {
+		// The socket closed while this ready waited for the worker.
+		return false
+	}
 	if msg.FixOnly {
 		task = h.selectFixOnlyTask(s.contributor)
 	} else {
@@ -7836,6 +7919,17 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// fact move and the issue is claimable on the next eval cycle.
 	if n := h.reapStaleHolderClaims(now); n > 0 {
 		h.logger.Info("[claims] stale claims released: absent holder, connected holder not working the item, or agent not running", "count", n)
+	}
+
+	// The no-evidence bound (claims_evidence.go,
+	// hivecommons/hive#26491): a claim the holder's presence alone kept
+	// alive — connection live, current task the item, lease renewing on
+	// task_progress — is released once no_evidence_release_s has passed
+	// with no pull request behind it, its task revoked and the item cooled
+	// down for that worker. The 20-hour claim on an alert issue with no
+	// branch, no PR and no comment is the measured failure.
+	if n := h.releaseEvidencelessClaims(now); n > 0 {
+		h.logger.Info("[claims] no-evidence claims released: holder present, no sign of work on the item", "count", n)
 	}
 }
 
