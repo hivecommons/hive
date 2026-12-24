@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.413.5)
+
+### Fixed
+
+- `just contribute-*` commands on a `v6` checkout that is newer than the last release now use the matching `candidate` image for `hivectl` instead of refusing to run, and when no image matches yet the error names the release to switch to (#26811).
+
 ## 2026-12-24 (v6.413.4)
 
 ### Fixed
