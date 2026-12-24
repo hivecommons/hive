@@ -232,12 +232,13 @@ func reposHaveActionableIssues(repos []FrontendRepo) bool {
 // caption, the chevron's actor and the next-move line each name what holds
 // the issue and what releases it instead (hivecommons/hive#26501). Rows that
 // already tell their own story (an issue_churn caption, a covered row) do not
-// carry the scanner wait and are left alone.
+// carry the scanner wait and are left alone. The row must already carry its
+// Withheld pill (it.Withheld is set by the caller before this runs).
 func stageTrackerWithheldPresentation(it *StageTrackerItem, w AdmissionWithheldItem) {
-	if it == nil || it.Kind != "issue" {
+	if it == nil || it.Withheld == nil || it.Kind != "issue" {
 		return
 	}
-	if !strings.Contains(it.Caption, "waiting for the scanner") {
+	if !strings.HasPrefix(it.Caption, stageTrackerOnOfferCaption) {
 		return
 	}
 	// The pill is exactly "what holds it · what releases it"; a row that
