@@ -138,6 +138,8 @@ understand these constraints:
 - Pool identity for headroom should be set explicitly when the deployment cannot
   derive it safely from the credential source.
 
+Operator guide: [constellation-shared-credentials.md](constellation-shared-credentials.md).
+
 ## Route recommendation API
 
 After overlap, charter, and fleet headroom data exist, the hub may add a

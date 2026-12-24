@@ -5918,6 +5918,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				Org:               b.cfg.Project.Org,
 				ProjectName:       b.cfg.Project.Name,
 				Description:       new(b.cfg.Project.Description),
+				Charter:           new(b.cfg.Project.Charter),
 				AIAuthor:          b.cfg.Project.AIAuthor,
 				AIAuthorEffective: b.cfg.EffectiveAIAuthor(),
 				StartedAt:         b.processStartedAt.UTC().Format(time.RFC3339),
@@ -6428,6 +6429,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						PrimaryRepo: b.cfg.Project.PrimaryRepo,
 						ProjectName: b.cfg.Project.Name,
 						Description: new(b.cfg.Project.Description),
+						// Same cheap config read as Description beside it, so
+						// even this minimal beat carries the charter rather
+						// than nil-ing the hub's stored value (#26148).
+						Charter: new(b.cfg.Project.Charter),
 						// Same verbatim-rebuild rule as the identity fields
 						// above: the tunnel state is two cheap reads, so even
 						// this minimal beat carries it rather than blanking it
@@ -7180,6 +7185,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					PrimaryRepo: b.cfg.Project.PrimaryRepo,
 					ProjectName: b.cfg.Project.Name,
 					Description: new(b.cfg.Project.Description),
+					Charter:     new(b.cfg.Project.Charter),
 					// The hub rebuilds the registry entry from each payload
 					// verbatim, so the fresh overlay carries the tunnel state
 					// too rather than blanking it (#24407).
