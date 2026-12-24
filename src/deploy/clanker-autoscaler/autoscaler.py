@@ -33,10 +33,9 @@ workers of each role are connected, and how many of them hold work).
 
 SCALING FORMULA (every knob is env-configurable, see clanker-autoscaler-config):
 
-  reviewer      want = ceil(lane offerable_total / REVIEWER_PRS_PER_REPLICA)
-  scanner       want = ceil(lane offerable_total / SCANNER_ITEMS_PER_REPLICA)
-  adjudicator   want = ceil(lane offerable_total / ADJUDICATOR_ITEMS_PER_REPLICA)
-                sized on its own adjudication lane, like reviewer and scanner.
+  every role    want = busy + ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA)
+  reviewer      the divisor is REVIEWER_PRS_PER_REPLICA
+  adjudicator   sized on its own adjudication lane, like reviewer and scanner.
                 The stage-tracker needs_adjudication count is printed, marked
                 "seen but not used", and never sizes the pool, whatever
                 LANE_STAGE_TAKE_MAX says: it is a substring match on board
@@ -44,7 +43,13 @@ SCALING FORMULA (every knob is env-configurable, see clanker-autoscaler-config):
                 person or already ruled on, while the lane counts only what a
                 worker can claim now. Created from the reviewer Deployment
                 template when absent, with ADJUDICATOR_FARM_ROLE as its role.
-  other roles   want = ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA) (issue lanes)
+
+  busy is the role's roster rows on /api/status that hold at least one item -
+  the same figure the utilisation gate counts. An item in flight is withheld
+  from the lane, so a lane-only want shrinks the pool under the work it is
+  doing (#26731: 28 items in the scanner lane, 3 on offer, 20+ claims held,
+  want 1-3 scanners). Every worker holding a claim keeps its place; the items
+  on offer add their share on top. A role with no roster rows counts 0 busy.
 
   each want is clamped to [max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX] - never
   zero and never above the role's max. reviewer additionally keeps
@@ -789,6 +794,31 @@ def clamp_role(value, cfg):
     return clamp(value, max(cfg["min"], MIN_REPLICAS), max(cfg["max"], MIN_REPLICAS))
 
 
+def busy_workers(sig, role):
+    """Workers of the role holding at least one item on the /api/status
+    roster - the same figure the utilisation gate counts. A role with no
+    roster rows has unknown utilisation and counts 0 busy: nothing says its
+    pool is mid-work."""
+    entry = (sig.get("roster") or {}).get(role)
+    return entry["busy"] if entry else 0
+
+
+def want_with_busy(cfg, busy, demand):
+    """The wanted size (#26731): every worker holding a live claim keeps its
+    place - it is mid-item - plus the share of the items on offer, bounded by
+    the role's band. A pool sized this way never shrinks below the work it is
+    doing; scale-down removes idle workers first."""
+    share = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
+    return clamp_role(busy + share, cfg)
+
+
+def decision_note(cfg, busy, want):
+    """The numbers a decision line names: busy, wanted, and the band both are
+    held in."""
+    return "busy=%d; want=%d; min=%d; max=%d" % (
+        busy, want, max(cfg["min"], MIN_REPLICAS), max(cfg["max"], MIN_REPLICAS))
+
+
 def want_for(role, sig):
     """Return (want, reason, mode). mode == MODE_HOLD means the hive or the
     role's lane could not be read: want is None and the caller must change
@@ -799,71 +829,80 @@ def want_for(role, sig):
         stage_demand = sig["needs_review"]
         if held:
             return None, "%s; stage-tracker needs_review=%d seen but not used" % (held, stage_demand), MODE_HOLD
+        busy = busy_workers(sig, role)
         if role in (sig.get("refused") or ()):
             # The hive refused the lane (it has none for this role): no
-            # measurable demand, and the stage count never widens a refused
-            # lane, so the pool shrinks to its floor instead of being held.
-            return clamp_role(0, cfg), (
-                "lane refused: no measurable demand; stage-tracker needs_review=%d seen but not used"
-                % stage_demand), MODE_LANE
+            # measurable demand for NEW work, and the stage count never widens
+            # a refused lane. The workers already holding claims keep their
+            # places, so the pool never shrinks under in-flight work.
+            want = clamp_role(busy, cfg)
+            return want, (
+                "lane refused: no measurable demand; busy=%d; stage-tracker needs_review=%d seen but not used"
+                % (busy, stage_demand)), MODE_LANE
         lane_demand = sig["offerable"].get(role)
         demand = lane_demand
         if LANE_STAGE_TAKE_MAX and stage_demand > lane_demand:
             demand = stage_demand
         basis = "lane offerable_total=%d /%d per replica; stage-tracker needs_review=%d; took %d" % (
             lane_demand, cfg["per"], stage_demand, demand)
-        want = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
-        want = clamp_role(want, cfg)
+        want = want_with_busy(cfg, busy, demand)
         if demand > 0 and sig["velocity"] < MERGE_TARGET_PER_HR:
             want = max(want, cfg["floor"])
-        reason = "%s; velocity=%s/h target=%d floor=%d" % (
-            basis, sig["velocity"], MERGE_TARGET_PER_HR, cfg["floor"])
+        reason = "%s; velocity=%s/h target=%d floor=%d; %s" % (
+            basis, sig["velocity"], MERGE_TARGET_PER_HR, cfg["floor"],
+            decision_note(cfg, busy, want))
         return want, reason, MODE_LANE
     if role == ROLE_SCANNER:
         stage_demand = sig["actionable"] + sig["needs_remediation"]
         if held:
             return None, "%s; stage-tracker (actionable=%d + needs_remediation=%d)=%d seen but not used" % (
                 held, sig["actionable"], sig["needs_remediation"], stage_demand), MODE_HOLD
+        busy = busy_workers(sig, role)
         if role in (sig.get("refused") or ()):
-            # As reviewer: a refused lane is no measurable demand, and the
-            # stage count never widens it.
-            return clamp_role(0, cfg), (
-                "lane refused: no measurable demand; stage-tracker (actionable=%d + needs_remediation=%d)=%d seen but not used"
-                % (sig["actionable"], sig["needs_remediation"], stage_demand)), MODE_LANE
+            # As reviewer: a refused lane is no measurable demand for NEW
+            # work, the stage count never widens it, and the busy workers
+            # keep their places.
+            want = clamp_role(busy, cfg)
+            return want, (
+                "lane refused: no measurable demand; busy=%d; stage-tracker (actionable=%d + needs_remediation=%d)=%d seen but not used"
+                % (busy, sig["actionable"], sig["needs_remediation"], stage_demand)), MODE_LANE
         lane_demand = sig["offerable"].get(role)
         demand = lane_demand
         if LANE_STAGE_TAKE_MAX and stage_demand > lane_demand:
             demand = stage_demand
         basis = "lane offerable_total=%d /%d per replica; stage-tracker (actionable=%d + needs_remediation=%d)=%d; took %d" % (
             lane_demand, cfg["per"], sig["actionable"], sig["needs_remediation"], stage_demand, demand)
-        want = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
-        want = clamp_role(want, cfg)
-        return want, basis, MODE_LANE
+        want = want_with_busy(cfg, busy, demand)
+        return want, "%s; %s" % (basis, decision_note(cfg, busy, want)), MODE_LANE
     if role == ROLE_ADJUDICATOR:
         # The lane alone sizes the pool. The stage-tracker count is a
         # substring match on board text: it also matches pull requests already
         # handed to a person or already ruled on, so it is printed and never
         # used, whatever LANE_STAGE_TAKE_MAX says.
         seen = "stage-tracker needs_adjudication=%d seen but not used" % sig["needs_adjudication"]
+        busy = busy_workers(sig, role)
         if held:
             return None, "%s; %s" % (held, seen), MODE_HOLD
         if role in (sig.get("refused") or ()):
-            return clamp_role(0, cfg), "lane refused: no measurable demand; %s" % seen, MODE_LANE
+            want = clamp_role(busy, cfg)
+            return want, "lane refused: no measurable demand; busy=%d; %s" % (busy, seen), MODE_LANE
         demand = sig["offerable"].get(role)
-        want = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
-        want = clamp_role(want, cfg)
-        reason = "lane offerable_total=%d /%d per replica; %s" % (demand, cfg["per"], seen)
+        want = want_with_busy(cfg, busy, demand)
+        reason = "lane offerable_total=%d /%d per replica; %s; %s" % (
+            demand, cfg["per"], seen, decision_note(cfg, busy, want))
         said = (sig.get("lane_reasons") or {}).get(role)
         if said:
             reason += "; hive says: %s" % said
         return want, reason, MODE_LANE
     if held:
         return None, held, MODE_HOLD
-    # Other issue-lane roles scale on their own lane's offerable depth alone.
+    # Other issue-lane roles scale on their own lane's offerable depth, plus
+    # the workers already holding claims, like every role above.
+    busy = busy_workers(sig, role)
     demand = sig["lanes"].get(role, 0)
-    want = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
-    want = clamp_role(want, cfg)
-    reason = "lane offerable_total=%d /%d per replica" % (demand, cfg["per"])
+    want = want_with_busy(cfg, busy, demand)
+    reason = "lane offerable_total=%d /%d per replica; %s" % (
+        demand, cfg["per"], decision_note(cfg, busy, want))
     return want, reason, MODE_LANE
 
 
