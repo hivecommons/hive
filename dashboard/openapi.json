@@ -28288,7 +28288,7 @@
                           },
                           "reason": {
                             "type": "string",
-                            "description": "Why the issue is not offered: the admission ladder's refusal code (open_pr_claim, tracker, in_flight, cooldown, disabled_repo, ...), a standing label (blocked, needs_human, meta_tracker, partially_addressed), role_mismatch, settled_after_push, or an accounting code for a board row that is not workable (closed_row, unreadable_row, duplicate_row, unclassified)."
+                            "description": "Why the issue is not offered: the admission ladder's refusal code (human_claim, open_pr_claim, tracker, in_flight, cooldown, disabled_repo, ...), a standing label (blocked, needs_human, meta_tracker, partially_addressed), role_mismatch, settled_after_push, or an accounting code for a board row that is not workable (closed_row, unreadable_row, duplicate_row, unclassified). A person's claim is human_claim, whatever login holds it."
                           },
                           "filtered": {
                             "type": "string",
