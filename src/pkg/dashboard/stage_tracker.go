@@ -625,6 +625,9 @@ type StageTrackerItem struct {
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
 	filedForHelpStuckReason string
+	// finishedParentWhy is set on a parent issue whose children are all closed
+	// and that the hive leaves open: the reason, in the owner's words.
+	finishedParentWhy string
 	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
 	// issue the contributor queue withholds for issue_churn.
 	issueChurnReason string
@@ -748,6 +751,9 @@ type StageTrackerItem struct {
 	// for (stage_tracker_real_blocker.go).
 	baseConflict bool
 	noChangeWait string
+	// lastPushAt and lastProgressAt are the stage record's newest head change
+	// and newest activity; `work` is judged on them.
+	lastPushAt, lastProgressAt time.Time
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
@@ -864,6 +870,9 @@ type StageTrackerItem struct {
 	// Simple is the row's one resolved answer to which column it is in and
 	// whether a person must decide it (stage_tracker_consistency.go).
 	Simple *StageTrackerSimple `json:"simple,omitempty"`
+	// Work is who is working on the item right now, or why nobody counts as
+	// doing so (stage_tracker_work.go). On an issue it is its covering PR's.
+	Work *StageTrackerWork `json:"work,omitempty"`
 	// UnauthorizedStep is set when the item wears hive:unauthorized: the
 	// step the hive's GitHub App is not permitted to take, in words
 	// ("approve workflow runs"), from the `unauthorized:<step>` stage
@@ -1236,6 +1245,8 @@ type StageTrackerLinkedPR struct {
 	// StageActor mirrors the nested PR's own row field so the sub-row's
 	// pill wears the same actor icon.
 	StageActor *StageTrackerActor `json:"stage_actor,omitempty"`
+	// Work is the PR row's own (stage_tracker_work.go).
+	Work *StageTrackerWork `json:"work,omitempty"`
 	// DrawnUnder is the issue whose row draws this PR's full sub-row (the
 	// PR's NestedUnder). A PR that closes several open issues (`Closes
 	// #14910` and `Closes #14911` in one body) is listed by each of them,

@@ -57,6 +57,7 @@ const (
 	conflictRuleApprovedRed       = "approved-but-ci-red"
 	conflictRuleConflictInReview  = "conflict-shown-in-review"
 	conflictRuleStalledInReview   = "stalled-in-review"
+	conflictRuleUnworked          = "pr-in-progress-but-nobody-working"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -138,6 +139,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			it.DecisionNeeded = decisionForOwed(*it, simple.Why)
 		}
 		it.Simple = &simple
+		if stageTrackerInProgressUnworked(*it, simple) {
+			rules = append(rules, conflictRuleUnworked)
+		}
 		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = it
 		}
@@ -164,11 +168,17 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 // stageTrackerRidePR gives an issue the state of its covering pull request:
 // one that needs a decision first, then the furthest along. A hold on the
 // issue itself holds the row, and a PR drawn under another issue is decided
-// on that issue's row.
+// on that issue's row. It also copies each listed PR's `work` to its nested
+// mirror, and the lead PR's to the issue.
 func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrackerItem) {
 	order := []string{simpleStageMerge, simpleStageReview, simpleStageCI, simpleStagePR}
 	var lead *StageTrackerSimple
-	for _, lp := range it.LinkedPRs {
+	var leadWork *StageTrackerWork
+	for i := range it.LinkedPRs {
+		if row := listed(it.LinkedPRs[i].Number); row != nil {
+			it.LinkedPRs[i].Work = row.Work
+		}
+		lp := it.LinkedPRs[i]
 		if !stageTrackerHumanGateOpenLinkedPR(lp) {
 			continue
 		}
@@ -187,7 +197,7 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 		}
 		if lead == nil || (state.NeedsDecision && !lead.NeedsDecision) ||
 			(state.NeedsDecision == lead.NeedsDecision && slices.Index(order, state.Stage) < slices.Index(order, lead.Stage)) {
-			lead = &state
+			lead, leadWork = &state, lp.Work
 		}
 	}
 	if lead == nil {
@@ -196,7 +206,7 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
 		lead.NeedsDecision, lead.Marker, lead.Why = false, simpleMarkerHold, own.Why
 	}
-	it.Simple = lead
+	it.Simple, it.Work = lead, leadWork
 }
 
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
@@ -450,6 +460,9 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 	}
 	if d := it.Decided; d != nil && !d.HumanMerges && (d.Effect == decidedEffectPending || d.Effect == decidedEffectDeferred || (d.Effect == decidedEffectLanded && !it.WaitingOnYou)) {
 		return false
+	}
+	if stageTrackerFinishedParent(it) {
+		return true
 	}
 	// A blocked issue names what it waits for; approving it moves nothing.
 	if blocked != "" && it.Kind == "issue" && it.Stage != trackerNumberIssueDecision {

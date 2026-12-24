@@ -23,7 +23,8 @@ const churnTriagedLabel = "hive: churn-triaged"
 
 // withoutChurnedIssues drops the issues the contributor queue withholds for
 // issue_churn (#7995): 2 merged or 2 closed-unmerged PRs and no
-// "hive: churn-triaged" label. The hive's own agents get the same rule (#25707).
+// "hive: churn-triaged" label. The hive's own agents get the same rule (#25707),
+// including its owner-direction exemption.
 func (s *Scheduler) withoutChurnedIssues(agentName string, issues []github.Issue) []github.Issue {
 	if s == nil || len(issues) == 0 {
 		return issues
@@ -37,6 +38,12 @@ func (s *Scheduler) withoutChurnedIssues(agentName string, issues []github.Issue
 	kept := make([]github.Issue, 0, len(issues))
 	for _, issue := range issues {
 		churn, ok := lookup(issue.Repo, issue.Number)
+		// A standing owner direction answers the churn question for every
+		// pull request opened before it, as on the contributor queue
+		// (hivecommons/hive#25980, #26608): only later ones count.
+		if ok {
+			churn = churn.Since(issue.UnparkDecisionAt)
+		}
 		if ok && churn.NeedsHumanTriage() && !hasLabelFold(issue.Labels, churnTriagedLabel) {
 			if s.logger != nil {
 				s.logger.Info("kick: issue withheld, churn needs maintainer triage",
