@@ -332,7 +332,10 @@ func duplicateFixEscalationKeeper(body string) int {
 // 085 gate), and the keeper is re-read from the forge before its name
 // parks anything — one that closed without merging since the announcement
 // may have been the wrong pick, and the loser may be the issue's only
-// remaining fix.
+// remaining fix. The refusal and void paths log only when the Client carries
+// a logger: the automerge Engine's transport is built logger-less in tests
+// (newAutoMergeSweepClient passes nil, as every automerge harness does), and
+// a refused settlement must settle nothing without taking the process down.
 func (c *Client) DuplicateFixSupersededBy(ctx context.Context, owner, repo string, number int) (keeper int, superseded bool, err error) {
 	if c == nil {
 		return 0, false, nil
@@ -345,8 +348,10 @@ func (c *Client) DuplicateFixSupersededBy(ctx context.Context, owner, repo strin
 		return 0, false, nil
 	}
 	if !c.knowsOwnAccounts() || !c.isHiveAccount(notice.GetUser()) {
-		c.logger.Info("duplicate-fix settlement: notice authorship not verified against the hive's own accounts, settling nothing",
-			slog.String("repo", owner+"/"+repo), slog.Int("pr", number))
+		if c.logger != nil {
+			c.logger.Info("duplicate-fix settlement: notice authorship not verified against the hive's own accounts, settling nothing",
+				slog.String("repo", owner+"/"+repo), slog.Int("pr", number))
+		}
 		return 0, false, nil
 	}
 	keeper = duplicateFixAnnouncedKeeper(notice.GetBody())
@@ -355,13 +360,17 @@ func (c *Client) DuplicateFixSupersededBy(ctx context.Context, owner, repo strin
 	}
 	keeperPR, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repo, keeper)
 	if err != nil {
-		c.logger.Warn("duplicate-fix settlement: could not read the named keeper, settling nothing",
-			slog.String("repo", owner+"/"+repo), slog.Int("pr", number), slog.Int("keeper", keeper), slog.String("error", err.Error()))
+		if c.logger != nil {
+			c.logger.Warn("duplicate-fix settlement: could not read the named keeper, settling nothing",
+				slog.String("repo", owner+"/"+repo), slog.Int("pr", number), slog.Int("keeper", keeper), slog.String("error", err.Error()))
+		}
 		return 0, false, nil
 	}
 	if keeperPR != nil && !strings.EqualFold(keeperPR.GetState(), "open") {
-		c.logger.Info("duplicate-fix settlement: the named keeper is no longer open, settling nothing",
-			slog.String("repo", owner+"/"+repo), slog.Int("pr", number), slog.Int("keeper", keeper))
+		if c.logger != nil {
+			c.logger.Info("duplicate-fix settlement: the named keeper is no longer open, settling nothing",
+				slog.String("repo", owner+"/"+repo), slog.Int("pr", number), slog.Int("keeper", keeper))
+		}
 		return 0, false, nil
 	}
 	return keeper, true, nil

@@ -183,7 +183,11 @@ func TestPlanClaimConflictsUnreadableOrUnattributedSettlementKeepsHold(t *testin
 	}
 	// The keeper the notice named (a third PR, not the rival) closed
 	// without merging: the settlement is void, so the undecided hold
-	// stands rather than parking the loser behind a closed PR.
+	// stands rather than parking the loser behind a closed PR. This is
+	// also the one case whose refusal path logs on the Client itself, so
+	// it doubles as the nil-logger guard: every automerge harness builds
+	// the transport Client without a logger, and an unguarded Info there
+	// took the shard down (SIGSEGV at pr_duplicate_fix_sweep.go:363).
 	plan = setUp(map[int][]map[string]any{15793: {dupFixNotice(15790, 15773)}}, false, map[int]bool{15790: true})
 	if h, held := plan.claimConflictOf(15793); !held || h.Other != 15783 {
 		t.Fatalf("a settlement whose keeper closed without merging must keep the hold: %+v held=%v", h, held)
