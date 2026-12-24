@@ -53,7 +53,7 @@ One report is enough. The item goes to Needs decision with the worker's sentence
 
 The hive adds `needs-human` and one comment with the same sentence. A pull request goes back on offer when it gets a new commit. Under `no_work_needed` it also goes back when a reviewer asks for changes, it starts to conflict, or a check ends differently; under `superseded` or `not_writable` those signals change nothing, and the report stands until the head moves — a new review, conflict or check result does not alter what the worker found. Either goes back on offer when you decide, or take `needs-human` off.
 
-A worker that reports nothing is counted: five turns in a row with no new commit (on an issue, no pull request) send the item there too, and a worker that vanishes with the claim counts as one. A new commit, or any decision you record, starts the count over; only turns after your last decision count.
+A worker that reports nothing is counted: five turns in a row with no new commit (on an issue, no pull request) send the item there too, and a worker that vanishes with the claim counts as one. A new commit, or any decision you record, starts the count over; only turns after your last decision count. A hand-out that is dropped before a worker gets it, because the conflict is already gone, is not a turn.
 
 A claim that was kept because its issue is `hive/partially-addressed` ends once every covering pull request has merged and its holder is not working on it.
 
