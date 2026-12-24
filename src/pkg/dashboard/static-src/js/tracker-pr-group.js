@@ -70,6 +70,14 @@
       const unit = units && item ? units.get(stageTrackerItemKey(item)) : null;
       return unit ? (unit.pr ? [unit.pr] : []).concat(unit.issues) : [item];
     }
+    // Pure: stageTrackerStarredFirst over a folded list. The stars are read on
+    // the rows each entry stands for, and an entry goes where its first row does.
+    function stageTrackerPRGroupStarredFirst(entries, units, data, kind, stages, stars) {
+      const rows = stageTrackerStarredFirst(entries.flatMap(it => stageTrackerPRGroupMembers(it, units)), data, kind, stages, stars);
+      const at = new Map(rows.map((it, i) => [stageTrackerItemKey(it), i]));
+      const place = it => Math.min(...stageTrackerPRGroupMembers(it, units).map(m => at.get(stageTrackerItemKey(m))));
+      return entries.slice().sort((a, b) => place(a) - place(b));
+    }
 
     // ---- paging ----
     // Pure: each entry's place, { page, from, to } in rows from 1. A page is

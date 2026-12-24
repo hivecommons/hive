@@ -29,7 +29,7 @@ const src = [
   constLine('STAGE_TRACKER_MS_PER_HOUR'), constLine('STAGE_TRACKER_AGE_MS'), constLine('STAGE_TRACKER_LABEL_FAMILIES'), constLine('STAGE_TRACKER_SORTS'), constLine('STAGE_TRACKER_ACTED_FILTERS'),
   constLine('STAGE_TRACKER_NEEDS_HUMAN_STAGES'), constLine('STAGE_TRACKER_NEEDS_HUMAN_AUTHOR_STAGES'), constLine('STAGE_TRACKER_NEEDS_HUMAN_MODS'),
   fnSrc('stageTrackerDefaultFilter'), fnSrc('stageTrackerNormalizeFilter'), fnSrc('stageTrackerLabelFamily'), fnSrc('stageTrackerIsStandingMeta'),
-  fnSrc('hamNotesKey'), fnSrc('hamStarKey'), fnSrc('stageTrackerItemStarred'), fnSrc('stageTrackerPinStarred'),
+  fnSrc('hamNotesKey'), fnSrc('hamStarKey'), fnSrc('stageTrackerItemStarred'),
   fnSrc('stageTrackerFilterActive'), fnSrc('stageTrackerStarredChipHtml'),
   constLine('STAGE_TRACKER_SIMPLE_MARKERS'), constLine('STAGE_TRACKER_SIMPLE_DECISION_WORD'), constLine('STAGE_TRACKER_SIMPLE_DATE_CHARS'),
   html.match(/const STAGE_TRACKER_SIMPLE_COLUMNS = \[[\s\S]*?\];/)[0],
@@ -38,17 +38,8 @@ const src = [
   pick('label facet helpers begin', 'label facet helpers end'),
   pick('label facet model begin', 'label facet model end'),
 ].join('\n');
-const h = new Function(src + '\nconst esc = s => String(s); return { hamStarKey, stageTrackerPinStarred, stageTrackerNormalizeFilter, stageTrackerFilterActive, stageTrackerLabelFacets, stageTrackerStarredChipHtml };')();
+const h = new Function(src + '\nconst esc = s => String(s); return { hamStarKey, stageTrackerNormalizeFilter, stageTrackerFilterActive, stageTrackerLabelFacets, stageTrackerStarredChipHtml };')();
 const rows = [1, 2, 3, 4].map(number => ({ repo: 'a/b', number }));
-
-test('pin keeps starred rows first in their own order', () => {
-  const pinned = h.stageTrackerPinStarred(rows, new Set(['a/b#3', 'a/b#1']));
-  assert.deepStrictEqual(pinned.map(row => row.number), [1, 3, 2, 4]);
-});
-
-test('pin with no stars returns the same array', () => {
-  assert.strictEqual(h.stageTrackerPinStarred(rows, new Set()), rows);
-});
 
 test('star key is lowercase repo#number', () => {
   assert.strictEqual(h.hamStarKey({ repo: 'Owner/Repo', number: 7 }), 'owner/repo#7');

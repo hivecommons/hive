@@ -195,10 +195,11 @@
       const weightOf = fold ? it => membersOf(it).length : undefined;
       const lined = fold ? fold.rows : sorted;
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, lined, stages) : lined;
-      // Starred rows lead the list without narrowing filters or grouping.
+      // Starred rows lead in every order, filtered or grouped (then within
+      // each group). A TV display is a shared screen, nobody's own stars.
       // Shared-PR contiguity still keeps secondary rows with their primary.
-      const pinStars = !stageTrackerFilterActive(f) && _stageTrackerGroup !== 'repo' && _stageTrackerGroup !== 'contributor' && !(typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv());
-      const preparedPinned = pinStars ? stageTrackerPinStarred(prepared, _hamStars, membersOf) : prepared;
+      const pinStars = typeof stageTrackerStarredFirst === 'function' && !(typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv());
+      const preparedPinned = pinStars ? (fold ? stageTrackerPRGroupStarredFirst(prepared, fold.units, d, f.kind, stages, _hamStars) : stageTrackerStarredFirst(prepared, d, f.kind, stages, _hamStars)) : prepared;
       // Shared-PR groups last, so a secondary issue always sits right after
       // its primary whatever the lead sort or train put between them; the
       // groups a viewer folded leave their secondaries out of the list.

@@ -314,13 +314,10 @@ test('a group is never split across pages, and the pages still show every row on
     { page: 1, from: 1, to: 24 }, { page: 2, from: 25, to: 27 }, { page: 2, from: 28, to: 28 }, { page: 3, from: 29, to: 68 }, { page: 4, from: 69, to: 70 }], 'a group larger than a page has one to itself');
 });
 
-test('a group stands where its first issue sorts, and one starred issue leads it', () => {
+test('a group stands where its first issue sorts', () => {
   const sorted = app.stageTrackerSimpleSort(showGrouped({}), grouped.items, 'desc');
   const { rows: entries, units } = foldOf(sorted);
   const lead = entries.find(it => units.get(app.stageTrackerItemKey(it))?.group.number === grouped.pr.number);
   const before = sorted.slice(0, sorted.findIndex(it => Number(it.simple.pr) === grouped.pr.number)).map(id);
   assert.deepEqual(entries.slice(0, entries.indexOf(lead)).flatMap(it => app.stageTrackerPRGroupMembers(it, units)).map(id).sort(), before.sort());
-  const last = units.get(app.stageTrackerItemKey(lead)).issues.at(-1);
-  const pinned = app.stageTrackerPinStarred(entries, new Set([app.hamStarKey(last)]), it => app.stageTrackerPRGroupMembers(it, units));
-  assert.equal(pinned[0], lead);
 });
