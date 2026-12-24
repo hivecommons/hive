@@ -150,6 +150,10 @@ type mergeTrainMember struct {
 	// seat and its place instead of being ejected for the head move
 	// (hivecommons/hive#26252, automerge_merge_train_refresh.go).
 	Refreshing bool
+	// TrainPR marks a head a train pull request may carry, on a base it
+	// serves with two or more of them: they form one train whatever files
+	// they touch, and lead it (trainPRSeatMembers).
+	TrainPR bool
 }
 
 // mergeTrainSeated reports whether a member may take a train seat: items
@@ -272,6 +276,9 @@ func mergeTrainSeatLess(ms []mergeTrainMember) func(a, b int) bool {
 		if da, db := mergeTrainDirty(ms[a].MergeableState), mergeTrainDirty(ms[b].MergeableState); da != db {
 			return !da
 		}
+		if ta, tb := ms[a].TrainPR, ms[b].TrainPR; ta != tb {
+			return ta
+		}
 		sa, sb := ms[a].SeatedSince, ms[b].SeatedSince
 		if !sa.Equal(sb) {
 			if sa.IsZero() != sb.IsZero() {
@@ -294,7 +301,8 @@ func mergeTrainSeatLess(ms []mergeTrainMember) func(a, b int) bool {
 
 // groupMergeTrains groups members per base by overlapping files (union of
 // pairwise overlaps) and orders each group front-first. Groups of one are
-// dropped: a PR with nothing to collide with is no train.
+// dropped: a PR with nothing to collide with is no train. Members marked
+// TrainPR are one group whatever they touch: one pull request lands them.
 func groupMergeTrains(members []mergeTrainMember) []mergeTrainGroup {
 	byBase := map[string][]mergeTrainMember{}
 	bases := []string{}
@@ -325,7 +333,14 @@ func groupMergeTrains(members []mergeTrainMember) []mergeTrainGroup {
 		}
 		owner := map[string]int{}
 		shared := map[string]bool{}
+		lastTrainPR := -1
 		for i, m := range list {
+			if m.TrainPR {
+				if lastTrainPR >= 0 {
+					parent[find(i)] = find(lastTrainPR)
+				}
+				lastTrainPR = i
+			}
 			seen := map[string]bool{}
 			for _, f := range m.Files {
 				f = strings.TrimSpace(f)
@@ -427,6 +442,11 @@ type mergeTrainPlan struct {
 	// stackedBases are the bases whose ready members the stack orders.
 	stackedBases map[string]bool
 	stackWaits   map[int]string // see mergeTrainStackPlan
+	// trainPRBypassed are the behind heads that skipped their refresh this
+	// pass for a train pull request; trainPRDecisions is what the pass
+	// decided about one, per base (tryTrainPullRequest).
+	trainPRBypassed  map[int]bool
+	trainPRDecisions map[string]string
 }
 
 // group returns the train number rides in, if any.
@@ -595,6 +615,7 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 	if len(members) == 0 {
 		return plan
 	}
+	c.trainPRSeatMembers(lane, owner, repo, members)
 	// A first grouping on files alone says which members need their live
 	// mergeable state (the list API does not carry it); then regroup so
 	// the front is chosen on what GitHub reports now.
@@ -645,6 +666,7 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 		}
 		m.Refreshing = carried && c.mergeTrainRefreshPending(lane, owner, repo, m.Number, m.HeadSHA)
 	}
+	c.trainPRSeatMembers(lane, owner, repo, members)
 	plan.groups = groupMergeTrains(members)
 	for i := range plan.groups {
 		g := &plan.groups[i]
@@ -1124,6 +1146,8 @@ type mergeTrainVerdict struct {
 	humanMerge bool
 	readiness  int
 	reason     string
+	// landable: every gate of the lane passed (trainPRLandableReason).
+	landable bool
 }
 
 // mergeTrainBlockingReason reports whether a lane's verdict means the head
@@ -1212,11 +1236,11 @@ func (c *Engine) noteMergeTrainOutcome(lane, owner, repo string, number int, sha
 		return
 	}
 	key := mergeTrainVerdictKey(lane, owner, repo, number)
-	v := mergeTrainVerdict{sha: sha, blocked: mergeTrainBlockingReason(reason), humanMerge: mergeTrainHumanMergeReason(reason), readiness: mergeTrainReadinessOf(reason), reason: reason}
+	v := mergeTrainVerdict{sha: sha, blocked: mergeTrainBlockingReason(reason), humanMerge: mergeTrainHumanMergeReason(reason), readiness: mergeTrainReadinessOf(reason), reason: reason, landable: trainPRLandableReason(reason)}
 	m := c.memory()
 	m.mergeTrainVerdictsMu.Lock()
 	defer m.mergeTrainVerdictsMu.Unlock()
-	if (!v.humanMerge && !v.blocked && v.readiness == mergeTrainReadinessUnknown) || strings.TrimSpace(sha) == "" {
+	if (!v.humanMerge && !v.blocked && !v.landable && v.readiness == mergeTrainReadinessUnknown) || strings.TrimSpace(sha) == "" {
 		delete(m.mergeTrainVerdicts, key)
 		return
 	}
@@ -1255,7 +1279,9 @@ func (c *Engine) mergeTrainHeadBlocked(lane, owner, repo string, number int, sha
 // is ready, one short of it unready); unknown when the PR has only ever
 // been parked behind a front, or never seen.
 func (c *Engine) mergeTrainHeadReadiness(lane, owner, repo string, number int, sha string) int {
-	if v, ok := c.mergeTrainVerdictFor(lane, owner, repo, number, sha); ok {
+	// A landable verdict of unknown readiness (a base-refresh wait) is kept
+	// for the train pull request alone; it says nothing here.
+	if v, ok := c.mergeTrainVerdictFor(lane, owner, repo, number, sha); ok && (!v.landable || v.readiness != mergeTrainReadinessUnknown) {
 		return v.readiness
 	}
 	if seat, ok := c.mergeTrainSeatFor(lane, owner, repo, number); ok && seat.sha != sha {

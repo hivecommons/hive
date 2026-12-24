@@ -2574,6 +2574,17 @@ head: the current-base refresh a behind member would otherwise pay is the
 merge the train branch already made, and it is tested on exactly the tree
 the base will have. One CI cycle lands `k` members instead of one.
 
+**Which pull requests are ready.** On a served base a pull request is ready
+once every gate of its merge lane passed on its current head, including one
+that only waits for a base-refresh slot
+(`base-refresh:refresh-slots-in-use`, `base-refresh:queued-behind#<n>`). Two
+or more ready pull requests in the same lane form one train there, whether
+or not they change the same files. A pull request still in its soak is not
+ready. A behind head whose train pull request could not be built is not
+merged as it is: it waits at `base-refresh:train-pr-not-built` and takes the
+ordinary refresh on a later pass
+([#26719](https://github.com/hivecommons/hive/issues/26719)).
+
 **No repository CI change is needed.** The train branch is an ordinary
 branch and the train pull request an ordinary pull request: the base's own
 `pull_request`-triggered workflows report their checks on it. A repository
@@ -2629,6 +2640,12 @@ guard, a DCO gate that does not exclude the App's merge commits) cannot
 use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 left for a person or closes when its checks fail.
+
+**Why was none built?** Each lane pass logs one INFO line per base the
+setting covers, `train pull request: pass`, with `served` and
+`not_served_why`, the `front`, the `ready` members and the `decision`, for
+example `not built: fewer than two pull requests passed every gate of this
+lane`.
 
 **Cost.** One CI run per batch when green (`ceil(N/k)` for a train of N),
 plus about log2(k) per broken batch; one pull request and one merge
