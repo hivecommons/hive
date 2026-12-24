@@ -470,6 +470,9 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number(), !s.simpleReworkUnheld(it), issueVerifiedDone(it):
 		return "", false
 	case !found:
+		if s.simpleIssueHasOpenPR(it) {
+			return "", false
+		}
 		return h.simpleIssueUnmovedFinding(itemKey), true
 	case !rec.ParkedAt.IsZero(), now.Sub(rec.RecordedAt) < verdictSettleTimeout:
 		// Already asked, or the hive is still checking the evidence and may
@@ -477,6 +480,19 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 		return "", false
 	}
 	return rec.remainderFinding(it.Labels), true
+}
+
+// simpleIssueHasOpenPR reports that an open pull request already works on the
+// issue. It asks what admission asks before it offers an issue: the claim
+// ledger, then the live listing, which sees a pull request marked ready before
+// the ledger does. A draft does not count in either.
+func (s *Server) simpleIssueHasOpenPR(it StageTrackerItem) bool {
+	h, repo := s.contributeHub, s.canonicalLaneRepo(it.Repo)
+	if claim, ok := h.issueClaimedByOpenPR(repo, it.Repo, it.Number); ok && !claim.MergedPR {
+		return true
+	}
+	_, linked := h.openPRLinkingIssue(contributorAdmissionCandidate{repoFull: repo, repoName: it.Repo, number: it.Number, labels: it.Labels})
+	return linked
 }
 
 // noteSuperseded copies the forge check's result onto the record.
