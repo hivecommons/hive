@@ -1896,6 +1896,10 @@ former owner retains its ticket, original priority and attempt deduplication.
 Pending ownership remains bounded by the existing review-pending dwell (its
 default when stall detection is disabled), so a genuinely hung owner yields to
 successors.
+Every full pass of the trusted-author and contributor lanes also settles the line:
+a waiting ticket leaves when it expires or its pull request is no longer open on
+that base (merged by Tide or a person included), and a front past its window gives
+the slot up when others wait. This does not depend on any orchestration mode.
 Ordinary waiting tickets are removed when their head changes or stops qualifying;
 yielded owners retain their tickets through pending CI/review observations.
 Admission provenance prevents a different lane's non-admission from revoking
