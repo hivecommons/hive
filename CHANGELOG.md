@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.406.0)
+
+### Added
+
+- Spokes now report per-provider capacity headroom (RFC #5698 limit windows with freshness and error category) on every heartbeat, and the hub aggregates it by quota pool behind `GET /api/saas/admin/fleet-headroom`, so a fleet sharing provider accounts can see which unscoped limit binds before it exhausts — model-scoped caps are excluded from provider-level availability, and pool identity comes from the new `governor.rotation.providers.<name>.pool_id` or the credential path by default. Readings older than 30 minutes read as stale and stop feeding the binding pace, so a spoke that stopped reporting cannot keep its pool green (#26148).
+
 ## 2026-12-24 (v6.405.4)
 
 ### Fixed
