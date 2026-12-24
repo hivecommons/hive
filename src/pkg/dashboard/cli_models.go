@@ -278,8 +278,10 @@ func setCopilotSDKHelperPathForTest(t interface {
 // static/index.html. Both the canonical ids AND the bare aliases the CLI
 // accepts are included.
 var claudeStaticModels = []string{
+	"claude-opus-5-6",
 	"claude-opus-5-5",
 	"claude-opus-5",
+	"claude-sonnet-5-6",
 	"claude-sonnet-5-5",
 	"claude-sonnet-5",
 	"claude-fable-5-2",
@@ -539,8 +541,10 @@ var geminiStaticModels = []string{
 // (#8418). Each id's first accepting CLI version is recorded in
 // src/scripts/cli-model-requirements.txt.
 var claudePinnedCLIModels = []string{
+	"claude-opus-5-6",
 	"claude-opus-5-5",
 	"claude-opus-5",
+	"claude-sonnet-5-6",
 	"claude-sonnet-5-5",
 	"claude-sonnet-5",
 	"claude-fable-5-2",
