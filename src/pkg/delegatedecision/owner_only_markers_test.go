@@ -150,6 +150,10 @@ func TestOwnerOnlyReadsTheBodyForAnAsk(t *testing.T) {
 		"The release job needs a new secret for the registry.",
 		"Add the NPM_TOKEN secret to the repository.",
 		"The signing credential expired.",
+		"Remove the old DEPLOY_KEY secret from the repository.",
+		"Move the registry credentials to the org.",
+		"Delete the leaked personal access token.",
+		"The old webhook secret needs to be removed.",
 	} {
 		d := Run(Input{Kind: KindIssue, Number: 11, Title: "Release job red", Body: body})
 		if d.Rule != "owner-only" || !strings.Contains(d.Text, strings.TrimSuffix(body, ".")) {

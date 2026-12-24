@@ -459,3 +459,63 @@ func TestEarlyStageRulesMatchTheSimpleView(t *testing.T) {
 		}
 	}
 }
+
+// The answered blocked row offers "Unblock": pressing it lifts `blocked`, not
+// only records an approval, and the row reads unblocked only while the label
+// it lifted is what the board still shows.
+func TestNextStepUnblockLiftsTheLabel(t *testing.T) {
+	prevPath := operatorActionsPath
+	operatorActionsPath = filepath.Join(t.TempDir(), "actions.json")
+	t.Cleanup(func() { operatorActionsPath = prevPath })
+	if got := nextStepOwnerActions(nextStepBlocked)[0]; got.ID != decisionActionApprove || got.Label != "Unblock" {
+		t.Fatalf("blocked owner action = %+v", got)
+	}
+	mock := &repoItemDecisionMock{issueLabels: []string{"blocked"}}
+	srv := newRepoItemDecisionServer(t, mock)
+	body, _ := json.Marshal(map[string]any{"items": []map[string]any{{"repo": "testorg/testrepo", "kind": "issue", "number": 7, "stage": 5,
+		"labels": []string{"blocked"}, "simple": map[string]any{"needs_decision": true}}}})
+	srv.status = &StatusPayload{}
+	srv.stageTrackerCacheMu.Lock()
+	srv.stageTrackerCache.body, srv.stageTrackerCache.generatedAt = body, time.Now()
+	srv.stageTrackerCacheMu.Unlock()
+
+	w := postRepoItemDecision(t, srv, 7, "writer", `{"decision":"approve"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	resp := decodeDecisionResponse(t, w.Body.Bytes())
+	if resp.Result == nil || !strings.Contains(resp.Result.Outcome, "`blocked` is lifted") {
+		t.Fatalf("result = %+v", resp.Result)
+	}
+	mock.mu.Lock()
+	removed := strings.Join(mock.removed, ",")
+	mock.mu.Unlock()
+	if removed != "blocked" {
+		t.Fatalf("removed = %q, want blocked", removed)
+	}
+
+	approved := &StageTrackerOperatorAction{Action: operatorActionApprove, Outcome: operatorActionOutcomeApplied, At: time.Now()}
+	for _, tc := range []struct {
+		name string
+		edit func(*StageTrackerItem)
+		fact string
+	}{
+		{"the lifted label", func(it *StageTrackerItem) {
+			it.Stage, it.Labels, it.Modifiers = 5, []string{"blocked"}, []string{modBlocked}
+		}, "unblocked"},
+		{"a dependency GitHub lists", func(it *StageTrackerItem) { it.Stage, it.BlockedOn = 5, []string{"testorg/testrepo#42"} }, ""},
+		{"a withheld issue", func(it *StageTrackerItem) {
+			it.Withheld = &StageTrackerWithheld{Reason: withheldReasonHumanOnly, Short: "owner-only"}
+		}, ""},
+	} {
+		it := nextStepIssue(tc.edit)
+		it.LastOperatorAction = approved
+		s := consistencyApply(it).Items[0].Simple
+		if s.Fact != tc.fact || (tc.fact == "") != s.NeedsDecision {
+			t.Errorf("%s: simple = %+v, want fact %q", tc.name, s, tc.fact)
+		}
+		if tc.name == "a withheld issue" && s.Approve != "" {
+			t.Errorf("%s: Approve offered where it moves nothing: %+v", tc.name, s)
+		}
+	}
+}

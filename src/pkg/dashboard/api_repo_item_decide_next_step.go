@@ -282,7 +282,7 @@ func nextStepAsk(row StageTrackerItem, kind string) string {
 			if w.Reason == withheldReasonHumanOnly {
 				why = "it is marked as work only a person can do"
 			}
-			return "no agent is offered it (" + ghpkg.PlainOneLine(why, 0) + "); approve it to hand it out, or close it"
+			return "no agent is offered it (" + ghpkg.PlainOneLine(why, 0) + "); change that on GitHub, or close or hold it"
 		}
 	}
 	return "nothing has placed it; approve it to hand it out, or close it"
