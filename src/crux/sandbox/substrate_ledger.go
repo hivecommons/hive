@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -169,7 +168,7 @@ func (l *substrateLedger) reclaim(ctx context.Context, control substrateControl,
 			continue
 		}
 		log.Warn("substrate: reclaiming actor left by an earlier hive process",
-			"actor", e.Name, "atespace", e.Atespace, "error", fmt.Sprint(errors.Join(aerr, terr)))
+			"actor", e.Name, "atespace", e.Atespace, "error", errors.Join(aerr, terr))
 	}
 }
 

@@ -341,7 +341,7 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 	// resumed actor keeps the one its original kick created (the suspend in
 	// cleanupActor no longer deletes it — a resumed actor still references
 	// its template).
-	cleanupTemplate := func() { _ = control.DeleteActorTemplate(live(), ref) }
+	cleanupTemplate := func() error { return control.DeleteActorTemplate(live(), ref) }
 
 	if resumed {
 		kick = kicks.begin(spec.Name, SubstrateActorInfo{Name: name, Atespace: ref.Atespace, State: SubstrateStateResuming, Resumed: true})
@@ -359,8 +359,12 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 			WorkerSelector: substrateSelector(l.Options.WorkerSelector),
 		})
 		if err != nil {
-			cleanupTemplate()
-			ledger.remove(ref, l.Options.logger())
+			// A failed template delete keeps the entry: the actor is gone,
+			// and the next start's reclaim retries the template (NotFound
+			// counts as gone).
+			if substrateGone(cleanupTemplate()) {
+				ledger.remove(ref, l.Options.logger())
+			}
 			return res, fmt.Errorf("substrate: creating actor %s: %w", name, err)
 		}
 		uid = created.GetMetadata().GetUid()
@@ -409,9 +413,11 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 						l.Options.logger().Warn("substrate: deleting superseded suspended actor",
 							"agent", spec.Name, "actor", prev.Name, "atespace", prev.Atespace, "error", err)
 					} else {
-						// Its per-kick template went with it.
-						_ = control.DeleteActorTemplate(live(), prevRef)
-						ledger.remove(prevRef, l.Options.logger())
+						// Its per-kick template went with it; a failed
+						// template delete keeps the entry for the next start.
+						if substrateGone(control.DeleteActorTemplate(live(), prevRef)) {
+							ledger.remove(prevRef, l.Options.logger())
+						}
 					}
 				}
 				return
@@ -420,9 +426,10 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		delErr := control.DeleteActor(live(), ref)
 		kicks.update(kick, func(i *SubstrateActorInfo) { i.State, i.Done = SubstrateStateDeleting, true })
 		kicks.forgetSuspended(spec.Name, name)
-		cleanupTemplate()
-		if delErr == nil {
-			// A failed delete stays in the ledger for the next start.
+		tplErr := cleanupTemplate()
+		if delErr == nil && substrateGone(tplErr) {
+			// A failed delete — actor or template — stays in the ledger for
+			// the next start.
 			ledger.remove(ref, l.Options.logger())
 		}
 	}

@@ -3,9 +3,11 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/hivecommons/hive/crux/sandbox/substrateapi"
@@ -54,7 +56,7 @@ func TestSubstrateReclaimsActorsFromEarlierProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"hive-kick-a", "hive-kick-b"} {
-		if !contains(fake.deleted, want) || !contains(fake.deletedTemplates, want) {
+		if !slices.Contains(fake.deleted, want) || !slices.Contains(fake.deletedTemplates, want) {
 			t.Fatalf("%s not reclaimed: actors %v templates %v", want, fake.deleted, fake.deletedTemplates)
 		}
 	}
@@ -94,7 +96,7 @@ func TestSubstrateLedgerKeepsRetainedSuspendedActor(t *testing.T) {
 	if _, err := l2.Run(t.Context(), substrateTestSpec()); err != nil {
 		t.Fatal(err)
 	}
-	if !contains(fake2.deleted, got[0].Name) {
+	if !slices.Contains(fake2.deleted, got[0].Name) {
 		t.Fatalf("restart deleted %v, want %s", fake2.deleted, got[0].Name)
 	}
 }
@@ -206,11 +208,31 @@ func TestSubstrateLedgerEdgeCases(t *testing.T) {
 	}
 }
 
-func contains(ss []string, s string) bool {
-	for _, x := range ss {
-		if x == s {
-			return true
-		}
+// A terminal cleanup whose template delete fails keeps the ledger entry: the
+// actor is gone, but the template would be orphaned if the entry went with it.
+func TestSubstrateLedgerKeepsEntryWhenTemplateDeleteFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "actors.json")
+	t.Cleanup(func() { forgetLedger(path) })
+	fake := &fakeSubstrate{deleteTemplateErr: errors.New("template stuck")}
+	l := newTestSubstrate(fake)
+	l.Options.LedgerFile = path
+	if _, err := l.Run(t.Context(), substrateTestSpec()); err != nil {
+		t.Fatal(err)
 	}
-	return false
+	if got := readLedger(t, path); len(got) != 1 || got[0].Atespace != "hive" {
+		t.Fatalf("ledger = %v, want the entry kept while its template delete fails", got)
+	}
+
+	// The next start reclaims it — actor NotFound, template retried — and
+	// drops the entry.
+	forgetLedger(path)
+	fake2 := &fakeSubstrate{}
+	l2 := newTestSubstrate(fake2)
+	l2.Options.LedgerFile = path
+	if _, err := l2.Run(t.Context(), substrateTestSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLedger(t, path); len(got) != 0 {
+		t.Fatalf("ledger = %v, want empty after the restart reclaimed the entry", got)
+	}
 }
