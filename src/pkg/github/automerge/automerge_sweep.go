@@ -441,7 +441,6 @@ type Engine struct {
 
 	nativeMergeQueuePolicy func() NativeMergeQueuePolicy
 	trainPullRequestPolicy func() TrainPullRequestPolicy
-	trainPRState           trainPRState
 	integrationAdmission   func(context.Context, string, *gh.PullRequest) (string, error)
 	integrationExecution   IntegrationExecutionHook
 	integrationOptions     Options

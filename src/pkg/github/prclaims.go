@@ -1242,6 +1242,15 @@ func splitRepoName(repo string) (owner, name string) {
 	return "", repo
 }
 
+// sameClaimPR reports whether two claims for one issue name the same pull
+// request. The scan writes PRRepo as the bare repository name and the verdict
+// lane as owner/name, so only the name part is compared.
+func sameClaimPR(a, b IssueClaim) bool {
+	_, nameA := splitRepoName(strings.TrimSpace(a.PRRepo))
+	_, nameB := splitRepoName(strings.TrimSpace(b.PRRepo))
+	return a.PRNumber > 0 && a.PRNumber == b.PRNumber && strings.EqualFold(nameA, nameB)
+}
+
 // RecordOpenedPRClaims is ClaimsFromPROpened wired to this client's repo list
 // and written into ledger. It returns the claims recorded.
 func (c *Client) RecordOpenedPRClaims(ledger *ClaimLedger, d PROpenedDetail, identity HiveIdentity, now time.Time) []IssueClaim {
@@ -2359,6 +2368,11 @@ func (l *ClaimLedger) reconcileOpen(live []IssueClaim, authoritative bool, open 
 				continue
 			}
 			if kept, ok := keepOpenVerdictClaim(c, openPRs, listedAt, now, l.ttl); ok {
+				// The scan just read this pull request: its answer to
+				// whether it is a draft is newer than the verdict's.
+				if live, found := l.claims[l.keyLocked(kept.Repo, kept.Issue)]; found && !live.MergedPR && sameClaimPR(live, kept) {
+					kept.NeverMerges = live.NeverMerges
+				}
 				l.insertLocked(kept)
 			}
 		}

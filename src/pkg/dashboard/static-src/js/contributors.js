@@ -82,10 +82,11 @@
        the hamFaceFallback handler (data-face-* carries what the fallback
        needs), never left as a hole or a broken-image icon. */
     const CLANKER_FACE_PX = 13;
-    function clankerFace(kind, login, cls, label, px) {
+    // anyKind draws a person's face too (the holder on a Claimed chevron).
+    function clankerFace(kind, login, cls, label, px, anyKind) {
       const name = String(login || '').trim().replace(/^@/, '');
       const size = Number(px) || CLANKER_FACE_PX;
-      const face = String(kind) === 'clanker' && name && typeof ghAvatarURL === 'function';
+      const face = (anyKind || String(kind) === 'clanker') && name && typeof ghAvatarURL === 'function';
       if (!face) return typeof stageTrackerIcon === 'function' ? stageTrackerIcon(kind, cls, label) : '';
       const title = String(label || '') || `@${name}'s clanker`;
       // 2x requested: the rendered slot is 12-13px on a retina dashboard and a

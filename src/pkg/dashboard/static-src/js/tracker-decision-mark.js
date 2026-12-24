@@ -23,7 +23,16 @@
     // until they act.
     const STAGE_TRACKER_DECISION_OWNER_VERDICTS = ['recommend-only', 'owner-only', 'operator-action', 'refused'];
     // A ticking clock ("Soaking · 4m left") is not a new status.
-    const STAGE_TRACKER_DECISION_CLOCK_RE = /\d+\s*(?:min|[smhd])\b/g;
+    const STAGE_TRACKER_DECISION_CLOCK_RE = /\b(?:now|\d+\s*(?:min|[smhdw]))\b/g;
+    // A release the ledger recorded, whose claim is back: see
+    // stageTrackerDecisionQuietText.
+    const STAGE_TRACKER_CLAIM_RELEASE = 'claim:release';
+    const STAGE_TRACKER_CLAIM_BACK = 'Release was recorded but the claim came back.';
+    // Pure: who holds the item, to tell the same claim from a new one.
+    function stageTrackerDecisionHolder(item) {
+      const c = item && item.claimant;
+      return c ? [c.kind, c.login, c.agent, c.hive].map(v => String(v || '')).join('|') : '';
+    }
 
     // Item key → { at, caption, raw, state, acted, decision, quiet, note, seen: { view: signature } }.
     // state is '' on a decision, which ends only when the chevron moves. An
@@ -67,6 +76,9 @@
     // What a drawn row says: the lit chevron's place in its strip and its
     // words. '' when the row has no strip.
     function stageTrackerDecisionSignature(node) {
+      // An issue under its pull request (tracker-pr-group.js) has no strip: it
+      // changes when its own question goes away.
+      if (node.classList.contains('ham-pr-group-issue')) return node.getAttribute('data-ham-own') === null ? 'rides|' : 'asks|';
       const strip = node.querySelector(':scope > .ham-strip-row');
       if (!strip) return '';
       // A PR chevron that only waits on a running CI or Review track is
@@ -94,7 +106,7 @@
       const nodes = stageTrackerDecisionNodes(el);
       for (const key of keys) {
         const item = stageTrackerItemByKey(_stageTracker, key);
-        const mark = { at: typeof now === 'number' ? now : Date.now(), raw: stageTrackerDecisionRaw(item), state: decision ? '' : stageTrackerItemState(item), decision, caption: caption || 'acting…', quiet: false, note: '', acted: String((stageTrackerDecisionActed(item) || {}).at || ''), seen: {} };
+        const mark = { at: typeof now === 'number' ? now : Date.now(), raw: stageTrackerDecisionRaw(item), state: decision ? '' : stageTrackerItemState(item), decision, caption: caption || 'acting…', released: id === STAGE_TRACKER_CLAIM_RELEASE ? stageTrackerDecisionHolder(item) : '', quiet: false, note: '', acted: String((stageTrackerDecisionActed(item) || {}).at || ''), seen: {} };
         const sig = nodes[key] ? stageTrackerDecisionSignature(nodes[key]) : '';
         if (sig) mark.seen[stageTrackerDecisionView()] = sig;
         _stageTrackerDecisionMarks[key] = mark;
@@ -119,7 +131,8 @@
     }
 
     // Pure: what the chevron's hover says once a mark went quiet.
-    function stageTrackerDecisionQuietText(mark, now) {
+    function stageTrackerDecisionQuietText(mark, now, item) {
+      if (mark.released && mark.released === stageTrackerDecisionHolder(item)) return STAGE_TRACKER_CLAIM_BACK;
       if (mark.note) return 'Your decision is needed: ' + mark.note;
       const ago = ' recorded ' + stageTrackerShortAgo(now - mark.at) + ' ago; the row has not ';
       return mark.decision ? 'Decision' + ago + 'moved yet' : 'Action' + ago + 'changed yet';
@@ -162,7 +175,9 @@
       if (!line && had === null) return;
       if (had === null) lit.setAttribute('data-ham-quiet', lit.getAttribute('title') || '');
       const own = lit.getAttribute('data-ham-quiet');
-      const title = [line, own].filter(Boolean).join(' · ');
+      // The chevron's own words stay the first line.
+      const [words, ...rest] = own.split('\n');
+      const title = [words, line, ...rest].filter(Boolean).join('\n');
       if (title) lit.setAttribute('title', title); else lit.removeAttribute('title');
       if (!line) lit.removeAttribute('data-ham-quiet');
       const tip = lit.querySelector('.ham-chevron-tip');
@@ -172,8 +187,8 @@
       if (line) {
         const el = document.createElement('span');
         el.className = 'ham-quiet-line';
-        el.appendChild(document.createTextNode(line + ' · '));
-        tip.insertBefore(el, tip.firstChild);
+        el.appendChild(document.createTextNode(line + '\n'));
+        tip.insertBefore(el, tip.querySelector('.ham-tip-rest') || tip.firstChild);
       }
     }
     // Run by stageTrackerPendingSync, so on every render: drop the marks whose
@@ -201,7 +216,7 @@
       _stageTrackerPending = _stageTrackerPending.filter(p => p.keys.length);
       for (const key of Object.keys(nodes)) {
         const mark = _stageTrackerDecisionMarks[key];
-        stageTrackerDecisionHover(nodes[key], mark && mark.quiet ? stageTrackerDecisionQuietText(mark, at) : '');
+        stageTrackerDecisionHover(nodes[key], mark && mark.quiet ? stageTrackerDecisionQuietText(mark, at, stageTrackerItemByKey(d, key)) : '');
       }
     }
     // The captions of the rows that still wait, over whatever a pending entry

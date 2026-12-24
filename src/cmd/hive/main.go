@@ -1204,6 +1204,12 @@ func (b *boot) wireBootClosures() {
 			AgentMgr:                 b.agentMgr,
 			Sessions:                 b.userSessionRuntime(),
 			CruxRuntimeHealth:        cruxRuntimeHealthFunc(b.cruxSupervision),
+			MutationLedgerStats: func() any {
+				if b.mutationLedgerStats == nil {
+					return nil
+				}
+				return b.mutationLedgerStats()
+			},
 			// Provider gateways (#5565 slice 3): concrete openrouter/watsonx/
 			// linearagent adapters behind the dashboard's consumer-defined
 			// interfaces — this composition root is the only non-test place that
@@ -1915,6 +1921,7 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 	}
 	installMutationSelfReportHooks(boundary)
 	b.mutationBoundary = boundary
+	b.mutationLedgerStats = func() any { return ledger.Stats() }
 	b.applyGitHubClientMutationBoundary(b.ghClient)
 	b.logger.Info("mutation convergence boundary wired", "mode", mode, "state_dir", stateDir)
 

@@ -272,14 +272,14 @@ func TestVanishedWorkersCountAsTurns(t *testing.T) {
 	const key = "myorg/repo1#7"
 	hub.server.UpdateStatus(statusWith("myorg/repo1", map[string]any{"number": float64(7), "title": "x"}))
 	now := time.Now()
-	for range config.SimpleWorkflowMaxUnmovedTurns {
+	for range config.SimpleWorkflowMaxIssueTurns {
 		if hub.simpleIssueSpent(key, now) {
 			t.Fatal("spent too early")
 		}
 		hub.simpleBookVanishedTurn(key, now)
 	}
 	if !hub.simpleIssueSpent(key, now) {
-		t.Fatal("five vanished workers must send the issue to Needs decision")
+		t.Fatal("two vanished workers must send the issue to Needs decision")
 	}
 }
 
@@ -311,5 +311,29 @@ func TestReleasedClaimIsNotReadBackFromTheComment(t *testing.T) {
 	}
 	if got := s.dropEndedOwnClaim("myorg/repo1", issue, "here"); got.ClaimedBy != "alice" {
 		t.Fatal("a claim the ledger holds was dropped")
+	}
+}
+
+// A conclusion nobody decided on stands past the ledger's own week, and across
+// a restart, in the simple workflow only.
+func TestAnIssueConclusionHasNoClock(t *testing.T) {
+	s, hub, _ := issueFindingServer(t, &stallFallbackGH{})
+	now := time.Now()
+	rec := noWorkVerdictRecord{RecordedAt: now.Add(-30 * 24 * time.Hour), Blocked: true, Reason: "needs a key"}
+	if hub.verdictLapsed(rec, now) {
+		t.Fatal("an undecided conclusion lapsed")
+	}
+	if rec.WrongBase = true; !hub.verdictLapsed(rec, now) {
+		t.Fatal("a routing note must keep its own window")
+	}
+	rec.WrongBase = false
+	if simpleMode(s, false); !hub.verdictLapsed(rec, now) {
+		t.Fatal("the detailed workflow keeps the window")
+	}
+}
+
+func TestWorkerFindingTextHasNoLink(t *testing.T) {
+	if got := workerFindingText("see [the fix](https://example.test/x)"); strings.Contains(got, "](") {
+		t.Fatalf("a link survived: %q", got)
 	}
 }

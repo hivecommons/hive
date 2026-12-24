@@ -25,7 +25,12 @@ type trackerNextStep struct {
 	// plain line about it.
 	Kind string
 	Why  string
+	// Release: a person's claim the owner may end from the row.
+	Release bool
 }
+
+// claimActionRelease is the row menu's own "Release claim" action.
+const claimActionRelease = "claim:release"
 
 const (
 	nextStepClaim      = "claim"      // claimed, with nothing to show for it
@@ -54,6 +59,7 @@ const nextStepUnplacedAfter = 2 * time.Hour
 var nextStepSelfEnding = []string{
 	contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked, contributorAdmissionReasonIssueClaim,
 	contributorAdmissionReasonClosesOnNextRun, contributorAdmissionReasonDependencyUnknown,
+	withheldReasonHumanClaim, // the Claimed column asks about it once its window is over
 	withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonCooldown, withheldReasonFailureCooldown, filterReclaimCooldown,
 	withheldReasonRepoUnmintable, withheldReasonLiveGate, withheldReasonSettledAfterPush, withheldReasonRoleMismatch, filterCIPressure,
 }
@@ -70,12 +76,18 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 	}
 	if column == simpleStageClaimed {
 		since := nextStepClaimSince(it)
+		if c := it.Claimant; it.personClaimStall > 0 && c != nil && c.Kind == claimantKindPerson && c.Source == claimantSourceClaimLedger && it.LiveHolder == nil && !since.IsZero() {
+			if now.Sub(since) < it.personClaimStall {
+				return nil
+			}
+			return &trackerNextStep{Kind: nextStepClaim, Release: true, Why: c.Login + " claimed this " + stageTrackerShortDuration(now.Sub(since)) + " ago with no PR. Release it?"}
+		}
 		if claimStall <= 0 || since.IsZero() || now.Sub(since) < claimStall {
 			return nil
 		}
-		return &trackerNextStep{nextStepClaim, nextStepHolder(it) + " has held this for " + formatSinceWords(now.Sub(since)) + " with no pull request"}
+		return &trackerNextStep{Kind: nextStepClaim, Why: nextStepHolder(it) + " has held this for " + formatSinceWords(now.Sub(since)) + " with no pull request"}
 	}
-	stuck := func(kind, why string) *trackerNextStep { return &trackerNextStep{kind, why} }
+	stuck := func(kind, why string) *trackerNextStep { return &trackerNextStep{Kind: kind, Why: why} }
 	settled := it.CreatedAt != nil && now.Sub(*it.CreatedAt) >= nextStepUnplacedAfter
 	reason := strings.ToLower(it.Reason)
 	if slices.ContainsFunc(it.Labels, func(l string) bool { return ghpkg.IsHiveGateLabel(l) }) {
@@ -109,6 +121,8 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 		return stuck(nextStepTracker, nextStepTrackerWhy(it))
 	case it.Stage == stagelabels.Excluded.Number() || it.Stage == 0 && it.Bucket == repoWorkBucketFiltered:
 		return stuck(nextStepFiltered, "The hive's filters leave this issue out")
+	case stageTrackerCoverMerged(it):
+		return stuck(nextStepRemainder, "Its pull requests are merged, and nobody has said what is left")
 	case it.Withheld != nil && it.Withheld.Reason == contributorAdmissionReasonOwnerGrace:
 		if !settled {
 			return nil
@@ -136,6 +150,12 @@ func stageTrackerNextStepColumn(it StageTrackerItem) string {
 	}
 	if it.LiveHolder != nil {
 		return simpleStageClaimed
+	}
+	if stageTrackerCoverMerged(it) {
+		if it.Claimant != nil {
+			return simpleStageClaimed
+		}
+		return simpleStageActionable
 	}
 	switch column := simpleStageFor(it.Stage, false); column {
 	case simpleStageOpen, simpleStageActionable, simpleStageClaimed:
@@ -257,6 +277,16 @@ func nextStepApprove(kind string) string {
 	return ""
 }
 
+// ownerActions are the owner's moves on this row: a person's claim can be
+// ended from it.
+func (step *trackerNextStep) ownerActions() []StageTrackerSimpleAction {
+	actions := nextStepOwnerActions(step.Kind)
+	if step.Release {
+		return append([]StageTrackerSimpleAction{{claimActionRelease, "Release"}}, actions...)
+	}
+	return actions
+}
+
 // nextStepOwnerActions are the owner's own moves once the hive has said it
 // cannot decide: they take the place of "Let hive decide".
 func nextStepOwnerActions(kind string) []StageTrackerSimpleAction {
@@ -349,8 +379,14 @@ func stageTrackerApplyNextStep(it StageTrackerItem, out *StageTrackerSimple) {
 	if d := it.DecisionNeeded; d != nil && strings.TrimSpace(d.Question) != "" && (step.Kind == nextStepParked || step.Kind == nextStepGate || nextStepKeepsVerifiedAsk(it, step.Kind)) {
 		out.Why = strings.TrimSpace(d.Question)
 	}
+	if step.Release {
+		out.Approve = claimActionRelease
+	}
 	if it.nextStepAnswer != "" {
-		out.Why, out.Answer, out.Approve, out.Actions = it.nextStepAnswer, it.nextStepAnswer, "", nextStepOwnerActions(step.Kind)
+		if it.nextStepAnswer+"." == it.blockedWhy {
+			it.nextStepAnswer = it.blockedWhy // the same sentence, not a second one
+		}
+		out.Why, out.Answer, out.Approve, out.Actions = it.nextStepAnswer, it.nextStepAnswer, "", step.ownerActions()
 	}
 }
 
@@ -376,7 +412,7 @@ func decisionForNextStep(it StageTrackerItem, simple StageTrackerSimple) *StageT
 		delegate.Consequence = "The hive moves it forward, or says what you must do"
 	}
 	d.Options = []StageTrackerDecisionOption{delegate}
-	actions := nextStepOwnerActions(simple.nextStep.Kind)
+	actions := simple.nextStep.ownerActions()
 	for _, a := range actions {
 		d.Options = append(d.Options, decisionOption(a.ID, a.Label, true, ""))
 	}

@@ -52,17 +52,26 @@ const (
 
 // The contradictions counted in StageTrackerConsistency.ByRule.
 const (
-	conflictRuleCIUnknownPassed   = "ci-unknown-but-all-passed"
-	conflictRuleNoDecisionControl = "needs-human-without-control"
-	conflictRuleHumanAndWorker    = "needs-human-while-fix-owed"
-	conflictRuleNotYourTurn       = "waiting-on-you-but-not-your-turn"
-	conflictRuleApprovedFixOwed   = "approved-but-fix-owed"
-	conflictRuleApprovedRed       = "approved-but-ci-red"
-	conflictRuleConflictInReview  = "conflict-shown-in-review"
-	conflictRuleStalledInReview   = "stalled-in-review"
-	conflictRuleNextStepNoControl = "early-stage-stuck-without-control"
-	conflictRuleMergeBlocked      = "merge-queue-but-blocked"
-	conflictRuleUnworked          = "pr-in-progress-but-nobody-working"
+	conflictRuleCIUnknownPassed    = "ci-unknown-but-all-passed"
+	conflictRuleNoDecisionControl  = "needs-human-without-control"
+	conflictRuleHumanAndWorker     = "needs-human-while-fix-owed"
+	conflictRuleNotYourTurn        = "waiting-on-you-but-not-your-turn"
+	conflictRuleApprovedFixOwed    = "approved-but-fix-owed"
+	conflictRuleApprovedRed        = "approved-but-ci-red"
+	conflictRuleConflictInReview   = "conflict-shown-in-review"
+	conflictRuleStalledInReview    = "stalled-in-review"
+	conflictRuleNextStepNoControl  = "early-stage-stuck-without-control"
+	conflictRuleCaptionWithheld    = "actionable-says-waiting-but-withheld"
+	conflictRuleMergeBlocked       = "merge-queue-but-blocked"
+	conflictRuleUnworked           = "pr-in-progress-but-nobody-working"
+	conflictRuleUnreviewed         = "review-but-nobody-reviewing"
+	conflictRuleWorkUnanswered     = "pr-in-progress-without-work-answer"
+	conflictRuleClaimUnanswered    = "claimed-without-work-answer"
+	conflictRuleReviewUnanswered   = "review-without-work-answer"
+	conflictRuleBlockedUnexplained = "blocked-without-reason"
+	// An Actionable issue is on offer to workers or asks a person; this one is
+	// neither.
+	conflictRuleActionableIdle = "actionable-but-not-offered-or-asking"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -98,6 +107,10 @@ var (
 	simpleCodePushed = []string{"pushed", codeStateFixPushed, "waiting_ci"}
 )
 
+// stageTrackerPRGroupMin is how many issues one pull request covers before the
+// Simple view groups them (STAGE_TRACKER_PR_GROUP_MIN in tracker-pr-group.js).
+const stageTrackerPRGroupMin = 2
+
 // StageTrackerSimple is a row's resolved state: the Simple view renders from
 // it and derives nothing itself.
 type StageTrackerSimple struct {
@@ -112,12 +125,16 @@ type StageTrackerSimple struct {
 	// Marker is "hold" or "blocked" on a row that waits on neither the hive
 	// nor an answer.
 	Marker string `json:"marker,omitempty"`
+	// Blocked is true on a row that waits on something named by Why, whether
+	// it wears the marker or asks for a decision.
+	Blocked bool `json:"blocked,omitempty"`
 	// Why is the reason behind the decision or the marker, for its tooltip.
 	Why string `json:"why,omitempty"`
 	// Approve is the row action behind "Approve" when NeedsDecision is true;
 	// empty when approving would move nothing.
 	Approve string `json:"approve,omitempty"`
-	// Answer is what "Let hive decide" answered when it could not decide: what
+	// Answer is what "Let hive decide" answered when it could not decide, or
+	// what a worker concluded about the rest of a partly done issue: what
 	// the owner must do. Actions then take the place of the two buttons, so
 	// the same click is not offered for the same answer.
 	Answer  string                     `json:"answer,omitempty"`
@@ -127,6 +144,10 @@ type StageTrackerSimple struct {
 	nextStep *trackerNextStep
 	// PR is, on an issue, the covering pull request this state is.
 	PR int `json:"pr,omitempty"`
+	// Own is true when the decision or the marker is the issue's, not PR's:
+	// its own hold, or, where PR covers other issues too, its own question or
+	// blocker (stageTrackerKeepOwnAsks).
+	Own bool `json:"own,omitempty"`
 }
 
 // StageTrackerConsistency counts the contradictions one build resolved, over
@@ -150,11 +171,14 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	stageTrackerSetBlockedWhy(resp.Items, now)
 	hiveID := s.configuredHiveID()
 	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
+	personClaimStall := s.personClaimWindow()
+	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
-		it.hiveID = hiveID
+		it.hiveID, it.personClaimStall = hiveID, personClaimStall
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
 		if simple.nextStep != nil {
@@ -165,25 +189,50 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if stageTrackerNextStepUncontrolled(*it, simple) {
 			rules = append(rules, conflictRuleNextStepNoControl)
 		}
+		if it.Withheld != nil && stageTrackerSaysOnOffer(*it) {
+			rules = append(rules, conflictRuleCaptionWithheld)
+		}
 		it.Simple = &simple
 		if stageTrackerInProgressUnworked(*it, simple) {
 			rules = append(rules, conflictRuleUnworked)
 		}
+		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision &&
+			!slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR) {
+			rules = append(rules, conflictRuleActionableIdle)
+		}
+		if it.Kind == "pr" {
+			stageTrackerReviewIdle(*it, simple)
+		}
+		if stageTrackerInReviewUnreviewed(*it, simple) {
+			rules = append(rules, conflictRuleUnreviewed)
+		}
+		if simple.Blocked && github.BlockedReasonMissing(simple.Why) {
+			rules = append(rules, conflictRuleBlockedUnexplained)
+		}
 		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = it
 		}
-		if len(rules) == 0 || simple.Marker == simpleMarkerHold {
+		conflicts[i], held[i] = rules, simple.Marker == simpleMarkerHold
+	}
+	own := map[int]StageTrackerSimple{}
+	for i := range resp.Items {
+		if it := &resp.Items[i]; it.Kind == "issue" {
+			own[i] = *it.Simple
+			stageTrackerRidePR(it, func(number int) *StageTrackerItem { return prs[key(it.Repo, number)] })
+		}
+	}
+	stageTrackerKeepOwnAsks(resp.Items, own)
+	for i, rules := range conflicts {
+		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
+			rules = append(rules, rule)
+		}
+		if len(rules) == 0 || held[i] {
 			continue
 		}
 		resp.Consistency.Rows++
 		resp.Consistency.Resolved += len(rules)
 		for _, rule := range rules {
 			resp.Consistency.ByRule[rule]++
-		}
-	}
-	for i := range resp.Items {
-		if it := &resp.Items[i]; it.Kind == "issue" {
-			stageTrackerRidePR(it, func(number int) *StageTrackerItem { return prs[key(it.Repo, number)] })
 		}
 	}
 	stageTrackerAlignWaiting(resp)
@@ -216,14 +265,13 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 		if !own && it.BlockedOnPR != nil && it.BlockedOnPR.Number == lp.Number {
 			continue
 		}
-		pr := StageTrackerItem{Repo: it.Repo, Number: lp.Number, Kind: "pr", Stage: lp.Stage, Head: lp.Head, Modifiers: lp.Modifiers,
-			CIActivity: lp.CIActivity, ReviewActivity: lp.ReviewActivity, CodeActivity: lp.CodeActivity, MergeBlocker: lp.MergeBlocker,
-			MidFlight: lp.MidFlight, DecisionNeeded: lp.DecisionNeeded, HumanGate: lp.HumanGate}
 		var state StageTrackerSimple
 		if row := listed(lp.Number); row != nil && row.Simple != nil {
 			state = *row.Simple
 		} else {
+			pr := stageTrackerLinkedPRRow(it.Repo, lp)
 			state, _ = stageTrackerResolveRow(pr)
+			stageTrackerReviewIdle(pr, state)
 		}
 		state.PR = lp.Number
 		if !own {
@@ -247,14 +295,54 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 		return
 	}
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
-		lead.NeedsDecision, lead.Marker, lead.Why = false, simpleMarkerHold, own.Why
+		lead.NeedsDecision, lead.Marker, lead.Why, lead.Fact, lead.Own = false, simpleMarkerHold, own.Why, simpleFactHold, true
 	}
-	it.Simple, it.Work = lead, leadWork
+	it.Simple = lead
+	if leadWork != nil {
+		it.Work = leadWork
+	}
+}
+
+// stageTrackerKeepOwnAsks gives an issue back what it asks for itself. The
+// Simple view draws the issues fixed by one pull request as short lines under
+// that pull request, whose state is on the line above them, so a line is free
+// to say that this issue waits on a person, or is blocked, for a reason of its
+// own. An issue alone on its pull request has one row and keeps that state.
+// own is each issue's state, by index in items, before it rode anything.
+func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerSimple) {
+	type covering struct {
+		repo string
+		pr   int
+	}
+	riders := map[covering]int{}
+	for i := range own {
+		riders[covering{items[i].Repo, items[i].Simple.PR}]++
+	}
+	for i, mine := range own {
+		it := &items[i]
+		s := it.Simple
+		if s.PR == 0 || s.Own || riders[covering{it.Repo, s.PR}] < stageTrackerPRGroupMin {
+			continue
+		}
+		// Blocked on the pull request that fixes it is not a second wait.
+		blocked := mine.Marker == simpleMarkerBlocked && (it.BlockedOnPR == nil || it.BlockedOnPR.Number != s.PR || !strings.EqualFold(it.BlockedOnPR.Repo, it.Repo))
+		if !mine.NeedsDecision && !blocked {
+			continue
+		}
+		kept := *s
+		kept.NeedsDecision, kept.Marker, kept.Why, kept.Approve = mine.NeedsDecision, mine.Marker, mine.Why, mine.Approve
+		kept.Blocked = mine.Blocked
+		if mine.Blocked {
+			kept.Fact = mine.Fact
+		}
+		kept.Answer, kept.Actions, kept.nextStep, kept.Own = mine.Answer, mine.Actions, mine.nextStep, true
+		it.Simple = &kept
+	}
 }
 
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
-// follow the resolved rows. An issue riding its PR is never added: the PR's
-// own row carries the wait.
+// follow the resolved rows. An issue riding its PR is added only for a question
+// of its own: the PR's own row carries the PR's wait.
 func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 	waits := map[string]bool{}
 	id := func(kind, repo string, number int) string { return kind + "|" + repo + "#" + strconv.Itoa(number) }
@@ -273,7 +361,7 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 		case !it.Simple.NeedsDecision:
 			it.WaitingOnYou, it.WaitKind = false, ""
 			drop[own] = true
-		case it.Simple.PR == 0:
+		case it.Simple.PR == 0 || it.Simple.Own:
 			if !it.WaitingOnYou {
 				it.WaitingOnYou, it.WaitKind = true, waitKindOther
 			}
@@ -393,6 +481,11 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		}
 	case it.LiveHolder != nil:
 		out.Stage = simpleStageClaimed
+	case stageTrackerCoverMerged(it):
+		out.Stage, ready = stageTrackerNextStepColumn(it), it.Claimant == nil
+		if out.Stage == "" { // held: the marker says so
+			out.Stage = simpleStageActionable
+		}
 	default:
 		ready = stage != stagelabels.Claimed.Number()
 	}
@@ -424,6 +517,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	case ready && blocked != "":
 		out.Marker, out.Why = simpleMarkerBlocked, blocked
 	}
+	if it.remainderDone && out.NeedsDecision {
+		out.Answer, out.Approve, out.Actions = it.workerFinding, "", remainderDoneActions()
+	}
 	// Merge queue means nothing stands between the row and its merge.
 	// Read before the stage moves below: the rule counts what was contradicted.
 	queuedButBlocked := !terminal && ready && blocked != "" && (review.State == reviewStateApproved || out.Stage == simpleStageMerge)
@@ -444,6 +540,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			out.Why = why
 		}
 	}
+
+	stageTrackerParkedFact(it, &out)
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
@@ -592,12 +690,12 @@ func stageTrackerWaitsForTrainSlot(it StageTrackerItem) bool {
 // nothing recorded says so.
 func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 	switch {
+	case it.Kind == "issue" && it.blockedWhy != "":
+		return it.blockedWhy
 	case len(it.ChangesRequestedBy) > 0 && blocker == mergeBlockerChanges:
 		return simpleOldRequest(it)
-	case it.BlockedOnPR != nil:
-		return "Waits on PR #" + strconv.Itoa(it.BlockedOnPR.Number)
-	case len(it.BlockedOn) > 0:
-		return "Waits on issue #" + it.BlockedOn[0][strings.LastIndex(it.BlockedOn[0], "#")+1:]
+	case it.BlockedOnPR != nil || len(it.BlockedOn) > 0:
+		return github.BlockedSentence(it.Repo, github.BlockedWait{Refs: stageTrackerBlockedRefs(it)}, time.Time{})
 	case it.BlockedOwnerReason != "":
 		return it.BlockedOwnerReason
 	case it.BlockedOutsideReason != "":
@@ -606,10 +704,12 @@ func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 		return "A maintainer must " + strings.TrimSpace(it.UnauthorizedStep) + " on GitHub"
 	case it.Blocker != nil && strings.TrimSpace(it.Blocker.Short) != "":
 		return strings.TrimSpace(it.Blocker.Short)
-	case blocker == mergeBlockerPermission || blocker == mergeBlockerBlocked:
+	case blocker == mergeBlockerPermission:
 		return it.MergeBlocker.Text
-	case slices.Contains(it.Modifiers, modBlocked), slices.Contains(it.Modifiers, modUnauthorized):
-		return "Waits on something outside the hive"
+	case slices.Contains(it.Modifiers, modUnauthorized):
+		return "Waiting for a permission only a maintainer can give."
+	case blocker == mergeBlockerBlocked, slices.Contains(it.Modifiers, modBlocked):
+		return github.BlockedReasonUnknown
 	}
 	return ""
 }

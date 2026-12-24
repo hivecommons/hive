@@ -697,17 +697,23 @@
       if (!url) return '';
       return /\/pull\/\d+\/?$/.test(url) ? url.replace(/\/$/, '') + '/files' : url;
     }
-    // Pure: an owner's "Release claim…" on an issue whose claim the ledger
-    // holds (hivecommons/hive#24823). It releases whoever holds it, with a
-    // reason, through DELETE /api/claims with force, the request `hivectl
-    // unclaim --force` sends. Owners only: nobody else sees it, and the
-    // endpoint refuses a forced release from anyone else.
+    // Pure: "Release claim…" (hivecommons/hive#24823), through DELETE
+    // /api/claims with force, the request `hivectl unclaim --force` sends. It
+    // follows that endpoint's bar: a hive owner releases anybody's claim, a
+    // person their own, and only a claim the hive's ledger holds. A row at
+    // Claimed always lists it, greyed with the reason when it is not on offer;
+    // elsewhere it is an owner's alone.
     function stageTrackerClaimReleaseAction(item, ctx) {
       const c = item && item.claimant;
-      if (!ctx || !ctx.owner || ctx.authPending || !item || item.kind !== 'issue' || !c || c.source !== 'claim-ledger') return null;
-      if (String(item.state || '').toLowerCase() === 'closed') return null;
+      if (!ctx || !item || item.kind !== 'issue' || !c || String(item.state || '').toLowerCase() === 'closed') return null;
+      const ledger = c.source === 'claim-ledger';
+      const owner = !!ctx.owner && !ctx.authPending;
+      const claimed = !!item.simple && item.simple.stage === 'Claimed';
+      if (!claimed && !(owner && ledger)) return null;
       const who = c.login || c.agent || c.session || c.kind || 'its holder';
-      return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: true, why: '' };
+      const mine = !ctx.authPending && !!ctx.login && c.kind === 'person' && String(ctx.login).toLowerCase() === String(c.login || '').toLowerCase();
+      const why = owner || mine ? (ledger ? '' : 'The hive did not record this claim: ' + (c.source === 'assignee' || c.source === 'claim-comment' ? 'take ' + who + ' off the issue on GitHub' : 'it ends when ' + who + ' stops working on the issue')) : ctx.user && !ctx.authPending ? 'Needs the owner role' : STAGE_TRACKER_WHY_WRITE;
+      return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: !why, why };
     }
     function stageTrackerRowActions(item, ctx) {
       ctx = ctx || {};
@@ -3011,8 +3017,12 @@
           // The reason is required and recorded in the claim ledger comment
           // and the audit log, so this prompt is never skipped; its
           // confirm button is the confirmation.
-          const holders = items.map(it => { const c = it.claimant || {}; return c.login || c.agent || c.session || c.kind || 'its holder'; });
-          const v = await hivePrompt({ title: 'Release claim — ' + refs, label: 'Release the claim ' + holders.join(', ') + ' holds on ' + refs + ' as ' + who + '? The issue becomes free for the next pass, and the claim ledger comment and the audit log record your reason. Reason', placeholder: 'e.g. the work merged in another PR', confirmLabel: 'Release claim', danger: true, validate: x => String(x || '').trim() ? true : 'A reason is required to release a claim.' });
+          const holders = items.map(it => {
+            const c = it.claimant || {};
+            const f = typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(it, Date.now()) : null;
+            return f ? f.who + ' (' + f.kind + ')' + (f.age && f.age !== 'now' ? ', held for ' + f.age + ',' : '') : c.login || c.agent || c.session || c.kind || 'its holder';
+          });
+          const v = await hivePrompt({ title: 'Release claim — ' + refs, label: 'Release the claim of ' + holders.join(' and ') + ' on ' + refs + ' as ' + who + '? The issue becomes free for the next pass, and the claim ledger comment and the audit log record your reason. Reason', placeholder: 'e.g. the work merged in another PR', confirmLabel: 'Release claim', danger: true, validate: x => String(x || '').trim() ? true : 'A reason is required to release a claim.' });
           if (v == null) return null;
           const reason = String(typeof v === 'object' ? v.value : v).trim();
           return reason ? { comment: reason } : null;
@@ -3410,6 +3420,8 @@
     // keeps its caption and a re-rendered one gets it back.
     function stageTrackerPendingSync(el) {
       if (!el || typeof el.querySelectorAll !== 'function') return;
+      const actingHover = typeof stageTrackerActingHover === 'function' ? stageTrackerActingHover : null;
+      if (actingHover) actingHover(el.querySelectorAll('[data-ham-own-title]'), '');
       if (typeof stageTrackerDecisionMarkSync === 'function') stageTrackerDecisionMarkSync(el);
       const want = {}, busy = {};
       for (const p of _stageTrackerPending) for (const k of p.keys) { want[k] = p.caption; if (p.busy) busy[k] = p; }
@@ -3417,9 +3429,13 @@
       const nodes = Array.from(el.querySelectorAll('[data-ham-key], [data-ham-sub-key]'));
       for (const n of nodes) {
         const key = n.getAttribute('data-ham-sub-key') || n.getAttribute('data-ham-key');
-        const cap = want[key];
         stageTrackerLeadBusySync(n.querySelector(':scope > .ham-row-head .ham-lead-act[data-ham-act]'), busy[key] ? busy[key].busy : '', busy[key] ? busy[key].caption : '');
-        const strip = n.querySelector(':scope > .ham-strip-row');
+        // An issue drawn under its pull request has no strip: its caption stands
+        // beside its title, unless it is the pull request's and so on that strip.
+        const inGroup = n.classList.contains('ham-pr-group-issue');
+        const strip = n.querySelector(inGroup ? ':scope > .ham-row-head > .ham-pr-group-marks' : ':scope > .ham-strip-row');
+        const over = inGroup && n.getAttribute('data-ham-own') === null && n.parentNode.parentNode;
+        const cap = over && want[over.getAttribute('data-ham-key')] ? '' : want[key];
         // The caption lives inside the lit chevron (the pill), never as a
         // separate element beside the ✓ badge (#15126); a row without a
         // lit chevron (a cap-only strip) falls back to the strip row.
@@ -3429,7 +3445,8 @@
           n.classList.add('cue-acting');
           if (capEl && capEl.parentNode !== host) { capEl.remove(); capEl = null; }
           if (host && !capEl) { capEl = document.createElement('span'); capEl.className = 'cue-acting-cap'; capEl.setAttribute('role', 'status'); const sp = document.createElement('span'); sp.className = 'toast-spinner cue-acting-spin'; capEl.appendChild(sp); capEl.appendChild(document.createTextNode('')); host.appendChild(capEl); }
-          if (capEl) { capEl.lastChild.nodeValue = cap; capEl.title = cap; capEl.setAttribute('aria-label', cap); capEl.setAttribute('tabindex', '0'); }
+          if (actingHover && host && host !== strip) actingHover([host], cap);
+          if (capEl) { capEl.lastChild.nodeValue = cap; capEl.setAttribute('data-short', (typeof stageTrackerChevronShort === 'function' && stageTrackerChevronShort(cap)) || cap); if (!actingHover) capEl.title = cap; capEl.setAttribute('aria-label', cap); capEl.setAttribute('tabindex', '0'); }
         } else {
           n.classList.remove('cue-acting');
           if (capEl) capEl.remove();

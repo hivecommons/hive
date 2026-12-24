@@ -56,10 +56,10 @@ func TestLeaseHold_OutageBetweenCooldownAndLeaseDoesNotDoubleAssign(t *testing.T
 	connA.Close()
 	waitForFailureCooldown(t, s.contributeHub, "myorg/repo1", 7773)
 
-	// Fifteen minutes pass: past the ten-minute release cooldown, inside the
-	// thirty-minute lease. selectTask reads the wall clock, so the stamps are
+	// Twelve minutes pass: past the ten-minute release cooldown, inside the
+	// fifteen-minute lease. selectTask reads the wall clock, so the stamps are
 	// aged rather than the test slept.
-	const outage = 15 * time.Minute
+	const outage = 12 * time.Minute
 	ageDisconnectHedge(t, s.contributeHub, key, outage)
 	if s.contributeHub.isTaskInFailureCooldownKey(key) {
 		t.Fatalf("setup: the release cooldown must have lapsed after %v", outage)
