@@ -1725,7 +1725,8 @@ up its task batch — is an ask for rework only: its contributor waits on
 rework alone, so only a rework item can be reserved for it, and its queued
 fixes are filtered by whose turn it is like any other hand-out. A lane worker
 asks when it lists the lane with its `instance`
-(`bin/scanner-worker.sh` sends `instance` and `sources` on its idle poll); a
+(`bin/scanner-worker.sh` sends `instance` and `sources` on its idle poll,
+`bin/reviewer-farm.sh` sends `instance` alone on the reviewer lane); a
 worker that holds a claim, or whose login is at the grant's `max_runners`, is
 not waiting. A listing without an instance is not an ask, so an older worker
 is never reserved anything, and is still refused an item reserved for another
@@ -1792,8 +1793,10 @@ with a time limit, never a lock.
   ("another contributor's turn: ..."). The worker takes its next candidate.
   The lane page carries a `rotation` object: `enabled`, `turn`, `your_turn`,
   `waiting`, `turn_pass_after_s`, `retry_after_s`. A worker whose
-  `HIVE_SCANNER_POLL_SEC` is not below `turn_pass_after_s` polls every
-  `retry_after_s` instead, so it still counts as waiting.
+  `HIVE_SCANNER_POLL_SEC` (a reviewer farm worker: `HIVE_REVIEWER_FARM_POLL_SEC`)
+  is not below `turn_pass_after_s` polls every `retry_after_s` instead, so it
+  still counts as waiting. At the stock 60s poll and 90s bound the poll is
+  kept as it is.
 
 **Where the state lives.** Per lane: the hand-out sequence, each
 contributor's place in it, its `given` / `continued` / `passed` counts and who
@@ -1809,8 +1812,15 @@ and the next ask about an item reserves it again.
 `contributors[]` of `login`, `given`, `continued`, `passed`, `inFlight`,
 `idleWorkers`, `reserved`, `turn` and `lastGivenAt`.
 
-The reviewer lane is not rotated; see
-[#26271](https://github.com/hivecommons/hive/issues/26271).
+**The reviewer lane.** Review heads claimed on the REST lane are dealt in turn
+to reviewer logins the same way ([#26271](https://github.com/hivecommons/hive/issues/26271)):
+`bin/reviewer-farm.sh` names its worker's `instance` on each idle listing, so
+a login with one or two farm workers is no longer outrun by a login with many.
+A reviewer login waits only for heads in repositories its verdict grant
+covers, and a review is never kept for the pull request's author (its own PR
+is withheld from it, so a turn reserved for it is released by its next
+listing or by the turn bound). The websocket path (`offerClankerReviewTask`,
+a relay holding the reviewer role) is not rotated yet; see the same issue.
 
 What a worker's row in All agents holds is decided by the lane claim
 ledger, not by its last heartbeat: `GET /api/clankers/roster` pairs each
