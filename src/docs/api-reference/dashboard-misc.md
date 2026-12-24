@@ -43,7 +43,7 @@ contradictions, and the count per rule. A PR row's `first_commit_at?` is when
 its earliest commit was authored, once the stage pass has read its commits, and
 `settings.view` is the default row view.
 
-An open PR row, and the issue it is drawn under, carries `work`: `{active, kind?,
+An open PR row, its `linked_prs[]` mirrors and the issue it is drawn under carry `work`: `{active, kind?,
 login?, since?, idle?, last_push_at?, last_progress_at?}`, whether somebody is
 on the item now. `kind` is `hive`, `clanker` or `person`; `idle` is `nobody`, or
 `no-push` when the named worker holds it without moving it.

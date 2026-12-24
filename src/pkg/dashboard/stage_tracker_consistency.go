@@ -168,7 +168,8 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 // stageTrackerRidePR gives an issue the state of its covering pull request:
 // one that needs a decision first, then the furthest along. A hold on the
 // issue itself holds the row, and a PR drawn under another issue is decided
-// on that issue's row.
+// on that issue's row. It also copies each listed PR's `work` to its nested
+// mirror, and the lead PR's to the issue.
 func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrackerItem) {
 	order := []string{simpleStageMerge, simpleStageReview, simpleStageCI, simpleStagePR}
 	var lead *StageTrackerSimple

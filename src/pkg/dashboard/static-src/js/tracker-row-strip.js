@@ -660,7 +660,7 @@
           if (waitingOnTracks && !sg.cap) tip = (tracksRunning === 2 ? 'Waiting on CI and review, both running' : 'Waiting on ' + (stageTrackerTrackRunning(item, 'ci') ? 'CI' : 'review') + ', running') + ' — ' + tip;
         }
         // Whether anybody is on it leads the hover, and wears a mark.
-        const workLine = active && sg.number === 30 && !waitingOnTracks && typeof stageTrackerWorkLine === 'function' ? stageTrackerWorkLine(item, nowMs) : '';
+        const workLine = active && !waitingOnTracks && typeof stageTrackerWorkLine === 'function' && sg.number === STAGE_TRACKER_PR_COLUMN ? stageTrackerWorkLine(item, nowMs) : '';
         const workMark = workLine ? stageTrackerWorkMarkHtml(item, nowMs) : '';
         if (workLine) tip = workLine + (tip ? ' · ' + tip : '');
         let inner;

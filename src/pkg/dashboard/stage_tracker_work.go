@@ -162,7 +162,9 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 		case claims.KindContributor, claims.KindExternal:
 			kind = workKindClanker
 		}
-		if !reviews(c.Holder) {
+		// Only an agent's holder is a role word; a contributor's or a person's
+		// is their login, whatever it spells.
+		if kind != workKindHive || !reviews(c.Holder) {
 			add(kind, c.Holder, timePtr(c.ClaimedAt))
 		}
 	}
