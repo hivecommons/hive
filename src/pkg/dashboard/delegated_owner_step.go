@@ -105,6 +105,17 @@ func (s *Server) delegatedLeftBehind(ctx context.Context, repoFull string, numbe
 	if len(closed) == 0 {
 		return ""
 	}
+	// A filename is the closed PR's author's own string, and each name is
+	// wrapped in backticks inside a comment posted under the hive's name:
+	// strip the characters that would break out of that code span.
+	for i, f := range closed {
+		closed[i] = strings.Map(func(r rune) rune {
+			if r == '`' || r == '\n' || r == '\r' {
+				return -1
+			}
+			return r
+		}, f)
+	}
 	more := ""
 	if n := len(closed) - delegatedLeftBehindMax; n > 0 {
 		closed, more = closed[:delegatedLeftBehindMax], fmt.Sprintf(" and %d more", n)

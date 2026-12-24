@@ -1391,7 +1391,7 @@ const RefusalAdoptPersonAuthored = "adopt-supersede: a person pushed this PR the
 func ApplyRails(d Decision, r Rails) Decision {
 	if r.Held {
 		return Decision{
-			Verdict: VerdictRefused, Rule: "rail-hold",
+			Verdict: VerdictRefused, Rule: RuleHold,
 			Rationale: "the item carries `hold`; the delegate does not act on held items",
 			KeepsPark: true, Refusals: []string{"held: all actions refused"},
 		}
