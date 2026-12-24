@@ -2637,6 +2637,10 @@
     .ham-simple .ham-seg.active { animation: none; }
     .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
     .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    .ham-work-mark { display: inline-flex; flex: 0 0 auto; margin-left: var(--sp-1); border-radius: 50%; background: var(--surface-0); }
+    .ham-work-mark svg { width: 14px; height: 14px; }
+    .ham-work-active { color: var(--green); }
+    .ham-work-idle { color: var(--red); }
     .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
@@ -29140,6 +29144,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           }
           if (waitingOnTracks && !sg.cap) tip = (tracksRunning === 2 ? 'Waiting on CI and review, both running' : 'Waiting on ' + (stageTrackerTrackRunning(item, 'ci') ? 'CI' : 'review') + ', running') + ' — ' + tip;
         }
+        // Whether anybody is on it leads the hover, and wears a mark.
+        const workLine = active && sg.number === 30 && !waitingOnTracks && typeof stageTrackerWorkLine === 'function' ? stageTrackerWorkLine(item, nowMs) : '';
+        const workMark = workLine ? stageTrackerWorkMarkHtml(item, nowMs) : '';
+        if (workLine) tip = workLine + (tip ? ' · ' + tip : '');
         let inner;
         const naTip = sg.na && !sg.cap ? 'Not applicable: waiting on a person (' + String((item.needs_human_why && item.needs_human_why.reason) || STAGE_TRACKER_NEEDS_HUMAN_WORD).trim() + ')' : '';
         // A lit chevron on a row parked on a person ("Needs human decision",
@@ -29206,7 +29214,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // popover rides the human-gate pill's status segment then, so no
           // dim "Needs human …" words sit in the PR-in-progress slot
           // (hivecommons/hive#17470).
-          const content = waitingOnTracks && !sg.cap ? stageTrackerIcon(sg.number, 'ham-ico') : `${gateCue}${workIco}<span class="ham-chevron-copy">${text}</span>${actorIco || holderIco || progressIco}`;
+          const content = waitingOnTracks && !sg.cap ? stageTrackerIcon(sg.number, 'ham-ico') : `${gateCue}${workIco}<span class="ham-chevron-copy">${text}</span>${actorIco || holderIco || progressIco}${workMark}`;
           // A decision's dialog is its sole hover/focus detail surface.
           inner = decision ? `<span class="ham-chevron-info ham-chevron-decision">${content}</span>` : `<span class="ham-chevron-info config-info" tabindex="0" title="" aria-label="${esc(fullTip)}" aria-describedby="${esc(tipID)}">${content}<span id="${esc(tipID)}" class="config-tooltip ham-chevron-tip" role="tooltip">${esc(fullTip)}</span></span>`;
         } else if (fixPushed) {
@@ -29752,6 +29760,35 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerRebaseMergeLive(item) {
       const rm = item && item.rebase_merge;
       return !!(rm && (rm.state === 'approved' || rm.state === 'rebasing' || rm.state === 'ci-pending'));
+    }
+    /* ---- Is somebody on it? ------------------------------------------------
+       The lit "PR in progress" chevron carries one small still mark, drawn
+       from the server's `work` field (stage_tracker_work.go): a filled dot
+       while somebody is working on the item, a struck, hollow ring when nobody
+       is. The two differ in shape, and neither moves, so they do not read as
+       the stripes of a decision in flight. Who, or why nobody, is the hover. */
+    // Pure: the hover's one plain line. '' without the field (an older server).
+    function stageTrackerWorkLine(item, nowMs) {
+      const w = item && item.work;
+      if (!w) return '';
+      const ago = at => { const ms = Date.parse(at || ''); return ms ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - ms) : ''; };
+      const since = ago(w.since), push = ago(w.last_push_at), progress = ago(w.last_progress_at);
+      const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
+      const who = String(w.login || '') + (w.kind ? ' (' + w.kind + ')' : '');
+      if (w.active) return 'Working on it now: ' + who + (since && since !== 'now' ? ', for ' + since : '') + '.' + last;
+      const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
+      if (w.idle !== 'no-push') return draft + 'No one is working on this.' + last;
+      // A push made since the worker took it: held, but gone quiet.
+      const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
+      return draft + 'Held by ' + who + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
+    }
+    // Pure: the mark, '' without the field.
+    function stageTrackerWorkMarkHtml(item, nowMs) {
+      const line = stageTrackerWorkLine(item, nowMs);
+      if (!line) return '';
+      const active = !!item.work.active;
+      const shape = active ? '<circle cx="8" cy="8" r="5" fill="currentColor"/>' : '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/><path d="M4 12 12 4" stroke="currentColor" stroke-width="1.5"/>';
+      return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" title="${esc(line)}" aria-label="${esc(line)}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">${shape}</svg></span>`;
     }
     /* ---- Workflow-model columns (hivecommons/hive#17620, RFC phase 2) -----
        GET /api/stage-tracker carries `workflows` only when at least one
@@ -30589,7 +30626,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         stage: lp.stage || 0, stage_since: lp.stage_since || '', stage_slug: lp.stage_slug || '', modifiers: lp.modifiers || [], deferred_modifiers: lp.deferred_modifiers || [], caption: lp.caption || '', reason: lp.reason || '', preparation: lp.preparation || null, human_attention: lp.human_attention || null,
         human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', base_ref: lp.base_ref || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '',
         adoption: lp.adoption || null, takeover: lp.takeover || null, superseded: !!lp.superseded, supersedes: lp.supersedes || null, parent: Number(issue.number) || 0, siblings: open.map(x => Number(x.number) || 0),
-        last_operator_action: lp.last_operator_action || null, operator_action_count: lp.operator_action_count || 0, hold: lp.hold || null, stage_actor: lp.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, head_overlap: lp.head_overlap || null,
+        last_operator_action: lp.last_operator_action || null, operator_action_count: lp.operator_action_count || 0, hold: lp.hold || null, stage_actor: lp.stage_actor || null, work: lp.work || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, head_overlap: lp.head_overlap || null,
         decided: lp.decided || null, human_gate: lp.human_gate || null, merge_blocker: lp.merge_blocker || null, mid_flight: lp.mid_flight || null, adopted_by: Number(lp.adopted_by) || 0, adopted_by_state: lp.adopted_by_state || '', adopted_from: lp.adopted_from || null, lineage: lp.lineage || null, state: lp.state || '', superseded_by: Number(lp.superseded_by) || 0,
         finisher: lp.finisher || '', finisher_verb: lp.finisher_verb || '', finisher_reason: lp.finisher_reason || '' };
     }
@@ -31643,6 +31680,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       { name: 'Merge queue', icon: 80, sort: '80' },
     ];
     const STAGE_TRACKER_SIMPLE_MERGE = 'Merge queue';
+    const STAGE_TRACKER_SIMPLE_PR = 'PR in progress';
     // Merge queue stages whose own name says more than the column's.
     const STAGE_TRACKER_SIMPLE_WORDS = { 95: 'Soaking', 100: 'Merging', 110: 'Merged' };
     const STAGE_TRACKER_SIMPLE_MARKERS = { hold: 'On hold', blocked: 'Blocked' };
@@ -31770,12 +31808,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const button = (id, label) => `<button type="button" class="ham-lead-act ham-simple-act" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
       return `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>${button(state.approve || 'decide:approve', 'Approve')}${button('decide:delegate', 'Let hive decide')}`;
     }
-    function stageTrackerSimpleStripHtml(state, words, key, open) {
+    function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
       const cells = STAGE_TRACKER_SIMPLE_COLUMNS.map((c, i) => {
         const icon = stageTrackerIcon(c.icon, 'ham-ico', i === lit ? '' : c.name);
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}">${icon}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step">${icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span></li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step"${work.line ? ` title="${esc(work.line)}"` : ''}>${work.mark || icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span></li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
@@ -31807,10 +31845,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const words = stageTrackerSimpleWords(state, subject, stageTrackerSimpleTrain(item, stages).place);
       const notes = stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       const prKeys = stageTrackerRowPRKeys(item);
+      // Is somebody on it? Asked of the PR in progress column alone; the mark
+      // takes the column icon's place, so the words keep their room.
+      const worked = state.stage === STAGE_TRACKER_SIMPLE_PR && typeof stageTrackerWorkLine === 'function';
+      const work = { line: worked ? stageTrackerWorkLine(item, nowMs) : '', mark: worked ? stageTrackerWorkMarkHtml(item, nowMs) : '' };
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(subject, state) + notes)}</div>
-        <div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>
+        <div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>
         ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
       </div>`;
     }

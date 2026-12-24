@@ -1807,6 +1807,12 @@
     .ham-simple .ham-seg.active { animation: none; }
     .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
     .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    /* Is somebody on it? (tracker-work-mark.js) A filled dot or a struck
+       hollow ring on the lit PR in progress chevron, on its own plate. */
+    .ham-work-mark { display: inline-flex; flex: 0 0 auto; margin-left: var(--sp-1); border-radius: 50%; background: var(--surface-0); }
+    .ham-work-mark svg { width: 14px; height: 14px; }
+    .ham-work-active { color: var(--green); }
+    .ham-work-idle { color: var(--red); }
     .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
