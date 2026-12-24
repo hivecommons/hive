@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-24 (v6.405.4)
+
+### Fixed
+
+- An open train pull request can now land: the hive no longer merges one of its members alone, refreshes a member's branch or offers a member as fix work while it is open, its title and body pass the `PR Type` and `PR Issue` checks, every lane pass checks on it, and a base that moved is detected from the branch itself. ([#26761](https://github.com/hivecommons/hive/issues/26761))
+
 ## 2026-12-24 (v6.405.3)
 
 ### Fixed
