@@ -95,10 +95,10 @@ func stageTrackerWorkOf(it StageTrackerItem, holders []stageTrackerHolder, now t
 		out.Kind, out.Login, out.Since = h.kind, h.login, timePtr(h.since)
 		return out
 	}
-	claimed := it.Kind == "issue" && it.Stage != stagelabels.PRInProgress.Number() && it.Stage != stagelabels.CoveredByPR.Number()
+	claimed := stageTrackerIssueWithoutPR(it)
 	for _, h := range holders {
 		moved := stageTrackerLatest(now, h.since, progress)
-		if claimed && h.live || !claimed && h.kind == workKindPerson || moved.IsZero() || now.Sub(moved) <= stageTrackerWorkIdleAfter {
+		if (claimed && h.live) || (!claimed && h.kind == workKindPerson) || moved.IsZero() || now.Sub(moved) <= stageTrackerWorkIdleAfter {
 			out.Active = true
 			return name(h)
 		}
@@ -113,6 +113,12 @@ func stageTrackerWorkOf(it StageTrackerItem, holders []stageTrackerHolder, now t
 	}
 	out.Idle = workIdleNobody
 	return out
+}
+
+// stageTrackerIssueWithoutPR reports whether an issue is before PR in progress,
+// where a claim is all there is to go by.
+func stageTrackerIssueWithoutPR(it StageTrackerItem) bool {
+	return it.Kind == "issue" && it.Stage != stagelabels.PRInProgress.Number() && it.Stage != stagelabels.CoveredByPR.Number()
 }
 
 // stageTrackerLatest is the newest of the times that are not in the future.
@@ -191,8 +197,9 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 			add(kind, c.Holder, timePtr(c.ClaimedAt), false)
 		}
 	}
-	// A claim only GitHub knows (a comment, an assignee) still names a holder.
-	if c := it.Claimant; it.Kind == "issue" && c != nil {
+	// A claim only GitHub knows (a comment, an assignee) still names a holder,
+	// until there is a pull request: an assignee is not somebody working on that.
+	if c := it.Claimant; c != nil && stageTrackerIssueWithoutPR(it) {
 		kind := map[string]string{claimantKindHiveAgent: workKindHive, claimantKindClanker: workKindClanker}[c.Kind]
 		add(nonEmpty(kind, workKindPerson), nonEmpty(c.Login, c.Agent), c.Since, false)
 	}

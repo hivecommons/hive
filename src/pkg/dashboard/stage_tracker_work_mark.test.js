@@ -219,8 +219,32 @@ test('Release claim is in the menu of a Claimed row, for those the endpoint lets
   assert.equal(action(ann, writer).enabled, true, 'a person\'s own claim');
   assert.deepEqual([action(sam, writer).enabled, action(sam, writer).why], [false, 'Needs the owner role']);
   assert.deepEqual([action(sam, nobody).enabled, action(sam, nobody).why], [false, 'Sign in with write access to this repo']);
-  assert.match(action(Object.assign({}, sam, { source: 'assignee' }), owner).why, /did not record this claim/);
+  assert.match(action(Object.assign({}, sam, { source: 'assignee' }), owner).why, /did not record this claim: take sam off the issue on GitHub$/);
+  assert.match(action(Object.assign({}, sam, { source: 'fix-queue' }), owner).why, /did not record this claim: it ends when sam stops working on the issue$/);
   const elsewhere = { simple: { stage: 'PR in progress' } };
   assert.equal(action(sam, writer, elsewhere), null);
   assert.equal(action(sam, owner, elsewhere).enabled, true, 'an owner keeps it where it was');
+});
+
+// Which of the two a browser shows is measured in stage_tracker_chevron_fit.test.mjs.
+test('a chevron too narrow for its words has a short form that keeps the qualifier', () => {
+  const short = (words, parked, live) => ctx.stageTrackerChevronShort(words, parked, live);
+  for (const [words, want] of Object.entries({
+    'Open · blocked': 'Blocked', 'PR in progress · fixing': 'Fixing', 'PR in progress · draft': 'Draft', 'PR in progress · fix owed': 'Fix owed', 'Review · 3/5': '3/5', 'Review · passed': 'Passed',
+    'Review · waits for merge train slot': 'Waiting', 'CI · 85/86 · 1st': '85/86 · 1st', 'Merge queue · 2nd': '2nd', 'Claimed · 12m': '12m', 'Actionable · claim released': 'Released',
+    'CI 12/66 · 54 running': '12/66', 'Soaking · 4m left': 'Soaking', 'Ready for human merge · workflow files': 'Ready for human merge', 'Hive deciding…': 'Deciding', Open: '', 'PR in progress': '',
+  })) assert.equal(short(words), want, words);
+  assert.equal(short('PR in progress · @sam · hold', 'hold'), 'Hold', 'hold and blocked outrank the rest');
+  assert.equal(short('Merge queue · next pass in 42s', '', true), 'Merge queue', 'a countdown would go stale in the short form');
+});
+test('both views draw the short form beside the full text, and the hover keeps the full text', () => {
+  const claimed = Object.assign({}, CLAIMED, { claimant: claims.person[0] });
+  // In both views the block takes the place of the claim's age.
+  const blocked = Object.assign({}, claimed, { modifiers: ['blocked'], simple: { stage: 'Claimed', fact: 'blocked', blocked: true, why: 'Waiting for #4 to be done.' } });
+  for (const [item, view, want] of [[PR, 'Simple', 'Fix owed'], [claimed, 'Simple', '3h'], [blocked, 'Simple', 'Blocked'], [blocked, 'Detailed', 'Blocked']]) {
+    const chevron = lit(views[view](item));
+    assert.equal(/ class="ham-chevron-fit" data-short="([^"]*)"/.exec(chevron)[1], want, view);
+    assert.ok(hoverOf(chevron)[0].endsWith(' · ' + (want === '3h' ? want : want.toLowerCase())), hoverOf(chevron)[0]);
+    if (want === 'Blocked') assert.ok(!hoverOf(chevron)[0].includes('3h'), view);
+  }
 });

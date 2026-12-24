@@ -3,6 +3,8 @@ package dashboard
 import (
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // `work` says whether somebody is on a "PR in progress" item right now
@@ -136,6 +138,11 @@ func TestStageTrackerWorkOfAClaimedIssue(t *testing.T) {
 	}
 	s := &Server{}
 	s.stageTrackerApplyWork(items, nil, now)
+	underWay := items[0]
+	underWay.Stage = stagelabels.PRInProgress.Number()
+	if held := s.stageTrackerHoldersOf(underWay, nil, nil); len(held) != 0 {
+		t.Errorf("an assignee counts as working on the pull request: %+v", held)
+	}
 	resp := StageTrackerResponse{Items: items, GeneratedAt: now}
 	s.stageTrackerApplyConsistency(&resp)
 	if w := resp.Items[0].Work; w == nil || w.Login != "ann" || w.Kind != workKindPerson || w.Active {

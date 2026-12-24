@@ -486,7 +486,7 @@
       // A row on hold or blocked says so in the lit chevron.
       const parked = lit && typeof stageTrackerParkedWord === 'function' ? stageTrackerParkedWord(item) : '';
       const words = lit ? text + (parked ? ' · ' + parked : '') : queuedNote || name;
-      const word = lit ? esc(words) : '';
+      const word = !lit ? '' : typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(words, esc(words), parked) : esc(words);
       const evidenceURL = matches && /^https?:\/\//i.test(String(a.url || '')) ? a.url : '';
       // The glyph is the ring of steps (checks / perspectives) once a
       // count exists; the flask / eye only while no total is known.
@@ -522,6 +522,7 @@
     // Only the active chevron carries hover text (stage name, description,
     // whose move it is); passed and upcoming chevrons have none.
     function stageTrackerStripItems(item, stages, range, nowMs, ctx) {
+      // Local: harnesses lift this function without the file's constants.
       const claimedColumn = 20;
       const segs = stageTrackerSegments(item, stages, nowMs, ctx);
       const trains = ctx && ctx.trains;
@@ -704,7 +705,8 @@
         // (truncates like every holder); the icon sits outside it. Nobody
         // known keeps the bare word. Guarded: harnesses lift by name.
         const progressActor = typeof stageTrackerPRProgressActor === 'function' && active && !sg.cap && sg.number === STAGE_TRACKER_PR_COLUMN && !sg.detour && !gateWord ? stageTrackerPRProgressActor(item, wordText) : null;
-        const progressHolderHtml = holderHtml || (progressActor ? `<span class="ham-holder"> · ${esc(progressActor.who)}</span>` : '');
+        // A Claimed chevron's face is its holder, so the words need no name.
+        const progressHolderHtml = claim ? '' : holderHtml || (progressActor ? `<span class="ham-holder"> · ${esc(progressActor.who)}</span>` : '');
         // progressActor.who is "@login" (or a hive agent's name); only the
         // "@login" form carries a face, and only for a clanker.
         const progressLogin = progressActor && /^@/.test(String(progressActor.who || '')) ? String(progressActor.who).replace(/^@/, '') : '';
@@ -720,7 +722,7 @@
         const detourText = incident && sg.detour.text.indexOf(incident) >= 0 ? esc(sg.detour.text).replace(esc(incident), `<a class="ham-incident-link" href="${esc(item.deferral.incident_url)}" target="_blank" rel="noopener" title="${esc('Shared-CI incident ' + incident)}">${esc(incident)}</a>`) : (sg.detour ? esc(sg.detour.text) : '');
         // A held / waived SHA requirement rides the lit chevron as a note (#18866).
         const shaHoldNote = active && !sg.cap && !sg.detour && !gateWord && typeof stageTrackerSHAHoldNoteHtml === 'function' ? stageTrackerSHAHoldNoteHtml(item) : '';
-        const word = sg.detour ? `<span class="ham-detour${detourHolder ? ' ham-has-holder' : ''}">${detourText}${detourHolder}${reasonHtml}</span>` : (gateWord || `<span class="ham-seg-t${progressHolderHtml ? ' ham-has-holder' : ''}">${claim && claim.age ? `<span class="ham-claim-word">${esc(sg.short)}</span><span class="ham-claim-age"> · ${esc(claim.age)}</span>` : esc(sg.short)}${progressHolderHtml}${reasonHtml}${shaHoldNote}</span>`);
+        const word = sg.detour ? `<span class="ham-detour${detourHolder ? ' ham-has-holder' : ''}">${detourText}${detourHolder}${reasonHtml}</span>` : (gateWord || `<span class="ham-seg-t${progressHolderHtml ? ' ham-has-holder' : ''}">${esc(sg.short)}${claim && claim.age && !parked ? ' · ' + esc(claim.age) : ''}${progressHolderHtml}${reasonHtml}${shaHoldNote}</span>`);
         const gateCue = gateWord && typeof stageTrackerGateCueHtml === 'function' ? stageTrackerGateCueHtml(item, nowMs, trains) : '';
         // The agent-working spinner (tracker-cues) names the agent and what
         // it did, so a spinning glyph is never unexplained.
@@ -733,8 +735,9 @@
           const shaHold = typeof stageTrackerSHAHoldOf === 'function' ? stageTrackerSHAHoldOf(item) : null;
           const shaHoldTip = shaHold ? shaHold.pill + ' — ' + shaHold.tip : '';
           const tipID = 'ham-chevron-tip-' + [item.repo || '', item.kind || '', item.number || 0, sg.number].map(x => encodeURIComponent(String(x))).join('-');
-          const caption = (gateWord || word) + (parked && !new RegExp(' · ' + parked + '\\b').test(wordText) ? `<span class="ham-human-reason"> · ${parked}</span>` : '');
-          const words = typeof stageTrackerChevronText !== 'function' ? '' : waitingOnTracks && !sg.cap ? sg.short : stageTrackerChevronText(caption);
+          const full = (gateWord || word) + (parked && !new RegExp(' · ' + parked + '\\b').test(wordText) ? `<span class="ham-human-reason"> · ${parked}</span>` : '');
+          const words = typeof stageTrackerChevronText !== 'function' ? '' : waitingOnTracks && !sg.cap ? sg.short : stageTrackerChevronText(full);
+          const caption = words && typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(words, full, parked) : full;
           const fullTip = hover(words, [tip, gateCaption || (sg.detour ? sg.detour.text : sg.short + (progressActor ? ' · ' + progressActor.who : '')), item.caption, item.reason,
             item.head ? 'head ' + item.head : '',
             item.hold ? (item.hold.pill || 'Held by @' + item.hold.by) + (item.hold.reason ? ' · ' + item.hold.reason : '') : '',
@@ -831,11 +834,13 @@
         total += width;
       });
       if (!active) return '';
-      const label = active.detour && active.detour.text ? active.detour.text : active.short;
+      const parked = !active.cap && typeof stageTrackerParkedWord === 'function' ? stageTrackerParkedWord(item) : '';
+      const said = active.detour && active.detour.text ? active.detour.text : active.short;
+      const label = said + (parked && !new RegExp(' · ' + parked + '\\b').test(said) ? ' · ' + parked : '');
       const since = (stageTrackerSinceHtml(item, nowMs).match(/>([^<]*)<\/span>/) || [])[1] || '';
       const motion = active.cap && (active.terminal || item.terminal_merge) ? 'merged' : stageTrackerMotion(item);
       const words = `Step ${step}/${total} · ${label}${since ? ' · ' + since : ''}`;
-      return `<button type="button" class="ham-pill" data-motion="${esc(motion)}" data-action="stageTrackerPillSheet" data-arg0="${esc(stageTrackerItemKey(item))}" data-stop="1" aria-label="${esc(words + ' — show pipeline steps')}"><span class="ham-pill-step">Step ${step}/${total}</span><span class="ham-pill-label">${esc(label)}</span>${since ? `<span class="ham-pill-since">${esc(since)}</span>` : ''}</button>`;
+      return `<button type="button" class="ham-pill" data-motion="${esc(motion)}" data-action="stageTrackerPillSheet" data-arg0="${esc(stageTrackerItemKey(item))}" data-stop="1" aria-label="${esc(words + ' — show pipeline steps')}"><span class="ham-pill-step">Step ${step}/${total}</span><span class="ham-pill-label">${typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(label, esc(label), parked) : esc(label)}</span>${since ? `<span class="ham-pill-since">${esc(since)}</span>` : ''}</button>`;
     }
 
     // Tap on the phone pill: the row's full chevron strip, its "since" age

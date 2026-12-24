@@ -712,7 +712,7 @@
       if (!claimed && !(owner && ledger)) return null;
       const who = c.login || c.agent || c.session || c.kind || 'its holder';
       const mine = !ctx.authPending && !!ctx.login && c.kind === 'person' && String(ctx.login).toLowerCase() === String(c.login || '').toLowerCase();
-      const why = owner || mine ? (ledger ? '' : 'The hive did not record this claim: take ' + who + ' off the issue on GitHub') : ctx.user && !ctx.authPending ? 'Needs the owner role' : STAGE_TRACKER_WHY_WRITE;
+      const why = owner || mine ? (ledger ? '' : 'The hive did not record this claim: ' + (c.source === 'assignee' || c.source === 'claim-comment' ? 'take ' + who + ' off the issue on GitHub' : 'it ends when ' + who + ' stops working on the issue')) : ctx.user && !ctx.authPending ? 'Needs the owner role' : STAGE_TRACKER_WHY_WRITE;
       return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: !why, why };
     }
     function stageTrackerRowActions(item, ctx) {
@@ -3446,7 +3446,7 @@
           if (capEl && capEl.parentNode !== host) { capEl.remove(); capEl = null; }
           if (host && !capEl) { capEl = document.createElement('span'); capEl.className = 'cue-acting-cap'; capEl.setAttribute('role', 'status'); const sp = document.createElement('span'); sp.className = 'toast-spinner cue-acting-spin'; capEl.appendChild(sp); capEl.appendChild(document.createTextNode('')); host.appendChild(capEl); }
           if (actingHover && host && host !== strip) actingHover([host], cap);
-          if (capEl) { capEl.lastChild.nodeValue = cap; if (!actingHover) capEl.title = cap; capEl.setAttribute('aria-label', cap); capEl.setAttribute('tabindex', '0'); }
+          if (capEl) { capEl.lastChild.nodeValue = cap; capEl.setAttribute('data-short', (typeof stageTrackerChevronShort === 'function' && stageTrackerChevronShort(cap)) || cap); if (!actingHover) capEl.title = cap; capEl.setAttribute('aria-label', cap); capEl.setAttribute('tabindex', '0'); }
         } else {
           n.classList.remove('cue-acting');
           if (capEl) capEl.remove();
