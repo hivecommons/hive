@@ -615,6 +615,9 @@ type StageTrackerItem struct {
 	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
 	// issue the contributor queue withholds for issue_churn.
 	issueChurnReason string
+	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
+	// worker will be offered again: the sentence the owner is asked with.
+	workerFinding string
 	// likelyDone is set by applyStageTrackerLikelyDone on the one row it
 	// captions: an issue the hive marked likely done that would otherwise
 	// read 000-new (hivecommons/hive#26579). The decision dispatch reads it

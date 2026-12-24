@@ -444,6 +444,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			stage, rec, ok = stagelabels.None, stagelabels.Record{}, false
 		}
 		finish(&it, issue.Labels, stage, rec, ok, false)
+		issue = s.dropEndedOwnClaim(repoName, issue, status.HiveID)
 		// The claim record outranks a missing stage label: a claim whose
 		// label write failed still reads as claimed (hivecommons/hive#24247).
 		stageTrackerPromoteLiveClaim(&it, s.stageTrackerLiveIssueClaim(repoName, issue.Number, issue, now))
@@ -824,6 +825,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// produced. Before the human counts so a held row is not counted as
 	// waiting on a person.
 	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
+	s.stageTrackerApplyWorkerFindings(resp.Items, now)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()

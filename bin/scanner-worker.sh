@@ -686,20 +686,31 @@ Hard rules:
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
-  out of scope), say so in your exit message instead of forcing a change.
+  out of scope), report that instead of forcing a change.
 - If gh pr create is refused because an open pull request already closes this
   issue (reason=issue_covered_by_open_pr), another worker got there first: do
   not retry, do not open the pull request another way and do not push to that
   pull request. Stop; the worker records the outcome.
-- If the item is a pull request with nothing left to push, do not exit as a
-  silent no-op and do not close it: write ONE line to the Outcome file named
-  above and stop.
+- When you can do nothing with the item, do not exit as a silent no-op: write
+  ONE line to the Outcome file named above and stop. The hive then asks the
+  owner with your sentence and stops offering the item until something changes,
+  so write that sentence for a reader who has not seen this turn.
+  For a pull request:
     superseded <owner/repo>#<n>    its change already landed through that
-                                   MERGED pull request (same base branch)
+                                   MERGED pull request (same base branch).
+                                   Check EVERY commit of the branch against the
+                                   base tip, not only the merge message; if one
+                                   is missing, it is not superseded
+    not_writable <what is owed>    it still needs a push and you may not push
+                                   to its branch
     no_work_needed <one-line why>  it needs no change at its current head
+  For an issue:
+    no_work_needed <one-line why>  nothing is left to do; name the merged pull
+                                   request that did it
+    blocked <one-line why>         the next step is a person's or is outside
+                                   this repository
   The hive verifies a superseded report itself, then closes the pull request
-  or asks the owner once; either line stops the hive offering this head to
-  another worker until the head moves.
+  or asks the owner once.
 - Do not invent evidence: if you cannot verify something, say so.
 
 When the pull request is open (or its head is pushed for rework), or you have
@@ -756,7 +767,7 @@ stop_agent() {
 }
 
 # read_turn_outcome reads the one line the agent may leave in OUTCOME_FILE
-# and sets TURN_OUTCOME (completed, superseded or no_work_needed) and
+# and sets TURN_OUTCOME (completed, superseded, no_work_needed, not_writable or blocked) and
 # TURN_OUTCOME_ARG (the superseding pull request, or the reason). Anything
 # else in the file, including `superseded` with nothing named, is an ordinary
 # completed turn: the hub acts only on an outcome it can check.
@@ -778,8 +789,8 @@ read_turn_outcome() {
       TURN_OUTCOME="superseded"
       TURN_OUTCOME_ARG="${rest%% *}"
       ;;
-    no_work_needed)
-      TURN_OUTCOME="no_work_needed"
+    no_work_needed|not_writable|blocked)
+      TURN_OUTCOME="$word"
       TURN_OUTCOME_ARG="$rest"
       ;;
     # An adjudicator's verdict. A verdict with no evidence, or a hand-off
@@ -861,7 +872,7 @@ release_claim() { # <repo> <number> <outcome> [outcome-arg] [next-step]
   CURRENT_NUMBER=""
   case "$outcome" in
     superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" ;;
-    no_work_needed) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
+    no_work_needed|not_writable|blocked) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
     covered) lane_claims_release "$repo" "$number" "$outcome" "" "an open pull request already closes this issue: $arg" ;;
     # An adjudication verdict: the hive records it on the pull request before
     # it frees the claim.

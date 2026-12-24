@@ -32,19 +32,30 @@ Send `"detailed"` to go back. Simple mode does not change any other setting, so 
 | `contribute.rework_requeue_interval` and `contribute.relay_rework_max_handouts` on lane rework | Off; the loop guard below replaces them |
 | A pushed head that is red or has changes requested | On offer |
 | A conflicting pull request, at any stage | On offer |
-| "Nothing to push" and "superseded" reports, a head deferred to an incident | On offer; the turn is counted |
+| A head deferred to an incident | On offer; the turn is counted |
 | A waiting member of a merge train | On offer |
-| Completion, no-pull-request, failure and reclaim cooldowns, and no-work-needed verdicts on issues | Off; the turn is counted |
+| Completion, no-pull-request, failure and reclaim cooldowns | Off; the turn is counted |
 | An open dependency | On offer |
 | An umbrella issue with no open sub-issue | On offer |
 | The stall budget (needs-human after repeated cycles) | Off; the cycle count stays on the row |
 | The backoff after a worker vanished | Off |
 
-## The one loop guard
+## When a worker cannot act
 
-Five worker turns in a row with no new commit send an item to Needs decision. The hive adds `needs-human` and one comment with the reason "workers could not move this". A new commit starts the count over, and so does sending the item back.
+One report is enough. The item goes to Needs decision with the worker's sentence, and no worker is offered it again until something changes.
 
-An issue counts the turns that ended without a pull request. A worker that says an issue is blocked, or needs a decision, sends it there at once.
+| The worker reports | On a pull request | On an issue |
+|---|---|---|
+| `not_writable` | It may not push to the branch | |
+| `superseded` | A merged pull request already carries the change. The row says whether the hive could confirm that all of it is on the base branch | |
+| `no_work_needed` | Nothing to change at this head | Nothing left to do. The hive closes it when it can verify the merged pull request, otherwise the row offers Close |
+| `blocked` | | The next step is a person's, or is outside the repository |
+
+The hive adds `needs-human` and one comment with the same sentence. A pull request goes back on offer when it gets a new commit, a reviewer asks for changes, it starts to conflict, or a check ends differently. Either goes back on offer when you decide, or take `needs-human` off.
+
+A worker that reports nothing is counted: five turns in a row with no new commit (on an issue, no pull request) send the item there too, and a worker that vanishes with the claim counts as one. A new commit, or any decision you record, starts the count over; only turns after your last decision count.
+
+A claim that was kept because its issue is `hive/partially-addressed` ends once every covering pull request has merged and its holder is not working on it.
 
 ## What still keeps an item back
 

@@ -577,6 +577,14 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
   is left as it is.
 - `outcome: "no_work_needed"` with a one-line `reason`: the pull request needs
   no change at its current head.
+- `outcome: "not_writable"` with a one-line `reason`: the pull request still
+  needs a push, and this worker may not push to its branch. It is withheld until
+  its head moves, as `pr_no_work_needed`.
+
+On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
+booked exactly as a relay's completion verdict is. In the
+[simple workflow](simple-workflow.md) any of these reports also asks the owner
+at once, and no clock puts the item back on offer.
 
 Either one is recorded against the head it was reported on, in the claim
 ledger, for every role. Until that head moves the pull request is withheld from
