@@ -161,7 +161,7 @@ func TestStageTrackerDecisionPopoverTriggersInRow(t *testing.T) {
 		`<h4 class="ham-decision-h">Why Hive is waiting</h4>`,
 		`<h4 class="ham-decision-h">What you can do</h4>`,
 		`'open:review': 'Review on GitHub'`,
-		`${decision ? '' : ` + "` title=\"${esc(tip)}\"`" + `}`,
+		`${decision ? '' : ` + "` title=\"${typeof stageTrackerHoverAttr",
 		`if (typeof stageTrackerWireDecisionPop === 'function') stageTrackerWireDecisionPop(el);`,
 		`decision_needed: lp.decision_needed || null`,
 		`role="dialog"`,

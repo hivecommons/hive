@@ -50,6 +50,11 @@ type PRClaimDelivery struct {
 	// show that the PR belongs to the relay holding the issue
 	// (hivecommons/hive#25665).
 	relayOwn bool
+	// HiveMarked reports that the PR body carries one of the hive's agent
+	// markers (the attribution trailer or the gh-wrapper identity footer,
+	// HiveMarkerAgent): an agent opened it. A PR without one was opened by
+	// hand, whatever login it was opened under (hivecommons/hive#25982).
+	HiveMarked bool
 }
 
 // ClaimedIssues lists the issue numbers the delivery claims in the PR's own
@@ -202,6 +207,7 @@ func (c *Client) webhookPRClaimDelivery(event, configured string, p webhookEvent
 			c.relayOwnPRs.Delete(key)
 		}
 	}
+	_, d.HiveMarked = HiveMarkerAgent(wp.Body)
 	d.Claims = claimsFromPR(pr, configured, identity, now)
 	for i := range d.Claims {
 		d.Claims[i].PRState = d.State

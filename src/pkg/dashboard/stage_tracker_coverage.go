@@ -29,6 +29,10 @@ func stageTrackerCoveredByUnstagedPR(items []StageTrackerItem) {
 		if it.Kind != "issue" || it.Stage != stagelabels.CoveredByPR.Number() {
 			continue
 		}
+		if stageTrackerCoverMerged(*it) {
+			it.Caption = "No open PR covers this issue: the PRs that answered its listed items are merged, and nobody has said what is left"
+			continue
+		}
 		if len(it.LinkedPRs) == 0 {
 			continue
 		}

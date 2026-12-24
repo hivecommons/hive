@@ -2282,10 +2282,19 @@ the relay task and records the person as the claim holder; see
 [Maintainer commands](../maintainer-commands.md#claiming-an-issue). The hive's
 own `hive/claimed-by-human` label (applied for a person's or a contributor's
 ledger claim) is never read as a person's claim; only a hand-applied one is.
-On a hive with `governor.claims.enabled` on, the label mirrors the ledger: the
-stage sweep removes it from an issue the ledger holds no live claim on and that
-carries no live `hive:claim` marker, so a hand-applied label alone does not
-survive there. Claims-off hives leave it alone.
+On a hive with `governor.claims.enabled` on, the label the hive wrote mirrors
+the ledger: the stage sweep removes it from an issue the ledger holds no live
+claim on and that carries no live `hive:claim` marker. A label a person with
+write access applied by hand is that person's claim instead
+([#25982](https://github.com/hivecommons/hive/issues/25982)): the sweep
+records it in the ledger as `kind=human who=<labeler>`, dated by the label,
+and leaves it on. It holds every agent lane, including an agent session that
+runs under the labeler's own login, for one `governor.claims.human_ttl_s`
+from when it was applied; after that it has lapsed and comes off like any
+stale label. Taking it off by hand releases the claim (the holder, or a hive
+owner as an override). This needs the hive to run as a GitHub App, so its own
+label writes are told from a person's. Claims-off hives leave the label
+alone.
 
 A backend or model name (`copilot`, `claude`, `codex`, `gemini`, `pi`) is
 **never** a suffix: it names the tool, not who answers for the work. A
