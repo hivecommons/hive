@@ -449,11 +449,10 @@ func stageTrackerCITestActivity(a *github.PRCIActivity) *github.PRCIActivity {
 // needs-human keeps it red: no push can turn it green, so the row must not read
 // red and no worker may be asked to fix it (hivecommons/hive#25807).
 func stageTrackerDropHeldPolicy(a *github.PRCIActivity, labels []string) *github.PRCIActivity {
-	held := func(name string) bool { return len(github.HeldPolicyChecks(labels, []string{name})) > 0 }
 	scoped := *a
-	scoped.Required = slices.DeleteFunc(slices.Clone(a.Required), held)
-	scoped.RequiredChecks = slices.DeleteFunc(slices.Clone(a.RequiredChecks), func(b github.PRRequiredCheck) bool { return held(b.Name) })
-	scoped.Checks = slices.DeleteFunc(slices.Clone(a.Checks), func(c github.PRActivityCheck) bool { return held(c.Name) })
+	scoped.Required = slices.DeleteFunc(slices.Clone(a.Required), func(name string) bool { return github.IsHeldPolicyCheck(labels, name) })
+	scoped.RequiredChecks = slices.DeleteFunc(slices.Clone(a.RequiredChecks), func(b github.PRRequiredCheck) bool { return github.IsHeldPolicyCheck(labels, b.Name) })
+	scoped.Checks = slices.DeleteFunc(slices.Clone(a.Checks), func(c github.PRActivityCheck) bool { return github.IsHeldPolicyCheck(labels, c.Name) })
 	return &scoped
 }
 

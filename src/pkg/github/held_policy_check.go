@@ -12,18 +12,28 @@ import (
 // label is on that check cannot pass and its red is not a CI failure. Read as
 // one, agents were handed fix tasks with nothing to fix (hivecommons/hive#26180,
 // #26328), and a review waited for a green head that could not come
-// (hivecommons/hive#25807). Any other red check is unaffected.
+// (hivecommons/hive#25807). Any other red check is unaffected. The match is by
+// name, so an actor with write access could name another failing job
+// native-queue-policy and have it dropped too while the label is on: a known
+// trade-off, harmless because the label parks the pull request out of every
+// merge lane and the drop ends when the label is lifted.
 func HeldPolicyChecks(labels, red []string) []string {
-	if !slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), issueNeedsHumanLabel) }) {
-		return nil
-	}
 	var held []string
 	for _, name := range red {
-		if strings.EqualFold(strings.TrimSpace(name), NativeQueuePolicyCheck) {
+		if IsHeldPolicyCheck(labels, name) {
 			held = append(held, name)
 		}
 	}
 	return held
+}
+
+// IsHeldPolicyCheck reports whether name is one of HeldPolicyChecks: a red
+// check the needs-human label alone keeps red.
+func IsHeldPolicyCheck(labels []string, name string) bool {
+	if !slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), issueNeedsHumanLabel) }) {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(name), NativeQueuePolicyCheck)
 }
 
 // withoutHeldPolicyChecks is red without HeldPolicyChecks, nil when none remain.
@@ -40,6 +50,3 @@ func withoutHeldPolicyChecks(labels, red []string) []string {
 	}
 	return rest
 }
-
-// GatingCheckNames drops the checks the merge policy ignores by name.
-func GatingCheckNames(names []string) []string { return nonIgnorableChecks(names) }
