@@ -199,6 +199,9 @@ func stageTrackerStageActorOf(it StageTrackerItem, workers map[string]stageTrack
 			// claim it, so the next move stays the hive's.
 			return set(StageActorHive, "", stageTrackerFiledForHelpWaitWhy(it, now))
 		}
+		if it.Withheld != nil {
+			return set(StageActorHive, "", "not on offer to workers: "+it.Withheld.Short)
+		}
 		return set(StageActorHive, "", "waiting for the scanner to pick it up")
 	case stagelabels.TriageNeeded:
 		return set(StageActorHuman, "", "no maintainer has triaged it yet")

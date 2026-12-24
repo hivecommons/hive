@@ -41,6 +41,11 @@ func (c *Engine) stackedSkipReason(owner, repo string, pr *gh.PullRequest) strin
 	if c == nil || pr == nil {
 		return ""
 	}
+	// A member of an open train pull request waits for it to land
+	// (hivecommons/hive#26761), whatever head containment says yet.
+	if reason := c.trainPRHoldReason(owner, repo, pr.GetNumber(), pr.GetHead().GetSHA()); reason != "" {
+		return reason
+	}
 	for _, l := range pr.Labels {
 		if strings.EqualFold(l.GetName(), hgithub.StackRetargetedLabel) {
 			return stackRetargetedSkipReason

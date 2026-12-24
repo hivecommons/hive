@@ -92,7 +92,7 @@ func sentinelMarkerBody(decision SentinelDecision, head, author string, findings
 	if origin > 0 {
 		body += sentinelAdoptedNote(origin, codeAuthor)
 	}
-	return sentinelWithDigest(body, digest), digest
+	return sentinelWithMovedDigest(sentinelWithDigest(body, digest), findings, files), digest
 }
 
 // sentinelCommentDigest reads the flagged-content digest back from a marker
@@ -220,7 +220,7 @@ func (c *Client) sentinelClearedAfterLatestPush(ctx context.Context, owner, repo
 // changes are byte-for-byte the ones that were reviewed. A head that changes
 // any of them, flags something new, or cannot be fingerprinted (digest "")
 // re-alerts as before.
-func (c *Client) sentinelClearanceCarriesOver(ctx context.Context, owner, repo string, number int, head, label, digest string) (bool, string, error) {
+func (c *Client) sentinelClearanceCarriesOver(ctx context.Context, owner, repo string, number int, head, label, digest string, findings []sentinel.Finding, files []sentinel.File) (bool, string, error) {
 	if digest == "" {
 		return false, "", nil
 	}
@@ -228,7 +228,12 @@ func (c *Client) sentinelClearanceCarriesOver(ctx context.Context, owner, repo s
 	if err != nil {
 		return false, "", err
 	}
-	if own == nil || !strings.Contains(own.GetBody(), sentinelAlertHeading) || sentinelCommentDigest(own.GetBody()) != digest {
+	if own == nil || !strings.Contains(own.GetBody(), sentinelAlertHeading) {
+		return false, "", nil
+	}
+	// A clean merge of the base branch can move the flagged changes to other
+	// line numbers, which changes the digest but nothing a reviewer saw.
+	if sentinelCommentDigest(own.GetBody()) != digest && !c.sentinelMovedByCleanBaseMerge(ctx, owner, repo, number, own.GetBody(), head, findings, files) {
 		return false, "", nil
 	}
 	h, err := c.sentinelLabelHistory(ctx, owner, repo, number, head, label)

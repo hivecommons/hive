@@ -25,6 +25,9 @@ func reviewEvidenceSettings(cfg *config.Config, repo string) github.ReviewEviden
 		// snapshot, so other forges' repos are left out.
 		Complexity:     cfg.Evidence.Complexity.IsEnabled() && cfg.RepoOnGitHub(repo),
 		StaticAnalysis: cfg.Evidence.Complexity.StaticAnalysis,
+		// The audit reads the PR's changed files through the same client,
+		// so it is also left to GitHub-backed repos.
+		RulingAudit: cfg.Evidence.RulingAuditEnabled() && cfg.RepoOnGitHub(repo),
 		Policy: evidence.Policy{
 			ACMMLevel:          cfg.ACMMLevelOrZero(),
 			RequireApproval:    cfg.Review.RequireApproval,

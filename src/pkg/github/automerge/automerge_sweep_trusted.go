@@ -1197,6 +1197,9 @@ func (c *Engine) leaveBaseSyncToDependencyBot(displayRepo, owner, repo string, p
 // nil reads as a same-repo, non-bot head. A dependency bot's branch other than
 // Dependabot's is never updated: it holds as "behind" until the bot rebases it.
 func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, repo string, number int, headSHA, baseSHA, reason string, pr *gh.PullRequest) (AutoMergeSweepEvent, string, error) {
+	if hold := c.trainPRHoldReason(owner, repo, number, ""); hold != "" {
+		return AutoMergeSweepEvent{}, hold, nil
+	}
 	if c.promotionBranch(owner, repo, pr) {
 		c.leaveBaseSyncToDependencyBot(displayRepo, owner, repo, pr, "update-branch")
 		return AutoMergeSweepEvent{}, autoMergeReasonPromotionBehindTarget, nil
@@ -1302,6 +1305,10 @@ func classifyUpdateBranchError(err error, fork bool) updateBranchFailure {
 }
 
 func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo string, number int, headSHA, reason string) error {
+	if hold := c.trainPRHoldReason(owner, repo, number, ""); hold != "" {
+		// A new head on a member voids the open train pull request.
+		return &preparationWait{hold}
+	}
 	if c.requireCurrentBaseFor(owner + "/" + repo) {
 		if err := c.claimBasePreparationUpdate(ctx, owner, repo, number, headSHA); err != nil {
 			return err

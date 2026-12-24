@@ -472,7 +472,7 @@ collisions after workers have opened their PRs.
 - The record is a marker comment (`<!-- hive:claim … -->`) or the assignee on
   the GitHub issue itself. No organization is required: personal repositories
   work, and another hive/script can read the same claim.
-- Default lifetimes: 4h person, 2h agent kick, 30m relay task.
+- Default lifetimes: 4h person, 2h agent kick, 15m relay task.
 - See [claims](../pkg/claims/claims.go),
   [issue claims](../pkg/github/issue_claims.go),
   [config](../pkg/config/claims.go) and

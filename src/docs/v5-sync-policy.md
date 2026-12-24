@@ -74,8 +74,12 @@ encoded in the workflow rather than left to the operator:
 - **Feature freeze disarms it.** Once the repository variable
   `V4_FEATURE_FREEZE` is set, the `top-up` job is skipped on every trigger —
   release, schedule, and manual dispatch alike — and a `frozen` job records
-  why in the run summary. See the
-  [v4 freeze runbook](v4-freeze-runbook.md); `v6-topup` is unaffected.
+  why in the run summary. See the [v4 freeze runbook](v4-freeze-runbook.md).
+  The same disposition guards the v5 → v6 hop: while `V5_FEATURE_FREEZE` is
+  set, `v6-topup.yml` skips its `top-up` job on every trigger and v5 → v6
+  movement is cherry-pick-only
+  ([#26018](https://github.com/hivecommons/hive/issues/26018),
+  [#26399](https://github.com/hivecommons/hive/issues/26399)).
 - **Workflow-file deltas need the `TOPUP_PUSH_TOKEN` secret.** The job's
   `GITHUB_TOKEN` can never push commits touching `.github/workflows/**`, so
   a sync range carrying workflow changes (dependabot action-pin bumps on

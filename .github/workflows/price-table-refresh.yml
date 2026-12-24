@@ -35,7 +35,7 @@ on:
       base:
         description: 'Branch whose price table to refresh and to open the PR against'
         type: string
-        default: v5
+        default: ''
       dry_run:
         description: 'Report only; do not push a branch or open a PR'
         type: boolean
@@ -46,11 +46,11 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: price-table-refresh-${{ inputs.base || 'v5' }}
+  group: price-table-refresh-${{ inputs.base || github.ref_name }}
   cancel-in-progress: false
 
 env:
-  BASE_BRANCH: ${{ inputs.base || 'v5' }}
+  BASE_BRANCH: ${{ inputs.base || github.ref_name }}
   HEAD_BRANCH: bot/price-table-refresh
   SOURCE_URL: https://openrouter.ai/api/v1/models
 

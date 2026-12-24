@@ -2135,7 +2135,7 @@ kicks). The contributor is the lane's primary worker and spends their own
 inference; the resident agent is the fallback. Once no relay has covered the
 role for `contributor_first_grace`, the resident agent resumes on its normal
 cadence. The grace exists because a relay reconnect is routine (the hub keeps
-a dropped relay's lease for thirty minutes for the same reason); without it
+a dropped relay's lease for fifteen minutes for the same reason); without it
 the resident agent would flap on and off with every socket drop.
 
 A relay counts as covering the role only when all of these hold:
