@@ -143,11 +143,33 @@ func TestPushBenchmarksAdvancesWatermarkAndRecordsFailures(t *testing.T) {
 		t.Fatalf("watermark not persisted: %v", err)
 	}
 
-	// Nothing new since the watermark: no second request.
-	got.Records = nil
+	// Nothing new since the watermark: an empty check-in, no records resent,
+	// and an earlier error is cleared.
+	s.benchmarks().state.LastError = "earlier failure"
+	bearer, got.HiveID, got.Records = "", "", nil
 	s.pushBenchmarks(t.Context(), hub.URL, logger)
-	if got.Records != nil {
-		t.Fatal("pushed again with nothing newer than the watermark")
+	if bearer != "Bearer spoke-key" || got.HiveID != "h1" || got.Records == nil || len(got.Records) != 0 {
+		t.Fatalf("check-in: bearer=%q hive=%q records=%v", bearer, got.HiveID, got.Records)
+	}
+	if after := s.BenchmarksStatusBlock(); after.TotalPushed != 1 || after.LastPushAt != st.LastPushAt || after.WatermarkAt != st.WatermarkAt || after.LastError != "" {
+		t.Fatalf("check-in must not count as a push: %+v", after)
+	}
+
+	// A refused check-in is surfaced.
+	status = http.StatusInternalServerError
+	s.pushBenchmarks(t.Context(), hub.URL, logger)
+	if after := s.BenchmarksStatusBlock(); !strings.HasPrefix(after.LastError, "check-in: ") {
+		t.Fatalf("failed check-in not recorded: %+v", after)
+	}
+
+	// No readable evidence is not idle: no check-in.
+	root := ghpkg.ReviewEvidenceRoot
+	ghpkg.ReviewEvidenceRoot = t.TempDir()
+	bearer = ""
+	s.pushBenchmarks(t.Context(), hub.URL, logger)
+	ghpkg.ReviewEvidenceRoot = root
+	if bearer != "" {
+		t.Fatal("a hive with no readable evidence must not check in")
 	}
 
 	// A hub error is surfaced and keeps the watermark where it was.
@@ -237,11 +259,11 @@ func TestPushBenchmarksHalvesBatchOn413AndKeepsProgress(t *testing.T) {
 	if sizes[0] != total || sizes[1] != total/2 || sizes[2] != accepts {
 		t.Errorf("request sizes %v: want halving 8,4,2 then 2-record batches", sizes)
 	}
-	// Nothing left: a second tick sends no request.
+	// Nothing left: a second tick resends no records, only the empty check-in.
 	n := len(sizes)
 	s.pushBenchmarks(t.Context(), hub.URL, benchmarksDiscardLogger())
-	if len(sizes) != n {
-		t.Errorf("second tick pushed again: %v", sizes[n:])
+	if len(sizes) != n+1 || sizes[n] != 0 {
+		t.Errorf("second tick requests = %v, want one empty check-in", sizes[n:])
 	}
 }
 
