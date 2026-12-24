@@ -238,12 +238,27 @@ func funcSourceJS(t *testing.T, src, name string) string {
 	if start < 0 {
 		t.Fatalf("function %s not found in relay source", name)
 	}
-	open := strings.Index(src[start:], "{")
+	// The body brace is the first `{` after the parameter list, not the first
+	// `{` after the name: a default parameter value can itself be an object
+	// literal (`opts = {}` on evaluateContributorQuota), whose braces would
+	// truncate the extraction at the signature.
+	params := start + len("function "+name+"(")
+	paren := 1
+	for ; params < len(src) && paren > 0; params++ {
+		switch src[params] {
+		case '(':
+			paren++
+		case ')':
+			paren--
+		}
+	}
+	open := strings.Index(src[params:], "{")
 	if open < 0 {
 		t.Fatalf("no body for %s", name)
 	}
+	open += params
 	depth := 0
-	for i := start + open; i < len(src); i++ {
+	for i := open; i < len(src); i++ {
 		switch src[i] {
 		case '{':
 			depth++

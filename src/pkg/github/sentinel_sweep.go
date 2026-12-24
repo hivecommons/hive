@@ -955,7 +955,7 @@ func (c *Client) trySentinelPR(ctx context.Context, displayRepo, owner, repo str
 			// every flagged change as reviewed (a merge of the base branch,
 			// typically the hive's own keep-mergeable step or "Update
 			// branch") gives the maintainer nothing new to review.
-			cleared, clearedBy, err = c.sentinelClearanceCarriesOver(ctx, owner, repo, number, head, label, digest)
+			cleared, clearedBy, err = c.sentinelClearanceCarriesOver(ctx, owner, repo, number, head, label, digest, findings, files)
 			if err != nil {
 				return SentinelSweepEvent{}, false, err
 			}
