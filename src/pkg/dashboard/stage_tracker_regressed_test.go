@@ -45,9 +45,10 @@ func TestStageTrackerRegressionDetail(t *testing.T) {
 	}
 }
 
-// The chevron hover, the tooltip and the current-stage caption all carry the
-// regression text, and the text itself reads "regressed: <from> → <to> at
-// <time> because <reason>".
+// The chevron hover and the tooltip carry the regression text, and the text
+// itself reads "regressed: <from> → <to> at <time> because <reason>". The
+// current-stage caption does not (#26571): it replaces only the chevron words
+// the stacked width hides, so the regressed clause rides the hover.
 func TestStageTrackerRegressedExplainsItself(t *testing.T) {
 	html := indexHTML(t)
 	if mods := jsFunc(t, html, "stageTrackerModsText"); !strings.Contains(mods, "stageTrackerRegressionText(item") {
@@ -56,8 +57,8 @@ func TestStageTrackerRegressedExplainsItself(t *testing.T) {
 	if tip := jsFunc(t, html, "stageTrackerTooltip"); !strings.Contains(tip, "stageTrackerRegressionText(item, nowMs)") {
 		t.Fatalf("stageTrackerTooltip must carry the regression line:\n%s", tip)
 	}
-	if cap := jsFunc(t, html, "stageTrackerCurrentStageHtml"); !strings.Contains(cap, "stageTrackerRegressionText(item") {
-		t.Fatalf("stageTrackerCurrentStageHtml must carry the regression text:\n%s", cap)
+	if cap := jsFunc(t, html, "stageTrackerCurrentStageHtml"); strings.Contains(cap, "stageTrackerRegressionText(item") {
+		t.Fatalf("stageTrackerCurrentStageHtml must leave the regression text to the hover:\n%s", cap)
 	}
 
 	node, err := exec.LookPath("node")

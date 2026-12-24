@@ -65,9 +65,10 @@ function load() {
   return c;
 }
 
-// What a reader sees: tooltips and attributes gone.
+// What a reader sees: tooltips and attributes gone. The stacked-width
+// caption stays: it is visible text under the strip on narrow windows.
 const visible = html => html.replace(/<span[^>]*class="config-tooltip[^"]*"[^>]*>[\s\S]*?<\/span>/g, '')
-  .replace(/<p class="ham-current-stage">[\s\S]*?<\/p>/g, '').replace(/<template[\s\S]*?<\/template>/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  .replace(/<template[\s\S]*?<\/template>/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
 const hovers = html => (html.match(/<li [^>]*aria-current="step"[^>]*>/g) || []).join(' ') + (html.match(/data-ham-tip="[^"]*"/g) || []).join(' ');
 
 const pr = over => Object.assign({ repo: 'acme/api', number: 312, kind: 'pr', title: 'Fix the parser', url: 'https://github.com/acme/api/pull/312', stage: 80, stage_since: iso(NOW - 3 * 60 * MIN),
@@ -101,6 +102,24 @@ test('a row draws none of the status pills, and its lit chevron says them on hov
     assert.ok(said.includes(kept), kept + ' is not in the hover: ' + said);
   }
   assert.match(seen, /#312/); assert.match(seen, /Fix the parser/); assert.match(seen, /3h/, 'the age stays');
+});
+
+// The stacked-width caption replaces only the chevron words that width
+// hides (#26571): the step, its detour and the next mover. The regressed
+// clause and the CI / Review activity sentences ride the hover, never the
+// caption.
+test('the current-stage caption carries no clause beyond the step', () => {
+  const c = load();
+  const item = pr({ stage: 80, modifiers: ['regressed', 'stalled'], regressed_from: 100, regressed_to: 80, regressed_at: iso(NOW - 5 * MIN), regressed_reason: 'a red check',
+    ci_activity: { head: 'abc1234def', state: 'failing', caption: 'CI 3/4 · 1 failing', observed_at: iso(NOW - MIN) },
+    review_activity: { head: 'abc1234def', state: 'waiting_ci', caption: 'Review · waiting on CI', observed_at: iso(NOW - MIN) } });
+  const html = c.stageTrackerRowHtml(item, STAGES, { nowMs: NOW });
+  const cap = (html.match(/<p class="ham-current-stage">([^<]*)<\/p>/) || [])[1] || '';
+  assert.ok(cap, 'the caption renders: ' + html);
+  assert.ok(!cap.includes('regressed') && !cap.includes('CI 3/4') && !cap.includes('waiting on CI'), 'the caption carries a hover clause: ' + cap);
+  const said = hovers(html);
+  assert.ok(said.includes('regressed: 100'), 'the regressed clause is not in the hover: ' + said);
+  assert.ok(/title="[^"]*CI 3\/4/.test(html) && /title="[^"]*Review · waiting on CI/.test(html), 'the CI / Review sentences are not in a chevron hover: ' + html);
 });
 
 test('every merge_blocker kind draws no pill', () => {

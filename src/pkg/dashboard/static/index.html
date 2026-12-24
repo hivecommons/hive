@@ -29013,6 +29013,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // Compact strips retain their column alignment; the current step gets a
     // full-width caption so detours and the next actor never need a hover.
+    // It replaces only the chevron words this width hides (#26571): the
+    // step, its detour and the next mover. The regressed clause and the
+    // CI / Review activity sentences ride the lit chevron's hover like
+    // every other fact, never the caption.
     function stageTrackerCurrentStageHtml(item, stages, range, nowMs) {
       if (item.superseded && item.superseded.closer_pr) return `<p class="ham-current-stage">${esc(stageTrackerHeadline(item) + (item.superseded.keep_reason ? " · " + item.superseded.keep_reason : ""))}</p>`;
       const active = stageTrackerSegments(item, stages, nowMs).find(sg => sg.state === 'active'
@@ -29021,8 +29025,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!active) return '';
       const actor = active.cap || active.number === 50 ? '' : stageTrackerActorTip(item);
       const by = active.cap && item.terminal_merge && typeof stageTrackerMergedByText === 'function' ? stageTrackerMergedByText(item.merged_by) : '';
-      const regressed = stageTrackerRegressionText(item, Date.now());
-      let text = active.short + (by ? ' ' + by : '') + (active.detour && active.detour.text !== active.short ? ' · ' + active.detour.text : '') + actor + (regressed ? ' · ' + regressed : '');
+      let text = active.short + (by ? ' ' + by : '') + (active.detour && active.detour.text !== active.short ? ' · ' + active.detour.text : '') + actor;
       const decidedInfo = active.number === 50 && item.decided && typeof stageTrackerMergeGateInfo === 'function' ? stageTrackerMergeGateInfo(item, nowMs) : null;
       if (decidedInfo) {
         const code = item.code_activity;
@@ -29031,21 +29034,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const clock = Number(nowMs) || Date.now();
         const working = code && code.head === item.head && code.source === 'fix-dispatch+successful-edit+verified-git-worktree' && code.active && code.state === 'fixing' && Number.isFinite(observed) && observed <= clock && clock - observed <= activityFreshMS;
         const word = !working && ['Fixing', 'Remediating'].includes(decidedInfo.word) ? 'Fix requested' : decidedInfo.word;
-        text = word + (decidedInfo.detail ? ' · ' + decidedInfo.detail : '') + (regressed ? ' · ' + regressed : '');
+        text = word + (decidedInfo.detail ? ' · ' + decidedInfo.detail : '');
       }
-      const tracks = (item.kind === 'pr' || item.via_pr) && item.head ? ['ci', 'review'].map(kind => {
-        const a = item[kind + '_activity'];
-        const name = kind === 'ci' ? 'CI' : 'Review';
-        const noData = name + ' · no data for head ' + String(item.head).slice(0, 7) + ' yet · refreshing';
-        if (!a || a.head !== item.head) return noData;
-        const observed = Date.parse(a.observed_at || '');
-        const activityFreshMS = 2 * 60 * 1000;
-        const clock = Number(nowMs) || Date.now();
-        const fresh = Number.isFinite(observed) && observed <= clock && clock - observed <= activityFreshMS;
-        const moving = a.active || ['running', 'reviewing', 'adjudicating'].includes(a.state);
-        return (a.caption || noData).replace(/^(CI|Review) unknown(?= ·|$)/, noData) + (!Number.isFinite(observed) ? ' · observation time unknown' : !fresh ? ' · last observed ' + stageTrackerAgoWord(observed, clock) + (moving ? ' · refreshing' : '') : '');
-      }).join(' · ') : '';
-      return `<p class="ham-current-stage">${esc(text + (tracks ? ' · ' + tracks : ''))}</p>`;
+      return `<p class="ham-current-stage">${esc(text)}</p>`;
     }
 
     // Phone progress pill (hivecommons/hive#17160): "Step 7/9 · Merge queue ·

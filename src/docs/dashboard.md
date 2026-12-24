@@ -1554,7 +1554,7 @@ Each row (and each PR sub-row under an issue) carries a small **🗒** button
 beside its decision controls — the item's **maintainer notes**: short notes
 one maintainer leaves for the others ("waiting on legal", "don't merge before
 the v5 cut", "asked the author about the test on Discord"), the way the
-decision badge records what was decided. A count rides on the button once
+lit chevron's hover records what was decided. A count rides on the button once
 the item has any (`🗒 2`), the row's hover tooltip repeats it, and clicking
 opens an inline expander listing every note (author avatar and login,
 relative time, text) over a one-line composer — **Add note**, or
