@@ -1131,7 +1131,9 @@ func TestSweepDuplicateFixPRs_LaterPRThatAlsoFixesAnotherIssueIsLeftOpen(t *test
 
 // hivecommons/hive#26367: the merge train reads the sweep's settlement
 // through DuplicateFixSupersededBy. Only a superseded notice one of the
-// hive's own accounts posted settles a PR: the keeper it named comes back.
+// hive's own accounts posted settles a PR: the keeper it named comes back
+// and is re-read first (a keeper that closed without merging may have been
+// the wrong pick, and the loser may be the issue's only remaining fix).
 // The escalation flavour announces no keeper (the owner is picking), a
 // marker a stranger typed is not the hive's word, and no notice settles
 // nothing.
@@ -1145,6 +1147,11 @@ func TestDuplicateFixSupersededBy(t *testing.T) {
 			Comments: []dupFixComment{{Body: escalation, CreatedAt: dupT0.Add(90 * time.Minute)}}},
 		{Number: 40, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
 			Comments: []dupFixComment{{Author: "mallory", Body: RenderDuplicateFixRelayComment(10, 1), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+		// 50's notice names a keeper that closed without merging: the
+		// settlement is void, not a park behind a closed PR.
+		{Number: 50, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Body: RenderDuplicateFixRelayComment(60, 1), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+		{Number: 60, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green", Closed: true},
 	}, "open")
 	defer srv.Close()
 	c, _ := newSupersessionTestClient(t, srv, "o", "r")
@@ -1156,6 +1163,7 @@ func TestDuplicateFixSupersededBy(t *testing.T) {
 		{number: 20, wantKeeper: 10, wantSettled: true},
 		{number: 30, wantKeeper: 0, wantSettled: false},
 		{number: 40, wantKeeper: 0, wantSettled: false},
+		{number: 50, wantKeeper: 0, wantSettled: false},
 		{number: 10, wantKeeper: 0, wantSettled: false},
 	} {
 		keeper, superseded, err := c.DuplicateFixSupersededBy(context.Background(), "o", "r", tc.number)
@@ -1165,5 +1173,31 @@ func TestDuplicateFixSupersededBy(t *testing.T) {
 		if keeper != tc.wantKeeper || superseded != tc.wantSettled {
 			t.Fatalf("#%d: keeper=%d superseded=%v, want keeper=%d superseded=%v", tc.number, keeper, superseded, tc.wantKeeper, tc.wantSettled)
 		}
+	}
+}
+
+// The refusal the merge-path consumer owes its sibling
+// (finishAnnouncedDuplicateFixClose): when the hive cannot name its own
+// accounts, markerAuthorTrusted's legacy any-author fallback accepts any
+// commenter's marker — the forged-marker case above never runs in that
+// mode — so DuplicateFixSupersededBy must refuse the notice itself rather
+// than let one untrusted comment park a PR out of review and admit its
+// rival past the 085 claim-conflict gate (hivecommons/hive#26367).
+func TestDuplicateFixSupersededByUnattributableNoticeSettlesNothing(t *testing.T) {
+	srv, _ := dupFixServer(t, []dupFixPR{
+		{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, UpdatedAt: dupT0, Checks: "green"},
+		{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Hour), UpdatedAt: dupT0.Add(time.Hour), Checks: "green",
+			Comments: []dupFixComment{{Author: "mallory", Body: RenderDuplicateFixRelayComment(10, 1), CreatedAt: dupT0.Add(90 * time.Minute)}}},
+	}, "open")
+	defer srv.Close()
+	// No SetAppBotLogin and /user answers 403 (dupFixServer), so the client
+	// can name none of its own accounts: knowsOwnAccounts is false.
+	c := newTestClient(t, srv, "o", []string{"r"})
+	keeper, superseded, err := c.DuplicateFixSupersededBy(context.Background(), "o", "r", 20)
+	if err != nil {
+		t.Fatalf("DuplicateFixSupersededBy: %v", err)
+	}
+	if keeper != 0 || superseded {
+		t.Fatalf("an unattributable notice settled the pair: keeper=%d superseded=%v, want 0/false", keeper, superseded)
 	}
 }

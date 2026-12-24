@@ -3904,7 +3904,7 @@ the lane reason still names an older state: a loser parked for its red CI
 before the sweep resolved its pair keeps reason `check-failing:…` until the
 next lane pass records the duplicate-of hold, and without the notice read
 the 07x pass would nudge its relay into a fix session that keeps pushing
-heads to a superseded PR (pluk 714,
+heads to a superseded PR (hivecommons/pluk#714,
 [#26367](https://github.com/hivecommons/hive/issues/26367)). Upstream of
 the train, an open PR's webhook that covers an issue also releases any
 contributor task already dispatched on it (see
@@ -3936,7 +3936,9 @@ the gate no longer waits for: a pair the **duplicate-fix sweep already
 settled**. The sweep's superseded notice on the losing PR names the keeper,
 and the gate reads it through the same authorship-verified marker read the
 sweep's own announced-close retry uses — a marker anyone else typed is not
-the hive's word. The settled keeper is admitted (the survivor no longer
+the hive's word, a notice the hive cannot attribute settles nothing, and
+the named keeper is re-read and must still be open before its name parks
+anything. The settled keeper is admitted (the survivor no longer
 sits behind its own loser, as #26145 sat behind #26161), and the settled
 loser is held out as the sweep's duplicate behind the keeper the notice
 names — parked with its author exactly like a loser the winner rule
@@ -3957,7 +3959,7 @@ next pass it is held at the gate like any other. The duplicate-fix sweep's
 settled loser is the one exception: it is held whatever its head's
 readiness, because the settlement does not depend on it — a red-CI loser
 kept riding its normal path to a "fix your CI" nudge and another pushed
-head otherwise (pluk 714,
+head otherwise (hivecommons/pluk#714,
 [#26367](https://github.com/hivecommons/hive/issues/26367)). Within one lane the first
 PR at the merge point takes the issue; when several are already at the gate
 the pick is the usual green-first, then earlier-opened. The pick then

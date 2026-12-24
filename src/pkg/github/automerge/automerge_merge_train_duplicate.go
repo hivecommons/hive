@@ -377,7 +377,12 @@ func (c *Engine) claimConflictOtherOpen(ctx context.Context, owner, repo, displa
 // escalation notice that parks the pair for the owner, or a transport
 // without the hook (a bare Engine in tests). A read that fails answers 0
 // and the caller keeps its hold, so the gate fails safe, as the fresh
-// single-PR read does (claimConflictOtherOpen).
+// single-PR read does (claimConflictOtherOpen). The claim-conflict gate
+// reads this fresh every pass (planClaimConflicts's settlementFor memo);
+// only the 07x interrupt guard may use the per-head cache
+// (duplicateFixSupersededOnHead), because a settlement posted on an
+// unchanged head must bind the next sweep while the guard only trades
+// freshness for one comment walk per head.
 func (c *Engine) duplicateFixSettlement(ctx context.Context, owner, repo, displayRepo string, number int) int {
 	if c == nil {
 		return 0

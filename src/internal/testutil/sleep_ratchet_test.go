@@ -24,7 +24,10 @@ import (
 // v5→v6 union adds existing test sleeps from the merged trees (#10738).
 // +1 for the one-second fallback-hold wait in model_limit_headroom_test.go
 // (#26668), which has no signal to wait on.
-// Lowered to the actual 203 count.
+// Lowered to the actual 203 count: the v6 tip this branch merged (94d9f007,
+// #26367 rework) already measures 203 — the count dropped upstream of this
+// branch while the constant still read 204 there — so the ratchet is
+// lowered here to keep biting.
 const sleepBaseline = 203
 
 // sleepCall is the literal the ratchet counts. Kept as a constant so the

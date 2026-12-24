@@ -138,13 +138,16 @@ func TestPlanClaimConflictsSettledLoserHeldShortOfTheGate(t *testing.T) {
 // read that fails keeps the claim-conflict hold (fail safe, like the fresh
 // single-PR read of claimConflictOtherOpen), and so does a notice of the
 // escalation flavour — it parks the pair for the owner and settles
-// nothing — or a marker anyone but the hive's own accounts typed.
+// nothing — a marker anyone but the hive's own accounts typed, or a notice
+// whose keeper closed without merging since the announcement (the loser
+// may be the issue's only remaining fix, and must not sit parked behind a
+// closed PR until a person records a decision on its head).
 func TestPlanClaimConflictsUnreadableOrUnattributedSettlementKeepsHold(t *testing.T) {
 	t0 := time.Date(2026, 12, 22, 13, 40, 0, 0, time.UTC)
 	hive := claimPR(15783, testHiveAppBotLogin, "Closes #15773", t0)
 	human := claimPR(15793, "clubanderson", "Fixes #15773", t0.Add(time.Hour))
-	setUp := func(comments map[int][]map[string]any, fail bool) *mergeTrainPlan {
-		api := &mergeTrainAPI{issueComments: comments, failComments: fail}
+	setUp := func(comments map[int][]map[string]any, fail bool, closed map[int]bool) *mergeTrainPlan {
+		api := &mergeTrainAPI{issueComments: comments, failComments: fail, closed: closed}
 		srv := newMergeTrainServer(t, api)
 		t.Cleanup(srv.Close)
 		c, _ := newMergeTrainEngine(t, srv.URL, DefaultMergeTrainPolicy, nil)
@@ -155,7 +158,7 @@ func TestPlanClaimConflictsUnreadableOrUnattributedSettlementKeepsHold(t *testin
 		return plan
 	}
 	// The read fails: the undecided hold stands.
-	plan := setUp(map[int][]map[string]any{15793: {dupFixNotice(15783, 15773)}}, true)
+	plan := setUp(map[int][]map[string]any{15793: {dupFixNotice(15783, 15773)}}, true, nil)
 	if h, held := plan.claimConflictOf(15793); !held || h.Other != 15783 {
 		t.Fatalf("a settlement the gate cannot read must keep the hold: %+v held=%v", h, held)
 	}
@@ -165,7 +168,7 @@ func TestPlanClaimConflictsUnreadableOrUnattributedSettlementKeepsHold(t *testin
 			"so the hive is asking the owner to pick rather than closing either.",
 		"user": map[string]any{"login": testHiveAppBotLogin, "type": "Bot"},
 	}
-	plan = setUp(map[int][]map[string]any{15793: {escalation}}, false)
+	plan = setUp(map[int][]map[string]any{15793: {escalation}}, false, nil)
 	if h, held := plan.claimConflictOf(15793); !held || h.Other != 15783 {
 		t.Fatalf("an escalation notice settles nothing: %+v held=%v", h, held)
 	}
@@ -174,9 +177,16 @@ func TestPlanClaimConflictsUnreadableOrUnattributedSettlementKeepsHold(t *testin
 		"body": hgithub.RenderDuplicateFixRelayComment(15783, 15773),
 		"user": map[string]any{"login": "mallory", "type": "User"},
 	}
-	plan = setUp(map[int][]map[string]any{15793: {forged}}, false)
+	plan = setUp(map[int][]map[string]any{15793: {forged}}, false, nil)
 	if h, held := plan.claimConflictOf(15793); !held || h.Other != 15783 {
 		t.Fatalf("a forged marker must not settle the pair: %+v held=%v", h, held)
+	}
+	// The keeper the notice named (a third PR, not the rival) closed
+	// without merging: the settlement is void, so the undecided hold
+	// stands rather than parking the loser behind a closed PR.
+	plan = setUp(map[int][]map[string]any{15793: {dupFixNotice(15790, 15773)}}, false, map[int]bool{15790: true})
+	if h, held := plan.claimConflictOf(15793); !held || h.Other != 15783 {
+		t.Fatalf("a settlement whose keeper closed without merging must keep the hold: %+v held=%v", h, held)
 	}
 }
 
@@ -193,10 +203,13 @@ func TestDuplicateFixSupersededPRAt072WithoutNudgeDespiteOlderReason(t *testing.
 	defer done()
 	h.sink.presence = &ContributorPresence{Registered: true, Online: true}
 	// The adopt harness serves issue comments from its own handler, which
-	// runs ahead of the stage API's.
+	// runs ahead of the stage API's. The settlement read also re-reads the
+	// keeper the notice names before it may suppress the interrupt, so the
+	// harness must know PR 15470 as an open PR.
 	h.adopt.issueComments = map[int][]map[string]any{
 		15473: {dupFixNotice(15470, 15469)},
 	}
+	h.adopt.setSuperseder(15470, "open", false)
 	h.observe(adoptPR(15473, "aaa", "role/contributor", "author/clanker"), "check-failing:unit")
 	if added := strings.Join(h.addedLabels(), " "); !strings.Contains(added, "stage/072-returned-to-contributor") {
 		t.Fatalf("labels added = %v, want 072", h.api.added)

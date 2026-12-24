@@ -798,7 +798,7 @@ between. Two mechanisms close that gap
   and the 07x interrupt guard reads the notice directly (once per head)
   when the loser's lane reason still names an older state such as
   `check-failing`, which would otherwise nudge its relay into a fix
-  session that keeps pushing heads to a superseded PR (pluk 714,
+  session that keeps pushing heads to a superseded PR (hivecommons/pluk#714,
   [#26367](https://github.com/hivecommons/hive/issues/26367)). Only when the keeper is **red or stale**
   (no update for 24h — possible when its merge labels or head approval
   outweighed the loser's green on the readiness pick) **and** the losing PR
