@@ -102,12 +102,36 @@ func TestUnparkMenuLaterVoiceOnlyFlagsDifferences(t *testing.T) {
 	}
 }
 
+// When both texts recommend the same letter but list different options, the
+// caution names the option lists, never "recommends option B, while the
+// park text recommends option B".
+func TestUnparkMenuLaterVoiceSameLetterDifferentOptions(t *testing.T) {
+	c := menuTestClient()
+	parkBody := "Recommendation: option B, it is the smallest change.\n\n" +
+		"Option A: rewrite the store\nOption B: patch the store\nOption C: document only\n"
+	later := writeComment("alice", "COLLABORATOR", "Option A: rewrite\nOption B: patch\nI recommend option B; drop C.")
+	m := c.unparkMenuFor(parkBody, menuTestHiveUser, []*gh.IssueComment{later})
+	if m.laterVoice == nil || !m.laterVoice.differs {
+		t.Fatal("a later comment listing other options must be flagged")
+	}
+	if m.recommended != "B" || m.laterVoice.recommended != "B" {
+		t.Fatalf("recommendations = park %q later %q, want B and B", m.recommended, m.laterVoice.recommended)
+	}
+	notice := renderUnparkNotice(m)
+	if !strings.Contains(notice, "lists options A, B, while the park text offers A, B, C") {
+		t.Fatalf("notice must name the option-list difference:\n%s", notice)
+	}
+	if strings.Contains(notice, "recommends option B, while the park text recommends option B") {
+		t.Fatalf("notice must not state the same recommendation twice:\n%s", notice)
+	}
+}
+
 // The "Let hive decide" preview gets the same difference as one line.
 func TestIssueDecisionConflictNote(t *testing.T) {
 	c := menuTestClient()
 	review := writeComment("alice", "COLLABORATOR", "I recommend option B instead.")
 	note := c.IssueDecisionConflictNote(laterVoiceParkBody, menuTestHiveUser, []*gh.IssueComment{review})
-	if !strings.Contains(note, "a later comment by @alice (write access) recommends option B while the park text recommends option C") ||
+	if !strings.Contains(note, "a later comment by @alice (write access) recommends option B, while the park text recommends option C") ||
 		!strings.Contains(note, "https://example.com/later") {
 		t.Fatalf("conflict note = %q, want the difference and the comment URL", note)
 	}

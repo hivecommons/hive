@@ -381,7 +381,7 @@ func (m unparkMenu) laterVoiceLine() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "⚠️ %s by @%s (write access) ", link, v.author)
 	m.writeLaterVoiceDifference(&b, "the park text")
-	b.WriteString(". They differ; read the comment before replying — the replies below follow the older park text.")
+	b.WriteString(". They differ; read the comment before replying: the replies below follow the older park text.")
 	return b.String() + "\n"
 }
 
@@ -396,7 +396,7 @@ func (m unparkMenu) laterVoiceConflictText() string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "a later comment by @%s (write access)", v.author)
+	fmt.Fprintf(&b, "a later comment by @%s (write access) ", v.author)
 	m.writeLaterVoiceDifference(&b, "the park text")
 	if v.url != "" {
 		fmt.Fprintf(&b, " (%s)", v.url)
@@ -405,13 +405,16 @@ func (m unparkMenu) laterVoiceConflictText() string {
 }
 
 // writeLaterVoiceDifference appends what the later comment says and what the
-// menu read, naming the menu's source with the given phrase.
+// menu read, naming the menu's source with the given phrase. When both texts
+// recommend the same letter, the difference is in the option lists, so that
+// is what it names — never "recommends option B, while the park text
+// recommends option B".
 func (m unparkMenu) writeLaterVoiceDifference(b *strings.Builder, source string) {
 	v := m.laterVoice
 	switch {
-	case v.recommended != "" && m.recommended != "":
+	case v.recommended != "" && m.recommended != "" && v.recommended != m.recommended:
 		fmt.Fprintf(b, "recommends option %s, while %s recommends option %s", v.recommended, source, m.recommended)
-	case v.recommended != "":
+	case v.recommended != "" && m.recommended == "":
 		fmt.Fprintf(b, "recommends option %s, while %s names no recommendation", v.recommended, source)
 	case len(m.options) > 0:
 		fmt.Fprintf(b, "lists options %s, while %s offers %s", strings.Join(v.letters, ", "), source, strings.Join(m.options, ", "))

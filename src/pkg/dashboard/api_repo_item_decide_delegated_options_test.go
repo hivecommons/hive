@@ -163,7 +163,7 @@ func TestDelegatedPlanRefusesOnDifferingLaterWriteRecommendation(t *testing.T) {
 	for _, f := range plan.Saw {
 		saw[f.Label] = f
 	}
-	if f := saw["Recommendation conflict"]; !strings.Contains(f.Value, "recommends option A while the park text recommends option B") {
+	if f := saw["Recommendation conflict"]; !strings.Contains(f.Value, "recommends option A, while the park text recommends option B") {
 		t.Fatalf("Recommendation conflict fact = %+v", f)
 	}
 	if f := saw["Closed PRs"]; !strings.Contains(f.Value, "#12") || !strings.Contains(f.Value, "closed") {

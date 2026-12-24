@@ -96,11 +96,16 @@ to that comment's URL, so a reader can find them. When a comment by a person
 with write access (`OWNER`, `MEMBER` or `COLLABORATOR`), posted after the
 text the options and the recommendation were read from, itself lists options
 or states a recommendation that differs, the notice says so above the
-commands — it names the comment, its author and what each text recommends —
-and the same caution names a same-repository PR the recommended option
-relies on that is closed. Text from accounts without write access never
-changes the notice, and "Let hive decide" refuses to pick between the two,
-leaving the choice to a person
+commands — it names the comment, its author and what each text recommends.
+Text from accounts without write access never changes the notice, and
+"Let hive decide" refuses to pick between the two, leaving the choice to a
+person. Separately, and whether or not such a comment exists, the notice and
+`/hive help` carry a caution whenever the recommended option's summary names
+a same-repository PR that is closed (at most three references read; a number
+that names an issue rather than a PR, or one that cannot be read, says
+nothing) — approving that option would follow a direction that is already
+gone, the pluk#656 case: the recommended option said to merge alongside a PR
+that was closed, and so was its replacement
 ([#26502](https://github.com/hivecommons/hive/issues/26502)).
 `/hive approve` picks the recommended option when the text names one, else the
 first option, and records that choice as the decision ("go with the
