@@ -35,7 +35,7 @@ function load(store) {
     renderStageTracker() {},
   };
   vm.createContext(ctx);
-  for (const file of ['tracker-words-stage', 'tracker-row-acted', 'tracker-waiting', 'tracker-row-simple', 'tracker-people', 'tracker-filter', 'tracker-filter-state', 'tracker-row-render']) {
+  for (const file of ['tracker-words-stage', 'tracker-row-acted', 'tracker-waiting', 'tracker-work-mark', 'tracker-row-simple', 'tracker-people', 'tracker-filter', 'tracker-filter-state', 'tracker-row-render']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js', file + '.js'), 'utf8'), ctx);
   }
   return ctx;

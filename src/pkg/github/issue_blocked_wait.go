@@ -30,6 +30,11 @@ func (r BlockedRef) String() string { return r.Repo + "#" + strconv.Itoa(r.Numbe
 type BlockedWait struct {
 	Refs  []BlockedRef
 	Event string
+	// Owner marks an Event that is a person's step, Until a date the issue
+	// waits for, and Chain Refs that each wait on the one before.
+	Owner bool
+	Until time.Time
+	Chain bool
 }
 
 // BlockedRefState is where a blocker stands.
@@ -50,7 +55,7 @@ const blockedEventMaxRunes = 160
 var (
 	// blockedProseRefRE matches a sentence naming its blocker right after
 	// the waiting words: "blocked until #202 lands", "waits on PR #7".
-	blockedProseRefRE = regexp.MustCompile(`(?i)\b(?:blocked (?:on|by|until)|waits? (?:on|for)|waiting (?:on|for)|depends on)\s+(?:the\s+)?(?:issue\s+|pr\s+|pull request\s+)?\[?((?:[\w.-]+/[\w.-]+)?)#(\d+)\b`)
+	blockedProseRefRE = regexp.MustCompile(`(?i)\b(?:blocked (?:on|by|until)|waits? (?:on|for)|waiting (?:on|for)|depends on|must not (?:be )?start(?:ed)? before)\s+(?:the\s+)?(?:issue\s+|pr\s+|pull request\s+)?\[?((?:[\w.-]+/[\w.-]+)?)#(\d+)\b`)
 	// blockedProseEventRE matches a sentence that waits for something else.
 	blockedProseEventRE = regexp.MustCompile(`(?i)\b(?:blocked (?:on|by|until)|waits? (?:on|for)|waiting (?:on|for)|gated (?:on|upstream)|dormant)\b`)
 	blockedSentenceRE   = regexp.MustCompile(`[^.\n]+(?:\.[^\s.\n][^.\n]*)*`)
@@ -103,7 +108,7 @@ func blockedWaitMarker(text string) (BlockedWait, bool) {
 		return w, true
 	}
 	if reason, ok := ParseBlockedOwnerMarker(text); ok {
-		return BlockedWait{Event: PlainOneLine(reason, blockedEventMaxRunes)}, true
+		return BlockedWait{Event: PlainOneLine(reason, blockedEventMaxRunes), Owner: true}, true
 	}
 	if reason, recheck, ok := ParseBlockedOutsideEventMarker(text); ok {
 		event := PlainOneLine(reason, blockedEventMaxRunes)

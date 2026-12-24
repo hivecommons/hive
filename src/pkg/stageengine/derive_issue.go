@@ -64,6 +64,13 @@ func ReasonIsPartialCover(reason string) bool {
 	return strings.HasPrefix(strings.TrimSpace(reason), "open PR addresses part of it")
 }
 
+// ReasonIsRemainderCovered reports whether an issue rests at 040 because every
+// item it lists was answered by a pull request, open or merged, so presentation
+// layers do not say a pull request is open when none is.
+func ReasonIsRemainderCovered(reason string) bool {
+	return strings.HasPrefix(strings.TrimSpace(reason), reasonIssueRemainderCovered)
+}
+
 // ReasonIsOwnerDirection reports whether an unclaimed issue's reason says a
 // standing owner direction is what makes it work, so presentation layers can
 // say why a tracker or an issue with a merged pull request is being offered.

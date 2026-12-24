@@ -1,1 +1,0 @@
-- Rows you star in the Activity Monitor now come first in every sort order, also with filters set, and starring one issue of a shared pull request or one member of a merge train brings the whole group up ([#26690](https://github.com/hivecommons/hive/issues/26690)).
