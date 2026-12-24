@@ -71,7 +71,7 @@ The hive's own agents follow the same 30 minutes. For them a claim, a start comm
 
 A claim that was kept because its issue is `hive/partially-addressed` ends once every covering pull request has merged and its holder is not working on it.
 
-A required check that is red only because the pull request wears `needs-human` (`native-queue-policy`) is not a failure: the pull request stays on offer to reviewers and is not offered to fixers. The label still blocks the merge.
+A required check that is red only because the pull request wears `needs-human` (`native-queue-policy`) is not a failure: the pull request stays on offer to reviewers and is not offered to fixers. The label still blocks the merge. **Let hive decide** reads it the same way: with that check as the only red one it does not answer "make CI green", and gives its answer for a green head instead.
 
 ## The rest of a partly done issue
 

@@ -36,6 +36,14 @@ func IsHeldPolicyCheck(labels []string, name string) bool {
 	return strings.EqualFold(strings.TrimSpace(name), NativeQueuePolicyCheck)
 }
 
+// WithoutHeldPolicyChecks is red without HeldPolicyChecks, nil when none
+// remain: the one reading of "which red checks are a CI failure" for a pull
+// request that wears needs-human, shared by the review lane, the row and the
+// Let hive decide plan so they cannot disagree.
+func WithoutHeldPolicyChecks(labels, red []string) []string {
+	return withoutHeldPolicyChecks(labels, red)
+}
+
 // withoutHeldPolicyChecks is red without HeldPolicyChecks, nil when none remain.
 func withoutHeldPolicyChecks(labels, red []string) []string {
 	held := HeldPolicyChecks(labels, red)
