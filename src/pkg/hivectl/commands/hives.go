@@ -1424,13 +1424,25 @@ func (e *commandEnv) runHivesRemove(cmd *cobra.Command, name string, yes bool) e
 // runHivesRemoveRelay forgets a stopped relay and the credential copies in
 // its instance directory. Its hive and registration are untouched.
 func (e *commandEnv) runHivesRemoveRelay(cmd *cobra.Command, deps *hivesDeps, set *hivectl.ProfileSet, name string, yes bool) error {
+	// Copies are found through the saved relay, so once it is removed hivectl
+	// could not stop them by name any more.
+	copies, err := deps.store.RelayCopyNumbers(set, name)
+	if err != nil {
+		return err
+	}
+	instances := []string{name}
+	for _, n := range copies {
+		instances = append(instances, hivectl.RelayCopyName(name, n))
+	}
 	if deps.relayRunning != nil {
-		running, err := deps.relayRunning(cmd.Context(), deps.store.InstanceStore(name))
-		if err != nil {
-			return err
-		}
-		if running {
-			return fmt.Errorf("relay %q is running; stop it first with 'just contribute-stop %s'", name, name)
+		for _, instance := range instances {
+			running, err := deps.relayRunning(cmd.Context(), deps.store.InstanceStore(instance))
+			if err != nil {
+				return err
+			}
+			if running {
+				return fmt.Errorf("relay %q is running; stop it first with 'just contribute-stop %s'", instance, instance)
+			}
 		}
 	}
 	if !yes {
@@ -1452,8 +1464,10 @@ func (e *commandEnv) runHivesRemoveRelay(cmd *cobra.Command, deps *hivesDeps, se
 	if err := commit(deps, set); err != nil {
 		return err
 	}
-	if err := deps.store.ForgetInstanceCredentials(removed.Name); err != nil {
-		return err
+	for _, instance := range instances {
+		if err := deps.store.ForgetInstanceCredentials(instance); err != nil {
+			return err
+		}
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ Removed relay %q from hive %q; logs stay in %s\n", removed.Name, hive, deps.store.InstanceDir(removed.Name))
 	return nil
