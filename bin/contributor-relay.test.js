@@ -28290,6 +28290,80 @@ test('remote-task mode: the leftover-scope clearing never wipes a scope this pro
       `no clearing may land after this process declared its own scope, got ${JSON.stringify(seen.map(s => s.method + ' ' + s.path))}`);
   } finally { teardown(relay); await new Promise((r) => server.close(r)); }
 });
+
+test('remote-task mode: SIGTERM waits for the scope-clearing DELETE to reach the broker before exiting', async () => {
+  // The shutdown path clears the broker scope through the same
+  // dropTaskCredential fence as every other task exit — but the DELETE is
+  // asynchronous, and process.exit does not wait for a socket write still
+  // queued behind it. Without the flush the clear was provably never sent:
+  // the ended task's write scope and credential would live on in the broker
+  // until the relay container restarted (hivecommons/hive#26382 review).
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  const exits = [];
+  relay.__setExitProcess((code) => exits.push(code));
+  const log = console.log; console.log = () => {};
+  try {
+    const { hub } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-sig', task_gen: 1, kind: 'issue',
+      repo: 'org/repo', number: 21, title: 'shutdown mid-task', prompt: 'fix the thing', github_token: 'ghs_sigterm' }), hub);
+    await splitWaitFor(() => broker.seen.some(s => s.method === 'POST' && s.path === '/internal/task'), 'the task declaration');
+
+    relay.handleShutdownSignal('SIGTERM');
+    // The exit must not beat the DELETE: the clearing is in flight when the
+    // synchronous shutdown returns, so the process may not be gone yet.
+    assert.deepStrictEqual(exits, [], 'the exit must wait for the scope-clearing DELETE to reach the broker');
+    await splitWaitFor(() => broker.seen.some(s => s.method === 'DELETE' && s.path === '/internal/task'), 'the scope clearing');
+    await splitWaitFor(() => exits.length === 1, 'the exit after the clearing');
+    assert.deepStrictEqual(exits, [0]);
+  } finally {
+    console.log = log;
+    teardown(relay); await broker.close();
+  }
+});
+
+test('remote-task mode: SIGTERM with no scope declared still exits at once', () => {
+  // Nothing was declared, so nothing is in flight: the flush hook must stay
+  // synchronous and keep the idle shutdown as immediate as it always was.
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv('http://127.0.0.1:1') });
+  const exits = [];
+  relay.__setExitProcess((code) => exits.push(code));
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleShutdownSignal('SIGTERM');
+    assert.deepStrictEqual(exits, [0], 'an idle remote-task shutdown must exit synchronously');
+  } finally {
+    console.log = log;
+    teardown(relay);
+  }
+});
+
+test('remote-task mode: the task pod\'s prompt note names the task\'s real push target and only served reads', () => {
+  // The note overrides the hub prompt's gh workflow for a pod that has no
+  // login. Two of its bullets had to follow the task and the broker's real
+  // route table (hivecommons/hive#26382 review): a push-to-fork task's write
+  // allowlist carries the contributor's fork (remoteTaskWriteRepos), so the
+  // note must send the agent there — not to a push GitHub will refuse — and
+  // the read example must be a path the broker serves (GitHub reads are
+  // /repos/<owner>/<name>/... only; /user is a 403 in every role).
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: { ...remoteSplitEnv('http://127.0.0.1:1'), HIVE_CONTRIBUTOR_USERNAME: 'test-login' } });
+  try {
+    const built = { bin: 'fake-claude', args: [] };
+    const plain = relay.remoteTaskBundle({ task_id: 'note-1', task_gen: 1, kind: 'issue', repo: 'org/widget', number: 30, title: 't', prompt: 'do the thing' }, built, 'do the thing');
+    assert.ok(/Push your branch to the task repository itself/.test(plain.prompt), 'a plain task is told to push to the repository itself');
+    assert.ok(!/push-to-fork/.test(plain.prompt), 'a plain task must not be told about a fork');
+    const forked = relay.remoteTaskBundle({ task_id: 'note-2', task_gen: 1, kind: 'issue', repo: 'org/widget', number: 31, title: 't', prompt: 'do the thing', push_to_fork: true }, built, 'do the thing');
+    assert.ok(/push-to-fork/.test(forked.prompt), 'a push-to-fork task must be told it is one');
+    assert.ok(/https:\/\/github\.com\/test-login\/widget/.test(forked.prompt), 'the note must name the fork on the task\'s write allowlist');
+    for (const note of [plain.prompt, forked.prompt]) {
+      assert.ok(!/\$HIVE_CLANKER_GITHUB_API\/user\b/.test(note), 'the read example must not name /user, which the broker refuses');
+      assert.ok(/\$HIVE_CLANKER_GITHUB_API\/repos\//.test(note), 'the read example must be a /repos/<owner>/<name>/... path the broker serves');
+    }
+  } finally { teardown(relay); }
+});
 // ── Pull-request open permission asks (hivecommons/hive#26375) ───────────────
 //
 // A relay worker's `gh pr create` asks the hive for permission first: the

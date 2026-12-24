@@ -11921,10 +11921,17 @@ function redeclareRemoteTaskScope(run) {
 // broker's write allowlist and the credential it injects never outlive the
 // assignment (the same fence dropTaskCredential keeps for the token cache).
 // Best-effort: a broker that cannot be reached has already been logged by
-// whichever call failed first.
+// whichever call failed first. The DELETE is tracked while it is in flight,
+// because the shutdown path must not exit past it unsent (see
+// exitAfterScopeClear): process.exit does not wait for a socket write still
+// queued behind it.
+let remoteScopeClearInFlight = null;
 function clearRemoteTaskScope() {
   if (!REMOTE_TASKS) return;
-  brokerLocalRequest('DELETE', '/internal/task').catch((e) => {
+  remoteScopeClearInFlight = brokerLocalRequest('DELETE', '/internal/task').then(() => {
+    remoteScopeClearInFlight = null;
+  }, (e) => {
+    remoteScopeClearInFlight = null;
     console.error(`Could not clear the broker task scope: ${e.message}`);
   });
 }
@@ -11983,20 +11990,31 @@ function remoteTaskKnowledge() {
   }
 }
 
-// REMOTE_TASK_PROMPT_NOTE tells the agent in the task pod what the hub prompt
+// remoteTaskPromptNote tells the agent in the task pod what the hub prompt
 // cannot know: gh has no login here, so its fork / pr create / api calls fail.
 // The broker serves git over the rewritten github.com remote and the GitHub
 // REST API (writes included, limited to this task's repositories) at
-// $HIVE_CLANKER_GITHUB_API; the broker supplies the credential.
-const REMOTE_TASK_PROMPT_NOTE = [
-  'Credential broker mode (this overrides any instruction above about gh):',
-  '- This pod holds no GitHub credential and gh has no login: do not run gh auth, and do not use gh repo fork, gh pr create or gh api; they fail here.',
-  '- git clone, fetch and push to https://github.com/<owner>/<repo> work unchanged; the broker authenticates them. Push your branch to the task repository itself (no fork is needed or possible).',
-  '- Open or update the pull request, and comment, with the GitHub REST API through the broker:',
-  '    curl -sS -X POST "$HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo>/pulls" -H "Content-Type: application/json" -d \'{"title":"...","head":"<branch>","base":"<default branch>","body":"..."}\'',
-  '  Reads are the same URLs with GET (for example $HIVE_CLANKER_GITHUB_API/user for the contributor login). Do not send an Authorization header.',
-  '- Every other host is refused by design.',
-].join('\n');
+// $HIVE_CLANKER_GITHUB_API; the broker supplies the credential. The push
+// bullet follows the task: a push-to-fork task's write allowlist carries the
+// contributor's fork (remoteTaskWriteRepos), every other task writes the
+// repository itself — and the read example must be a path the broker actually
+// serves (GitHub reads are /repos/<owner>/<name>/... only; /user is refused).
+function remoteTaskPromptNote(task) {
+  const repoName = String((task && task.repo) || '').split('/')[1] || '';
+  const forkName = task && task.push_to_fork === true && CONTRIBUTOR_LOGIN && repoName ? repoName : '';
+  const pushBullet = forkName
+    ? `- git clone, fetch and push to https://github.com/<owner>/<repo> work unchanged; the broker authenticates them. This task is push-to-fork: push your branch to your fork https://github.com/${CONTRIBUTOR_LOGIN}/${forkName} — it is on this task's write allowlist. (gh repo fork does not work here; the fork must already exist.)`
+    : '- git clone, fetch and push to https://github.com/<owner>/<repo> work unchanged; the broker authenticates them. Push your branch to the task repository itself (no fork is needed or possible).';
+  return [
+    'Credential broker mode (this overrides any instruction above about gh):',
+    '- This pod holds no GitHub credential and gh has no login: do not run gh auth, and do not use gh repo fork, gh pr create or gh api; they fail here.',
+    pushBullet,
+    '- Open or update the pull request, and comment, with the GitHub REST API through the broker:',
+    '    curl -sS -X POST "$HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo>/pulls" -H "Content-Type: application/json" -d \'{"title":"...","head":"<branch>","base":"<default branch>","body":"..."}\'',
+    '  Reads are the same URLs with GET, under /repos/<owner>/<name>/... only (for example $HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo> for the task\'s repository). Do not send an Authorization header.',
+    '- Every other host is refused by design.',
+  ].join('\n');
+}
 
 // remoteTaskBundle is what a task pod may ask for, and all it gets: the task's
 // identity, the prompt and CLI command the relay built (the argv is the
@@ -12029,7 +12047,7 @@ function remoteTaskBundle(task, built, prompt) {
     repo: task.repo,
     number: task.number,
     title: task.title,
-    prompt: `${prompt}\n\n${REMOTE_TASK_PROMPT_NOTE}`,
+    prompt: `${prompt}\n\n${remoteTaskPromptNote(task)}`,
     command: { bin: built.bin, args: built.args },
     stdin: built.input || '',
     timeout_ms: HEADLESS_TASK_TIMEOUT_MS,
@@ -12132,6 +12150,10 @@ function startRemoteTaskAPI() {
           if (run.watchdog) clearTimeout(run.watchdog);
           console.log(`Remote task ${run.task.task_id} reported by ${run.worker}: code=${body.code} signal=${body.signal || '-'}${body.timed_out ? ' (timed out)' : ''}`);
           if (body.spawn_error) run.noteSpawnError(new Error(String(body.spawn_error).slice(0, 300)));
+          // A toolchain the task pod could not install (its egress is the
+          // broker and DNS only, and the broker serves no package route):
+          // say so here, or the loss lives only in the pod's log.
+          if (body.toolchain_lost) console.warn(`Remote task ${run.task.task_id}: the repository's declared toolchain (.hive/tools) was not installed in the task pod — it has no route to a package index; the CLI ran without those tools`);
           const text = typeof body.output === 'string' ? body.output : '';
           if (text) run.onOutput(Buffer.from(text));
           run.onClose(body.code === undefined ? null : body.code, body.signal || null);
@@ -19846,6 +19868,26 @@ function cleanup() {
 // Overridable in tests only, so the handler can be driven in-process.
 let exitProcess = (code) => process.exit(code);
 
+// exitAfterScopeClear ends the process once the remote task scope's clearing
+// DELETE has reached the broker, bounded by REMOTE_SCOPE_CLEAR_FLUSH_MS (the
+// broker is loopback and answers in milliseconds; the bound stays far inside
+// the container runtime's 10 s stop timeout that SHUTDOWN_FLUSH_DEADLINE_MS
+// also lives under). Without this wait the shutdown path's clear was
+// fire-and-forget against process.exit — provably never sent, and the ended
+// task's write scope and credential would live on in the broker until the
+// relay container restarted (#26382 review). Synchronous when nothing is in
+// flight, so a shutdown with no remote scope declared stays as immediate as
+// it always was.
+const REMOTE_SCOPE_CLEAR_FLUSH_MS = 1000;
+function exitAfterScopeClear() {
+  const clear = remoteScopeClearInFlight;
+  if (!clear) { exitProcess(0); return; }
+  let exited = false;
+  const exit = () => { if (!exited) { exited = true; exitProcess(0); } };
+  clear.then(exit, exit);
+  setTimeout(exit, REMOTE_SCOPE_CLEAR_FLUSH_MS);
+}
+
 // SIGTERM/SIGINT. With no finished task's frame still on the wire this is the
 // old immediate cleanup-and-exit. With one (see SHUTDOWN_HELD_FRAMES), wait
 // for its write callback, bounded by SHUTDOWN_FLUSH_DEADLINE_MS, then exit.
@@ -19861,14 +19903,14 @@ function handleShutdownSignal(signal) {
   shuttingDown = true;
   if (unflushedHeldFrames.size === 0) {
     cleanup();
-    exitProcess(0);
+    exitAfterScopeClear();
     return;
   }
   const what = Array.from(unflushedHeldFrames, e => `${e.type} for ${e.taskID || '(no task)'} to ${e.hubURL || 'the hub'}`).join(', ');
   console.log(`${signal}: waiting up to ${Math.round(SHUTDOWN_FLUSH_DEADLINE_MS / 1000)}s for ${what} to be written before exiting`);
   waitForHeldFrames(Date.now() + SHUTDOWN_FLUSH_DEADLINE_MS).then(drained => {
     if (!drained) console.warn(`${signal}: exiting with a finished task's frame still unwritten after ${SHUTDOWN_FLUSH_DEADLINE_MS}ms — the hub will book the task from the dropped connection`);
-    try { cleanup(); } finally { exitProcess(0); }
+    try { cleanup(); } finally { exitAfterScopeClear(); }
   });
 }
 

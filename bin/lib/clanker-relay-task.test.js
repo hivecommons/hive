@@ -364,3 +364,144 @@ test('boundedCapture keeps the tail, and the bundle validation refuses malformed
   assert.equal(repoCheckoutDir('nodir'), '');
   assert.equal(repoCheckoutDir('a/b/c'), '');
 });
+
+// The task pod's egress is the broker and cluster DNS only, and the broker
+// serves no package route: a repository's declared toolchain (.hive/tools)
+// cannot be installed there. The loss must travel with the task's result
+// (toolchain_lost) instead of dying in the pod's log (hivecommons/hive#26382
+// review).
+test('a toolchain the pod cannot install is reported with the result', async () => {
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-toolchain-');
+  // The script's contract is exit 0 always; its failure is on stdout, in the
+  // outcome lines the runner matches.
+  const script = path.join(dir, 'repo-toolchain-fake.sh');
+  fs.writeFileSync(script, '#!/bin/bash\necho "repo-toolchain: pip install failed (exit 1) — the task proceeds without the declared tools"\n');
+  const repo = path.join(dir, 'workspace', 'org', 'repo');
+  // A .git the clone step accepts as an existing checkout, so the run never
+  // reaches the network.
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(repo, '.hive'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.hive', 'tools'), 'pip ruff==0.6.9\n');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir, { HIVE_CLANKER_TOOLCHAIN_SCRIPT: script }));
+  try {
+    broker.state.bundle = mkBundle({ repo: 'org/repo' });
+    const result = await waitFor(() => broker.state.results[0], 'the result POST');
+    assert.equal(result.toolchain_lost, true, 'the lost toolchain must be reported with the result');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a toolchain that installs reports no loss', async () => {
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-toolchain-ok-');
+  const script = path.join(dir, 'repo-toolchain-ok.sh');
+  fs.writeFileSync(script, '#!/bin/bash\necho "repo-toolchain: installed 1 pip requirement(s)"\n');
+  const repo = path.join(dir, 'workspace', 'org', 'repo');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(repo, '.hive'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.hive', 'tools'), 'pip ruff==0.6.9\n');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir, { HIVE_CLANKER_TOOLCHAIN_SCRIPT: script }));
+  try {
+    broker.state.bundle = mkBundle({ repo: 'org/repo' });
+    const result = await waitFor(() => broker.state.results[0], 'the result POST');
+    assert.equal(result.toolchain_lost, undefined, 'an installed toolchain must not be reported as lost');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const haveGit = spawnSync('git', ['--version']).status === 0;
+
+test('a task\'s uncommitted leftovers are stashed for the next task on that checkout', { skip: !haveGit && 'needs git' }, async () => {
+  // The relay's preserveTaskLeftovers (#7790), moved to the pod that owns
+  // the checkout: what a task left uncommitted is set aside, never reset or
+  // cleaned, so the next task on the repository starts from a clean tree.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-stash-');
+  const repo = path.join(dir, 'workspace', 'org', 'repo');
+  fs.mkdirSync(repo, { recursive: true });
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.org', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.org' };
+  const git = (args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: gitEnv });
+  assert.equal(git(['init', '-q']).status, 0, 'git init failed');
+  fs.writeFileSync(path.join(repo, 'tracked.txt'), 'one\n');
+  assert.equal(git(['add', '.']).status, 0, 'git add failed');
+  assert.equal(git(['commit', '-qm', 'initial']).status, 0, 'git commit failed');
+  fs.writeFileSync(path.join(repo, 'leftover.txt'), 'somebody\'s work\n');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir));
+  try {
+    broker.state.bundle = mkBundle({ repo: 'org/repo' });
+    const result = await waitFor(() => broker.state.results[0], 'the result POST');
+    assert.equal(result.code, 0, 'the task itself must complete');
+    const stashList = git(['stash', 'list']).stdout || '';
+    assert.ok(/hive leftover task-1/.test(stashList), `the leftover must be stashed, got: ${stashList.trim()}`);
+    assert.ok(!fs.existsSync(path.join(repo, 'leftover.txt')), 'the working tree must be clean for the next task');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a checkout that is not a git repository neither breaks the run nor reports success for the stash', { skip: !haveGit && 'needs git' }, async () => {
+  // A pod that lost its workspace (a remounted emptyDir) may present a
+  // checkout directory whose .git is not a repository: the stash must say it
+  // could not run, and the task's result must still be delivered.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-stash-broken-');
+  const repo = path.join(dir, 'workspace', 'org', 'repo');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir));
+  try {
+    broker.state.bundle = mkBundle({ repo: 'org/repo' });
+    const result = await waitFor(() => broker.state.results[0], 'the result POST');
+    assert.equal(result.code, 0, 'the task itself must complete');
+    assert.ok(/could not read .*status to stash leftovers/.test(runner.output()),
+      'the failed leftover stash must be named in the log, not reported as success');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('installRepoToolchain reads the script\'s outcome lines, not its exit code', () => {
+  const { installRepoToolchain } = require('../clanker-relay-task.js');
+  const dir = tmpDir('clanker-toolchain-unit-');
+  try {
+    fs.mkdirSync(path.join(dir, '.hive'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.hive', 'tools'), 'pip ruff==0.6.9\n');
+    const write = (name, line) => {
+      const script = path.join(dir, name);
+      fs.writeFileSync(script, `#!/bin/bash\necho "${line}"\n`);
+      return script;
+    };
+    // The script's contract is exit 0 always (#7925); every failure it wants
+    // seen is an outcome line on stdout.
+    const lost = [
+      'repo-toolchain: pip install failed (exit 1) — the task proceeds without the declared tools',
+      'repo-toolchain: pip install timed out after 120s — the task proceeds without the declared tools (no network in the container?)',
+      'repo-toolchain: .hive/tools declares 33 pip requirements, more than the 32 this installs — none installed',
+      'repo-toolchain: python3 is not on PATH; cannot install 1 pip requirement(s)',
+    ];
+    for (const line of lost) {
+      process.env.HIVE_CLANKER_TOOLCHAIN_SCRIPT = write('stub.sh', line);
+      assert.equal(installRepoToolchain(dir), false, `this outcome line must read as lost: ${line}`);
+    }
+    process.env.HIVE_CLANKER_TOOLCHAIN_SCRIPT = write('ok.sh', 'repo-toolchain: installed 1 pip requirement(s)');
+    assert.equal(installRepoToolchain(dir), true, 'a completed install must not read as lost');
+    // No manifest, no loss — and a missing script is a loss the image must hear about.
+    delete process.env.HIVE_CLANKER_TOOLCHAIN_SCRIPT;
+    assert.equal(installRepoToolchain(path.join(dir, 'no-manifest')), true, 'nothing declared means nothing lost');
+    process.env.HIVE_CLANKER_TOOLCHAIN_SCRIPT = path.join(dir, 'not-there.sh');
+    assert.equal(installRepoToolchain(dir), false, 'a missing toolchain script must read as lost');
+  } finally {
+    delete process.env.HIVE_CLANKER_TOOLCHAIN_SCRIPT;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

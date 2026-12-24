@@ -149,17 +149,41 @@ function ensureCheckout(repo) {
   return dir;
 }
 
+// The toolchain script's contract is exit 0 always (#7925): the failure it
+// wants seen — pip cannot reach an index from this pod, whose egress is the
+// broker and DNS only — is on stdout, in these stable outcome lines. Matched
+// so the loss travels with the task's result instead of dying in this pod's
+// log (#26382 review).
+const TOOLCHAIN_LOST_RE = /proceeds without the declared tools|— none installed|python3 is not on PATH/;
+// Test hook: the manifests pin the image's script; the suite substitutes a
+// stub that prints a chosen outcome. Read at call time so a required module
+// can be steered per test.
+function toolchainScript() {
+  return process.env.HIVE_CLANKER_TOOLCHAIN_SCRIPT || path.join(__dirname, 'repo-toolchain.sh');
+}
+
 // installRepoToolchain runs the repository's declared toolchain
 // (bin/repo-toolchain.sh, <checkout>/.hive/tools) before the CLI starts, the
-// same pre-task step the relay runs on its local path (#7925).
+// same pre-task step the relay runs on its local path (#7925). It returns
+// whether the declared tools were installed: false is reported with the
+// task's result (toolchain_lost), so a repository whose checks need them does
+// not lose them silently — this pod has no route to a package index.
 function installRepoToolchain(dir) {
-  if (!dir || !fs.existsSync(path.join(dir, '.hive', 'tools'))) return;
-  const script = path.join(__dirname, 'repo-toolchain.sh');
-  if (!fs.existsSync(script)) return;
+  if (!dir || !fs.existsSync(path.join(dir, '.hive', 'tools'))) return true;
+  const script = toolchainScript();
+  if (!fs.existsSync(script)) {
+    log(`toolchain script ${script} is missing from the image; continuing without the declared tools`);
+    return false;
+  }
   log(`installing ${dir}'s declared toolchain before the task`);
   const res = spawnSync('bash', [script, dir], { encoding: 'utf8', timeout: TOOLCHAIN_TIMEOUT_MS });
-  for (const line of String(res.stdout || '').split('\n')) if (line.trim()) log(`  toolchain: ${line.trimEnd()}`);
-  if (res.error || res.status !== 0) log('toolchain install did not complete; continuing without the declared tools');
+  const text = String(res.stdout || '');
+  for (const line of text.split('\n')) if (line.trim()) log(`  toolchain: ${line.trimEnd()}`);
+  if (res.error || res.status !== 0) {
+    log('toolchain install did not complete; continuing without the declared tools');
+    return false;
+  }
+  return !TOOLCHAIN_LOST_RE.test(text);
 }
 
 // writeKnowledge puts the hive knowledge export where this pod's CLI reads
@@ -179,19 +203,25 @@ function writeKnowledge(text) {
 // stashLeftovers sets aside whatever the task left uncommitted, so the next
 // task on this repository starts from a clean tree — the relay's
 // preserveTaskLeftovers (#7790), moved to the pod that owns the checkout.
-// STASH, never reset or clean: the leftovers are somebody's work.
+// STASH, never reset or clean: the leftovers are somebody's work. Best-effort
+// like every sibling: spawnSync does not throw, so the exit is checked the
+// way ensureCheckout and installRepoToolchain check theirs, and a stash that
+// could not run says so instead of reporting success.
 function stashLeftovers(repo, taskId) {
   const dir = repoCheckoutDir(repo);
   if (!dir) return;
-  let status = '';
-  try {
-    status = spawnSync('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8', timeout: 15000 }).stdout || '';
-  } catch (_) { return; }
-  if (!status.trim()) return;
-  try {
-    spawnSync('git', ['-C', dir, 'stash', 'push', '--include-untracked', '-m', `hive leftover ${taskId}`], { encoding: 'utf8', timeout: 60000 });
-    log(`stashed uncommitted changes left by ${taskId}`);
-  } catch (_) { /* best effort, as on the relay */ }
+  const status = spawnSync('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8', timeout: 15000 });
+  if (status.error || status.status !== 0) {
+    log(`could not read ${dir}'s status to stash leftovers (${status.error ? status.error.message : `exit ${status.status}`}); the tree stays as the task left it`);
+    return;
+  }
+  if (!String(status.stdout || '').trim()) return;
+  const stash = spawnSync('git', ['-C', dir, 'stash', 'push', '--include-untracked', '-m', `hive leftover ${taskId}`], { encoding: 'utf8', timeout: 60000 });
+  if (stash.error || stash.status !== 0) {
+    log(`could not stash ${taskId}'s uncommitted changes (${stash.error ? stash.error.message : `exit ${stash.status}`}); they stay in the tree for the next task to see`);
+    return;
+  }
+  log(`stashed uncommitted changes left by ${taskId}`);
 }
 
 function validBundle(bundle) {
@@ -218,7 +248,10 @@ async function runOne(bundle) {
   writeStatus('working', { task_id: taskId, task_gen: bundle.task_gen, repo: bundle.repo, number: bundle.number, result: 'working' });
   log(`task ${taskId} claimed (${bundle.repo || 'no repo'}#${bundle.number || '-'}); preparing`);
   const checkout = validBundle(bundle) && bundle.repo ? ensureCheckout(bundle.repo) : '';
-  if (checkout) installRepoToolchain(checkout);
+  // A toolchain this pod cannot install (no route to a package index) is
+  // lost, not hidden: the flag travels with the result and the relay logs it.
+  let toolchainLost = false;
+  if (checkout) toolchainLost = !installRepoToolchain(checkout);
   writeKnowledge(bundle.knowledge);
 
   // The relay's cap travels with the claim; the env is only the fallback.
@@ -257,6 +290,9 @@ async function runOne(bundle) {
       timed_out: timedOut || startupTimedOut,
       spawn_error: spawnError ? spawnError.message : null,
       output: text,
+      // Only set when the declared tools were lost, so the wire stays quiet
+      // for the repos that declared nothing.
+      ...(toolchainLost ? { toolchain_lost: true } : {}),
     });
     // JSON escaping expands the text (newline, quote, backslash x2, ESC x6),
     // and the relay reads the result under its own cap plus 1MiB: fit the
@@ -463,4 +499,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { boundedCapture, repoCheckoutDir, validBundle, runOne, request, WORKER_ID };
+module.exports = { boundedCapture, repoCheckoutDir, validBundle, runOne, request, installRepoToolchain, stashLeftovers, WORKER_ID };

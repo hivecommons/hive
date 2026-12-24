@@ -187,7 +187,10 @@ start without it),
 (`https://github.com`). Each credential is read from `<NAME>_FILE` when that
 is set, otherwise from `<NAME>` (`HIVE_BROKER_HIVE_TOKEN`,
 `HIVE_BROKER_GITHUB_TOKEN`, `HIVE_BROKER_MODEL_KEY`); a file is re-read per
-request, so a rotated Secret volume is picked up without a restart.
+request, so a rotated Secret volume is picked up without a restart. In the
+relay role the broker refuses to start when `HIVE_BROKER_GITHUB_TOKEN` is set
+at all: the GitHub credential it forwards is the task scope the relay declares
+per task, never a standing one.
 
 ### How the task authenticates without a credential
 
@@ -474,6 +477,13 @@ the hand-off for the broker to forward.
   environment (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) is not supported in
   the task pod. OAuth-state backends (codex, copilot) have no credential to
   route through a broker at all.
+- The task pod's egress is the broker and cluster DNS only, and the broker
+  serves no package route, so a repository's declared toolchain
+  (`<checkout>/.hive/tools`, the relay's local pre-task step) cannot be
+  installed there: the runner reports the loss with the task's result
+  (`toolchain_lost` — the relay logs it) and the CLI runs without those
+  tools. The check baseline the contributor image ships is still there; a
+  repository whose checks need more than that baseline needs a local relay.
 - The parallel fix workers, the sandboxed clanker review turns, the eval
   sandbox and the lent push credential all run a CLI (or write its records)
   beside the relay; a remote-task relay does not advertise them. Fix work

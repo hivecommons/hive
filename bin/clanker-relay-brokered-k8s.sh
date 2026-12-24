@@ -259,6 +259,7 @@ $(k8s_iso_pod_security "      ")
             items:
               - key: model-key
                 path: model-key
+$(if [[ "$READONLY_ROOT" == "1" ]]; then k8s_iso_volume_items "        "; fi)
       containers:
         - name: broker
           image: ${IMAGE}
@@ -320,6 +321,7 @@ $(k8s_iso_container_security "          " "$READONLY_ROOT")
               memory: "${RELAY_MEM_LIMIT}"
               cpu: "${RELAY_CPU_LIMIT}"
 $(k8s_iso_container_security "          " "$READONLY_ROOT")
+$(if [[ "$READONLY_ROOT" == "1" ]]; then printf '          # The relay writes its status file (the readiness probe below), its\n          # token cache and its workspace under HOME and /tmp: with a\n          # read-only root those need the same writable mounts the task pod\n          # gets, or the probe can never pass and the Service never gets\n          # endpoints.\n'; k8s_iso_volume_mounts "          "; fi)
           readinessProbe:
             exec:
               command:
