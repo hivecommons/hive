@@ -682,6 +682,10 @@ type prStagePending struct {
 	want  stagelabels.Desired
 	tr    stagelabels.Transition
 	facts stageengine.Facts
+	// prevRec/hadPrev: the stage record this pass started from, before the
+	// verdict write; the nudge reads its merge-train seat from it.
+	prevRec stagelabels.Record
+	hadPrev bool
 	// mergeCommit carries the head's commit stats when the lane elected a
 	// merge commit: its note is posted only once the write landed.
 	mergeCommit *dcoStats
@@ -2522,7 +2526,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		pass.AuthorKind = obs.AuthorKind
 		pass.Stalled, pass.KindLabels = want.Stalled, want.KindLabels
 		facts.PR.Pass = pass
-		pending = append(pending, prStagePending{obs: obs, key: key, role: role, want: want, tr: tr, facts: facts, mergeCommit: mergeCommitStats, owned: verdict.Rank >= stageRankOwned, adoptionYielded: adoptionYielded})
+		pending = append(pending, prStagePending{obs: obs, key: key, role: role, want: want, tr: tr, facts: facts, prevRec: prevRec, hadPrev: hadPrev, mergeCommit: mergeCommitStats, owned: verdict.Rank >= stageRankOwned, adoptionYielded: adoptionYielded})
 	}
 	// The write: one ReconcileBatch for the pass. The reconciler re-reads
 	// each PR before writing so a stage another writer placed since the
@@ -2745,7 +2749,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			}
 			if kind == authorkind.Clanker {
 				if policy.ContributorNudge && !adoptionRetry {
-					n, err := c.nudgeContributor(ctx, store, key, obs, policy, presence, hasPresence, now)
+					n, err := c.nudgeContributor(ctx, store, key, p.prevRec, p.hadPrev, obs, policy, presence, hasPresence, now)
 					result.Comments += n
 					if err != nil && firstErr == nil {
 						firstErr = err

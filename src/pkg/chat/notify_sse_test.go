@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hivecommons/hive/internal/testutil"
@@ -93,36 +94,45 @@ func TestHandleSSEBlock_AgentStatusDiffsAgents(t *testing.T) {
 	}
 }
 
+// TestUpdateTopic_DebounceLatestWins runs in a synctest bubble because its
+// second half is an event-order assertion on a timer: it arms a debounce and
+// stops it in adjacent statements, and on a loaded runner the goroutine can
+// be descheduled past the whole 20ms window between them, letting the timer
+// fire before Stop is reached (the wall-clock version flaked in CI exactly
+// that way). Virtual time only advances while every goroutine in the bubble
+// is blocked, so arming and stopping cannot be separated by an expiry.
 func TestUpdateTopic_DebounceLatestWins(t *testing.T) {
-	backend := &recordingBackend{}
-	s := NewService(backend, Config{}, discardLogger())
-	s.topicDebounce = 20 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		backend := &recordingBackend{}
+		s := NewService(backend, Config{}, discardLogger())
+		s.topicDebounce = 20 * time.Millisecond
 
-	for _, mode := range []string{"a", "b", "c"} {
-		s.updateTopic(&statusSnapshot{Governor: governorSnapshot{Mode: mode}})
-	}
-	testutil.Eventually(t, 2*time.Second, func() bool {
+		for _, mode := range []string{"a", "b", "c"} {
+			s.updateTopic(&statusSnapshot{Governor: governorSnapshot{Mode: mode}})
+		}
+		testutil.Eventually(t, 2*time.Second, func() bool {
+			backend.mu.Lock()
+			defer backend.mu.Unlock()
+			return len(backend.topics) == 1
+		}, "debounced SetTopic never fired")
+		backend.mu.Lock()
+		topics := append([]string(nil), backend.topics...)
+		backend.mu.Unlock()
+		if len(topics) != 1 || !strings.Contains(topics[0], " c ") {
+			t.Fatalf("SetTopic calls = %q, want only the latest topic", topics)
+		}
+
+		s.updateTopic(&statusSnapshot{Governor: governorSnapshot{Mode: "d"}})
+		s.stopTopicTimer()
+		// Deliberate negative wait: the debounce is 20ms, so give a stopped timer
+		// more than one debounce window to (wrongly) fire before asserting silence.
+		<-time.After(50 * time.Millisecond)
 		backend.mu.Lock()
 		defer backend.mu.Unlock()
-		return len(backend.topics) == 1
-	}, "debounced SetTopic never fired")
-	backend.mu.Lock()
-	topics := append([]string(nil), backend.topics...)
-	backend.mu.Unlock()
-	if len(topics) != 1 || !strings.Contains(topics[0], " c ") {
-		t.Fatalf("SetTopic calls = %q, want only the latest topic", topics)
-	}
-
-	s.updateTopic(&statusSnapshot{Governor: governorSnapshot{Mode: "d"}})
-	s.stopTopicTimer()
-	// Deliberate negative wait: the debounce is 20ms, so give a stopped timer
-	// more than one debounce window to (wrongly) fire before asserting silence.
-	<-time.After(50 * time.Millisecond)
-	backend.mu.Lock()
-	defer backend.mu.Unlock()
-	if len(backend.topics) != 1 {
-		t.Fatalf("stopped debounce still applied topic: %q", backend.topics)
-	}
+		if len(backend.topics) != 1 {
+			t.Fatalf("stopped debounce still applied topic: %q", backend.topics)
+		}
+	})
 }
 
 func TestConsumeSSE_IdleWatchdogReconnects(t *testing.T) {
