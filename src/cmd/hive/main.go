@@ -239,6 +239,28 @@ func (b *boot) fleetHeadroomForHeartbeat() []spoke.FleetProviderHeadroom {
 	return spoke.FleetHeadroomFromResponse(reporter.HeadroomResponse(), b.cfg.Governor.Rotation.Providers)
 }
 
+// githubAppBudgetForHeartbeat is the GitHub App installation budget reading
+// (RFC #5691 slice 3, hivecommons/hive#26148) the spoke reports so the hub
+// can render fleet budget pressure keyed by App/installation ID. It reads
+// the passive core-bucket snapshot the REST transport already maintains —
+// never spends an API call — and reports only when the hive authenticates as
+// a GitHub App installation and a reading exists. Nil otherwise (older
+// semantics: PAT-authed hive, or no GitHub call has produced headers yet):
+// the hub preserves its stored value instead of reading the omission as "no
+// budget".
+func (b *boot) githubAppBudgetForHeartbeat() *spoke.GitHubAppBudgetReport {
+	if b.cfg.GitHub.AppID <= 0 || b.cfg.GitHub.InstallationID <= 0 {
+		return nil
+	}
+	ev, ok := github.CoreRateLimitEvidence()
+	if !ok {
+		return nil
+	}
+	return spoke.GitHubAppBudgetFromCoreReading(
+		b.cfg.GitHub.AppID, b.cfg.GitHub.InstallationID, b.cfg.GitHub.AppSlug,
+		ev.Remaining, ev.Limit, ev.Reset, ev.ObservedAt)
+}
+
 func agentActivityFor(mgr crux.Runtime, cfg *config.Config, govState governor.State, currentMode, name string, proc *crux.Process, onDemandFromPack map[string]bool) hub.AgentActivity {
 	act := hub.AgentActivity{
 		Paused:         proc.Paused,
@@ -6015,6 +6037,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// snapshot of the last probe results, cheap enough for the
 				// full beat.
 				ProviderHeadroom: spoke.TimedSection("provider_headroom", b.fleetHeadroomForHeartbeat),
+				// GitHub App installation budget (#26148, RFC #5691
+				// slice 3): the passive core-bucket snapshot, so the full
+				// beat carries it too.
+				GitHubAppBudget: b.githubAppBudgetForHeartbeat(),
 				// Installed marketplace skins and pending apply reports (RFC
 				// #22969 S-35): the hub answers skin_updates on the same beat.
 				Skins:                   skinReport,
@@ -6490,7 +6516,12 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						// locked snapshot the full beat carries, so even this
 						// minimal beat keeps the hub's stored readings instead
 						// of blanking them.
-						ProviderHeadroom:       b.fleetHeadroomForHeartbeat(),
+						ProviderHeadroom: b.fleetHeadroomForHeartbeat(),
+						// GitHub App installation budget (#26148, RFC #5691
+						// slice 3): the same passive snapshot the full beat
+						// carries, so the minimal beat keeps the hub's stored
+						// reading instead of blanking it.
+						GitHubAppBudget:        b.githubAppBudgetForHeartbeat(),
 						LastWriteCapableKickAt: lastWriteKickAt,
 						LastKickDisposition:    kickDisposition,
 						LastKickSkipReason:     kickSkipReason,
@@ -7242,7 +7273,12 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					// locked snapshot the full beat carries, so even this
 					// minimal beat keeps the hub's stored readings instead
 					// of blanking them.
-					ProviderHeadroom:        b.fleetHeadroomForHeartbeat(),
+					ProviderHeadroom: b.fleetHeadroomForHeartbeat(),
+					// GitHub App installation budget (#26148, RFC #5691
+					// slice 3): the same passive snapshot the full beat
+					// carries, so the fresh overlay keeps the hub's stored
+					// reading instead of blanking it.
+					GitHubAppBudget:         b.githubAppBudgetForHeartbeat(),
 					LastWriteCapableKickAt:  lastWriteKickAt,
 					LastKickDisposition:     kickDisposition,
 					LastKickSkipReason:      kickSkipReason,

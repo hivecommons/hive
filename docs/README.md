@@ -18,6 +18,7 @@ there unless you are looking for one of the pages below.
 - [Running Goose unattended at scale with Hive](goose-at-scale.md)
 - [Hive Hub — Backup & Disaster Recovery](HUB_DISASTER_RECOVERY.md)
 - [Sharing one credential directory across spokes](constellation-shared-credentials.md) — when constellation spokes may draw on one provider account, and the `pool_id`, RWO/PVC and concurrent-refresh rules that follow.
+- [GitHub App installation budget across spokes](constellation-github-app-budget.md) — why each spoke should have its own App installation, and what the hub shows when installations are shared.
 - [Runs](runs.md) — how a run is represented as a staged task lease.
 - [Readiness-first preparation](readiness-preparation.md)
 - [Outreach anti-spam and deduplication ruleset](outreach-antispam.md)

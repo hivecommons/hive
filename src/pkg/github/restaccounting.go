@@ -213,6 +213,15 @@ func CoreRateLimitSnapshot() (remaining int, reset time.Time, ok bool) {
 	return sharedRESTAccounting().coreSnapshot()
 }
 
+// CoreRateLimitEvidence is CoreRateLimitSnapshot with the window's limit and
+// the time a response last reported it. The heartbeat's GitHub App budget
+// block (hivecommons/hive#26148, RFC #5691 slice 3) reads it so the spoke
+// can report the installation's budget pressure without spending an API
+// call: the evidence is the passive snapshot the transport already keeps.
+func CoreRateLimitEvidence() (RateLimitEntry, bool) {
+	return coreRateLimitEvidence()
+}
+
 // coreRateLimitEvidence is CoreRateLimitSnapshot with the window's limit and
 // the time a response last reported it, for the budget reader and the card.
 func coreRateLimitEvidence() (RateLimitEntry, bool) {
