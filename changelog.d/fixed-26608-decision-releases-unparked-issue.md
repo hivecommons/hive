@@ -1,0 +1,1 @@
+- Let hive decide on a Needs decision issue with no parking label (an `issue_churn` or `hive/partially-addressed` hold) now records the owner's direction and applies `approved-direction` instead of only commenting, and a standing direction releases the scanner lane's partially-addressed hold and the hive agents' churn hold for pull requests opened before it.
