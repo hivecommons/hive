@@ -534,6 +534,12 @@ type Dependencies struct {
 	SweepNudge func(repo string, number int)
 	// BasePreparation reads durable preparation tickets, never merge readiness.
 	BasePreparation func(repo, base string) (automerge.BasePreparationSnapshot, error)
+	// MergeTrainStacks lists the durable merge-train stack ledgers
+	// (hivecommons/hive#26342): one per repository and base that has a stack,
+	// with the refs being tested and the running totals. Read-only, like
+	// BasePreparation. Nil means no reader (bare test Dependencies); the
+	// tracker then reports no stacks.
+	MergeTrainStacks func() ([]automerge.MergeTrainStackLedger, error)
 	// ApplyWebhookItems hands the targeted re-reads a webhook delivery
 	// caused (webhook_tracker_refresh.go) to the governor so its cached
 	// actionable snapshot is patched for those items only; the wake cycle

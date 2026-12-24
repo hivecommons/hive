@@ -2,9 +2,9 @@
 
 ## Composable capabilities, not three merge engines
 
-1. **Conventional direct merge:** coordinated, per-repo/base preparation
+1. **Conventional direct merge:** coordinated, per-repo/base refresh
    ([#15836](https://github.com/hivecommons/hive/pull/15836)) reduces competing
-   refresh writers and separates ready seats from pending preparation. It is
+   refresh writers and separates ready seats from pending refreshes. It is
    independently useful without a native queue. Check that PR's merge and the
    deployed version before assuming it is available on a particular hive.
 2. **Native GitHub queue:** the admission hand-off shipped in
@@ -12,15 +12,26 @@
    the accompanying CI/policy integration. It is per-repository opt-in;
    merged code, deployed code, Hive's enabled flag, and GitHub's queue rule
    are four different states. Hive controls admission and repair; GitHub is
-   the sole integration/landing writer.
+   the sole integration/landing writer. Where more than one merge per CI
+   cycle is the goal, this is the only mechanism that keeps every merge
+   tested on the base it lands on; see
+   [ADR-0103](adr/0103-merge-throughput-native-queue.md).
 3. **Integration-aware multi-agent orchestration:** planned coordination
    layered on these capabilities, not implemented or selectable here.
+
+Where a base cannot use the native queue and is governed only by Hive's own
+current-base rule, Hive can test the next few members of a merge train
+together on throwaway refs of its own; see
+[Merge train tested as a stack](hive-merge.md#merge-train-tested-as-a-stack).
 
 The existing Features settings panel shows native-queue configuration and
 links here. Configuration remains in `hive.yaml`; the panel does not change
 GitHub rules or activate a queue. Hive's visual train is not GitHub's FIFO
 queue. A pending native group can still block later landings, and a queue's
-merge limits do **not** combine CI builds or eliminate head-of-line blocking.
+merge limits combine CI builds only for PRs that are in the queue at the same
+time; they do **not** eliminate head-of-line blocking. See
+[Merge trains on a queue base](#merge-trains-on-a-queue-base) for how a
+train's members enter the queue together.
 
 ## Opting in
 
@@ -68,8 +79,8 @@ before rollback. Trust/review/hold/CI/soak and attribution gates remain intact.
 ## Activity Tracker: observed operation, not a second merge engine
 
 When enabled, **Activity Tracker → ⛓ GitHub merge queues** is a separate
-rail beside the preparation rail, outside actual pipeline rows, built from the
-tracker's own parts (the preparation rail's head line, the Merged/Merge queue
+rail beside the merge train rail, outside actual pipeline rows, built from the
+tracker's own parts (the merge train rail's head line, the Merged/Merge queue
 popover lists, badges and the shared help mark). It reads overview first,
 details on demand ([#18702](https://github.com/hivecommons/hive/issues/18702)):
 
@@ -705,8 +716,15 @@ metadata, not a fabricated last-member PR event.
 - On `pull_request` (earlier runs on `pull_request_target`, which GitHub blocks
   by default on public repositories from 2026-12-02, are still accepted as
   replay evidence), it executes only the trusted base's validator
-  and waits up to 22.5 minutes for the five existing policy checks on that
+  and waits up to 20 minutes for the five existing policy checks on that
   exact PR head. No candidate code is executed; tokens are read-only.
+  The wait is a wall-clock budget (`EVIDENCE_WAIT_MINUTES` in
+  `.github/scripts/native-queue-policy.cjs`) kept inside the job's
+  `timeout-minutes`, so a provider that never reports ends the check as a
+  named failure, `Evidence wait expired after 20 min: <what was missing>`,
+  which says that it is not a verdict on the PR and that no source change is
+  requested. It never ends as a job-timeout cancellation with no reason
+  ([#26079](https://github.com/hivecommons/hive/issues/26079)).
   `verify PR contents` is accepted from either provider: a commit status of
   that context created by the configured App bot, or a check run of the
   retired `pr-verifier.yml` (events `pull_request`, `pull_request_target` or
@@ -797,8 +815,71 @@ metadata, not a fabricated last-member PR event.
   PR still fails closed. Membership and mutable PR/review state are re-read
   before success, and the synthetic ref must still name this group.
   Missing/pending evidence has a bounded wait; API errors, inconsistent
-  membership and untrusted provenance fail the check. A later owner rerun
+  membership and untrusted provenance fail the check (a 5xx and a rate-limit
+  refusal are waited on like pending evidence, below). A later owner rerun
   must read current evidence again; it cannot bless a vanished group.
+- A late hive status does not strand the check
+  ([#26079](https://github.com/hivecommons/hive/issues/26079)). The hive's
+  `verify PR contents` is a commit status, and a commit status does not fire
+  `pull_request`: when it lands after the wait ended, nothing used to
+  evaluate the head again, and an approved PR kept a red required check with
+  every provider green. Two rules cover it:
+  - When the hive's PR gate cannot record `PR Type` or `PR Issue` it posts
+    `verify PR contents` as `failure` with a description starting
+    `The hive could not record`, and replaces it on a later pass. The policy
+    waits on exactly that status like a missing one and names it in the
+    pending message. Any other hive `failure`, and every `error`, is still
+    the PR's verdict and fails at once. The wording only classifies a
+    non-passing status; it can never supply evidence.
+  - `native-queue-policy-reevaluate.yml` runs on the `status` event, which
+    GitHub delivers only to the default branch's copy of the workflow, and
+    checks out that branch only. When the configured App bot's own newest
+    `verify PR contents` status on a commit reads back as `success`, it
+    looks at the newest `pull_request` run of `native-queue-policy.yml` on
+    that exact commit and re-runs its failed jobs if that run was
+    `cancelled`, `timed_out`, or failed on an expired evidence wait (the
+    `Evidence wait expired` annotation on the policy job). A run that is
+    still going, already green, or red for a reason of its own (a draft, a
+    hold, a red provider) is left alone, and a run is never taken past 3
+    attempts. The re-run is the policy job itself, reading every provider on
+    the exact head again: the re-evaluator supplies no evidence and no
+    verdict. Set the repository variable `HIVE_NATIVE_QUEUE_REEVALUATE=off`
+    to keep it reporting what it would do without re-running anything.
+- A spent API budget is not a verdict
+  ([#26198](https://github.com/hivecommons/hive/issues/26198)). The policy
+  job reads the REST API with the workflow token, whose budget is per
+  repository and per hour and is separate from the hive App's. On 2026-12-22
+  82 PRs opened in 30 minutes spent it, GitHub refused the reads with
+  `API rate limit exceeded for installation`, and the required check went red
+  on approved PRs with nothing to fix. Now:
+  - A refused read (403 or 429 with `x-ratelimit-remaining: 0`, a
+    `retry-after` header, or GitHub's rate-limit wording) is pending
+    evidence. The wait sleeps once, to just past the reset GitHub named, and
+    reads again. A 403 without any of those is still a hard failure.
+  - When the reset falls after the 20 minute wait, the job ends at once as
+    `Rate limited: ...` instead of holding a runner. It is a failure, never a
+    pass: no evidence was read. The job uploads a `native-queue-rate-limited`
+    artifact (an upload spends no REST budget) to mark the run.
+  - `native-queue-policy-rate-limit-sweep.yml` runs every 15 minutes from the
+    default branch. It re-runs nothing while fewer than 200 requests are left
+    of the budget; otherwise it lists the marker artifacts of the last 3
+    hours and re-runs the failed jobs of each marked `pull_request` run of
+    `native-queue-policy.yml` that is still failed, was marked by its latest
+    attempt, and is under 3 attempts, at most 20 per pass and newest first.
+    A pass with nothing marked costs one listing. It honours
+    `HIVE_NATIVE_QUEUE_REEVALUATE=off` like the re-evaluator.
+  - A cosmetic label flip whose replay is refused falls through to the same
+    wait instead of failing.
+  - The wait spends less: a finished Actions provider is bound to its
+    workflow run once per job, not on every poll, and the poll interval grows
+    from 15 s to 30 s after 2 minutes and 60 s after 6 minutes. A wait that
+    runs out makes about 30 polls of 3 to 4 calls where it made about 80 polls
+    of about 10.
+  - The hive reads a job that failed on GitHub's rate-limit refusal, or on
+    the `Rate limited:` failure above, as infrastructure, like a git-transport
+    fault: its bounded CI re-run paths re-run it instead of returning the PR
+    to a fixer (`apiRateLimitSignatures` in
+    `src/pkg/github/ci_git_transport.go`).
 
 Hive's per-head author trust, internal reviewer verdicts, admission approvals,
 soak and mutation boundary remain authoritative **before enqueue**. The
@@ -927,6 +1008,44 @@ The variable and Hive's explicit `skip_current_base_gate` must be activated
 together as above. #15836 owns conventional direct-mode preparation;
 GitHub owns opted-in queue freshness. Existing return-to-author repair
 handles rejected/broken heads; there is no second fixer or merge engine.
+
+## Merge trains on a queue base
+
+A merge train (PRs on one base whose changed files overlap) keeps its order
+on a native-queue base, but it no longer feeds GitHub's queue one PR at a
+time ([#26268](https://github.com/hivecommons/hive/issues/26268)). Before,
+only the train's front was enqueued and every sibling stayed at
+`merge-train:queued-behind` until the front had merged, so GitHub's queue
+never held more than one of the train's PRs and the train took one full CI
+run per member, end to end.
+
+Now a seated sibling goes to its lane's normal path, which enqueues it,
+once every member ahead of it in the train is in the queue on the hive's
+own entry at the head the train seated. The train enters GitHub's queue in
+the hive's order, one member after another, and GitHub tests each entry
+together with the entries ahead of it in a merge group, with no new head on
+any PR branch. The hive never asks GitHub to jump the queue: a jump rebuilds
+every merge group in flight. A sibling keeps waiting behind the front, as
+before, when:
+
+- the base has no merge queue, the repository or base is not in
+  `auto_merge.native_merge_queue`, or the hive has no App transport;
+- the sibling conflicts with its base;
+- a member ahead of it is not in the queue on the hive's entry at its
+  current head: still being evaluated, an enqueue GitHub refused or
+  rejected, an entry a person or another App made, a moved head, or a
+  verdict from a different lane;
+- the pass is observe-only.
+
+Every enqueued member still passes its lane's own gates (approvals, trust,
+holds, review, CI, soak), and the withdrawal rules above apply to each
+entry. GitHub's queue removes a member whose merge group fails and rebuilds
+the groups behind it; the hive's train then re-plans without it. With
+`skip_current_base_gate` off, a behind sibling is still brought up to date
+by the lane before it is enqueued, exactly as any other PR on the base.
+
+There is no separate switch: turning `auto_merge.native_merge_queue` off for
+the repository or base restores the front-only train.
 
 ## Shared files that conflict across concurrent PRs
 

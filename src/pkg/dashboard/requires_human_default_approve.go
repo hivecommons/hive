@@ -32,6 +32,10 @@ type requiresHumanCandidate struct {
 	Head    string
 	Reason  string
 	Caption string
+	// Author is the PR author's login, read for the owner check that keeps
+	// the owner's own PR a person's decision and for the self-answer check
+	// (requiresHumanQuestionAnswered).
+	Author string
 	// Labels, SentinelAlert and StageSince are the row's own reads.
 	Labels        []string
 	SentinelAlert bool
@@ -66,7 +70,7 @@ func requiresHumanCandidates(items []StageTrackerItem, qualify func(string) stri
 		}
 		c := requiresHumanCandidate{
 			Repo: repo, Number: it.Number, Head: it.Head, Reason: it.Reason, Caption: it.Caption,
-			Labels: it.Labels, SentinelAlert: stageTrackerSentinelHeld(it),
+			Author: it.Author, Labels: it.Labels, SentinelAlert: stageTrackerSentinelHeld(it),
 		}
 		if it.StageSince != nil {
 			c.StageSince = *it.StageSince
@@ -93,6 +97,20 @@ type requiresHumanEligibility struct {
 	// the row entered 085.
 	Since time.Time
 	Now   time.Time
+	// Answered is true when the recorded approval of a person other than the
+	// PR's author stands on the head after the verdict that asked it. A
+	// question that is answered is not an open question: the delegate may
+	// default-approve without re-asking.
+	Answered bool
+	// OwnerAuthored is true when the hive owner authored the pull request.
+	// The delegate never default-approves it, question or no question:
+	// GitHub refuses the owner's own Approve review, so any answer standing
+	// on the head is the owner's own word, and the delegate
+	// default-approving would stand in as the second trusted account with
+	// no second human involved. The ownership pass waits on a person
+	// instead (ownership_review_holds.go); another trusted account's
+	// GitHub Approve review or `/hive approve` reply still lifts the hold.
+	OwnerAuthored bool
 	// Soak and SensitiveSoak are the configured soaks, from
 	// decisions.delegate.requires_human_default_approve.soak and
 	// decisions.delegate.requires_human_default_approve.sensitive_soak
@@ -120,8 +138,10 @@ func requiresHumanDefaultApproveEligible(e requiresHumanEligibility) (bool, stri
 		return false, "the security review routed the head to a person"
 	case reviewQuestionUnresolvedFindings(agg):
 		return false, "the review has findings on the head"
-	case requiresHumanOpenQuestion(agg):
+	case requiresHumanOpenQuestion(agg) && !e.Answered:
 		return false, "the review ends in an open question"
+	case e.OwnerAuthored:
+		return false, "the head is the owner's own pull request, which stays a person's"
 	case requiresHumanProvenanceCall(agg):
 		return false, "the review is a provenance or licence call"
 	case !stageTrackerHasLabel(e.Labels, stagelabels.RolePrefix+"trusted"):
@@ -160,6 +180,29 @@ func requiresHumanOpenQuestion(agg review.Aggregate) bool {
 		}
 	}
 	return false
+}
+
+// requiresHumanQuestionAnswered reports a person's recorded approval on head
+// that stands after the verdict agg asking it. It reads the same ledger the
+// your-turn decision does and applies the same approval-kind, decision-source
+// filter (recordedReviewAnswer), so an answered question neither re-parks the
+// row nor keeps the delegate from default-approving it — and a
+// changes_requested directive or a review-source record never counts as the
+// answer. The PR author's own answer never counts here either: a trusted
+// merger who is not an owner can record a decision on their own PR, and the
+// delegate default-approving on it would admit the head with no second
+// person involved. An unknown author reads as unanswered.
+func requiresHumanQuestionAnswered(repos []string, number int, head, author string, agg review.Aggregate) bool {
+	req, ok := recordedReviewAnswer(repos, number, head, &agg)
+	return ok && answeredByAnother(req, author)
+}
+
+// answerLogin folds a login for the self-answer check: case, a leading "@"
+// and the hub's "github:" prefix. Unlike fleetreport.NormalizeLogin it keeps
+// a "name[bot]" login, so a bot-authored PR still has a known author.
+func answerLogin(login string) string {
+	login = strings.ToLower(strings.TrimSpace(login))
+	return strings.TrimPrefix(strings.TrimPrefix(login, "@"), "github:")
 }
 
 // requiresHumanProvenanceCall reports a review note that is a provenance or
@@ -214,6 +257,10 @@ func (s *Server) autoApproveRequiresHuman(ctx context.Context, cands []requiresH
 		e := requiresHumanEligibility{
 			Head: c.Head, Labels: c.Labels, SentinelAlert: c.SentinelAlert, CIGreen: true,
 			Since: c.StageSince, Now: now, Soak: soak, SensitiveSoak: sensitiveSoak,
+			// The owner's own PR never takes the delegate's default-approve,
+			// question or no question: the delegate must not stand in as
+			// the second trusted account the ownership pass waits on there.
+			OwnerAuthored: s.isOwnerLogin(c.Author),
 		}
 		if lookup != nil {
 			e.Verdict, e.VerdictKnown = lookup(c.Repo, c.Number, c.Head)
@@ -221,6 +268,14 @@ func (s *Server) autoApproveRequiresHuman(ctx context.Context, cands []requiresH
 				_, short, _ := strings.Cut(c.Repo, "/")
 				e.Verdict, e.VerdictKnown = lookup(short, c.Number, c.Head)
 			}
+		}
+		if e.VerdictKnown {
+			// A question a person already answered is not open: without this
+			// the recorded question kept the delegate off a verified head
+			// forever, and the hive re-asked what was settled
+			// (hivecommons/hive#25370).
+			_, short, _ := strings.Cut(c.Repo, "/")
+			e.Answered = requiresHumanQuestionAnswered([]string{c.Repo, short}, c.Number, c.Head, c.Author, e.Verdict)
 		}
 		// Everything but the sensitive-path soak first, so a head still
 		// inside the normal soak costs no GitHub read.

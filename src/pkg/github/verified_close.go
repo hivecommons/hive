@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -163,6 +164,79 @@ func parseVerificationMarkers(body string) []verification {
 		}
 	}
 	return out
+}
+
+// VerdictClaimVerifiedOpen reports whether the hive's own verification notes
+// on repo#number disprove a recorded merged verdict claim: the newest trusted
+// note with a recognized verdict says the issue is only partly addressed
+// (verdict=partial) and cites exactly the claim's pull request. Only a
+// ClaimSourceVerdict claim that is merged, non-closing and anchored by
+// FirstObservedAt is ever tested, and only notes the hive's own account
+// wrote after that first observation count — verifyCloseTimelineFacts applies
+// the same author and marker checks — so a verified-open label alone is not
+// proof about a different or newer claim. An unqualified PR reference means
+// the issue's repository; an empty claim PRRepo falls back to it. False on
+// no match, a mixed or complete verdict, a missing first observation, or an
+// unreadable timeline: the recorded claim then stands.
+func (c *Client) VerdictClaimVerifiedOpen(ctx context.Context, repo string, number int, claim IssueClaim) bool {
+	if c == nil || c.client == nil {
+		return false
+	}
+	if !claim.MergedPR || claim.Closing || claim.Source != ClaimSourceVerdict || claim.PRNumber <= 0 || claim.FirstObservedAt.IsZero() {
+		return false
+	}
+	events, err := c.IssueTimelineSince(ctx, repo, number, claim.FirstObservedAt)
+	if err != nil {
+		return false
+	}
+	issueRepo := strings.ToLower(strings.TrimSpace(repo))
+	claimRepo := strings.ToLower(strings.TrimSpace(claim.PRRepo))
+	if claimRepo == "" {
+		claimRepo = issueRepo
+	}
+	var verdicts []string
+	var cited []ChildRef
+	disagree := false
+	for _, ev := range events {
+		if ev.Event != "commented" || !c.IsHiveAuthorLogin(ev.Actor) {
+			continue
+		}
+		if isUnparkAcceptedReply(ev.Body) {
+			// The hive accepted an approval or decision and sent the issue
+			// back to work, so earlier verdicts no longer stand
+			// (hivecommons/hive#21752). A later note counts again.
+			verdicts, cited, disagree = nil, nil, false
+			continue
+		}
+		note := parseVerificationMarkers(ev.Body)
+		if len(note) == 0 {
+			continue
+		}
+		for _, v := range note {
+			// One note carrying both verdicts is ambiguous: fail closed.
+			if v.Verdict != note[0].Verdict {
+				disagree = true
+			}
+		}
+		verdicts = append(verdicts, note[len(note)-1].Verdict)
+		cited = nil
+		for _, v := range note {
+			cited = append(cited, v.PRs...)
+		}
+	}
+	if disagree || len(verdicts) == 0 || verdicts[len(verdicts)-1] != VerificationVerdictPartial {
+		return false
+	}
+	for _, ref := range cited {
+		refRepo := ref.Repo
+		if refRepo == "" {
+			refRepo = issueRepo
+		}
+		if ref.Number == claim.PRNumber && strings.EqualFold(refRepo, claimRepo) {
+			return true
+		}
+	}
+	return false
 }
 
 // verifyCloseAction is what the sweep does with one issue.
@@ -449,6 +523,39 @@ func verifyCloseParkNote(reason string) string {
 		". Close it from the dashboard row (one click), or remove `" + VerifyCloseLabel + "` if work remains."
 }
 
+// verifyCloseReadDeferred reports whether a verify-close read failed only
+// for want of time or GitHub API budget: the caller's context ran out, the
+// pacing transport shed the request, it was refused below the GitHub API
+// critical reserve, or GitHub answered with a rate limit. Below the critical
+// floor every candidate's read fails the same way, so a warning per issue
+// fed the repeated-error self-reporter 18 times in ten minutes
+// (hivecommons/hive#26290) — the same stand-down the legacy decision-label
+// retirement already logs at Debug (hivecommons/hive#24079).
+func verifyCloseReadDeferred(err error) bool {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		return true
+	case errors.Is(err, ErrPacingShed) || strings.Contains(err.Error(), pacingErrPrefix) || isRateLimitErr(err):
+		return true
+	}
+	return false
+}
+
+// logVerifyCloseRead reports one failed verify-close read. A pacing or
+// deadline deferral is Debug: the hive is already short of budget and the
+// sweep retries next cycle with nothing lost. Anything else is a Warn, since
+// the sweep then leaves the issue open until a person looks at it.
+func logVerifyCloseRead(logger *slog.Logger, what, repo string, number int, err error) {
+	if logger == nil {
+		return
+	}
+	if verifyCloseReadDeferred(err) {
+		logger.Debug("issue stage labels: verify-close "+what+" read deferred by api pacing, retrying next cycle", "repo", repo, "issue", number, "error", err)
+		return
+	}
+	logger.Warn("issue stage labels: verify-close "+what+" unreadable, not closing", "repo", repo, "issue", number, "error", err)
+}
+
 // closeVerifiedComplete runs the verified-close sweep for one issue. It
 // reports whether the issue was closed. Two reads verifyCloseSettleInterval
 // apart must see the same evidence before it writes anything.
@@ -464,8 +571,8 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 	repoFull := strings.ToLower(owner + "/" + name)
 	issue, _, err := c.client.Issues.Get(ctx, owner, name, in.Number)
 	if err != nil || !strings.EqualFold(issue.GetState(), "open") || issue.IsPullRequest() {
-		if err != nil && logger != nil {
-			logger.Warn("issue stage labels: verify-close issue unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
+		if err != nil {
+			logVerifyCloseRead(logger, "issue", in.Repo, in.Number, err)
 		}
 		trackerSettled(settleKey, now, "", false, false)
 		return false
@@ -484,9 +591,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 	}
 	events, err := c.IssueTimelineSince(ctx, owner+"/"+name, in.Number, time.Time{})
 	if err != nil {
-		if logger != nil {
-			logger.Warn("issue stage labels: verify-close timeline unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
-		}
+		logVerifyCloseRead(logger, "timeline", in.Repo, in.Number, err)
 		trackerSettled(settleKey, now, "", false, false)
 		return false
 	}
@@ -507,9 +612,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 		} else {
 			srcRepo, err := c.readVerifyClosePRs(ctx, owner, name, f.PRs)
 			if err != nil {
-				if logger != nil {
-					logger.Warn("issue stage labels: verify-close PR unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
-				}
+				logVerifyCloseRead(logger, "PR", in.Repo, in.Number, err)
 				trackerSettled(settleKey, now, "", false, false)
 				return false
 			}

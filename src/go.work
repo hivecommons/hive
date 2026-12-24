@@ -4,7 +4,7 @@
 // Go surface. The file stays so the Docker builds keep their single
 // module-download workspace layout and a future second module can be
 // added with one line.
-go 1.26.12
+go 1.27.5
 
 use (
 	.

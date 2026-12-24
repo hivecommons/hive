@@ -109,9 +109,15 @@ func (s *HubServer) patchHeartbeatFallbackDirectly(hive *SaaSHive, cluster *Clus
 // rolls the spoke onto. A hive that tracks a release channel is re-pulled on
 // its channel tag rather than pinned to the target's SHA tag: the delivery-time
 // guard in the heartbeat handler has already aimed the target at the commit the
-// channel carries, and a SHA tag would read as channel drift on the next beat,
-// so the tracked-channel re-arm would roll the pod a second time just to switch
-// back to the channel tag (#12108).
+// channel carries (#12108).
+//
+// This is the one remaining roll-on-channel-tag exception to #26212. Unlike the
+// wire UpgradeTo path, which pins to the per-SHA image, this fallback still
+// rides the moving channel tag and so remains exposed to tag-churn livelock.
+// The SHA-tag pin would no longer read as drift (the same target was already
+// recorded by noteChannelUpgradeSent), so the reason for the channel tag is
+// historical (#12108, closed); pinning this fallback too is deliberately left
+// out of #26212's scope.
 func heartbeatFallbackDirectPatchImage(hive *SaaSHive, target string) string {
 	tag := shortSHA(target)
 	if hive != nil && isReleaseChannel(hive.TrackedChannel) {

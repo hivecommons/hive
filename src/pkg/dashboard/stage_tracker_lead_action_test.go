@@ -217,12 +217,22 @@ func TestStageTrackerMaintainerRowsHaveLeadAction(t *testing.T) {
 	s.statusMu.Lock()
 	s.status.Governor.NextKickAt = now.Add(10 * time.Minute).UTC().Format(time.RFC3339)
 	s.status.Repos[0].ActionableIssues = append(s.status.Repos[0].ActionableIssues,
-		github.Issue{Number: 15, Title: "Needs a maintainer's triage", Author: "onkar717", AuthorIsHuman: true, Labels: []string{"stage/015-triage-needed", "needs-triage"}})
+		github.Issue{Number: 15, Title: "Needs a maintainer's triage", Author: "onkar717", AuthorIsHuman: true, Labels: []string{"stage/015-triage-needed", "needs-triage"}},
+		github.Issue{Number: 16, Title: "Churned issue", Author: "onkar717", AuthorIsHuman: true, Labels: []string{"stage/010-actionable"}},
+		// The likely-done row (hivecommons/hive#26579): stage 0, no stage
+		// will ever be derived for it, and the maintainer confirms it — the
+		// picker must give it the Close lead, not the dev warning.
+		github.Issue{Number: 17, Title: "Likely done issue", Author: "pat", AuthorIsHuman: true, Labels: []string{"hive/likely-done", "kind/bug"}})
 	s.status.Repos[0].NonActionableIssues = append(s.status.Repos[0].NonActionableIssues,
 		github.RepoWorkIssue{Repo: "acme/console", Number: 15437, Title: "Monitoring component", Author: "onkar717", AuthorIsHuman: true, CreatedAt: opened, UpdatedAt: opened, Bucket: "reporter_triage", Reason: "Awaiting maintainer triage label"})
 	s.status.Repos[0].OpenPrs = append(s.status.Repos[0].OpenPrs,
 		FrontendPR{PullRequest: github.PullRequest{Number: 120, Title: "Shard nightly", Author: "odttlnt", Labels: []string{"stage/090-ready-for-human-merge", "lgtm", "approved"}}})
 	s.statusMu.Unlock()
+	// A published stash withholds #16 for issue_churn: a maintainer moves
+	// it, so the picker must give it a lead (hivecommons/hive#25797).
+	s.storeCardStash(&cardStash{withheld: map[string]AdmissionWithheldItem{
+		cardStashKey("acme/console", 16): {Repo: "acme/console", Number: 16, Reason: contributorAdmissionReasonIssueChurn, Detail: "3 PRs merged or closed on it"},
+	}})
 	resp := s.buildStageTracker(s.status, store, now)
 
 	var rows []StageTrackerItem
@@ -231,7 +241,7 @@ func TestStageTrackerMaintainerRowsHaveLeadAction(t *testing.T) {
 			rows = append(rows, it)
 		}
 	}
-	want := map[string]bool{"issue#13": false, "issue#15": false, "issue#15437": false, "pr#104": false, "pr#120": false}
+	want := map[string]bool{"issue#13": false, "issue#15": false, "issue#16": false, "issue#17": false, "issue#15437": false, "pr#104": false, "pr#120": false}
 	for _, it := range rows {
 		want[it.Kind+"#"+itoa(it.Number)] = true
 	}

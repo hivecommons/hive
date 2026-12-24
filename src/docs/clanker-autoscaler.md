@@ -1,0 +1,354 @@
+# Clanker autoscaler
+
+The clanker autoscaler is a small, stdlib-only Python process that sizes a
+fleet of ClankeR worker Deployments (`clanker-scanner`, `clanker-reviewer`,
+`clanker-architect`, ...) to the work the hive can actually hand out. It runs
+as one pod next to the workers and talks to two things: the hive's HTTP API
+(read-only) and the Kubernetes API of its own namespace.
+
+| What | Where |
+|---|---|
+| Script | [`src/deploy/clanker-autoscaler/autoscaler.py`](../deploy/clanker-autoscaler/autoscaler.py) |
+| Manifests (Kustomize base) | [`src/deploy/clanker-autoscaler/`](../deploy/clanker-autoscaler/) |
+| Tests | `src/deploy/test_clanker_autoscaler.py`, run by `src/deploy/test_clanker_autoscaler.sh` |
+
+For what a ClankeR role is and how a worker claims work from a lane, see
+[Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md). This
+autoscaler is separate from the hive's own in-process reviewer and scanner
+autoscale (`reviewerAutoscale` / `scannerAutoscale` in `/api/status`), which
+sizes the hive's managed agents, not ClankeR Deployments.
+
+## The single-owner rule
+
+**A Deployment has exactly one scaler.** For every role listed in `ROLES`, that
+scaler is the clanker autoscaler. Do not also point a KEDA `ScaledObject` or a
+`HorizontalPodAutoscaler` at a `clanker-<role>` Deployment the autoscaler
+manages.
+
+Two owners do not average out, they fight. On a live fleet a KEDA
+`ScaledObject` with `maxReplicaCount: 20` and this autoscaler both owned the
+scanner and reviewer Deployments: the autoscaler logged
+`DECISION scanner: scale UP 20 -> 81` round after round while the Deployment
+stayed at 20, and when it raised reviewers from 20 to 30 the extra pods were
+removed about two minutes later (#26122).
+
+The rule is enforced in three places:
+
+1. **The shipped manifests carry no second scaler.** The Kustomize base has no
+   `ScaledObject` and no `HorizontalPodAutoscaler`, and the contract test fails
+   if one is added there.
+2. **The autoscaler refuses.** Every round it lists the namespace's
+   `ScaledObject`s and `HorizontalPodAutoscaler`s. A Deployment that an active
+   one targets is not read, not patched and not created that round, and the
+   role's line says who the other owner is:
+
+   ```text
+   scanner: REFUSING to manage clanker-scanner: it is also scaled by ScaledObject/clanker-scanner (min 1, max 20). One owner per Deployment: delete that scaler, or pause it with autoscaling.keda.sh/paused="true", or remove scanner from ROLES
+   ```
+
+   A `ScaledObject` annotated `autoscaling.keda.sh/paused: "true"` is not an
+   owner (KEDA stops scaling and removes its HPA); the role's line then ends
+   with `[paused, not an owner: ScaledObject/...]`. A `paused-replicas` pin is
+   still an owner, because KEDA enforces that count.
+3. **The Role grants the read.** `get` and `list` on `scaledobjects.keda.sh`
+   and `horizontalpodautoscalers.autoscaling`, nothing more: the autoscaler
+   never edits, pauses or deletes another scaler. A cluster without KEDA
+   answers 404 for the first list, which means "no ScaledObjects".
+
+If the lists cannot be read (an older Role without those rules), the
+autoscaler says so every round with `OWNER GUARD UNVERIFIED` and, by default,
+carries on. Set `OWNER_GUARD_STRICT` to `1` to make it manage nothing it cannot
+verify.
+
+To hand a role back to KEDA instead, remove it from `ROLES` first. The choice
+is either/or per Deployment.
+
+## How a round decides
+
+Every `POLL_INTERVAL_SECONDS` the autoscaler reads `GET /api/stage-tracker`
+(the board), `GET /api/status` (snapshot timestamp and the `clankerAgents`
+roster) and one `GET /api/contribute/role-work?role=<role>` lane listing per
+role. A round whose board read fails is skipped entirely. An empty board is a
+valid read — zero items is zero demand, and pools sink to their floors — while
+a reply with no items list at all (the hive still initializing) is a bad read
+and skips the round.
+
+### 1. Demand
+
+| Role | Demand figure |
+|---|---|
+| `reviewer` | lane `offerable_total` / `REVIEWER_PRS_PER_REPLICA` |
+| `scanner` | lane `offerable_total` / `SCANNER_ITEMS_PER_REPLICA` |
+| `adjudicator` | lane `offerable_total` / `ADJUDICATOR_ITEMS_PER_REPLICA` |
+| any other role | lane `offerable_total` / `<ROLE>_ITEMS_PER_REPLICA` |
+
+The result is clamped to `[max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX]`. For
+reviewer and scanner the lane is the demand figure: it counts what a worker
+can claim right now, with in-flight claims already withheld. The same is true
+of every other role's lane: the depth sized on is the lane's `offerable_total`
+— what the dispatcher would hand out — never the raw `total`, which also
+counts withheld rows no worker can claim. For
+reviewer and scanner, with `LANE_STAGE_TAKE_MAX=1` (the script default), a board that shows more waiting
+work than the lane offers widens the figure to the larger of the two; the
+shipped ConfigMap sets `0`, sizing on the lane alone. Either way the board
+never replaces a lane that could not be read.
+
+The adjudicator is sized on its adjudication lane alone
+(`GET /api/contribute/role-work?role=adjudicator`). This needs a hive that
+serves a lane of kind `adjudication_queue`, which
+[#26217](https://github.com/hivecommons/hive/pull/26217) adds. Until such a
+hive is deployed, the pool stays at its floor (`ADJUDICATOR_MIN`) and never
+scales. That lane lists the
+hive-authored pull requests the hive escalated that carry no adjudicator
+verdict yet and that the hive's own in-pod adjudicator is not holding; a pull
+request a fixing lane, a relay, the hive's own fixer or a reviewer holds is
+withheld from the offer and the count, so the pool does not size on work
+another worker already has. The
+board's count of rows that mention adjudication is printed on the adjudicator's
+line, marked `seen but not used`, and never sizes the pool, not even with
+`LANE_STAGE_TAKE_MAX=1`: it is a substring match on board text, so it also
+counts pull requests already handed to a person or already ruled on, which no
+worker can claim. A lane that is dormant (the hive runs below the level the
+adjudication lane requires) answers with nothing on offer and a reason; the
+pool sits at its floor and the line repeats the hive's reason after
+`hive says:`. A hive that predates the adjudication lane answers the same
+request with its review queue (the listing's `lane` is not
+`adjudication_queue`); that depth is the reviewer pool's work, so the
+autoscaler says so, treats it as no measurable demand and leaves the pool at
+its floor. `ADJUDICATOR_MIN` and `ADJUDICATOR_MAX` bound the pool exactly as
+the scanner and reviewer bands do.
+
+### 2. Hold on a bad read
+
+A role is **held** at its current size, with no scale-up and no scale-down,
+when the autoscaler cannot trust what it read:
+
+| Condition | Held |
+|---|---|
+| `/api/status` unreadable (timeout, 5xx, any error) | every role |
+| `/api/status` `timestamp` older than `STATUS_STALE_SECONDS` | every role |
+| the role's lane listing fails, times out or answers 5xx | that role |
+| the lane's `generated_at` is older than `LANE_STALE_SECONDS` | that role |
+| the lane's `offerable_total` is implausible for the board | that role |
+
+The stage-tracker counts are still logged on a held round, marked
+`seen but not used` — on the role's own line for scanner, reviewer and
+adjudicator, on the round summary for every other role. They are never used to size a role. A
+backlog that the hive cannot serve is not a reason to add workers: the old
+behaviour (fall back to raw board counts and scale) added workers against a
+stalled hive.
+
+A lane the hive *refuses* for a role is not a bad read. That role has no
+measurable demand and sits at its floor. The hive's role-work endpoint
+answers **HTTP 409 Conflict** for a role it has no lane for (unconfigured,
+disabled, or a lane-table-only role such as `strategist` or `redteam`), and
+400, 403 or 404 for the other refusals, so all four are "no demand". A
+refused lane is also never widened by `LANE_STAGE_TAKE_MAX`: the stage-tracker
+count is printed on the refused line, marked `seen but not used`, because
+workers of a role the hive will not serve a lane for can never claim it.
+
+**The lane sanity bound is relative to the board.** An `offerable_total` is
+valid from 0 up to
+
+```text
+min(LANE_OFFERABLE_SANE_MAX, max(LANE_OFFERABLE_BOARD_SLACK, LANE_OFFERABLE_BOARD_FACTOR x items on the stage-tracker))
+```
+
+A lane cannot plausibly offer more than a small multiple of the items the
+board lists, so 285 offerable items on a board of 455 is a real backlog (the
+bound there is 1365), while 50000 is rejected. The bound used to be a fixed
+200, which rejected exactly that real backlog.
+
+### 3. Utilisation
+
+For the roles in `UTILISATION_ROLES`, the autoscaler counts the role's rows in
+the `/api/status` `clankerAgents` roster, across every transport (`relay` and
+`external`): `total` is the rows the hub would accept, `busy` is the rows
+holding at least one item.
+
+- **No scale-up while workers are idle.** If `busy / total` is below
+  `UTIL_SCALE_UP_MIN_BUSY_FRACTION`, a wanted scale-up is blocked. Idle workers
+  next to offered work mean more workers would not move more work.
+- **Idle capacity is scaled down.** If `busy / total` is below
+  `UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION`, the target becomes
+  `ceil(current x busy / total / UTIL_TARGET_BUSY_FRACTION)` when that is
+  lower. The down-streak and down-cooldown below still apply, so it takes
+  `DOWN_STREAK_ROUNDS` consecutive rounds before anything is removed.
+- **Busy workers are not idle capacity.** A demand-driven scale-down never
+  goes below `ceil(current x busy / total)`.
+- A role with no roster rows has unknown utilisation. The line says so and the
+  role is not gated. The gate never holds a role below its floor.
+
+The roster is role-wide: it includes workers of that role that are not pods of
+the managed Deployment (a second Deployment, a contributor's own machine). The
+fractions are applied to the Deployment's own replica count.
+
+Measured examples: 17 of 35 scanners busy with 200 items on offer is 49
+percent, so nothing is added and the target drops to 23; 16 of 20 reviewers
+busy with 41 on offer is 80 percent, so nothing is added and nothing is
+removed.
+
+### 4. Bounded steps
+
+One decision raises a Deployment by at most
+
+```text
+max(SCALE_UP_MAX_STEP_REPLICAS, ceil(current x SCALE_UP_MAX_STEP_PERCENT / 100))
+```
+
+With the defaults a pool of 20 grows to at most 25 in one decision, then 32,
+then 40, each separated by `COOLDOWN_UP_SECONDS`. A single 20 to 100 jump is
+no longer possible. Creating the `clanker-adjudicator` Deployment counts as a
+scale-up from zero and passes through the same gates (utilisation, then the
+step limit): it is created with at most one step of replicas, never straight
+to the role's ceiling, and later rounds scale it like any other Deployment.
+
+### 5. Hysteresis
+
+- A scale-up happens at most once per `COOLDOWN_UP_SECONDS` per Deployment.
+- A scale-down needs the target to be lower for `DOWN_STREAK_ROUNDS`
+  consecutive rounds and `COOLDOWN_DOWN_SECONDS` since the last change the
+  autoscaler made to that Deployment. Consecutive means consecutive: a round
+  whose target is higher, even one held back by the up-cooldown, restarts the
+  count.
+
+### Reading the log
+
+One summary line per round carries the board figures, the roster and every
+role's want. Then each role gets exactly one line that names the input it used:
+
+```text
+DECISION scanner: scale UP 20 -> 25 (lane offerable_total=285 /1 per replica; stage-tracker (actionable=247 + needs_remediation=43)=290; took 285; utilisation: 20 of 20 scanner workers busy (external 10/10, relay 10/10); step-limited from 100: at most +5 per decision (larger of +4 replicas and +25%))
+scanner: 35 -> 23 HELD by down-streak (1/2 rounds; lane offerable_total=200 /1 per replica; ...; scale-up to 100 BLOCKED by utilisation: 17 of 35 scanner workers busy (...), 49% < 85% needed to add workers; idle capacity: ..., 49% < 50%, sized for 75% busy -> 23)
+scanner: 20 -> 20 HELD: no scale-up and no scale-down (lane scanner unavailable (listing timeout (timed out)); stage-tracker (actionable=247 + needs_remediation=43)=290 seen but not used)
+```
+
+## Knobs
+
+All knobs are environment variables. Most are shipped in the
+`clanker-autoscaler-config` ConfigMap
+([`config.yaml`](../deploy/clanker-autoscaler/config.yaml)); the exceptions
+(`MIN_REPLICAS`, `PRODUCER_CONFIGMAP`, `ADJUDICATOR_TEMPLATE_DEPLOYMENT`) are
+documented with their defaults and set only in an overlay. They are read at
+start: restart the Deployment after changing one.
+
+### Connection and scope
+
+| Knob | Default | Meaning |
+|---|---|---|
+| `HIVE_URL` | none, required | Base URL of the hive. |
+| `HIVE_REVIEWER_TOKEN` | none, required | Read-only token for the hive API. Comes from a Secret, never the ConfigMap. |
+| `ROLES` | `scanner,reviewer,adjudicator` | Roles to manage; each maps to Deployment `clanker-<role>`. A role not listed is never touched. The shipped ConfigMap sets `scanner,architect,ci-maintainer,reviewer,adjudicator`. |
+| `POLL_INTERVAL_SECONDS` | `90` | Seconds between rounds. |
+| `MIN_REPLICAS` | `1` | Hard floor for every managed role, whatever its `_MIN` says. |
+
+### Per-role bands
+
+| Knob | Default | Meaning |
+|---|---|---|
+| `SCANNER_MAX` | `24` | Scanner ceiling. |
+| `REVIEWER_MAX` | `24` | Reviewer ceiling. |
+| `<ROLE>_MAX` | `12` | Ceiling for any other role (`ADJUDICATOR_MAX`, `ARCHITECT_MAX`, `CI_MAINTAINER_MAX`, ...). Hyphens in the role name become underscores. |
+| `<ROLE>_MIN` | `1` | Floor for the role (`SCANNER_MIN`, `REVIEWER_MIN`, `ADJUDICATOR_MIN`, `ARCHITECT_MIN`, `CI_MAINTAINER_MIN`). |
+| `<ROLE>_ITEMS_PER_REPLICA` | `3` | Items one replica is sized for (`SCANNER_ITEMS_PER_REPLICA`, `ARCHITECT_ITEMS_PER_REPLICA`, `CI_MAINTAINER_ITEMS_PER_REPLICA`). The shipped ConfigMap sets `SCANNER_ITEMS_PER_REPLICA=1`. |
+| `ADJUDICATOR_ITEMS_PER_REPLICA` | `1` | The same, for adjudicator. A farm adjudicator holds one claim and delivers one verdict per turn, so one replica is sized for one offerable pull request. (3 was the in-pod adjudicator's per-kick cap, which does not apply to a farm worker.) |
+| `REVIEWER_PRS_PER_REPLICA` | `2` | The same, for reviewer. The shipped ConfigMap sets `1`. |
+| `REVIEWER_FLOOR` | `1` | Reviewers kept while work waits and the merge rate is behind `MERGE_TARGET_PER_HR`. |
+| `ADJUDICATOR_TEMPLATE_DEPLOYMENT` | `clanker-reviewer` | Deployment whose pod template `clanker-adjudicator` is created from when it does not exist. |
+| `ADJUDICATOR_FARM_ROLE` | `adjudicator` | Role the created adjudicator pods run (their `HIVE_REVIEWER_FARM_ROLE`). Keep it `adjudicator`: with `reviewer`, a Deployment labelled adjudicator runs plain review turns, so nothing is adjudicated and the pool competes with the reviewer pool. It is read only when the Deployment is created; an existing Deployment keeps the value it was created with until an operator changes it. |
+
+**Why 24 and 24.** Both ceilings used to be set to 100. The most work the hive
+was observed handing out at once was 17 busy scanners (of 35 connected, with
+200 items on offer) and 17 busy reviewers (of 33). A ceiling of 100 is not
+capacity the hive has ever used, it is only the distance a bad decision can
+travel. 24 is about 1.4 times the measured peak: room to grow past it, close
+enough that a wrong decision is cheap. With the utilisation gate the ceiling is
+rarely the binding limit; raise it when the log shows a pool at its ceiling
+and at least 85 percent busy for a sustained period. The shipped
+`ADJUDICATOR_MAX` is 6 for the same reason.
+
+### Hold on a bad read
+
+| Knob | Default | Meaning |
+|---|---|---|
+| `LANE_OFFERABLE_BOARD_FACTOR` | `3.0` | A lane may offer up to this multiple of the board's item count. |
+| `LANE_OFFERABLE_BOARD_SLACK` | `200` | Lower limit of that bound, so a small board does not reject a modest lane. |
+| `LANE_OFFERABLE_SANE_MAX` | `10000` | Absolute ceiling of the bound. No longer the bound itself. |
+| `STATUS_STALE_SECONDS` | `1800` | A `/api/status` snapshot older than this holds every role. `0` disables the check. The hive republishes its snapshot every governor cycle and a healthy one has been seen up to ten minutes old, so the default sits well above that. |
+| `LANE_STALE_SECONDS` | `1800` | A lane listing older than this holds that role. `0` disables the check. |
+| `LANE_STAGE_TAKE_MAX` | `1` | `1`: when the lane was read and the board shows more waiting work than the lane offers, size on the larger. `0`: size on the lane alone (the shipped ConfigMap sets `0`). Never replaces a lane that could not be read, and never widens one the hive refused. |
+
+### Utilisation
+
+| Knob | Default | Meaning |
+|---|---|---|
+| `UTILISATION_ROLES` | `scanner,reviewer` | Roles the utilisation rule applies to. Empty disables it. `adjudicator` is not in the default: its pool is small and its workers poll between turns, so one idle worker would block every scale-up; add it once the roster shows adjudicator workers holding items. |
+| `UTIL_SCALE_UP_MIN_BUSY_FRACTION` | `0.85` | Scale up only when at least this fraction of the role's workers is busy. |
+| `UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION` | `0.5` | Below this busy fraction, idle capacity is scaled down. |
+| `UTIL_TARGET_BUSY_FRACTION` | `0.75` | Busy fraction the pool is sized for when idle capacity is removed. |
+
+A worker between two items is briefly idle, so a healthy, fully loaded pool
+reads a little under 100 percent. 0.85 leaves room for that; 0.5 with a target
+of 0.75 removes capacity only when at least half the pool has nothing to do,
+and stops well short of the busy workers.
+
+### Steps and hysteresis
+
+| Knob | Default | Meaning |
+|---|---|---|
+| `SCALE_UP_MAX_STEP_REPLICAS` | `4` | Most replicas one decision adds, as a count. |
+| `SCALE_UP_MAX_STEP_PERCENT` | `25` | Most replicas one decision adds, as a percentage of the current size. The larger of the two applies. |
+| `COOLDOWN_UP_SECONDS` | `180` | Minimum seconds between scale-ups of one Deployment. |
+| `COOLDOWN_DOWN_SECONDS` | `600` | Minimum seconds since the last change before a scale-down. |
+| `DOWN_STREAK_ROUNDS` | `2` | Consecutive rounds the target must be lower before a scale-down. |
+
+### Single owner
+
+| Knob | Default | Meaning |
+|---|---|---|
+| `OWNER_GUARD_STRICT` | `0` | `1`: when the ScaledObject or HPA list cannot be read, manage nothing that round. `0`: log `OWNER GUARD UNVERIFIED` and carry on. |
+
+### Producer gating
+
+The autoscaler also republishes `HIVE_PRODUCER_MAX_ISSUES` in the ConfigMap the
+producer CronJobs read, so issue production follows the merge rate.
+
+| Knob | Default | Meaning |
+|---|---|---|
+| `PRODUCER_CONFIGMAP` | `clanker-producer-config` | ConfigMap carrying the producer cap. The shipped Role is scoped to this name; another name needs the Role widened to match. |
+| `BP_HIGH_THRESHOLD` | `40` | Open-issue count above which producers are throttled when the merge rate is behind. The shipped ConfigMap sets `80`. |
+| `MERGE_TARGET_PER_HR` | `20` | Merge-rate target. The shipped ConfigMap sets `30`. |
+| `PRODUCER_CAP_LOW` | `1` | Cap applied when throttling. The shipped ConfigMap sets `3`. |
+| `PRODUCER_CAP_HIGH` | `2` | Cap restored when the merge rate meets the target and the backlog is below the threshold. The shipped ConfigMap sets `4`. |
+| `SHARED_CI_CHECKS` | `coverage,mutation,native-queue-policy,dco,shared-ci` | Check names owned by shared CI: a row whose only failure is one of these is not remediation work. The shipped ConfigMap sets the same list without `shared-ci`. |
+
+## Deploying
+
+```bash
+kubectl apply -k src/deploy/clanker-autoscaler
+kubectl -n hive-clankers rollout restart deployment/clanker-autoscaler
+```
+
+The base sets namespace `hive-clankers` and expects a Secret `clanker-secrets`
+with key `reviewer-token` there. `config.yaml` carries a placeholder
+`HIVE_URL`: patch it in an overlay, or apply `rbac.yaml` and the generated
+script ConfigMap and keep your own `clanker-autoscaler-config`. The script is
+mounted from a ConfigMap generated from `autoscaler.py` under a stable name, so
+a new script needs the rollout restart to take effect.
+
+Before the first apply on a fleet that already has KEDA `ScaledObject`s for
+managed roles, delete them (or leave them paused). The autoscaler will name any
+that are still active.
+
+## Tests
+
+```bash
+bash src/deploy/test_clanker_autoscaler.sh
+```
+
+No cluster and no network: the hive and the Kubernetes API are fakes. One test
+class per rule (single owner, lane sanity bound, hold on a bad read, bounded
+steps, utilisation, shipped defaults, decision lines, fresh service-account
+token), with the log lines and figures from #26122 as fixtures. The same run
+asserts that every knob the script reads and every key in `config.yaml` is
+documented on this page.

@@ -78,7 +78,8 @@ without GitHub credentials and finds its work through the adapters in
 `src/pkg/forge/`, and a mixed hive lists each non-GitHub repository through its
 own forge. How much of the rest of the loop works differs per forge: Forgejo is
 furthest along, then Gitea, then GitLab. On every one of them agents still
-reach the forge through the `gh` CLI wrapper, and the stage engine, advisory
+reach the forge through the `gh` CLI wrapper. The stage engine reconciles issue
+stages on GitLab, Gitea and Forgejo and PR stages on Forgejo; the advisory
 report and merge gate are GitHub-only. See [Forges](integrations/forges.md)
 for the supported-operations matrix and the gaps. Forgejo has its own page:
 [Forgejo](integrations/forgejo.md). The remaining work is tracked in

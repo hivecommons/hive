@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -90,11 +91,106 @@ const cachedSnapshotSkippedStep = "cached-snapshot"
 
 // snapshotPatcher applies webhook re-reads to the governor's stored
 // actionable snapshot copy-on-write, serialising concurrent flushes.
+//
+// A patch changes only the in-memory snapshot, and the reconcile pass is the
+// one writer of last-actionable.json, so before persist existed a restart
+// restored the listing as of the last reconcile: every PR that merged and
+// every issue that closed since came back as an open row until the first
+// enumeration of the new process finished (hivecommons/hive#26000). With
+// persist set, a patched snapshot is written back within persistDelay.
 type snapshotPatcher struct {
 	mu      sync.Mutex
 	target  *atomic.Pointer[github.ActionableResult]
 	logger  *slog.Logger
 	onPatch func(applied int)
+	// persist writes the stored snapshot to disk; nil keeps patches in
+	// memory only. It is called off the patch path, at most once per
+	// persistDelay, and reads the stored pointer itself so it always writes
+	// the newest snapshot (a reconcile pass may have published meanwhile).
+	persist func()
+	// persistDelay is how long a patch waits to be written, so a burst of
+	// deliveries costs one write; 0 means snapshotPatchPersistDelay.
+	persistDelay time.Duration
+	// schedule runs f once after d; nil means time.AfterFunc. A test
+	// supplies its own to fire the write deterministically.
+	schedule func(d time.Duration, f func())
+	// persistPending is true from the first unwritten patch until its
+	// write starts (mu held).
+	persistPending bool
+}
+
+// snapshotPatchPersistDelay bounds how far last-actionable.json may trail
+// the patched in-memory snapshot: the most a restart can roll the board
+// back. One write per window, however many deliveries land in it.
+const snapshotPatchPersistDelay = 15 * time.Second
+
+// schedulePersistLocked arranges one write of the patched snapshot
+// persistDelay from now unless one is already pending (mu held).
+func (p *snapshotPatcher) schedulePersistLocked() {
+	if p.persist == nil || p.persistPending {
+		return
+	}
+	p.persistPending = true
+	delay := p.persistDelay
+	if delay <= 0 {
+		delay = snapshotPatchPersistDelay
+	}
+	schedule := p.schedule
+	if schedule == nil {
+		schedule = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+	}
+	schedule(delay, p.flushPersist)
+}
+
+// flushPersist writes the stored snapshot. The pending mark is cleared
+// before the write, so a patch landing during it schedules the next one.
+func (p *snapshotPatcher) flushPersist() {
+	p.mu.Lock()
+	p.persistPending = false
+	persist := p.persist
+	p.mu.Unlock()
+	if persist != nil {
+		persist()
+	}
+}
+
+// lastActionableWriteMu serialises the writers of last-actionable.json (the
+// reconcile pass and the patch write-back) so the file never ends on an
+// older snapshot than the one stored when the last writer took the lock.
+var lastActionableWriteMu sync.Mutex
+
+// writeLastActionable writes a reconcile pass's result to path.
+func writeLastActionable(path string, actionable *github.ActionableResult) {
+	if actionable == nil {
+		return
+	}
+	data, err := json.Marshal(actionable)
+	if err != nil {
+		return
+	}
+	lastActionableWriteMu.Lock()
+	defer lastActionableWriteMu.Unlock()
+	atomicWrite(path, data)
+}
+
+// writeStoredActionable writes the snapshot last holds to path. The pointer
+// is read under the write lock: a reconcile pass that published before this
+// call is what gets written, and one that publishes after it writes later.
+func writeStoredActionable(path string, last *atomic.Pointer[github.ActionableResult]) {
+	if last == nil {
+		return
+	}
+	lastActionableWriteMu.Lock()
+	defer lastActionableWriteMu.Unlock()
+	cur := last.Load()
+	if cur == nil {
+		return
+	}
+	data, err := json.Marshal(cur)
+	if err != nil {
+		return
+	}
+	atomicWrite(path, data)
 }
 
 // apply upserts each snapshot into the stored result and returns how many
@@ -138,13 +234,15 @@ func (p *snapshotPatcher) apply(snaps []github.WebhookItemSnapshot) int {
 	if p.onPatch != nil {
 		p.onPatch(applied)
 	}
+	p.schedulePersistLocked()
 	return applied
 }
 
 // applyWebhookItemsFunc is the dashboard.Dependencies.ApplyWebhookItems hook.
 func (b *boot) applyWebhookItemsFunc() func([]github.WebhookItemSnapshot) {
 	if b.snapshotPatch == nil {
-		b.snapshotPatch = &snapshotPatcher{target: &b.lastActionable, logger: b.logger}
+		b.snapshotPatch = &snapshotPatcher{target: &b.lastActionable, logger: b.logger,
+			persist: func() { writeStoredActionable(lastActionablePath, &b.lastActionable) }}
 		if b.evalLoop != nil {
 			b.snapshotPatch.onPatch = b.evalLoop.notePatch
 		}

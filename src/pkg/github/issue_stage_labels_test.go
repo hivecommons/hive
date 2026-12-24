@@ -550,8 +550,8 @@ func TestIssueStageFor(t *testing.T) {
 		{"reporter triage", IssueStageInput{Bucket: "reporter_triage"}, stagelabels.TriageNeeded, false},
 		// hivecommons/hive#13012: a held issue is paused, not parked — hold
 		// outranks needs-human / needs-decision / needs-spec and the issue
-		// shows as "Open · on hold", never 045. #9846's label set first.
-		{"held: hold + needs-human (#9846) is Open · on hold", IssueStageInput{Held: true, Labels: []string{"hold", "needs-human", stagelabels.IssueNeedsDecision.Label()}}, stagelabels.Excluded, false},
+		// shows as "Open · hold", never 045. #9846's label set first.
+		{"held: hold + needs-human (#9846) is Open · hold", IssueStageInput{Held: true, Labels: []string{"hold", "needs-human", stagelabels.IssueNeedsDecision.Label()}}, stagelabels.Excluded, false},
 		{"held: hold alone", IssueStageInput{Held: true, Labels: []string{"hold"}}, stagelabels.Excluded, false},
 		{"held: hold read from labels without the enumeration flag", IssueStageInput{Labels: []string{"hold", "needs-human"}}, stagelabels.Excluded, false},
 		{"held: do-not-merge alone", IssueStageInput{Bucket: "filtered", Reason: "Exempt label", Labels: []string{"do-not-merge"}}, stagelabels.Excluded, false},
@@ -627,7 +627,7 @@ func TestIssueStageFor_TriageNeeded(t *testing.T) {
 		{"claim with PR evidence is 030", IssueStageInput{AuthorKind: authorkind.Hive, Labels: []string{awaiting}, Bucket: workBucketClaimed, ClaimKind: string(claims.KindAgent), PRStarted: true}, stagelabels.PRInProgress, ""},
 		{"covered untriaged issue is 040", IssueStageInput{AuthorKind: authorkind.Hive, Bucket: workBucketClaimedByPR, Claim: &IssueClaimContext{PRNumber: 5}}, stagelabels.CoveredByPR, ""},
 		{"parked untriaged issue is 045", IssueStageInput{AuthorKind: authorkind.Hive, Labels: []string{awaiting, "needs-human"}}, stagelabels.IssueNeedsDecision, ""},
-		{"held untriaged issue is Open · on hold", IssueStageInput{AuthorKind: authorkind.Hive, Held: true, Labels: []string{"hold"}}, stagelabels.Excluded, ""},
+		{"held untriaged issue is Open · hold", IssueStageInput{AuthorKind: authorkind.Hive, Held: true, Labels: []string{"hold"}}, stagelabels.Excluded, ""},
 		{"likely-done untriaged issue leaves the pipeline", IssueStageInput{AuthorKind: authorkind.Hive, Labels: []string{LikelyDoneLabel}}, stagelabels.None, ""},
 	}
 	for _, tc := range cases {
@@ -712,7 +712,7 @@ func TestSyncIssueStageLabels_NeedsHumanClearsStaleDecisionStage(t *testing.T) {
 // hivecommons/hive#13012: #9846 wore stage/045-needs-decision beside `hold`
 // + `needs-human`. The held issue is walked from the Hold list, the 045
 // label comes off, the store record is forgotten (so the dashboard reads
-// Open · on hold), and no stage label is added. A held issue with no stage
+// Open · hold), and no stage label is added. A held issue with no stage
 // label costs no write; a hive-pause/<id> hold reaches the classifier
 // through the Hold list.
 func TestSyncIssueStageLabels_HeldIssueLeaves045(t *testing.T) {

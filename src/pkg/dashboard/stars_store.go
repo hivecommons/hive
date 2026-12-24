@@ -33,6 +33,16 @@ type starStore struct {
 	path   string
 	loaded bool
 	items  map[string][]string
+	// roles is the role the request path last established for each starring
+	// user (priority_items.go); it decides whose stars reorder the hive's
+	// work when the access list does not name the user.
+	rolesLoaded bool
+	roles       map[string]starRoleSeen
+	// inherited is the last stage-tracker build's index of the reasons a pull
+	// request takes from the open issues it closes, keyed by
+	// github.PriorityItemKey (priority_items.go). It is replaced whole and
+	// never changed after it is stored.
+	inherited map[string][]string
 }
 
 func newStarStore(path string) *starStore {

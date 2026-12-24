@@ -93,6 +93,13 @@ type Sweeper struct {
 	// AutoMergeLabel is the label that releases a pull request
 	// (governor.labels.automerge). Empty merges nothing.
 	AutoMergeLabel string
+	// Verdict resolves the recorded review verdict for a change request head
+	// (review-verdicts.json through cmd/hive's resolver). It is the evidence
+	// the queue pass (QueueApproved) needs to apply the automerge label
+	// itself on a forge where no DCO bot or queue action does; nil keeps the
+	// pass off, so a forge whose wiring reads no verdicts (GitLab) admits
+	// nothing and keeps its human-driven queue.
+	Verdict func(repo string, number int, head string) (QueueVerdict, bool)
 	// BlockingLabels keep a pull request from merging (hold, the sentinel
 	// label, the exempt labels).
 	BlockingLabels []string
@@ -123,6 +130,24 @@ type Sweeper struct {
 	// before it comments on and closes an issue (writeback.KindIssueClose).
 	// Nil allows, as a nil *writeback.Gate does; cmd/hive always sets it.
 	Gate func(repo string, item writeback.Item, kind writeback.Kind, preview string) writeback.Decision
+	// ApprovedVerdict reports whether the hive's recorded review aggregate
+	// for repo#number (claim form, owner/name) approves headSHA — the same
+	// verdict the GitHub merge-eligibility gate reads
+	// (review.Artifact.HasAggregateApproval). Nil disables the
+	// queue-admission pass.
+	ApprovedVerdict func(repo string, number int, headSHA string) bool
+	// AdmitClient returns the queue identity's client for repo: a second
+	// forge identity, a non-author write user, that applies the admission
+	// labels (hivecommons/hive#25939). The automerge sweep releases a merge
+	// only on a label added by someone other than the author, and the hive's
+	// own REST identity authors the PRs its relays open, so the pass cannot
+	// run as it. Nil disables the pass.
+	AdmitClient func(repo string) (AdmitAPI, error)
+	// DCOLabel is the hive's own DCO label the pass applies beside the
+	// automerge label, so the hive's DCO reading (stagelabels.DCOFromLabels)
+	// stops reading "unknown" on a forge where no DCO bot applies it. Empty
+	// applies the automerge label alone.
+	DCOLabel string
 	// ForgeName names the forge in the comment posted on a closed issue
 	// ("Forgejo", "GitLab"). Empty is "Forgejo".
 	ForgeName string
@@ -533,7 +558,7 @@ func (s *Sweeper) closeOne(ctx context.Context, api forge.SweepAPI, repo, self s
 		CreatedAt:    facts.CreatedAt,
 		HiveAuthored: self != "" && strings.EqualFold(facts.Author, self),
 	}
-	if d := s.allowed(repo, item, fmt.Sprintf("close issue named by merged #%d", pr)); !d.Allowed {
+	if d := s.allowed(repo, item, writeback.KindIssueClose, fmt.Sprintf("close issue named by merged #%d", pr)); !d.Allowed {
 		return skip("writeback:" + nonEmpty(d.Reason, "refused"))
 	}
 	marker := fmt.Sprintf(closeMarkerFormat, pr)
@@ -572,11 +597,11 @@ func (s *Sweeper) closeOne(ctx context.Context, api forge.SweepAPI, repo, self s
 	return s.close(ctx, api, o)
 }
 
-func (s *Sweeper) allowed(repo string, item writeback.Item, preview string) writeback.Decision {
+func (s *Sweeper) allowed(repo string, item writeback.Item, kind writeback.Kind, preview string) writeback.Decision {
 	if s.Gate == nil {
 		return writeback.Decision{Allowed: true, Reason: writeback.ReasonNoGate}
 	}
-	return s.Gate(repo, item, writeback.KindIssueClose, preview)
+	return s.Gate(repo, item, kind, preview)
 }
 
 func (s *Sweeper) close(ctx context.Context, api forge.SweepAPI, o CloseOutcome) CloseOutcome {

@@ -194,8 +194,12 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		c.promotionHandBack(displayRepo, owner, repo, number, evaluatedHeadSHA, autoMergeReasonPromotionBehindTarget)
 		return reject(autoMergeReasonPromotionBehindTarget)
 	}
-	if (strings.EqualFold(pr.GetMergeableState(), "behind") || c.nativeQueueRejectedHeadBehind(ctx, owner+"/"+repo, pr)) && !serialized && !queueSkipsBase() && !c.requireCurrentBaseFor(owner+"/"+repo) && !integrationCombinedBaseProvided(ctx) {
-		if !branchUpdateAllowed {
+	// On a base GitHub requires up-to-date branches for, the head is not
+	// updated here: strictBaseBehind puts the repository under the
+	// current-base gate below, which updates it only once it is green and
+	// approved, one head per base at a time (hivecommons/hive#26219).
+	if (strings.EqualFold(pr.GetMergeableState(), "behind") || c.nativeQueueRejectedHeadBehind(ctx, owner+"/"+repo, pr)) && !serialized && !queueSkipsBase() && !c.requireCurrentBaseFor(owner+"/"+repo) && !integrationCombinedBaseProvided(ctx) && !c.strictBaseBehind(owner, repo, pr) {
+		if !branchUpdateAllowed || !branchUpdateBudgetFrom(ctx).allows() {
 			// Keep the cause: still behind, retried next tick, not CI
 			// state and not author work (hivecommons/hive#12607).
 			return AutoMergeSweepEvent{}, autoMergeReasonBehindBudgetExhausted, nil
@@ -454,6 +458,12 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		return AutoMergeSweepEvent{}, reason, err
 	}
 
+	// A base with no usable native queue may land the train's ready
+	// members as one train pull request instead (hivecommons/hive#26268).
+	if reason, err := c.tryTrainPullRequest(ctx, current); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
+
 	attempt := mergeAttempt{owner: owner, repo: repo, base: baseBranch, number: number, head: evaluatedHeadSHA, state: current.GetMergeableState(), method: method}
 	if refused := c.knownMergeRefusal(attempt); refused != "" {
 		return AutoMergeSweepEvent{}, refused, nil
@@ -473,8 +483,8 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		return effects.Result{Provenance: mergeResult.GetSHA()}, nil
 	})
 	if err != nil {
-		if reason, ok := mergeGateSkipReason(err); ok {
-			return AutoMergeSweepEvent{}, c.changeRequestGateReason(ctx, owner, repo, number, evaluatedHeadSHA, reason), nil
+		if reason, ok := c.mergeGateRefusalReason(ctx, owner, repo, number, evaluatedHeadSHA, err); ok {
+			return AutoMergeSweepEvent{}, reason, nil
 		}
 		if c.requiredChecksExpected(attempt, err) {
 			if !branchUpdateAllowed {
@@ -921,13 +931,18 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 	mergeableState := strings.ToLower(strings.TrimSpace(pr.GetMergeableState()))
 	// See trySweepSelfAuthoredPR: the queue bypass is an explicit opt-in.
 	queueSkipsBase := sync.OnceValue(func() bool { return c.nativeQueueSkipsCurrentBase(ctx, owner+"/"+repo, pr) })
-	if (mergeableState == "behind" || c.nativeQueueRejectedHeadBehind(ctx, owner+"/"+repo, pr)) && !queueSkipsBase() && !c.requireCurrentBaseFor(owner+"/"+repo) && !integrationCombinedBaseProvided(ctx) {
+	// See trySweepSelfAuthoredPR: on a base GitHub requires up-to-date
+	// branches for, the current-base gate below owns the update.
+	if (mergeableState == "behind" || c.nativeQueueRejectedHeadBehind(ctx, owner+"/"+repo, pr)) && !queueSkipsBase() && !c.requireCurrentBaseFor(owner+"/"+repo) && !integrationCombinedBaseProvided(ctx) && !c.strictBaseBehind(owner, repo, pr) {
 		headSHA := ""
 		if pr.GetHead() != nil {
 			headSHA = pr.GetHead().GetSHA()
 		}
 		if headSHA == "" {
 			return AutoMergeSweepEvent{}, "missing-head-sha", nil
+		}
+		if !branchUpdateBudgetFrom(ctx).allows() {
+			return AutoMergeSweepEvent{}, autoMergeReasonBehindBudgetExhausted, nil
 		}
 		return c.updateBranchAndSkip(ctx, displayRepo, owner, repo, number, headSHA, pr.GetBase().GetSHA(), "behind", pr)
 	}
@@ -1040,6 +1055,12 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 		return AutoMergeSweepEvent{}, reason, err
 	}
 
+	// A base with no usable native queue may land the train's ready
+	// members as one train pull request instead (hivecommons/hive#26268).
+	if reason, err := c.tryTrainPullRequest(ctx, current); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
+
 	attempt := mergeAttempt{owner: owner, repo: repo, base: baseBranch, number: number, head: headSHA, state: current.GetMergeableState(), method: method}
 	if refused := c.knownMergeRefusal(attempt); refused != "" {
 		return AutoMergeSweepEvent{}, refused, nil
@@ -1059,7 +1080,7 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 		return effects.Result{Provenance: mergeResult.GetSHA()}, nil
 	})
 	if err != nil {
-		if reason, ok := mergeGateSkipReason(err); ok {
+		if reason, ok := c.mergeGateRefusalReason(ctx, owner, repo, number, headSHA, err); ok {
 			return AutoMergeSweepEvent{}, reason, nil
 		}
 		if c.requiredChecksExpected(attempt, err) {
@@ -1211,8 +1232,16 @@ func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, re
 		c.debug("automerge update-branch not retried: GitHub refused it for this head and base", "repo", displayRepo, "pr", number, "head", headSHA, "base", baseSHA)
 		return AutoMergeSweepEvent{}, branchUpdateWorkflowRefusalReason(fork), nil
 	}
+	budget := branchUpdateBudgetFrom(ctx)
+	if !budget.allows() {
+		// The lane's budget for this repository and sweep is spent
+		// (auto_merge.branch_updates.max_per_repo_per_sweep): still behind,
+		// retried next sweep, nothing owed by the author.
+		return AutoMergeSweepEvent{}, autoMergeReasonBehindBudgetExhausted, nil
+	}
 	if err := c.executeUpdateBranchEffect(ctx, owner, repo, number, headSHA, reason); err != nil {
 		if wait := preparationWaitReason(err); wait != "" {
+			// Nothing was sent: the refresh is already claimed or waits.
 			return AutoMergeSweepEvent{}, wait, nil
 		}
 		if c.requireCurrentBaseFor(owner+"/"+repo) && hgithub.IsUpdateBranchStaleHead(err) {
@@ -1235,8 +1264,13 @@ func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, re
 		case updateBranchConflict:
 			return AutoMergeSweepEvent{}, "conflicting", nil
 		}
+		// An attempt that failed for no reason GitHub named counts, as it
+		// always did in the self-authored sweep: a base that keeps failing
+		// must not take every tick's calls.
+		budget.spend()
 		return AutoMergeSweepEvent{}, "update-branch", err
 	}
+	budget.spend()
 	c.info("automerge update-branch", "repo", displayRepo, "pr", number, "reason", reason)
 	if c.requireCurrentBaseFor(owner + "/" + repo) {
 		return AutoMergeSweepEvent{Repo: displayRepo, Number: number, HeadSHA: headSHA, BranchUpdated: true}, basePreparationReady, nil
@@ -1311,6 +1345,10 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		// The next head is the hive's merge of the base, not a clanker
 		// push (hivecommons/hive#20604).
 		c.noteHiveBranchUpdate(ctx, owner, repo, number, headSHA)
+		// A train seat held at this head survives the refresh
+		// (hivecommons/hive#26252).
+		c.noteMergeTrainSeatRefreshed(owner, repo, number, headSHA)
+		c.noteMergeTrainStackHeadPush(owner, repo, number)
 		hgithub.RecordStackRefreshHead(owner + "/" + repo)
 		// A behind, conflicting or stale head is still updated: GitHub
 		// refuses to merge it otherwise. Carry a valid approving verdict

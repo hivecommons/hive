@@ -77,6 +77,17 @@ type GovernorConfig struct {
 	// the previous cadences are saved here so release restores them exactly.
 	// See producer_hold.go.
 	ProducerHold ProducerHoldConfig `yaml:"producer_hold,omitempty" json:"producer_hold,omitzero"`
+	// DrainExemptRoles names the roles Drain mode never holds, on any path
+	// (hivecommons/hive#26131). nil means DefaultDrainExemptRoles
+	// (brainstorm); a configured list replaces the default, and an empty
+	// list exempts nothing. See Config.DrainExempt.
+	DrainExemptRoles *[]string `yaml:"drain_exempt_roles,omitempty" json:"drain_exempt_roles,omitempty"`
+	// ClankerCadenceClasses names the queue-effect classes whose Clanker-run
+	// roles follow the governor's cadence per mode (hivecommons/hive#26195).
+	// nil means DefaultClankerCadenceClasses (produces); a configured list
+	// replaces the default, and an empty list turns the gate off. See
+	// Config.ClankerCadenceApplies.
+	ClankerCadenceClasses *[]string `yaml:"clanker_cadence_classes,omitempty" json:"clanker_cadence_classes,omitempty"`
 	// MergeGateSelfSatisfySoak is how long a PR (and its current head) must
 	// have existed before the pass may apply `lgtm`+`approved`. nil means
 	// DefaultMergeGateSelfSatisfySoak; 0 explicitly disables the pass.
@@ -538,7 +549,9 @@ type StageLabelsConfig struct {
 	Debounce string `yaml:"debounce"`
 	// ContributorGraceOnline is how long after the nudge an ONLINE
 	// contributor (relay heartbeat within presence_window) has to push a new
-	// head before the hive adopts the PR (default 2h).
+	// head before the hive adopts the PR (default 2h). It also bounds how long
+	// one worker's "nothing to change" report withholds a pull request that
+	// still needs work, and how long an agent's deferral stands.
 	ContributorGraceOnline string `yaml:"contributor_grace_online,omitempty"`
 	// ContributorGraceOffline is the same grace for an offline or external
 	// author who only got the GitHub comment (default 15m): an online
@@ -582,9 +595,26 @@ type StageLabelsConfig struct {
 	// "missing sign-off returns the PR to its author" rule
 	// (hivecommons/hive#12542).
 	DCO StageDCOConfig `yaml:"dco"`
+	// CoveredKeepOpen opts this hive into keeping an open issue at
+	// stage/040-covered-by-pr after every covering PR merged, instead of
+	// restaging it per its remaining ask (hivecommons/hive#25910). A hive
+	// that deliberately parks finished RFCs at 040 sets this; the per-issue
+	// `hive/keep-open` label is the same opt-out one issue at a time. nil
+	// (the default) restages: an issue whose covering PRs are all merged
+	// leaves 040 on the next pass, to 045-needs-decision when its remainder
+	// is a person's decision or 010-actionable when it is agent work. The
+	// restage never closes an issue.
+	CoveredKeepOpen *bool `yaml:"covered_keep_open,omitempty"`
 	// Engine configures the central stage engine (ADR-0025,
 	// hivecommons/hive#12999) every stage write goes through.
 	Engine StageEngineConfig `yaml:"engine"`
+}
+
+// KeepsCoveredOpen reports whether governor.labels.stage.covered_keep_open
+// is set: this hive keeps merged-cover issues resting at 040 instead of
+// restaging them (hivecommons/hive#25910).
+func (s StageLabelsConfig) KeepsCoveredOpen() bool {
+	return s.CoveredKeepOpen != nil && *s.CoveredKeepOpen
 }
 
 // StageEngineConfig is governor.labels.stage.engine (ADR-0025).

@@ -55,6 +55,13 @@ type Outcome struct {
 	// stage. Non-stage labels (role, author kind, stalled, DCO, merge
 	// method, model labels) were still written.
 	Debounced bool
+	// ParkKept is set when the fresh read of an issue carried
+	// stage/045-needs-decision, the caller's hint did not, and the caller
+	// wanted another stage in its place: the issue was parked on a person
+	// after the caller read it, so nothing was written and the label stays
+	// (hivecommons/hive#26577). Stage is then IssueNeedsDecision, the
+	// stage the issue was left wearing; Wanted is the stage asked for.
+	ParkKept bool
 }
 
 // Changed reports whether any label was written.
@@ -70,6 +77,11 @@ func (o Outcome) Changed() bool { return len(o.Added)+len(o.Removed) > 0 }
 // want.Stage is clamped to the stages the Table allows on k (Stage.For), so
 // a PR-only stage never lands on an issue and vice versa; Outcome.Clamped
 // reports when that happened.
+//
+// One write is refused: when k is IssueItem, the fresh read carries
+// stage/045-needs-decision, hint does not, and want.Stage is another stage
+// (not None), the issue was parked on a person after the caller read it.
+// Nothing is written and Outcome.ParkKept is set (hivecommons/hive#26577).
 func Enforce(ctx context.Context, l Labeler, k Item, owner, repo string, number int, hint []string, want Desired) (Outcome, error) {
 	var out Outcome
 	if l == nil {
@@ -85,6 +97,15 @@ func Enforce(ctx context.Context, l Labeler, k Item, owner, repo string, number 
 		return out, err
 	}
 	out.Reread = true
+	if keepsFreshDecisionPark(k, hint, fresh, want.Stage) {
+		// The caller derived want from labels that predate the park, and
+		// on an issue the label is the only record of the park. Write
+		// nothing: the next pass reads the label and derives from it
+		// (hivecommons/hive#26577).
+		out.ParkKept = true
+		out.Stage = IssueNeedsDecision
+		return out, nil
+	}
 	out.Healed = len(StageLabels(fresh)) > 1
 	add, remove = Plan(fresh, want)
 	return applyPlan(ctx, l, owner, repo, number, add, remove, out)
@@ -151,6 +172,30 @@ func clampFor(k Item, want Stage, out Outcome) (Stage, Outcome) {
 	return out.Stage, out
 }
 
+// keepsFreshDecisionPark reports whether Enforce must drop its write because
+// an issue was parked on a person after the caller read it: fresh carries
+// stage/045-needs-decision (any spelling StageOfLabel reads as
+// IssueNeedsDecision), hint does not, and the caller wants another stage in
+// its place. A caller that wants no stage at all (None: the issue is closed
+// or leaving the pipeline) still clears the label, and a caller whose hint
+// already carried the park has seen it and decided (hivecommons/hive#26577).
+func keepsFreshDecisionPark(k Item, hint, fresh []string, want Stage) bool {
+	if k != IssueItem || want == None || want == IssueNeedsDecision {
+		return false
+	}
+	return carriesStage(fresh, IssueNeedsDecision) && !carriesStage(hint, IssueNeedsDecision)
+}
+
+// carriesStage reports whether labels holds a stage label that reads as s.
+func carriesStage(labels []string, s Stage) bool {
+	for _, l := range labels {
+		if got, ok := StageOfLabel(l); ok && got == s {
+			return true
+		}
+	}
+	return false
+}
+
 func contains(labels []string, label string) bool {
 	for _, l := range labels {
 		if strings.TrimSpace(l) == label {
@@ -162,14 +207,36 @@ func contains(labels []string, label string) bool {
 
 func applyPlan(ctx context.Context, l Labeler, owner, repo string, number int, add, remove []string, out Outcome) (Outcome, error) {
 	var firstErr error
+	stageRemoveFailed := false
 	for _, lab := range remove {
 		if err := l.RemoveLabel(ctx, owner, repo, number, lab); err != nil {
+			// A stage label we could not remove must not be joined by the
+			// derived one: that would leave the item wearing two stages.
+			// The next pass retries the removal before the add. The label
+			// is lowercased first because Plan emits a removal in the
+			// spelling it found, and IsStageLabel's prefix cut is
+			// case-sensitive; a mis-cased stray must count the same way.
+			if IsStageLabel(strings.ToLower(strings.TrimSpace(lab))) {
+				stageRemoveFailed = true
+			}
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
 		out.Removed = append(out.Removed, lab)
+	}
+	if stageRemoveFailed {
+		// Land every non-stage label (role, author kind, health, DCO,
+		// model labels) but hold the stage label back until the stray one
+		// is gone.
+		kept := add[:0]
+		for _, lab := range add {
+			if !IsStageLabel(lab) {
+				kept = append(kept, lab)
+			}
+		}
+		add = kept
 	}
 	if len(add) > 0 {
 		if err := l.AddLabels(ctx, owner, repo, number, add); err != nil {
@@ -185,7 +252,10 @@ func applyPlan(ctx context.Context, l Labeler, owner, repo string, number int, a
 
 // IsStageLabel reports whether label is an ordered pipeline stage label
 // (`stage/NNN-slug`, known or stale) as opposed to a health marker under the
-// same prefix.
+// same prefix. The prefix is case-sensitive, as the stage engine's labels
+// are; callers that match a label a person may have re-cased (Plan on
+// current labels, applyPlan on a removal that failed) lowercase it first,
+// so a mis-cased duplicate is counted and repaired the same way.
 func IsStageLabel(label string) bool {
 	rest, ok := strings.CutPrefix(label, Prefix)
 	if !ok || len(rest) <= NumberWidth || rest[NumberWidth] != '-' {

@@ -267,17 +267,42 @@ const (
 // so the popover quotes the question the lane acted on. nil artifact → a
 // lookup that never matches.
 func stageTrackerVerdictLookup(artifact *review.Artifact) func(repo string, number int, head string) (review.Aggregate, bool) {
+	return stageTrackerVerdictLookupIn(artifact, stageTrackerVerdictIndex(artifact))
+}
+
+// stageTrackerVerdictIndex is the positions of each PR number's aggregates in
+// the artifact. A tracker build asks for a verdict up to three times per PR
+// row, and Aggregate.Normalize scans the review's prose for risk terms:
+// normalizing every aggregate on every lookup made one build of a hosted
+// hive's board (about 8,000 aggregates) take around 30 seconds of CPU, and
+// every "Let hive decide" preview of a PR waited for such a build.
+func stageTrackerVerdictIndex(artifact *review.Artifact) map[int][]int {
+	if artifact == nil {
+		return nil
+	}
+	index := make(map[int][]int, len(artifact.Items))
+	for i := range artifact.Items {
+		n := artifact.Items[i].Number
+		index[n] = append(index[n], i)
+	}
+	return index
+}
+
+// stageTrackerVerdictLookupIn is stageTrackerVerdictLookup over an index the
+// caller already built; only the asked PR's aggregates are normalized.
+func stageTrackerVerdictLookupIn(artifact *review.Artifact, index map[int][]int) func(repo string, number int, head string) (review.Aggregate, bool) {
 	return func(repo string, number int, head string) (review.Aggregate, bool) {
 		if artifact == nil || number == 0 || strings.TrimSpace(head) == "" {
 			return review.Aggregate{}, false
 		}
 		var match review.Aggregate
 		var ok bool
-		for _, item := range artifact.Items {
-			item = item.Normalize()
-			if item.Number != number || !strings.EqualFold(strings.TrimSpace(item.Repo), strings.TrimSpace(repo)) || !review.SameHeadSHA(item.HeadSHA, head) {
+		for _, i := range index[number] {
+			item := artifact.Items[i]
+			if !strings.EqualFold(strings.TrimSpace(item.Repo), strings.TrimSpace(repo)) || !review.SameHeadSHA(item.HeadSHA, head) {
 				continue
 			}
+			item = item.Normalize()
 			if !ok || item.RecordedAt.After(match.RecordedAt) {
 				match, ok = item, true
 			}
@@ -295,7 +320,8 @@ func stageTrackerVerdictLookup(artifact *review.Artifact) func(repo string, numb
 // reviewer handed this PR to a person without a specific question" while
 // the review on the previous head asked a specific one.
 func stageTrackerDecisionVerdictLookup(artifact *review.Artifact) func(repo string, number int, head string, parkedOnDecision bool) (review.Aggregate, bool) {
-	atHead := stageTrackerVerdictLookup(artifact)
+	index := stageTrackerVerdictIndex(artifact)
+	atHead := stageTrackerVerdictLookupIn(artifact, index)
 	return func(repo string, number int, head string, parkedOnDecision bool) (review.Aggregate, bool) {
 		if a, ok := atHead(repo, number, head); ok {
 			return a, true
@@ -305,9 +331,13 @@ func stageTrackerDecisionVerdictLookup(artifact *review.Artifact) func(repo stri
 		}
 		var match review.Aggregate
 		var ok bool
-		for _, item := range artifact.Items {
+		for _, i := range index[number] {
+			item := artifact.Items[i]
+			if !strings.EqualFold(strings.TrimSpace(item.Repo), strings.TrimSpace(repo)) {
+				continue
+			}
 			item = item.Normalize()
-			if item.Number != number || !strings.EqualFold(strings.TrimSpace(item.Repo), strings.TrimSpace(repo)) || !item.DecisionRequested {
+			if !item.DecisionRequested {
 				continue
 			}
 			if !ok || item.RecordedAt.After(match.RecordedAt) {
@@ -370,10 +400,21 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		// person is not being asked to decide, the hive is saying what it
 		// cannot do (hivecommons/hive#15099).
 		return decisionForBlocker(it, held, bctx)
+	case it.Kind == "issue" && it.BlockedOwnerReason != "" && !it.Mirrored:
+		// An owner-action block (#26500): the blocked-on marker names a
+		// step only a person can take, so the ask keeps "Let hive decide"
+		// off and offers the person's own moves.
+		return decisionForBlockedOwner(it, held)
 	case it.Kind == "pr" && it.FiledForHelpIssue > 0 && (it.Stage == stagelabels.NeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
 		// Parked because its agent filed the issue it works on for outside
 		// help: only releasing that issue moves it (hivecommons/hive#24141).
 		return decisionForFiledForHelpPR(it, held)
+	case it.Kind == "pr" && stageTrackerReviewDecisionAnsweredHere(it):
+		// The reviewer's question was answered on this head: what is left is
+		// another trusted account's approval, which the review hold's own
+		// wait names. Asking for the decision again would re-park a question
+		// that is already answered (hivecommons/hive#25370).
+		return nil
 	case it.Kind == "pr" && (it.Stage == stagelabels.NeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
 		return decisionForPR(it, verdict, sentinelLabel, held)
 	case it.Kind == "pr" && it.Stage == stagelabels.ReadyForHumanMerge.Number() && stageTrackerSentinelHeld(it):
@@ -390,10 +431,27 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		// Nobody in the hive may claim it while its marker refuses the
 		// filer (hivecommons/hive#24141).
 		return decisionForFiledForHelp(it, held)
-	case it.Kind == "issue" && stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel):
+	case stageTrackerFinishedParent(it):
+		return decisionForFinishedParent(it, held)
+	case it.Kind == "issue" && it.issueChurnReason != "":
+		// Withheld for issue_churn: a maintainer moves it, so the row
+		// leads with the close; the churn-triaged label stays a GitHub
+		// action named in the caption (hivecommons/hive#25797).
+		return decisionForIssueChurn(it, held)
+	case it.Kind == "issue" && (stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel) || stageTrackerOwnershipReasonCode(it) == OwnershipReasonVerifiedDone):
 		// The scanner verified it complete; the hive only stopped short of
-		// closing it. The answer is Close, one click.
+		// closing it. The answer is Close, one click. The ownership pass
+		// also reads hive/already-done, hive/likely-done and a covered-by-pr
+		// label with no open PR as verified done (#26500), so its decision
+		// drives the same ask and the two ladders cannot disagree.
 		return decisionForVerifyClose(it, held)
+	case it.Kind == "issue" && it.likelyDone:
+		// The hive marked it likely done and left it without a stage on
+		// purpose (hivecommons/hive#26579): a merged PR awaits a person's
+		// confirmation, so the row the caption calls the maintainer's move
+		// carries that lead (Close, one click) instead of only the generic
+		// danger entry in the ⋯ menu.
+		return decisionForLikelyDoneIssue(it, held)
 	case it.Kind == "issue" && it.Mirrored:
 		// The issue rides its covering PR; the PR's own row (nested under
 		// the issue) carries the decision.
@@ -442,6 +500,12 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 			// (hivecommons/hive#16021).
 			return nil
 		}
+		if stageTrackerAuthorWorkOnly(it) {
+			// The only named blocker is the head's own CI: that is work for
+			// the author's push or a hive fix, never a decision the board
+			// asks for (stageTrackerAuthorWorkOnly).
+			return nil
+		}
 		return decisionForWaitingOnAuthor(it, held)
 	case stageTrackerNeedsHuman(it) || (held && stageTrackerNeedsHuman(stageTrackerWithoutHold(it))):
 		// Flagged for a person by a stage/kind pairing none of the cases
@@ -477,10 +541,28 @@ func stageTrackerHasLabel(labels []string, want string) bool {
 
 // decisionForVerifyClose is the verify-close lane's popover: the scanner
 // verified the issue complete, a guard kept the hive from closing it
-// itself (its status card says which), and Close leads, one click.
+// itself (its status card says which), and Close leads, one click. The
+// ownership pass admits the same verdict through hive/already-done,
+// hive/likely-done and hive/covered-by-pr (#26500); the label named as the
+// one to remove is whichever the row actually carries.
 func decisionForVerifyClose(it StageTrackerItem, held bool) *StageTrackerDecision {
-	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: decisionAskedByScanner, BlockerReason: "label:" + ghpkg.VerifyCloseLabel}
-	d.Question = "The scanner verified this issue complete. Close it, or remove " + ghpkg.VerifyCloseLabel + " if work remains?"
+	label := ghpkg.VerifyCloseLabel
+	askedBy := decisionAskedByScanner
+	switch {
+	case stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel):
+	case stageTrackerHasLabel(it.Labels, ownershipLabelAlreadyDone):
+		label, askedBy = ownershipLabelAlreadyDone, decisionAskedByHiveAgent
+	case stageTrackerHasLabel(it.Labels, ownershipLabelCoveredByPR):
+		label, askedBy = ownershipLabelCoveredByPR, decisionAskedByHiveAgent
+	case stageTrackerHasLabel(it.Labels, ownershipLabelLikelyDone):
+		label, askedBy = ownershipLabelLikelyDone, decisionAskedByHiveAgent
+	}
+	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: askedBy, BlockerReason: "label:" + label}
+	question := "The hive verified this issue is done but could not close it."
+	if label == ghpkg.VerifyCloseLabel {
+		question = "The scanner verified this issue complete."
+	}
+	d.Question = question + " Close it, or remove " + label + " if work remains?"
 	d.Blocker = "The hive did not close it on its own; the reason is in the issue's status card. No agent picks it up while it waits here."
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
@@ -493,6 +575,25 @@ func decisionForVerifyClose(it StageTrackerItem, held bool) *StageTrackerDecisio
 		decisionOption(decisionActionDirection, "Send back", true, ""),
 		decisionHoldOption(held),
 	}
+	return d
+}
+
+// decisionForIssueChurn is the popover of an actionable issue the contributor
+// queue withholds for issue_churn (hivecommons/hive#25797). Several PRs
+// already merged or closed on it, so the answer is a person's: close it when
+// it is done (the lead, one click), or add the churn-triaged label on GitHub
+// to hand it back to agents.
+func decisionForIssueChurn(it StageTrackerItem, held bool) *StageTrackerDecision {
+	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: decisionAskedByLane, BlockerReason: "issue_churn"}
+	d.Question = "Several PRs already merged or closed on this issue. Is it finished? Close it, or add " + churnTriagedMarker + " to give it back to agents."
+	d.Blocker = "The hive withholds it from agents until a maintainer says what is left. " + strings.TrimSpace(it.issueChurnReason) + "."
+	if held {
+		d.Blocker += " " + decisionHeldBlocker(it.Hold)
+	}
+	closeOpt := decisionOption(decisionActionCloseIssue, "Close as completed", true, "")
+	closeOpt.Lead = true
+	closeOpt.Consequence = "Closes this issue as completed, attributed to you"
+	d.Options = []StageTrackerDecisionOption{closeOpt, decisionHoldOption(held)}
 	return d
 }
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
 	"os"
@@ -23,7 +22,7 @@ import (
 // per-tick bodies are captured, not run, so a test drives them directly.
 type bootDashboardAPIFake struct {
 	deps bootDashboardAPIDeps
-	log  bytes.Buffer
+	log  bootLogSink
 
 	registeredOn *dashboard.Server
 	registered   *dashboard.Dependencies

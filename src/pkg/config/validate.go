@@ -48,6 +48,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := ValidateHiveDescription(c.Project.Description); err != nil {
 		return err
 	}
+	if err := ValidateSpokeCharter(c.Project.Charter); err != nil {
+		return err
+	}
 	if err := validateWorkflowBindings(c.Project.WorkflowBindings); err != nil {
 		return err
 	}
@@ -114,6 +117,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return fmt.Errorf("ioscan.classifier.fail_mode: %q is not \"open\" or \"closed\"", c.Ioscan.Classifier.FailMode)
 	}
 	if err := c.Ioscan.Classifier.ValidateCLI(); err != nil {
+		return err
+	}
+	if err := ValidateTrajectoryReviewer(c.Governor.Trajectory); err != nil {
 		return err
 	}
 	if d := c.Ioscan.SourceMemoryDays; d != nil && *d < 0 {
@@ -229,10 +235,16 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.validateAdvisorLane(); err != nil {
 		return err
 	}
+	if err := c.Tokens.ValidateSource(); err != nil {
+		return err
+	}
 	if err := c.Hub.ValidateNPS(); err != nil {
 		return err
 	}
 	if err := c.Hub.ValidateReworkAcceptWindow(); err != nil {
+		return err
+	}
+	if err := c.Hub.ValidatePriorityItems(); err != nil {
 		return err
 	}
 	if err := c.Meetings.Validate(); err != nil {
@@ -353,13 +365,25 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.AutoMerge.PRGate.Validate(); err != nil {
 		return err
 	}
+	if err := c.AutoMerge.PROverlap.Validate(); err != nil {
+		return err
+	}
 	if err := c.AutoMerge.ValidateQueueAwareBaseSync(); err != nil {
+		return err
+	}
+	if err := c.AutoMerge.MergeTrain.Validate(); err != nil {
+		return err
+	}
+	if err := c.AutoMerge.TrainPullRequest.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.ContributorLane.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.CIAwareness.Validate(); err != nil {
+		return err
+	}
+	if err := c.AutoMerge.CIRerun.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.ContributorTier.Validate(); err != nil {
@@ -523,6 +547,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		if err := validateModePolicies(modeName, mode.Policies); err != nil {
 			return err
 		}
+	}
+	if err := validateClankerCadenceClasses(c.Governor.ClankerCadenceClasses); err != nil {
+		return err
 	}
 	for agentName, ac := range c.Agents {
 		if !ValidateQueueEffect(ac.QueueEffect) {

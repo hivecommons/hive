@@ -65,6 +65,12 @@ const (
 	withheldReasonFailureCooldown = "failure_cooldown"
 	// withheldReasonInFlight: a contributor is working the issue right now.
 	withheldReasonInFlight = "in_flight"
+	// withheldReasonOwnerWorking: an author-owned rework item whose owner has
+	// its own live clanker on it. The shared lane withholds it rather than
+	// dropping it silently, so the board keeps saying who is working it
+	// (measured live, 2026-12-21). The value stays in the snake_case wire
+	// vocabulary the other reason codes use.
+	withheldReasonOwnerWorking = "owner_working"
 	// withheldReasonContributorFilter: the hub's title / author / label
 	// contributor filters rejected the candidate.
 	withheldReasonContributorFilter = "contributor_filter"
@@ -84,14 +90,93 @@ const (
 	// head re-enters only when ReviewIncomplete is true (a partially collected
 	// aggregate still owes perspectives) or its head moves.
 	withheldReasonReviewSettled = "review_settled"
+	// The reviewer lane's other withholds (reviewerLaneAdmission,
+	// hivecommons/hive#25950). Each names a head a reviewer could review in
+	// full and never be credited for, so the lane neither offers nor counts
+	// it.
+	//
+	// withheldReasonReviewStage: the stage engine has the PR in a stage that
+	// does not wait on a reviewer (070 fixing, 071 needs-author, 072
+	// returned-to-contributor, 085 needs-decision). It re-enters when the
+	// engine moves it back to a review stage.
+	withheldReasonReviewStage = "review_stage"
+	// withheldReasonReviewRedCI: a gating check on the head failed, which the
+	// verdict route refuses as red_ci. It re-enters at the next green head.
+	withheldReasonReviewRedCI = "review_red_ci"
+	// withheldReasonReviewOwnPR: the caller authored the PR and is not a hive
+	// owner, which the verdict route refuses as author_self_review. Withheld
+	// from that caller only.
+	withheldReasonReviewOwnPR = "review_own_pr"
+	// withheldReasonReviewNotGranted: the caller's review.external_verdicts
+	// grant does not cover the PR's repository, which the verdict route
+	// refuses as unauthorized. Withheld from that caller only.
+	withheldReasonReviewNotGranted = "review_not_granted"
+	// The fix lanes' nothing-to-push withholds (clanker_lane_no_work.go,
+	// hivecommons/hive#25979). Each names a pull request head a fixer already
+	// took and found nothing to push on; the lane neither offers nor hides it
+	// until the head moves.
+	//
+	// withheldReasonPRSuperseded: a fixer reported the head as superseded by
+	// a merged pull request. The hive verified the report and either asked
+	// the owner or left the pull request to whoever holds it (a verified
+	// report on the hive's own pull request closes it, and it leaves the
+	// lane).
+	withheldReasonPRSuperseded = "pr_superseded"
+	// withheldReasonPRNoWorkNeeded: a fixer reported that the pull request
+	// needs no change at this head.
+	withheldReasonPRNoWorkNeeded = "pr_no_work_needed"
+
+	// The four standing-label refusals below were the silent half of the
+	// 2026-12-21 "board says actionable, lane says nothing" disagreement: an
+	// actionable issue wearing one of these labels is not work a contributor
+	// may take, but the lane's role-band matcher dropped it before the
+	// admission ladder ran, so it appeared in neither `items` nor `withheld`.
+	// They are named codes rather than one generic bucket so the operator (and
+	// the dashboard) can read the actual reason on the row.
+	//
+	// withheldReasonRoleMismatch: the issue is actionable but outside the asking
+	// role's band. The value is the filtered-map key the dispatcher counts the
+	// same refusal under.
+	withheldReasonRoleMismatch = filterRoleMismatch
+	// withheldReasonBlocked: the issue wears the `blocked` workflow label.
+	withheldReasonBlocked = "blocked"
+	// withheldReasonNeedsHuman: the issue waits on a person (`needs-human`).
+	withheldReasonNeedsHuman = "needs_human"
+	// withheldReasonMetaTracker: the issue is a standing tracker
+	// (`meta-tracker`); its children carry the work.
+	withheldReasonMetaTracker = "meta_tracker"
+	// withheldReasonPartiallyAddressed: the hive marked the issue
+	// partially-addressed, so the remainder is a person's decision.
+	withheldReasonPartiallyAddressed = "partially_addressed"
+	// withheldReasonSettledAfterPush: the item was released after a push and
+	// its head has not moved, so CI/review own it until the settle window
+	// lapses. It is named rather than dropped so the lane stays exhaustive.
+	withheldReasonSettledAfterPush = "settled_after_push"
+	// The four accounting codes below never describe a real refusal. They
+	// exist so a raw actionable row that cannot become an item still lands in
+	// `withheld` instead of vanishing: the lane is exhaustive over the board's
+	// actionable set by construction.
+	//
+	// withheldReasonClosedRow: the board counted a row whose state is closed.
+	withheldReasonClosedRow = "closed_row"
+	// withheldReasonUnreadableRow: the row could not be decoded or carries no
+	// usable identity.
+	withheldReasonUnreadableRow = "unreadable_row"
+	// withheldReasonDuplicateRow: the same item was enumerated twice.
+	withheldReasonDuplicateRow = "duplicate_row"
+	// withheldReasonUnclassified: the ladder neither offered nor refused the
+	// candidate (an undecodable shape a future gate introduced). Counted, not
+	// dropped, so the totals still add up.
+	withheldReasonUnclassified = "unclassified"
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
 // reads in the Withheld section. Kept beside the constants so a new reason
 // cannot ship without its prose, and exported through the API so the UI never
 // has to carry a second copy of this vocabulary (the #6902 "one admission path"
-// rule applies to the WORDS as much as to the decisions).
-var withheldReasonLabels = map[string]string{
+// rule applies to the WORDS as much as to the decisions). The role-work lane's
+// own reasons come from laneWithheldReasons.
+var withheldReasonLabels = withLaneReasons(map[string]string{
 	contributorAdmissionReasonOpenPRClaim:       "An open pull request already claims this issue",
 	contributorAdmissionReasonOpenPRLinked:      "An open pull request already links this issue (claim skipped)",
 	contributorAdmissionReasonIssueClaim:        "Someone has claimed this issue; the claim expires on its own",
@@ -118,11 +203,33 @@ var withheldReasonLabels = map[string]string{
 	completionVerdictNeedsDecision:              "Waiting on a maintainer decision",
 	withheldReasonFailureCooldown:               "Failure cooldown",
 	withheldReasonInFlight:                      "Already in flight",
+	withheldReasonOwnerWorking:                  "The owner's live clanker is working it",
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
+	filterOperatorHold:                          "On hold: an operator parked it with #queue-hold, and lifting the hold is a person's decision",
 	withheldReasonReviewSettled:                 "Already reviewed: an aggregate verdict for this head is recorded, so no reviewer can claim it again",
-}
+	withheldReasonReviewStage:                   "Not in a review stage: the pull request is being fixed, was returned to its author or is parked on a decision, so it does not wait on a reviewer",
+	withheldReasonReviewRedCI:                   "A required check failed on this head: a verdict on it would be refused (red_ci), so review waits for a green head",
+	withheldReasonReviewOwnPR:                   "The reviewer authored this pull request: a verdict on its own work would be refused (author_self_review)",
+	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts). Add the repository to the grant's repos, or set repos to [\"@managed\"] so the grant follows every repository this hive manages",
+	fixingWithheldSharedCI:                      "Fixing: the red is an open shared-CI incident, which no push to this pull request can repair",
+	fixingWithheldBaseRed:                       "Fixing: the base branch's own CI is red, which no push to this pull request can repair",
+	fixingWithheldInfraGate:                     "Fixing: the red is external CI or a fork-guard check, which a maintainer answers, not a fixer",
+	fixingWithheldCINotReady:                    "Fixing: the head's checks are still running or could not be read, so there is nothing to fix yet",
+	fixingWithheldForkUnpushable:                "Fixing: the head is on a fork without maintainer edits, so the hive cannot push a fix",
+	fixingWithheldAuthorEngaged:                 "Fixing: the author is a person who is working this pull request, so the lane does not race them",
+	fixingWithheldHumanAuthor:                   "Fixing: a person opened this pull request; the hive pushes to it only after an operator adopts it",
+	fixingWithheldBotAuthor:                     "Fixing: a foreign bot opened this pull request and its next run replaces it",
+	fixingWithheldHeld:                          "Fixing: on hold, and lifting a hold is a person's decision",
+	fixingWithheldTaken:                         "Fixing: somebody holds the fix right now (a hive fix kick, a live worker, the rebase loop, or a pushed head awaiting CI and re-review)",
+	fixingWithheldNoFixableSignal:               "Fixing: the pull request is parked on a reason that names no red a fixer can act on",
+	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
+	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
+	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
+	withheldReasonAdjudicated:                   "An adjudicator already ruled on this head, so no other adjudicator is offered it until the head changes or the hive escalates it afresh",
+	withheldReasonInPodAdjudicator:              "The hive's own adjudicator was handed this pull request on its last kick; it is offered to a farm adjudicator if it is not ruled on within the hold window",
+}, func(r laneWithheldReason) string { return r.label })
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
 // falling back to the raw code so an unlabelled future reason still renders as
@@ -144,7 +251,7 @@ func withheldReasonLabel(reason string) string {
 // label_skipped and workflow_blocked are named by the label itself instead
 // (withheldLabelTag); the entries here are their fallback for a row that did
 // not record which label matched.
-var withheldReasonTags = map[string]string{
+var withheldReasonTags = withLaneReasons(map[string]string{
 	contributorAdmissionReasonOpenPRClaim:       "Open PR covers it",
 	contributorAdmissionReasonOpenPRLinked:      "Open PR covers it",
 	contributorAdmissionReasonIssueClaim:        "Claimed by someone",
@@ -171,16 +278,38 @@ var withheldReasonTags = map[string]string{
 	completionVerdictNeedsDecision:              "Needs a decision",
 	withheldReasonFailureCooldown:               "Failed recently",
 	withheldReasonInFlight:                      "Agent working",
+	withheldReasonOwnerWorking:                  "Owner's clanker working",
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
 	withheldReasonLiveGate:                      "Live check refused",
+	filterOperatorHold:                          "On hold",
 	withheldReasonReviewSettled:                 "Reviewed",
+	withheldReasonReviewStage:                   "Not in review",
+	withheldReasonReviewRedCI:                   "Checks failing",
+	withheldReasonReviewOwnPR:                   "Reviewer's own PR",
+	withheldReasonReviewNotGranted:              "Repo not granted",
+	fixingWithheldSharedCI:                      "Shared CI incident",
+	fixingWithheldBaseRed:                       "Base branch red",
+	fixingWithheldInfraGate:                     "Maintainer's gate",
+	fixingWithheldCINotReady:                    "Checks not ready",
+	fixingWithheldForkUnpushable:                "Fork not pushable",
+	fixingWithheldAuthorEngaged:                 "Author working",
+	fixingWithheldHumanAuthor:                   "Human-authored",
+	fixingWithheldBotAuthor:                     "Bot's own PR",
+	fixingWithheldHeld:                          "On hold",
+	fixingWithheldTaken:                         "Fix in hand",
+	fixingWithheldNoFixableSignal:               "Nothing to fix yet",
+	withheldReasonPRSuperseded:                  "Reported superseded",
+	withheldReasonPRNoWorkNeeded:                "Nothing to push",
+	withheldReasonMergeTrainWaits:               "Merge train, not the front",
+	withheldReasonAdjudicated:                   "Already adjudicated",
+	withheldReasonInPodAdjudicator:              "In-pod adjudicator has it",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",
 	convergence.ReasonDependencyUnknown:    "Dependency unclear",
 	convergence.ReasonObserverUnavailable:  "Dependency unclear",
-}
+}, func(r laneWithheldReason) string { return r.tag })
 
 // withheldOtherTagPrefix starts the tag for a reason code this vocabulary does
 // not know ("Other: <code>"), so a future gate still renders a tag that can be
@@ -269,6 +398,9 @@ func withheldLabelTag(label string, hub config.HubConfig) string {
 // shadow-mode payload is filtered back down to exactly its historical
 // membership rather than inheriting the broader vocabulary above.
 func isConvergenceWithheldReason(reason string) bool {
+	if _, ok := laneWithheldReasons[reason]; ok {
+		return false
+	}
 	switch reason {
 	case contributorAdmissionReasonOpenPRClaim,
 		contributorAdmissionReasonOpenPRLinked,
@@ -292,7 +424,8 @@ func isConvergenceWithheldReason(reason string) bool {
 		withheldReasonInFlight,
 		withheldReasonContributorFilter,
 		withheldReasonAssignedToOther,
-		withheldReasonLiveGate:
+		withheldReasonLiveGate,
+		filterOperatorHold:
 		return false
 	}
 	// What remains is the convergence vocabulary: dependency_blocked,

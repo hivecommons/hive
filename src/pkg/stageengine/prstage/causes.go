@@ -16,7 +16,13 @@ const WorkflowApprovalCommand = "/ok-to-test"
 const (
 	CauseTestsRemoved      = "the PR removes tests, which the lane never merges unattended"
 	CauseReporterTrustHold = "the reporter-trust hold is in place"
-	CauseHumanMergePath    = "the PR touches a human-merge path (auto_merge.human_merge_paths)"
+	// CauseEntryRung is the reason recorded on a pull request no lane had an
+	// opinion about the first time a stage pass saw it: the pass places it on
+	// the ladder's entry rung (050 review pending) from the facts it already
+	// holds, rather than leaving it with no stage until a pass happens to
+	// produce a lane opinion (hivecommons/hive#25848).
+	CauseEntryRung      = "new: no lane opinion yet; placed on the entry rung by the stage-label pass"
+	CauseHumanMergePath = "the PR touches a human-merge path (auto_merge.human_merge_paths)"
 	// CauseHumanMergePathAwaitingApproval: the same refusal on a repository
 	// listed in auto_merge.human_merge_owner_approval, where a trusted
 	// merger's approval of the current head releases it.

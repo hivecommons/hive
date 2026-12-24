@@ -28,11 +28,22 @@ const (
 	// reasonIssueOpenPRPartial is 040 under a PR that references the issue
 	// without closing it (ClaimFact.Partial); ReasonIsPartialCover reads it.
 	reasonIssueOpenPRPartial = "open PR addresses part of it (references it without a closing keyword)"
+	// reasonIssueNeverMergePR prefixes the unclaimed reason of an issue
+	// whose covering candidate can never merge — a draft PR, or one
+	// carrying a never-merge marker (hivecommons/hive#25907). The PR
+	// number follows; the reason deliberately does not open with
+	// "open PR #" so ReasonCoveringPR does not read it as a cover.
+	reasonIssueNeverMergePR = "never-merge PR #"
 	// reasonIssueRemainderCovered is 040 for an issue whose workable
 	// remainder is empty: every item it tracks is delivered by an open or
 	// merged PR, so the issue waits on its items rather than offering work
 	// (hivecommons/hive#22571).
 	reasonIssueRemainderCovered = "every listed item is covered by an open or merged PR"
+	// reasonIssueOwnerDirection is 010 / 015 for an issue a standing owner
+	// direction makes work although its tracked items are all covered or a
+	// merged pull request claims it (IssueFacts.StandingDirection,
+	// hivecommons/hive#25980). ReasonIsOwnerDirection reads it.
+	reasonIssueOwnerDirection = "owner direction given: offered with the direction until a pull request opened after it covers the issue"
 	// reasonIssueDecidedHumanWork prefixes the reason of an issue whose
 	// direction a person already gave and whose remainder is held for a
 	// person (hivecommons/hive#16579).
@@ -51,6 +62,13 @@ const (
 // "addresses part of" rather than "covers".
 func ReasonIsPartialCover(reason string) bool {
 	return strings.HasPrefix(strings.TrimSpace(reason), "open PR addresses part of it")
+}
+
+// ReasonIsOwnerDirection reports whether an unclaimed issue's reason says a
+// standing owner direction is what makes it work, so presentation layers can
+// say why a tracker or an issue with a merged pull request is being offered.
+func ReasonIsOwnerDirection(reason string) bool {
+	return strings.HasPrefix(strings.TrimSpace(reason), "owner direction given")
 }
 
 // ReasonCoveringPR reads the pull request number the issue's cover reason
@@ -220,11 +238,15 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 	if is.Bucket == BucketDependencyDashboard || is.Bucket == BucketHiveAdvisory {
 		return stagelabels.Excluded, false, reasonIssueStandingMeta + string(is.Bucket)
 	}
-	if is.LikelyDone {
+	// A merged pull request awaiting confirmation takes the issue out of the
+	// pipeline, unless the owner gave a direction after that evidence on an
+	// issue nobody holds: the direction says there is work, and the
+	// unclaimed bucket below stages it.
+	if is.LikelyDone && !directionMakesWork(is) {
 		return stagelabels.None, false, reasonIssueLikelyDone
 	}
 	// A held issue is paused, not parked on a person: it shows as
-	// "Open · on hold" beside its 005-excluded stage, and hold outranks
+	// "Open · hold" beside its 005-excluded stage, and hold outranks
 	// needs-human / needs-decision / needs-spec (hivecommons/hive#13012).
 	// PR holds keep 085 (RouteHuman).
 	if is.HoldLabel != "" {
@@ -314,6 +336,17 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 		// outranks the 015 the reporter-trust bucket would derive for the
 		// same reason a covering PR does: it is a tracking state, not a
 		// gate.
+		//
+		// A standing owner direction outranks the rest
+		// (hivecommons/hive#25980): the items were covered before the owner
+		// said what to do next, so the issue is work again, at 010 (015
+		// while untriaged) with a reason that names the direction, until a
+		// pull request opened after the direction covers it. Without a
+		// direction a tracker rests exactly as before.
+		if directionMakesWork(is) && (is.RemainderCovered || is.LikelyDone) {
+			stage, reason := actionableIssueStage(is, reasonIssueOwnerDirection)
+			return stage, false, reason
+		}
 		if is.RemainderCovered {
 			return stagelabels.CoveredByPR, false, reasonIssueRemainderCovered
 		}
@@ -343,6 +376,14 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 	return stagelabels.Excluded, false, "outside the pipeline: " + string(is.Bucket)
 }
 
+// directionMakesWork reports whether a standing owner direction is what
+// stages the issue: it carries one (IssueFacts.StandingDirection) and sits
+// in an unclaimed bucket. A claimed, in-progress, covered or filtered issue
+// keeps its own bucket's rule; the direction rides along as text.
+func directionMakesWork(is *IssueFacts) bool {
+	return is.StandingDirection && (is.Bucket == BucketActionable || is.Bucket == BucketReporterTriage)
+}
+
 // coveringPRStage is the 040 derivation for an issue whose Facts name the pull
 // request that covers it. ok is false when no covering PR is named. A MERGED
 // claim never reaches here: the caller names a covering PR only for a live
@@ -351,10 +392,27 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 // not a cover). covered reports that the covering PR is itself staged at 040
 // or later, so the issue's health belongs to the PR and the reason can name
 // its stage.
+//
+// A PR that can never merge — a draft, or one carrying a never-merge marker
+// (hivecommons/hive#25907) — is not a cover however strongly it references
+// the issue: it can never deliver the work, so parking the issue at 040 under
+// it strands the row forever (no scanner is ever offered it). The issue is
+// routed back to its unclaimed stage — 010, or 015/018 where those signals
+// stand — with the PR named in the reason, and the cover returns the moment
+// the PR is marked ready and its never-merge marker comes off.
 func coveringPRStage(is *IssueFacts) (stage stagelabels.Stage, covered bool, reason string, ok bool) {
 	pr := is.CoveringPR
 	if pr == nil || pr.Number <= 0 {
 		return stagelabels.None, false, "", false
+	}
+	if is.CoveringPRNeverMerges {
+		// A live claim keeps its own stage (020/030): the never-merge PR
+		// settles the cover question, not whether someone holds the issue.
+		if is.Bucket == BucketClaimed || is.Bucket == BucketInProgress {
+			return stagelabels.None, false, "", false
+		}
+		stage, reason := unclaimedIssueStage(is, reasonIssueNeverMergePR+strconv.Itoa(pr.Number)+" references it (a draft or a never-merge marker); the issue is still workable")
+		return stage, false, reason, true
 	}
 	partial := is.Claim != nil && is.Claim.Partial
 	if s := is.CoveringPRStage; s != stagelabels.None && !s.Before(stagelabels.CoveredByPR) {

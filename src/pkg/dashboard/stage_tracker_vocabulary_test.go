@@ -20,7 +20,7 @@ func TestStageTrackerVocabularyTable(t *testing.T) {
 		column int
 		phrase string
 	}{
-		stagelabels.Excluded:               {trackerColumnOpen, "out of the pipeline"},
+		stagelabels.Excluded:               {trackerColumnOpen, "open"},
 		stagelabels.Actionable:             {trackerColumnActionable, "actionable"},
 		stagelabels.TriageNeeded:           {trackerColumnActionable, "waiting for triage"},
 		stagelabels.PossiblyExisting:       {trackerColumnActionable, "waiting for the author to confirm the gap (prior art found)"},

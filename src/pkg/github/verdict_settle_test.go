@@ -362,3 +362,47 @@ func TestClaimLedger_AuthoritativeReconcileCarriesVerdictClaimsUntilTTL(t *testi
 		t.Fatal("verdict claim past settledClaimRetention must be retired")
 	}
 }
+
+func TestVerifySettlingRef_ExplicitPartialPRDoesNotSettleIssue(t *testing.T) {
+	const repo = "hivecommons/quorum-companion"
+	const sha = "1aadf5854707dbd576cb9b67a9db410b2e91f295"
+	const wantReason = "PR #188 explicitly leaves issue #185 open"
+	merged := time.Date(2026, 12, 20, 23, 1, 20, 0, time.UTC)
+	dispatched := time.Date(2026, 12, 20, 23, 2, 0, 0, time.UTC)
+	pr := settlePRWithBase(188, "closed", true, merged, "hivecommons-hive[bot]", "main")
+	pr["base"] = map[string]any{
+		"ref": "main", "repo": map[string]any{"full_name": repo},
+	}
+	pr["html_url"] = "https://github.com/" + repo + "/pull/188"
+	pr["body"] = "Refs #185 (partial): the numbers and the accepted envelope wait on the consented real session."
+	paths := "/repos/" + repo
+	ts := settleMux(t, map[string]any{
+		paths:                                map[string]any{"default_branch": "main"},
+		paths + "/pulls/188":                 pr,
+		paths + "/compare/main...1aadf58":    map[string]any{"status": "behind"},
+		paths + "/commits/" + sha + "/pulls": []any{pr},
+		paths + "/commits/1aadf58": map[string]any{
+			"sha": sha,
+			"commit": map[string]any{"committer": map[string]any{
+				"date": "2026-12-20T23:01:19Z",
+			}},
+		},
+	})
+	c := NewClientForTest(ts.URL, "hivecommons", []string{"quorum-companion"}, verifyTestLogger())
+	for _, tc := range []struct {
+		name string
+		ref  SettlingRef
+	}{
+		{"direct PR", SettlingRef{Repo: repo, Number: 188}},
+		{"associated commit", SettlingRef{Repo: repo, SHA: "1aadf58"}},
+	} {
+		res, err := c.VerifySettlingRef(context.Background(), repo, 185, tc.ref, dispatched)
+		if err != nil {
+			t.Errorf("%s: unexpected verification error: %v", tc.name, err)
+			continue
+		}
+		if res.Settled || res.Claim.PRNumber != 0 || res.Claim.MergedPR || res.Reason != wantReason {
+			t.Errorf("%s: explicitly partial PR verified as a completed issue (settled=%t, reason=%q)", tc.name, res.Settled, res.Reason)
+		}
+	}
+}

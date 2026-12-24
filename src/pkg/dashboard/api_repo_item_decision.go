@@ -348,7 +348,7 @@ func repoItemDecisionResultWith(repoFull string, number int, itemType, decision,
 	case repoItemDecisionReleaseQueue:
 		out.Action = rowActionReleasedToQueue
 		out.Outcome = "Released to the fix queue (unclaimed): any relay, hive lane or person may pick it up."
-		out.Next = "The adoption request and any claim are cleared and the PR stays its author's; the next free lane takes the fix, or the author can push a head themselves and the queue yields it back."
+		out.Next = "The adoption request and any claim are cleared and the PR stays its author's; the next free lane takes the fix, or the author can push a head themselves and the queue yields it back. This row then says who took it and how that run ended."
 	case repoItemDecisionMergeNow:
 		out.Action = rowActionMerged
 		out.Outcome = "Merged into `" + label + "` now via hive's identity, attributed to you."
@@ -359,6 +359,55 @@ func repoItemDecisionResultWith(repoFull string, number int, itemType, decision,
 		out.Next = "Hive merges it on its next merge pass once CI is green and the head has soaked."
 	}
 	return out
+}
+
+// repoItemDirectionStatusRecorded is the response status of a direction
+// recorded on an issue that was not parked: no park lifted, so it is not
+// "unparked".
+const repoItemDirectionStatusRecorded = "direction-recorded"
+
+// handleUnparkedIssueDirection records a direction on an open issue that
+// carries no parking label (github.Client.RecordOperatorIssueDirection). The
+// caller has already authorised the request exactly as for a parked issue.
+// A direction the hive will not act on (the issue is closed, or on hold) is
+// answered 200 with status "refused" and the reason as the row result, which
+// the toast shows and the operator-action ledger books as a failure rather
+// than a no-op.
+func (s *Server) handleUnparkedIssueDirection(ctx context.Context, w http.ResponseWriter, repoFull string, number int, user, comment string) {
+	event, err := s.deps.GHClient.RecordOperatorIssueDirection(ctx, repoFull, number, user, comment)
+	var held *ghpkg.DirectionHeldError
+	switch {
+	case errors.As(err, &held):
+		s.respondIssueDirectionRefused(w, repoFull, number,
+			"the issue is on hold (`"+held.Label+"`), and a hold keeps it out of every lane",
+			"Release the hold, then give the direction again.")
+		return
+	case errors.Is(err, ghpkg.ErrDirectionIssueClosed):
+		s.respondIssueDirectionRefused(w, repoFull, number,
+			"the issue is closed, so no agent will work it",
+			"Reopen the issue, then give the direction again.")
+		return
+	case err != nil:
+		// Includes an issue parked between the two reads (ErrIssueParked):
+		// the error says so, and giving the direction again answers the
+		// park. A 5xx is a failure on the ledger, not a no-op.
+		jsonError(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	s.audit.LogRecord(user, auditRepoItemDecisionDirection, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "decision", event.Decision, "parked", "false"), "", repoFull, number)
+	result := repoItemDecisionResult(repoFull, number, rowActionTargetIssue, repoItemDecisionDirection, comment, "", ghpkg.HumanAckLabel, nil)
+	result.Outcome += " The issue was not parked, so no parking label came off; `" + ghpkg.HumanAckLabel + "` is applied."
+	result.Next = "The hive offers the issue to an agent with your direction until a pull request opened after it covers the issue; nothing is merged."
+	jsonResponse(w, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: repoItemDecisionDirection, Status: repoItemDirectionStatusRecorded, Label: ghpkg.HumanAckLabel, Result: result})
+}
+
+// respondIssueDirectionRefused answers a direction the hive did not record:
+// HTTP 200 with status "refused", like every other row action the hive
+// declines, so the person who typed it reads why.
+func (s *Server) respondIssueDirectionRefused(w http.ResponseWriter, repoFull string, number int, why, next string) {
+	jsonStatusResponse(w, http.StatusOK, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: repoItemDecisionDirection, Status: rowActionRefused,
+		Result: &RowActionResult{Action: rowActionRefused, Target: rowActionTarget(repoFull, rowActionTargetIssue, number),
+			Outcome: "Direction not recorded: " + why + ".", Next: next}})
 }
 
 // repoWritesPaused reports whether repoFull is operator-paused, with the
@@ -473,6 +522,22 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 			text = comment
 		}
 		event, err := gh.RecordOperatorIssueDecision(ctx, repoFull, number, user, text)
+		// A direction typed on an issue that is not parked is an
+		// instruction all the same: it is recorded, or refused with a
+		// reason the row shows, never answered as a no-op (#25980).
+		if errors.Is(err, ghpkg.ErrIssueNotParked) && decision == repoItemDecisionDirection {
+			s.handleUnparkedIssueDirection(ctx, w, repoFull, number, user, comment)
+			return
+		}
+		// An approval of an issue the board says needs a person, although no
+		// parking label is on it, is recorded the same way: the row offers
+		// Approve, so Approve must act.
+		if errors.Is(err, ghpkg.ErrIssueNotParked) {
+			if it, ok := s.stageTrackerItemFor(repoFull, number); ok && it.Kind == "issue" && it.Simple != nil && it.Simple.NeedsDecision {
+				s.handleUnparkedIssueDirection(ctx, w, repoFull, number, user, unparkedIssueApproval)
+				return
+			}
+		}
 		switch {
 		case errors.Is(err, ghpkg.ErrIssueNotParked):
 			jsonError(w, "issue is not waiting on a decision", http.StatusConflict)

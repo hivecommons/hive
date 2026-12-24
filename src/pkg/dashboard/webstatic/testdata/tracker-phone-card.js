@@ -76,7 +76,7 @@
     assert(!!state, 'row ' + index + ' carries the state line');
     if (state) {
       const person = state.querySelector('.ham-phone-person');
-      if (person) assert(person.getAttribute('aria-label') === 'needs a person', 'row ' + index + ' person pill is labelled "needs a person"');
+      if (person) assert(person.getAttribute('aria-label') === 'Needs human', 'row ' + index + ' person marker is labelled "Needs human"');
       const badge = state.querySelector('.ham-pill');
       if (badge) {
         badgeHits.push(hitRect(badge).height);

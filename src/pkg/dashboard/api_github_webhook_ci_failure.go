@@ -91,6 +91,14 @@ func (s *Server) reactToCIFailure(res github.WebhookEventResult) []ciFailureReac
 		case otherBot:
 			r.Route = "bot"
 		}
+		if pr.HiveAuthored && pr.Draft {
+			// Drafts stay out of the repair lane until ready, as in the
+			// sweep's ci-failing.json (hivecommons/hive#25941). Not recorded,
+			// so the ready PR's same head and check still kick.
+			r.Outcome = ciFailureDraftOutcome
+			out = append(out, r)
+			continue
+		}
 		fresh := store.Record(sig)
 		switch {
 		case !fresh:
@@ -119,6 +127,10 @@ func (s *Server) reactToCIFailure(res github.WebhookEventResult) []ciFailureReac
 // ciFailureBotResweep is the reaction outcome and activity wording for a
 // failed check on a PR another bot opened.
 const ciFailureBotResweep = "bot-authored: re-swept, no contributor fix"
+
+// ciFailureDraftOutcome is the reaction outcome for a failed check on a
+// hive-authored draft PR: no kick until the PR is ready for review.
+const ciFailureDraftOutcome = "draft"
 
 // ciFailureOtherBotAuthor reports a PR author that is another bot: a
 // dependency bot (github.IsDependencyBotAuthor) or a login review.bot_authors

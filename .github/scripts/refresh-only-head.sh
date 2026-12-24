@@ -49,7 +49,10 @@ RUNS_PER_PAGE=100
 SHA_RE='^[0-9a-f]{40}$'
 ZERO_SHA='0000000000000000000000000000000000000000'
 # Base-delta paths that always force a full run (extended regex, matched
-# against each changed path).
+# against each changed path). src/pkg/github/review_delta.go carries a copy
+# (baseDeltaRestrictedRE) so a same-patch review carry refuses the same base
+# paths this contract refuses; TestBaseDeltaRestrictedMatchesRefreshOnlyScript
+# pins the two together, so edit them as one.
 SENSITIVE='(^|/)(go\.mod|go\.sum|go\.work|go\.work\.sum|package[^/]*\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|requirements[^/]*|pyproject\.toml|poetry\.lock|Cargo\.[^/]*|\.fossa\.ya?ml|\.dockerignore)$|(^|/)[^/]*[Dd]ockerfile[^/]*$|^src/deploy/|^\.github/workflows/|^\.github/actions/|^\.github/scripts/refresh-only-head\.sh$'
 # The only base-delta paths a docs-only policy accepts (extended regex).
 DOCS_ONLY='^CHANGELOG\.md$|^changelog\.d/|\.md$|^docs/|^src/docs/'

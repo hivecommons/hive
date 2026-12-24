@@ -145,6 +145,7 @@ func TestHumanizeStageReason(t *testing.T) {
 		"check-failure":                      "CI failed",
 		"status-error":                       "CI failed",
 		"check-timed_out":                    "CI failed (timed out)",
+		"check-cancelled:rerun":              "CI re-run (cancelled check)",
 		"check-failing:lint":                 "CI failed: lint",
 		"status-failing:tests":               "CI failed: tests",
 		"ci-red":                             "CI failed",
@@ -773,7 +774,7 @@ func TestStageTrackerIssueFeedPRsAreNotIssues(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#13012: a held issue is "Open · on hold" in the tracker
+// hivecommons/hive#13012: a held issue is "Open · hold" in the tracker
 // whatever stage label or store record the hold caught it with — #9846
 // wore stage/045-needs-decision beside `hold` + `needs-human` and rendered
 // as "Needs a human decision". needs-human without a hold still parks at

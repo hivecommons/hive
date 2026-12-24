@@ -2,9 +2,13 @@ package beads
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // lockFileName is the advisory cross-process lock guarding the
@@ -20,23 +24,33 @@ const lockFileName = "beads.lock"
 // loser's snapshot silently drops the winner's bead (last-writer-wins data
 // loss in the findings ledger).
 //
-// It takes a blocking exclusive flock on beads.lock, then re-reads beads.json
-// so the in-memory map includes everything concurrent processes persisted
-// since our load. The caller applies its mutation and persists while still
-// holding the lock, then calls the returned unlock. Must be called with s.mu
-// held.
+// It takes the exclusive lock on beads.lock, waiting at most
+// filelock.DefaultWait, then re-reads beads.json so the in-memory map includes
+// everything concurrent processes persisted since our load. The caller applies
+// its mutation and persists while still holding the lock, then calls the
+// returned unlock. Must be called with s.mu held, and before the caller
+// changes anything in memory.
 //
-// Best-effort by design: if the lock file cannot be created or the filesystem
-// does not support flock, the store degrades to the old unserialized behavior
-// rather than refusing to record a finding.
-func (s *Store) lockAndRefresh() func() {
+// A lock that another holder kept for the whole wait is an error that wraps
+// filelock.ErrBusy, and the caller must return it and write nothing: a write
+// made without the lock, from a snapshot that was not refreshed, drops the
+// beads other processes persisted (hivecommons/hive#26436).
+//
+// Best-effort only where no lock can be taken: if the lock file cannot be opened
+// or flock fails for any reason other than ErrBusy (for example, the
+// filesystem does not support it), the store degrades to the old
+// unserialized behavior rather than refusing to record a finding.
+func (s *Store) lockAndRefresh() (func(), error) {
 	f, err := os.OpenFile(filepath.Join(s.dir, lockFileName), os.O_CREATE|os.O_RDWR, 0660)
 	if err != nil {
-		return func() {}
+		return func() {}, nil
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		_ = f.Close() // best-effort cleanup; degrades to unserialized behavior per the doc comment above
-		return func() {}
+	if err := filelock.LockExclusive(f, filelock.DefaultWait); err != nil {
+		_ = f.Close() // best-effort cleanup; the lock error decides what happens next
+		if errors.Is(err, filelock.ErrBusy) {
+			return nil, fmt.Errorf("bead store is locked by another process, nothing was written: %w", err)
+		}
+		return func() {}, nil // any other lock error (e.g. no flock on this filesystem): unserialized, per the doc comment above
 	}
 	s.refreshFromDisk()
 	return func() {
@@ -44,7 +58,7 @@ func (s *Store) lockAndRefresh() func() {
 		// process exit, so a crashed holder can never wedge the store.
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
-	}
+	}, nil
 }
 
 // refreshFromDisk merges beads persisted by other processes into the in-memory

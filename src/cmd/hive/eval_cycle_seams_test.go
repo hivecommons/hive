@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -510,6 +511,26 @@ func TestClassifyAdvisoryPostError(t *testing.T) {
 				t.Fatalf("classifyAdvisoryPostError(%q) = %d, want %d", tc.err, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestClassifyAdvisoryPostError_PacingRefusalIsRateLimited covers
+// hivecommons/hive#26304: a transport pacing refusal — the critical reserve
+// refusing the call, the caution window shedding it, or the discretionary
+// read budget standing down — carries neither "403" nor "rate limit" text,
+// so it fell through to the auth probe, which fired extra classification
+// round-trips while the budget was already spent. It is the same verdict as
+// a GitHub rate limit: skip the banner and let the next cycle retry.
+func TestClassifyAdvisoryPostError_PacingRefusalIsRateLimited(t *testing.T) {
+	errs := []error{
+		fmt.Errorf("searching for existing advisory digest comment on projectbluefin/common#1648: %w (caller hive:eval_cycle, 148 core calls left, critical 250, reset in 4s)", github.ErrAPIBudgetReserve),
+		fmt.Errorf("posting advisory digest to projectbluefin/common#1648: %w (class PacingNormal, queue paced, limit 1s)", github.ErrPacingShed),
+		fmt.Errorf("reading advisory issue: %w", github.ErrAPIBudgetCritical),
+	}
+	for _, err := range errs {
+		if got := classifyAdvisoryPostError(err); got != advisoryPostRateLimited {
+			t.Fatalf("classifyAdvisoryPostError(%q) = %d, want %d (rate-limited)", err, got, advisoryPostRateLimited)
+		}
 	}
 }
 

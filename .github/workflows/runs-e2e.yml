@@ -1,0 +1,106 @@
+# Runs live acceptance lane (hivecommons/hive#26091): the layer-2 runs
+# acceptance suite (src/test/runs_e2e_test.go and runs_e2e_v6_test.go) was
+# never executed by CI — no workflow, scheduled or PR-triggered, ran it, so a
+# regression in the cross-component runs paths (chat command -> run state ->
+# SSE projection) was caught only by a human running `just runs-e2e` /
+# `just runs-e2e-v6` against a live hive.
+#
+# The lane boots a throwaway hive on the ephemeral runner configured with the
+# in-tree Spek fake (no secrets, no live state; see .github/scripts/runs-e2e.sh
+# for how each piece is faked) and runs both acceptance tests against it.
+# Scheduled daily — the full run-stage flow (admit -> spec -> plan -> approve
+# -> implement) advances on the hub's 30s stage-worker cadence, so one run
+# takes several minutes. Scheduled failures file one open `ci-failure` issue
+# titled "[Runs e2e] failure ..." and comment on it on subsequent reds.
+#
+# GitHub-hosted runners only, never HIVE_RUNNER_LABELS: the lane needs sudo
+# (to create /data and install the stand-in stage CLI into /usr/local/bin).
+name: Runs e2e
+
+on:
+  schedule:
+    - cron: '7 5 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/test/runs_e2e_test.go'
+      - 'src/test/runs_e2e_v6_test.go'
+      - 'src/test/e2e_helpers_test.go'
+      - 'src/pkg/dashboard/api_runs*.go'
+      - 'src/pkg/dashboard/stage_leases.go'
+      - 'src/pkg/dashboard/spek_hub_executor*.go'
+      - 'src/pkg/dashboard/spek_interview.go'
+      - 'src/pkg/planengine/**'
+      - 'src/pkg/spektacular/**'
+      - 'src/pkg/chat/runs.go'
+      - 'Justfile'
+      - '.github/scripts/runs-e2e.sh'
+      - '.github/workflows/runs-e2e.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Build-cache isolation for the shared pool (see
+# .github/scripts/go-cache-guard.sh); harmless on GitHub-hosted runners.
+env:
+  GO_CACHE_GUARD_BUILD_CACHE: ${{ vars.HIVE_GO_BUILD_CACHE || 'job' }}
+
+jobs:
+  runs-e2e:
+    if: github.repository == 'hivecommons/hive'
+    # Always GitHub-hosted, never HIVE_RUNNER_LABELS: the lane needs sudo.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Populate the shared node-local Go tool cache under the runner pods'
+      # node-wide lock before setup-go, so parallel jobs on a cold cache (a
+      # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
+      # #10234). Never fails the job.
+      - name: Warm shared Go tool cache (serialize the cold-cache population)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: src/go.mod
+      - name: Guard shared Go cache (fall back when the runner volume is full)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+
+      - name: Runs live acceptance (throwaway hive + in-tree Spek fake)
+        run: bash .github/scripts/runs-e2e.sh
+
+      - name: Upload lane evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runs-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: runs-e2e-out/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  create-issue-on-failure:
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [runs-e2e]
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const title = `[Runs e2e] failure on ${context.sha.substring(0, 7)}`;
+            const existing = await github.rest.issues.listForRepo({owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'ci-failure', per_page: 100});
+            const dup = existing.data.find(i => i.title.startsWith('[Runs e2e]'));
+            const body = `Scheduled Runs live acceptance failed on ${context.sha}.\n\nRun: ${runUrl}\n\nCloses none; the failing surface is the runs acceptance suite (src/test runs_e2e) this lane boots a throwaway hive for. Refs hivecommons/hive#26091.`;
+            if (dup) await github.rest.issues.createComment({owner: context.repo.owner, repo: context.repo.repo, issue_number: dup.number, body});
+            else await github.rest.issues.create({owner: context.repo.owner, repo: context.repo.repo, title, body, labels: ['ci-failure','kind/bug','testing']});

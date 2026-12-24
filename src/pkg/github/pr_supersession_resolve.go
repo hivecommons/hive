@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // Self-resolution of a superseded hive-authored PR (hivecommons/hive#13799).
@@ -202,9 +203,12 @@ const supersessionEscalationMark = "**Decision needed"
 // sweep's "Decision needed" notice stands is the sweep's park, and it clears
 // with the cause instead of waiting for a maintainer to strip the label
 // (#13959 and #14090 sat at stage/085-needs-decision, verdict approved and
-// CI green, for a label whose cause had gone). A person's `needs-human`,
-// one the hive cannot attribute, or one next to no sweep notice is left
-// alone. The lane re-derives the stage from the labels on its next pass.
+// CI green, for a label whose cause had gone). The duplicate-fix escalation
+// parks through the same label pair with its own notice, so its park clears
+// here too, with its own cause (releaseDissolvedDuplicateFixPark). A
+// person's `needs-human`, one the hive cannot attribute, or one next to no
+// notice it recognises is left alone. The lane re-derives the stage from
+// the labels on its next pass.
 func (c *Client) releaseStaleSupersessionPark(ctx context.Context, prRepo, owner, repo string, pr *gh.PullRequest) (SupersessionSweepEvent, string, error) {
 	changed := false
 	if supersessionHasLabel(pr, prstage.SupersessionPendingLabel) {
@@ -223,6 +227,10 @@ func (c *Client) releaseStaleSupersessionPark(ctx context.Context, prRepo, owner
 				return SupersessionSweepEvent{}, "", err
 			}
 			changed = true
+		} else if released, err := c.releaseDissolvedDuplicateFixPark(ctx, prRepo, owner, repo, pr); err != nil {
+			return SupersessionSweepEvent{}, "", err
+		} else if released {
+			changed = true
 		}
 	}
 	if !changed {
@@ -230,6 +238,62 @@ func (c *Client) releaseStaleSupersessionPark(ctx context.Context, prRepo, owner
 	}
 	event := SupersessionSweepEvent{Repo: prRepo, Number: pr.GetNumber(), Author: safeGetLogin(pr.GetUser()), Action: SupersessionActionReleased}
 	return event, "resolved", nil
+}
+
+// releaseDissolvedDuplicateFixPark lifts the `needs-human` the duplicate-fix
+// escalation left once the pair it asked the owner to pick from has
+// dissolved (hivecommons/hive#25966). That escalation parks the later green
+// PR through parkSupersededPR — this park's own label pair — but its notice
+// carries the duplicate-fix marker rather than the supersession one, so the
+// release above never matched it and only a person could lift the label.
+// The same cause-gone rule applies: the keeper PR the notice named is no
+// longer open, the question is answered on the forge, and the hive-applied
+// label goes. A person's `needs-human`, a keeper that is still open or
+// unreadable, a notice of another flavour, or a write-back gate refusal
+// leaves the park standing.
+func (c *Client) releaseDissolvedDuplicateFixPark(ctx context.Context, prRepo, owner, repo string, pr *gh.PullRequest) (bool, error) {
+	notice, err := c.findDuplicateFixComment(ctx, owner, repo, pr.GetNumber())
+	if err != nil {
+		return false, err
+	}
+	if notice == nil {
+		return false, nil
+	}
+	keeper := duplicateFixEscalationKeeper(notice.GetBody())
+	if keeper <= 0 {
+		return false, nil
+	}
+	if c.supersessionNeedsHumanByPerson(ctx, owner, repo, pr) {
+		return false, nil
+	}
+	dissolved, err := c.duplicateFixKeeperDissolved(ctx, owner, repo, keeper)
+	if err != nil || !dissolved {
+		return false, err
+	}
+	if d := c.WritebackGate().Allowed(prRepo, c.sentinelWritebackItem(pr), writeback.KindDuplicateFixNotice); !d.Allowed {
+		return false, nil
+	}
+	if err := c.RemoveLabel(ctx, prRepo, pr.GetNumber(), issueNeedsHumanLabel); err != nil { // writeback:gated
+		return false, fmt.Errorf("releasing needs-human on duplicate-fix-parked PR %s#%d: %w", prRepo, pr.GetNumber(), err)
+	}
+	return true, nil
+}
+
+// duplicateFixKeeperDissolved reports whether the keeper PR the escalation
+// named is no longer open (closed, merged or gone): the pair the owner was
+// asked to pick from no longer exists. A read that fails answers false and
+// surfaces the error — a transient failure must not lift a park that asks a
+// person to decide — while a keeper that no longer resolves (404) counts as
+// dissolved.
+func (c *Client) duplicateFixKeeperDissolved(ctx context.Context, owner, repo string, keeper int) (bool, error) {
+	kp, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:supersession_resolve"), owner, repo, keeper)
+	if err != nil {
+		if githubStatusError(err, http.StatusNotFound) {
+			return true, nil
+		}
+		return false, err
+	}
+	return kp == nil || !strings.EqualFold(kp.GetState(), "open"), nil
 }
 
 // prHeadBehindBase is how many base commits the PR head lacks; 0 means the

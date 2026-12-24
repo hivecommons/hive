@@ -107,9 +107,11 @@ Bash(grubby:*), Bash(bootctl:*), Bash(efibootmgr:*)
 ```
 
 (`src/crux/agent/manager_pause.go:176-182`, shell mirror at
-`config/backends.conf:86`, parity enforced by
-`src/crux/agent/host_state_deny_test.go:88-95` `TestShellAndGoDenyListsAgree`,
-which sources `config/backends.conf` and diffs the two lists byte-for-byte).
+`config/backends.conf:86`. A byte-for-byte parity test —
+`TestShellAndGoDenyListsAgree`, which sourced `config/backends.conf` and
+diffed the two lists — was dropped from the crux module along with the
+hive-tree files it read (hivecommons/crux#240), so the two spellings are now
+kept in sync by hand: a change to one must be mirrored in the other.)
 
 Applied on both launch paths: relay (`config/backends.conf:88-100`
 `claude_family_perm_flag`) and hub-pod (`src/crux/agent/manager_launch.go:865`, `base +

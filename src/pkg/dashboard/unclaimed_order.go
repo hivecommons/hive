@@ -51,21 +51,69 @@ type unclaimedRank struct {
 	// PriorityTier is the actionable-issue tier (0 highest) for an issue, and
 	// prPriorityTier for a PR.
 	PriorityTier int
+	// PriorityLabel is true when the row carries one of the repo's priority
+	// labels (github.IssueHasPriorityLabel — priority/*, triage/accepted,
+	// kind/bug, ..., the same set and the same match the tier reads, so the
+	// two can never disagree on a hive whose governor.labels.priority
+	// replaces it). It
+	// ranks a labelled row ahead of an unlabelled one of
+	// the same author class and age, whoever wrote it: for an issue the tier
+	// already promotes a human-author label into tier 0, but our own
+	// relay-authored work never leaves tier 3, and an operator's priority
+	// label on it must still win.
+	PriorityLabel bool
 	// PriorityRank is the mapped priority label's index inside tier 0; 0 for
 	// every item that carries no priority label.
 	PriorityRank int
+	// BaseOnly is true for PR rework whose only problem is its base (a
+	// conflict or needs-rebase with no failing check and no changes
+	// requested). Inside one priority class it is offered after everything
+	// else, so a worker is not spent on a rebase the next sibling merge
+	// undoes (contribute.rework_base_only_last, hivecommons/hive#26253). No
+	// issue carries it.
+	BaseOnly bool
 	// AgeMinutes is how long the work has been outstanding.
 	AgeMinutes int
 }
 
 // issueUnclaimedRank reuses the repository's one actionable-issue ranking.
+// It is the ONE encoding of the tier-0 proxy — a rank in tier 0 is a
+// human-filed issue carrying a priority label, so the JSON priority_label
+// field is derived from the tier here and nowhere else: every lane item
+// builds its priority keys through this function (or through
+// trackerUnclaimedRank / prUnclaimedRank below), so the ladder behind
+// actionableIssueRankTier and the JSON field cannot drift apart.
 func issueUnclaimedRank(r github.ActionableIssueRank) unclaimedRank {
 	return unclaimedRank{
-		EndUser:      r.EndUser,
-		PriorityTier: r.Tier,
-		PriorityRank: r.PriorityRank,
-		AgeMinutes:   r.AgeMinutes,
+		EndUser:       r.EndUser,
+		PriorityTier:  r.Tier,
+		PriorityLabel: r.Tier == 0,
+		PriorityRank:  r.PriorityRank,
+		AgeMinutes:    r.AgeMinutes,
 	}
+}
+
+// trackerUnclaimedRank ranks one board row (a stage-070 fixing PR or a
+// claimed-stage issue the scanner may take back) by the SAME classification
+// the repository already applies to issues (github.ActionableIssueRankOf):
+// an end-user row leads, a human — an external contributor — outranks our own
+// hive and relay authors, and the repo's priority labels mark a row as
+// labelled. Age breaks ties, oldest first. It is the lane's half of "what
+// matters, not what is newest": a relay-authored row can never be offered
+// ahead of an external contributor's row of the same age class.
+func trackerUnclaimedRank(it StageTrackerItem, ageMinutes int) unclaimedRank {
+	r := github.ActionableIssueRankOf(github.Issue{
+		EndUser:       it.EndUserIssue,
+		AuthorIsHuman: it.AuthorKind == authorKindHuman,
+		Labels:        it.Labels,
+		AgeMinutes:    ageMinutes,
+	})
+	rank := issueUnclaimedRank(r)
+	// The board row's own labels answer the membership question through the
+	// repo's one predicate, so a relay-authored row whose operator added a
+	// priority label ranks as labelled even though its tier never leaves 3.
+	rank.PriorityLabel = rank.PriorityLabel || github.IssueHasPriorityLabel(it.Labels)
+	return rank
 }
 
 // prUnclaimedRank is a queued PR's rank: no end-user author, the lowest issue
@@ -75,7 +123,8 @@ func prUnclaimedRank(it fixqueue.Item, now time.Time) unclaimedRank {
 }
 
 // unclaimedLess reports whether a is offered before b: end-user first, then
-// priority tier, then the priority label, then the older item.
+// priority tier, then the priority label, then rework with a defect of its own
+// before base-only rework, then the older item.
 func unclaimedLess(a, b unclaimedRank) bool {
 	if a.EndUser != b.EndUser {
 		return a.EndUser
@@ -83,8 +132,14 @@ func unclaimedLess(a, b unclaimedRank) bool {
 	if a.PriorityTier != b.PriorityTier {
 		return a.PriorityTier < b.PriorityTier
 	}
+	if a.PriorityLabel != b.PriorityLabel {
+		return a.PriorityLabel
+	}
 	if a.PriorityRank != b.PriorityRank {
 		return a.PriorityRank < b.PriorityRank
+	}
+	if a.BaseOnly != b.BaseOnly {
+		return !a.BaseOnly
 	}
 	return a.AgeMinutes > b.AgeMinutes
 }
@@ -111,8 +166,8 @@ func prAgeMinutes(it fixqueue.Item, now time.Time) int {
 func sortUnclaimedItems(items []clankerRoleWorkItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
-		ra := unclaimedRank{EndUser: a.EndUser, PriorityTier: a.PriorityTier, PriorityRank: a.PriorityRank, AgeMinutes: a.AgeMinutes}
-		rb := unclaimedRank{EndUser: b.EndUser, PriorityTier: b.PriorityTier, PriorityRank: b.PriorityRank, AgeMinutes: b.AgeMinutes}
+		ra := unclaimedRank{EndUser: a.EndUser, PriorityTier: a.PriorityTier, PriorityLabel: a.PriorityLabel, PriorityRank: a.PriorityRank, BaseOnly: a.BaseOnly, AgeMinutes: a.AgeMinutes}
+		rb := unclaimedRank{EndUser: b.EndUser, PriorityTier: b.PriorityTier, PriorityLabel: b.PriorityLabel, PriorityRank: b.PriorityRank, BaseOnly: b.BaseOnly, AgeMinutes: b.AgeMinutes}
 		if unclaimedLess(ra, rb) {
 			return true
 		}

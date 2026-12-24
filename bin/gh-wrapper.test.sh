@@ -73,6 +73,16 @@ if [[ "${MOCK_GH_FAIL_ADD_LABEL:-}" = "true" ]]; then
     fi
   done
 fi
+# `gh api graphql`: the pre-create cover query (hivecommons/hive#26157). One
+# TSV row per open pull request that closes the task's issue.
+if [[ "${1:-}" = "api" && "${2:-}" = "graphql" ]]; then
+  if [[ "${MOCK_GH_COVER_FAIL:-}" = "true" ]]; then
+    echo "mock: HTTP 502" >&2
+    exit 1
+  fi
+  printf '%b' "${MOCK_GH_COVER_ROWS:-}"
+  exit 0
+fi
 if [[ "${1:-}" = "api" && "${2:-}" = "user" ]]; then
   if [[ "${MOCK_GH_FAIL_IDENTITY:-}" = "true" ]]; then
     echo "mock identity failure" >&2
@@ -979,6 +989,228 @@ if [[ "$CAPTURE_RC" -eq 0 ]] && _capture_invocation pr create >/dev/null; then
 else
   _body_fail "pr create --fill with no body flag is not refused" "rc=${CAPTURE_RC} stderr: $(cat "${CAPTURE_DIR}/stderr")"
 fi
+CAPTURE_EXTRA_ENV=()
+
+# ── One issue, one pull request: the pre-create cover check (#26157) ──
+# The same issue was worked twice and ended with two open pull requests. A
+# contributor's `gh pr create` into its task's repository is refused when an
+# OPEN pull request already closes the task's issue.
+COVER_ROW='test/repo\t81\thttps://github.com/test/repo/pull/81\tfix/other-branch\n'
+_expect_created() {
+  local desc="$1"
+  if [[ "$CAPTURE_RC" -eq 0 ]] && _capture_invocation pr create >/dev/null; then
+    echo "PASS: $desc"
+    PASSED=$((PASSED + 1))
+  else
+    _body_fail "$desc" "rc=${CAPTURE_RC} stderr: $(cat "${CAPTURE_DIR}/stderr")"
+  fi
+}
+_expect_no_cover_read() {
+  local desc="$1"
+  if _capture_invocation api graphql >/dev/null; then
+    _body_fail "$desc" "the cover query still reached gh"
+  else
+    echo "PASS: $desc"
+    PASSED=$((PASSED + 1))
+  fi
+}
+
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
+_capture_run "$CLOSES_BODY_FILE" pr create --repo test/repo --title 'Fix' -F -
+_expect_refused "pr create is refused when an open pull request already closes the task issue" \
+  issue_covered_by_open_pr pr create
+if grep -qF 'test/repo#81 https://github.com/test/repo/pull/81' "${CAPTURE_DIR}/stderr" \
+  && grep -qF "HIVE_VERDICT: no_work_needed - already covered by https://github.com/test/repo/pull/81" "${CAPTURE_DIR}/stderr"; then
+  echo "PASS: the cover refusal names the pull request and the verdict to report"
+  PASSED=$((PASSED + 1))
+else
+  _body_fail "the cover refusal names the pull request and the verdict to report" "stderr: $(cat "${CAPTURE_DIR}/stderr")"
+fi
+
+# With no --repo the create targets the clone's repository, the task's.
+_capture_run /dev/null pr create --title 'Fix' --body 'Fixes #7'
+_expect_refused "pr create with no --repo is judged by the task issue's cover" \
+  issue_covered_by_open_pr pr create
+
+# Cover in ANOTHER repository (a docs pull request that closes the issue).
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" 'MOCK_GH_COVER_ROWS=test/docs\t9\thttps://github.com/test/docs/pull/9\tfix/mine\n')
+_capture_run /dev/null pr create --repo test/repo --head fix/mine --title 'Fix' --body 'Fixes #7'
+_expect_refused "a covering pull request in another repository refuses the create, whatever its branch is called" \
+  issue_covered_by_open_pr pr create
+
+# The task's own head branch is not cover: gh answers that create itself.
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" 'MOCK_GH_COVER_ROWS=test/repo\t82\thttps://github.com/test/repo/pull/82\tfix/mine\n')
+_capture_run /dev/null pr create --repo test/repo --head me:fix/mine --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create is not refused for the task's own head branch"
+
+# Nothing closes the issue.
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create goes through when no open pull request closes the task issue"
+
+# An unreadable forge does not block the pull request.
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_FAIL=true" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create goes through when the cover read fails"
+
+# A pull request into another repository is not judged, and not even read.
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
+_capture_run /dev/null pr create --repo test/docs --title 'Docs' --body 'Refs test/repo#7'
+_expect_created "pr create into another repository is not judged by the task issue's cover"
+_expect_no_cover_read "pr create into another repository makes no cover read"
+
+# Switched off by the operator.
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=${COVER_ROW}" "HIVE_PR_COVER_CHECK=off")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "HIVE_PR_COVER_CHECK=off disables the cover check"
+_expect_no_cover_read "HIVE_PR_COVER_CHECK=off makes no cover read"
+
+# A fix-pr task pushes to an existing pull request: nothing to check.
+FIX_PR_TASK="${WORK_DIR}/fix-pr-task.json"
+printf '%s\n' '{"kind":"fix-pr","repo":"test/repo","number":7}' >"$FIX_PR_TASK"
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${FIX_PR_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "a task that is not an issue is not judged by the cover check"
+_expect_no_cover_read "a task that is not an issue makes no cover read"
+
+# No task file: nothing to check.
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${WORK_DIR}/no-such-task.json" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create with no task file is not judged by the cover check"
+CAPTURE_EXTRA_ENV=()
+
+# ── Ask the hive claim before the pull request opens (hivecommons/hive#26375) ──
+# The cover check above asks GitHub; this check asks the hive through the
+# relay's ask directory. A refusal stops the agent with no_work_needed; a
+# grant, a missing channel and an unanswered ask all let the create through.
+CLAIM_ASK_DIR="${WORK_DIR}/pr-ask"
+_start_fake_relay() {
+  local dir="$1" answer="$2"
+  # One relay at a time: a watcher left from the previous case would answer
+  # this case's ask with the previous answer.
+  _stop_fake_relays
+  rm -f "${dir}"/ask-*.json "${dir}"/ask-*.json.result
+  # A relay that answers asks: the marker file the wrapper requires, plus a
+  # short-lived watcher that answers every ask file it sees. Mode 700: the
+  # wrapper only trusts an ask directory its relay owns with no group or
+  # other bits (hivecommons/hive#26388 review). chmod rather than
+  # mkdir -m: with -p, -m reaches only the last component (SC2174).
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${dir}/relay.json"
+  (
+    for _ in $(seq 1 100); do
+      for ask in "${dir}"/ask-*.json; do
+        [[ -f "$ask" ]] || continue
+        printf '%s\n' "$answer" >"${ask}.result"
+        rm -f "$ask"
+      done
+      sleep 0.1
+    done
+  ) &
+  CLAIM_ASK_WATCHERS+=("$!")
+}
+_stop_fake_relays() {
+  local pid
+  for pid in "${CLAIM_ASK_WATCHERS[@]}"; do
+    kill "$pid" 2>/dev/null || true
+  done
+  CLAIM_ASK_WATCHERS=()
+}
+CLAIM_ASK_WATCHERS=()
+
+# A refused ask stops the create and tells the agent to report no_work_needed.
+_start_fake_relay "$CLAIM_ASK_DIR" '{"allowed":false,"reason":"this worker holds no task for the issue: the claim has lapsed or was revoked"}'
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_refused "pr create is refused when the hive refuses the claim ask" pr_open_claim_refused pr create
+if grep -qF 'HIVE_VERDICT: no_work_needed - the hive claim is not live for test/repo#7' "${CAPTURE_DIR}/stderr"; then
+  echo "PASS: the claim refusal names the verdict to report"
+  PASSED=$((PASSED + 1))
+else
+  _body_fail "the claim refusal names the verdict to report" "stderr: $(cat "${CAPTURE_DIR}/stderr")"
+fi
+
+# A granted ask lets the create through.
+_start_fake_relay "$CLAIM_ASK_DIR" '{"allowed":true,"reason":""}'
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create goes through when the hive grants the claim ask"
+
+# An ask the relay never answers fails open, with a notice, once the timeout
+# (shortened for the test) passes.
+_stop_fake_relays
+rm -rf "$CLAIM_ASK_DIR"
+mkdir -p "$CLAIM_ASK_DIR"
+chmod 700 "$CLAIM_ASK_DIR"
+printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${CLAIM_ASK_DIR}/relay.json"
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create goes through when the relay does not answer the claim ask"
+if grep -qF 'without the claim ask' "${CAPTURE_DIR}/stderr"; then
+  echo "PASS: the unanswered claim ask leaves a notice"
+  PASSED=$((PASSED + 1))
+else
+  _body_fail "the unanswered claim ask leaves a notice" "stderr: $(cat "${CAPTURE_DIR}/stderr")"
+fi
+
+# A relay without the ask channel (no marker) does not make the create wait.
+rm -rf "$CLAIM_ASK_DIR"
+mkdir -p "$CLAIM_ASK_DIR"
+chmod 700 "$CLAIM_ASK_DIR"
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create does not wait on a relay without the ask channel"
+
+# An ask directory another local user could have pre-created (the /tmp name
+# is predictable) is not a channel: the wrapper writes no ask into it and the
+# create goes through rather than trusting the marker it finds there
+# (hivecommons/hive#26388 review).
+rm -rf "$CLAIM_ASK_DIR"
+mkdir -p "$CLAIM_ASK_DIR"
+chmod 700 "$CLAIM_ASK_DIR"
+printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${CLAIM_ASK_DIR}/relay.json"
+chmod 777 "$CLAIM_ASK_DIR"
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create does not wait on a world-writable ask directory"
+if compgen -G "${CLAIM_ASK_DIR}/ask-*.json" >/dev/null; then
+  _body_fail "a world-writable ask directory is never asked" "ask files left behind"
+else
+  echo "PASS: a world-writable ask directory is never asked"
+  PASSED=$((PASSED + 1))
+fi
+
+# A symlinked ask directory is not a channel either, however plausible the
+# target looks.
+rm -rf "$CLAIM_ASK_DIR" "${CLAIM_ASK_DIR}.real"
+mkdir -p "${CLAIM_ASK_DIR}.real"
+chmod 700 "${CLAIM_ASK_DIR}.real"
+printf '%s\n' '{"pid":12345,"session":"test","at":"2026-12-23T00:00:00Z"}' >"${CLAIM_ASK_DIR}.real/relay.json"
+ln -s "${CLAIM_ASK_DIR}.real" "$CLAIM_ASK_DIR"
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK_TIMEOUT=1")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "pr create does not wait on a symlinked ask directory"
+rm -rf "$CLAIM_ASK_DIR" "${CLAIM_ASK_DIR}.real"
+
+# Switched off by the operator, and not judged for another repository or a
+# non-issue task, with no ask file left behind either way.
+_start_fake_relay "$CLAIM_ASK_DIR" '{"allowed":false,"reason":"must not be asked"}'
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}" "HIVE_PR_CLAIM_ASK=off")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "HIVE_PR_CLAIM_ASK=off disables the claim ask"
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}")
+_capture_run /dev/null pr create --repo test/docs --title 'Docs' --body 'Refs test/repo#7'
+_expect_created "pr create into another repository is not judged by the claim ask"
+if compgen -G "${CLAIM_ASK_DIR}/ask-*.json" >/dev/null; then
+  _body_fail "pr create into another repository leaves no ask file" "ask files left behind"
+else
+  echo "PASS: pr create into another repository leaves no ask file"
+  PASSED=$((PASSED + 1))
+fi
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${FIX_PR_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "HIVE_PR_ASK_DIR=${CLAIM_ASK_DIR}")
+_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+_expect_created "a task that is not an issue is not judged by the claim ask"
+_stop_fake_relays
 CAPTURE_EXTRA_ENV=()
 
 CAPTURE_EXTRA_ENV=("MOCK_GH_FAIL_ADD_LABEL=true")

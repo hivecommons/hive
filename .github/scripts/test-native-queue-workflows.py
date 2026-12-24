@@ -93,9 +93,157 @@ class NativeQueueWorkflows(unittest.TestCase):
         self.assertIn("github.event.pull_request.number", concurrency["group"])
         self.assertIs(concurrency["cancel-in-progress"], False)
 
+    def test_evidence_wait_ends_inside_the_job_timeout(self):
+        # The wait is a wall-clock budget. As 90 polls of "15s" it ran past
+        # timeout-minutes, so GitHub cancelled the job with no reason instead
+        # of the wait failing with one (#26079). Keep room for checkout, the
+        # self-test and one last poll.
+        script = (ROOT / ".github/scripts/native-queue-policy.cjs").read_text(encoding="utf-8")
+        wait = int(re.search(r"^const EVIDENCE_WAIT_MINUTES = (\d+);$", script, re.M).group(1))
+        policy = workflow("native-queue-policy.yml")["jobs"]["policy"]
+        margin_minutes = 3
+        self.assertGreater(wait, 0)
+        self.assertLessEqual(wait + margin_minutes, policy["timeout-minutes"])
+        step = next(s for s in policy["steps"]
+                    if s.get("name") == "Validate exact-head evidence (bounded wait for PR providers)")
+        body = step["with"]["script"]
+        # The script's wait is used when the trusted base has it; a base that
+        # predates it waits on the same budget, never on an attempt count.
+        self.assertIn("typeof policy.waitForEvidence === 'function'", body)
+        self.assertNotIn("attempts", body)
+        fallback = re.search(r"const fallbackWaitMs = (\d+) \* 60 \* 1000;", body)
+        self.assertEqual(int(fallback.group(1)), wait)
+        # An expired wait is a named failure, not an unhandled exception.
+        self.assertIn("isEvidenceTimeout(error)", body)
+        self.assertIn("an evidence provider did not report in time", body)
+
+    def test_reevaluate_reruns_the_policy_from_the_default_branch_only(self):
+        data = workflow("native-queue-policy-reevaluate.yml")
+        events = data.get("on", data.get(True))
+        # `status` is delivered to the default branch's workflow file only, so
+        # no PR can change what runs with actions: write.
+        self.assertEqual(events, "status")
+        self.assertEqual(data["permissions"], {})
+        self.assertIs(data["concurrency"]["cancel-in-progress"], False)
+        # Per commit and per context: a skipped run for another status on the
+        # same commit must not share the group with a queued decision.
+        self.assertIn("github.event.sha", data["concurrency"]["group"])
+        self.assertIn("github.event.context", data["concurrency"]["group"])
+        job = data["jobs"]["reevaluate"]
+        # Every commit status fires the event: all but the hive's green
+        # `verify PR contents` must skip before taking a runner.
+        self.assertEqual(job["if"],
+                         "github.event.context == 'verify PR contents' && github.event.state == 'success'")
+        self.assertEqual(job["runs-on"], "ubuntu-latest")
+        self.assertEqual(job["permissions"],
+                         {"actions": "write", "checks": "read", "contents": "read", "statuses": "read"})
+        self.assertEqual(job["env"]["HIVE_PR_GATE_CREATOR_LOGIN"], "${{ vars.HIVE_PR_GATE_CREATOR_LOGIN }}")
+        self.assertEqual(job["env"]["NATIVE_QUEUE_REEVALUATE"],
+                         "${{ vars.HIVE_NATIVE_QUEUE_REEVALUATE || 'on' }}")
+        checkout, selftest, act = job["steps"]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertNotIn("ref", checkout["with"])
+        self.assertFalse(checkout["with"]["persist-credentials"])
+        self.assertIn("native-queue-reevaluate.test.cjs", selftest["run"])
+        script = act["with"]["script"]
+        self.assertIn("native-queue-reevaluate.cjs", script)
+        # No event field is interpolated into the script.
+        self.assertNotIn("${{", script)
+        # The policy workflow itself stays read-only.
+        policy = workflow("native-queue-policy.yml")
+        self.assertTrue(all(value == "read" for value in policy["permissions"].values()))
+
+    def test_a_rate_limited_policy_run_is_named_and_marked_never_passed(self):
+        # 2026-12-22: the workflow token's API budget was spent and the policy
+        # job failed on GitHub's refusal as if it were a verdict. A refused
+        # read must wait or end as a named failure that is re-run; it can
+        # never pass the required check, because no evidence was read.
+        policy = workflow("native-queue-policy.yml")
+        steps = policy["jobs"]["policy"]["steps"]
+        gate = next(s for s in steps if s.get("name") == "Replay last verdict for cosmetic label flips")
+        replay = gate["with"]["script"]
+        # The base script can predate the handling: guarded like isHeldVerdict.
+        self.assertIn("typeof policy.isRateLimitError === 'function'", replay)
+        limited = replay[replay.index("else if (isRateLimitError(error))"):]
+        # A rate-limited replay falls through to the full wait, before the
+        # catch's last resort fails the step.
+        self.assertLess(limited.index("cosmetic = false"), limited.index("core.setFailed(error.message)"))
+        wait = next(s for s in steps if s.get("name", "").startswith("Validate exact-head evidence"))
+        self.assertEqual(wait["id"], "evidence")
+        body = wait["with"]["script"]
+        self.assertIn("typeof policy.RateLimitExhausted === 'function'", body)
+        exhausted = body[body.index("if (isRateLimitExhausted(error))"):]
+        exhausted = exhausted[:exhausted.index("throw error;")]
+        self.assertIn("core.setOutput('rate_limited', 'true')", exhausted)
+        # Named, and still a failure: never core.info/notice as a pass.
+        self.assertIn("core.setFailed(error.message)", exhausted)
+        self.assertNotIn("core.notice(", exhausted)
+        marker_condition = "failure() && steps.evidence.outputs.rate_limited == 'true'"
+        write, upload = steps[steps.index(wait) + 1:]
+        self.assertEqual(write["if"], marker_condition)
+        self.assertEqual(upload["if"], marker_condition)
+        self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
+        script = (ROOT / ".github/scripts/native-queue-reevaluate.cjs").read_text(encoding="utf-8")
+        marker = re.search(r"^const RATE_LIMIT_MARKER_ARTIFACT = '([^']+)';$", script, re.M).group(1)
+        self.assertEqual(upload["with"]["name"], marker)
+        # A later attempt that is limited again must be able to mark itself.
+        self.assertIs(upload["with"]["overwrite"], True)
+        self.assertEqual(upload["with"]["retention-days"], 1)
+        # Marking needs no token scope: the workflow stays read-only.
+        self.assertTrue(all(value == "read" for value in policy["permissions"].values()))
+
+    def test_rate_limit_sweep_reruns_the_policy_from_the_default_branch_only(self):
+        data = workflow("native-queue-policy-rate-limit-sweep.yml")
+        events = data.get("on", data.get(True))
+        # A schedule runs the default branch's workflow file only, so no PR
+        # can change what runs with actions: write. No other trigger.
+        self.assertEqual(list(events), ["schedule"])
+        self.assertEqual(len(events["schedule"]), 1)
+        self.assertEqual(data["permissions"], {})
+        self.assertIs(data["concurrency"]["cancel-in-progress"], False)
+        job = data["jobs"]["sweep"]
+        self.assertNotIn("if", job)
+        self.assertEqual(job["runs-on"], "ubuntu-latest")
+        self.assertEqual(job["permissions"], {"actions": "write", "contents": "read"})
+        self.assertEqual(job["env"]["NATIVE_QUEUE_REEVALUATE"],
+                         "${{ vars.HIVE_NATIVE_QUEUE_REEVALUATE || 'on' }}")
+        checkout, selftest, act = job["steps"]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertNotIn("ref", checkout["with"])
+        self.assertFalse(checkout["with"]["persist-credentials"])
+        self.assertIn("native-queue-reevaluate.test.cjs", selftest["run"])
+        script = act["with"]["script"]
+        self.assertIn("native-queue-reevaluate.cjs", script)
+        self.assertIn("sweep({github, context})", script)
+        self.assertNotIn("${{", script)
+
+    def test_changelog_guard_helper_comments_cannot_fail_the_required_check(self):
+        # The guard step alone decides the check. On 2026-12-22 an unguarded
+        # comment listing was refused for a rate limit and turned the required
+        # check red on PRs whose fragment was valid.
+        steps = workflow("changelog-fragment-guard.yml")["jobs"]["changelog-fragment-guard"]["steps"]
+        scripted = [s for s in steps if s.get("uses", "").startswith("actions/github-script@")]
+        self.assertEqual([s["name"] for s in scripted], ["Post or update helper comments"])
+        comments = scripted[0]
+        self.assertIs(comments["continue-on-error"], True)
+        self.assertIn("always()", comments["if"])
+        body = comments["with"]["script"]
+        self.assertIn("changelog-guard-comments.cjs", body)
+        self.assertIn("syncComments({github, context, core})", body)
+        # No API call is written inline, outside the tested script.
+        self.assertNotIn("github.rest", body)
+        self.assertNotIn("github.paginate", body)
+        self.assertNotIn("${{", body)
+        self.assertEqual(comments["env"]["SAME_REPO"],
+                         "${{ github.event.pull_request.head.repo.full_name == github.repository }}")
+        self.assertEqual(comments["env"]["GUARD_OUTCOME"], "${{ steps.guard.outcome }}")
+        # The script and its test run in CI.
+        tests = (ROOT / ".github/workflows/pr-auto-update-test.yml").read_text(encoding="utf-8")
+        self.assertIn(".github/scripts/changelog-guard-comments.test.cjs", tests)
+
     def test_cosmetic_label_flips_skip_the_evidence_wait(self):
         # Only labels matching the policy's BLOCKED_LABEL are read; any other
-        # labeled/unlabeled flip must skip the 22.5 min wait (#16945) while
+        # labeled/unlabeled flip must skip the evidence wait (#16945) while
         # the job still concludes successfully.
         steps = workflow("native-queue-policy.yml")["jobs"]["policy"]["steps"]
         gate = next(s for s in steps
@@ -121,8 +269,9 @@ class NativeQueueWorkflows(unittest.TestCase):
         script = wait["with"]["script"]
         self.assertIn("error instanceof ProviderVerdict", script)
         verdict = script[script.index("error instanceof ProviderVerdict"):]
+        # Reported before the catch's last resort, which rethrows.
         self.assertLess(verdict.index("core.setFailed(error.message)"),
-                        verdict.index("instanceof PendingEvidence"))
+                        verdict.index("throw error;"))
 
     def test_held_pr_is_a_notice_not_a_failure(self):
         # A forgotten hold on an all-green PR read as a red CI check for

@@ -14,6 +14,11 @@ project:
     - repo-two
   ai_author: your-bot-user               # Login agents author as. Leave unset on App-authenticated hives (the App bot is used). Never a maintainer's own login: Hive treats this account as itself and ignores its /hive commands.
   primary_repo: repo-one                 # Main repo for priority routing
+  # Optional: this spoke's charter — one plain-text line (max 200 chars, no
+  # markup or links) naming the kind of work it owns in a multi-spoke fleet,
+  # e.g. "OS, images, installers, and packaging". Reported to the hub on every
+  # heartbeat and shown beside the hive in the hub's fleet view (#26148).
+  # charter: OS, images, installers, and packaging
   # plain_text_agent_footer: true       # Omit emoji from agent attribution footers (default: false)
   # agent_issue_decision_policy: resolve # resolve (default) lets Hive-authored issues stay actionable for non-risk engineering choices; escalate parks every --needs-decision request
   # Optional: host-local directory holding one checkout per repo, as
@@ -213,6 +218,10 @@ project:
 #   # stay while paused; past this the task is released with no failure
 #   # booked. 0 refuses pauses. Default 3600, capped at 14400 (4 hours).
 #   pause_max_hold_s: 3600
+#   # Most contributor relay WebSockets the hub holds at once, authenticated
+#   # or still authenticating (hivecommons/hive#26297). A dial past it gets
+#   # 503. Default 50, capped at 1000.
+#   max_relay_connections: 50
 
 # GitHub App / PR policy. The #5117 self-authorization hold defaults on through
 # ACMM L5 and off at ACMM L6 (Autonomous). App-authored PRs whose only
@@ -846,6 +855,10 @@ governor:
       #                                 # or hold/do-not-merge/needs-human/hive/keep-open label → Adopt now path
       #   person_repos: [your-org/repo] # default empty; repositories where it applies to owners' agent PRs
       #   person_human_repos: []        # default empty; repositories where it applies to author/human PRs
+      # covered_keep_open: false       # default false; keep an open issue at stage/040-covered-by-pr after every
+      #                                 # covering PR merged, instead of restaging it per its remaining ask
+      #                                 # (045 for a person's decision, 010 for agent work; never closes it).
+      #                                 # An issue carrying hive/keep-open is never restaged either way (#25910)
 
   # Optional: read actionable work from Linear instead of GitHub Issues.
   # Secrets should come from env interpolation, not literal values.
@@ -956,7 +969,9 @@ governor:
     # interval_s: 300
     # model: gpt-4o-mini
     # transcript_lines: 200
-    # on_divergence: pause               # pause | alert
+    # reasoning_effort: none             # sent as reasoning_effort; omit for the endpoint default
+    # max_tokens: 0                      # reply cap; 0 = 200 with reasoning_effort none, else 1024
+    # on_divergence: pause              # pause | alert
     # exempt_agents: [outreach]
 
   # How the one-shot reviewer turns (Let hive decide's model step, grounded
@@ -1733,6 +1748,23 @@ knowledge:
 #   # HIVE_WIRE_USAGE_LEDGER. See docs/operator-reference/runtime-and-quota.md.
 #   wire_ledger:
 #     enabled: false
+#   # Where token usage is read from (#26111). current (the default) keeps
+#   # Hive's own scanners. ccusage and hybrid read the listed backends through
+#   # a pinned, bundled ccusage binary, always run with --offline. This release
+#   # validates the block only: no mode changes totals until per-backend
+#   # cutover lands (the parallel-run diff reports deltas without changing
+#   # them). Bob has no ccusage adapter. The design doc's example block
+#   # predates this release: `agy` has no focused ccusage command in 20.0.20
+#   # (it stays out of `backends` until one exists) and there is no `offline`
+#   # knob — Hive always runs ccusage with `--offline`. See
+#   # docs/design/token-metering-ccusage.md.
+#   source:
+#     mode: current            # current | ccusage | hybrid
+#     ccusage:
+#       path: /usr/local/bin/ccusage
+#       version: "20.0.20"     # the binary must report exactly this version
+#       backends: [claude, copilot, codex, goose, pi, gemini, opencode, kilo]
+#       parallel_diff: [claude, copilot]
 
 # Data directories — all persistent state
 data:

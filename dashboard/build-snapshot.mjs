@@ -10,7 +10,11 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const FETCH_TIMEOUT_MS = 10_000;
+// HIVE_SNAPSHOT_FETCH_TIMEOUT_MS is a test seam (#26014): the suite in
+// test/build-snapshot.test.js shrinks it so the abort-and-fallback path is
+// exercisable without waiting out the production 10s per fetch. Unset (or
+// non-numeric) leaves the production timeout untouched.
+const FETCH_TIMEOUT_MS = Number(process.env.HIVE_SNAPSHOT_FETCH_TIMEOUT_MS) || 10_000;
 
 const args = process.argv.slice(2);
 const modeIdx = args.indexOf('--mode');
@@ -306,6 +310,9 @@ async function main() {
     // zero/false/"" values), and render()'s own truthy checks already treat
     // that omission as "no problem" — so no extra normalization is needed
     // here for the App-install / repo-target banners to read true state.
+    // The status is the signed-in payload, and this page needs no sign-in:
+    // whether a published snapshot should carry check details (such as the
+    // file_locks error text) is a separate decision for the owner (#26437).
     var _snapStatus = ${statusRaw};
     render(_snapStatus);
 

@@ -29,6 +29,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prstatus"
@@ -681,6 +682,10 @@ type prStagePending struct {
 	want  stagelabels.Desired
 	tr    stagelabels.Transition
 	facts stageengine.Facts
+	// prevRec/hadPrev: the stage record this pass started from, before the
+	// verdict write; the nudge reads its merge-train seat from it.
+	prevRec stagelabels.Record
+	hadPrev bool
 	// mergeCommit carries the head's commit stats when the lane elected a
 	// merge commit: its note is posted only once the write landed.
 	mergeCommit *dcoStats
@@ -708,6 +713,7 @@ func (c *Engine) removeNonStageLabel(ctx context.Context, owner, repo string, nu
 // policy is off so lanes never pay for it.
 func (c *Engine) recordStage(lane, displayRepo, owner, repo string, pr *gh.PullRequest, reason string, merged bool, err error) {
 	c.observeBasePreparation(lane, owner, repo, pr, reason, merged, err)
+	c.observeMergeTrainStack(lane, owner, repo, pr, reason, merged, err)
 	policy := c.stagePolicy()
 	if !policy.Enabled || pr == nil || pr.GetNumber() <= 0 {
 		return
@@ -1169,7 +1175,7 @@ func trustedAuthorMergeWait(reason string) bool {
 	case "behind", "check-pending", "status-pending", "head-changed-since-eval", integrationEligibilityCaptured:
 		return true
 	}
-	for _, prefix := range []string{"required-check-pending:", "required-check-missing:", "pending: ", basePreparationPrefix, prstage.AutoMergeReasonNativeQueued, prstage.MergeTrainReasonPrefix} {
+	for _, prefix := range []string{"required-check-pending:", cistatus.RequiredCheckMissingPrefix, cistatus.RequiredCheckMissingUnpublishedPrefix, "pending: ", basePreparationPrefix, prstage.AutoMergeReasonNativeQueued, prstage.MergeTrainReasonPrefix} {
 		if strings.HasPrefix(reason, prefix) {
 			return true
 		}
@@ -1443,6 +1449,39 @@ func resolveStage(list []stageObservation) (stageVerdict, stagelabels.Role, stag
 	return stageengine.ResolveStage(list)
 }
 
+// stageEntryRungEligible reports whether a pull request no lane has an
+// opinion about is a never-staged item the pass may place on the ladder's
+// entry rung (stageengine.entryRungPRDecision is the rule; this is the cheap
+// precondition that keeps an ineligible PR out of the batch, so the pass
+// does not pay the reconciler's fresh read for it).
+//
+// It refuses an item that is already staged (a stage/* label, or a record in
+// the store: the pass must never churn a stage a lane set), deliberately held
+// (the hold is the reason it is not staged, and the board narrates the hold
+// rather than the stage pass), a draft (a draft has no stage of its own and
+// the deriver abstains on it), and one already merged.
+//
+// It is deliberately cheaper than the deriver, not equivalent to it: the
+// deriver also refuses a PR whose lane did not evaluate the head this pass
+// (mergeable-unknown, base-refresh merge guard) and reads the wider
+// stagelabels.Holds park set. Such a PR passes here, reaches the reconciler
+// batch and abstains there — no write, just the fresh read — so the two
+// refusal sets disagree only in the safe, abstain direction.
+func stageEntryRungEligible(obs stageObservation, store *stagelabels.Store, key string) bool {
+	if obs.Merged || obs.Reason == approveUnholdReasonDraft {
+		return false
+	}
+	if stagelabels.Current(obs.Labels) != stagelabels.None {
+		return false
+	}
+	if store != nil {
+		if _, ok := store.Get(key); ok {
+			return false
+		}
+	}
+	return wornHoldLabel(obs.Labels) == ""
+}
+
 // stageAuthorKind decides who wrote the PR from the observation and the
 // engine's own identity. Labels the same pass is about to strip as strays
 // (agent/<lane> on a PR the App did not author, #12545) are excluded first,
@@ -1653,8 +1692,21 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			verdict = stageVerdict{Stage: stagelabels.None, Rank: stageRankOwned}
 		}
 		if verdict.Rank == stageRankNone {
-			result.Skipped++
-			continue
+			if !stageEntryRungEligible(obs, store, key) {
+				c.repointStrandedQueue(ctx, store, key, obs)
+				result.Skipped++
+				continue
+			}
+			// No lane has an opinion about a pull request that has never
+			// been staged. The pass still holds the facts that place it on
+			// the ladder's entry rung, so it goes to the reconciler with no
+			// built-in stage (as the workflow-model and draft paths do) and
+			// the deriver places it from those facts
+			// (stageengine.entryRungPRDecision). Skipping it here left a
+			// newly opened PR with no stage and no board column until a
+			// later pass happened to form a lane opinion
+			// (hivecommons/hive#25848).
+			verdict = stageVerdict{Stage: stagelabels.None, Rank: stageRankOwned}
 		}
 		if verdict.Rank < stageRankOwned && !verdict.Terminal {
 			if missing := c.missingStageLanes(obs.Display, list); len(missing) > 0 {
@@ -1662,6 +1714,29 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				result.Skipped++
 				continue
 			}
+		}
+		// An approved, otherwise-ready PR whose only red is a required check
+		// GitHub concluded `cancelled`/`stale` has nobody to fix it: re-run
+		// the workflows and record the wait as `check-cancelled:rerun`
+		// (CI pending), so the PR stays at 060 progressing instead of going
+		// to 07x for a check no one failed (hivecommons/forager#145).
+		// The same for a head a worker found nothing to change on, for an
+		// optional run that timed out, and for an optional run that ended
+		// `failure` only because GitHub never gave its jobs a runner, where
+		// auto_merge.ci_rerun is on; and a required check no run on the
+		// head produces is named (automerge_unattended_ci_rerun.go).
+		rewritten, ciRerunParked := c.rerunCancelledRequiredCheck(ctx, &obs, verdict), ""
+		if !rewritten {
+			rewritten, ciRerunParked = c.rerunUnattendedCI(ctx, &obs, verdict)
+		}
+		if rewritten || c.nameUnreportedRequiredCheck(ctx, &obs, verdict) {
+			for i := range list {
+				if sameStageRef(list[i], obs) {
+					list[i].Reason = obs.Reason
+					list[i].LaneReason = obs.Reason
+				}
+			}
+			verdict, role, obs = resolveStage(list)
 		}
 		kind, kindRule := c.stageAuthorKindRule(obs, policy, false)
 		obs.AuthorKind = kind
@@ -1839,6 +1914,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			var evidence stagelabels.Evidence
 			route, evidence = c.routeHuman(ctx, tracker, key, obs, verdict.Stage, now)
 			pass.Route = &evidence
+			if keepStageWhileChecksUnreadable(prevRec, hadPrev, obs.HeadSHA, route, evidence) {
+				c.debug("stage labels: stage kept while the head's checks are unreadable", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "stage", prevRec.Stage.String())
+				result.Skipped++
+				continue
+			}
 			if approver := evidence.HumanApprover; approver != "" && obs.HeadSHA != "" && obs.Detail.HumanApprovalHead != obs.HeadSHA {
 				// The route read the approval no lane noted this pass
 				// (headTrustedApproval): the steps below see it too.
@@ -1882,6 +1962,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			}
 			obs.Detail.DCO = dcoState(stats.total, stats.unsigned)
 			obs.Detail.DCOTotal = stats.total
+			obs.Detail.FirstCommitAt = stats.firstCommitAt
 			obs.Detail.DCOUnsigned = stats.unsigned
 			obs.Detail.DCOUnsignedHive = stats.unsignedHive
 			obs.Detail.DCOUnsignedOther = stats.unsignedOther
@@ -2281,6 +2362,13 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				}
 				obs.Route = &route
 			}
+			if ciRerunParked != "" && stageengine.CIRerunParkOwnsStage(verdict, obs.Reason, obs.Detail) {
+				pass.CIRerunParked = ciRerunParked
+				verdict.Stage = stagelabels.NeedsDecision
+				verdict.Rank = stageRankOwned
+				obs.Reason = ciRerunParked
+				obs.Route = &stagelabels.Route{Stage: stagelabels.NeedsDecision, Reasons: []string{decisionCause(obs.Reason)}}
+			}
 			// Only re-park when the post-steps would leave 085: an adoption
 			// that cleared it, or a fresher 085 reason, must stand.
 			if verdict.Stage != stagelabels.NeedsDecision && !pass.AdoptionLive {
@@ -2343,6 +2431,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			noteSoak(store, key, obs.Reason, obs.HeadSHA, pass.Route, c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA), soakFirstGreen, now)
 			if dcoRead {
 				store.NoteDCO(key, obs.HeadSHA, obs.Detail.DCOTotal, obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedHive, obs.Detail.DCOSquashUnsafeHive, policy.HiveAuthor != nil)
+				store.NoteFirstCommit(key, obs.Detail.FirstCommitAt)
 				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
 			}
 			if verdict.Stage != stagelabels.ReturnedToContributor && verdict.Stage != stagelabels.NeedsAuthor {
@@ -2437,7 +2526,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		pass.AuthorKind = obs.AuthorKind
 		pass.Stalled, pass.KindLabels = want.Stalled, want.KindLabels
 		facts.PR.Pass = pass
-		pending = append(pending, prStagePending{obs: obs, key: key, role: role, want: want, tr: tr, facts: facts, mergeCommit: mergeCommitStats, owned: verdict.Rank >= stageRankOwned, adoptionYielded: adoptionYielded})
+		pending = append(pending, prStagePending{obs: obs, key: key, role: role, want: want, tr: tr, facts: facts, prevRec: prevRec, hadPrev: hadPrev, mergeCommit: mergeCommitStats, owned: verdict.Rank >= stageRankOwned, adoptionYielded: adoptionYielded})
 	}
 	// The write: one ReconcileBatch for the pass. The reconciler re-reads
 	// each PR before writing so a stage another writer placed since the
@@ -2660,7 +2749,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			}
 			if kind == authorkind.Clanker {
 				if policy.ContributorNudge && !adoptionRetry {
-					n, err := c.nudgeContributor(ctx, store, key, obs, policy, presence, hasPresence, now)
+					n, err := c.nudgeContributor(ctx, store, key, p.prevRec, p.hadPrev, obs, policy, presence, hasPresence, now)
 					result.Comments += n
 					if err != nil && firstErr == nil {
 						firstErr = err

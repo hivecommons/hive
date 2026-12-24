@@ -53,6 +53,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/effects"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/oktotest"
@@ -62,7 +63,7 @@ import (
 
 const (
 	// requiredCheckMissingPrefix is the commit-CI reason this file refines.
-	requiredCheckMissingPrefix = "required-check-missing:"
+	requiredCheckMissingPrefix = cistatus.RequiredCheckMissingPrefix
 	// workflowApprovalRequiredPrefix: the head's workflow runs exist but GitHub
 	// is waiting for maintainer approval before starting them.
 	workflowApprovalRequiredPrefix = prstage.WorkflowApprovalRequiredPrefix
@@ -151,14 +152,13 @@ const (
 // count as never started (#17775). It never approves a run with the App token,
 // and it never posts a command to Dependabot, which refuses commands from apps.
 func (c *Engine) resolveMissingRequiredCheck(ctx context.Context, displayRepo, owner, repo string, pr *gh.PullRequest, number int, headSHA, reason string, headPushedAt time.Time) string {
-	if c != nil && strings.HasPrefix(reason, requiredCheckMissingPrefix) {
+	if missing, ok := cistatus.CutRequiredCheckMissing(reason); c != nil && ok {
 		// A required context the hive itself posts (auto_merge.pr_gate in
 		// enforce mode) is missing because the hive cannot post it: the
 		// installation lacks the Commit statuses write grant, or GitHub refused
 		// the write. Say so instead of a bare required-check-missing
 		// (hivecommons/hive#19038). The hold is only ever named, never cleared
 		// by polling: the owner accepts the permission.
-		missing := strings.TrimPrefix(reason, requiredCheckMissingPrefix)
 		if held := prgate.DefaultHoldReason(owner+"/"+repo, missing); held != "" {
 			if c.markTerminalHoldLogged(owner, repo, number, headSHA, prGateHoldWarnKey+missing) {
 				c.warn("automerge required PR-contents context cannot be posted by the hive; naming the missing Commit statuses grant",
@@ -167,10 +167,10 @@ func (c *Engine) resolveMissingRequiredCheck(ctx context.Context, displayRepo, o
 			return held
 		}
 	}
-	if c == nil || c.gh == nil || !strings.HasPrefix(reason, requiredCheckMissingPrefix) {
+	missing, isMissing := cistatus.CutRequiredCheckMissing(reason)
+	if c == nil || c.gh == nil || !isMissing {
 		return reason
 	}
-	missing := strings.TrimPrefix(reason, requiredCheckMissingPrefix)
 	if c.isForkPR(pr) {
 		return reason
 	}
@@ -638,7 +638,8 @@ func (c *Engine) detectTrustedRegistryClankerWorkflowApprovalRequired(ctx contex
 // run at all ("never scheduled") stays missing. It returns the original
 // verdict unchanged when the shape does not apply.
 func (c *Engine) recheckSkippedByDesign(ctx context.Context, displayRepo, owner, repo, branch string, pr *gh.PullRequest, number int, headSHA string, headPushedAt time.Time, reason string) (bool, string, error) {
-	if c == nil || c.gh == nil || !strings.HasPrefix(reason, requiredCheckMissingPrefix) || c.isForkPR(pr) {
+	missingCtx, isMissing := cistatus.CutRequiredCheckMissing(reason)
+	if c == nil || c.gh == nil || !isMissing || c.isForkPR(pr) {
 		return false, reason, nil
 	}
 	if lane, ok := c.sweepLaneForAuthor(hgithub.SafeGetLogin(pr.GetUser())); !ok || lane != "trusted-bot" {
@@ -658,12 +659,12 @@ func (c *Engine) recheckSkippedByDesign(ctx context.Context, displayRepo, owner,
 	}
 	green, newReason, err := c.commitGreenForPRSkipping(ctx, owner, repo, branch, headSHA, number, headPushedAt, expectedCheckCacheFromContext(ctx), skipped)
 	if err != nil || !green {
-		if err == nil && strings.HasPrefix(newReason, requiredCheckMissingPrefix) {
+		if err == nil && cistatus.IsRequiredCheckMissing(newReason) {
 			return false, reason, nil
 		}
 		return green, newReason, err
 	}
-	c.info("automerge required check skipped by design", "repo", displayRepo, "pr", number, "sha", headSHA, "reason", requiredCheckSkippedByDesignPrefix+strings.TrimPrefix(reason, requiredCheckMissingPrefix))
+	c.info("automerge required check skipped by design", "repo", displayRepo, "pr", number, "sha", headSHA, "reason", requiredCheckSkippedByDesignPrefix+missingCtx)
 	return true, "", nil
 }
 
@@ -744,7 +745,7 @@ func headOlderThan(now func() time.Time, headPushedAt time.Time, grace time.Dura
 // reason, or a missing context no skipped job accounts for, comes back
 // unchanged.
 func (c *Engine) requiredCheckSkippedReason(displayRepo string, number int, headSHA string, st hgithub.CommitCIState, reason string) string {
-	missing, ok := strings.CutPrefix(reason, requiredCheckMissingPrefix)
+	missing, ok := cistatus.CutRequiredCheckMissing(reason)
 	if !ok {
 		return reason
 	}

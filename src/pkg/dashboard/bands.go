@@ -177,6 +177,13 @@ func blockedReasonSignal(reason, rowRepo string) string {
 	if rest, ok := strings.CutPrefix(strings.TrimSpace(reason), "blocked until "); ok && rest != "" {
 		return "blocked until " + rest + " — re-checked then"
 	}
+	if outside, ok := github.ParseBlockedOutsideEventReason(reason); ok {
+		named := "waiting on an outside event"
+		if r := strings.TrimSpace(outside); r != "" {
+			named += ": " + r
+		}
+		return named
+	}
 	return ""
 }
 
@@ -189,7 +196,7 @@ func IssueBand(issue github.Issue, held bool, cfg config.DashboardIssueBandsConf
 	stageCovered := issueStageCovered(issue.Labels)
 	done := issueDoneLabel(labels, norm.DoneLabels) || linked.merged || stageCovered
 	// A hold pauses the issue for a person (the stage engine leaves it
-	// "Open · on hold", hivecommons/hive#13012), so it is parked, not
+	// "Open · hold", hivecommons/hive#13012), so it is parked, not
 	// unclaimed: projectbluefin/utah#551 wore `hold` in the ready band.
 	waiting := hasAnyLabel(labels, norm.WaitingLabels) || held
 	// hive/likely-done is a heuristic (a merged PR referenced the issue); a

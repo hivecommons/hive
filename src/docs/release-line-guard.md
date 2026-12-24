@@ -110,17 +110,17 @@ the new line's branch unless noted:
    branch's copy names its own channels in the three `publish-image-tags.sh`
    calls (`<branch> <include-latest> <channels>`) and the matching
    `SIGN_LATEST_TAG` / `RELEASE_BRANCH` / `CHANNELS` env on the cosign
-   signing steps. Current ownership: `v6` takes `candidate`, `v5` still takes
-   `:latest` until a v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)),
-   and `v7` takes `edge`. Flipping one branch without the other leaves two
+   signing steps. Current ownership: `v6` takes `candidate`, `v7` takes `edge`,
+   and `v5` takes none (it dropped `:latest` with
+   [#25615](https://github.com/hivecommons/hive/pull/25615), [#25245](https://github.com/hivecommons/hive/issues/25245)). Flipping one branch without the other leaves two
    lines retagging `candidate` and `:latest` on every merge. `stable` and
    `:latest` are promoted from the default branch only, and `candidate` is one
    repository-wide tag, so `promote-stable.yml` must not be dispatched from a
    line that does not own it. Cutting a line as a *release* line and moving the
    *channels* to it are separate decisions: `v6` was cut on 2026-11-07 keeping
    `edge` + `v6-latest`, then took `candidate` and the `stable`/`latest`
-   promotion, while `v5` still writes `candidate` and `:latest` until #23194
-   and #25245 land.
+   promotion; `v5` stopped writing `candidate` with #23194 and `:latest` with
+   #25615 (#25245).
 8. **The first release consumes the whole `changelog.d/` backlog.** A new
    line's `## Unreleased` has never been emptied, so its first release
    compiles every fragment it has accumulated. Every one must pass
@@ -129,7 +129,19 @@ the new line's branch unless noted:
 9. **Docs.** Update [releases.md](releases.md#release-lines-and-the-per-line-semver-policy)
    §Release lines, [release-channels.md](release-channels.md) (which branch
    publishes which channel), the branch table in `CONTRIBUTING.md`, and the
-   line policy in `ROADMAP.md`.
+   line policy in `ROADMAP.md`. The line-status tables in
+   [roadmap.md](roadmap.md) ("Release status and operator action") and
+   `ROADMAP.md` ("Release lines at a glance") are enforced on the default
+   branch: `src/scripts/check-roadmap-lines.sh` (a job in
+   docs-link-check.yml) fails until both tables carry a row for every
+   `release_lines` entry and mark non-release lines as retired, and, in the
+   roadmap.md operator table only, each channel word (`edge`, `candidate`,
+   `stable`) appears only in the owning line's row — `ROADMAP.md`'s
+   at-a-glance rows carry transitional channel detail, so the channel-word
+   rule exempts them. Inside those two sections it also fails on a backticked
+   `[v4, v5]`-style release allow-list claim that does not equal the
+   manifest's `release_lines` set, so a stale allow-list quote is red too
+   ([#26017](https://github.com/hivecommons/hive/issues/26017)).
 
 ## What it checks
 

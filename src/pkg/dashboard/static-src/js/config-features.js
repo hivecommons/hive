@@ -421,6 +421,10 @@
         // grant change would clear a raised limit.
         reviewer_limit_per_hour: externalVerdictLimitNumber(ev.reviewer_limit_per_hour),
         pr_limit_per_hour: externalVerdictLimitNumber(ev.pr_limit_per_hour),
+        // The two review rates scale those limits: per granted reviewer
+        // runner for a login's fleet, and per PR.
+        reviews_per_runner_per_hour: externalVerdictLimitNumber(ev.reviews_per_runner_per_hour),
+        pr_reviews_per_hour: externalVerdictLimitNumber(ev.pr_reviews_per_hour),
         grants: grants.filter(g => g && typeof g === 'object').map(g => ({
           login: String(g.login || '').trim(),
           // The stored role is preserved, never forced to reviewer: the
@@ -432,11 +436,27 @@
       };
     }
 
-    // externalVerdictRepoName returns the trimmed owner/name repository, or ''
-    // when the value is not exactly one slash with a segment on each side.
+    // externalVerdictRepoName returns the trimmed grant scope: an owner/name
+    // repository, or the @managed sentinel for every repository this hive
+    // manages. Anything else returns ''.
     function externalVerdictRepoName(value) {
       const repo = String(value || '').trim();
+      if (repo.toLowerCase() === '@managed') return '@managed';
       return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : '';
+    }
+
+    // externalVerdictUncoveredByLogin maps each saved grant's login to the
+    // managed repositories the server reports it does not reach
+    // (external_verdicts.grant_coverage[].uncovered_managed_repos).
+    function externalVerdictUncoveredByLogin(saved) {
+      const out = {};
+      const coverage = (saved && Array.isArray(saved.grant_coverage)) ? saved.grant_coverage : [];
+      coverage.forEach(c => {
+        const login = String((c && c.login) || '').trim().toLowerCase();
+        const repos = (c && Array.isArray(c.uncovered_managed_repos)) ? c.uncovered_managed_repos.map(r => String(r == null ? '' : r).trim()).filter(Boolean) : [];
+        if (login && repos.length) out[login] = repos;
+      });
+      return out;
     }
 
     function externalVerdictsWithGrant(value, login, repos) {
@@ -479,6 +499,8 @@
       const sw = document.getElementById('rv-external-verdicts-switch');
       const reviewerLimit = document.getElementById('rv-external-verdicts-reviewer-limit');
       const prLimit = document.getElementById('rv-external-verdicts-pr-limit');
+      const runnerReviews = document.getElementById('rv-external-verdicts-runner-reviews');
+      const prReviews = document.getElementById('rv-external-verdicts-pr-reviews');
       const grants = Array.from(document.querySelectorAll('#rv-external-verdicts .ev-grant-row')).map(row => ({
         login: (row.querySelector('.ev-grant-login') || {}).value || '',
         role: (() => { const el = row.querySelector('.ev-grant-role'); return el ? (el.dataset.role || '') : 'reviewer'; })(),
@@ -488,6 +510,8 @@
         enabled: !!(sw && sw.classList.contains('on')),
         reviewer_limit_per_hour: reviewerLimit ? reviewerLimit.value : null,
         pr_limit_per_hour: prLimit ? prLimit.value : null,
+        reviews_per_runner_per_hour: runnerReviews ? runnerReviews.value : null,
+        pr_reviews_per_hour: prReviews ? prReviews.value : null,
         grants
       });
     }
@@ -511,14 +535,21 @@
       return `<span class="ev-repo-chip" data-repo="${esc(repo)}"><code>${esc(repo)}</code><button type="button" class="ev-repo-chip-x" data-ux-tier="advanced" data-action="gh109" data-arg0="${esc(String(index))}" data-arg1="${esc(repo)}" data-arg-types="s,s" aria-label="Remove repository ${esc(repo)} from this grant">&times;</button></span>`;
     }
 
-    function externalVerdictGrantRowHtml(grant, index) {
+    // A grant with no repositories covers every repository the hive manages,
+    // so the empty cell says so. uncovered is the managed repositories the
+    // saved grant does not reach: an explicit list is never widened by the
+    // hive, so the gap is shown with the two ways to close it.
+    function externalVerdictGrantRowHtml(grant, index, uncovered) {
       const g = grant || {};
       const repos = Array.isArray(g.repos) ? g.repos : [];
+      const missing = Array.isArray(uncovered) ? uncovered : [];
+      const allManaged = repos.length ? '' : '<span class="text-muted ev-grant-all-managed">Every repository this hive manages</span>';
+      const drift = missing.length ? `<p class="config-help ev-grant-drift" role="note">Not covered: ${missing.map(r => `<code>${esc(r)}</code>`).join(', ')}. This hive manages ${missing.length === 1 ? 'this repository' : 'these repositories'}, but the grant does not name ${missing.length === 1 ? 'it' : 'them'}, so reviews there are withheld. Add ${missing.length === 1 ? 'it' : 'them'}, or add <code>@managed</code> to follow every repository this hive manages.</p>` : '';
       return `<tr class="ev-grant-row" data-index="${esc(String(index))}">
               <td><input type="text" class="ev-grant-login" data-ux-tier="advanced" value="${esc(g.login || '')}" placeholder="lower-case GitHub login" spellcheck="false" autocomplete="off" aria-label="Granted GitHub login, lower-case" data-change-action="gh107"></td>
-              <td><div class="ev-repo-chips">${repos.map(r => externalVerdictRepoChipHtml(r, index)).join('')}</div>
+              <td><div class="ev-repo-chips">${repos.map(r => externalVerdictRepoChipHtml(r, index)).join('')}${allManaged}</div>${drift}
                 <div class="ev-repo-add">
-                  <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
+                  <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name or @managed" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name, or @managed for every repository this hive manages" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
                   <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-ux-tier="advanced" data-action="gh111" data-arg0="${esc(String(index))}" data-arg-types="s">add repo</button>
                 </div></td>
               <td class="ev-grant-role" data-role="${esc(g.role || '')}"><code>${esc(g.role || '(none)')}</code></td>
@@ -534,9 +565,12 @@
       const saved = (rv && rv.external_verdicts) || {};
       const staged = ((_configState.dirty || {}).review || {}).external_verdicts;
       const ev = externalVerdictsNormalized(staged || saved);
-      const rows = ev.grants.map((g, i) => externalVerdictGrantRowHtml(g, i)).join('');
+      // The coverage report describes the saved grants, so it is shown only
+      // while nothing is staged: a staged edit may already have closed the gap.
+      const uncovered = staged ? {} : externalVerdictUncoveredByLogin(saved);
+      const rows = ev.grants.map((g, i) => externalVerdictGrantRowHtml(g, i, uncovered[String(g.login || '').trim().toLowerCase()])).join('');
       return `<div class="settings-subsection" id="rv-external-verdicts">
-          <div class="settings-subsection-title">External review verdicts ${yamlHint('review.external_verdicts.enabled')} ${settingHelpMark('review-swarm', 'configuration', 'External review verdicts', `Lets a reviewer that runs outside the hive record a review verdict, so the Review n/5 counter can advance for it. Off by default. A granted login may record a verdict only for the repositories named on its grant.`)}</div>
+          <div class="settings-subsection-title">External review verdicts ${yamlHint('review.external_verdicts.enabled')} ${settingHelpMark('review-swarm', 'configuration', 'External review verdicts', `Lets a reviewer that runs outside the hive record a review verdict, so the Review n/5 counter can advance for it. Off by default. A granted login may record a verdict only for the repositories its grant covers. A grant with no repositories covers every repository this hive manages.`)}</div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${ev.enabled ? 'on' : ''}" id="rv-external-verdicts-switch" data-ux-tier="advanced" data-action="gh106" role="switch" aria-checked="${ev.enabled ? 'true' : 'false'}"></div>
             <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
@@ -549,7 +583,15 @@
             <label for="rv-external-verdicts-pr-limit">Per-PR limit per hour ${yamlHint('review.external_verdicts.pr_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict per-PR limit per hour', `How many external verdicts all external reviewers together may submit for one PR in an hour. Default 10. Same backstop as the reviewer limit: it protects the forge and the PR thread from a runaway client, not a review budget. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives.`)}</label>
             <input id="rv-external-verdicts-pr-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_limit_per_hour == null ? '' : ev.pr_limit_per_hour))}" placeholder="10" data-change-action="gh112">
           </div>
-          <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
+          <div class="config-field">
+            <label for="rv-external-verdicts-runner-reviews">Reviews per granted runner per hour ${yamlHint('review.external_verdicts.reviews_per_runner_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviews per granted runner per hour', `How many complete reviews (one verdict per perspective) each granted reviewer runner may deliver in an hour. Default 6. A login whose Clanker reviewer grant sets a runner cap may submit that cap times the perspective count times this many verdicts an hour, so a reviewer farm behind one login is not held to the pace of one worker. The reviewer limit above stays the floor, and a login with no runner cap keeps it. Between 1 and 60.`)}</label>
+            <input id="rv-external-verdicts-runner-reviews" type="number" min="1" max="60" step="1" data-ux-tier="advanced" value="${esc(String(ev.reviews_per_runner_per_hour == null ? '' : ev.reviews_per_runner_per_hour))}" placeholder="6" data-change-action="gh112">
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-pr-reviews">Reviews per PR per hour ${yamlHint('review.external_verdicts.pr_reviews_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviews per PR per hour', `How many complete reviews (one verdict per perspective) one PR may receive in an hour: the first full perspective set plus re-reviews of newer heads. Default 3. The per-PR limit is the perspective count times this, or the per-PR limit above when that is larger. Between 1 and 60.`)}</label>
+            <input id="rv-external-verdicts-pr-reviews" type="number" min="1" max="60" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_reviews_per_hour == null ? '' : ev.pr_reviews_per_hour))}" placeholder="3" data-change-action="gh112">
+          </div>
+          <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict only for the repositories its grant covers. A grant with no repositories covers every repository this hive manages, including one added later, and nothing outside that set. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
           <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">
             <thead><tr><th scope="col">Login ${yamlHint('review.external_verdicts.grants[].login')}</th><th scope="col">Repositories ${yamlHint('review.external_verdicts.grants[].repos[]')}</th><th scope="col">Role ${yamlHint('review.external_verdicts.grants[].role')}</th><th scope="col">Actions</th></tr></thead>
             <tbody>${rows || '<tr><td colspan="4" class="text-muted">No grants. Add one to name a reviewer.</td></tr>'}</tbody>
@@ -676,6 +718,23 @@
         const choices = [['', `hive-wide (${amContributorLaneFenceScope})`]].concat(amContributorLaneFenceScopes.map(v => [v, v]));
         return `<tr class="am-fence-repo-row" data-repo="${esc(r)}"><td><code>${esc(r)}</code></td><td><select aria-label="Workflow fence scope for ${esc(r)}" data-change-action="markDirtyFenceScopeRepo" data-arg0="${esc(r)}" data-arg-types="s,v">${choices.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></td><td>${amHumanMergePathsFor(r).length ? 'yes' : 'none, so it keeps the full fence'}</td></tr>`;
       }).join('');
+      // auto_merge.merge_train.stack (hivecommons/hive#26342): the merge train
+      // tested as a stack. One row per watched repository plus any configured
+      // stack repository; a staged edit wins over the saved value so a
+      // re-render keeps it, and the toggled-off row drops out of the list the
+      // PUT sends (repos is the full desired opt-in list).
+      const amTrainStack = (am.merge_train && typeof am.merge_train.stack === 'object') ? am.merge_train.stack : {};
+      const amTrainStackStaged = ((((_configState.dirty || {})['auto-merge'] || {}).merge_train || {}).stack) || {};
+      const amTrainStackReposFor = () => {
+        if (Array.isArray(amTrainStackStaged.repos)) return amTrainStackStaged.repos.filter(r => r && typeof r === 'object');
+        return (Array.isArray(amTrainStack.repos) ? amTrainStack.repos : []).filter(r => r && typeof r === 'object');
+      };
+      const amTrainStackRowFor = (repo) => amTrainStackReposFor().find(r => String(r.repo).toLowerCase() === String(repo).toLowerCase());
+      const amTrainStackRepos = amProjectRepos.concat(amTrainStackReposFor().map(r => String(r.repo || '')).filter(r => r && !amProjectRepos.some(p => String(p).toLowerCase() === r.toLowerCase())));
+      const amTrainStackRows = amTrainStackRepos.map(r => {
+        const row = amTrainStackRowFor(r);
+        return `<tr class="am-train-stack-row" data-repo="${esc(r)}"><td><code>${esc(r)}</code></td><td><input data-ux-tier="advanced" type="checkbox" class="am-train-stack-on" aria-label="Test ${esc(r)}'s merge train as a stack" ${row ? 'checked' : ''} data-change-action="markDirtyMergeTrainStackRepo" data-arg0="${esc(r)}" data-arg1="enabled" data-arg-types="s,s,c"></td><td><input data-ux-tier="advanced" type="text" class="am-train-stack-checks" aria-label="Required checks for ${esc(r)}" value="${esc(((row || {}).required_checks || []).join(', '))}" placeholder="build, test, lint" data-change-action="markDirtyMergeTrainStackRepo" data-arg0="${esc(r)}" data-arg1="required_checks" data-arg-types="s,s,w"></td><td><input data-ux-tier="advanced" type="number" min="0" step="1" class="am-train-stack-depth" aria-label="Stack depth for ${esc(r)}" value="${esc(String((row || {}).depth || 0))}" data-change-action="markDirtyMergeTrainStackRepo" data-arg0="${esc(r)}" data-arg1="depth" data-arg-types="s,s,N"></td></tr>`;
+      }).join('');
       // auto_merge.human_merge_pin_only: one row per repository that has
       // human-merge paths or already holds an exception (it only ever lifts a
       // human-merge-path label, so elsewhere it would never apply).
@@ -776,8 +835,14 @@
       const trajDiv = traj.onDivergence || 'pause';
       const trajStats = traj.stats || null;
       const trajSkipReasons = trajStats && trajStats.skippedByReason ? Object.entries(trajStats.skippedByReason).map(([r, n]) => `${esc(r)}: ${n}`).join(', ') : '';
+      const trajNoVerdictReasons = trajStats && trajStats.noVerdictByReason ? Object.entries(trajStats.noVerdictByReason).map(([r, n]) => `${esc(r)}: ${n}`).join(', ') : '';
+      const trajDegraded = !!(trajStats && trajStats.noVerdictWarning);
+      const trajDegradedHtml = trajDegraded
+        ? `<div class="config-hint-warn">${trajStats.recentNoVerdict} of the last ${trajStats.recentReviews} reviews gave no verdict, so those agents went unchecked. <b>cut-off</b>: the reply hit the token cap — set Reasoning effort to none or raise Max tokens. <b>unparsable</b>: the model did not return the JSON verdict. <b>error</b>: the endpoint failed or timed out.</div>`
+        : '';
+      const trajEffort = traj.reasoningEffort || '';
       const trajStatsHtml = trajStats
-        ? `<div class="fs-xs text-muted mt-2">Reviews run: <b>${trajStats.reviewed || 0}</b> · skipped: <b>${trajStats.skipped || 0}</b>${trajSkipReasons ? ` (${trajSkipReasons})` : ''} · lane passes: ${trajStats.runs || 0}. Skips only happen when the agent is proven idle and the review is not overdue — never on an unchanged transcript.</div>`
+        ? `<div class="fs-xs text-muted mt-2">Reviews run: <b>${trajStats.reviewed || 0}</b> · skipped: <b>${trajStats.skipped || 0}</b>${trajSkipReasons ? ` (${trajSkipReasons})` : ''} · no verdict: <b>${trajStats.noVerdict || 0}</b>${trajNoVerdictReasons ? ` (${trajNoVerdictReasons})` : ''} · lane passes: ${trajStats.runs || 0}. Skips only happen when the agent is proven idle and the review is not overdue — never on an unchanged transcript.</div>${trajDegradedHtml}`
         : '';
       const rotationOn = f.rotationEnabled === true;
       const rotationProviders = (f.rotationProviders && typeof f.rotationProviders === 'object') ? f.rotationProviders : {};
@@ -800,6 +865,7 @@
       // Status line: distinguish ON+running from ON+not-configured from OFF.
       let trajStatus, trajStatusColor;
       if (!trajOn) { trajStatus = 'Off'; trajStatusColor = 'var(--muted)'; }
+      else if (trajReady && trajDegraded) { trajStatus = `On — degraded (${trajStats.recentNoVerdict} of last ${trajStats.recentReviews} reviews gave no verdict)`; trajStatusColor = 'var(--amber)'; }
       else if (trajReady) { trajStatus = 'On — active (HTTP endpoint)'; trajStatusColor = 'var(--green)'; }
       else { trajStatus = 'On — no reviewer endpoint (not running; this lane needs an HTTP endpoint, the Claude CLI path serves only Let hive decide and chat)'; trajStatusColor = 'var(--amber)'; }
       return `
@@ -1023,6 +1089,36 @@
             <input id="am-merge-train-stall" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_train_stall_warn_s ?? 3600))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_train_stall_warn_s" data-arg-types="s,s,N">
             <p class="config-help">Seconds; 0 disables the stall warning.</p>
           </div>
+          <div class="config-field mt-4" id="am-train-stack">
+            <label>Merge train tested as a stack ${yamlHint('auto_merge.merge_train.stack')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'Merge train tested as a stack', `Default off. For a repository that opts in, the next few ready pull requests are tested together on throwaway refs (hive-train/**), each ref holding the base plus the members ahead of it, so more than one can merge per CI cycle and none gets a new head. A repository merges only when the exact tree the base will have afterwards passed every check listed for it. First add hive-train/** to the push branches of the workflows behind those checks; see the steps in hive-merge.md.`)}</label>
+            ${amTrainStackRepos.length ? `<table class="am-fence-repo-table"><thead><tr><th>Repository</th><th>Stacked</th><th>Required checks</th><th>Depth</th></tr></thead><tbody>${amTrainStackRows}</tbody></table>` : '<p class="am-trusted-authors-note">No repositories in project.repos yet.</p>'}
+            <p class="am-trusted-authors-note">A repository left on with no check named is refused on save: a check left out is not verified on the merge result. A repository not under the hive&apos;s own current-base rule, on GitHub&apos;s native merge queue, or whose checks require up-to-date branches is not stacked; those pull requests keep the one-at-a-time refresh.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-train-stack-depth">Stack depth ${yamlHint('auto_merge.merge_train.stack.depth')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'Stack depth', `How many members are tested at once (default 3; 0 uses it). A failure at position j wastes the CI runs of the members behind it. A repository&apos;s own depth, set in its row, wins over this one.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-stack-depth" type="number" min="0" step="1" value="${esc(String((amTrainStackStaged.depth !== undefined ? amTrainStackStaged.depth : amTrainStack.depth) || 3))}" data-change-action="markDirtyMergeTrainStack" data-arg0="depth" data-arg-types="s,N">
+            <p class="config-help">Members tested at once; 0 uses the default (3). Per-repository depths in the table above win.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-train-stack-max">Stacks per repository ${yamlHint('auto_merge.merge_train.stack.max_per_repo')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'Stacks per repository', `How many bases of one repository may have a stack at the same time (default 1; 0 uses it). A pull request on another base is refreshed on its own turn meanwhile.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-stack-max" type="number" min="0" step="1" value="${esc(String((amTrainStackStaged.max_per_repo !== undefined ? amTrainStackStaged.max_per_repo : amTrainStack.max_per_repo) || 1))}" data-change-action="markDirtyMergeTrainStack" data-arg0="max_per_repo" data-arg-types="s,N">
+            <p class="config-help">Bases with a stack at the same time; 0 uses the default (1).</p>
+          </div>
+          <div class="config-toggle">
+            <div data-ux-tier="advanced" class="config-toggle-switch ${(amTrainStackStaged.rerun_failed !== undefined ? amTrainStackStaged.rerun_failed : amTrainStack.rerun_failed) ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="merge-train-stack" data-arg2="rerun_failed" data-prevent="1" data-section="merge-train-stack" data-key="rerun_failed" role="switch" tabindex="0" aria-label="One re-run of a failed stack ref" aria-checked="${(amTrainStackStaged.rerun_failed !== undefined ? amTrainStackStaged.rerun_failed : amTrainStack.rerun_failed) ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">One re-run of a failed stack ref (default OFF) ${yamlHint('auto_merge.merge_train.stack.rerun_failed')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'One re-run of a failed stack ref', `Tests a ref once more before its member is ejected, so one flaky run does not send the pull request back to its author.`)}</span>
+          </div>
+          <div class="config-field">
+            <label for="am-train-stack-proof">Proof timeout ${yamlHint('auto_merge.merge_train.stack.proof_timeout')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'Proof timeout', `How long a ref may wait for its required checks (default 90m; an empty field uses it). Past it the base goes back to one refresh at a time for six hours and a WARN names the check. Set it above your longest CI run plus queueing.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-stack-proof" type="text" value="${esc(String(amTrainStackStaged.proof_timeout !== undefined ? amTrainStackStaged.proof_timeout : amTrainStack.proof_timeout || '1h30m0s'))}" placeholder="90m" data-change-action="markDirtyMergeTrainStack" data-arg0="proof_timeout" data-arg-types="s,w">
+            <p class="config-help">Go duration, for example 90m; an empty field uses the default (90m). 0 is refused.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-train-stack-every">Stack read interval ${yamlHint('auto_merge.merge_train.stack.check_every')} ${settingHelpMark('hive-merge', 'merge-train-tested-as-a-stack', 'Stack read interval', `How often a stack&apos;s refs and base are read while CI runs (default 3m; an empty field uses it). Lower is faster and spends more GitHub API calls.`)}</label>
+            <input data-ux-tier="advanced" id="am-train-stack-every" type="text" value="${esc(String(amTrainStackStaged.check_every !== undefined ? amTrainStackStaged.check_every : amTrainStack.check_every || '3m0s'))}" placeholder="3m" data-change-action="markDirtyMergeTrainStack" data-arg0="check_every" data-arg-types="s,w">
+            <p class="config-help">Go duration, for example 3m; an empty field uses the default (3m). 0 is refused.</p>
+          </div>
+          <p class="config-help">YAML keys: <code>auto_merge.merge_train.stack.repos[].repo</code>, <code>auto_merge.merge_train.stack.repos[].required_checks[]</code>, <code>auto_merge.merge_train.stack.repos[].depth</code>, <code>auto_merge.merge_train.stack.depth</code>, <code>auto_merge.merge_train.stack.max_per_repo</code>, <code>auto_merge.merge_train.stack.rerun_failed</code>, <code>auto_merge.merge_train.stack.proof_timeout</code>, <code>auto_merge.merge_train.stack.check_every</code>. The Activity Monitor&apos;s Merge queue popover shows, per base, the refs being tested and the running totals, next to the one-at-a-time numbers.</p>
           <div class="config-subgroup">Self-satisfied merge gate</div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="governor" data-arg2="merge_gate_self_satisfy_enabled" data-prevent="1" data-section="governor" data-key="merge_gate_self_satisfy_enabled" role="switch" tabindex="0" aria-label="Self-satisfy the Prow merge gate" aria-checked="${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'true' : 'false'}"></div>
@@ -1513,6 +1609,17 @@
             <div class="config-field m-0">
               <label>Transcript lines ${yamlHint('governor.trajectory.transcript_lines')} ${settingHelpMark('trajectory-review', 'configuration', 'Transcript lines', `Caps how many trailing transcript lines are sent to the reviewer. Bounds token cost and keeps the review focused on recent behavior. Empty/0 = default (120).`)}</label>
               <input type="number" min="0" step="1" value="${traj.transcriptLines || ''}" placeholder="120" data-change-action="saveTrajectoryField" data-arg0="transcriptLines" data-arg-types="s,N">
+            </div>
+            <div class="config-field m-0">
+              <label>Reasoning effort ${yamlHint('governor.trajectory.reasoning_effort')} ${settingHelpMark('trajectory-review', 'configuration', 'Reasoning effort', `Sent as reasoning_effort on every review. Set to none for a model that reasons by default: the verdict is one short JSON object, and reasoning spends the same token cap. Empty omits the field so the endpoint default applies.`)}</label>
+              <select data-ux-tier="intermediate" data-change-action="saveTrajectoryField" data-arg0="reasoningEffort" data-arg-types="s,v">
+                <option value="" ${trajEffort === '' ? 'selected' : ''}>endpoint default (omit reasoning_effort)</option>
+                ${['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map((v) => `<option value="${v}" ${trajEffort === v ? 'selected' : ''}>${v}${v === 'none' ? ' — turn off thinking' : ''}</option>`).join('')}
+              </select>
+            </div>
+            <div class="config-field m-0">
+              <label>Max tokens ${yamlHint('governor.trajectory.max_tokens')} ${settingHelpMark('trajectory-review', 'configuration', 'Max tokens', `Caps the reviewer's reply, reasoning included. A reply that hits the cap before the verdict is counted as cut-off. Empty/0 = default (200 when Reasoning effort is none, otherwise 1024).`)}</label>
+              <input type="number" min="0" step="1" value="${traj.maxTokens || ''}" placeholder="${trajEffort === 'none' ? '200' : '1024'}" data-ux-tier="intermediate" data-change-action="saveTrajectoryField" data-arg0="maxTokens" data-arg-types="s,N">
             </div>
             <div style="grid-column:1 / -1">
               <label style="font-size:0.7rem;color:var(--muted);display:block;margin-bottom:3px">Reviewer endpoint ${yamlHint('governor.trajectory.endpoint')} ${settingHelpMark('trajectory-review', 'configuration', 'Reviewer endpoint', `OpenAI-compatible base URL for the reviewer (LiteLLM / vLLM / llm-d). Empty = inherit the Governor's LiteLLM endpoint. The API key is inherited from LiteLLM or set in hive.yaml (governor.trajectory.api_key_env/api_key_file); a bare vLLM server needs none.`)}</label>

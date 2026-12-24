@@ -157,7 +157,7 @@ var ErrNoAuditLog = errors.New("no audit log files found")
 // rows were written.
 func VerifyAuditLog(path string) (auditchain.Report, error) {
 	if path == "" {
-		path = auditLogPath
+		path = auditLogFilePath()
 	}
 	files := auditChainFiles(path)
 	if len(files) == 0 {

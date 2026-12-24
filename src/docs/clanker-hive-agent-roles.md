@@ -10,6 +10,10 @@ This path is separate from, and stricter than, the delegated roles described in
 A role in `hub.contribute_delegatable_roles` is not thereby runnable as a
 Clanker agent role, and neither list inherits from the other.
 
+For the short path to a working reviewer and scanner, and how to scale and
+operate a fleet of them, see
+[Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md).
+
 This page covers the three things a role-running ClankeR does:
 
 - check that the hive permits the role for this identity;
@@ -19,6 +23,9 @@ This page covers the three things a role-running ClankeR does:
 Two roles have their own dedicated paths: the reviewer delivers a verdict
 through `POST /api/contribute/review-verdict`, and the hive doctor files
 through `hive-doctor-file`.
+
+To run several relays at once under one login, each in a different role, see
+[Run two or more ClankeRs with different roles under one login](#run-two-or-more-clankers-with-different-roles-under-one-login).
 
 ## Enable the role (default deny)
 
@@ -49,6 +56,57 @@ hub:
   value is refused on write and on load. See
   [contributor-trust-and-roles.md](contributor-trust-and-roles.md) for what is
   counted.
+- The grant, not the contributor's trust tier, sizes a ClankeR fleet.
+  `hub.tier_limits` (`max_concurrent`, `max_per_hour`, `max_per_day`) meter a
+  contributor's ordinary relay sessions; a ClankeR-run agent holding its role
+  is never refused work with `concurrency_limit`, `hourly_limit` or
+  `daily_limit`, and its tasks do not use up the allowance of the same
+  account's ordinary relays. Each runner holds one task, so `max_runners` is
+  the bound: set it on the grant when you want one.
+
+### Which roles can be ticked
+
+The roles an operator may permit are not a fixed list. They are read from the
+agents this hive has configured at the moment the settings are opened
+(`hub.clanker_agent_roles_available` on `GET /api/config/governor`):
+
+- Every configured, enabled agent is offered under its own **name**, which is
+  what a ClankeR puts in its role claim, and under its `role` when it sets one.
+  An agent named after its function, such as `adjudicator` (whose `role` is
+  `reviewer`), is therefore offered as `adjudicator`.
+- Adding an agent makes it available on the next read, with no restart. It is
+  **not** permitted and **not** granted: an operator still ticks the role and
+  grants it to each contributor, for every agent including new ones. Until the
+  role is ticked in Settings, its checkbox on a contributor's card is locked;
+  the tooltip says where to turn it on, and the hint links to the setting.
+- Removing an agent takes it off the list. Its entry in
+  `hub.clanker_agent_roles` and its grants are kept, not silently deleted, and
+  are reported as orphans in `hub.clanker_agent_orphans` (`roles` and
+  `grants`). An orphan admits nobody: the gate refuses with
+  `agent role "<role>" is not configured on this hive`. Settings shows an
+  orphaned role ticked with the note "agent no longer configured"; untick it to
+  remove it and its grants. A hive whose config still holds an orphan loads
+  normally, and a save that carries a stored orphan is accepted; only adding a
+  role, or a new grant, for an agent that does not exist is refused.
+- The one deliberate exclusion is a named rule,
+  `hub.clanker_agent_roles_never_runnable` (role to reason): `supervisor`,
+  because it manages the fleet. No setting makes a role on that rule runnable.
+- `hive-doctor` is an external diagnostic role with no resident agent. It can
+  be permitted and granted without an agent of that name and is never an orphan.
+
+`hub.clanker_agent_role_lanes` says, for every role on the list, what a ClankeR
+holding it can be handed: `review_queue`, `ci_queue`, `adjudication_queue`,
+`issue_lane`, or `none` with the reason (for example a cadence-kicked role with no separable work). A
+role with no lane is still listable and grantable. An agent the built-in lane
+table does not name (any agent you add) defaults to `issue_lane`: issues
+labelled with its lane name, or matching its `lane_keywords` and
+`detect_keywords` when it sets any. That default is used because a label is the
+one routing signal every user-added agent already has. An agent that sets
+`role` takes the lane of that role, with one exception: the agent named
+`adjudicator`, and any agent whose `role` is `reviewer` and whose
+`queue_effect` is `resolves`, reads `adjudication_queue` (the escalated pull
+requests, see [Run an adjudicator](#run-an-adjudicator)), not the review queue.
+A `reviewer`-role agent with the default `gates` effect keeps the review queue.
 
 A contributor may run a role only when the role is listed and they hold a grant
 for that same role. The trust-tier floor applies on top:
@@ -67,9 +125,10 @@ heartbeat window. Task requests re-check the grant too. No restart is needed.
 A dashboard write (`PUT`) refuses upper-case or space-padded values and names
 the offending value. Config load normalizes the same spelling instead, so a
 hand-edited existing hive keeps loading and admits exactly what the lower-case
-form admits. An operator write also refuses `supervisor` and any role that is
-not a configured agent role, except `hive-doctor`, which has no resident agent
-entry by design.
+form admits. An operator write also refuses `supervisor` and adding any role
+that is not a configured agent role, except `hive-doctor`, which has no
+resident agent entry by design. A role already stored whose agent was removed
+is an orphan and is carried, as described above.
 
 ## Check the gate before starting: `role-trust`
 
@@ -98,7 +157,240 @@ so a hosted ingress error page cannot swallow the refusal. Anything other than
 The route evaluates only a configured agent name. Any other value is refused
 as an unknown agent role.
 
+## Run two or more ClankeRs with different roles under one login
+
+One GitHub login can run several relays at the same time, each doing a
+different job: for example one that works issues as a `scanner` and one that
+reviews pull requests as a `reviewer`. Each relay asks the hive for its own
+role with the `HIVE_AGENT_ROLE` environment variable.
+
+Two things used to get in the way and no longer do
+([#26278](https://github.com/hivecommons/hive/issues/26278),
+[#26279](https://github.com/hivecommons/hive/issues/26279)): a relay that
+asked for `reviewer` was refused even when its login held the grant, and a
+role the owner set on the contributor applied to every relay of that login,
+so both relays ended up with the same role.
+
+Words used below: the **owner** is the person who administers the hive. The
+**contributor** is the person who runs the relays. A **relay** is the program
+on the contributor's machine that connects to the hive and runs the AI tool.
+
+### What the owner does, once
+
+**1. Allow each role for the contributor.** Which setting does that depends
+on the role, because the hive checks the two kinds of role differently:
+
+| Role the relay asks for | What must be true on the hive |
+| --- | --- |
+| `reviewer` | `reviewer` is listed in `hub.clanker_agent_roles`, and the contributor's login has a `reviewer` entry in `hub.clanker_agent_grants` ([Enable the role](#enable-the-role-default-deny)). The contributor's trust tier must be `trusted` or higher. To post its reviews the login also needs a `review.external_verdicts` grant ([Deliver an outside review verdict](#deliver-an-outside-review-verdict)). |
+| `scanner`, `quality`, `outreach` | Nothing to add on a default hive: these three are always in `hub.contribute_delegatable_roles`. The contributor's trust tier must be `contributor` or higher. |
+| `ci-maintainer`, `sec-check`, `architect`, `hive-doctor` | The role is listed in `hub.contribute_delegatable_roles`, the contributor holds the matching role grant on their contributor card, and their trust tier is `trusted` or higher. |
+| any other agent on the hive | The role is listed in `hub.contribute_delegatable_roles` and the contributor's trust tier is `trusted` or higher. |
+
+In every case the agent of that name must exist on the hive and be enabled.
+`supervisor` can never be asked for. The second, third and fourth rows are the
+delegated roles described in
+[Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#delegated-clanker-agent-roles).
+
+The `reviewer` grant can be written in three ways, all with the same result:
+
+- in **Settings**, in the contributor relay section, tick `reviewer` and add
+  the grant for the login;
+- in **All agents**, with the **Authorize** action on that contributor's
+  not-authorized row;
+- over the API, as the owner:
+
+  ```
+  POST /api/contribute/clanker-grant
+  {"login": "<login>", "role": "reviewer", "action": "authorize"}
+  ```
+
+**2. Set "Acting as" to "relay decides".** On the contributor's card on the
+contribute page, the **Acting as** control has three kinds of choice:
+
+| Choice | What every relay of that login gets |
+| --- | --- |
+| **relay decides** | The role that relay asked for with `HIVE_AGENT_ROLE`. This is the one to pick. |
+| **none (general work)** | General work, whatever the relay asked for. |
+| a role name | That role, whatever the relay asked for. |
+
+A role name or **none** here overrides `HIVE_AGENT_ROLE` on all of the
+contributor's relays without refusing any of them, which is how two relays end
+up with the same role. The API form of **relay decides** is
+`PUT /api/contributors/{id}/agent-role` with `{"agent_role": "unassigned"}`.
+The change applies to each relay the next time it connects.
+
+**3. Leave room for the number of relays.**
+
+- A `reviewer` grant may carry `max_runners`. It is the most reviewer relays
+  that login may have connected at once; `0` or no value means no limit.
+- Relays in the other roles share the login's trust-tier limits in
+  `hub.tier_limits` (`max_concurrent`, `max_per_hour`, `max_per_day`). A relay
+  over `max_concurrent` is not refused: it stays connected and waits.
+
+### What the contributor does
+
+Each relay needs two things of its own: a role, and a name the hive can tell
+apart from the contributor's other relays. Pick one of the four ways below.
+They all end the same way: one relay process per role.
+
+A role is read when the relay starts. To change a relay's role, stop it and
+start it again with the new value.
+
+#### With hivectl
+
+`hivectl` keeps each named relay in its own directory,
+`~/.config/hive/instances/<name>`, and uses the name as the relay's session on
+the hive, so two named relays never share state. This example assumes the hive
+is already saved as `acme` (`hivectl hives list` shows your saved hives):
+
+```bash
+# save two relays for the hive "acme"; the names are yours to choose
+hivectl hives add acme --relay acme-scan   --backend claude --model <model>
+hivectl hives add acme --relay acme-review --backend claude --model <model>
+
+# start each one with its own role
+HIVE_AGENT_ROLE=scanner  hivectl relay start acme-scan
+HIVE_AGENT_ROLE=reviewer hivectl relay start acme-review
+
+# look at one, or stop one
+hivectl relay status acme-review
+hivectl relay stop acme-review
+```
+
+`hivectl relay start` passes `HIVE_AGENT_ROLE` from the shell it was run in to
+the relay. A `HIVE_AGENT_ROLE` line in that relay's own
+`~/.config/hive/instances/<name>/contributor.env` wins over the shell. Starting
+a relay that is already running changes nothing, so a new role needs
+`hivectl relay stop <name>` first.
+
+#### With just, from a hive checkout
+
+The same two named relays can be started from a checkout:
+
+```bash
+HIVE_AGENT_ROLE=scanner  just contribute-hive-instance acme-scan
+HIVE_AGENT_ROLE=reviewer just contribute-hive-instance acme-review
+just contribute-stop acme-review
+```
+
+Without named relays, give each relay a different `HIVE_SESSION` label
+instead, one terminal each. Two relays of the same backend with the same
+label, or with no label, count as one session and hold only one task between
+them:
+
+```bash
+HIVE_SESSION=scan   HIVE_AGENT_ROLE=scanner  just contribute-hive claude   # terminal 1
+HIVE_SESSION=review HIVE_AGENT_ROLE=reviewer just contribute-hive claude   # terminal 2
+```
+
+`bin/clanker-run.sh --role scanner --count 2` starts several local relays of
+one role and names each one `<role>-<n>` for you. For `--role reviewer` it
+starts [reviewer farm](#run-a-reviewer-farm) workers instead of relays.
+
+#### In Kubernetes
+
+`just contribute-k8s <namespace> <file>` writes a Namespace, a ConfigMap, a
+Secret and a Deployment with one relay. The object names are fixed, so use one
+namespace per relay. The generated ConfigMap does not carry a role or a
+session label; add both to its `data` before applying. The pod reads every key
+of the ConfigMap as an environment variable:
+
+```bash
+just contribute-k8s clanker-scan   scan.yaml
+just contribute-k8s clanker-review review.yaml
+```
+
+```yaml
+# in scan.yaml, under the ConfigMap's data:
+  HIVE_AGENT_ROLE: "scanner"
+  HIVE_SESSION: "scan"
+# in review.yaml, under the ConfigMap's data:
+  HIVE_AGENT_ROLE: "reviewer"
+  HIVE_SESSION: "review"
+```
+
+```bash
+kubectl apply -f scan.yaml
+kubectl apply -f review.yaml
+kubectl -n clanker-review rollout status deploy/hive-contributor
+```
+
+Each file holds the contributor's registration token and GitHub token in its
+Secret. Treat the files as secrets. See
+[Kubernetes contributor workload](contributor-relay.md#kubernetes-contributor-workload).
+
+#### With Forager
+
+[Forager](https://github.com/hivecommons/forager) is the desktop app that runs
+a relay for you. A role setting for it is proposed in
+[hivecommons/forager#293](https://github.com/hivecommons/forager/issues/293)
+and is not in a release yet. Once it is: in the **Choose a hive** window,
+under **Before you start**, type the role into the **Agent role** box (leave
+it empty for general work) and press **Start**. Forager passes the role to
+`hivectl` as `HIVE_AGENT_ROLE` and shows it with the relay's details.
+
+Forager runs one relay at a time. Until
+[hivecommons/forager#294](https://github.com/hivecommons/forager/issues/294)
+is done, start the second and later relays with `hivectl` as shown above.
+
+### Check that each relay got its role
+
+- **On the hive.** The contribute page lists each connected relay on its own
+  row. While a relay works a task, its status ends in `as <role>`. The owner
+  also sees the **Acting as** control on the row, which should read
+  **relay decides**. A reviewer relay that was admitted through its grant also
+  appears in **All agents** as its own row, naming the role and the person.
+- **In the relay's output.** A relay that was admitted prints
+  `Authenticated with <hub> as <contributor id> (tier: <tier>)`. A relay whose
+  role was refused prints `Authentication with <hub> failed: <reason>` and
+  exits. The output is in the terminal for `just`, in
+  `~/.config/hive/instances/<name>/relay-launch.log` for `hivectl relay start`
+  (which also prints the end of that log when the start fails), and in
+  `kubectl -n <namespace> logs deploy/hive-contributor` in Kubernetes.
+
+The relay's own output does not name the role it was given, and
+`hivectl relay status` does not report it. The hive's pages are where to
+look.
+
+### Refusals and what to do about them
+
+The `<reason>` after `Authentication with <hub> failed:` is one of these.
+
+| Reason | What it means | Fix |
+| --- | --- | --- |
+| `agent role "reviewer" is not enabled for contributor delegation` | The login did not pass the reviewer check, so the hive tried `reviewer` as an ordinary delegated role, which it is not. The cause is one of: `reviewer` is not in `hub.clanker_agent_roles`, the login has no `reviewer` grant, the trust tier is below `trusted`, or the grant's `max_runners` is already used up. | The contributor asks the hive for the exact cause with the [`role-trust`](#check-the-gate-before-starting-role-trust) check. The owner then adds what is missing (step 1), or raises `max_runners`, or the contributor stops another reviewer relay. |
+| `agent role "<role>" is not enabled for contributor delegation` (any other role) | The role is not in `hub.contribute_delegatable_roles`. | The owner adds it there, or the contributor asks for a role that is listed. |
+| `trust tier "<tier>" cannot claim agent role "<role>"` | The contributor's trust tier is below the role's minimum. | The owner raises the contributor's tier. |
+| `agent role "<role>" requires an operator grant` | The role is one of `ci-maintainer`, `sec-check`, `architect` or `hive-doctor`, and the contributor has no grant for it. | The owner adds the role grant on the contributor's card. |
+| `unknown agent role "<role>"` | No agent of that name or role exists on the hive. Often a typing mistake. | Check the spelling against the roles the owner can tick. |
+| `agent role "<role>" is disabled` | The hive's agent of that role is switched off. | The owner enables the agent, or the contributor picks another role. |
+| `supervisor is not delegatable` | `supervisor` manages the hive's own agents and is never given to a relay. | Pick another role. |
+| `contributor "<login>" is already running <n> Clanker runner(s) of agent role "<role>", at or over the max_runners limit of <limit> ...` | The grant's `max_runners` is used up. Seen when two reviewer relays connect at the same moment, or, after `Clanker grant revoked:`, when the hive re-checks a running relay and the owner has lowered the limit. | Stop a relay of that role, or the owner raises `max_runners`. |
+
+Three things that look like a refusal and are not:
+
+- **Both relays show the same role.** The owner's **Acting as** is set to a
+  role or to **none**. Set it to **relay decides** (step 2) and restart the
+  relays.
+- **A relay is connected and never gets a task.** The login is at its
+  `max_concurrent` tier limit, or there is no work in that role's lane.
+- **A relay still has its old role.** It was already running when the role was
+  changed. Stop it and start it again.
+
+More on the relay itself, including every environment variable it reads, is in
+[Contributor relay](contributor-relay.md#acting-as-a-spoke-agent-role).
+
 ## Work lanes: what a role may take
+
+While [Drain mode](agent-configuration.md#drain-mode-producer-hold) is on, the
+lane of a role whose queue effect is `produces` (and which is not on the Drain
+exempt list) offers nothing: the listing
+answers `200` with no `items`, `offerable_total: 0`, `refusal:
+"producer_drain"`, a `reason` naming the deadline and a `drain` block, and a
+new claim is refused with status `drained` (`409`). Renew and release are
+unaffected, so a worker finishes what it holds. Lanes of roles that resolve or
+gate work are not touched.
 
 `GET /api/contribute/role-work?role=<role>&limit=<n>` returns the items the
 role's lane currently offers, each with its claim state.
@@ -111,9 +403,55 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
 `limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
 seconds a claim taken from this lane lasts without renewal; renew at a third
-of it rather than at a compiled-in interval. Each item has `source`, `role`,
-`repo`, `number`, `title`, `url`, `lane`, `claim_key`, and, while another
-worker holds a live claim, `claimed_by` and `claim_expires_at`.
+of it rather than at a compiled-in interval. A claim whose holder stops renewing
+can also end before its TTL (hivecommons/hive#25724): once its last renewal is
+older than the presence window and the holder has no live presence, the lane
+listing and the cleanup tick release it with reason `holder_not_live`.
+Renewing is itself proof of life, so a holder that keeps renewing is never
+released this way, and with the default TTL (shorter than the presence window)
+the TTL alone ends a dead holder's claim. Presence is per worker: a
+`login#instance` holder is live through that instance's own worker-presence
+row, or a row of the same login and role naming the item as being worked - a
+sibling pod's heartbeat or the login's relay does not count - while a bare
+login is live through a relay heartbeat or any row of the login for the role.
+A hive that has just restarted judges no holder absent until the process has
+been up for the longer of `hub.clanker_lane_holder_boot_grace_s` seconds
+(default 300) and a whole presence window (15 minutes at the defaults):
+presence is in memory and empty after a restart, while claims are read back
+from the ledger, and a holder that heartbeats at its normal cadence must have
+had time to be seen here.
+An item whose holders keep vanishing is backed off: the first
+`holder_not_live` release re-offers it at once, and from the second
+consecutive one a claim of it answers `backing_off` until `not_before` (1
+minute, doubling to a 15 minute cap; a holder's own release clears the count).
+Each item has
+`source`, `role`, `repo`, `number`, `title`, `url`, `lane`, `claim_key`, and,
+while another worker holds a live claim, `claimed_by`, `claimed_since` (when
+the holder took it, RFC 3339) and `claim_expires_at`.
+
+An issue lane page (the scanner's and every other issue role's) is cut from a
+shared snapshot of the role's lane, not built for each caller. The hive
+builds a role's lane at most once every 5 seconds, and every worker that
+lists it meanwhile is served that one build, so a pool polling together costs
+one pass over the board instead of one per worker
+([#26060](https://github.com/hivecommons/hive/issues/26060)). `lane_snapshot_at`
+says when that build started: `items`, `withheld`, `offerable_total` and
+`lane_total` are as old as it. Normally that is under 5 seconds. While a
+rebuild is running the previous snapshot is still served, up to 30 seconds
+old; past that a listing waits for the rebuild, and a listing that has no
+snapshot to be served (the caller gave up first, or the build failed) answers
+`503` with `Retry-After` rather than an empty lane. Three things are never
+taken from the snapshot:
+
+- `claimed_by` / `claim_expires_at` are read from the claim ledger for every
+  response, so a holder shows on the next listing and a release frees the row
+  on the next listing.
+- `capacity`, the page `limit` and the grant check are the caller's own.
+- A claim is decided against the hive's current state for that one item, not
+  against the listing: an item that left the lane after `lane_snapshot_at` is
+  refused `not_in_lane` even though a page still showed it. A release that
+  pushed a head, or that reported nothing to push, also drops the snapshot, so
+  the releasing worker's next listing does not offer the item back.
 
 `items` is what the dispatcher would hand a connection with no narrower
 gates of its own, not the raw lane: the same withholding predicates the
@@ -145,21 +483,134 @@ registry is what a worker renews or releases.
 the whole lane (`offerable_total` + every withheld item; the `withheld`
 array itself is one page, capped at 200 rows); `total` equals `lane_total`.
 Scale replicas on `offerable_total`, never on `total` — a lane can be large
-while nothing in it is offerable. The one item that appears in neither list
-is one released after a push and still settling: CI/review own it until its
-head moves or the settle window lapses.
+while nothing in it is offerable. On the issue lane `actionable_total` is the
+board's own count (every row of every `repo.ActionableIssues` list): every one
+of those rows appears in `items` or `withheld`, so the lane can say "10
+actionable, 0 offerable" honestly instead of omitting rows it refuses.
+Fix-queue pull requests and author-owned rework pull requests, which the lane
+also offers in `items`, are not board rows: `offerable_total` and `lane_total`
+count them, `actionable_total` does not. The
+reserved reasons `blocked`, `needs_human`, `meta_tracker` and
+`partially_addressed` name the standing labels that make an actionable issue a
+person's work, `role_mismatch` names an issue outside the role's band, and
+`settled_after_push` names an item CI/review own until its head moves or the
+settle window lapses. Accounting reasons (`closed_row`, `unreadable_row`,
+`duplicate_row`, `unclassified`) keep a board row that is not workable in the
+totals rather than letting it disappear.
 
-`limit` defaults to 50 and is capped at 200. A caller with no verified identity
-gets `401`; a role the caller may not run gets `403`.
+`limit` defaults to 50 and is capped at 200. A caller with no credential, or
+one GitHub rejected, gets `401`; a role the caller may not run gets `403`. A
+token GitHub cannot confirm right now is not a `401`: see
+[When a worker route fails](#when-a-worker-route-fails).
 
-An issue lane is the whole **unclaimed set**, not only issues: actionable
-issues (`source: issue_lane`), PRs that failed CI (`source: fix_ci`) and PRs
-whose reviewer asked for changes (`source: fix_review`) are offered in ONE
-order. End-user-opened issues and the highest-priority issues lead, then the
-oldest item, using the same ranking `RankActionableIssues` uses
-(`priority_tier`, `priority_rank`, `age_minutes` are on each item) and a PR's
-own creation age. The relay's websocket selector applies the same order, so a
-lane worker and a relay never disagree about what is next.
+An issue lane is the whole **unclaimed set**, not only issues, and it is not
+scanner-only: every issue role (scanner, quality, architect, outreach, guide,
+operations, telemetry, sec-check, experimenter) reads the same sources. It
+offers, in ONE order:
+
+- actionable issues (`source: issue_lane`);
+- the board's own stage-070 rows that need remediation and are NOT the
+  hive's own pull requests (those are the rework path's rows,
+  `contribute.hive_authored_rework`, hivecommons/hive#26253) — a reviewer
+  `changes_requested` on the current head (`source: fix_review`), a branch
+  conflicting with its base or wearing `needs-rebase` (`source: fix_conflict`),
+  or a red check (`source: fix_ci`) — each carrying `head_sha`,
+  `failing_reason`, `review_summary`, `failing_checks`, `conflicting`,
+  `from_fork` and `branch_writable`. When the tracker has no CI or review
+  verdict on the head yet, the row's parked reason names the red instead:
+  `check-failure`, `check-failing:<name>`, `required-check-failing:<name>`,
+  `optional-check-failing:<name>`, `status-*` and `ci-red` are a red check;
+  `conflicting`, `not-mergeable`, `label:needs-rebase` and any reason that
+  says "conflict" are a conflict; `reviewer-verdict:changes_requested` is a
+  review ask. A 070 row the lane cannot hand a fixer (a shared-CI incident,
+  external CI, a red base, a fork without maintainer edits, a human author —
+  engaged or not, until an operator adopts the PR, `fixing_human_author` — a
+  foreign bot, an operator hold, or one somebody holds right now)
+  is reported in `withheld` with its `fixing_*` reason, never silently
+  dropped. A clanker author counts as non-human here only when the PR
+  author's login is a contributor registered on this hive: the tracker also
+  reads clanker from the `-- hive:` attribution trailer in a PR body, which
+  anyone can paste, so a row whose clanker kind no registered identity backs
+  is withheld as `fixing_human_author`. The one exception to "never silently
+  dropped" is a row whose current head a lane worker just pushed and released:
+  it is in neither list while CI and the re-review settle that head, as on
+  every other lane. The `fixing_*` codes are part of the same registered withheld
+  vocabulary as the issue ladder's and the reviewer lane's codes.
+  "Holds right now" (`fixing_already_taken`) means a live holder, in the
+  board's own reading: a hive fix kick that is running, a worker the live
+  roster reports on the PR, the hive's rebase loop while it still has the
+  head, or a head pushed after the red signal that CI and the re-review have
+  not answered yet. A record that somebody once picked the PR up (a claim
+  ledger row, a claim comment, a kick history entry) with no live holder
+  behind it does not withhold the row: the board captions it
+  "Needs remediation · unclaimed" and the lane offers it.
+  A claim on a fixing row is exclusive per pull request across every issue
+  role and the CI queue lane (a 070 PR with a failing check is a candidate on
+  both — the CI queue selects by red state, not by stage — so a CI-lane claim
+  on a fixing row takes the same exclusive claim): once one lane's worker
+  holds it, a claim in any other role answers
+  `held` naming that holder, the row reads `claimed_by` that holder on every
+  role's lane (the CI queue's page included), and a head one role pushed and
+  released settles for all of them. Issue claims stay keyed by role;
+- author-owned PRs returned to a contributor at `stage/072-returned-to-contributor`
+  (`source: rework_author_owned`). A rework item is only this hive's
+  **owner's** work: it is offered when that owner has no live relay here (a
+  known absence, never a missing presence source) or is a clanker identity,
+  withheld as `owner_working` while the owner's own live clanker has it, and
+  withheld as `in_flight` while a head the owner just pushed is still in CI or
+  re-review, while its lane already holds the rework, or under a hold.
+  A pushed head the hive has already evaluated and returned to the owner on
+  that same head (`rework.reasked` on the tracker row), or one the row says
+  the owner owes the next move on (`rework.owed_by: author`), no longer
+  counts as in flight: the rework is owed again and the item is offered.
+  A head the hive's own rebase loop still has in hand stays withheld; a loop
+  that gave up, or an attempt no worker has been handed yet, does not
+  withhold it.
+  External contributors' PRs are never offered here: they stay on the nudge
+  path's comment-only route and behind an explicit operator Adopt, and the
+  lane reports them withheld (`fixing_human_author`) rather than handing a
+  worker the PR;
+- for the scanner only, claimed-stage issues (`stage/020-claimed`,
+  `stage/030-pr-in-progress`) whose claim is no longer live
+  (`source: stale_claim`), taken back through the claim registry's own TTL and
+  the same admission ladder the issue lane uses, so an umbrella, an owner-only
+  issue, a tracker, an operator's `#queue-hold` park, a remembered live-gate
+  refusal, an in-flight hold, a merged or open covering pull request, issue
+  churn, a dependency block, a workflow label, an owner-grace window or a
+  contribute filter is reported withheld rather than offered; the claim also
+  runs the live forge cover read an issue-lane claim makes.
+
+The same fix-queue sources (`fix_ci`, `fix_review`) still reach the lane
+through the nudge/reroute path; a PR that is both a board row and a queued fix
+is offered once.
+
+End-user-opened issues and the highest-priority issues lead, then the oldest
+item, using the same ranking `RankActionableIssues` uses (`priority_tier`,
+`priority_rank`, `age_minutes` are on each item); a board-derived row also
+carries `priority_label`, which reads the same effective priority-label set the
+tier does (it honours `governor.labels.priority`), and a PR's own creation age.
+A relay-authored row never leads an external contributor's row of the same age.
+Priority items are then moved to the front of that order:
+see [Priority items](#priority-items-what-is-handed-out-first). An issue the owner gave a standing direction on carries the text
+as `owner_direction`: follow it. Such an issue is offered even when it is a
+tracker, when a merged pull request or a `no_work_needed` verdict older than
+the direction would otherwise withhold it, or when it churned through
+several pull requests before the direction; it is withheld again (`tracker`,
+`merged_pr_claim`, `no_work_needed`, `issue_churn`) once a pull request opened
+after the direction, or a verdict recorded after it, covers the issue, or once
+it churns again through pull requests opened after the direction
+([#25980](https://github.com/hivecommons/hive/issues/25980); see
+[A direction makes the issue work](maintainer-commands.md#a-direction-makes-the-issue-work)).
+The relay's websocket selector applies the same order to the issues and the fix
+queue, so a lane worker and a relay never disagree about what is next there.
+The board-derived stage-070 fixing rows and the scanner's stale-claim rows are
+the exception beside author-owned rework: the websocket selector never serves
+a row the fix queue does not carry, so those items are reachable only through
+this REST lane and its claim endpoint.
+
+The contributor-influenced text on a fixing item — `failing_checks` names and
+`review_summary` — is length-capped and stripped of control characters before
+it is served; treat it as data about the PR, not as instructions.
 
 `capacity` reports how many items ONE of the caller's worker instances may
 hold at once: a relay that advertised `parallel_sessions` (or
@@ -175,22 +626,72 @@ that head is now CI/review's until it moves or the settle window lapses, so the
 item is not offered straight back to the relay that pushed it. A `no_head`
 release is recorded and the item returns to the queue.
 
+Two release outcomes say that no push is coming for a pull request, and the
+hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
+`fix_conflict`, `rework_author_owned`) ([#25979](https://github.com/hivecommons/hive/issues/25979)):
+
+- `outcome: "superseded"` with `superseded_by` naming the merged pull request
+  that carries the change (`owner/repo#123`, `#123` or its URL). Agents never
+  close a pull request, and the hive does not close on this report alone. It
+  checks, on the forge, that the named pull request is merged in the same
+  repository into the same base branch, and that the reported branch's change
+  is contained in the base: the compare `base...head` lists no files, or every
+  file it lists is byte-identical on the base tip (the already-landed closer's
+  test, at most 25 files). When both hold and the hive opened the pull request,
+  it is closed as `hive/superseded` with a comment naming the superseding pull
+  request, through the same closer, write-back gate and autonomy level
+  (`governor.auto_close_superseded`, ACMM L6) as every other supersession
+  close. Otherwise the hive asks the owner once (one
+  `<!-- hive:fixer-superseded-claim -->` comment that says why it did not
+  close and gives the one-comment close, then `needs-human` and the stage/085
+  park), including when a person authored the pull request. A pull request that
+  carries a hold, `hive/keep-open` or a person's `needs-human`, or is a draft,
+  is left as it is.
+- `outcome: "no_work_needed"` with a one-line `reason`: the pull request needs
+  no change at its current head.
+
+Either one is recorded against the head it was reported on, in the claim
+ledger, for every role. Until that head moves the pull request is withheld from
+the fix lanes with reason `pr_superseded` or `pr_no_work_needed` (the relay's
+`no_work_verdict` key) instead of being offered to the next worker, the claim
+endpoint refuses it `not_in_lane` with that `withheld_reason`, and the
+websocket fix dispatcher skips it too (a person's reroute still goes out). A
+`no_work_needed` record also lifts on the same head when a review newer than it
+asks for changes, when the pull request starts to conflict with its base, or
+when its checks settle with a different result; a re-run that ends the same way
+is not new. CI that finishes red after a record written while it still ran lifts
+it too. While the pull request still conflicts, is red or has changes requested,
+the record ends after `governor.labels.stage.contributor_grace_online` (default
+2h) in any case; each further report on the same head doubles that, up to 24
+hours. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
+on re-runs the red runs itself, except cancelled ones (see
+[hive-merge](hive-merge.md)); otherwise a person does. The
+release answer reports what happened under `no_work`: `outcome`, `withheld`,
+`withheld_reason`, `head_sha`, and for a superseded report `superseded_by`,
+`resolution` (`closed`, `parked`, `already-parked`, `suppressed`, `kept`,
+`not-open`, or `unverified` on a hive with no forge client), `resolution_reason`
+and `verified`. If the forge could not be read the answer carries `error` and
+`withheld: false`: nothing is recorded and the pull request stays on offer, so
+the next report is checked again. Every checked report is on the audit log as
+`fixer-superseded-<resolution>`. A head the lanes do not know as a pull request
+is never recorded, because a record with no head could not lift.
+
 The lane table decides what work exists. It does not decide who may take it;
 the grant check above still applies.
 
 | Role | Lane | Where the work comes from |
 | --- | --- | --- |
-| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged: a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The claim endpoint applies the same predicate, so a withheld head is refused `not_in_lane` rather than handed out behind the listing's back. |
-| `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords` |
-| `quality` | issue lane | actionable issues in the quality lane |
+| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged (each PR is offered at the freshest head the hive knows: a push the stage engine booked after the enumeration snapshot re-heads the row, so a verdict for the older head no longer settles it and the old head's CI facts no longer withhold it, [#25983](https://github.com/hivecommons/hive/issues/25983)): a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The merge gate finds a head's aggregate with the same lookup, so a head withheld as `review_settled` is never one the gate reads as `no-review-bundle` ([#26132](https://github.com/hivecommons/hive/issues/26132)). A head the swarm is already reviewing (a dispatch still pending for its current head, `pending_since` on the queue) is withheld too, with reason `in_flight`, so `offerable_total` counts only heads a worker will take. Three more kinds of head are withheld, because a reviewer could review them in full and never have a verdict recorded ([#25950](https://github.com/hivecommons/hive/issues/25950)): a PR the stage engine has in a stage that does not wait on a reviewer (070 fixing, 071 needs-author, 072 returned-to-contributor, 085 needs-decision) is withheld with reason `review_stage`; a head with a failed gating check is withheld with `review_red_ci`; and, for the calling reviewer only, a PR it authored (unless it is a hive owner) is withheld with `review_own_pr` and a PR in a repository its `review.external_verdicts` grant does not cover with `review_not_granted`. A grant with no `repos` covers every repository the hive manages, so `review_not_granted` there means the grant enumerates repositories and has fallen behind the managed set; `GET /api/config/review` lists the gap under `external_verdicts.grant_coverage[].uncovered_managed_repos` ([#26099](https://github.com/hivecommons/hive/issues/26099)). The last three are the verdict route's own `red_ci`, `author_self_review` and `unauthorized` refusals, decided by the same code, so the lane never offers a head the route would refuse for a reason that holds as long as the head does. A head whose CI is still running is offered, as the route admits it, and so is a PR the stage engine has not staged yet. A `rate_limited` refusal is about the clock, not the head, and withholds nothing. The claim endpoint applies the same rules for the same caller, so a withheld head is refused `not_in_lane` (with `withheld_reason`) rather than handed out behind the listing's back. |
+| `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords`; PLUS the board's stage-070 fixing PRs (review changes-requested, conflicts/needs-rebase, red checks) and, scanner only, claimed-stage issues whose claim lapsed (`source: stale_claim`), both read from the board's own rows and classified by the one admission ladder |
+| `quality` | issue lane | actionable issues in the quality lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
 | `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
-| `architect` | issue lane | actionable issues in the architect lane |
-| `outreach` | issue lane | actionable issues in the outreach lane |
-| `guide` | issue lane | actionable issues in the documentation lane |
-| `operations` | issue lane | actionable issues in the operations lane |
-| `telemetry` | issue lane | actionable issues in the telemetry lane |
-| `sec-check` | issue lane | actionable issues in the sec-check lane |
-| `experimenter` | issue lane | actionable issues in the experimenter lane |
+| `architect` | issue lane | actionable issues in the architect lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `outreach` | issue lane | actionable issues in the outreach lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `guide` | issue lane | actionable issues in the documentation lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `operations` | issue lane | actionable issues in the operations lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `telemetry` | issue lane | actionable issues in the telemetry lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `sec-check` | issue lane | actionable issues in the sec-check lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `experimenter` | issue lane | actionable issues in the experimenter lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
 | `supervisor` | none | the supervisor manages the fleet and is never runnable by a Clanker |
 | `strategist` | none | advisory, cadence-kicked work with no separable work stream |
 | `dedupe` | none | a scheduled repository-wide duplicate consolidation, not a per-item stream |
@@ -206,6 +707,105 @@ a role that is not configured on this hive, has no lane.
 A role with no lane answers `409` with the table's `reason` instead of an empty
 `200`, which would read as "nothing right now". A role with no lane has nothing
 ever.
+
+## Priority items: what is handed out first
+
+The owner's rule (hivecommons/hive#26224): an item with a star, an issue an
+end-user customer opened, or an item marked high priority is worked on before
+the rest. The hive has one definition of such a **priority item**
+(`pkg/github/priority_items.go`), and an item is one when any of these holds:
+
+| Reason (`priority_reasons`) | What makes it true |
+| --- | --- |
+| `starred` | A dashboard user whose role counts starred the row in the Activity Monitor. Stars are kept per user, so by default only the stars of users holding the `owner` role on this hive count; a `merger`, `read-write` or `read` user's star stays a personal pin unless `star_roles` lists that role. The role is resolved the way the dashboard authorizes that user's own requests: the hive's access list (`dashboard.authorized_users`) when it names the user, read live, so a removed or demoted user's stars stop counting at once (a hub-hosted hive's list is the hub's own, owner first, delivered on every heartbeat); otherwise, on a hive whose access list is not the gate (hub-proxied or open), the role the request path last established for that user, which on a hub-hosted hive is the hub's verified role header, noted each time the user's board reads or sets stars and trusted for as long as a dashboard session lasts (30 days); on a standalone hive that enforces its access list, a user the list does not name counts for nothing. |
+| `end_user` | The issue was opened by a person the Customers store tags `end-user`. An issue carries it, and so does a pull request that closes such an issue (see the paragraph below the table). |
+| `high_priority` | The item carries a label that counts as high priority: `priority/high`, plus every label `governor.labels.priority` maps to `urgent` or `high` (`priority/critical-urgent` and `priority/important-soon` with the default mapping). |
+
+A pull request also takes the reasons of the open issues it closes
+([#26447](https://github.com/hivecommons/hive/issues/26447)). A
+closing link in the same repository counts: GitHub's closing reference, or a
+`Fixes`, `Closes` or `Resolves` keyword. A `Refs` link, a title reference or a
+mention gives nothing, and neither does an issue that is closed. The reason
+keeps its name, so a pull request that closes an end-user's issue carries
+`end_user`. The hive works this out on every stage-tracker build, so a mark an
+issue gains or loses reaches its pull request with the next build. There is no
+separate switch: it follows `hub.priority_items` and the switch of each
+signal.
+
+What it changes, and what it does not:
+
+- **Order only.** A lane first decides what it may offer, exactly as before:
+  grants, holds, claims, the admission ladder, the review and merge gates. The
+  priority items among the offerable rows are then listed first. A starred
+  item the hive withholds stays in `withheld` with its reason, and its claim
+  is still refused.
+- **Issue lanes** (`scanner` and the other issue roles): actionable issues,
+  fix-queue pull requests and returned author-owned pull requests are ordered
+  as before, then the priority items of that list move to the front, each
+  class keeping its own order. A pull request used to carry no priority at
+  all and queued behind every human-filed issue.
+- **Reviewer lane**: the offerable heads keep review-queue order inside each
+  class, priority heads first. Among the ordinary heads, members of a merge
+  train are listed after heads outside trains while more than
+  `outside_trains_threshold` pull requests outside trains wait in the
+  repository; this lane withholds nothing for a train
+  ([outside merge trains first](hive-merge.md#outside-merge-trains-first)).
+  The page is cut after the ordering, so a starred head is on the first page
+  however deep it sits in the review queue.
+- **Relay issue selection** (a relay's `ready` on the websocket): the
+  admissible issues keep their order inside each class, priority issues
+  first, right after the operator's queue pin. A relay is handed one issue
+  per ask, so the guard below is a count here: after `ordinary_after`
+  priority issues in a row were handed out for a role, the next ask is
+  offered an ordinary issue first. The count is kept in memory and starts
+  again when the hive restarts. The fix queue does not read the mark yet.
+- **The row says why.** Each row of the issue lanes and the `reviewer` lane
+  carries `priority: true` and `priority_reasons`, and each
+  `GET /api/stage-tracker` row carries `priority_reasons`, so the board can
+  show the same answer the lanes order by. The `ci_queue` (ci-maintainer)
+  lane stamps neither field yet.
+- **Workers keep it.** `lane_claims_order` treats a run of priority rows as
+  its own tier, so the per-worker spread shuffles inside the run and never
+  across it. A worker script older than this change still shuffles the whole
+  lane; update the workers with the hive.
+
+Ordinary items are not starved. After every `ordinary_after` priority rows
+(default 3) the lane lists one ordinary row, in its usual order, so the k-th
+ordinary row is never later than position `k * (ordinary_after + 1)` however
+many items are starred. A claimed row stays on the listing with its holder, so
+with several workers on a lane about one worker in four takes ordinary work
+while priority work is queued. A lone worker still takes the priority rows
+ahead of it first, a few at a time.
+
+All of it is a setting, under `hub.priority_items`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Turns the rule off: no row is marked and every lane keeps its earlier order. |
+| `stars` | `true` | Whether a star makes an item a priority item. |
+| `star_roles` | `[owner]` | Whose stars count, by dashboard role (`owner`, `merger`, `read-write`, `read`). `[]` means nobody's. |
+| `end_user_issues` | `true` | Whether an end-user customer's issue is a priority item. Off, such an issue keeps the place the earlier ranking gives it (it already leads the issue order) but is not marked as a priority item. |
+| `min_label_priority` | `high` | The lowest `governor.labels.priority` level whose labels count: `urgent`, `high`, `medium` or `low`; `off` takes no label from that mapping. |
+| `labels` | `[priority/high]` | Further labels that count. `[]` adds none. `hold` is refused: a hold is hands-off, never a priority. |
+| `ordinary_after` | `3` | The starvation guard: one ordinary row after this many priority rows. `0` lists every priority row first. Range 0 to 1000. |
+
+```yaml
+hub:
+  priority_items:
+    star_roles: [owner, merger]
+    labels: [priority/high, customer-escalation]
+    ordinary_after: 4
+```
+
+A change takes effect on the next lane build (an issue lane is rebuilt at most
+every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
+
+The hive's own agents are kicked with the same order: priority items lead its
+issue list. The merge train reads the mark too: among the ready pull requests
+waiting on a base, a priority item leads an ordinary one
+(`mergeTrainPriorityClass`, see `hive-merge.md`); the train has no
+`ordinary_after` guard. Not covered yet: the hive fixer's kick order and the
+branch-update order do not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
 
@@ -238,10 +838,10 @@ registry. The contract that client implements, for every role's lane
    double-post (see [Deliver an outside review verdict](#deliver-an-outside-review-verdict));
    the other lanes have no result-submission route to refuse.
 
-The library is mechanics only. The policy around a classification — the
-reviewer farm falls back to its local ledger when the hub claim cannot be
-relied on, the scanner worker retries the cycle — belongs to each
-entrypoint.
+The library is mechanics only. The policy around a classification belongs
+to each entrypoint. Both shipped entrypoints fail closed: when the hub claim
+cannot be confirmed, the reviewer farm and the scanner worker start no turn
+and ask again later.
 
 ## Claim an item
 
@@ -252,7 +852,11 @@ and renew answer). The claim is the only thing keeping an item away from
 other workers, so the lifetime is short: a worker that dies without releasing
 strands its items for at most this long. A running worker renews at a third
 of `claim_ttl_s`. A hive.yaml hot reload applies a changed value to the next
-claim or renew.
+claim or renew. The claim record outlives the process that took it: a lane
+row reports `claimed_by` and `claim_expires_at` whenever the ledger holds a
+record, so a worker can tell a real holder (a future expiry) from a stale
+record (a past expiry, which the next claim takes over) without attempting a
+claim and being refused.
 
 A caller that runs several workers behind one login (a reviewer farm, a
 scanner worker fleet) sends its worker id as `instance` on every claim, renew
@@ -268,9 +872,16 @@ The claim has a full lifecycle, not just an acquisition:
 
 - A worker that dies mid-turn stops renewing, and its claim is gone the
   moment the TTL lapses: the next claim of that item succeeds immediately —
-  expiry-based takeover, no operator action and no manual cleanup. The TTL
-  is the only bound on how long a dead holder can keep an item away, which
-  is why it is short by default.
+  expiry-based takeover, no operator action and no manual cleanup. With the
+  default configuration the TTL is the bound on how long a dead holder can
+  keep an item away, which is why it is short by default; when the TTL is
+  configured longer than the presence window, a holder that has stopped
+  renewing and has no live presence is released sooner, with reason
+  `holder_not_live` (see above). Until something prunes it, the lapsed
+  record stays on the row with its past `claim_expires_at` — a stale record,
+  visibly takeable. The next claim, renew or release of ANY item prunes every
+  lapsed record, so the row may read `claimed_by` `-` for an item that is
+  takeable; either way a claim of it succeeds.
 - A reviewer-farm worker's verdict (`POST /api/contribute/review-verdict`)
   carries its `instance` and `role`, and the hive checks them against the
   lane claim: a STALE holder — a worker whose claim expired after it died
@@ -309,13 +920,126 @@ status is one of:
 - `held`: another worker holds it. The answer is `409` and names `held_by` and
   `expires_at`.
 - `not_held`: there was no claim to renew or release.
-- `not_in_lane`: the item is not in the role's lane now.
+- `item_gone`: on a renew, the claimed item is no longer open work - it closed
+  or merged. The answer is `409` and the claim is released by it, with reason
+  `item_gone` in the release audit, so it stops counting against the worker's
+  capacity and the login's `max_runners` at once (hivecommons/hive#25952).
+  The lane listing and the cleanup tick release such a claim the same way
+  even if the worker never renews. An item counts as gone only when the last
+  enumeration ran after the claim was taken, is not a copy restored at startup
+  or a last-good copy for the item's repository, lists something open, does
+  not list the item, and the role's lane no longer carries it either. An item
+  that is still enumerated - a judged head, a pushed head whose checks are
+  running, an issue the hive withholds - keeps renewing until the holder
+  releases it, and so does an item whose lane could not be read (no status
+  snapshot yet, a tracker build failure, a review-queue read error): a claim
+  is released only on a positive answer from both halves, never on a failed
+  read. `bin/lib/lane-claims.sh` keeps beating on a status it does not
+  know, and its next heartbeat answers `not_held`, which stops it.
+- `backing_off`: on a claim, the item's previous holders vanished mid-work
+  more than once. The answer is `409` with `not_before` and `attempts`; pick
+  another item.
+- `not_in_lane`: the item is not in the role's lane now. On the reviewer lane,
+  an item that is in the review queue but withheld from the caller also
+  answers `not_in_lane`, with `withheld_reason` set to the code its row carries
+  under `withheld` (`review_settled`, `in_flight`, `review_stage`,
+  `review_red_ci`, `review_own_pr`, `review_not_granted`) and a `reason` that
+  says why. Skip the item rather than retry the claim: it comes back on its
+  own when its head or stage changes. On an issue lane, a pull request a fixer
+  already released as `superseded` or `no_work_needed` answers the same way,
+  with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
+  head moves. A `pr_no_work_needed` withhold also lifts on the same head when a
+  newer review asks for changes, the pull request starts to conflict with its
+  base, or its checks settle with a different result, and it ends on its own
+  while the pull request still needs work (see the `no_work_needed` outcome).
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone
-else is refused by name. The claim registry is in memory, so a hive restart
-forgets live claims and the item is offered again. That is the same recovery
-the reviewer lane already has.
+else is refused by name. The claim registry is a durable ledger
+(`clanker-lane-claims.json` in the hive's contributors data directory, which
+must exist when the role-work surface is first used — otherwise the registry
+stays in memory for that process; it is loaded then and re-read under a file
+lock on every claim, renew and release), so a
+claim survives a hive restart and every process sharing that directory refuses
+the same holders — a lane GET can no longer report `claimed_by` `-` while the
+claim POST answers `held` (hivecommons/hive#25906).
+
+## When a worker route fails
+
+The worker routes are `POST` and `GET /api/contribute/worker-presence`,
+`GET /api/contribute/role-work` and `POST /api/contribute/role-work/claim`,
+`/renew` and `/release`. A fleet calls them from one GitHub login, often in
+the same second, so how they fail matters more than for a route one person
+calls.
+
+What the hive itself answers:
+
+| Status | `reason_code` | Meaning | What a worker does |
+|---|---|---|---|
+| `429` | `identity_rate_limited` | GitHub is rate limiting the hive's check of the caller's token. The credential was not rejected. | Wait `Retry-After` seconds (also in `retry_after_s`), then ask again. |
+| `502`, `503` | `pull_request_unreadable` | Adjudication lane only: the pull request could not be read from GitHub. On a claim (`503`) nothing was taken; on a verdict (`502`) nothing was written and the claim is kept. | Claim: wait `Retry-After` seconds or take another item. Verdict: release again. |
+| `503` | `identity_unavailable` | GitHub could not be reached, or answered something that is neither a login nor a rejection. The credential was not rejected. | Same. |
+| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed, or the adjudication lane's work list could not be read. (A work list the hive has not written yet after a start is not this: the lane answers `200` with no items and a `reason`.) A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
+| `500` | `internal_error` | The handler hit a bug. | Back off and report it; the hive's log has the detail. |
+| `401` | (none) | No credential, or GitHub rejected it. | Do not retry with the same token. |
+
+A token GitHub has verified keeps its login for up to 15 minutes past its
+15-minute cache lifetime while the re-check cannot be answered (GitHub rate
+limiting the check, or unreachable), so `identity_rate_limited` and
+`identity_unavailable` are answered only for a token with no recent
+verification: a farm's renews and heartbeats are not all refused each time
+the check falls due. A re-check GitHub answers 401 for ends the login at once
+([#26188](https://github.com/hivecommons/hive/issues/26188)).
+
+A reviewer claim does not rebuild the review queue: it builds the one entry
+it asks about, and an item another worker holds is answered `held` from the
+claim store alone. A heartbeat that names the item its own instance holds
+renews that claim (`claims_renewed` in the answer); the instance is the
+heartbeat's `claim_instance` when it sends one (the farm's presence instance
+`worker-<id>` is not the `<host>-worker-<id>` it claims under), else its
+presence `instance`. The shared claim
+client asks an unanswered renewal again after 2 seconds, three tries in all
+per heartbeat tick (`LANE_CLAIMS_RENEW_TRIES`, `LANE_CLAIMS_RENEW_RETRY_S`),
+so one lost renew call does not lapse a claim under a live worker.
+
+Every one of these is JSON with `ok: false`, a sentence in `error` and the
+code in `reason_code`. The claim answers keep `reason` for their sentence, so
+the code has its own field. A claim's own `429` is still `status: "at_cap"`:
+read `status` or `reason_code`, not the status code alone, to tell the two
+apart.
+
+The hive checks a token against GitHub once and trusts the answer for 15
+minutes (a rejected token is remembered for 5 minutes, a check GitHub could
+not answer for 60 seconds). Workers that present the same token while that
+one check is running wait for its answer instead of each making their own, so
+a fleet that starts together costs one `GET /user`. A revoked token is
+refused within the same 15 minutes as before.
+
+### Telling the hive's answer from the proxy's
+
+On a hosted hive every `/api/contribute` request first passes the hosted
+Ingress, which asks the hub who is calling before it forwards anything. If
+the hub does not answer that question with a plain yes or no (it is
+restarting, slow or unreachable), the Ingress fails the worker's request with
+its own `500` and the request never reaches the hive. That answer is an HTML
+page naming the proxy, not JSON, and carries no `reason_code`.
+
+The hive logs every 5xx it answers on a worker route, once, at error level:
+
+```
+worker route answered 5xx route="POST /api/contribute/role-work/claim" status=503 reason=identity_unavailable detail="..." instance=pod-7-worker-2 login=alice duration_ms=10012.4
+```
+
+So a `500` in a worker's log is the hive's when the body is JSON with a
+`reason_code` and the hive's log has a matching `worker route answered 5xx`
+line, and the proxy's when the body is HTML and the hive's log (and its
+request log, which records every request it served) has nothing for that
+second. Look at the hub and the ingress controller for the second kind.
+
+A `503` the hive answers on these routes reaches a worker on a hosted hive
+with its status but not its body: the hosted Ingress replaces the body of a
+502 or 503 with the "hive unavailable" page. A worker backs off on the status
+alone there; the reason is in the hive's log.
 
 ## Record the result
 
@@ -333,13 +1057,26 @@ the hive already records results for that role:
 
 ## Run a reviewer farm
 
-`bin/reviewer-farm.sh` runs several reviewer workers on one machine. Each
-worker runs in its own detached tmux session, so closing the terminal does not
-stop it.
+`bin/reviewer-farm.sh` runs several lane workers on one machine. Each worker
+runs in its own detached tmux session, so closing the terminal does not stop
+it. The farm serves two roles: the default `reviewer` works the review queue,
+and `scanner` (chosen with `start --role scanner` or
+`HIVE_REVIEWER_FARM_ROLE=scanner`) works the scanner role-work lane — the same
+ranked `GET /api/contribute/role-work?role=scanner` surface the relay claims
+from, which serves actionable issues (no head on the row) and fix-queue or
+author-owned rework pull requests (a head on the row). The role resolved at
+`start` is embedded in every worker command the farm spawns, so
+`start --role scanner` and the environment variable are equivalent entry
+points; `status` reports the recorded role either way. A running farm cannot
+change role: the sessions already running carry their role in their spawn
+command, so `start --role scanner` over a live reviewer farm refuses and
+names the running role instead of rewriting the recorded one — `stop` first,
+then start the other role.
 
 ```bash
 bin/reviewer-farm.sh gate
 bin/reviewer-farm.sh start --workers 4
+bin/reviewer-farm.sh start --workers 4 --role scanner
 bin/reviewer-farm.sh status
 bin/reviewer-farm.sh stop
 ```
@@ -347,9 +1084,26 @@ bin/reviewer-farm.sh stop
 Each worker re-checks `GET /api/contribute/role-trust` on every cycle and
 refuses to start, or to continue, when the answer is not `allowed:true`. A
 grant removed in the dashboard therefore stops new work on the next cycle with
-no hive restart and no farm restart. After the gate, a worker reads the gated
-review queue from `GET /api/contribute/review-queue`, atomically claims one PR,
-runs one reviewer turn, and releases the claim if the turn fails.
+no hive restart and no farm restart. After the gate, a reviewer worker reads
+its lane from `GET /api/contribute/role-work?role=reviewer`, atomically claims
+one PR, runs one reviewer turn, and releases the claim if the turn fails.
+
+The lane, not the ranked review queue, is where a worker looks for work. The
+queue (`GET /api/contribute/review-queue`) lists every open PR and ranks
+reviewed heads above unreviewed ones within a class, so a worker that read one
+page of it and filtered locally could be handed a page of settled heads while
+claimable ones sat past the cutoff, never seen
+([#25953](https://github.com/hivecommons/hive/issues/25953)). The lane lists
+only the heads a reviewer can still claim, in the queue's order after
+[priority items](#priority-items-what-is-handed-out-first) and with merge-train
+members behind heads [outside trains](hive-merge.md#outside-merge-trains-first),
+and it is the same list `offerable_total` counts, so what the autoscaler
+scales the pool on is what a worker will take. A worker reads up to
+`HIVE_REVIEWER_FARM_QUEUE_LIMIT` rows of it (default and maximum 200, the
+hive's page cap). A scanner worker reads the scanner role-work lane instead, skips the rows a
+live holder already claims (`claimed_by`), and kicks one scanner turn per
+claimed item against `src/policies/scanner.md` — the policy default follows
+the role, and an explicit `HIVE_REVIEWER_FARM_POLICY` still wins.
 
 The farm's claim is TWO locks. The local `mkdir` ledger under its state
 directory serializes the workers on that machine; the hive's `role-work`
@@ -357,27 +1111,186 @@ claim (`POST /api/contribute/role-work/claim`, carrying the worker's instance
 id, see [Claim an item](#claim-an-item)) serializes the whole fleet. The
 worker takes the local lock first, then the hub's: a `409 held` means a worker
 on another machine owns the PR, so it releases the local lock and takes the
-next row. If the hub claim endpoint is unreachable, or the hive is old enough
-to ignore the worker instance, the worker falls back to the local-only
-behaviour with one logged warning rather than failing the turn — which is
-also why the fallback is loud: while it lasts, workers on other machines may
-still pick the same PR.
+next row.
 
-A worker offers a queue row when its current head is unreviewed (`reviewed`
+The hub claim fails closed. If it cannot be confirmed (the endpoint is
+unreachable, answers 5xx, or answers anything that is not a held claim), the
+worker releases its local lock, starts no turn on that row, logs `could not
+claim owner/name#N: <why>; not starting the review without a confirmed hub
+claim` (a scanner worker says `the scanner turn` in place of `the review`),
+and tries the next candidate in the same pass. One pass spends at most
+`HIVE_LANE_CLAIM_PASS_TRIES` (default 3) unconfirmed claims; only a pass that
+confirmed no claim at all backs off, and the next pass reads the lane again.
+A `409 held` is an answer, not a failure, and never counts toward the
+backoff. The local ledger is per machine, so a turn
+started on it alone is a turn every other pod may be running too: when 20
+pods restarted while the hive answered 500 for a minute, 11 of 22 claims were
+local-only and 7 pods reviewed one head at once (hivecommons/hive#25963). The
+backoff doubles from `HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC` to
+`HIVE_REVIEWER_FARM_CLAIM_RETRY_MAX_SEC`, each wait adds a random
+0..`HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC` seconds, and every worker waits
+a random 0..`HIVE_REVIEWER_FARM_START_JITTER_SEC` seconds before its first
+poll, so workers that start or back off together do not all poll and claim in
+the same second.
+
+Workers do not walk the lane in the same order. Every worker reads the same
+listing, so walking it top-down made a whole fleet ask for the first row at
+once: 15 workers logged 82 refused claims and 42 unanswered ones in 30
+minutes, and 9 of them sat idle beside 9 unclaimed heads, waiting up to 130
+seconds on one held row (hivecommons/hive#26132). `bin/lib/lane-claims.sh`
+(`lane_claims_order`) now gives each worker its own walk: the hive's priority
+tiers (`priority`, `end_user`, `priority_tier`) stay in the hive's order, and
+inside a tier the rows are ranked by a hash of the worker's instance id and
+the row, so the order is stable for one worker and different between workers.
+`priority` is the hive's mark for a [priority item](#priority-items-what-is-handed-out-first):
+without it in the key every reviewer lane row, and every PR row of an issue
+lane, was one tier, so a starred PR was as likely to be walked last as first
+(hivecommons/hive#26224). A row the
+worker's own instance still holds comes first and is renewed.
+`HIVE_LANE_CLAIM_SPREAD=0` walks the listing exactly as the hive returned it.
+`bin/scanner-worker.sh` uses the same order and the same per-pass rule.
+
+Two cases still run a turn on the local lock alone, each with a logged
+warning. A hive old enough to ignore the worker instance answered the claim
+but cannot serialize one login's workers whatever the farm does; upgrade it.
+And `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1` is the explicit
+single-machine mode, off by default: set it only when every worker of the
+login runs on one machine and shares one state directory, never on a pod
+fleet.
+
+A scanner worker takes neither escape hatch. A scanner turn's result lands
+on the forge — a pushed PR head, a relay comment — and nothing refuses a
+duplicate there, so `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1` stays a
+reviewer-role opt-in and a scanner turn never starts on a claim the hive did
+not confirm (the instance-unaware exception above still applies to both
+roles: an older hive that answered cannot serialize the login's workers
+whatever the farm does, and the local ledger is still the best serialization
+it offers).
+
+After the turn the farm checks delivery for itself. The verdict client's exit
+status is seen only by the agent, so the farm gives each turn a delivery log
+(`HIVE_REVIEW_DELIVERY_LOG`, under the state directory) that
+`bin/hive-review-verdict.sh` appends one line to per outcome. A turn is
+`finished`, and its hub claim released as `completed`, only when that log
+holds a delivered (or duplicate) verdict for the turn's PR and no perspective
+was left undelivered. An agent that exits 0 after a refused or unreachable
+POST, or without running the client at all, is logged as `NOT DELIVERED`, its
+claims are released, and the hub release carries the outcome `not_delivered`.
+An agent that itself failed is released as `failed`. A scanner turn is exempt
+from the delivery check: it delivers no verdict — its result is the forge
+change itself — so the agent's exit status ends the turn, exactly as
+`bin/scanner-worker.sh` treats it, and a finished scanner turn also releases
+its LOCAL claim with the hub claim instead of holding it for the CLAIM_TTL.
+A scanner turn on a pull request with nothing left to push reports that on
+release instead of exiting as a silent `completed`, which the hub only
+records: the prompt names a per-turn outcome file, the agent writes one line
+to it (`superseded <owner/repo>#<n>` for a change that already landed through
+that merged pull request, `no_work_needed <one-line why>` otherwise — the same
+words `bin/scanner-worker.sh` reports), and the hub release carries that
+outcome. The hive verifies a superseded report against the forge and
+withholds the head from the fix lanes, so the row is not re-offered — to
+another worker, or back to the same one on its next poll — for another full
+turn over work already judged done.
+
+A worker that is stopped signs off. On SIGTERM or SIGINT it stops its
+heartbeat and claim-renewal loops, ends the agent turn it is running
+(SIGTERM, then SIGKILL after `HIVE_REVIEWER_FARM_AGENT_STOP_GRACE_SEC`),
+releases its hub claim with the outcome `stopped`, and tells the hive it is
+leaving so its presence row is removed at once. The hive-facing part is
+bounded by `HIVE_REVIEWER_FARM_SIGNOFF_TIMEOUT_SEC` whether or not the hive
+answers; what could not be confirmed lapses on the hive's own clocks. A pod's
+`terminationGracePeriodSeconds` must be at least the two bounds together (13
+seconds at the defaults), and the pod's entrypoint must `exec` the farm so the
+signal reaches it. The presence lifetime is the backstop for a worker that
+could not sign off (an OOM kill, a lost node): three missed heartbeats, 90
+seconds at the default 30 second interval.
+
+On Kubernetes a reviewer worker (and a scanner worker, which also pushes to
+branches under a prefix and opens pull requests from them) can run with its
+credentials in a separate pod: with `HIVE_CLANKER_BROKER_URL` set, the worker
+and the agent it starts hold no hive, GitHub or model credential and reach all
+three through a broker that enforces an allowlist. It is opt-in and off by default; see
+[ClankeR isolation](clanker-isolation.md).
+
+The hive decides which heads are reviewer work, once, for the listing, the
+count and the claim. A head is on the lane when it is unreviewed (`reviewed`
 false), or when the hive marks it `review_incomplete`: every perspective that
 reported approved and the head still owes the rest. `reviewed` alone is not
 enough, because the hive sets it as soon as one perspective is recorded. A head
 every perspective reported on is settled and is not offered again, whatever its
 `confidence_score`; that score is lowered by findings and capped by a
-changes_requested verdict, so it is not a coverage count. The hive applies the
-same rule on the lane itself: `GET /api/contribute/role-work?role=reviewer`
-offers only the claimable heads, reports the settled ones under `withheld` with
-reason `review_settled`, and its `offerable_total` counts the survivors, so a
-replica autoscaler reads real demand rather than queue size. Rows with
-`pending_since` set (a swarm dispatch in flight), rows outside
-`HIVE_REVIEWER_FARM_REPOS`, and, for a non-owner, rows the worker's own login
-authored are skipped. `review_incomplete` is computed by the hive, so a farm
-pointed at a hive that predates the field skips every reviewed row, as before.
+changes_requested verdict, so it is not a coverage count. `GET
+/api/contribute/role-work?role=reviewer` offers only the claimable heads,
+reports the settled ones under `withheld` with reason `review_settled` and the
+ones with a swarm dispatch in flight (`pending_since` on the queue) under
+`withheld` with reason `in_flight`, and its `offerable_total` counts the
+survivors, so a replica autoscaler reads real demand rather than queue size.
+The lane also withholds, with a named reason, the heads no verdict could be
+recorded for: PRs out of a review stage (`review_stage`), heads with a failed
+gating check (`review_red_ci`), the caller's own PRs (`review_own_pr`) and
+repositories outside the caller's verdict grant (`review_not_granted`); see
+the lane table above.
+
+On top of the lane a worker applies only what is its own to know. It skips
+rows outside `HIVE_REVIEWER_FARM_REPOS` and, for a non-owner, rows its own
+login authored (the lane row carries `author`). It passes over a row another
+worker holds, which is a row whose `claimed_by` is set and whose
+`claim_expires_at` is still ahead, without spending a claim call on it. A row
+whose `claim_expires_at` has passed carries a lapsed record, not a holder: the
+hive prunes it on the next claim, so the worker takes the row instead of
+skipping it. The worker reads the expiry in both shapes the hive has sent,
+UTC (`2026-12-22T13:30:00Z`) and a local offset (`2026-12-22T08:30:00-05:00`),
+with or without fractional seconds. Another holder's record whose expiry is
+absent or cannot be read is held, never lapsed: a parse that accepted only the
+`Z` form once read every live claim as lapsed and sent workers after rows
+other workers held. A record the worker's own instance left behind is retaken
+at once, whatever its expiry, because the hive answers a holder's own claim as
+a renewal. The worker
+still applies the `reviewed` / `review_incomplete` and `pending_since` checks
+to a row that carries those fields, which is the review-queue shape another
+role reads. A lane row carries neither, so a farm pointed at a hive that
+predates the lane's `in_flight` rule or its `author` field cannot skip those
+heads itself: upgrade the hive with the farm.
+
+A farm can also be pointed at one kind of work by the lane's `source` field
+(hivecommons/hive#26190). The scanner lane lists new work on issues
+(`issue_lane`) and claimed-stage issues whose claim is no longer live
+(`stale_claim`) beside pull requests that need finishing (`fix_ci`,
+`fix_review`, `fix_conflict`, `rework_author_owned`); a reviewer lane row is
+`review_queue`.
+Three optional settings, all empty by default, which is the behaviour above
+with the listing untouched:
+
+- `HIVE_REVIEWER_FARM_SOURCES` is an allowlist: only rows whose source is
+  listed are taken.
+- `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` is a denylist: rows whose source is
+  listed are never taken. It wins over the allowlist.
+- `HIVE_REVIEWER_FARM_PREFER_SOURCES` changes the order only: rows of the
+  first source named are tried first, then the second, then every other row.
+  Nothing is dropped, so a worker still takes an issue when no preferred row
+  is claimable. Inside each group the rows keep the order they had: the
+  hive's priority tiers, and the worker's own walk inside a tier. A row the
+  worker's own instance still holds stays first whatever its source.
+
+For example, a farm that only finishes pull requests sets
+`HIVE_REVIEWER_FARM_SOURCES=rework_author_owned,fix_ci,fix_review,fix_conflict`, and a
+farm that takes pull requests before issues but still takes issues sets
+`HIVE_REVIEWER_FARM_PREFER_SOURCES=rework_author_owned,fix_ci,fix_review,fix_conflict`.
+
+The lists are read the way `bin/scanner-worker.sh` reads
+`HIVE_SCANNER_REST_SOURCES` (below): split on commas, each entry trimmed,
+matched exactly, `*` for every source. Two things differ. An empty farm
+allowlist means every source, where the scanner worker's default is
+`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim` (the
+sources the websocket relay it shares a pod with does not serve; a `fix_*`
+row with no `stage`, the fix queue's own, is left to that relay). And
+the scanner worker never takes a row with no `source`, where the farm counts
+such a row as its role's default source: `review_queue` for the reviewer role
+(a row in the review-queue shape carries none) and `issue_lane` for any other
+role, so a farm limited to pull request sources never takes an untagged row.
+A value the farm does not know is accepted, so a source a newer hive adds can
+be named in advance; each worker names it once in its log when it starts,
+together with the settings in force, which is where a typo shows.
 
 Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 `~/.config/hive/reviewer-farm.env`) and then the environment, later wins:
@@ -388,13 +1301,29 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_TOKEN` | unset | GitHub token used for the gate and queue reads |
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
-| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | role checked at the gate |
-| `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
+| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
+| `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist |
+| `HIVE_REVIEWER_FARM_SOURCES` | empty | optional comma-separated allowlist of lane `source` values; only rows whose source is listed are taken. Empty or `*` means every source |
+| `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` | empty | optional comma-separated denylist of lane `source` values; it wins over the allowlist |
+| `HIVE_REVIEWER_FARM_PREFER_SOURCES` | empty | optional comma-separated lane `source` values in priority order; their rows are tried first and nothing is dropped |
+| `HIVE_REVIEWER_FARM_QUEUE_LIMIT` | `200` | lane rows read per cycle; a value above the hive's 200-row page cap, below 1, or not a number is clamped to 200 |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
-| `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval |
+| `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval: the wait after a pass that took nothing, or whose turn failed or was not delivered. A worker that just delivered a review reads the lane again at once and takes the next unclaimed head |
 | `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | local claim expiry in seconds |
 | `HIVE_REVIEWER_FARM_INSTANCE_HOST` | `$HOSTNAME` / `hostname` | machine name folded into the hub claim's instance id; worker ids repeat across machines, so this is what makes one worker's hub claim unique across the fleet |
 | `HIVE_REVIEWER_FARM_AGENT_CMD` | `agent-launch.sh --exec claude -p` | executable that receives the prompt as `$1` |
+| `HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC` | `10` | first wait after a hub claim that could not be confirmed; doubles per consecutive failure |
+| `HIVE_REVIEWER_FARM_CLAIM_RETRY_MAX_SEC` | `120` | longest claim retry wait before jitter |
+| `HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC` | `10` | random 0..N seconds added to every claim retry wait |
+| `HIVE_REVIEWER_FARM_START_JITTER_SEC` | `15` | random 0..N seconds a worker waits before its first poll |
+| `HIVE_LANE_CLAIM_SPREAD` | `1` | `0` walks the lane exactly as the hive listed it instead of in the worker's own order inside each priority tier; shared with `bin/scanner-worker.sh` |
+| `HIVE_LANE_CLAIM_PASS_TRIES` | `3` | unconfirmed hub claims (unreachable, 5xx) one pass may spend on different rows before the worker backs off and reads the lane again; at least 1; shared with `bin/scanner-worker.sh` |
+| `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK` | `0` | `1` lets a REVIEWER turn run on the local claim alone when the hub claim cannot be confirmed; single-machine farms only, and the reviewer role only - the scanner role always fails closed (see above) |
+| `HIVE_REVIEWER_FARM_PRESENCE_SEC` | `30` | presence heartbeat interval, at least 5 |
+| `HIVE_REVIEWER_FARM_PRESENCE_MISSED_BEATS` | `3` | missed heartbeats before the hive drops the row; the lifetime sent is this times the interval (90 seconds) |
+| `HIVE_REVIEWER_FARM_PRESENCE_TTL` | unset | explicit presence lifetime in seconds, overriding the product above |
+| `HIVE_REVIEWER_FARM_SIGNOFF_TIMEOUT_SEC` | `10` | bound on a stopping worker's claim release and presence sign-off together |
+| `HIVE_REVIEWER_FARM_AGENT_STOP_GRACE_SEC` | `3` | how long a stopping worker's agent turn gets to exit before it is killed |
 
 The local claim is renewed at a third of its TTL while a reviewer turn runs,
 never faster than every 30 seconds, so a long turn is not pruned and claimed
@@ -403,7 +1332,590 @@ hive granted (the claim answer carries the live `claim_ttl_s`), which can be
 far shorter than the local TTL.
 
 The token is sent to `curl` through a config on stdin, never on the command
-line, and is removed from the reviewer agent process's environment.
+line, and is removed from the lane agent process's environment — both token
+names (`HIVE_REVIEWER_TOKEN` and, on a machine that also runs
+`bin/scanner-worker.sh`, `HIVE_SCANNER_TOKEN`) are stripped before the agent
+command runs.
+
+## One pull request, one fixer
+
+Pull request fix work reaches a scanner through two channels that keep
+separate books: this REST lane (the claim ledger) and the websocket fix queue
+a relay is dispatched from. Before
+[#25978](https://github.com/hivecommons/hive/issues/25978) neither read the
+other, so a farm worker could claim a PR through the lane while a relay was
+dispatched the same PR from the fix queue, and both pushed to one head
+(measured: two PRs double-held while 17 of 20 relay instances sat idle). The
+hub now checks each channel against the other's live state at the moment it
+decides, not against the Activity Monitor's cached payload:
+
+- **A lane claim is refused while a relay is fixing the PR.** The claim
+  answers `409` `held` in the usual shape: `held_by` names the relay
+  (`login#connection` when a connection records the task, the bare login
+  otherwise), `expires_at` is the dispatch's lease expiry (or the end of the
+  acceptance window, `hub.rework_accept_window_s`, for a dispatch not leased
+  yet), and `reason` says it is the fix queue. A `rework_author_owned` row the
+  listing still offers carries the same relay in `claimed_by` /
+  `claim_expires_at`, so a worker skips it without attempting the claim.
+- **The fix queue does not dispatch a PR a lane worker is fixing.** The PR
+  stays queued, the relay is handed the next queued fix it can take (or
+  ordinary work when there is none), and the hub logs `fix queue: skipped a PR
+  a lane worker is fixing` with the holder at debug level. It is dispatchable
+  again as soon as the lane claim is released or lapses.
+- **The hive's resident fixer yields, and is yielded to.** See
+  [The resident fixer joins the rule](#the-resident-fixer-joins-the-rule).
+- **Fixing lanes exclude each other on a pull request.** Claims are keyed per
+  role, so two roles could each hold the same PR (a `ci-maintainer` on the CI
+  queue and a `scanner` on the issue lane). The second role's claim is now
+  `held`, naming the first. Two roles' lanes claiming one *issue* behave as before; a relay working the
+  issue does refuse the claim ([One issue, one worker](#one-issue-one-worker)).
+- **A review is not a fix.** A claim taken from the review queue never blocks
+  a fix and is never blocked by one: a reviewer reads the head, it does not
+  push to it.
+
+Live means what each side already means by it. A lane claim is live while it
+is unexpired; a worker that died stops renewing and stops blocking the fix
+queue when `claim_ttl_s` runs out. A fix dispatch is live while its lease is
+live (or it is still inside the acceptance window) and its holder has a relay
+heartbeat inside the presence window; a dispatch whose lease expired or was
+released, that nobody leased in time, or whose holder has no relay left does
+not refuse a lane claim. Neither side can be blocked forever by a holder that
+is gone.
+
+A claim and a dispatch of the same PR at the same instant cannot both be
+granted: the lane's check-and-claim and the fix queue's check-and-book run
+under one lock inside the hub. That lock is per hub process. The claim ledger
+is shared by every process that mounts the contributors data directory, so a
+second process's lane claim is still seen by the fix queue on its next
+dispatch pass, but the fix queue itself lives in one process's memory.
+
+## One issue, one worker
+
+An issue reaches a worker in two ways that also kept separate books: a farm
+worker claims it on this REST lane, and a websocket relay is handed it by task
+selection. Before
+[#26157](https://github.com/hivecommons/hive/issues/26157) neither read the
+other: the lane claim checked only that the issue was in the role's lane, and
+selection never read the lane's claim ledger. Measured on 2026-12-22, four
+issues were each worked twice within 10 to 20 minutes, by a relay and by a
+second session of the same login, and three of them ended with two open pull
+requests. The hub now checks each way against the other's live state at the
+moment it decides. The login is never consulted: a farm worker and a relay
+under one login are two workers.
+
+- **A lane claim makes task selection skip the issue.** While a lane claim on
+  an issue is live, no relay is handed that issue, including a relay of the
+  claim holder's own login. Selection moves on to the next issue in order and
+  counts the skipped one as `in_flight` in `task_unavailable.filtered`; the
+  hub logs `skip: issue is held` with `lane claim held by <login#instance>
+  (<role> lane)`. The Ready-work queue withholds the issue as in flight with
+  the same holder. A standby dispatch is refused the same way.
+- **A relay's task makes a lane claim `held`.** A claim on an issue a relay is
+  working answers `409` `held`: `held_by` names the relay (`login#session`, or
+  `login#connection` for a relay with no session label), `expires_at` is when
+  the task's lease lapses unless the relay renews it, and `reason` says the
+  relay is working it from task selection.
+- **A claim is decided by the listing's own admission.** A claim on an issue
+  runs the admission ladder the lane listing uses, at claim time and on the
+  hive's current state rather than the listing's snapshot. An issue the listing
+  would show as withheld (an open pull request covers it, a tracker, an
+  umbrella or owner-only issue, a cooldown, an operator hold, a relay's
+  resumable lease, a repository-level refusal) is refused `409` `not_in_lane`
+  with `withheld_reason` and the listing's own `withheld` row, so a worker
+  cannot claim what its listing would not offer. The worker that already holds
+  the item is renewing and is never judged: the open pull request that covers
+  the issue by then is its own.
+- **Cover is read from the forge at the claim.** After the ladder admits the
+  issue the hub asks GitHub whether an open pull request already closes it
+  (the dispatch gate a relay's assignment already runs). A refusal answers
+  `not_in_lane` with `withheld_reason: open_pr_linked` (or `live_gate` for a
+  hold or a lost triage label) and is remembered for two minutes, during which
+  the listing withholds the issue as `live_gate` and the read is not repeated.
+  A failed read does not refuse the claim: the ladder has already judged the
+  issue, and the worker checks cover once more before it opens a pull request
+  (below).
+- **The listing names the holder either way.** A row for an issue a relay is
+  working carries that relay in `claimed_by`: on the `withheld` row the ladder
+  lists it under (`in_flight`), and, with `claim_expires_at`, on an `items` row
+  the shared snapshot still offers because the relay took the issue after the
+  snapshot was built.
+
+Live means what each side already means by it. A lane claim is live while it
+is unexpired; a worker that died stops renewing and stops blocking selection
+when `claim_ttl_s` runs out. A relay holds an issue while one of its
+connections carries it as its current task. A relay that disconnected is no
+longer a holder, but the issue stays `in_flight` in the listing (and so is not
+claimable) for as long as its resumable lease lives; once the lease is gone
+the issue is claimable again.
+
+A lane claim and a selection of the same issue at the same instant cannot both
+be granted: the lane's check-and-claim and selection's commit of the relay's
+task run under the lock the one-fixer rule uses. If a lane worker claims the
+issue between selection's scan and its commit, the lane worker keeps it,
+nothing is committed for the relay, and the same `ready` scans again and hands
+out the next issue.
+
+Two different roles' lanes claiming one issue behave as before: claims are
+keyed per role, and this rule is about the lane against the relay.
+
+**Before the pull request is opened.** A second pull request can still appear
+while a worker's turn is running. Both worker paths (except a brokered
+scanner worker, below) check again immediately before `gh pr create`: they
+ask GitHub for the open pull requests that close the issue
+(`closedByPullRequestsReferences`, so a pull request in another
+repository that says `Fixes owner/repo#N` counts), and refuse the create when
+there is one.
+
+- A scanner worker (`bin/scanner-worker.sh`) runs its agent with a `gh` that
+  makes the check (`bin/hive-pr-cover-gh.sh`). A refused create ends the turn
+  with the outcome `covered`: the claim is released with `outcome: covered`
+  and a `reason` naming the covering pull request, whatever the agent exited
+  with, and the worker log says `stopped <repo>#<n> before opening a duplicate
+  pull request`. `HIVE_SCANNER_PR_COVER_CHECK=0` switches it off. A brokered
+  scanner worker (`HIVE_CLANKER_BROKER_URL` set) skips this check: `gh` has no
+  login there and the query is GraphQL, which the broker refuses, so the
+  hive's claim is its only guard against a duplicate; see
+  [ClankeR isolation](clanker-isolation.md#limits-specific-to-the-scanner).
+- A relay's agent gets the same refusal from the `gh` wrapper
+  (`reason=issue_covered_by_open_pr`), for the issue in its task file. The
+  refusal tells the agent to stop and print `HIVE_VERDICT: no_work_needed`
+  naming the covering pull request, which is the outcome the relay reports.
+  `HIVE_PR_COVER_CHECK=off` in the agent's environment switches it off.
+  Before that check the wrapper also asks the hive whether the worker's claim
+  is still live (`pr_open_claim_refused`); see the pull-request open ask in
+  [contributor-relay.md](contributor-relay.md).
+
+The check applies to a pull request into the issue's own repository. A pull
+request into another repository is not judged (it cannot be told from one
+change that spans two repositories), an open pull request from the turn's own
+head branch is left to `gh`, and a forge that cannot be read does not block
+the create.
+
+Should two pull requests for one issue be opened anyway, the duplicate-fix
+sweep still resolves them: it keeps the most ready pull request — merge
+labels, a trusted approving head review, green checks, a green mergeable
+fresh head, then age, with the more complete diff only breaking a tie
+between same-aged pull requests (the raw diff size is padderable, so it
+never overrides age)
+([#26367](https://github.com/hivecommons/hive/issues/26367)); the same fix
+on two different base branches is the release process, not a duplicate —
+and closes the other hive-authored ones on the line or comments on ones a
+person or relay contributor opened — unless the losing PR also closes an
+issue the keeper does not,
+in which case it is left untouched so that issue keeps its only fix
+([#26308](https://github.com/hivecommons/hive/issues/26308)). It works per
+repository, so a pair split across two repositories is not resolved by it.
+
+### The resident fixer joins the rule
+
+The fix kick the review dispatcher plans for `review.fixer_agent` is a third
+channel that pushes to PR branches, and since
+[#26253](https://github.com/hivecommons/hive/issues/26253) scanner workers are
+offered the PRs it used to have to itself. One pull request has one worker
+across the hive's agents, relays and lane workers:
+
+- **The fixer yields to a worker.** A PR a lane worker claimed or a relay is
+  fixing gets no fix kick: the cycle logs the exclusion
+  `held-by-lane-worker-or-relay` naming the holder, spends no attempt, records
+  no hold, and plans the fix again once the holder lets go. The repair queues
+  that list red and conflicting PRs for the hive's agents (the FIX-BEFORE-NEW
+  block, the shared CI queue, the PR list) mark the same PR `busy` and
+  suggest-only while a worker holds it, the hive's own PRs included.
+- **A worker is not offered a PR the fixer is working.** "Working" is a fix
+  kick that was delivered for the PR's **current head** less than
+  `review.pending_fix_ttl` (2h) ago. Such a PR is withheld on the lane
+  (`in_flight`, "the hive's resident fixer is working this head"), a claim on
+  it is refused naming the fixer agent, it is not dispatched to a relay, and a
+  relay's idle answer counts it under `rework_resident_fixer`. A kick for an
+  older head, or one past its window, holds nothing: the dispatch state keeps
+  a PR's rows for as long as the PR is open, and reading every one of them as
+  a hold would keep most of the hive's rework from the workers for good. A kick
+  that was planned but deferred because the fixer's session is busy holds
+  nothing either.
+- **Lapse returns the PR to both.** A lane claim that expires or is released,
+  a relay's dispatch whose lease ends, and a fix kick past its window each stop
+  holding at once. Nothing has to be cleared by hand.
+- **Restart.** Every side is read from a store that outlives the process: lane
+  claims from the claim ledger, the fixer's kicks from
+  `review-dispatch-state.json`, and a relay's hand-out from the PR's stage
+  record. A relay's dispatch itself is in memory, so after a restart the fixer
+  also leaves alone a PR whose hand-out was booked less than
+  `contribute.rework_requeue_interval` (15m) ago, until the relay reconnects
+  and takes its task back.
+- **The kick decides, not the plan.** A fix is planned early in the eval cycle
+  and its kick goes out later, so the plan's look at who holds the PR can be
+  out of date. Right before the send the hive asks again and records the
+  fixer's hold in one step, under the same lock a lane claim and a relay
+  dispatch are decided under. Whichever comes second is refused: a PR a worker
+  took since the plan gets no kick (`review fix kick not sent` in the log,
+  planned again next cycle), and a claim made while a kick is being sent is
+  answered `held` by the fixer.
+- **When the fixer's hold ends.** The hold lasts as long as the kicked turn,
+  also after the fixer has pushed a new head. It ends when the send fails, when
+  the runtime reports the turn over (even with nothing pushed), or at
+  `review.pending_fix_ttl`.
+- **What this does not cover.** The repair queues give an agent a list of red
+  PRs, not one PR, and record no hold. Such a list says `busy` for a PR a
+  worker holds when the list is written; a worker that claims a listed PR
+  afterwards is not known to that agent. A push that loses such a race is
+  refused by git as a non-fast-forward, and the worker prompt says to add
+  commits and not to force-push.
+
+## Run a scanner worker
+
+A scanner that is connected only over the relay websocket never sees
+author-owned rework at `stage/072-returned-to-contributor`: `selectFixTask`
+serves the fix queue, not that rework. `bin/scanner-worker.sh` is the REST
+consumer for it. It re-checks `role-trust?role=scanner` every cycle, reads
+`GET /api/contribute/role-work?role=scanner`, claims the first item through
+`POST /api/contribute/role-work/claim` with this worker's instance, renews at
+a third of the granted `claim_ttl_s` while the turn runs, and releases with
+`completed`, `failed` or `abandoned` on every exit path — including a `stop`
+during a turn and a turn that ends without pushing.
+
+```bash
+bin/scanner-worker.sh gate
+bin/scanner-worker.sh start
+bin/scanner-worker.sh status
+bin/scanner-worker.sh stop
+```
+
+The lane carries the same sources the websocket relay serves
+(`issue_lane`, `fix_ci`, `fix_review`) as well as the lane-only ones: rework
+(`rework_author_owned`), the board's stage-070 fixing rows
+(`fix_review`/`fix_conflict`/`fix_ci`) and the scanner's stale-claim
+takeovers (`stale_claim`); the fixing and stale-claim rows are never served
+by `selectTask`/`selectFixTask`.
+To keep the two consumers off the same item, the scanner worker's REST poll
+claims only `HIVE_SCANNER_REST_SOURCES`, which defaults to
+`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim` - every
+lane-only source, so a default worker picks up the stalled 070 PRs and
+lapsed claims this lane exists to offer; issue work stays on the websocket.
+A board row carries its `stage` slug; a `fix_ci`/`fix_review` row with no
+`stage` is the fix queue's own, which the websocket serves and the lane's
+claim does not admit, so a listed allowlist leaves it alone and only `*`
+takes it.
+
+**An idle relay is handed the rework rows too**
+([#26249](https://github.com/hivecommons/hive/issues/26249)). The
+`rework_author_owned` rows are the returned PRs that are not in the fix queue,
+so a relay, which is handed only actionable issues and fix-queue items, never
+saw them: 14 of 22 connected scanner relays sat idle on `no_matching_work`
+while the lane listed 53 unclaimed rows. With `contribute.relay_lane_rework`
+on (the default), a relay that holds an issue-lane role and finds neither a
+queued fix nor an admissible issue is offered its lane's rework rows, in the
+lane's order. A row it may take is put in the fix queue and handed out as an
+ordinary `fix-pr` task at that `ready`. What decides:
+
+- **One PR, one worker.** The booking re-reads the lane's claims under the
+  same lock a lane claim takes, so a row a farm worker claimed is skipped and a
+  row a relay was handed answers a lane claim `held`
+  (see [A PR a lane worker is fixing is not dispatched](contributor-relay.md)).
+- **What is offered.** The lane's own verdict, asked again at hand-out time:
+  this hive's owners' PRs only, a head the hive can push, not held, not
+  settling after a push, not judged to need no work.
+- **Who may take it.** A relay whose contributor can push the PR's branch with
+  their own login (the branch is in the repository and the login has write, or
+  a fork that allows maintainer edits), or one the hive lends a push key under
+  `hub.contribute_fix_lent_push`. The relay needs the role (and, for a Clanker,
+  the grant) and the repository inside its acknowledged scope. No other
+  credential is involved.
+- **Whose rework it is.** With `contribute.rework_takeover` on (the default)
+  the PR's author keeps no monopoly: another contributor's relay takes the
+  rework over, adds its own signed-off commits on top of the author's (the
+  `fix-pr` prompt says not to squash or re-author them), and the board's
+  `rework.actor` and the row's holder name that contributor. The author's own
+  relays get first refusal for `contribute.rework_author_first_window` (10m)
+  from the moment the PR was returned, and only while one of them is online.
+- **Pacing.** One head is handed out at most once per
+  `contribute.rework_requeue_interval` (15m) and at most
+  `contribute.relay_rework_max_handouts` (6) times in all, counted on the
+  PR's stage record together with lost-delivery requeues.
+
+A relay that is still handed nothing is told why: the `filtered` counts of its
+`task_unavailable` answer carry `rework_claimed`, `rework_cannot_push`,
+`rework_author_first`, `rework_other_author`, `rework_cooldown`,
+`rework_resident_fixer`, `rework_handouts_spent`, `rework_operator_hold`, `rework_repo_out_of_scope`,
+`rework_disabled_repo`, `rework_no_stage_record`, `rework_no_longer_offered`,
+`rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
+filters, and a queue with no issue but with filtered rework answers
+`no_matching_work`, not `queue_empty`. A pod with
+no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
+everything. `bin/reviewer-farm.sh` reads its own source lists the same way
+(`HIVE_REVIEWER_FARM_SOURCES`, `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` and
+`HIVE_REVIEWER_FARM_PREFER_SOURCES`, described with the reviewer farm above). The lane's own `withheld` rows are never in `items`, and an item
+another live worker holds (`claimed_by`) is skipped and logged once; a claim
+record whose `claim_expires_at` has passed, or one the worker's own instance
+left behind, is claimed (the hub prunes the first and renews the second). The
+expiry is read in the UTC `Z` form and the local-offset form alike, and a
+record whose expiry cannot be read stays held.
+Priority tiers are taken in the hive's order, and inside a tier each worker
+walks in its own order (`HIVE_LANE_CLAIM_SPREAD`, see the reviewer farm
+above). A claim the hub did not confirm starts no turn; the worker tries the
+next candidate, and after `HIVE_LANE_CLAIM_PASS_TRIES` unconfirmed claims the
+cycle ends and is retried on the next poll. The
+source split is a courtesy, not the guard: the hub itself refuses a lane
+claim on a PR a relay is fixing from the fix queue and never dispatches a PR
+a lane worker holds
+([One pull request, one fixer](#one-pull-request-one-fixer)), and it refuses a
+lane claim on an issue a relay is working and never hands a relay an issue a
+lane worker holds ([One issue, one worker](#one-issue-one-worker)). On an
+issue the worker also re-checks cover right before the agent's `gh pr create`
+and releases with `covered` instead of opening a duplicate.
+
+**The hive's own pull requests are rework a scanner may take**
+([#26253](https://github.com/hivecommons/hive/issues/26253)). Measured on a
+live hive: 147 pull requests in rework, 111 of them opened by the hive itself,
+68 conflicting or wearing `needs-rebase` (the oldest for more than 15 hours),
+and about 15 scanner workers mostly idle. Nothing offered a hive-authored PR to
+a scanner: the lane admitted this hive's owners' PRs at
+`stage/072-returned-to-contributor` only, and the hive's one resident fixer
+works one PR at a time. With `contribute.hive_authored_rework` on (the
+default) the lane also lists a hive-authored PR at `stage/070-fixing` or
+`stage/072-returned-to-contributor` as a `rework_author_owned` row with
+`hive_authored: true`, so both hand-out paths carry it: a lane worker claims it
+on the REST endpoint and an idle relay is handed it as a `fix-pr` task. Who
+opened the PR does not decide who may rework it. Any contributor's scanner
+that holds the role (and the grant, for a Clanker) may take it; neither
+`contribute.rework_takeover` nor the author's first refusal applies to a
+hive-authored row, since there is no author relay to keep it for.
+
+- **What is a hive-authored row.** The row's author kind is `hive` and the
+  login that opened it is one of the hive's posting identities (the App bot,
+  `project.ai_author`) or one of this hive's owners. A label alone
+  (`author/hive`, `agent/*`) never admits a PR, so a stranger's branch is never
+  handed to a credentialed session.
+- **What is offered.** A row with a defect a push repairs: the branch conflicts
+  with its base or wears `needs-rebase`, a check on the current head is red, or
+  a reviewer asked for changes on the current head — a request the row's
+  reason recorded on a commit the PR has since replaced is not offered: the
+  author pushed past it, so it waits on the reviewer to look again, not on a
+  worker ([#26470](https://github.com/hivecommons/hive/issues/26470)). A row
+  with none of these is not rework.
+  Not offered at all: a fork the hive cannot push, a superseded PR, and a row
+  that waits on a person or a dependency (`needs-human`, `needs-decision`,
+  `blocked`, a draft).
+- **A pushed head follows its CI.** The row's `push` stays `pushed` until the
+  head changes, so it does not mean checks are running. While they run the row
+  is withheld as in CI. Once they have all finished (Prow's `tide` status is a
+  merge gate, not a check) the row is offered when the pushed head is red, has
+  changes requested on it, or was returned to rework after the push; otherwise
+  it is withheld as waiting for the hive's review
+  ([#26558](https://github.com/hivecommons/hive/issues/26558)).
+- **What is withheld, by name.** A row something else has in hand stays in the
+  lane's `withheld` list as `in_flight` with the reason in `detail`: checks
+  still running on the head, an operator hold, a rebase attempt a delivered
+  kick handed to the hive's fixer (until its deadline; an attempt that is only
+  queued behind the fixer's one session holds nothing), a maintainer's
+  rebase-then-merge follow-through, a head
+  the hive deferred to an open incident, and the resident fixer working the
+  head. A head whose last push the tracker row still shows as `pushed` is
+  withheld as checks still running too, with one exception: when the PR
+  conflicts with its base or wears `needs-rebase` the row is offered, because
+  no CI run or re-review ends a conflict
+  ([#26533](https://github.com/hivecommons/hive/issues/26533)).
+- **One worker per pull request, the resident fixer included.** See
+  [The resident fixer joins the rule](#the-resident-fixer-joins-the-rule).
+- **The credential.** Nothing new is lent. A relay takes the row when its
+  contributor can push the PR's branch with their own login, or when
+  `hub.contribute_fix_lent_push` lends that one task a key (default `off`; this
+  change does not touch it). A lane worker (`bin/scanner-worker.sh`) is lent
+  nothing: it pushes with the git login of its own machine, so the claim is
+  refused `not_in_lane` with `withheld_reason: rework_cannot_push` and the
+  reason in words when that login cannot push the branch, and the caller's
+  later listings move the row to `withheld` instead of offering it again. A
+  relay that cannot push counts the row under `rework_cannot_push`.
+- **Order.** The operator's pin, then [priority items](#priority-items-what-is-handed-out-first) (a counted star, an end-user issue,
+  a high-priority label), then age, with pull requests outside merge trains
+  offered before train members (see the Merge trains bullet below). Inside
+  one priority class, rework whose only problem is its base (a conflict or
+  `needs-rebase`, no red check, no changes requested; `base_only: true` on
+  the row) is offered after rework with a defect of its own, because the next
+  sibling merge moves the base again and undoes the rebase.
+  `contribute.rework_base_only_last: false` puts age back in charge.
+- **Merge trains.** Only the front of a train should get a new head, and a
+  waiting member whose only problem is its base is rebased by nobody
+  ([#26263](https://github.com/hivecommons/hive/issues/26263), built as
+  `auto_merge.pr_overlap.outside_trains_first`, on by default). Such a
+  waiting member is not offered at all: it is on the lane's `withheld` list
+  with reason `merge_train_waits_for_front` and the line "merge train · 3rd
+  of 5 · rebased when it reaches the front", and the relay's fix selection
+  leaves it out too. A priority item is exempt and is offered, to be rebased,
+  even while it waits. A waiting member with a defect of its own is still
+  offered, marked `merge_train_no_rebase`: fix the defect, do not rebase or
+  update the branch. Train members come after the pull requests outside
+  trains only while more than `outside_trains_threshold` (default 0) pull
+  requests outside trains are ready or up for rework in the same repository,
+  and no member waits for ever: one that has been in its stage for
+  `train_member_max_wait_minutes` (default 240) is handed out like a pull
+  request outside trains — a member with no stage record is counted from when
+  the hive first saw it in a train, a time kept in memory, so a restart
+  starts it again. The whole rule, its settings and where else it
+  applies are [outside merge trains first](hive-merge.md#outside-merge-trains-first).
+- **What the board shows.** A row a worker holds reads `Remediating` and names
+  the worker (login, role and instance) through the live-holder rule every
+  070 and 072 row follows; the lane row carries `claimed_by`; and the roster
+  lists the item under that worker.
+- **The pushed head.** A worker adds signed-off commits on top of the branch
+  and never force-pushes it. The new head is a new head like any other: the
+  review verdict is keyed by head, so it is reviewed again (or carried only
+  under the content rules that apply to every head), CI runs, and the merge
+  gates read the result. The sign-off check passes mixed sign-offs on a
+  bot-authored PR. A rebase-then-merge follow-through that sees a worker's head
+  fails closed with `foreign-head` instead of merging content the approval
+  never saw.
+
+`contribute.hive_authored_rework: false` restores the lane to this hive's
+owners' 072 rows and switches the resident fixer's half of the one-fixer rule
+off with it.
+
+The worker also announces itself through
+`POST /api/contribute/worker-presence` for its whole life
+(`HIVE_SCANNER_PRESENCE=0` disables it), so an idle scanner shows up in
+All agents as a runner with no active items, exactly as a reviewer farm
+worker does. Presence is display only and is never a claim, with one
+exception: once a lane claim's last renewal is older than the presence window
+(possible only when `hub.clanker_lane_claim_ttl_s` is configured longer than
+that window), the worker's own unexpired presence row is what keeps the claim
+from being released as `holder_not_live`. A worker that renews its claim is
+never released that way, so disabling presence is safe at the default TTL; on
+a hive with a TTL longer than the presence window, leave presence on.
+
+## New work is shared round-robin across contributors
+
+New work used to go to whichever worker asked first. Both hand-out paths are
+pulls (a relay's `ready`, a lane worker's claim), so the contributor with the
+most workers asked most often and took nearly all of it: one login's 50
+scanner workers were busy while a second login's 2 scanners sat idle for hours
+([#26265](https://github.com/hivecommons/hive/issues/26265)). With
+`contribute.contributor_round_robin` on (the default) new work is dealt in
+turn to **contributors** (GitHub logins), not to workers.
+
+**What is rotated.** An unclaimed actionable issue, and PR rework nobody holds
+(a fix-queue item served at a `ready`, a lane rework row, a lane claim on a PR
+row). A renewal of a claim the worker already holds, a resumed task, an issue
+the contributor's own unexpired lease or claim still names, a fix pushed to a
+connected relay and an author's own recorded direction are not hand-outs of
+new work and are not rotated. The rotation is kept per role lane,
+so the scanner lane has one rotation whatever mix of relays and lane workers
+serves it.
+
+**Who counts.** A contributor is *waiting* while one of its workers asked for
+work within `contribute.round_robin_turn_pass_after` (90s), passed every
+worker-level gate, and was given nothing. Eligibility is not changed: the role
+grant, the tier limits, a quota hold, a failure streak, the repository scope
+and every per-item hold and cooldown decide exactly as before. A relay asks
+with its `ready`; a relay that closes or is handed work stops counting at
+once. A `ready` with `fix_only` — the steady state of a relay that has used
+up its task batch — is an ask for rework only: its contributor waits on
+rework alone, so only a rework item can be reserved for it, and its queued
+fixes are filtered by whose turn it is like any other hand-out. A lane worker
+asks when it lists the lane with its `instance`
+(`bin/scanner-worker.sh` sends `instance` and `sources` on its idle poll,
+`bin/reviewer-farm.sh` sends `instance` alone on the reviewer lane); a
+worker that holds a claim, or whose login is at the grant's `max_runners`, is
+not waiting. A listing without an instance is not an ask, so an older worker
+is never reserved anything, and is still refused an item reserved for another
+contributor.
+
+**Whose turn.** Among the waiting contributors, the one whose last turn is
+oldest is next. When a worker asks about an item and such a contributor was
+served less recently than the asker's, the item is **reserved** for that
+contributor, its turn is spent, and the asker goes on to its next candidate.
+A contributor is reserved at most one item per idle worker, so nobody is ever
+kept from the rest of the queue: a login with 50 idle workers and a login with
+2 are dealt items alternately until the smaller one's two workers are spoken
+for, and the larger one takes everything after that at once.
+
+**Which item.** The rotation never reorders anything. Each path walks its own
+order (the operator pin, end-user, priority tier, age; the priority-items
+arrangement of [#26224](https://github.com/hivecommons/hive/issues/26224)
+where it applies) and asks about each item in that order, so the items are
+dealt highest priority first: the contributor whose turn it is gets the higher
+item, and an asker out of turn is never handed it. A **priority item** is
+never reserved for anybody: the first eligible worker takes it. "Priority
+item" is the verdict of the hive's one priority-items classifier
+(`hub.priority_items`, [#26224](https://github.com/hivecommons/hive/issues/26224)):
+a star from a counted role, an end-user customer's issue, or a high-priority
+label. The rotation holds no definition of its own, so with
+`hub.priority_items` off nothing bypasses a reservation. A fix-queue item and
+a lane claim on a PR carry no labels at that point, so a star, or a priority
+issue the pull request closes, is what marks those; a lane rework row uses the
+verdict the lane already stamped on it.
+
+**A reservation is bounded twice.** It is released at once when a worker of
+that contributor asks and takes nothing (a relay's `ready` that ends
+empty-handed; a lane worker's second listing since the reservation), and it
+lapses `contribute.round_robin_turn_pass_after` after it was made, whoever is
+waiting. Either way the turn passed on, is counted as `passed`, and the item
+is anybody's. Nothing waits on an absent worker.
+
+**Continuity.** Rework on a PR is kept for the contributor who opened it or
+last worked it on this lane, for `contribute.round_robin_continuity_window`
+(unset: the value of `contribute.rework_author_first_window`, 10m) from the
+moment the PR came back, and only while that contributor is waiting. That
+contributor takes it without spending a turn (`continued`). After the window,
+when that contributor has no idle worker, or once its worker asked and did not
+take it, the rework is shared in turn like any new work. It is a preference
+with a time limit, never a lock.
+
+**What a withheld worker sees.**
+
+- A relay goes on to its next candidate. One that ends with nothing is
+  answered `no_matching_work` whose `filtered` counts carry
+  `contributor_turn` or `contributor_continuity`, with the reason in
+  `message` and `retry_after_s` (a third of the turn bound, 30s by default).
+  A relay that reads `retry_after_s` asks again then instead of backing off to
+  five minutes; a fix-only relay's `fix_only_no_fix` answer carries the same
+  `message` and `retry_after_s`, and the relay honours the hint over its batch
+  poll interval. The hive also sends it to an idle relay while an item is
+  reserved for its contributor, or while another contributor is waiting on a
+  lane that handed out work in the last ten turn bounds, because an item
+  reserved for a relay that comes back in five minutes has lapsed long before;
+  on a quiet lane relays back off as before.
+- A lane claim is answered `409` with `status: "withheld"`,
+  `withheld_reason` (`contributor_turn` or `contributor_continuity`), `turn`
+  (the contributor it is reserved for), `turn_until` and a plain `reason`
+  ("another contributor's turn: ..."). The worker takes its next candidate.
+  The lane page carries a `rotation` object: `enabled`, `turn`, `your_turn`,
+  `waiting`, `turn_pass_after_s`, `retry_after_s`. A worker whose
+  `HIVE_SCANNER_POLL_SEC` (a reviewer farm worker: `HIVE_REVIEWER_FARM_POLL_SEC`)
+  is not below `turn_pass_after_s` polls every `retry_after_s` instead, so it
+  still counts as waiting. At the stock 60s poll and 90s bound the poll is
+  kept as it is.
+
+**Where the state lives.** Per lane: the hand-out sequence, each
+contributor's place in it, its `given` / `continued` / `passed` counts and who
+last worked each PR, in `contributor-rotation.json` in the contributors data
+directory beside the lane claim ledger. It is read back at start, so a restart
+resumes the rotation where it stopped. Who is waiting and what is reserved is
+not stored: every idle worker says so again on its next ask, within one poll,
+and the next ask about an item reserves it again.
+
+**Where to see it.** `GET /api/status` carries `contributorRotation` beside
+`clankerAgents` (the All agents rows): `enabled`, `turnPassAfterS`,
+`continuityWindowS` and `lanes[]`, each with `role`, `turn` and
+`contributors[]` of `login`, `given`, `continued`, `passed`, `inFlight`,
+`idleWorkers`, `reserved`, `turn` and `lastGivenAt`.
+
+**The reviewer lane.** Review heads claimed on the REST lane are dealt in turn
+to reviewer logins the same way ([#26271](https://github.com/hivecommons/hive/issues/26271)):
+`bin/reviewer-farm.sh` names its worker's `instance` on each idle listing, so
+a login with one or two farm workers is no longer outrun by a login with many.
+A reviewer login waits only for heads in repositories its verdict grant
+covers, and a review is never kept for the pull request's author (its own PR
+is withheld from it, so a turn reserved for it is released by its next
+listing or by the turn bound). The websocket path (`offerClankerReviewTask`,
+a relay holding the reviewer role) is not rotated yet; see the same issue.
+
+What a worker's row in All agents holds is decided by the lane claim
+ledger, not by its last heartbeat: `GET /api/clankers/roster` pairs each
+presence row with the live claims of its instance, shows the ledger's item
+with the claim's expiry, and flags the row when the heartbeat and the ledger
+disagree ([The live roster and what a row shows](contributor-relay.md#the-live-roster-and-what-a-row-shows)).
+A reviewer farm worker sends its phase, the head under review and the
+instance it claims as (`claim_instance`) with every beat, so the pairing is
+exact; a worker that predates those fields is paired by its instance name.
 
 ## Deliver an outside review verdict
 
@@ -421,28 +1933,66 @@ review:
     grants:
       - login: octocat
         role: reviewer
+```
+
+The block is off and empty by default. A grant names one login and the role
+`reviewer` (the only role a verdict grant may name). With no `repos`, as
+above, the grant covers every repository this hive manages (`project.repos`
+qualified with `project.org`): it is the scope `@managed`, resolved each time
+the grant is used, so a repository added to the hive later is covered with no
+grant edit and one removed from the hive is revoked
+([#26099](https://github.com/hivecommons/hive/issues/26099)). That default
+never reaches a repository the hive does not manage. This matches
+`hub.clanker_agent_grants`, whose entries carry no repository list and so
+cover every managed repository already.
+
+To narrow or widen a grant, give it a `repos` list. A list means exactly the
+scopes it names and is never widened by the hive:
+
+```yaml
+      - login: octocat
+        role: reviewer
         repos:
           - owner/name
 ```
 
-The block is off and empty by default. A grant names one login, the role
-`reviewer` (the only role a verdict grant may name), and a non-empty list of
-repository scopes. A scope is one of:
+A scope is one of:
 
 | Scope | Covers |
 | --- | --- |
 | `owner/name` | that one repository |
 | `owner/*` | every repository under that owner |
-| `@managed` | every repository this hive manages (`project.repos` qualified with `project.org`), resolved at request time |
-| `*` | every repository the hive is asked about; use it only on a single-tenant hive |
+| `@managed` | every repository this hive manages (`project.repos` qualified with `project.org`), resolved at request time. An omitted or empty `repos` means this |
+| `*` | every repository the hive is asked about; use it only on a single-tenant hive. It is never implied |
 
 Matching is case-insensitive on the repository and exact on the login: a scope
 never widens which login holds a grant, and a login with no grant is still
 refused. A grant's scopes are tried exact first, then `owner/*`, then
-`@managed`, then `*`. Prefer `@managed` or `owner/*` over enumerating
-repositories: a repository added to the hive then extends review delivery with
-no grant edit, and removing it revokes delivery. An empty list authorises
-nothing. Turning `enabled` on with no grants still admits nobody.
+`@managed`, then `*`. Prefer the default (or `@managed`, or `owner/*`) over
+enumerating repositories. A malformed scope is refused when the config loads
+and when it is saved, and so is a `repos` list that holds only blank entries:
+only a missing or empty list takes the default. Turning `enabled` on with no
+grants still admits nobody. `PUT /api/config/review` stores a grant sent with
+no `repos` as `repos: ["@managed"]`, so the saved file says what it means.
+
+**Grant drift.** A grant that enumerates repositories falls behind when the
+hive starts managing another one: PRs there are withheld from the reviewer
+lane as `review_not_granted` and a verdict on them is refused. The hive never
+edits an explicit list, so it reports the gap instead.
+`GET /api/config/review` carries `external_verdicts.grant_coverage`, one entry
+per grant in the same order:
+
+| Field | Meaning |
+| --- | --- |
+| `login` | the grant's login |
+| `effective_repos` | the scopes the grant is matched with: its `repos`, or `["@managed"]` when it has none |
+| `covers_all_managed` | `true` when the grant carries `@managed` (written or defaulted) or `*`, so it cannot drift |
+| `uncovered_managed_repos` | the managed repositories the grant does not reach; empty when it reaches all of them |
+
+Settings, Features, Review Gate, *External review verdicts* shows the same gap
+under the grant's repositories ("Not covered: ..."). To close it, add the
+repositories, or add `@managed` (or remove the list) so the grant follows the
+managed set. `grant_coverage` is read-only: a `PUT` that carries it ignores it.
 
 Submit one perspective per request:
 
@@ -454,11 +2004,27 @@ curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 ```
 
 The body is `{repo, number, head_sha, body, report}`, where `report` is one
-JSON verdict object for one perspective at the reviewed head, plus the
-optional `role` and `instance` of the reviewer-farm worker that claimed this
-PR's review lane (the hub composes the claim holder as `login#instance`). The
-response carries `ok`, `status`, `reason`, `perspective`, `head_sha`,
-`comment_posted`, `recorded` and `github_username`.
+JSON verdict object for one perspective at the reviewed head (or an array of
+them, one per perspective), plus the optional `role` and `instance` of the
+reviewer-farm worker that claimed this PR's review lane (the hub composes the
+claim holder as `login#instance`) and the optional `post_comment`. The response
+carries `ok`, `status`, `reason`, `perspective`, `head_sha`, `comment_posted`,
+`comment_deferred`, `recorded` and `github_username`.
+
+`post_comment` (default `true`) is the per-perspective delivery option.
+`false` runs the same admission and recording path - the same head binding,
+validator, duplicate guard and receipts - and skips only the comment, so a
+reviewer that judges one perspective at a time advances the Activity Monitor's
+"Review n/5" chevrons step by step; the response reports
+`comment_deferred:true` while the head's perspective coverage is incomplete.
+The submission that completes coverage posts the ONE aggregated comment over
+every perspective's report on file for that head, with the same footer a
+combined submission posts. A repeat of a perspective already recorded on a
+fully covered head, when that comment failed to post, posts the still-owed
+comment and answers `status:"comment_recovered"` with `recorded:false`; once
+the comment is on the PR, further repeats are refused as duplicates. A `GET`
+on the same path answers `{ok, post_comment}` so a client can detect the
+option before it delivers a set one call at a time.
 
 The hive applies the same admission a resident verdict gets:
 
@@ -470,30 +2036,122 @@ The hive applies the same admission a resident verdict gets:
 - a reviewer may not review its own PR;
 - one verdict per PR, head and perspective. A repeat is refused rather than
   overwriting the first;
-- rate limits apply: `review.external_verdicts.reviewer_limit_per_hour`
-  verdicts per reviewer per hour (default 30), and
-  `review.external_verdicts.pr_limit_per_hour` external verdicts per PR per
-  hour across all reviewers (default 10). Each perspective verdict costs one
-  admission, so an owner running a Clanker fleet raises the reviewer limit to
-  reach its throughput; the defaults are a backstop against a runaway client,
-  and a `429` names the field to raise.
+- rate limits apply, per reviewer login and per PR, each over one hour. Each
+  perspective verdict costs one admission, and a submission is admitted whole
+  or not at all, so a refused one consumes nothing.
+
+The reviewer limit scales with the fleet a login is granted to run. A reviewer
+farm runs many workers behind one login, so the limit is sized from that
+login's `reviewer` entry in `hub.clanker_agent_grants`:
+
+| Login | Verdicts per hour |
+| --- | --- |
+| Holds a `reviewer` grant with `max_runners: N` (and `reviewer` is in `hub.clanker_agent_roles`) | `N` x configured perspectives x `review.external_verdicts.reviews_per_runner_per_hour` (default 6), or `reviewer_limit_per_hour` when that is larger |
+| No `reviewer` runner grant, or a grant with no `max_runners` | `review.external_verdicts.reviewer_limit_per_hour` (default 30) |
+
+With the built-in five perspectives a login granted 10 runners may submit
+10 x 5 x 6 = 300 verdicts an hour, which is 60 complete reviews; one runner
+comes to the base 30. The limit is keyed on the server-verified login only.
+The `instance` a verdict names is asserted by the client, so it never sizes or
+keys the limit: the budget is bounded by what an operator wrote on the grant.
+A grant with no `max_runners` names no fleet size and keeps the base limit, so
+set `max_runners` to size the budget.
+
+The per-PR limit, across all reviewers, is configured perspectives x
+`review.external_verdicts.pr_reviews_per_hour` (default 3: one full
+perspective set plus two re-reviews of newer heads), or
+`review.external_verdicts.pr_limit_per_hour` (default 10) when that is larger.
+Both review rates accept 1 to 60.
+
+Verdicts are serialised per pull request head. Submissions for different
+heads are posted and recorded at the same time; two for the same head stay
+ordered, and the second is refused `duplicate`. A submission that waits more
+than 5 seconds behind another one on its head answers `503`
+`status:"overloaded"` with `Retry-After` and `retry_after_s` and records
+nothing; the client holds the verdict and sends it again, as it does for any
+`5xx`. The forge calls on the route are bounded (8s reads, 10s post, 15s
+record), and once a submission is admitted a client that hangs up does not
+stop it between its post and its record. The rate-limit admission is handed
+back when a submission leaves nothing behind (a failed post, a refusal found
+after admission), so a retry is not charged for it
+([#26188](https://github.com/hivecommons/hive/issues/26188)).
+
+A `429` answers `status:"rate_limited"` with a `reason` naming the limit and
+the settings that size it, a `Retry-After` header and the same whole seconds
+in `retry_after_s`: the wait until the window has room for the whole
+submission, so a client can hold the finished verdict and redeliver the same
+payload after that wait; a refused submission consumed nothing. No wait is
+named when the submission carries more verdicts than a limit admits in a
+whole hour, because redelivering it unchanged cannot succeed. The shipped
+`bin/hive-review-verdict.sh` does not act on the retry-after yet: it exits
+non-zero on a `429` like any other refusal, and the caller decides what to do
+with the verdict file.
 
 The review is posted as a `COMMENT` review, never an approval. Refusals map to
-`403` (unauthorized or author self-review), `409` (duplicate, or `stale
-holder` — the verdict's worker instance no longer holds the lane claim
-because it expired and another worker of the SAME login took the item over),
-`429` (rate limit), `422` (malformed or stale head) and `502` (the post or
-the record failed). The stale-holder check runs after the verdict grant and
+`403` (unauthorized or author self-review), `409` (duplicate - except the
+suppressed recovery above, which answers 200 with `status:"comment_recovered"`
+- or `stale holder`, the verdict's worker instance no longer holding the lane
+claim because it expired and another worker of the SAME login took the item
+over), `429` (rate limit), `422` (malformed or stale head) and `502` (the post
+or the record failed). The stale-holder check runs after the verdict grant and
 never names another contributor's holder; a claim held by a different login
 does not refuse a verdict.
 
-`bin/hive-review-verdict.sh` wraps the route and exits non-zero unless the
-hive answers `ok:true`:
+`bin/hive-review-verdict.sh` wraps the route; the HTTP answer IS the delivery
+result, and the script's exit status is the completion signal a caller checks:
 
 ```bash
 bin/hive-review-verdict.sh --repo owner/name --number 42 \
   --verdict-file verdict.json [--body-file comment.md]
 ```
+
+Exit 0 means the verdict is recorded: the hive answered 2xx with its own JSON
+success answer (`ok:true` with `recorded:true`, or `status:"comment_recovered"`),
+or answered a `409 duplicate` at the same head, which means it was already
+recorded and counts as success, never as a retry. A 2xx with any other body,
+such as a proxy's HTML page, is not a delivery and exits 1. Exit 3 is `red_ci`, a deliberate refusal on a head whose gating check
+is red: surface it and do not retry that head. Exit 4 is a `422 malformed`
+that survived the script's one repair (a summary over the schema's
+2000-character cap is truncated and resubmitted once). Exit 1 is any other
+refusal — a `stale_head` refusal means the PR moved past the judged head and
+the remedy is re-reviewing the current head, and a `stale_holder` refusal
+means another worker of the same login owns the head's review (see below) — an answer that is not the hive's JSON, or
+a hive that stayed unreachable, kept answering 5xx or kept answering 429 until
+the retry bounds ran out.
+
+Which worker of a login may deliver a head: the first instance whose verdict
+the hive admits for a head is its delivering instance. While that instance is
+still on the item (it holds the live claim, or its heartbeat names the pull
+request) every other instance of the same login is refused `stale_holder`,
+the claim holder included. When no delivering instance is on the item, an
+instance is admitted if no other instance of its login holds the live claim,
+or if one does but its own heartbeat names the pull request: a worker whose
+claim lapsed while it was alive and reviewing delivers its finished review
+instead of having it discarded. A worker with neither claim nor heartbeat on
+the item is the dead worker of a takeover and is refused. Two instances mix
+in one head's verdicts only after the first has stopped, and then the
+duplicate guard still keeps one verdict per perspective
+([#26188](https://github.com/hivecommons/hive/issues/26188)).
+
+A finished verdict is held, not discarded, while the hive is away. No answer
+at all (connection refused, timeout) and any 5xx are retried with a doubling
+backoff, and a `429` waits for the `Retry-After` header (or the body's
+`retry_after_s`, or the backoff when the hive sends neither) and redelivers.
+The duplicate guard makes a repeated POST safe. The hive's own decisions
+(`duplicate`, `red_ci`, `stale_head`, `stale_holder`, `malformed`, 401, 403)
+are never retried.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HIVE_REVIEW_VERDICT_MAX_ATTEMPTS` | `9` | POSTs per call before giving up on an unreachable, 5xx or 429 answer |
+| `HIVE_REVIEW_VERDICT_RETRY_BASE_S` | `5` | first backoff wait; doubles per attempt |
+| `HIVE_REVIEW_VERDICT_RETRY_CAP_S` | `60` | longest single backoff wait |
+| `HIVE_REVIEW_VERDICT_RETRY_BUDGET_S` | `540` | most seconds one call spends waiting, backoff and `Retry-After` together; a wait that would pass it ends the call at once |
+| `HIVE_REVIEW_DELIVERY_LOG` | unset | file the client appends one JSON line to per delivery outcome (`delivered`, `duplicate`, `red_ci`, `stale_head`, `stale_holder`, `malformed`, `rate_limited`, `unreachable`, `refused`); the reviewer farm sets it per turn |
+
+The defaults wait 315 seconds across nine attempts, which covers a hive
+restart of several minutes, and keep one call under ten minutes. A caller
+that wraps the command in its own timeout must allow that long.
 
 It reads `HIVE_URL`, `HIVE_REVIEWER_TOKEN` and `HIVE_REVIEWER_TOKEN_FILE`.
 A farm worker also exports `HIVE_WORKER_ROLE` (the role on its lane claim,
@@ -503,6 +2161,226 @@ stale-holder check. The verdict file must be one object with a `head_sha`;
 `--head`, if given, may only confirm that value, and a mismatch is refused.
 `--body-file -` reads the comment from stdin; without it the report's
 `summary` is used.
+
+A reviewer that judges the PR from several perspectives should deliver each
+one as it finishes, rather than batching the set:
+
+```bash
+# one perspective, recorded, no comment posted yet
+bin/hive-review-verdict.sh --repo owner/name --number 42 \
+  --verdict-file one-perspective.json --defer-comment
+# the last perspective, with the review body: the hive posts ONE comment
+bin/hive-review-verdict.sh --repo owner/name --number 42 \
+  --verdict-file last-perspective.json --body-file comment.md
+```
+
+Each deferred call records exactly what a posting call records, so the
+Activity Monitor's "Review n/5" chevrons advance 1/5, 2/5, 3/5, 4/5, 5/5
+while the reviewer works. The submission that completes the head's
+perspective coverage posts the single aggregated comment, covering every
+perspective recorded on that head; no call ever posts one comment per
+perspective. `--no-comment` is accepted as an alias of `--defer-comment`.
+`--progressive --verdicts-file <array.json>` does the same for a caller that
+already holds the whole set; on a hive that predates `post_comment` it falls
+back to the single combined submission, never one comment per perspective.
+`--defer-comment` cannot be emulated that way - on such a hive it would post a
+comment of its own - so it refuses and tells the caller to submit the set once
+with `--verdicts-file`. Both forms probe the hive first (`GET` on the verdict
+path answers `{ok, post_comment}`).
+
+## Run an adjudicator
+
+The adjudicator works the hive-authored pull requests the hive escalated to
+`needs-human` and gives each exactly one verdict: REPAIR, DE-ESCALATE,
+RECOMMEND-CLOSE or HAND-OFF. A ClankeR holding the `adjudicator` role has its
+own lane for that work, `adjudication_queue`. It does not read the review queue
+and does not run review turns, although the agent's `role` is `reviewer`.
+
+**What is in the lane.** The same rows the hive's own adjudicator is handed on a
+kick: pull requests that are escalated, authored by the hive, and carry none of
+`reviewer-passed`, `reviewer-recommend-close` or `reviewer-handoff`, oldest
+first. `GET /api/contribute/role-work?role=adjudicator` lists them.
+`offerable_total` is the lane's demand and the number to size a pool on: every
+pull request waiting for a farm adjudicator, including the ones another
+adjudicator holds a claim on at that moment (each still needs the worker that
+holds it) but not the ones a fixing lane, a relay, the hive's own fixer or a
+reviewer holds — those are withheld as `in_flight` under "One pull request,
+one worker" below. It is a count of lane items, not a match on board text.
+`lane_total` adds the withheld rows.
+
+After a restart the lane is empty, with a `reason` that says so, until the
+hive's first eval cycle has written the work list; claims answer `not_in_lane`
+until then. It fills on its own.
+
+Which agent gets the lane: the agent named `adjudicator`, and any agent whose
+`role` is `reviewer` and whose `queue_effect` is `resolves`. An agent with role
+`reviewer` and the default `gates` effect keeps the review queue.
+
+**Level gate.** The lane is dormant below ACMM level 5, exactly as for the
+in-pod adjudicator: the listing is empty and carries the reason, and claims and
+verdicts are refused. At that level the `needs-human` queue belongs to people.
+
+**The per-kick cap.** The in-pod adjudicator takes at most three rows per kick.
+That cap bounds one agent's turn and is not applied to a farm: a farm worker
+holds one claim and delivers one verdict per turn, and the pool is bounded by
+`max_runners` on the grant. One pass per pull request is unchanged, because a
+delivered verdict adds its label and the row leaves the lane for everyone.
+
+**One ruling per head.** The hive's work list can lag GitHub by several minutes,
+so the hive also records each delivered verdict against the pull request's head,
+in the same ledger as the lane claims. From that moment the head is withheld
+(`adjudicated_at_head`) from the farm and from the in-pod adjudicator, also
+after a restart. It can come back when its head changes, or when the hive
+records a new `needs-human` after the verdict; a pull request that still carries
+a verdict label stays out of the lane either way. A closed or merged pull
+request is not listed. The hive reads the pull request again when a claim is
+taken and when a verdict arrives, so what the list missed is refused there.
+
+**One pull request, one worker.**
+
+- Two adjudicator workers: the second claim answers `held`, naming the holder.
+- The in-pod adjudicator: a row a farm worker holds is left out of the in-pod
+  work list and count; a row a kick handed the in-pod adjudicator is withheld
+  from the farm (`in_pod_adjudicator`) for 30 minutes, renewed by each kick that
+  hands it over again. With both running, the in-pod adjudicator takes the
+  oldest rows up to its cap and the farm takes the rest.
+- Reviewer workers: a pull request under a live review claim cannot be claimed
+  for adjudication, and one under adjudication cannot be claimed for review or
+  offered to a relay for review.
+- Fixing lanes (scanner rework, `ci_queue`, the fix queue): the existing
+  one-fixer rule covers the adjudication lane in both directions.
+- The listing follows the same rules: a pull request a fixer or a reviewer holds
+  is withheld as `in_flight` with its holder and does not count in
+  `offerable_total`. It is offered again once that work ends without a new head.
+
+**Delivering the verdict.** The verdict is delivered with the release, by the
+hive, not by the worker:
+
+```bash
+curl -sS -X POST -H "Authorization: Bearer $HIVE_SCANNER_TOKEN" -H "Content-Type: application/json" \
+  -d '{"role":"adjudicator","repo":"owner/repo","number":42,"instance":"w1","outcome":"repair","reason":"rebased on the base and fixed the nil check; go test ./... passes"}' \
+  "$HIVE_URL/api/contribute/role-work/release"
+```
+
+| `outcome` | The hive, with its own identity | `needs-human` |
+| --- | --- | --- |
+| `repair`, `de-escalate`, lift off (the default) | comments the verdict and its evidence under a first line naming the maintainer's step (confirm, then reply `/hive approve`), adds `reviewer-handoff` | kept |
+| `repair`, `de-escalate`, lift on and the hive applied the label | comments the verdict and its evidence, adds `reviewer-passed` | removed |
+| `repair`, `de-escalate`, lift on and a person applied the label, or its applier cannot be read | as with the lift off | kept |
+| `recommend-close` | comments the recommendation, adds `reviewer-recommend-close` | kept |
+| `hand-off` | comments the next step (`next_step`, one line) and the evidence, adds `reviewer-handoff` | kept |
+
+`reason` carries the evidence and is required. The comment is written first and
+the labels only after it, so a verdict is never visible to the hive without its
+record. A verdict on a head that already has one is refused with `409`, status
+`already_ruled` and `reason_code` `adjudicated_at_head`; one on a closed or
+merged pull request with status `item_gone` and `reason_code`
+`pull_request_closed`. Neither writes anything, and both free the claim. The
+answer is also `409` when the caller does not hold the live adjudication
+claim, when another release of that claim is already recording a verdict, or
+when the lane is dormant, `400` for an incomplete verdict, and `502` with
+the claim kept when the forge read or write fails. If the comment was written
+and only the labels failed, the next verdict on that head finishes those labels,
+posts no second comment and answers `finished_earlier_verdict`. A release with any other outcome
+frees the claim and writes nothing. A farm verdict never closes or merges a pull
+request at any level: closing after `recommend-close` stays with the in-pod
+adjudicator at level 6 or with a person.
+
+The answer's `adjudication` object says what happened to the hold:
+`needs_human_lifted` is `true` or `false`, and when it stayed after a `repair`
+or `de-escalate`, `needs_human_kept` is `setting_off`, `person_applied` or
+`applier_unknown`, with `awaiting: "maintainer_confirmation"` and the name of
+the setting.
+
+**What the grant means, and what it does not.** Permitting the role and
+granting it to a login lets that login's ClankeR work the lane and record the
+four verdicts. It does not let it lift `needs-human`. That is a separate
+setting, off by default:
+
+```yaml
+hub:
+  clanker_adjudicator_lifts_needs_human: false
+```
+
+- **Off (default).** A `repair` or `de-escalate` is recorded and handed to a
+  maintainer. `needs-human` stays, `reviewer-handoff` goes on, and the comment
+  opens with the maintainer's one step. A trusted merger's `/hive approve`
+  lifts the hive's own `needs-human`, removes `reviewer-handoff` and adds
+  `reviewer-passed`, exactly as for a hand-off. The pull request leaves the
+  lane either way: one pass per pull request.
+- **On.** The hive lifts a `needs-human` it applied itself as soon as the
+  verdict is delivered, and the pull request can merge on green with no person
+  involved. A `needs-human` a person applied is never lifted by a ClankeR
+  verdict, and neither is one whose applier the hive cannot read. A lift is
+  final for that head: the stall fallback does not ask a person again for a
+  reason that was on record when the verdict arrived. A new head or a new reason
+  still does, and the sentinel reasons always do.
+
+The setting is an owner-only write (`PUT /api/config/governor/hub` with
+`{"clanker_adjudicator_lifts_needs_human": true}`, or the toggle under the
+role list in **Settings**), is audited under its own action, and applies to
+the next verdict without a restart. The owner's one-click authorize in All
+agents adds the role and the grant and never changes it. Turn it on only when
+every login holding an `adjudicator` grant is one you would let release that
+gate.
+
+What else bounds a farm verdict, and what does not:
+
+- It is accepted only from the worker holding the live adjudication claim, and
+  a claim is granted only on a row the lane lists: escalated, authored by one
+  of the hive's own identities, with no earlier verdict label. A person's pull
+  request is never in the lane. The row is not checked again when the verdict
+  arrives, so a label a person changes while the claim is live does not stop it.
+- A reviewer's `requires_human` on a head is not answered by a verdict: it is
+  held by the review record, not by the label, and still needs a person's
+  approval of that head.
+- There is no per-repository scope on the grant, no hourly verdict limit
+  beyond one verdict per pull request and one claim per worker, and a verdict
+  is recorded on the head the pull request has when it arrives, not the head the
+  worker read. The lane holds only the hive's own pull
+  requests, so a worker whose login is one of the hive's identities rules on
+  pull requests that login authored; there is no self-review refusal here as
+  there is on the review queue.
+- The grant does not admit `reviewer`, and it gives no write access by itself:
+  a repair is pushed with the worker's own forge credentials.
+
+**The worker.** `bin/scanner-worker.sh` runs any role with a pull-request lane;
+set `HIVE_SCANNER_ROLE=adjudicator`. It claims one item, gives the agent the
+adjudication contract, reads one verdict line from the outcome file
+(`repair <evidence>`, `de-escalate <evidence>`, `recommend-close <evidence>`,
+`hand-off <next step> || <evidence>`) and releases with it. The agent is told
+not to comment, label, close or merge. A turn that reaches no verdict releases
+the claim and leaves the pull request with a person. A reviewer farm started
+with `HIVE_REVIEWER_FARM_ROLE=adjudicator` asks the hive for the role's lane
+and hands the worker over to `scanner-worker.sh`, so an existing farm
+deployment needs no new entrypoint; the farm's `HIVE_REVIEWER_FARM_REPOS`
+allowlist goes with it as `HIVE_SCANNER_REPOS`. The worker registers presence under role
+`adjudicator`, which is the group it appears in under All agents, idle or not;
+while it holds a pull request the row reads
+`working on: owner/repo#42 (adjudication)`. Its log says what the hive did with
+each verdict: `verdict recorded for owner/repo#42 (outcome=repair
+needs_human_lifted=false needs_human_kept=setting_off)`.
+
+**Why a worker is not listed as working.** Presence is refused for a role that
+is not permitted or not granted to the caller, so a farm started before the role
+is enabled is never listed in All agents as an admitted adjudicator. It has no
+ordinary row there; at most the hive lists it as not authorized, with the reason.
+Either way it is running and does no work until the role is enabled. Its own
+log carries the reason (`refused: agent role "adjudicator" is not permitted to
+be run by a Clanker; add it to hub.clanker_agent_roles`). Permit the role and
+grant it (Settings, the hub configuration, or
+`POST /api/contribute/clanker-grant` with
+`{"login":"<login>","role":"adjudicator","action":"authorize"}`, which does
+both); the worker's next poll passes the gate and its ordinary row appears
+within one heartbeat.
+
+**Sizing a pool.** Size on `offerable_total` of
+`GET /api/contribute/role-work?role=adjudicator`, one worker per item, between
+a floor and a ceiling you choose, and bound the login with `max_runners` on
+its grant. The board's count of pull requests whose review state reads
+adjudicating is not the lane: it also counts pull requests already handed to a
+person or already ruled on. The adjudicator's queue effect is `resolves`, so
+Drain mode, which pauses agents that produce, does not pause it.
 
 ## Point Clankers at CI work
 
@@ -587,6 +2465,254 @@ contribute websocket with `role: ci-maintainer` is refused issue work with
 handed CI-labelled issues by keyword. Operator guidance on how many CI
 Clankers to run at once is in [Pointing a ClankeR at CI
 work](contributor-relay.md#pointing-a-clanker-at-ci-work).
+
+## Producer turns and Drain mode
+
+Some roles are run as a one-shot **producer turn** instead of a relay: a
+scheduler (for example one Kubernetes CronJob per role) starts
+`bin/producer-entrypoint.sh`, which runs one bounded agent turn that files
+issues and exits. The turn files on GitHub with the contributor's own token,
+so the hive never sees the write and cannot stop the scheduler. The entry
+point is the control point, and it asks the hive two questions before it
+stages a credential or starts a turn:
+
+1. `GET /api/contribute/role-trust?role=<role>`: may this identity run the
+   role at all.
+2. `GET /api/contribute/producer-allowed?role=<role>`: may a turn of this
+   role start now.
+
+```bash
+curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
+  "$HIVE_URL/api/contribute/producer-allowed?role=quality"
+```
+
+While [Drain mode](agent-configuration.md#drain-mode-producer-hold) is on:
+
+```json
+{
+  "role": "quality",
+  "allowed": false,
+  "refusal": "producer_drain",
+  "reason": "Drain mode is on until 2026-12-22T16:30:00Z: the quality producer turn is paused so the backlog can empty. It resumes by itself when Drain mode ends.",
+  "github_username": "octocat",
+  "queue_effect": "produces",
+  "drain": { "engaged": true, "until": "2026-12-22T16:30:00Z" }
+}
+```
+
+The `drain` block carries the deadline but never the operator's free-text
+reason: that reason is owner-only (it stays behind `GET /api/producers/hold`
+and the owner's status payload, as for every other Drain answer), so a
+contributor holding a grant learns when Drain mode lifts, not why the
+operator engaged it.
+
+Like `role-trust`, the route answers `200` with `allowed:false` rather than a
+`403`. Anything other than `allowed:true` means do not start a turn.
+
+| Answer | What the entry point does |
+| --- | --- |
+| `allowed: true` | Runs the turn. |
+| `allowed: false`, `refusal: "producer_drain"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=drained until=<deadline>` and exits `0`, so the scheduler records a clean run and does not retry. The next scheduled run asks again, so producers resume by themselves when Drain mode ends. |
+| `allowed: false`, any other refusal | Logs `status=refused` with the hive's reason and exits `2`. |
+| `404` | The hive predates the check and has no Drain answer to give: the turn runs, with a log line saying Drain mode cannot be honoured. |
+| Any other failure | Exits `2` without a turn. A hive that cannot answer may be the stalled hive Drain mode is for, so the turn is not started blind. |
+
+The hive answers from the role's class, not from the fact that the entry point
+was the launcher. A role that produces work (`strategist`, `outreach`,
+`architect`, `quality`, `sec-check`, `redteam`, `telemetry`, `guide`,
+`operations`) is refused while Drain mode is on. A role that resolves or gates
+work is allowed: the `dedupe` consolidation sweep and an `adjudicator` turn
+keep running through Drain mode, even though they are scheduled through the
+same entry point as the producers, and nothing has to be set on the job to
+say so. An allowed answer during Drain mode still carries the `drain` block,
+and the entry point logs that the turn ran while Drain mode was on and the
+role's class.
+
+A role on the hive's Drain exempt list (`governor.drain_exempt_roles`,
+`brainstorm` by default) is never refused. While Drain mode is on, its answer
+is `allowed: true` with `exemption: "drain_exempt"`, the `drain` block and a
+`reason` saying it is exempt, and the entry point runs the turn.
+
+The entry point reads its settings from the environment:
+
+| Variable | Meaning |
+| --- | --- |
+| `HIVE_PRODUCER_ROLE` | The role to run. Required. |
+| `HIVE_PRODUCER_REPOS` | Comma-separated repositories; one is the focus of each run. Required. |
+| `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt: the most one turn files. Default `2`. How often a turn runs is the governor's cadence, not this. |
+| `HIVE_PRODUCER_TURN_TIMEOUT_S` | Turn deadline in seconds. Default `2400`. |
+| `HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S` | Bound in seconds on one turn report to the hive (`POST /api/contribute/role-turn`), so a slow hive cannot hold the job. Default `15`. |
+| `HIVE_PRODUCER_PROMPTS_DIR` | Directory holding `<role>.md`. Default `/opt/clanker-prompts`. |
+| `HIVE_PRODUCER_SECRETS_DIR` | Directory holding `contributor.env`, `litellm.env` and `reviewer-token`. Default `/opt/clanker-secrets`. |
+| `HIVE_PRODUCER_WORK_DIR` | Working directory. Default `/work`. |
+
+A deployment that mounts its own copy of the script (a ConfigMap, for
+example) honours Drain mode only once that copy is replaced with this one:
+the check is in the script, not in the image. A job already running when the
+copy is replaced finishes on the old script; every run started afterwards
+reads the new one.
+
+A relay holding a producer role is held by the hive directly and needs no
+change: its request for work is answered `task_unavailable` with reason
+`producer_drain`, which every relay prints with its message. The producer
+roles are `strategist`, `outreach`, `architect`, `quality`, `sec-check`,
+`redteam`, `telemetry`, `guide` and `operations` unless the hive overrides a
+role's `queue_effect`. This includes fix-PR rework: an `architect` relay, or
+any other producer relay, takes none while Drain mode is on, and the rework
+goes to the contributor's relays that resolve work instead. A `brainstorm`
+relay is exempt and keeps being served.
+
+## Producer turns and the governor's cadence
+
+The same answer paces producer turns by the governor's mode
+([#26195](https://github.com/hivecommons/hive/issues/26195)). The hive's own
+agents follow a cadence per governor mode (`surge`, `busy`, `quiet`, `idle`);
+a Clanker-run producer role follows the cadence of the same role, resolved the
+same way. How it is resolved, and the `governor.clanker_cadence_classes`
+switch, are in [Governor cadence for Clanker-run
+roles](agent-configuration.md#governor-cadence-for-clanker-run-roles).
+
+**The scheduler's schedule is only a polling tick.** Schedule the job every 5
+or 10 minutes. Each run asks the hive, and the hive allows a turn only when
+the role's cadence in the current mode has elapsed since its last turn. A
+role whose cadence is `2h` in `quiet` runs once every two hours however often
+the job fires; when the governor moves to a mode that pauses producers, the
+next tick is told so and runs nothing. A tick that is told to wait exits in
+about a second and stages no GitHub credential.
+
+When it is not time:
+
+```json
+{
+  "role": "quality",
+  "allowed": false,
+  "refusal": "governor_cadence",
+  "reason": "the governor cadence for role quality in busy mode is 30m (governor.modes.busy cadence); its last turn started 2026-12-22T15:00:00Z; the next turn is due 2026-12-22T15:30:00Z",
+  "github_username": "octocat",
+  "queue_effect": "produces",
+  "mode": "busy",
+  "next_allowed_at": "2026-12-22T15:30:00Z",
+  "cadence": {
+    "role": "quality",
+    "mode": "busy",
+    "queue_effect": "produces",
+    "enforced": true,
+    "cadence": "30m",
+    "source": "mode_cadence",
+    "interval_seconds": 1800,
+    "paused": false,
+    "due": false,
+    "refusal": "governor_cadence",
+    "reason": "the governor cadence for role quality in busy mode is 30m (governor.modes.busy cadence); its last turn started 2026-12-22T15:00:00Z; the next turn is due 2026-12-22T15:30:00Z",
+    "next_allowed_at": "2026-12-22T15:30:00Z",
+    "last_turn": {
+      "turn_id": "quality-20261222T150000-9f2c41d07a1b",
+      "transport": "one_shot",
+      "by": "octocat",
+      "started_at": "2026-12-22T15:00:00Z",
+      "finished_at": "2026-12-22T15:12:40Z",
+      "status": "ok",
+      "issues_filed": 2,
+      "issues_verified": 2,
+      "reported": true
+    },
+    "last_asked_at": "2026-12-22T15:20:03Z"
+  }
+}
+```
+
+When it is time, the answer is `allowed: true` with the same `mode` and
+`cadence` block (`due: true`) and a `turn_id`. **An allowed answer is the
+start of the turn**: the hive records it then, so the next ask inside the
+interval is refused even if the worker never reports anything, and two jobs
+asking in the same minute cannot both run. To read the answer without
+starting a turn (a dashboard, an autoscaler), add `peek=true`.
+
+| Answer | What the entry point does |
+| --- | --- |
+| `allowed: true` with a `turn_id` | Runs the turn. Reports `started` before the agent launches and `finished` when the run ends, with the result status and the issues filed, to `POST /api/contribute/role-turn`. |
+| `allowed: false`, `refusal: "governor_cadence"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=cadence_wait next=<time> mode=<mode> cadence=<cadence> refusal=governor_cadence` and exits `0`. |
+| `allowed: false`, `refusal: "governor_paused"` (or `governor_cadence_invalid`) | The same, with `status=governor_paused next=none`. |
+| `allowed: true` with no `turn_id` | A hive older than the cadence fields: the turn runs as it always did and nothing is reported. |
+
+Drain mode is decided first: a drained producer is answered `producer_drain`,
+whatever its cadence, and the answer still carries the `cadence` block.
+
+A turn report is accounting, not permission:
+
+```bash
+curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"role":"quality","turn_id":"quality-20261222T153000-5d0e8a13c7f2","phase":"finished","status":"ok","issues_filed":2,"issues_verified":2}' \
+  "$HIVE_URL/api/contribute/role-turn"
+```
+
+It applies the same identity and grant gate as the producer check. A failed
+report never fails the run, and the role is paced the same without it: the
+dashboard then shows the turn as allowed by the hive and not reported by the
+worker.
+
+`HIVE_PRODUCER_MAX_ISSUES` stays the cap on issues per turn. The governor has
+no per-mode issue cap; it decides how often a turn runs, not how much one
+turn files. An external autoscaler that changes this cap from its own backlog
+thresholds is a second opinion about the same question and is not needed once
+producers follow the governor: slow producers down by setting the cadence of
+the mode (`policies: {produces: 2h}`, or `pause`), not by shrinking the cap.
+
+### Relays
+
+A relay holding a producer role is paced by the same decision. When the role
+is not due, a request for work is answered `task_unavailable` with reason
+`governor_cadence` or `governor_paused` and the same sentence the producer
+check gives; a fix is not pushed to it either. A producer role with no work
+lane (`redteam`, `strategist`) never reaches the cadence gate: since
+[#26207](https://github.com/hivecommons/hive/issues/26207) such a relay is
+answered `task_unavailable` with reason `agent_role_no_work_lane` ("nothing
+due") on every `ready`, before selection, and is handed no fix either — see
+[Queue categories and mode policies](agent-configuration.md#queue-categories-and-mode-policies)
+for the class and its `queue_effect: resolves` opt-out. One task handed
+to the relay is one turn: the role's cadence clock restarts when a task
+actually goes out,
+so asking against an empty queue never spends a turn. A task the relay already
+holds is not revoked. The turn is closed when the relay reports the task
+complete or failed.
+
+### Upgrading
+
+| Running | Behaviour |
+| --- | --- |
+| This hive, this entry point | Paced by the governor; turns reported. |
+| This hive, the entry point from before turn reports | Paced by the governor from the moment each turn is allowed. The dashboard shows the turn as not reported, with no finish time or issue count. Its log says `status=refused` and it exits `2` on a cadence refusal, because it does not know the new refusal codes; replace it to get a clean `cadence_wait`. |
+| This hive, an entry point that never asks `producer-allowed` | Not paced: the hive is never asked. Replace the copy with `bin/producer-entrypoint.sh`. |
+| An older hive, this entry point | The answer has no `turn_id` and no governor refusal, so every run that is not drained runs a turn, as before. |
+
+The hive does not infer a turn from the issues a role files on GitHub: that
+would cost a search per role per ask, and the allowed answer already marks
+the start of every turn of a worker that asks.
+
+### Drainers
+
+The gate is written by role, not for producers. Every role's cadence is
+resolved, its turns are recorded and its row shows them; only the classes in
+`governor.clanker_cadence_classes` are refused. To hold drainers
+(`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`) to their cadence, add
+`resolves` to that list. Know what that does before enabling it:
+
+- **Relay selection.** A drainer relay would be handed one task per cadence
+  interval for the whole role, not per relay: with a `15m` scanner cadence, a
+  fleet of ten scanner relays would take one issue every fifteen minutes
+  between them. The hive agent's cadence is the interval between kicks of an
+  agent that then works its whole queue; a relay turn is one task. A drainer
+  cadence meant for the hive agent is therefore far too slow for a fleet, and
+  the role needs a cadence chosen for relays (or `continuous`).
+- **Lane claims.** `GET /api/contribute/role-work` and
+  `POST /api/contribute/role-work/claim` are not gated by cadence today, for
+  any class: a lane worker claims items, and a claim is not a turn. Holding
+  drainers to a cadence would need a decision about what a turn is for a lane
+  worker (one claim, or one polling pass) before the lane can refuse on it.
+- **Scheduled turns.** A scheduled drainer turn (`dedupe`, through the same
+  entry point) is paced exactly like a producer turn as soon as its class is
+  listed; nothing else changes.
 
 ## Run a hive doctor
 

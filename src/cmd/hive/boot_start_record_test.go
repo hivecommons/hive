@@ -17,10 +17,13 @@ import (
 func noCrashOutput(*os.File) error { return nil }
 
 // fakeBeginStart records starts in dir without touching the test process's
-// crash output.
-func fakeBeginStart(dir string, calls *int) func(string, func(string) string) (*startrec.Recorder, error) {
-	return func(id string, _ func(string) string) (*startrec.Recorder, error) {
+// crash output, capturing the logger the boot hands over.
+func fakeBeginStart(dir string, calls *int, gotLogger **slog.Logger) func(string, *slog.Logger, func(string) string) (*startrec.Recorder, error) {
+	return func(id string, logger *slog.Logger, _ func(string) string) (*startrec.Recorder, error) {
 		*calls++
+		if gotLogger != nil {
+			*gotLogger = logger
+		}
 		return startrec.Begin(startrec.Options{Dir: dir, ID: id, SetCrashOutput: noCrashOutput})
 	}
 }
@@ -46,8 +49,9 @@ func TestWithStartID(t *testing.T) {
 func TestBootConfigWith_RecordsStartAndTagsLogLines(t *testing.T) {
 	dir := t.TempDir()
 	calls := 0
+	var gotLogger *slog.Logger
 	f := newBootConfigFake(t)
-	f.deps.beginStart = fakeBeginStart(dir, &calls)
+	f.deps.beginStart = fakeBeginStart(dir, &calls, &gotLogger)
 	b := &boot{}
 
 	if returned, ok, _ := runBootConfig(t, b, f.deps); !returned || !ok {
@@ -55,6 +59,9 @@ func TestBootConfigWith_RecordsStartAndTagsLogLines(t *testing.T) {
 	}
 	if calls != 1 || b.startRecord == nil || len(b.startID) != 8 || b.startRecord.ID() != b.startID {
 		t.Fatalf("calls=%d record=%v id=%q", calls, b.startRecord, b.startID)
+	}
+	if gotLogger == nil {
+		t.Fatal("the boot handed the start record no logger for heartbeat persist failures")
 	}
 	// The early logger is JSON on stdout; the file logger here is the fake's
 	// text handler, which bypasses setupLogger, so the identifier must come
@@ -108,7 +115,7 @@ func TestBootConfigWith_RefusedDuplicateLeavesStartRecord(t *testing.T) {
 
 	calls := 0
 	f := newBootConfigFake(t)
-	f.deps.beginStart = fakeBeginStart(dir, &calls)
+	f.deps.beginStart = fakeBeginStart(dir, &calls, nil)
 	f.deps.acquireLock = func(string) (func(), error) { return nil, errors.New("held by process 1") }
 	_, _, code := runBootConfig(t, &boot{}, f.deps)
 	if code != duplicateProcessExitCode {
@@ -139,7 +146,7 @@ func fileNames(m map[string]string) []string {
 // A start record that cannot be written is a warning, never a stopped boot.
 func TestBootConfigWith_StartRecordFailureIsAWarning(t *testing.T) {
 	f := newBootConfigFake(t)
-	f.deps.beginStart = func(string, func(string) string) (*startrec.Recorder, error) {
+	f.deps.beginStart = func(string, *slog.Logger, func(string) string) (*startrec.Recorder, error) {
 		return nil, errors.New("read-only volume")
 	}
 	b := &boot{}
@@ -156,7 +163,7 @@ func TestBootConfigWith_StartRecordFailureIsAWarning(t *testing.T) {
 	// A record whose crash output failed is kept and the failure logged.
 	dir := t.TempDir()
 	f = newBootConfigFake(t)
-	f.deps.beginStart = func(id string, _ func(string) string) (*startrec.Recorder, error) {
+	f.deps.beginStart = func(id string, _ *slog.Logger, _ func(string) string) (*startrec.Recorder, error) {
 		return startrec.Begin(startrec.Options{Dir: dir, ID: id, SetCrashOutput: func(*os.File) error { return errors.New("no crash output") }})
 	}
 	b = &boot{}
@@ -170,11 +177,13 @@ func TestBootConfigWith_StartRecordFailureIsAWarning(t *testing.T) {
 }
 
 // The production seam writes into the output log directory with a memory
-// reading.
+// reading, and forwards the boot logger so a heartbeat persist failure is
+// reported (#26098).
 func TestRecordStartUsesOutputDir(t *testing.T) {
 	dir := t.TempDir()
 	t.Cleanup(func() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) })
-	rec, err := recordStart("prod0001", func(k string) string {
+	var logs bytes.Buffer
+	rec, err := recordStart("prod0001", slog.New(slog.NewJSONHandler(&logs, nil)), func(k string) string {
 		if k == logread.OutputDirEnv {
 			return dir
 		}
@@ -182,6 +191,22 @@ func TestRecordStartUsesOutputDir(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Heartbeat(); err == nil {
+		t.Fatal("a heartbeat against a vanished output directory must fail")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "start record heartbeat failing") || !strings.Contains(out, "start record heartbeat recovered") {
+		t.Fatalf("log lacks the heartbeat failure or recovery line: %s", out)
 	}
 	if err := rec.Close(startrec.VerdictClean); err != nil {
 		t.Fatal(err)

@@ -516,6 +516,14 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		c.rejectPRRequest(path, req, "claim", target+": "+FiledForHelpRefusal(filer, req.Agent, false, after, time.Time{}, time.Time{}), nowFn)
 		return
 	}
+	// #26434: the same refusal when the PR names no such issue but changes
+	// a file that one of this lane's filed-for-help issues cites while someone
+	// else holds that issue.
+	if heldTarget, heldFiler, heldFile := c.prFiledForHelpHeldOverlap(ctx, owner, name, req.Base, req.Head, req.Agent, c.filedForHelpReleased(nowFn())); heldFiler != "" {
+		_, after := c.filedForHelpRelease()
+		c.rejectPRRequest(path, req, "claim", heldTarget+": "+FiledForHelpRefusal(heldFiler, req.Agent, false, after, time.Time{}, time.Time{})+". This pull request changes "+heldFile+", which that issue cites, and someone else holds the issue now, so the fix is theirs to deliver", nowFn)
+		return
+	}
 	// #10527: an authorized PR request naming an issue is the agent's start
 	// signal on it, whether or not the claim gates below let the PR open.
 	for _, n := range req.IssueN {
@@ -592,7 +600,9 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 	// Moving a Conventional Commits-safe lane prefix here keeps issue-title
 	// routing untouched while making every hive-open-pr request pass through the
 	// same deterministic server-side choke point before GitHub sees it.
-	title = NormalizePRTitleEmoji(NormalizePRTitle(title))
+	// An emoji-convention title also loses its issue tags here, because the
+	// hive's own PR Issue gate fails any "#123" in it (hivecommons/hive#26247).
+	title = StripPRTitleIssueTags(NormalizePRTitleEmoji(NormalizePRTitle(title)))
 
 	// Invocation-attribution trail (attribution.go): resolve what the hive
 	// invoked for this agent, append the visible trailer to the PR body when

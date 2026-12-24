@@ -15,6 +15,10 @@
     </div>
     <div class="section-body">
       <div class="ham-toolbar" id="activity-monitor-toolbar">
+        <span class="ham-chips" role="group" aria-label="Row view">
+          <button type="button" class="ham-chip" data-ux-tier="beginner" data-ham-view="simple" data-action="hamView" data-arg0="simple" aria-pressed="true" title="Where each item is, whether it needs your decision, and its age">Simple</button>
+          <button type="button" class="ham-chip" data-ux-tier="beginner" data-ham-view="detailed" data-action="hamView" data-arg0="detailed" aria-pressed="false" title="Everything the hive knows about each item">Detailed</button>
+        </span>
         <span class="ham-chips" role="group" aria-label="Item kind">
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="all" aria-pressed="true">All</button>
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="pr" aria-pressed="false">Pull requests</button>
@@ -22,7 +26,7 @@
         </span>
         <label class="ham-repo-filter"><span>Repo</span><select id="activity-monitor-repo" class="ham-select" data-change-action="hamFilter" data-arg0="repo" data-arg-types="s,v"><option value="">All repos</option></select></label>
         <input id="activity-monitor-q" class="ham-input" type="search" placeholder="Search #, title, or author:login…" autocomplete="off" spellcheck="false" aria-label="Search by number, title, or author:login" data-input-action="hamFilter" data-arg0="q" data-arg-types="s,w">
-        <label class="ham-repo-filter"><span>Since</span><select id="activity-monitor-age" class="ham-select" data-change-action="hamFilter" data-arg0="age" data-arg-types="s,v" title="Time on the current step (or open, when no step is known)"><option value="any">Any age</option><option value="1h">Over 1 hour</option><option value="1d">Over 1 day</option><option value="1w">Over 1 week</option><option value="stale">Past the stage dwell</option></select></label>
+        <label class="ham-repo-filter"><span>Since</span><select id="activity-monitor-age" class="ham-select" data-change-action="hamFilter" data-arg0="age" data-arg-types="s,v" title="Which clock the window reads. Opened: the item's own age, since it was opened (created_at) — the default, and the one that does not move when the stage label is rewritten. In stage: how long it has sat in its CURRENT stage (stage_since), so old work that just moved can read as young. An item with no readable timestamp for the chosen clock is excluded."><option value="any">Any age</option><option value="1h">Opened over 1 hour</option><option value="1d">Opened over 1 day</option><option value="1w">Opened over 1 week</option><option value="stage-1h">In stage over 1 hour</option><option value="stage-1d">In stage over 1 day</option><option value="stale">Past the stage dwell</option></select></label>
         <label class="ham-repo-filter"><span>Author</span><select id="activity-monitor-author" class="ham-select" data-change-action="hamFilter" data-arg0="author" data-arg-types="s,v"><option value="any">Any author</option><option value="human">Human</option><option value="clanker">Clanker</option><option value="hive">Hive</option></select></label>
         <label class="ham-repo-filter"><span>Filed by</span><select id="activity-monitor-filed-by" class="ham-select" data-ux-tier="beginner" data-change-action="hamFilter" data-arg0="filedBy" data-arg-types="s,v"><option value="">Anyone</option></select></label>
         <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Stalled, held, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
@@ -61,6 +65,7 @@
       </div>
       <div class="ham-attn-wrap" id="activity-monitor-attn-line"></div>
       <div id="activity-monitor-native-queue" class="ham-native-rail" role="region" aria-label="GitHub merge queues" hidden></div>
+      <div id="activity-monitor-head-trains" class="ham-native-rail" role="region" aria-label="Early merge trains" hidden></div>
       <div id="activity-monitor-panel"><div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor"><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div></div></div>
       <div class="ham-meta ham-meta-foot" id="activity-monitor-meta-foot"></div>
     </div>

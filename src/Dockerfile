@@ -155,6 +155,49 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && cd /tmp/tmux-${TMUX_VERSION} && ./configure --prefix=/usr/local && make -j$(nproc) && make install \
  && rm -rf /tmp/tmux-${TMUX_VERSION} /tmp/tmux.tar.gz
 
+# --- crux-tmux: agent sessions on libghostty instead of tmux (optional) ---
+# Off by default: without CRUX_TMUX_REF these layers do nothing and the image
+# has no crux-tmux. With it, crux-tmux is built from that hivecommons/crux
+# commit or tag, and CRUX_SESSION_BACKEND=libghostty at run time selects it
+# (src/docs/env-vars.md). The native library takes about ten minutes.
+# Versions and checksums are the ones in hivecommons/crux ci.yml (libghostty
+# job); refresh them together. The base digests are the ones used above.
+FROM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS crux-tmux-go
+FROM ${BASE_REGISTRY}/node:26-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS crux-tmux-builder
+ARG TARGETARCH
+ARG CRUX_TMUX_REF=""
+ARG CRUX_TMUX_REPO=https://github.com/hivecommons/crux
+ARG ZIG_VERSION=0.17.1
+ARG ZIG_SHA256_AMD64=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+ARG ZIG_SHA256_ARM64=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+ARG LGVT_VERSION=1.1.0
+ARG LGVT_SHA256=e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570
+ARG LGVT_DEPS_SHA256=a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8
+COPY --from=crux-tmux-go /usr/local/go /usr/local/go
+RUN mkdir -p /out; [ -n "$CRUX_TMUX_REF" ] || exit 0; set -eu; \
+    apt-get update; apt-get install -y --no-install-recommends curl ca-certificates git gcc libc6-dev pkg-config xz-utils; \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) ZIG=zig-x86_64-linux-$ZIG_VERSION; ZIG_SHA256=$ZIG_SHA256_AMD64 ;; \
+      arm64) ZIG=zig-aarch64-linux-$ZIG_VERSION; ZIG_SHA256=$ZIG_SHA256_ARM64 ;; \
+      *) echo "unsupported arch for crux-tmux: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    mkdir /tmp/lgvt; cd /tmp/lgvt; \
+    curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/$ZIG.tar.xz"; \
+    curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o vt.tar.gz "https://release.files.ghostty.org/libghostty-vt/$LGVT_VERSION/libghostty-vt-$LGVT_VERSION.tar.gz"; \
+    curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o deps.tar.gz "https://release.files.ghostty.org/libghostty-vt/$LGVT_VERSION/libghostty-vt-$LGVT_VERSION-deps.tar.gz"; \
+    printf '%s  %s\n' "$ZIG_SHA256" zig.tar.xz "$LGVT_SHA256" vt.tar.gz "$LGVT_DEPS_SHA256" deps.tar.gz | sha256sum -c -; \
+    tar xJf zig.tar.xz; tar xzf vt.tar.gz; tar xzf deps.tar.gz; mkdir zig-cache; \
+    cd "libghostty-vt-$LGVT_VERSION"; \
+    ZIG_GLOBAL_CACHE_DIR=/tmp/lgvt/zig-cache "/tmp/lgvt/$ZIG/zig" build --prefix /opt/libghostty-vt \
+      --system "/tmp/lgvt/libghostty-vt-$LGVT_VERSION-deps" -Doptimize=ReleaseFast -Dcpu=baseline; \
+    cd /; rm -rf /tmp/lgvt
+RUN [ -n "$CRUX_TMUX_REF" ] || exit 0; set -eu; \
+    git init -q /tmp/crux; cd /tmp/crux; \
+    git fetch -q --depth 1 "$CRUX_TMUX_REPO" "$CRUX_TMUX_REF"; git checkout -q FETCH_HEAD; \
+    PKG_CONFIG_PATH=/opt/libghostty-vt/lib/pkgconfig GOTOOLCHAIN=local CGO_ENABLED=1 \
+      /usr/local/go/bin/go build -tags libghostty -o /out/crux-tmux ./cmd/crux-tmux; \
+    /out/crux-tmux -V
+
 # --- Built-in Inbox transcription engine (src/docs/inbox-transcription.md) ---
 # whisper.cpp (MIT) for speech-to-text and a minimal LGPL FFmpeg for decoding
 # recordings (mp3, m4a/mp4 AAC, webm/ogg Opus and Vorbis, FLAC, WAV) to the
@@ -272,6 +315,8 @@ RUN for cert in mozilla/emSign_ECC_Root_CA_-_G3.crt mozilla/Comodo_AAA_Services_
 ENV NODE_OPTIONS=--use-openssl-ca
 
 COPY --from=tmux-builder /usr/local/bin/tmux /usr/local/bin/tmux
+# Empty unless the image was built with CRUX_TMUX_REF.
+COPY --from=crux-tmux-builder /out/ /usr/local/bin/
 
 # su-exec: lightweight setuid exec for UID switching from non-root.
 # gosu rejects SUID mode, so we use su-exec (which is designed for it)
@@ -483,7 +528,7 @@ RUN npm install -g --ignore-scripts --no-fund --no-audit @openai/codex@${CODEX_V
     echo "WARN: OpenAI Codex CLI install failed — skipping"
 
 # --- Layer 7: Claude Code (most frequent updates) ---
-ARG CLAUDE_CODE_VERSION=2.1.337
+ARG CLAUDE_CODE_VERSION=2.1.357
 # --ignore-scripts (kept, deliberately: no arbitrary postinstall runs during the
 # build) skips claude-code's install.cjs, which is what LINKS the platform
 # native binary into the package's bin/. The binary itself ships in the
@@ -619,8 +664,8 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # Bump note: see src/docs/cli-pins.md (quorum row); update QUORUM_VERSION and
 # QUORUM_SHA256 together from the release's quorum.mjs.sha256, and
 # QUORUM_DAVEY_VERSION from quorum's package-lock.json.
-ARG QUORUM_VERSION=v0.7.4
-ARG QUORUM_SHA256=653c70d52c96db498e374fff4a2bd06f8e78a76cb0fc366de1612e0d244c6152
+ARG QUORUM_VERSION=v0.7.5
+ARG QUORUM_SHA256=755a77eafb31993db64b460959724746ea8296cbc27df9ad051cfa7cb26aa36e
 ARG QUORUM_DAVEY_VERSION=0.1.12
 RUN if [ -n "${QUORUM_VERSION}" ]; then \
       test -n "${QUORUM_SHA256}" || { echo "QUORUM_SHA256 is required with QUORUM_VERSION" >&2; exit 1; } && \

@@ -74,3 +74,46 @@ func TestStallFallbackLedger(t *testing.T) {
 		t.Fatalf("after reload StallFallbackFor = (%q, %v), want adopt", action, ok)
 	}
 }
+
+// TestStallFallbackLedgerKeepsAlternatingReasonsOnSameHead: the ledger must
+// remember a completed fallback per reason class on the current head, so two
+// reasons alternating on one commit cannot each re-run a terminal handoff
+// (hivecommons/hive#25930).
+func TestStallFallbackLedgerKeepsAlternatingReasonsOnSameHead(t *testing.T) {
+	now := time.Date(2026, 12, 21, 17, 26, 2, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "stage.json")
+	s := NewStore(path, func() time.Time { return now })
+	key := Key("projectbluefin/server", 763)
+	const head = "d1681d90bc2db6ba91d9265fb01e9039bbf888d8"
+	const forkReason = "adoption-stalled:fork-rehome-refused"
+	const labelReason = "label:needs-human"
+	s.ObserveHead(key, head, NeedsDecision, forkReason)
+	s.NoteStallFallback(key, forkReason, head, StallActionNeedsHuman, 3, now)
+	now = now.Add(3*time.Minute + 34*time.Second)
+	s.NoteStallFallback(key, labelReason, head, StallActionNeedsHuman, 3, now)
+
+	assertRemembered := func(s *Store) {
+		t.Helper()
+		rec, ok := s.Get(key)
+		if !ok {
+			t.Fatal("stall fallback record missing")
+		}
+		for _, reason := range []string{forkReason, labelReason} {
+			if action, ok := rec.StallFallbackFor(reason, head); !ok || action != StallActionNeedsHuman {
+				t.Fatalf("StallFallbackFor(%q) = (%q, %t), want (\"needs-human\", true)", reason, action, ok)
+			}
+			if _, ok := rec.StallFallbackFor(reason, "new-head"); ok {
+				t.Fatalf("new head inherited fallback for %q", reason)
+			}
+		}
+	}
+	assertRemembered(s)
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := NewStore(path, func() time.Time { return now })
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	assertRemembered(reloaded)
+}

@@ -80,10 +80,22 @@ func TestStageTrackerAdoptionAskOffersAdopt(t *testing.T) {
 		t.Fatalf("caption keeps the bare clause: %q", it.Caption)
 	}
 	// The ask hold is a decision a person owes: decision_needed carries the
-	// question and leads with Adopt under the same action id (#14995).
+	// question and leads with Adopt under the same action id (#14995). This
+	// fixture's takeover clock also ran out (takeover.adopt_now, nothing
+	// spent or holding it), so the one adopt offer is the takeover's
+	// decide:adopt-now — the policy duplicate is not listed beside it.
 	d := it.DecisionNeeded
-	if d == nil || len(d.Options) == 0 || d.Options[0].Action != "decide:adopt" || !d.Options[0].Enabled {
+	if d == nil || len(d.Options) == 0 || d.Options[0].Action != decisionActionAdoptNow || !d.Options[0].Enabled {
 		t.Fatalf("decision_needed = %+v", d)
+	}
+	adopt := 0
+	for _, o := range d.Options {
+		if o.Action == decisionActionAdopt || o.Action == decisionActionAdoptNow {
+			adopt++
+		}
+	}
+	if adopt != 1 {
+		t.Fatalf("decision lists %d adopt options, want the one takeover entry: %+v", adopt, d.Options)
 	}
 	if !strings.HasPrefix(d.Question, "@hanthor maintains this repository and has been offline for 26h; adopt the PR?") || d.BlockerReason != "adoption:author-is-maintainer" || d.Since == nil || !d.Since.Equal(now.Add(-26*time.Hour)) {
 		t.Fatalf("decision question = %q reason=%q since=%v", d.Question, d.BlockerReason, d.Since)
@@ -539,7 +551,10 @@ func TestStageTrackerAdoptionJS(t *testing.T) {
 		stageTrackerRowActionsPreamble(t, html),
 		jsFunc(t, html, "stageTrackerAdoptionTip"),
 		jsFunc(t, html, "stageTrackerAdoptOffered"),
+		jsFunc(t, html, "stageTrackerTakeoverAdoptNowOffered"),
+		jsFunc(t, html, "stageTrackerAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptionChipText"),
+		jsFunc(t, html, "stageTrackerAdoptPillHtml"),
 		jsFunc(t, html, "stageTrackerAdoptionChipHtml"),
 		stageTrackerPresenceJS(t, html),
 		`
@@ -552,9 +567,9 @@ assert.strictEqual(stageTrackerAdoptionTip(ask), 'waiting on @hanthor (maintaine
 assert.strictEqual(stageTrackerAdoptionTip(none), '');
 assert.strictEqual(stageTrackerAdoptOffered(ask), true);
 assert.strictEqual(stageTrackerAdoptOffered(plain), false);
-assert.strictEqual(stageTrackerAdoptionChipText(ask), 'adopt?');
+assert.strictEqual(stageTrackerAdoptionChipText(ask), 'Adopt now');
 assert.strictEqual(stageTrackerAdoptionChipText(plain), 'waiting on @zoe');
-assert.ok(stageTrackerAdoptionChipHtml(ask).includes('ham-badge-adoption-ask'));
+assert.ok(stageTrackerAdoptionChipHtml(ask).includes('class="ham-badge ham-adopt"'));
 assert.ok(stageTrackerAdoptionChipHtml(ask).includes('offline 26h'));
 assert.strictEqual(stageTrackerAdoptionChipHtml(none), '');
 const ids = (item, ctx) => stageTrackerRowActions(item, ctx).map(a => a.id);
@@ -564,7 +579,35 @@ assert.ok(!ids(plain, w).includes('decide:adopt'), 'plain 072 row must not offer
 assert.ok(!ids(none, w).includes('decide:adopt'));
 const ro = stageTrackerRowActions(ask, { write: false, user: '' }).find(a => a.id === 'decide:adopt');
 assert.ok(ro && ro.enabled === false && ro.why, 'read-only Adopt is listed but disabled');
-assert.strictEqual(STAGE_TRACKER_ACTION_LABELS['decide:adopt'], 'Adopt (hive takes over)');
+// Both payload spellings on one row — a 072 ask whose takeover clock also
+// ran out: the server lists the policy decide:adopt and the takeover's
+// decide:adopt-now among the decision options, and the row menu renders
+// the takeover affordance itself. One Adopt now entry survives (the
+// takeover's, the force path); the policy duplicate is suppressed on the
+// server-option path too, not only the hand-built one.
+const both = JSON.parse(JSON.stringify(ask));
+both.takeover = { author: 'hanthor', adopt_now: true, grace_elapsed: true };
+both.decision_needed = { question: '@hanthor maintains this repository and has been offline for 26h; adopt the PR?', options: [
+  { action: 'decide:adopt', label: 'Adopt now', enabled: true },
+  { action: 'decide:adopt-now', label: 'Adopt now', enabled: true },
+  { action: 'decide:reroute', label: 'Reroute to another clanker', enabled: true },
+] };
+const adoptIds = (item, ctx) => ids(item, ctx).filter(id => id === 'decide:adopt' || id === 'decide:adopt-now');
+assert.deepEqual(adoptIds(both, w), ['decide:adopt-now'], 'both payload spellings offer adoption once, via the takeover entry: ' + ids(both, w));
+// The takeover offer not live (a disabled reason, nothing spent): the one
+// Adopt now is the policy ask's — the takeover's disabled duplicate is
+// skipped on the hand-built path too, so the menu shows one entry, not an
+// enabled and a disabled "Adopt now" side by side.
+const notLive = JSON.parse(JSON.stringify(ask));
+notLive.takeover = { author: 'hanthor', adopt_now: false, adopt_now_reason: 'adoption is switched off', reroute: true, grace_elapsed: true };
+notLive.decision_needed = { question: '@hanthor maintains this repository and has been offline for 26h; adopt the PR?', options: [
+  { action: 'decide:adopt', label: 'Adopt now', enabled: true },
+  { action: 'decide:adopt-now', label: 'Adopt now', enabled: false, reason_if_disabled: 'adoption is switched off' },
+  { action: 'decide:reroute', label: 'Reroute to another clanker', enabled: true },
+] };
+assert.deepEqual(adoptIds(notLive, w), ['decide:adopt'], 'a not-live takeover keeps the policy ask as the one entry: ' + ids(notLive, w));
+assert.ok(ids(notLive, w).includes('decide:reroute'), 'the takeover\'s reroute survives the adopt skip: ' + ids(notLive, w));
+assert.strictEqual(STAGE_TRACKER_ACTION_LABELS['decide:adopt'], 'Adopt now');
 `,
 	}, "\n")
 	runStageTrackerRowActionsScript(t, script)
@@ -619,10 +662,10 @@ func TestStageTrackerAdoptionPersonAuthoredSaysNotAdopted(t *testing.T) {
 	if a == nil || !a.Due || a.BlockedBy != stagelabels.AdoptBlockedAuthorPerson || a.Action != "" {
 		t.Fatalf("adoption = %+v", a)
 	}
-	if a.Text != "author-owned — @clubanderson remains the owner; human availability is unknown" {
+	if a.Text != "waiting on @clubanderson to push — a person's pull request; no worker takes it over unless a maintainer presses Adopt now" {
 		t.Fatalf("text = %q", a.Text)
 	}
-	if !strings.Contains(it.Caption, "author-owned") {
+	if !strings.Contains(it.Caption, "waiting on @clubanderson to push") {
 		t.Fatalf("caption = %q", it.Caption)
 	}
 	if d := it.DecisionNeeded; d != nil {
@@ -742,7 +785,9 @@ func TestStageTrackerAdoptionAuthorPersonReadsPresence(t *testing.T) {
 	if a.Nudges != 2 {
 		t.Fatalf("nudges = %d, want 2", a.Nudges)
 	}
-	if a.Text != "author-owned — @"+it.Author+" remains the owner; human availability is unknown" {
+	// A person's pull request waits on that person. The text claims nothing from
+	// the author's presence (hivecommons/hive#26488).
+	if a.Text != "waiting on @"+it.Author+" to push — a person's pull request; no worker takes it over unless a maintainer presses Adopt now" {
 		t.Fatalf("text = %q", a.Text)
 	}
 	d := it.DecisionNeeded

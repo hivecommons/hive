@@ -116,7 +116,7 @@ func TestWS_MissingTokenClosesWithAStatedReason(t *testing.T) {
 // closeWithReason writes a Close frame with a deadline, so it can block for up to
 // wsCloseFrameDeadline against a peer that has stopped reading — precisely what a
 // stale connection is. Holding h.mu across that would freeze the hub-wide lock
-// for up to a second per stale socket, serially; against the maxWSConnections cap
+// for up to a second per stale socket, serially; against the default relay connection cap
 // of 50 that is a worst case near a minute with no contributor able to register.
 // The bare c.ws.Close() this replaced could not block, so the risk arrived WITH
 // the close frame.

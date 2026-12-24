@@ -63,6 +63,11 @@ const (
 	// CompanionMaxChunkBytes is the largest audio chunk hive accepts; it
 	// matches Quorum's QUORUM_COMPANION_MAX_CHUNK_BYTES default (4 s).
 	CompanionMaxChunkBytes = 131072
+	// CompanionSegmentMaxChars is the longest text one companion text
+	// segment may carry; it matches Quorum's COMPANION_SEGMENT_MAX_CHARS
+	// (a 20 s utterance is a few hundred), so hive refuses locally what
+	// Quorum would refuse anyway.
+	CompanionSegmentMaxChars = 2000
 	// companionTitleMax bounds a companion meeting title.
 	companionTitleMax = 200
 	// companionNameMax bounds the app and host names.
@@ -116,6 +121,37 @@ type CompanionStart struct {
 type CompanionChunk struct {
 	Seq       int  `json:"seq"`
 	Duplicate bool `json:"duplicate"`
+}
+
+// CompanionTextSegment is one transcribed utterance the companion sends in
+// place of the audio chunk it was cut from (QUORUM_COMPANION_TEXT_SEGMENTS,
+// hivecommons/quorum#176): the person chose "Transcribe on this computer
+// and send text, not audio", so no PCM is uploaded. Times are in
+// milliseconds on the channel's audio clock, the same clock the audio
+// chunks advance, and the text is the transcription as the companion's
+// local model produced it, relayed unchanged.
+type CompanionTextSegment struct {
+	StartMS int64 `json:"start_ms"`
+	EndMS   int64 `json:"end_ms"`
+	// SpeechEndMS is where the last speech ended, when the companion
+	// reports it (optional, for turn-taking timing).
+	SpeechEndMS *int64 `json:"speech_end_ms,omitempty"`
+	Text        string `json:"text"`
+}
+
+// validate mirrors Quorum's parseTextSegment: a segment Quorum would refuse
+// never leaves hive.
+func (s CompanionTextSegment) validate() error {
+	if s.StartMS < 0 || s.EndMS < s.StartMS {
+		return fmt.Errorf("%w: start_ms must be >= 0 and end_ms >= start_ms", ErrInvalidRequest)
+	}
+	if s.SpeechEndMS != nil && *s.SpeechEndMS < 0 {
+		return fmt.Errorf("%w: speech_end_ms must be >= 0", ErrInvalidRequest)
+	}
+	if s.Text == "" || len(s.Text) > CompanionSegmentMaxChars {
+		return fmt.Errorf("%w: text is required, at most %d characters", ErrInvalidRequest, CompanionSegmentMaxChars)
+	}
+	return nil
 }
 
 // CompanionLine is one line for the companion window.
@@ -187,6 +223,10 @@ var (
 type CompanionQuorum interface {
 	CompanionAudio(ctx context.Context, nativeID, channel string, seq int, pcm []byte) (CompanionChunk, error)
 	CompanionOutbox(ctx context.Context, nativeID string, after int64) (CompanionPage, error)
+	// CompanionSegment relays one transcribed utterance to Quorum's
+	// /companion/segments (QUORUM_COMPANION_TEXT_SEGMENTS). A Quorum with
+	// the feature off answers 404, which reads as ErrNotFound.
+	CompanionSegment(ctx context.Context, nativeID, channel string, seq int, seg CompanionTextSegment) (CompanionChunk, error)
 }
 
 // IsCompanionChannel reports whether ch is a companion audio channel.
@@ -358,6 +398,34 @@ func (m *Manager) CompanionAudio(ctx context.Context, id, user string, asOwner b
 	return cq.CompanionAudio(ctx, mt.NativeID, channel, seq, pcm)
 }
 
+// CompanionSegment relays one transcribed utterance (channel text seq) to
+// Quorum in place of the audio chunk it was cut from. The text seq counters
+// are per channel and independent of the audio route's, with the same
+// semantics: in order from 0, a gap answers *ChunkGapError and a resend is
+// acknowledged again. A Quorum with QUORUM_COMPANION_TEXT_SEGMENTS off
+// answers 404, which reads as ErrNotFound so the companion stops sending
+// text (hivecommons/hive#25916).
+func (m *Manager) CompanionSegment(ctx context.Context, id, user string, asOwner bool, channel string, seq int, seg CompanionTextSegment) (CompanionChunk, error) {
+	if !IsCompanionChannel(channel) || seq < 0 {
+		return CompanionChunk{}, fmt.Errorf("%w: channel must be call or mic and seq non-negative", ErrInvalidRequest)
+	}
+	if err := seg.validate(); err != nil {
+		return CompanionChunk{}, err
+	}
+	mt, err := m.companionMeeting(id, user, asOwner)
+	if err != nil {
+		return CompanionChunk{}, err
+	}
+	if mt.State != StateLive {
+		return CompanionChunk{}, ErrNotLive
+	}
+	cq, err := m.companionQuorum()
+	if err != nil {
+		return CompanionChunk{}, err
+	}
+	return cq.CompanionSegment(ctx, mt.NativeID, channel, seq, seg)
+}
+
 // CompanionReplies returns Betty's lines for the companion window after
 // the cursor. A meeting that is no longer live answers its state, so the
 // window can close, and the lines Quorum still held when hive left (the
@@ -471,6 +539,32 @@ func (c *Client) CompanionAudio(ctx context.Context, nativeID, channel string, s
 	var out CompanionChunk
 	if err := json.Unmarshal(body, &out); err != nil {
 		return CompanionChunk{}, fmt.Errorf("quorum companion/audio: %w", err)
+	}
+	return out, nil
+}
+
+// CompanionSegment posts one transcribed utterance to Quorum's
+// /companion/segments (QUORUM_COMPANION_TEXT_SEGMENTS, hivecommons/quorum#176).
+// A Quorum with the feature off answers 404, which maps to ErrNotFound like
+// an unknown meeting, so the caller can treat both as "no text segments".
+func (c *Client) CompanionSegment(ctx context.Context, nativeID, channel string, seq int, seg CompanionTextSegment) (CompanionChunk, error) {
+	body, err := json.Marshal(seg)
+	if err != nil {
+		return CompanionChunk{}, err
+	}
+	q := url.Values{"meeting_id": {nativeID}, "channel": {channel}, "seq": {strconv.Itoa(seq)}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/companion/segments?"+q.Encode(), bytes.NewReader(body))
+	if err != nil {
+		return CompanionChunk{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	body, err = c.companionDo(req, "companion/segments")
+	if err != nil {
+		return CompanionChunk{}, err
+	}
+	var out CompanionChunk
+	if err := json.Unmarshal(body, &out); err != nil {
+		return CompanionChunk{}, fmt.Errorf("quorum companion/segments: %w", err)
 	}
 	return out, nil
 }

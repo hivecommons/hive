@@ -170,6 +170,10 @@ type forgePRClaim struct {
 	number int
 	author string
 	url    string
+	// neverMerges says the change request is a draft or carries a do-not-merge label and can never deliver
+	// the work (hivecommons/hive#25907): it is linked as context, not as a
+	// cover.
+	neverMerges bool
 }
 
 func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, gate forgeIssueGate, now time.Time, logger *slog.Logger) (forgeRepoEnumeration, error) {
@@ -258,14 +262,17 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 		// that issue covered-by-open-PR context, so the stage engine can
 		// walk it past actionable while the change is open. Collected from
 		// every open change request including drafts, the same input the
-		// GitHub claim scan reads (pkg/github/prclaims.go has no draft
-		// filter); the PR row's own offer path keeps skipping drafts below.
+		// GitHub claim scan reads (drafts are marked NeverMerges there, not
+		// dropped); the PR row's own offer path keeps skipping drafts below.
 		for _, num := range forgesweep.ClosingRefs(cr.Title + "\n" + cr.Body) {
 			if enum.claimedByPR == nil {
 				enum.claimedByPR = map[int]forgePRClaim{}
 			}
-			if _, seen := enum.claimedByPR[num]; !seen {
-				enum.claimedByPR[num] = forgePRClaim{number: cr.Number, author: cr.Author, url: cr.URL}
+			// A ready change request wins the slot over a never-merge one,
+			// matching the GitHub ledger (#25907).
+			nm := cr.Draft || forgeNeverMergeLabel(cr.Labels)
+			if prev, seen := enum.claimedByPR[num]; !seen || (prev.neverMerges && !nm) {
+				enum.claimedByPR[num] = forgePRClaim{number: cr.Number, author: cr.Author, url: cr.URL, neverMerges: nm}
 			}
 		}
 		// A draft is someone's work in progress and is not offered, as on
@@ -331,18 +338,24 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 		// copy; the stage sweep owns the forge label) and the decision is
 		// the covered-by-open-PR key the stage engine's bucket reads
 		// (pkg/github/issue_stage_facts.go), so the issue walks past
-		// actionable exactly as its GitHub twin does.
+		// actionable exactly as its GitHub twin does. A draft change request
+		// never merges (hivecommons/hive#25907), so it earns no covered
+		// label: the engine reads NeverMerges and keeps the issue at its
+		// unclaimed stage, the claim linked as context only.
 		link := github.IssueLinkedPR{Number: c.number, Repo: repo, URL: c.url, State: "open", Closing: true}
 		enum.issues[i].LinkedPRs = append(enum.issues[i].LinkedPRs, link)
-		enum.issues[i].Labels = addForgeCoveredByPRLabel(enum.issues[i].Labels)
+		if !c.neverMerges {
+			enum.issues[i].Labels = addForgeCoveredByPRLabel(enum.issues[i].Labels)
+		}
 		enum.issues[i].ClaimContext = &github.IssueClaimContext{
 			PRNumber:                c.number,
 			PRRepo:                  repo,
 			PRURL:                   c.url,
 			PRAuthor:                c.author,
 			Closing:                 true,
+			NeverMerges:             c.neverMerges,
 			Decision:                github.ClaimDecisionCoveredByOpenPR,
-			CoveredLabelSynthesized: true,
+			CoveredLabelSynthesized: !c.neverMerges,
 		}
 	}
 	return enum, nil
@@ -972,4 +985,16 @@ func addForgeCoveredByPRLabel(labels []string) []string {
 		}
 	}
 	return append(labels, github.CoveredByPRLabel)
+}
+
+// forgeNeverMergeLabel reports whether a change request carries a never-merge
+// marker label (hivecommons/hive#25907), the same vocabulary the GitHub claim
+// scan reads.
+func forgeNeverMergeLabel(labels []string) bool {
+	for _, l := range labels {
+		if github.IsNeverMergeLabel(l) {
+			return true
+		}
+	}
+	return false
 }

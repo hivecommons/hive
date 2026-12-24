@@ -758,8 +758,18 @@ The hub registers heartbeat, registry, SaaS, contributor, OAuth, webhook, backup
 - `/api/saas/auth-check` — ingress auth check used by hub-proxied spoke dashboards.
 - `/contribute` and `/api/contribute/*` — contributor relay registration and WebSocket flow.
 - `/api/registry` and leaderboard/fleet views — public or authenticated hub registry views.
+- `GET /healthz` and `GET /readyz` — the probe routes below.
 
 See `api-reference.md` and the dashboard OpenAPI file for route details, and `manual-provisioning.md` for known failure modes.
+
+### Health and readiness endpoints
+
+The hub answers two unauthenticated probe routes for kubelet and load balancers (`src/pkg/hub/probes.go`):
+
+- `GET /healthz` is liveness: it answers 200 whenever the hub's HTTP server answers, and deliberately checks nothing — a restart is the only remedy liveness has, and none of the hub's failure modes is fixed by one.
+- `GET /readyz` is readiness: 200 when the hub can do its job, 503 with a `reasons` list when it cannot. It gates on the hub's hard dependencies: the colony customer store must be open (a boot that cannot open `colony.db` fails closed to json mode — a degraded hub that refuses consent writes and deletes), the registry save loop must be alive (it stamps a liveness tick every 30 s), and its most recent save attempt must have succeeded (`/data/hub-registry.json` lives on the same PVC as `colony.db`, so a succeeding save is the standing proof the volume is writable). During graceful shutdown it answers 503 so the pod's endpoint is withdrawn as early as possible.
+
+The `hive-hub` Deployment's readinessProbe must point at `/readyz` and its livenessProbe at `/healthz`; `check-hub-manifest.py` refuses a manifest whose probes do not (see [Verifying the hub Deployment](#verifying-the-hub-deployment)). Hub requests also carry OTel RED observability — a server span plus `hub.requests` and `hub.request.duration` metrics keyed by route pattern, method and status class — through the same opt-in `OTEL_EXPORTER_OTLP_ENDPOINT` pipeline the rest of the deployment uses; with no endpoint configured it costs nothing.
 
 ### Search engine indexing
 
@@ -803,6 +813,8 @@ The hub now compares those lists and reports any repo claimed by more than one s
 
 - A **warning** fleet alert (`repo-overlap`) is raised on *both* hives in the pair, naming the other spoke and the shared repos. Either operator can act, and alerting on only one would read as that hive being at fault rather than the pair being ambiguous.
 
+What tells you which spoke of the pair *should* keep the repo is its **charter** ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 1): the one-line `project.charter` scope statement in each spoke's config, shown beside the hive in the fleet view. A hub operator who needs to settle the overlap can re-scope or retire a charter fleet-side (`PUT`/`DELETE` on `/api/saas/hives/{id}/charter`) without waiting for a spoke redeploy; the endpoints are listed in the [hub SaaS API reference](api-reference/hub-saas.md).
+
 Matching is deliberate about what counts as the same repo, because two spokes are configured separately and so are the pair most likely to spell one repo differently:
 
 | Compared | Rule |
@@ -823,6 +835,6 @@ The hub's own container is named `hub` and it is the only container in the Deplo
 kubectl -n hive-hub get deploy hive-hub -o yaml | python3 src/deploy/check-hub-manifest.py -
 ```
 
-Cluster-side cleanup that cannot be done from the repo: remove any stray `hive-hub` container from the running Deployment, move the two secrets into a Secret, and rotate both values. The check also rejects a secret env fed from a ConfigMap or field and looks at initContainers, and it fails a Deployment whose `spec.strategy.type` is not `Recreate` (an unset strategy is Kubernetes' `RollingUpdate`), because a rolling update leaves the new pod unable to take `colony.db`'s lock (see [Hub CRM on the colony store](#hub-crm-on-the-colony-store)). Switching the live Deployment is an operator step: `kubectl -n hive-hub patch deploy hive-hub --type merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'`.
+Cluster-side cleanup that cannot be done from the repo: remove any stray `hive-hub` container from the running Deployment, move the two secrets into a Secret, and rotate both values. The check also rejects a secret env fed from a ConfigMap or field and looks at initContainers, and it fails a Deployment whose `spec.strategy.type` is not `Recreate` (an unset strategy is Kubernetes' `RollingUpdate`), because a rolling update leaves the new pod unable to take `colony.db`'s lock (see [Hub CRM on the colony store](#hub-crm-on-the-colony-store)). Switching the live Deployment is an operator step: `kubectl -n hive-hub patch deploy hive-hub --type merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'`. It also fails a Deployment whose `hub` container does not point its readinessProbe at `/readyz` and its livenessProbe at `/healthz` ([#26022](https://github.com/hivecommons/hive/issues/26022)) — anything else answers liveness only, and a hub running in json fallback mode with a wedged save loop keeps showing 1/1 Ready.
 
 The hub also checks itself: before each self-upgrade `set image`, it reads its own Deployment's container names and logs `hub deployment has unexpected containers` (with `unexpected=<names>`) when anything besides `hub` is present. The warning never blocks the upgrade.

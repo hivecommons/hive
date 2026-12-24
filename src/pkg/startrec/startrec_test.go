@@ -2,10 +2,12 @@ package startrec
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -795,5 +797,59 @@ func TestNewestStaleRunIsPreviousWhenNoneLive(t *testing.T) {
 		if _, ok := readState(dir, id); ok {
 			t.Fatalf("judged record %s was kept", id)
 		}
+	}
+}
+
+// A heartbeat persist failure is not discarded: the first failing beat warns
+// once, further failing beats stay quiet and the recovery is logged
+// (hivecommons/hive#26098).
+func TestHeartbeatReportsPersistFailures(t *testing.T) {
+	dir := t.TempDir()
+	var logs bytes.Buffer
+	rec, err := Begin(Options{Dir: dir, ID: "fail0001", SetCrashOutput: noCrashOutput, Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	if out := logs.String(); out != "" {
+		t.Fatalf("a healthy heartbeat logged %q", out)
+	}
+
+	// The output directory vanishes: every beat fails, but only the first is
+	// logged, never one per beat.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := rec.Heartbeat(); err == nil {
+			t.Fatal("a heartbeat against a vanished output directory must fail")
+		}
+	}
+	const failing = "start record heartbeat failing"
+	if n := strings.Count(logs.String(), failing); n != 1 {
+		t.Fatalf("persist failure logged %d times, want 1: %s", n, logs.String())
+	}
+
+	// The directory returns: the recovery is logged once and the failure is
+	// not re-reported by later healthy beats.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := rec.Heartbeat(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := logs.String()
+	if n := strings.Count(out, failing); n != 1 {
+		t.Fatalf("persist failure logged %d times across recovery, want 1: %s", n, out)
+	}
+	if n := strings.Count(out, "start record heartbeat recovered"); n != 1 {
+		t.Fatalf("recovery logged %d times, want 1: %s", n, out)
+	}
+	if err := rec.Close(VerdictClean); err != nil {
+		t.Fatal(err)
 	}
 }

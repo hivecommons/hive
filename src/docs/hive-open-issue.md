@@ -642,7 +642,7 @@ labels), and on an umbrella issue wearing a never-claim label
 (`governor.claims.never_claim_labels`, default `epic`, case-insensitive):
 an epic is the list of work, not the work. The claim is also refused when
 another principal already holds the issue — a live claim by a contributor or
-another hive's agent — or when another author's open PR covers it: the same
+another hive's agent — or when another author's open PR covers it (a draft or `do-not-merge` PR is not a cover and blocks nothing, [#25907](https://github.com/hivecommons/hive/issues/25907)): the same
 claim-target gate that refuses a `hive-open-pr` closing reference
 ([hive-open-pr.md](hive-open-pr.md#closes-n-on-an-issue-someone-else-is-working-is-rejected)),
 also applied to a relay comment that announces a start. The hive posts one
@@ -1179,6 +1179,18 @@ worked. Such an issue is skipped for the exact file-set twin and the
 same-component fold, and does not count toward the component threshold; the
 finding files normally unless an eligible sibling matches. An exact or
 canonical title match is unaffected.
+
+One narrow exception
+([#26428](https://github.com/hivecommons/hive/issues/26428)): a request that is
+itself a decision park — the ask the agent parked with `--needs-decision`, not
+a code-change finding — takes the exact file-set fold into a parked issue when
+the hive's own bot filed that issue, it carries the requester's own
+`agent/<lane>` label and no other lane's, it is parked on the decision label,
+no pull request covers it and nobody has claimed it; the repeated ask is added
+to that issue as a comment instead of filing a twin. Such a parked twin never
+counts toward the high-confidence pair or the component stream, and every
+request that is not itself a decision park still never folds into a parked
+issue.
 
 Every consolidated result also carries `consolidated_reason`: `subject` (a
 canonical title match on a human-filed issue), `file_set` (an exact file-set

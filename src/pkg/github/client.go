@@ -56,6 +56,10 @@ type Client struct {
 	// blockedOwnerReasons maps repo#N to the owner-action reason the blocked
 	// sweep read from a comment marker (blockedReasonFor). Zero value ready.
 	blockedOwnerReasons sync.Map
+	// blockedOutsideReasons maps repo#N to the outside-event reason the
+	// blocked sweep read from a comment marker (blockedReasonFor,
+	// hivecommons/hive#26504). Zero value ready.
+	blockedOutsideReasons sync.Map
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
 	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
@@ -346,6 +350,12 @@ type Client struct {
 	// knows an open PR covers re-derives under that PR (stage_facts_sink.go,
 	// enrichCoveringPR) instead of falling to 010/020 until the next sweep.
 	prClaimLookup func(repo string, number int) (IssueClaim, bool)
+	// issueChurnLookup resolves the duplicate-PR claim ledger's per-PR churn
+	// history for an issue (SetIssueChurnLookup). The issue stage sweep reads
+	// it to recompute stage/040-covered-by-pr from the pull requests that are
+	// open NOW, so a cover every PR of which merged is released instead of
+	// parking the issue at 040 forever (hivecommons/hive#25910).
+	issueChurnLookup func(repo string, number int) (IssueChurn, bool)
 	// actorTrail records pipeline stages (filed, consolidated, carried) on
 	// the claim ledger's per-issue actor trail (actor_trail.go). Nil records
 	// nothing; visibility never changes a create or merge decision.
@@ -769,6 +779,15 @@ type Client struct {
 	// auto_merge.native_merge_queue (see SetNativeQueueOptedIn). nil treats
 	// every repo as not opted in.
 	nativeQueueOptedIn func(repo, base string) bool
+	// mergeTrainLastCheck is the merge train's last tested-tree check
+	// (see MergeTrainLastCheckFunc, hivecommons/hive#26341), asked by
+	// MergePRVia right before its merge call. nil (the zero value, and what
+	// every test constructs) merges as before: the check also answers nil on
+	// a repository that did not opt into auto_merge.merge_train.stack.
+	mergeTrainLastCheck MergeTrainLastCheckFunc
+	// mergeTrainLanded tells the merge train a merge that passed
+	// mergeTrainLastCheck landed (see MergeTrainLandedFunc). nil is a no-op.
+	mergeTrainLanded MergeTrainLandedFunc
 	// mergeStateMu guards the merge-request watcher's per-PR+SHA wait state
 	// (merge_request_state.go). mergeStatePath is where it is persisted;
 	// empty keeps it in memory only (tests). Set by SetMergeRequestStatePath.
@@ -1408,10 +1427,25 @@ type Issue struct {
 	// maintainer commented after it.
 	WaitForRunDecidedAt time.Time `json:"wait_for_run_decided_at,omitzero"`
 	// UnparkDecision is the decision text from the newest accepted un-park
-	// reply (unparkAcceptedMarker, hivecommons/hive#23238) when no maintainer
-	// commented after it. Empty when there is no standing accepted un-park or
-	// when a maintainer commented after it.
+	// reply (unparkAcceptedMarker, hivecommons/hive#23238) while it stands. Empty
+	// when there is no standing accepted un-park or when a maintainer changed
+	// the direction after it (a newer decision command or an explicit
+	// withdrawal, hivecommons/hive#26503); other maintainer comments leave it.
 	UnparkDecision string `json:"unpark_decision,omitempty"`
+	// UnparkDecisionAt is when the hive posted that accepted reply: the
+	// instant the owner direction dates from (hivecommons/hive#25980). The
+	// issue stage sweep reads it to make a directed issue work again until
+	// a pull request opened after it covers the issue. Zero exactly when
+	// UnparkDecision is empty.
+	UnparkDecisionAt time.Time `json:"unpark_decision_at,omitzero"`
+	// UnparkDecisionRead says this enumeration established the two fields
+	// above: the issue has no `approved-direction` label or no comments, or
+	// its comments were read (or served from a fresh cache). False when the
+	// per-repository comment-read budget was spent or the read failed, so
+	// an empty UnparkDecision then means "not known this cycle", and the
+	// issue stage sweep keeps the direction it already has on record
+	// instead of erasing it (hivecommons/hive#25980).
+	UnparkDecisionRead bool `json:"unpark_decision_read,omitempty"`
 	// RemainderCovered is set by the issue-stage sweep when every item the
 	// issue tracks is delivered by an open or merged PR: the workable
 	// remainder is empty, the issue rests at 040, and the good-first-issue
@@ -1444,13 +1478,24 @@ type IssueClaimContext struct {
 	KeepReference bool      `json:"-"`
 	MergedPR      bool      `json:"merged_pr,omitempty"`
 	MergedAt      time.Time `json:"merged_at,omitempty"`
+	// EvidenceAt is IssueClaim.EvidenceAt: when the claim's evidence dates
+	// from (the pull request's open instant, or when a verdict claim was
+	// recorded). The issue stage sweep orders it against an owner direction
+	// on the issue (hivecommons/hive#25980). Zero when unknown.
+	EvidenceAt time.Time `json:"evidence_at,omitzero"`
 	// UpstreamRef is IssueClaim.UpstreamRef: the PR covers the issue by
 	// naming the upstream PR its marker tracks (hivecommons/hive#23070).
 	UpstreamRef string `json:"upstream_ref,omitempty"`
 	// ReopenedAt is set with Decision ClaimDecisionReopenedAfterMerge: when a
 	// person reopened the issue after the PR named here merged.
 	ReopenedAt time.Time `json:"reopened_at,omitempty"`
-	Decision   string    `json:"decision"`
+	// NeverMerges marks a claim whose PR can never deliver the work: a
+	// draft, or one carrying a never-merge marker (a do-not-merge label,
+	// hivecommons/hive#25907). It is not a cover — the issue derives its
+	// unclaimed stage and stays workable — but it is still live context,
+	// so the kick and the dashboard can name the PR.
+	NeverMerges bool   `json:"never_merges,omitempty"`
+	Decision    string `json:"decision"`
 	// CoveredLabelSynthesized records that annotateIssueWithClaim added
 	// stage/040-covered-by-pr to the in-memory Issue.Labels because the
 	// forge payload did not carry it. The issue stage sweep strips it again
@@ -2892,10 +2937,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 		if closesOnNextRun {
 			authorCommentedAt, waitForRunDecidedAt = c.closesOnNextRunComments(ctx, owner, repoName, issue, personCommentBudget)
 		}
-		var unparkDecision string
-		if labelPresent(labels, HumanAckLabel) && issue.GetComments() > 0 {
-			unparkDecision = c.standingUnparkDecision(ctx, owner, repoName, issue, personCommentBudget)
-		}
+		unparkDecision, unparkDecisionAt, unparkDecisionRead := c.issueUnparkDecision(ctx, owner, repoName, issue, labels, personCommentBudget)
 
 		breakdown.Actionable++
 		actionable = append(actionable, Issue{
@@ -2926,6 +2968,8 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			AuthorCommentedAt:        authorCommentedAt,
 			WaitForRunDecidedAt:      waitForRunDecidedAt,
 			UnparkDecision:           unparkDecision,
+			UnparkDecisionAt:         unparkDecisionAt,
+			UnparkDecisionRead:       unparkDecisionRead,
 		})
 	}
 	dropMutualBlocks(actionable, c.logger)
@@ -3701,8 +3745,9 @@ func (c *Client) EnrichCIStatus(ctx context.Context, prs []PullRequest) {
 		// approve-workflows gate (dependabot, forks); only a head that may
 		// be held pays for the extra listing (hivecommons/hive#16599).
 		if workflowApprovalProbeWanted(prs[i]) {
-			approval, startup := c.headWorkflowRunsProbe(ctx, prs[i].Repo, prs[i].HeadSHA)
+			approval, startup, ok := c.headWorkflowRunsProbeChecked(ctx, prs[i].Repo, prs[i].HeadSHA)
 			prs[i].CIActivity.WorkflowApproval = c.workflowApprovalWithLedger(prs[i].Repo, prs[i].Number, prs[i].HeadSHA, approval)
+			prs[i].CIActivity.WorkflowApprovalUnknown = !ok
 			// A workflow that failed to load (startup_failure) never reports its
 			// required check: the PR is red, not running (hivecommons/hive#22916).
 			prs[i].CIActivity.WorkflowStartupFailures = startup
@@ -6996,7 +7041,7 @@ func actionableIssuePriorityRank(issue Issue, order []string) int {
 // remaining hive-filed backlog last. Inside tier 0 issues are ordered by
 // governor.labels.priority_order (#21461) or, when governor.labels.priority
 // is set, by mapped priority (#22215). Counts are unchanged; oldest-first
-// order is preserved otherwise.
+// order is preserved otherwise. Priority items then lead (priority_items.go).
 //
 // An end-user issue leads every other row, whatever its labels: a person
 // outside the project reporting a problem is the case the priority chain
@@ -7008,6 +7053,7 @@ func RankActionableIssues(issues []Issue) {
 	sort.SliceStable(issues, func(i, j int) bool {
 		return ActionableIssueRankOf(issues[i]).Less(ActionableIssueRankOf(issues[j]))
 	})
+	arrangeActionablePriorityItems(issues)
 }
 
 // ActionableIssueRank is one issue's position in the operator's claim order:

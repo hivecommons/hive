@@ -99,6 +99,7 @@ func TestStageTrackerFilterSortPage(t *testing.T) {
 		jsConstLine(t, html, "STAGE_TRACKER_PAGE_SIZES"),
 		jsConstLine(t, html, "STAGE_TRACKER_DEFAULT_PAGE_SIZE"),
 		jsConstLine(t, html, "STAGE_TRACKER_LABEL_CHIP_LIMIT"),
+		jsConstLine(t, html, "STAGE_TRACKER_MS_PER_HOUR"),
 		jsConstLine(t, html, "STAGE_TRACKER_AGE_MS"),
 		jsConstLine(t, html, "STAGE_TRACKER_ATTENTION_STAGES"),
 		jsConstLine(t, html, "STAGE_TRACKER_LABEL_FAMILIES"),
@@ -131,6 +132,7 @@ func TestStageTrackerFilterSortPage(t *testing.T) {
 		jsFunc(t, html, "stageTrackerLeadStage"),
 		jsFunc(t, html, "stageTrackerLead"),
 		jsFunc(t, html, "stageTrackerSortKey"),
+		jsFunc(t, html, "stageTrackerUnplacedStage"),
 		jsConstLine(t, html, "STAGE_TRACKER_HUMAN_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_HANDLED_TEXT"),
 		jsConstLine(t, html, "STAGE_TRACKER_HANDLED_NOTE"),
@@ -150,6 +152,7 @@ func TestStageTrackerFilterSortPage(t *testing.T) {
 		jsFunc(t, html, "stageTrackerNormalizeFilter"),
 		jsFunc(t, html, "stageTrackerFilterActive"),
 		jsFunc(t, html, "stageTrackerSheetFilterCount"),
+		jsFunc(t, html, "stageTrackerAgeMs"),
 		jsFunc(t, html, "stageTrackerMatches"),
 		jsFunc(t, html, "stageTrackerVisible"),
 		jsConstLine(t, html, "STAGE_TRACKER_FINISHER_RANK"),
@@ -175,8 +178,11 @@ const stages = [
   { number: 50, label: 'Review pending', dwell_seconds: 86400 }, { number: 80, label: 'Merge gate' }, { number: 110, label: 'Merged' },
 ];
 const items = [
-  // #1: unlabelled human issue opened 2 days ago, no step yet (the "Open" step).
-  { kind: 'issue', repo: 'a/b', number: 1, title: 'Login page crashes', stage: 0, created_at: ago(2 * D), author_kind: 'human', labels: ['bug'], modifiers: [] },
+  // #1: unlabelled human issue opened 2 days ago, no step yet (the "Open"
+  // step). Genuinely New — stage 0, no record, nothing holding or blocking
+  // it — so the payload carries the "new" block the server stamps on such a
+  // row (stageTrackerNewState), which is what lets it lead the sort.
+  { kind: 'issue', repo: 'a/b', number: 1, title: 'Login page crashes', stage: 0, created_at: ago(2 * D), author_kind: 'human', labels: ['bug'], modifiers: [], new: { since: ago(2 * D), next_mover: 'hive', text: 'New · waiting for the stage-label pass (→ 010 actionable), then the scanner' } },
   // #2: clanker issue claimed 5h ago (past the 4h dwell), stage/020 + author/clanker.
   { kind: 'issue', repo: 'a/b', number: 2, title: 'Refactor scanner', stage: 20, stage_since: ago(5 * H), created_at: ago(3 * D), author_kind: 'clanker', labels: ['stage/020-claimed', 'author/clanker', 'bug'], modifiers: [] },
   // #3: hive PR in review for 30 min, needs-rebase.
@@ -209,10 +215,15 @@ assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ labels: ['author/clan
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ labels: ['BUG'] }), ctx)), [1, 2]);
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ labels: ['needs-rebase'] }), ctx)), [3]);
 
-// Age: on-step time, falling back to opened time for the "Open" step.
-assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1h' }), ctx)), [1, 2, 4, 5], '#3 has been on its step for 30m');
-assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1d' }), ctx)), [1, 4, 5]);
-assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1w' }), ctx)), [4]);
+// Since names its basis: bare '1h' / '1d' / '1w' read the ITEM's age
+// (created_at, when it was opened); 'stage-' values read time in the CURRENT
+// STAGE (stage_since). Both keep rows OLDER than the threshold. A row with no
+// timestamp for the chosen basis is excluded (#1 has no stage_since).
+assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1h' }), ctx)), [1, 2, 4, 5], 'opened over an hour: #3 opened exactly 1h ago');
+assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1d' }), ctx)), [1, 2, 4, 5], 'opened over a day: #3 opened 1h ago');
+assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1w' }), ctx)), [4], 'only #4 was opened over a week ago');
+assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: 'stage-1h' }), ctx)), [2, 4, 5], 'in stage over an hour: #3 is 30m in and #1 has no stage_since');
+assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: 'stage-1d' }), ctx)), [4, 5], 'in stage over a day: #2 is 5h in');
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: 'stale' }), ctx)), [2, 5], 'stale = past the stage dwell (#2) or stalled (#5); 080 has no dwell');
 
 // Author kind, attention, repo, kind.
@@ -268,7 +279,10 @@ assert.deepStrictEqual(stageTrackerNormalizeFilter({ kind: 'pr', repo: 'a/b' }).
 assert.deepStrictEqual(stageTrackerNormalizeFilter({ labels: ['Author/Human'] }).labels, ['author/human']);
 
 // Sorting: furthest along first (then longest on step); waiting; newest; number; direction flips.
-assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'furthest' }))), [4, 3, 2, 5, 1]);
+// A stage-less row (#1, the 000-new "Open" row) leads whatever the direction:
+// it is the newest thing on the board, not the furthest behind, and sorting
+// it last buried it several pages in (hivecommons/hive#25848).
+assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'furthest' }))), [1, 4, 3, 2, 5]);
 assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'furthest', dir: 'asc' }))), [1, 5, 2, 3, 4]);
 assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'waiting' }))), [5, 3, 4, 1, 2], 'attention rows (stalled #5, needs-rebase #3) first, then longest wait; an unstaged item waits since it was opened');
 assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'waiting', dir: 'asc' }))), [3, 5, 2, 1, 4], 'ascending flips the wait order but keeps attention on top');

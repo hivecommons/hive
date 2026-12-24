@@ -159,6 +159,18 @@ if [ "$EVENT" != "approve" ] && [ "$EVENT" != "resolve_thread" ] && [ "$EVENT" !
   exit 2
 fi
 
+# The off-pod reviewer path has no spool (hivecommons/hive#25925). A request
+# file here is delivered only by a hive process watching this directory, and a
+# reviewer farm or laptop has none: the file sits forever, the verdict is never
+# recorded, and the reviewer believes it submitted (measured: 31 requests, zero
+# results across 18 pods). The farm sets HIVE_REVIEW_SPOOL_DISABLED=1, so this
+# shim refuses to write that file and names the path that does deliver.
+if [ "${HIVE_REVIEW_SPOOL_DISABLED:-0}" = "1" ]; then
+  echo "hive-review: refusing to spool $REPO#$NUMBER: nothing on this host drains $REQ_DIR, so the request would never be delivered (hivecommons/hive#25925)." >&2
+  echo "hive-review: deliver the verdict over HTTP instead: $(cd "$(dirname "$0")" && pwd)/hive-review-verdict.sh --repo $REPO --number $NUMBER --verdict-file <report.json> --body-file <comment.md>" >&2
+  exit 2
+fi
+
 AGENT="${HIVE_AGENT:-agent}"
 UID_NOW="$(id -u 2>/dev/null || echo 0)"
 UID_MAP="/var/run/hive/uid-map.json"

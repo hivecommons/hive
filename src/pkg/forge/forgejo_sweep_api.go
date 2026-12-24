@@ -59,6 +59,9 @@ type PullFacts struct {
 	Labels    []string
 	HeadSHA   string
 	Base      string
+	// CreatedAt is the change request's creation time, so a caller's
+	// write-back backfill guard can decide on it as it does for issues.
+	CreatedAt time.Time
 }
 
 // LabelAdd is the timeline event that last added a label.
@@ -111,6 +114,7 @@ type fjPull struct {
 	Mergeable bool       `json:"mergeable"`
 	MergedAt  *time.Time `json:"merged_at"`
 	HTMLURL   string     `json:"html_url"`
+	CreatedAt time.Time  `json:"created_at"`
 	User      gtUser     `json:"user"`
 	Labels    []gtLabel  `json:"labels"`
 	Head      gtBranch   `json:"head"`
@@ -132,6 +136,7 @@ func (f *forgejoForge) PullFacts(ctx context.Context, repo string, number int) (
 		Labels:    labelNames(pr.Labels),
 		HeadSHA:   pr.Head.SHA,
 		Base:      pr.Base.Ref,
+		CreatedAt: pr.CreatedAt,
 	}, nil
 }
 
@@ -306,6 +311,40 @@ func (f *forgejoForge) IssueCommentBodies(ctx context.Context, repo string, numb
 		return nil, fmt.Errorf("%s: comments %s#%d: %w", f.label, repo, number, err)
 	}
 	return bodies, nil
+}
+
+// fjPullCommit is the subset of a Forgejo pull request commit the DCO
+// derivation decodes: the nested git commit's message and the parent list
+// (more than one parent is a merge commit, which every DCO check skips).
+type fjPullCommit struct {
+	Commit struct {
+		Message string `json:"message"`
+	} `json:"commit"`
+	Parents []struct {
+		SHA string `json:"sha"`
+	} `json:"parents"`
+}
+
+// PullCommits reads GET /repos/{owner}/{repo}/pulls/{index}/commits, so the
+// queue pass can derive the DCO verdict from the change request's own
+// commit trailers instead of a label no forge-side bot applies
+// (hivecommons/hive#25939).
+func (f *forgejoForge) PullCommits(ctx context.Context, repo string, number int) ([]PullCommit, error) {
+	var out []PullCommit
+	err := f.paginate(ctx, fmt.Sprintf("%s/pulls/%d/commits", f.repoPath(repo), number), nil, func(body []byte) (int, error) {
+		var page []fjPullCommit
+		if err := json.Unmarshal(body, &page); err != nil {
+			return 0, fmt.Errorf("decoding commits: %w", err)
+		}
+		for _, c := range page {
+			out = append(out, PullCommit{Message: c.Commit.Message, Parents: len(c.Parents)})
+		}
+		return len(page), nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%s: commits %s#%d: %w", f.label, repo, number, err)
+	}
+	return out, nil
 }
 
 func (f *forgejoForge) Self(ctx context.Context) (string, error) {

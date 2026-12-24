@@ -21,7 +21,7 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   # Serialise per PR but never cancel: the evidence wait below runs up to
-  # 22.5 min, and every stage-label flip re-fires this workflow. With
+  # 20 min, and every stage-label flip re-fires this workflow. With
   # cancel-in-progress the check could never reach a verdict on a PR the
   # hive is actively staging (#16942). The queued run re-reads the mutable
   # PR state after the current one finishes, so fail-closed is preserved.
@@ -67,6 +67,9 @@ jobs:
             // The validator comes from the trusted base, which can predate
             // held verdicts: without the export nothing is ever held.
             const isHeldVerdict = typeof policy.isHeldVerdict === 'function' ? policy.isHeldVerdict : () => false;
+            // The same holds for rate-limit handling: a base without it keeps
+            // failing on a refused read, as it did before.
+            const isRateLimitError = typeof policy.isRateLimitError === 'function' ? policy.isRateLimitError : () => false;
             let cosmetic = isCosmeticLabelFlip(context);
             if (cosmetic) {
               core.info('Label "' + context.payload.label.name + '" is not read by the policy; replaying the last completed verdict instead of waiting for evidence.');
@@ -89,6 +92,13 @@ jobs:
                 if (isTransientAPIError(error)) {
                   core.info('GitHub API ' + error.status + ' while replaying; running the full evidence wait (which retries) instead.');
                   cosmetic = false;
+                } else if (isRateLimitError(error)) {
+                  // A refused read is no verdict to replay or to fail on
+                  // (82 PRs opened in 30 minutes spent the workflow token's
+                  // budget on 2026-12-22 and every `lgtm` flip went red
+                  // here). The full wait sleeps to the reset or ends named.
+                  core.info('GitHub API rate limit while replaying (' + error.message + '); running the full evidence wait (which waits for the reset) instead.');
+                  cosmetic = false;
                 } else {
                   core.setFailed(error.message);
                 }
@@ -96,6 +106,7 @@ jobs:
             }
             core.setOutput('cosmetic', String(cosmetic));
       - name: Validate exact-head evidence (bounded wait for PR providers)
+        id: evidence
         if: steps.label-flip.outputs.cosmetic != 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
@@ -105,43 +116,104 @@ jobs:
             // The validator comes from the trusted base, which can predate
             // held verdicts: without the export nothing is ever held.
             const isHeldVerdict = typeof policy.isHeldVerdict === 'function' ? policy.isHeldVerdict : () => false;
-            const attempts = 90;
-            const intervalMs = 15000;
-            for (let attempt = 0; attempt < attempts; attempt++) {
-              try {
-                const verdict = await evaluate({github, context});
-                if (isHeldVerdict(verdict)) {
-                  // A hold is PR state, not a CI failure: the evidence is
-                  // green, so the check passes and says it is held. Holds
-                  // still block landing; every merge-group run re-checks them.
-                  core.notice(verdict);
-                  await core.summary.addHeading('Held: evidence green, not admitted').addRaw(verdict).write();
-                } else {
-                  core.info(verdict);
+            // The same holds for the bounded wait: a forward-merge PR carries
+            // this workflow onto a line whose base script has no
+            // waitForEvidence yet. It then waits on the same budget here and
+            // ends with the pending message itself.
+            const fallbackWaitMs = 20 * 60 * 1000;
+            const fallbackPollMs = 15 * 1000;
+            const waitForEvidence = typeof policy.waitForEvidence === 'function' ? policy.waitForEvidence : async ({onPending}) => {
+              const deadline = Date.now() + fallbackWaitMs;
+              for (;;) {
+                try {
+                  return await evaluate({github, context});
+                } catch (error) {
+                  if (!(error instanceof PendingEvidence) || Date.now() + fallbackPollMs > deadline) throw error;
+                  onPending(error.message);
+                  await new Promise(resolve => setTimeout(resolve, fallbackPollMs));
                 }
-                return;
-              } catch (error) {
-                if (error instanceof ProviderUnavailable) {
-                  await core.summary
-                    .addHeading('Admission blocked: DCO provider unavailable')
-                    .addRaw(error.message)
-                    .write();
-                  core.setFailed(error.message);
-                  return;
-                }
-                if (error instanceof ProviderVerdict) {
-                  // The PR's own provider is red (#18280): a per-PR verdict to
-                  // fix on the PR, reported plainly rather than as an
-                  // unhandled exception that reads like a broken workflow.
-                  await core.summary
-                    .addHeading('Admission blocked: ' + error.provider + ' is ' + error.conclusion + ' on this PR')
-                    .addRaw(error.message)
-                    .write();
-                  core.setFailed(error.message);
-                  return;
-                }
-                if (!(error instanceof PendingEvidence) || attempt === attempts - 1) throw error;
-                core.info(error.message);
-                await new Promise(resolve => setTimeout(resolve, intervalMs));
               }
+            };
+            const isEvidenceTimeout = error => typeof policy.EvidenceTimeout === 'function' && error instanceof policy.EvidenceTimeout;
+            const isRateLimitExhausted = error => typeof policy.RateLimitExhausted === 'function' && error instanceof policy.RateLimitExhausted;
+            try {
+              // The wait is a wall-clock budget kept inside timeout-minutes
+              // (EVIDENCE_WAIT_MINUTES in the script), so a provider that
+              // never reports ends this job as a named failure, never as a
+              // job-timeout cancellation with no reason (#26079).
+              const verdict = await waitForEvidence({github, context, onPending: message => core.info(message)});
+              if (isHeldVerdict(verdict)) {
+                // A hold is PR state, not a CI failure: the evidence is
+                // green, so the check passes and says it is held. Holds
+                // still block landing; every merge-group run re-checks them.
+                core.notice(verdict);
+                await core.summary.addHeading('Held: evidence green, not admitted').addRaw(verdict).write();
+              } else {
+                core.info(verdict);
+              }
+            } catch (error) {
+              if (error instanceof ProviderUnavailable) {
+                await core.summary
+                  .addHeading('Admission blocked: DCO provider unavailable')
+                  .addRaw(error.message)
+                  .write();
+                core.setFailed(error.message);
+                return;
+              }
+              if (error instanceof ProviderVerdict) {
+                // The PR's own provider is red (#18280): a per-PR verdict to
+                // fix on the PR, reported plainly rather than as an
+                // unhandled exception that reads like a broken workflow.
+                await core.summary
+                  .addHeading('Admission blocked: ' + error.provider + ' is ' + error.conclusion + ' on this PR')
+                  .addRaw(error.message)
+                  .write();
+                core.setFailed(error.message);
+                return;
+              }
+              if (isEvidenceTimeout(error)) {
+                // A provider never reported: nothing to fix on the PR. The
+                // message is what native-queue-policy-reevaluate.yml looks
+                // for when the evidence lands later.
+                await core.summary
+                  .addHeading('Admission blocked: an evidence provider did not report in time')
+                  .addRaw(error.message)
+                  .write();
+                core.setFailed(error.message);
+                return;
+              }
+              if (isRateLimitExhausted(error)) {
+                // The API budget is spent past this job's wait: no evidence
+                // was read, so the check cannot pass, and nothing on the PR
+                // can fix it. The failure is named, and the output below
+                // marks the run for native-queue-policy-rate-limit-sweep.yml,
+                // which re-runs it once the budget is back.
+                await core.summary
+                  .addHeading('Rate limited: no evidence could be read, this run is re-run after the reset')
+                  .addRaw(error.message)
+                  .write();
+                core.setOutput('rate_limited', 'true');
+                core.setFailed(error.message);
+                return;
+              }
+              throw error;
             }
+      # The marker is an artifact because uploading one spends none of the REST
+      # budget that is gone, and the sweep finds every marked run with one
+      # listing instead of reading the annotations of each failed run.
+      - name: Write the rate-limit marker
+        if: failure() && steps.evidence.outputs.rate_limited == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-queue-rate-limited"
+          printf '%s %s %s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/native-queue-rate-limited/marker.txt"
+      - name: Mark the run for the rate-limit sweep
+        if: failure() && steps.evidence.outputs.rate_limited == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # KEEP IN SYNC with RATE_LIMIT_MARKER_ARTIFACT in
+          # .github/scripts/native-queue-reevaluate.cjs.
+          name: native-queue-rate-limited
+          path: ${{ runner.temp }}/native-queue-rate-limited/marker.txt
+          retention-days: 1
+          # A later attempt of the same run that is limited again replaces it.
+          overwrite: true

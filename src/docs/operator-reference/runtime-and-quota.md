@@ -923,7 +923,7 @@ delivery trigger a full re-list:
 | Path | Trigger | GitHub cost | What it does |
 | --- | --- | --- | --- |
 | **Reconcile** | cadence tick — `governor.eval_interval_webhook_s` (default `900`) while webhooks are healthy, `governor.eval_interval_s` otherwise | full: lists issues and PRs for every tracked repo | Authoritative. Rebuilds the actionable snapshot from scratch and **overwrites** every webhook patch. If the pass fails outright (every repo refused: rate limit, 429, 5xx) the previous snapshot — patches included — stays published, marked stale for every repo (`stale_repos`, repo card `countsStale`), and the next tick retries; a repo refused on its own is served from its last-good enumeration the same way. |
-| **Webhook patch** | one delivery naming an issue/PR | one `GET` per item, debounced and coalesced | Upserts, moves or removes that single item in both the activity-monitor row and the governor's cached snapshot. Counted in `/api/status.webhookPatches`. |
+| **Webhook patch** | one delivery naming an issue/PR | one `GET` per item, debounced and coalesced | Upserts, moves or removes that single item in both the activity-monitor row and the governor's cached snapshot, and writes the patched snapshot back to `last-actionable.json` within 15 s (one write per window), so a restart restores what was being served rather than the last reconcile's listing ([#26000](https://github.com/hivecommons/hive/issues/26000)). Counted in `/api/status.webhookPatches`. |
 | **Cached cycle** | webhook wake, review wake, continuous-agent wake | dirty-PR detail refreshes only | Runs the governor's decision pass (kicks, automerge, stage moves) from the patched snapshot without listing. `source=cached` in the wake log; counted in `/api/status.cachedCycles`. Before the first reconcile has produced a snapshot, or while the held snapshot is stale for every repo (the last reconcile failed outright), a wake enumerates instead. If that enumeration also fails, the cycle plans from the last-good snapshot, filtered only by the recorded claims (open-PR ledger and live issue claims; nothing is written to GitHub from it). |
 
 Cadence ticks reconcile; webhooks keep the picture current in between. The
@@ -1119,6 +1119,7 @@ dashboard:
     ci_activity_stale_m: 10        # minutes a CI snapshot may still claim a check running before the head's check runs are re-listed; -1 disables
     toast_info_s: 15               # how long the tracker's result / waiting-on-you toasts stay (3-120 s); the merge banner stays twice as long
     toast_error_s: 30              # how long a failed row action's toast stays (3-120 s); editable from the Activity Monitor's ⚙ → Toasts & timing
+    view: simple                   # row view a browser opens in until it picks one: simple or detailed
     merged_hold_s: 8               # ceiling on the "Merging · merge landed" bridge; celebration fires on the merged fact (min 3)
 ```
 

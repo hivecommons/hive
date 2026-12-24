@@ -181,6 +181,17 @@ type ReviewQueueEntry struct {
 	CreatedAt time.Time `json:"created_at,omitzero"`
 	AgeHours  int       `json:"age_hours"`
 	Labels    []string  `json:"labels,omitempty"`
+	// SnapshotAt is the enumeration snapshot the row was built from: every
+	// fact besides the head (CI, labels, age) is that snapshot's reading, so
+	// a client can say how old the row's evidence is
+	// (hivecommons/hive#25983).
+	SnapshotAt time.Time `json:"snapshot_at,omitzero"`
+	// HeadKnownAt is when the hive last confirmed HeadSHA was the PR's head:
+	// SnapshotAt for a head the enumeration itself read, or the stage
+	// engine's later observation for a head refreshReviewQueueHeads re-headed
+	// from a push it recorded after the snapshot (hivecommons/hive#25983).
+	// Never older than SnapshotAt.
+	HeadKnownAt time.Time `json:"head_known_at,omitzero"`
 	// HiveAuthored is true when a hive agent opened the PR (the App login, the
 	// configured AI author, a bot login, the attribution trailer, or an agent
 	// lane label). False means an outside contributor or maintainer.
@@ -483,7 +494,7 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 	}
 	// A definitely red head is not waiting on a reviewer: it is waiting on
 	// the rework lane. Say which checks put it there.
-	if gating := pr.FailingGatingChecks(); len(gating) > 0 {
+	if gating := pr.FailingGatingChecks(); externalVerdictRedHead(gating) {
 		e.ReviewState = ReviewQueueStateReworkRequired
 		e.Reasons = append(e.Reasons, reviewQueueReworkReason(gating))
 	}
@@ -699,8 +710,9 @@ func reviewQueueWaitReason(w review.ReviewWaitRecord, now time.Time) string {
 	return reason
 }
 
-// reviewQueueDispatchAge renders how long a review has been in flight:
-// whole minutes under an hour, then reviewQueueAge's hours/days.
+// reviewQueueDispatchAge renders a dispatch or snapshot age (how long a review
+// has been in flight, how old a row's snapshot is): whole minutes under an
+// hour, then reviewQueueAge's hours/days.
 func reviewQueueDispatchAge(d time.Duration) string {
 	if d < 0 {
 		d = 0
@@ -713,7 +725,9 @@ func reviewQueueDispatchAge(d time.Duration) string {
 
 // ReviewQueueFromActionable ranks every open PR the enumeration saw - the
 // actionable list and the held list, which at ACMM L5 hold-gated IS the
-// human review queue - into one queue.
+// human review queue - into one queue. Before ranking it re-heads the
+// snapshot's PRs to the freshest head the hive knows
+// (refreshReviewQueueHeads, hivecommons/hive#25983).
 func ReviewQueueFromActionable(actionable *ActionableResult, opts ReviewQueueOptions) []ReviewQueueEntry {
 	if actionable == nil {
 		return nil
@@ -721,6 +735,7 @@ func ReviewQueueFromActionable(actionable *ActionableResult, opts ReviewQueueOpt
 	prs := make([]PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Held))
 	prs = append(prs, actionable.PRs.Items...)
 	prs = append(prs, actionable.PRs.Held...)
+	refreshed := refreshReviewQueueHeads(prs, opts.StageStore, opts.Org, actionable.GeneratedAt)
 	held := make(map[string]bool, len(actionable.PRs.Held)+len(opts.Held))
 	for k, v := range opts.Held {
 		held[k] = v
@@ -732,7 +747,112 @@ func ReviewQueueFromActionable(actionable *ActionableResult, opts ReviewQueueOpt
 	if opts.RedMain == nil {
 		opts.RedMain = actionable.RedMain
 	}
-	return BuildReviewQueue(prs, opts)
+	queue := BuildReviewQueue(prs, opts)
+	stampReviewQueueHeadKnowledge(queue, actionable.GeneratedAt, refreshed, opts.Now)
+	return queue
+}
+
+// refreshReviewQueueHeads re-heads the snapshot's PRs to the freshest head
+// the hive knows (hivecommons/hive#25983). The enumeration snapshot a queue is
+// built from can be tens of minutes old and does not refresh across a restart
+// until a full enumeration completes, while the stage engine learns a push
+// within seconds (the webhook wakes its pass) and records the head it saw in
+// the stage store as a push (Record.LastPushSha, booked at Record.LastPushAt
+// by NotePush or by the enumerate's NoteActivity). A PR whose head moved
+// after the snapshot was generated is therefore re-headed to that push, so:
+//
+//   - a verdict recorded for the older head no longer settles the row (the
+//     verdict aggregate is head-bound), and the reviewer lane offers the new
+//     head instead of withholding the PR as review_settled;
+//   - a PR whose older head was never reviewed is offered at the new head,
+//     not at the stale one the verdict route would refuse as stale.
+//
+// The head only moves forward in knowledge: the store's head is used solely
+// when a push to it was booked AFTER the snapshot was generated. The head and
+// its time are the paired LastPushSha/LastPushAt, written together; neither
+// Record.LastSeen (bumped by any Observe, headless ones included) nor
+// Record.ActivityHead (written by the automerge pass on its own schedule) says
+// when a head was seen, so neither is used. A snapshot newer than the last
+// booked push keeps its own head, and a store with no record or no push for
+// the PR (the engine is off, or has not seen it move) changes nothing.
+// The CI facts were read at the head they describe, so a re-headed PR's
+// checks read as pending until the next enumeration reports the new head's
+// own checks.
+//
+// It returns the queue keys it refreshed, with the instant the push was
+// booked, so the caller can report the fresher knowledge per row. prs is
+// modified in place; the caller passes a slice it owns.
+func refreshReviewQueueHeads(prs []PullRequest, store *stagelabels.Store, org string, generatedAt time.Time) map[string]time.Time {
+	if store == nil || len(prs) == 0 || generatedAt.IsZero() {
+		return nil
+	}
+	var refreshed map[string]time.Time
+	for i := range prs {
+		if prs[i].Number <= 0 {
+			continue
+		}
+		full := ReviewQueueFullRepo(prs[i].Repo, org)
+		if full == "" {
+			continue
+		}
+		rec, ok := store.Get(stagelabels.Key(full, prs[i].Number))
+		if !ok && !strings.EqualFold(strings.TrimSpace(prs[i].Repo), full) {
+			rec, ok = store.Get(stagelabels.Key(prs[i].Repo, prs[i].Number))
+		}
+		if !ok {
+			continue
+		}
+		seen := strings.TrimSpace(rec.LastPushSha)
+		if seen == "" || review.SameHeadSHA(seen, prs[i].HeadSHA) {
+			continue
+		}
+		// Only a push booked after the snapshot was generated is fresher than
+		// the snapshot's own head; anything else is the same knowledge or
+		// older, and the snapshot keeps its head.
+		if !rec.LastPushAt.After(generatedAt) {
+			continue
+		}
+		prs[i].HeadSHA = seen
+		// The snapshot's CI facts belong to the head they were read at. A new
+		// head starts its checks over, so neither the old head's failures nor
+		// its green may withhold or clear the row (HasFailingCheck reads
+		// CIStatus and FailingChecks only).
+		prs[i].CIStatus = ""
+		prs[i].FailingChecks = nil
+		if refreshed == nil {
+			refreshed = map[string]time.Time{}
+		}
+		refreshed[ReviewQueueKey(full, prs[i].Number)] = rec.LastPushAt
+	}
+	return refreshed
+}
+
+// stampReviewQueueHeadKnowledge records on each row how old its knowledge is
+// (hivecommons/hive#25983): SnapshotAt is the enumeration snapshot the row was
+// built from, and HeadKnownAt when the hive last confirmed the head - the
+// snapshot's own time, or the stage engine's later observation for a head
+// refreshReviewQueueHeads re-headed from a recorded push. A refreshed row also
+// says so in Reasons, so a reader can tell a refreshed head from a snapshot
+// one without comparing the two timestamps.
+func stampReviewQueueHeadKnowledge(entries []ReviewQueueEntry, snapshotAt time.Time, refreshed map[string]time.Time, now time.Time) {
+	if len(entries) == 0 {
+		return
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	for i := range entries {
+		entries[i].SnapshotAt = snapshotAt
+		entries[i].HeadKnownAt = snapshotAt
+		if at, ok := refreshed[ReviewQueueKey(entries[i].Repo, entries[i].Number)]; ok {
+			entries[i].HeadKnownAt = at
+			reason := "head " + stagelabels.ShortSHA(entries[i].HeadSHA) + " from a push the stage engine recorded after the snapshot"
+			if !snapshotAt.IsZero() {
+				reason += fmt.Sprintf(" (snapshot %s old)", reviewQueueDispatchAge(now.Sub(snapshotAt)))
+			}
+			entries[i].Reasons = append(entries[i].Reasons, reason)
+		}
+	}
 }
 
 // StampReviewQueue ranks the actionable snapshot's PRs and writes each PR's

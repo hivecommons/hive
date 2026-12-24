@@ -958,6 +958,16 @@ var benignSubstrings = []string{
 	// runtime defect (hivecommons/hive#17366). Exhausted dispatch and forced
 	// fixes keep their own messages and stay reportable.
 	"review dispatch promoted: head starved of a reviewer",
+	// The ci-awareness gate (src/pkg/github/automerge/automerge_ci_awareness.go
+	// noteAdvisoryReleases) logs once per head and workflow that it let an
+	// advisory run's hold go at the configured max_advisory_hold_minutes and
+	// the merge lane proceeds on the required checks: the bound working as
+	// designed, an operational signal about slow advisory workflows. A busy
+	// hive merging several PRs whose advisory runs (e.g. an E2E suite) outlive
+	// the bound has each release logged once, and the burst across unrelated
+	// PRs reads as one repeated defect (hivecommons/hive#26369). The gate's
+	// read failures keep their own messages and stay reportable.
+	"ci awareness: released an advisory hold at the bound",
 }
 
 // rateLimitSubstrings are lower-case fragments that mark a GitHub rate-limit
@@ -977,6 +987,18 @@ var rateLimitSubstrings = []string{
 	"429 too many requests",
 	"github pacing: request shed",
 	"github pacing: slot would miss request deadline",
+	// The critical-reserve refusal the transport returns to every
+	// non-enumeration caller below github.api_critical
+	// (apibudget_reserve.go): the stage-label DCO check and the other sweeps
+	// log it as their error attribute once per pass until the reset, and it
+	// crossed the repeat threshold unclassified (hivecommons/hive#26218).
+	"github pacing: request refused below the github api critical reserve",
+	// The transport's own WARN for the same stand-down (apibudget_reserve.go
+	// logShedOnce, once per caller per minute until the reset). #26218
+	// classified the refusal string callers log, but the shed notice itself
+	// still crossed the threshold unclassified on a hive that already had
+	// that fix (hivecommons/hive#26600).
+	"github api budget below the critical reserve: only enumeration may spend until the reset",
 	// No trailing space: the MTTR skip WARN ends at "reserve" and carries the
 	// floor as an attribute (hivecommons/hive#21714).
 	"github rest budget below reserve",
@@ -1146,6 +1168,18 @@ func IsBenignMessage(msg string) bool {
 	// count under the limit, so it crossed the repeat threshold on its own
 	// (hivecommons/hive#22724). Match only the complete notice.
 	if strings.TrimSpace(m) == "open hive pr backpressure: withholding agent kicks" {
+		return true
+	}
+	// The pr-gate observer dropping a webhook delivery because its bounded
+	// in-flight slots are full is backpressure working as designed: a later
+	// delivery or the gate sweep re-evaluates the same PR, so nothing is lost
+	// (prGateDrops.log, src/pkg/dashboard/api_pr_gate.go). The warning is
+	// already rate-limited to one per minute with the suppressed count
+	// attached (hivecommons/hive#21951), but a sustained burst of deliveries
+	// (a dependabot batch) still crossed the repeat threshold on its own
+	// (hivecommons/hive#26187). Match only the complete notice; gate
+	// status-post and canary failures stay reportable.
+	if strings.TrimSpace(m) == "pr-gate: event dropped, too many in flight; a later event or sweep covers it" {
 		return true
 	}
 	// The pr-request watcher's overlapping-files refusal is the duplicate

@@ -41,6 +41,14 @@ type preparationAPI struct {
 	truncated         bool
 	onFiles           func(*preparationAPI, int)
 	onGet             func(*preparationAPI, int)
+	// ahead names compare specs ("old...new") the API answers "ahead" for,
+	// and parents the parent SHAs of a commit: together they describe a
+	// head the hive refreshed or somebody pushed (hivecommons/hive#26258).
+	ahead   map[string]bool
+	parents map[string][]string
+	// headSide adds fields (merge_base_commit, files) to the answer for a
+	// base...head compare spec.
+	headSide map[string]map[string]any
 }
 
 func preparationPR(number int, base, head string) *gh.PullRequest {
@@ -84,6 +92,17 @@ func newPreparationAPI(t *testing.T) (*preparationAPI, *httptest.Server) {
 		write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 		switch path[3] {
 		case "pulls":
+			if len(path) == 4 {
+				// The open-PR list a lane sweep starts from, newest first.
+				list := make([]*gh.PullRequest, 0, len(api.prs))
+				for n := len(api.prs); n >= 1; n-- {
+					if api.prs[n] != nil {
+						list = append(list, api.prs[n])
+					}
+				}
+				write(list)
+				return
+			}
 			n, _ := strconv.Atoi(path[4])
 			if len(path) == 5 {
 				if api.onGet != nil {
@@ -135,11 +154,18 @@ func newPreparationAPI(t *testing.T) (*preparationAPI, *httptest.Server) {
 			if api.stacked && base == "head2" && head == "refreshed1" {
 				status = "ahead"
 			}
+			if api.ahead[path[4]] {
+				status = "ahead"
+			}
 			if (base == "head1" || base == "base1") && head == "refreshed1" ||
 				(base == "head2" || base == "base1" || base == "base2") && head == "refreshed2" {
 				status = "ahead"
 			}
-			write(map[string]any{"status": status, "behind_by": api.behind[head], "base_commit": map[string]string{"sha": api.baseSHA}})
+			answer := map[string]any{"status": status, "behind_by": api.behind[head], "base_commit": map[string]string{"sha": api.baseSHA}}
+			for k, v := range api.headSide[path[4]] {
+				answer[k] = v
+			}
+			write(answer)
 		case "issues":
 			if api.dependencyError {
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -182,6 +208,16 @@ func newPreparationAPI(t *testing.T) (*preparationAPI, *httptest.Server) {
 			write([]any{})
 		case "commits":
 			head := path[4]
+			if len(path) == 5 {
+				// The commit itself; a commit the fixture knows no parents
+				// for is returned without any, which reads as not judgeable.
+				parents := []map[string]string{}
+				for _, sha := range api.parents[head] {
+					parents = append(parents, map[string]string{"sha": sha})
+				}
+				write(map[string]any{"sha": head, "parents": parents})
+				return
+			}
 			if api.missing[head] {
 				write(map[string]any{"state": "pending", "total_count": 0, "statuses": []any{}, "check_runs": []any{}})
 				return
@@ -228,6 +264,29 @@ func preparationEngine(url string, store *BasePreparationStore) *Engine {
 	return c
 }
 
+// fixtureWaits is the reason a fixture pull request waits for the one refresh
+// slot of acme/widget's main while #ahead holds or precedes it. The fixture
+// pull requests change different files, so none is in another's merge train
+// and the reason names the limit, not the pull request
+// (hivecommons/hive#26258). Which pull request is ahead is therefore checked
+// in the store: the slot's holder, or with the slot free the first in line.
+func fixtureWaits(t *testing.T, c *Engine, ahead int) string {
+	t.Helper()
+	first := 0
+	if err := c.preparationStore().change(preparationKey("acme", "widget", "main"), func(st *basePreparation) error {
+		if first = st.Owner.Number; first == 0 && len(st.Waiting) > 0 {
+			first = st.Waiting[0].Number
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if first != ahead {
+		t.Fatalf("first for the refresh slot is #%d, want #%d", first, ahead)
+	}
+	return basePreparationSlotsInUse
+}
+
 func preparationGate(c *Engine, n int, base, head string) (AutoMergeSweepEvent, string, bool, error) {
 	return c.currentBaseGate(context.Background(), "acme/widget", "acme", "widget", n, base, head, true, "behind", nil)
 }
@@ -245,7 +304,7 @@ func TestBasePreparationStickyAcrossLanesSweepsAndRestart(t *testing.T) {
 		c.recordStage(lane, "acme/widget", "acme", "widget", preparationPR(1, "main", "new-refresh-head"), "required-check-pending:Sign-off survives the squash", false, nil)
 		for _, n := range []int{2, 3, 1} {
 			_, reason, stop, err := preparationGate(c, n, "main", fmt.Sprintf("head%d", n))
-			want := preparationQueued(1)
+			want := fixtureWaits(t, c, 1)
 			if n == 1 {
 				want = basePreparationReady
 			}
@@ -372,7 +431,7 @@ func TestBasePreparationConcurrentDuplicateAndIndependentDestinations(t *testing
 		t.Fatalf("separate base blocked: %+v %v", ev, err)
 	}
 	// Repository case aliases share ownership; ref case remains distinct.
-	if reason, err := c.admitBasePreparation(context.Background(), "ACME", "WIDGET", "main", 3, "head3", stageLaneContributor, false); err != nil || reason != preparationQueued(1) {
+	if reason, err := c.admitBasePreparation(context.Background(), "ACME", "WIDGET", "main", 3, "head3", stageLaneContributor, false); err != nil || reason != fixtureWaits(t, c, 1) {
 		t.Fatalf("canonical repo gate: %q %v", reason, err)
 	}
 	if reason, err := c.admitBasePreparation(context.Background(), "acme", "other", "main", 3, "head3", stageLaneTrusted, false); err != nil || reason != "" {
@@ -393,15 +452,17 @@ func TestBasePreparationHeadBaseChangesAndFairRelease(t *testing.T) {
 	if err := c.executeUpdateBranchEffect(context.Background(), "acme", "widget", 1, "head1", "another-lane"); preparationWaitReason(err) != basePreparationPrefix+"snapshot-changed" {
 		t.Fatalf("stale head update: %v", err)
 	}
-	// A new external base tip may be coalesced once the owner qualifies again.
+	// The owner's own push gives the slot up (hivecommons/hive#26258): the
+	// new head owes CI and review again and rejoins in the train order once
+	// its lane finds it ready. These fixtures carry no opening time, so it
+	// stands behind the two that arrived before it came back.
 	api.prs[1].Base.SHA = gh.Ptr("base2")
 	api.behind["pushed1"] = 1
-	if ev, _, _, err := preparationGate(c, 1, "main", "pushed1"); err != nil || !ev.BranchUpdated {
-		t.Fatalf("new qualified head/base: %+v %v", ev, err)
+	if ev, reason, _, err := preparationGate(c, 1, "main", "pushed1"); err != nil || ev.BranchUpdated || reason != fixtureWaits(t, c, 2) {
+		t.Fatalf("pushed owner kept the slot: %+v %q %v", ev, reason, err)
 	}
-	c.recordStage(stageLaneSelf, "acme/widget", "acme", "widget", api.prs[1], "", true, nil)
-	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != preparationQueued(2) {
-		t.Fatalf("arrival order lost after merge: %q %v", reason, err)
+	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != fixtureWaits(t, c, 2) {
+		t.Fatalf("arrival order lost after the yield: %q %v", reason, err)
 	}
 	if ev, _, _, err := preparationGate(c, 2, "main", "head2"); err != nil || !ev.BranchUpdated {
 		t.Fatalf("oldest waiting candidate did not advance: %+v %v", ev, err)
@@ -423,11 +484,11 @@ func TestBasePreparationIgnoresOtherLanesNonAdmission(t *testing.T) {
 			}
 		}
 	}
-	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != preparationQueued(1) {
+	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != fixtureWaits(t, c, 1) {
 		t.Fatalf("another lane revoked the pending owner: %q %v", reason, err)
 	}
 	c.recordStage(stageLaneSelf, "acme/widget", "acme", "widget", api.prs[1], "", true, nil)
-	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != preparationQueued(2) {
+	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != fixtureWaits(t, c, 2) {
 		t.Fatalf("another lane erased FIFO tickets: %q %v", reason, err)
 	}
 }
@@ -455,7 +516,7 @@ func TestBasePreparationNeverPromotesChangedOrUnqualifiedWaitingHead(t *testing.
 					t.Fatalf("changed waiting head blocked successor: %q", reason)
 				}
 			} else {
-				if reason != preparationQueued(2) {
+				if reason != fixtureWaits(t, c, 2) {
 					t.Fatalf("lost FIFO: %q", reason)
 				}
 				var owner int

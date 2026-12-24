@@ -350,6 +350,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .feed-role{color:var(--cc-accent);font-weight:500}
 .feed-cli{color:var(--text-muted);font-size:.8rem}
 .cc-model-why{color:var(--cc-red)}
+.cc-model-alias{color:var(--text-muted)}
 .feed-empty{padding:40px 20px;text-align:center;color:var(--text-muted);font-size:.85rem}
 @media(max-width:768px){.page{flex-direction:column}.sidebar{border-left:none;border-top:1px solid var(--line-strong);max-width:none;max-height:300px}}
 /* Management & Operations tab chrome — additive, does not touch onboarding content */
@@ -5965,7 +5966,7 @@ onEl('clanker-list','change',function(e){
     var cidRole=sel.getAttribute('data-cid'),acting=sel.value||'none';
     fetch('/api/contributors/'+encodeURIComponent(cidRole)+'/agent-role',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_role:acting})})
       .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
-      .then(function(x){if(x.ok){toast(acting==='none'?'Acting as general work':'Acting as '+acting,true);opsPoll();}else{toast((x.d&&x.d.error)||'Failed to set acting role',false);opsPoll();}})
+      .then(function(x){if(x.ok){toast(acting==='none'?'Acting as general work':(acting==='unassigned'?'Relay decides its own role at its next connect':'Acting as '+acting),true);opsPoll();}else{toast((x.d&&x.d.error)||'Failed to set acting role',false);opsPoll();}})
       .catch(function(){toast('Failed to set acting role',false);opsPoll();});
     return;
   }
@@ -6227,11 +6228,14 @@ function syncAssignableAgentRoles(policy){
 }
 function clankerActingAsControl(c,cid){
   var current=String(c.role||'').trim().toLowerCase();
+  var assigned=String(c.assigned_agent_role||'').trim().toLowerCase();
   var roles=adminAssignableAgentRoles.slice();
   if(current&&roles.indexOf(current)<0)roles.push(current);
+  if(assigned&&assigned!=='none'&&roles.indexOf(assigned)<0)roles.push(assigned);
   roles.sort();
-  var opts='<option value="none"'+(!current?' selected':'')+'>none (general work)</option>'+
-    roles.map(function(r){return '<option value="'+esc(r)+'"'+(r===current?' selected':'')+'>'+esc(r)+'</option>';}).join('');
+  var opts='<option value="unassigned"'+(!assigned?' selected':'')+'>relay decides</option>'+
+    '<option value="none"'+(assigned==='none'?' selected':'')+'>none (general work)</option>'+
+    roles.map(function(r){return '<option value="'+esc(r)+'"'+(r===assigned?' selected':'')+'>'+esc(r)+'</option>';}).join('');
   var tip=c.role_mismatch||'Owner assignment takes effect on the next task request and never rewrites the current in-flight task.';
   return '<select class="hv-btn btn-secondary btn-sm admin-act" title="'+esc(tip)+'" data-cid="'+cid+'" data-role="agent-role">'+opts+'</select>';
 }
@@ -7224,6 +7228,7 @@ function ccDecisionLabel(ev){
     abandoned:'a held task ended with no terminal report',
     resume_rejected:'a resume was refused \u2014 no matching server-issued lease',
     lease_expired:'the hub auto-released the task after its lease went unrenewed',
+    no_evidence_release:'the hub released the claim: the lease kept renewing but no sign of work appeared on the item',
     refused:'the hub declined to hand out work',
     handed_back:'the task was handed back (or its pause hold ran out) \u2014 no failure booked'};
   return map[ev]||(ev||'').replace(/_/g,' ');
@@ -8647,10 +8652,11 @@ function ccModelStatusTip(st){
 }
 // ccModelWithSource renders a model name with its identity provenance
 // (hivecommons/hive#23356, #23360), mirroring the Go modelSourceLabel: a
-// router_alias with no resolved_model reads "alias &middot; real model
-// unknown", or "… real model unknown (why), the reason in red with a tooltip"
-// when the relay reported why its LiteLLM lookup did not resolve (#25034,
-// #25789), one with a resolved_model
+// router_alias with no resolved_model reads "name &middot; from alias
+// alias" in muted text (#25990), with why the LiteLLM lookup did not resolve
+// (#25034, #25789) in the tooltip; only when no name can be read from the
+// alias does it read "alias &middot; real model unknown", or "… real model
+// unknown (why), the reason in red with a tooltip"; one with a resolved_model
 // reads "alias &rarr; resolved", a source the hub stored as unknown (the relay
 // sent none it recognized, #23794) reads "model &middot; model source unknown" so
 // it is never shown as a concrete model, and observed / configured / absent
@@ -8674,6 +8680,18 @@ function ccModelWithSource(o,model){
     return '<span title="LiteLLM alias '+esc(m)+', resolved to '+esc(rm)+' from the proxy configuration'+(be?' (backend '+esc(be)+')':'')+'">'+esc(upstream)+' via LiteLLM</span>';
   }
   if(rm)return esc(m)+' &rarr; '+esc(rm);
+  // #25990: with no recorded upstream, show the name spelled in the alias
+  // (its final path segment, kept as written) and say it comes from the
+  // alias, mirroring the Go aliasDerivedLabel. Why the lookup did not resolve
+  // stays in the tooltip. Display only: resolved_model is not filled. An alias
+  // the proxy spreads over several models, or one with no final segment,
+  // keeps the wording below.
+  var cut=m.lastIndexOf('/');
+  var name=m.slice(cut+1).trim();
+  if(name&&String(o.resolved_model_status||'').trim()!=='alias_ambiguous'){
+    var tip=ccModelStatusTip(o.resolved_model_status)||esc('This run isn\'t credited to any specific model.');
+    return esc(name)+' &middot; <span class="cc-model-alias" title="'+esc('Model name read from the alias the relay declared; the proxy behind it has not confirmed it. ')+tip+'">from alias'+(cut>=0?' '+esc(m):'')+'</span>';
+  }
   var why=ccModelStatusPhrase(o.resolved_model_status);
   if(!why)return esc(m)+' &middot; real model unknown';
   return esc(m)+' &middot; <span class="cc-model-why" title="'+ccModelStatusTip(o.resolved_model_status)+'">real model unknown ('+why+')</span>';

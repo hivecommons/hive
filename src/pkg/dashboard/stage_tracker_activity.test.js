@@ -1070,7 +1070,7 @@ test('portrait phone row and filter bar keep the mobile invariants (#22814)', ()
   // The two-line row covers the compact/tablet tier and the landscape phone,
   // not just <=480px, so 768 and 844x390 draw the same row as a phone.
   assert.match(row, /^\s*@media \(max-width: 640px\), \(\(pointer: coarse\) and \(max-width: 820px\)\), \(\(max-width: 1024px\) and \(max-height: 500px\) and \(orientation: landscape\) and \(pointer: coarse\)\) \{/m);
-  assert.match(row, /\.ham-row\.ham-row-phone \{ display: flex; flex-direction: row; flex-wrap: wrap;[^}]*padding: var\(--sp-2\) var\(--sp-3\); \}/);
+  assert.match(row, /\.ham-row\.ham-row-phone \{ display: flex; flex-direction: row; flex-wrap: wrap;[^}]*padding: var\(--sp-2\) calc\(var\(--ham-tab-w\) \+ var\(--sp-3\)\); \}/);
   // #number + the two-line clamped title share the head line; tapping expands it.
   assert.match(row, /\.ham-phone-title \{ flex: 1 1 100%; flex-direction: row; align-items: center;[^}]*min-height: var\(--tap-target\); \}/);
   assert.match(row, /\.ham-phone-title-text \{[^}]*-webkit-line-clamp: var\(--ham-phone-title-clamp\);[^}]*line-clamp: var\(--ham-phone-title-clamp\);[^}]*white-space: normal;[^}]*overflow: hidden; \}/);

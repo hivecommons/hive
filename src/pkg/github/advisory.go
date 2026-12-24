@@ -475,7 +475,26 @@ func (c *Client) PostAdvisoryDigest(ctx context.Context, repo string, issueNum i
 
 	existing, err := c.findDigestCommentDetail(ctx, owner, repoName, issueNum)
 	if err != nil {
-		c.logger.Warn("could not search for existing digest comment, creating new", slog.String("error", err.Error()))
+		// A partial scan that already found an adoptable digest comment still
+		// edits it — better than a duplicate. But a scan that failed before
+		// anything usable turned up must NOT fall through to CREATE: the
+		// unread pages may well hold this hive's own digest, and creating
+		// blind is the duplicate-per-cycle mechanism of #5507/#5522 all over
+		// again. This is the path a critical-reserve refusal takes (#26304):
+		// the transport refuses the LIST read below github.api_critical, the
+		// scan returns nothing, and the old fallback warned "creating new" on
+		// every ~60s cycle until the budget reset — while the CREATE it
+		// announced was itself refused, or, when the read alone failed,
+		// duplicated the digest. Failing the cycle instead costs nothing: the
+		// reset is typically seconds away and the next cycle re-runs the
+		// scan. The error is wrapped with %w so the caller's rate-limit
+		// classification (classifyAdvisoryPostError) still sees the refusal.
+		if !existing.found() {
+			return fmt.Errorf("searching for existing advisory digest comment on %s#%d: %w", repo, issueNum, err)
+		}
+		c.logger.Warn("advisory digest comment scan failed after finding the digest, editing it",
+			slog.String("repo", repo), slog.Int("issue", issueNum),
+			slog.Int("comment_id", existing.id), slog.String("error", err.Error()))
 	}
 
 	// Repeat suppression (#5507). The baseline is the digest ALREADY ON THE

@@ -93,12 +93,15 @@ func (s *Server) handleRepoItemReleaseQueue(ctx context.Context, w http.Response
 		jsonError(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	// A person released it: a worker's earlier "nothing to push" on this head
+	// must not keep the queue from offering it (hivecommons/hive#26488).
+	s.liftNoWorkForRelease(repoFull, number)
 	// The holder-less enqueue: whatever claim any lane held on the PR goes,
 	// and the fresh item addresses nobody.
 	s.contributeHub.ReleaseToQueue(RerouteRequest{
 		Repo: repoFull, Number: number, HeadSHA: facts.HeadSHA, Title: facts.Title, URL: facts.URL, OpenedAt: facts.OpenedAt,
 		Author: facts.Author, By: user, Reason: reason, Check: check,
-		HumanChangesRequested: strings.Contains(rec.Reason, "changes_requested") || strings.Contains(rec.Reason, "changes-requested"),
+		HumanChangesRequested: reasonNamesChangesRequested(rec.Reason),
 	})
 	s.audit.LogRecord(user, auditRepoItemDecisionReleaseQueue, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "type", "pr", "author", facts.Author, "label_cleared", strconv.FormatBool(cleared.label), "forced_cleared", strconv.FormatBool(cleared.forced), "reroute_cleared", strconv.FormatBool(cleared.reroute)), "", repoFull, number)
 	result := repoItemDecisionResult(repoFull, number, "pr", repoItemDecisionReleaseQueue, comment, "", "", nil)

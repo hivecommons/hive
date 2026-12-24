@@ -35,7 +35,7 @@ ones to:
    This holds today and is easy to assume backwards:
    - Issues are sorted by actionable rank tier, then (inside tier 0) by `governor.labels.priority_order`, then
      **oldest first**, before any cap is applied
-     (`RankActionableIssues`, `src/pkg/github/client.go:6987-7033`, descending `AgeMinutes` as the final key).
+     (`RankActionableIssues`, `src/pkg/github/client.go:7024-7070`, descending `AgeMinutes` as the final key).
    - PRs are sorted by **review class then oldest-first within class**
      (`SortPullRequestsForReview`, `src/pkg/github/review_priority.go:334`;
      fixes → refactors/docs → tests).
@@ -53,18 +53,32 @@ enumeration-side.**
 
 Enumeration is deliberately complete. `fetchIssues` and `fetchPRs` page through
 every open item in every watched repo with no page ceiling
-(`src/pkg/github/client.go:983-1001` and `src/pkg/github/client.go:1160-1178`,
-`PerPage: 100` looping until `resp.NextPage == 0`). The governor therefore always sees true queue depth —
-which is what makes `governor-thresholds.md` scaling meaningful — and the caps
-below only decide how much of that is *rendered into a kick prompt*.
+(`src/pkg/github/client.go:2675` and `src/pkg/github/client.go:3090`; the page
+loops live in `listOpenIssuesWithBlockedCounts` and `listOpenPRs`, both
+`PerPage: 100` to the last page). The governor therefore always sees true
+queue depth — which is what makes `governor-thresholds.md` scaling meaningful —
+and the caps below only decide how much of that is *rendered into a kick
+prompt*.
+
+With the ForgeState cache on (`forgestate.enabled: true`, default off) the
+cadence tick stops listing GitHub: each repo's open items come from the cache,
+whose reconcile loop (default every 15 minutes per repo) is the only full list,
+kept current by webhook re-reads and the hive's own writes, and the attributed
+closed-PR scan (see [Enumeration cost vs rate
+limits](#enumeration-cost-vs-rate-limits-at-the-large-board-shape) below) is
+reused while younger than that reconcile interval instead of re-listing. See
+[Reading from the ForgeState
+cache](operator-reference/runtime-and-quota.md#reading-from-the-forgestate-cache-forgestateenabled-true)
+in the operator reference; the classification into actionable and held is
+unchanged, only the per-pass list calls are gone.
 
 Consequences worth stating plainly:
 
-- **API and wall-clock cost of a poll grows linearly with backlog**, at roughly
-  one request per 100 open items per repo per enumeration. On a ~300-PR, 16-repo
-  spoke this is tens of requests per cycle. We have not published a measured
-  rate-limit headroom figure for that shape; treat it as unmeasured rather than
-  as known-safe.
+- **API and wall-clock cost of a poll grows linearly with backlog** — one list
+  call per repo per side, plus one more per 100 open items past the first page.
+  On a ~300-PR, 16-repo spoke this is tens of requests per cycle; the measured
+  figure for the large-board shape is in [Enumeration cost vs rate
+  limits](#enumeration-cost-vs-rate-limits-at-the-large-board-shape) below.
 - **Prompt size does not grow with backlog** once the render caps apply — that
   is exactly what [#7368](https://github.com/hivecommons/hive/issues/7368)
   fixed.
@@ -138,9 +152,11 @@ operator can change it without rebuilding.
 | Auto-merge sweep merges per pass | `DefaultAutoMergeSweepMaxMerges`, `src/pkg/github/automerge/automerge_sweep.go:505` | 3 | **Yes** (`auto_merge.max_merges`) | Shed load: remaining merges wait for the next pass |
 | Task-list sweep closures per tick | `DefaultTaskListSweepMaxCloses`, `src/pkg/github/task_list_sweep.go:20` | 5 | Partly (`MaxCloses` option) | Shed load: remaining closures wait for the next tick |
 | Prompt-history on disk | `promptHistoryMaxSizeMB` × backups, `src/pkg/dashboard/prompt_history.go:67` | 96 MiB worst case | **No** | Shed oldest: rotate + gzip, oldest prompts age out first |
-| Issue/PR enumeration | `fetchIssues` / `fetchPRs`, `src/pkg/github/client.go:1653`, `src/pkg/github/client.go:1920` | **no cap** | n/a | Pages to completion; cost grows with backlog |
+| Role-work lane build rate | `clankerLaneSnapshotTTL`, `src/pkg/dashboard/clanker_lane_snapshot.go:47` | 5 s | **No** (hardcoded) | Shed load: at most one lane build per role per TTL however many workers poll it ([#26061](https://github.com/hivecommons/hive/pull/26061)); a listing with no snapshot to serve is a 503 with `Retry-After` |
+| Role-work lane staleness bound | `clankerLaneSnapshotMaxStale`, `src/pkg/dashboard/clanker_lane_snapshot.go:52` | 30 s | **No** (hardcoded) | Degrade: callers wait for the running rebuild instead of reading a lane older than this |
+| Issue/PR enumeration | `fetchIssues` / `fetchPRs`, `src/pkg/github/client.go:2675`, `src/pkg/github/client.go:3090` | **no cap** | n/a | Pages to completion; cost grows with backlog (measured below) |
 
-### The inconsistency this inventory exposes
+### The cap-tunability policy (decided)
 
 Two caps are operator-tunable (`governor.kick_limits.max_issues` / `max_prs`),
 and the rest are hardcoded constants — including
@@ -150,20 +166,32 @@ an operator cannot adjust.
 
 That is not obviously wrong: a fail-closed disjointness guarantee is a poor thing
 to let an operator weaken, and `#7391`'s per-repo scoping removed most of the
-practical pressure to raise it. But the split is currently accidental rather than
-decided. A reasonable policy to adopt:
+practical pressure to raise it. But the split was accidental rather than
+decided, so it is now decided
+([#26159](https://github.com/hivecommons/hive/issues/26159), which carried the
+question after this page's previous tracker,
+[#7392](https://github.com/hivecommons/hive/issues/7392), closed):
 
-- **Truncating / load-shedding caps** (prompt size, evidence detail, sweep rate)
-  are presentation or pacing choices and should be tunable, with a ceiling —
-  the `MaxKickListCap = 500` pattern, where the ceiling exists specifically so
-  the control cannot be used to recreate the failure it prevents.
+- **Truncating / load-shedding caps** (prompt size, evidence detail, sweep rate,
+  snapshot bounds) are presentation or pacing choices → operator-tunable, with a
+  ceiling, on the `MaxKickListCap = 500` pattern — the ceiling exists
+  specifically so the control cannot be used to recreate the failure it
+  prevents.
 - **Fail-closed caps** (safety/correctness gates) stay hardcoded, and instead
   carry the burden of being **scoped as narrowly as the guarantee allows** —
   which is exactly the change `#7391` made.
 
-Deciding that explicitly is tracked on
-[#7392](https://github.com/hivecommons/hive/issues/7392); this page records the
-current state, not an accepted policy.
+What the decision commits to:
+
+- Every new cap names its class — truncate, shed load, or fail closed — and,
+  when tunable, its ceiling; the checklist at the bottom of this page asks for
+  exactly that.
+- The hardcoded truncating / load-shedding caps already in the inventory are
+  audit items against this policy: each one made tunable lands as its own PR,
+  carrying a ceiling and a changelog entry. Until such a PR lands, the
+  "Tunable" column records the current state, not the destination.
+- No fail-closed cap becomes tunable under this policy. Loosening one is a
+  separate decision that has to argue why the guarantee no longer needs it.
 
 ## The envelope today
 
@@ -173,15 +201,92 @@ Stated honestly, with the evidence we have:
 | --- | --- |
 | Up to ~100 open PRs / ~100 open issues | Inside every default cap. No list truncates, no degraded mode. |
 | ~100–300 open PRs | **Exercised in production** (projectbluefin, ~304 open PRs across 16 repos, 2026-09-17). Kick lists truncate at the caps and say so; the governor still sees full depth. This is where the [#7368](https://github.com/hivecommons/hive/issues/7368) / [#7363](https://github.com/hivecommons/hive/issues/7363) / [#7385](https://github.com/hivecommons/hive/issues/7385) / [#7386](https://github.com/hivecommons/hive/issues/7386) cluster was found and fixed. |
-| >300 open PRs, or >100 held PRs **in a single repo** | Untested. The per-repo held-PR stand-down (`maxHeldPRsPerRepoPerKick`) is the first thing expected to bite, and it is not operator-tunable. |
-| Any size, per-repo enumeration cost | Unmeasured against GitHub rate limits at this shape. |
+| >300 open PRs, or >100 held PRs **in a single repo** | **Exercised in production** (hosted hive, 2026-12-22: 696 open items across 16 repositories at the day's measurement, 328 of them open PRs — past this region's 300-PR mark; earlier that day the board stood at ~237 open issues / 130 open PRs across 15 repositories, not yet in this region by PR count). Both failures found were shape problems the design rule above anticipates: the role-work lane listing built a whole lane per caller and stopped answering inside a worker's 15 s limit ([#26060](https://github.com/hivecommons/hive/issues/26060), fixed by [#26061](https://github.com/hivecommons/hive/pull/26061) — one shared lane snapshot per role); and farm workers piled onto the first lane item while the rest sat unclaimed ([#26024](https://github.com/hivecommons/hive/issues/26024), fixed by [#26028](https://github.com/hivecommons/hive/pull/26028)). The per-repo held-PR stand-down did not bite at this shape. |
+| Any size, per-repo enumeration cost | **Measured** at the large-board shape on 2026-12-22 — see [Enumeration cost vs rate limits](#enumeration-cost-vs-rate-limits-at-the-large-board-shape). |
 
 No number here is a support commitment; it is a record of what has been run and
 what has not.
 
+## Enumeration cost vs rate limits at the large-board shape
+
+Measured on 2026-12-22 for decision 2 of
+[#26159](https://github.com/hivecommons/hive/issues/26159), on the hosted hive
+(16 watched repositories). Each input names how it was read.
+
+- **Board shape**: 368 open issues and 328 open PRs — 696 open items across the
+  16 watched repositories. Counted per repository through the GitHub REST API:
+  each repo's `open_issues_count` (which includes PRs) minus its open pull
+  requests, read from the pulls listing's last-page Link header. Three
+  repositories carry most of the board (203, 89 and 83 items); the tail is
+  small.
+- **Governor enumeration**: one full pass pages every repo's open issues and
+  PRs to completion at `PerPage: 100` — 18 issue-list pages (the issue listing
+  includes PRs, so the 203-item repo takes three) plus 16 PR-list pages: 34
+  open-list requests per full pass. Each repo's PR side also runs the
+  attributed closed-PR scan (`fetchAttributedClosedPRsForEnumeration`,
+  `src/pkg/github/client.go:3421` → `fetchAttributedClosedPRs`,
+  `src/pkg/github/client.go:3492`): a `state=closed` pull listing sorted by
+  updated time descending, paged to at most `attributedClosedPRMaxPages = 5`
+  pages (`src/pkg/github/client.go:2302`, next to the 14-day
+  `attributedClosedPRDefaultLookback` it stops early at,
+  `src/pkg/github/client.go:2301`) — so 1 to 5 list calls per repo, 16 to 80
+  per pass across the 16 repos. A full live pass is therefore **50–114
+  requests**. At the default cadence — `governor.eval_interval_s`
+  300 without webhooks, `governor.eval_interval_webhook_s` 900 while webhooks
+  are healthy (`src/pkg/config/defaults.go:58` and
+  `src/pkg/config/defaults.go:40`) — that is 4–12 passes/hour, **roughly
+  200–1,370 requests/hour**. Webhook wakes plan from the stored snapshot (one
+  targeted re-read per delivery) and do not list. Under
+  `forgestate.enabled: true` the closed scan is cached too: a cache-served
+  pass reuses the previous scan while it is younger than the store's
+  reconcile interval (`closedScanReuse`,
+  `src/pkg/github/forgestate_reader.go:294`; the default interval is 15
+  minutes, `src/pkg/config/forgestate.go:8`), so it refreshes on the
+  reconcile cadence rather than on every pass.
+- **Lane snapshots**: since [#26061](https://github.com/hivecommons/hive/pull/26061)
+  a role's lane is built at most once per 5 s however many workers poll it —
+  at most 720 builds per hour per role. What a build reads from the forge is
+  the admission ladder's guards: the owner-grace read (one issue read, tried
+  under both repository spellings, for every issue younger than the 15-minute
+  grace) and the open-PR guard (one PR list per repo, cached for a minute).
+  [#26060](https://github.com/hivecommons/hive/issues/26060) measured about 30
+  forge reads for one cold build on a fixture of this shape. In steady state
+  the caches cut that to roughly the open-PR refresh (about one list call per
+  repo per minute while the lane is polled continuously) plus the grace reads,
+  which scale with the number of issues younger than 15 minutes — on a day of
+  heavy issue inflow that term, not enumeration, is the one to watch.
+- **Claim traffic**: a claim checks its one item against current state rather
+  than walking the lane, so it does not grow with the board.
+- **Budget**: the token class the hive authenticates to GitHub with (a GitHub
+  App token) allows **15,000 core REST requests per hour** (read from
+  `GET /rate_limit` on 2026-12-22, on a token of that class). The hive also
+  paces itself against this budget: below `github.api_reserve` (default 800)
+  optional enrichment is skipped and the cycle interval stretches, and below
+  `github.api_critical` (default 250) unstick work is skipped too
+  (`src/pkg/config/defaults.go:19-20`).
+
+Headroom at the measured shape: governor enumeration — the term that grows
+with the board — is about **1.5–9% of the hourly budget** (200–1,370 of 15,000
+requests). The lane snapshot builds are bounded per role (at most 720/hour)
+but their grace reads scale with young-issue inflow rather than board size: at
+the outage-day inflow (about 15 issues inside the grace window, per the
+[#26060](https://github.com/hivecommons/hive/issues/26060) fixture) a
+continuously-polled lane's cold builds would alone have reached the same order
+as the whole hourly budget — a counterfactual of the pre-[#26061](https://github.com/hivecommons/hive/pull/26061)
+behaviour, not a measurement, and the reason
+[#26061](https://github.com/hivecommons/hive/pull/26061)'s
+one-shared-build-per-role was the fix that mattered. Every figure measured at
+this shape stays well under the budget; the cost that grows with the board is
+wall-clock and prompt-side, not rate-limit side. The structural mitigation for
+the enumeration term is `forgestate.enabled` (see above), which removes the
+per-pass listing entirely and refreshes the closed-PR scan on the reconcile
+cadence.
+
 ## For contributors adding a cap
 
-If your PR introduces a cap, threshold, or list limit, state in the PR body:
+If your PR introduces a cap, threshold, or list limit, state in the PR body
+(items 3 and 4 are the cap-tunability policy above, decided on
+[#26159](https://github.com/hivecommons/hive/issues/26159)):
 
 1. What happens when it is exceeded — truncate, paginate, shed load, or fail
    closed.
@@ -196,6 +301,15 @@ If your PR introduces a cap, threshold, or list limit, state in the PR body:
 - [Operator reference](operator-reference.md) — the `governor.kick_limits` entry.
 - [Governor mode thresholds](governor-thresholds.md) — how *cadence* scales with
   repo count, the other half of behaviour-at-scale.
+- Decision record and measurement:
+  [#26159](https://github.com/hivecommons/hive/issues/26159) (cap-tunability
+  policy; enumeration cost vs rate limits at the large-board shape).
+- Large-board production evidence, 2026-12-22:
+  [#26060](https://github.com/hivecommons/hive/issues/26060) /
+  [#26061](https://github.com/hivecommons/hive/pull/26061) (shared lane
+  snapshot),
+  [#26024](https://github.com/hivecommons/hive/issues/26024) /
+  [#26028](https://github.com/hivecommons/hive/pull/26028) (claim spreading).
 - Evidence base: [#7368](https://github.com/hivecommons/hive/issues/7368)
   (uncapped PR list) / [#7379](https://github.com/hivecommons/hive/pull/7379) /
   [#7395](https://github.com/hivecommons/hive/pull/7395),

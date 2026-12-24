@@ -137,6 +137,13 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 	// resolves, so a role it lists is never one admission calls unknown.
 	_, agent, ok := cfg.AgentForRole(role)
 	if !ok {
+		// A role an operator permitted for ClankeRs whose agent has since been
+		// removed is an orphan, not a typo: say so, so the refusal names what
+		// changed instead of calling a once-valid role unknown.
+		if clankerAgent && cfg.Hub.ClankerAgentRoleSet()[role] {
+			_, reason := cfg.ClankerAgentAllowedOnHive(c.profile.GitHubUsername, role)
+			return false, reason
+		}
 		return false, fmt.Sprintf("unknown agent role %q", role)
 	}
 	// Strict on purpose: admission is the security gate, so a disabled agent

@@ -576,6 +576,9 @@ type DashboardStageTrackerConfig struct {
 	// ceiling, not a delay. 0 means the default (8); values under 3 read
 	// as 3.
 	MergedHoldS int `yaml:"merged_hold_s,omitempty" json:"merged_hold_s,omitempty"`
+	// View is the row view a browser with no choice of its own opens the
+	// activity monitor in: "simple" (the default) or "detailed".
+	View string `yaml:"view,omitempty" json:"view,omitempty"`
 }
 
 // defaultKickFailureThreshold is the default dashboard.kick_failure_threshold.
@@ -830,6 +833,21 @@ const (
 	MinStageTrackerToastS          = 3
 	MaxStageTrackerToastS          = 120
 )
+
+// The activity monitor's row views (dashboard.stage_tracker.view).
+const (
+	StageTrackerViewSimple   = "simple"
+	StageTrackerViewDetailed = "detailed"
+)
+
+// StageTrackerView is the effective dashboard.stage_tracker.view; anything
+// but "detailed" reads as the default, "simple".
+func (c *Config) StageTrackerView() string {
+	if c != nil && c.Dashboard.StageTracker.View == StageTrackerViewDetailed {
+		return StageTrackerViewDetailed
+	}
+	return StageTrackerViewSimple
+}
 
 // stageTrackerToastSeconds applies the shared default/clamp rule for a
 // toast duration knob.

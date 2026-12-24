@@ -50,6 +50,8 @@ The new hover, verbatim (title line omitted):
 | `decisionDCOBlocker` / `decisionDCOConsequence` | Details / menu hint | 39 / 17 | 29 / 8 | same |
 | Other `decisionFor*` delegate / retry / close / resolve consequences (10 strings) | ⋯ menu hints | 112 | 66 | word budget in `TestStageTrackerDecisionForHumanMerge` |
 | `delegatedHumanMergeOutcome` rationale | "Let hive decide" outcome | 43 | 11 + fix line | `TestDelegatedDecisionReadyForHumanMergeAnswersWithMergeOptions` |
+| `StageTrackerLiveHolder.Name` / `stageTrackerLiveHolderDetail` (new, `stage_tracker_live_holder.go`; the live-holder hover on a held 070/072 row) | chevron tooltip, code-activity detail | — | ≈ 15 ("Live holder: @alice's scanner clanker, role scanner, instance …, holding since … (evidence: role-work-claim).") | `TestStageTrackerLiveHolderReadsRemediatingNotAuthorOwned` (no author-owned or waiting wording on a held row) |
+| `stageTrackerApplyLiveHolderIdentity` `stage_actor.why` (new, `stage_tracker_live_holder.go`; a held 070/072 row's actor names the live holder, not the PR author, [#25986](https://github.com/hivecommons/hive/issues/25986)) | chevron actor hover, issue rows riding the PR | 3 ("@author must act", the author's wait on a row somebody else works) | 6 ("@alice's scanner clanker is remediating it") | `TestStageTrackerLiveHolderIsTheChevronIdentityNotTheAuthor`, `TestStageTrackerApplyLiveHolderIdentity` |
 
 ## SPA builders (`static-src/js`)
 
@@ -58,6 +60,7 @@ The new hover, verbatim (title line omitted):
 | `stageTrackerDecisionPopHtml` (`tracker-actions.js`) | chip popover / chevron popover | question + blocker + N buttons + legend + meta + stage echo (≈ 384 on #15315) | question + 1 button + "More ⋯" + meta (≤ 40), Details collapsed | `TestStageTrackerDecisionPopoverContent` (≤ 40 visible words, no duplicate sentence, banned-jargon list, no `a.b.c` keys) |
 | `stageTrackerSayOnce` (new) | popover Details | — | — | same |
 | `stageTrackerStripItems` 090 chevron tip (`tracker-row-strip.js`) | chevron `title` / popover Details | word + reason + stage description + actor (≈ 70) | word + reason + actor (≈ 20) | `TestStageTrackerSentinelLane…` whyTip case |
+| `stageTrackerActorFaceLabel` (new, `tracker-row.js`; the chevron face's hover / accessible name) and the live-holder words of `STAGE_TRACKER_CLAIMANT_SOURCE` | chevron actor face `title`, chevron hover *Held by:* line | 3 ("Next move: clanker" on a face that showed the PR author) | 4 ("Remediating: @alice's scanner clanker"); evidence in words ("role-work claim", "worker presence", "live roster") | `stage_tracker_live_holder_face.test.js` via `TestStageTrackerLiveHolderFaceJS` |
 | `stageTrackerTooltip` author line | row tooltip | `@x (author/clanker, inferred)` | `@x (agent, inferred)`; duplicate lines dropped | `TestStageTrackerRows` |
 | `stageTrackerDCOCaveat` | confirm dialogs | 55 | 46 | `TestStageTrackerReauthor…` in `stage_tracker_row_actions_test.go` |
 | Confirm: Approve and let hive merge (lead) | dialog | 62 | 49 | same |
@@ -67,12 +70,13 @@ The new hover, verbatim (title line omitted):
 | `stageTrackerTriageNeededCaption` (`stageTrackerCaption` 015, `stageTrackerNewState` hold text) | row caption, feed | 110 ("Actionable, but no maintainer has looked at it yet; waiting for triage — triage needed: carries needs triage": *triage* ×3 after the chevron word) / 84 ("New · waiting for a maintainer's triage (add `triage/accepted`); the hive's next pass in 7m") | 31 ("Triage needed — accept or close"; the next-mover and next-pass narration stay on the chevron hover) | `TestStageTracker_TriageNeededStage`, `TestStageTracker_ReporterTrustHoldReadsTriageNeeded`, `TestStageTrackerNewState` |
 | `stageTrackerLeadActionHtml` (`tracker-actions.js`) | the row header's inline lead button (chip slot) | — (the lead sat in the ⋯ menu only) | the menu entry's label (1–4), its hint as the hover | `TestStageTrackerLeadActionInline`, `TestStageTrackerMaintainerRowsHaveLeadAction` |
 | Toasts (`STAGE_TRACKER_ACTING_CAPTIONS`, acted labels) | toast | 2–4 each | unchanged | — |
-| `stageTrackerHumanGateHtml` + `stageTrackerHumanGateStatusText` / `stageTrackerHumanGateTip` / `stageTrackerHumanGateVerbs` (`tracker-human-gate.js`, [#17470](https://github.com/hivecommons/hive/issues/17470)) | the one human-gate pill in the chip slot: status segment, its hover, the verb buttons, the `…` menu | three or four controls for one gate — *Needs human · review* chevron word (3) + `sentinel` chip (1) + `Approve ▸` (1) + `Let hive decide ▸` (3) — and no verb at all for a sentinel alert or a held 090 (*Held · sentinel · confirm intent*, 4) | one pill: *Needs human · review* (3; a sentinel alert is the row's own *Sentinel* badge, not a word here) + fixed verbs per reason (1–2 words each, ≤ 3 visible, the rest behind `…`); hover = one line per reason (`review: <question>`, `sentinel: <rule>`); *settling…* (1) after a verb runs | `TestStageTrackerHumanGateRows`, `TestStageTrackerHumanGateWiring`, `TestStageTrackerSentinelLaneText` |
+| `stageTrackerHumanGateHtml` + `stageTrackerHumanGateStatusText` / `stageTrackerHumanGateTip` / `stageTrackerHumanGateVerbs` (`tracker-human-gate.js`, [#17470](https://github.com/hivecommons/hive/issues/17470)) | the one human-gate pill in the chip slot: status segment, its hover, the verb buttons, the `…` menu | three or four controls for one gate — *Needs human · review* chevron word (3) + `sentinel` chip (1) + `Approve ▸` (1) + `Let hive decide ▸` (3) — and no verb at all for a sentinel alert or a held 090 (*Held · sentinel · confirm intent*, 4) | one pill: always the one word *Needs human* (2; reasons ride `data-ham-gate-reasons`, hover and popover; a sentinel alert is the row's own *Sentinel* badge) + fixed verbs per reason (1–2 words each, ≤ 3 visible, the rest behind `…`); hover = one line per reason (`review: <question>`, `sentinel: <rule>`) plus a `finishing: …` line when the server's finisher is a person; *settling…* (1) after a verb runs | `TestStageTrackerHumanGateRows`, `TestStageTrackerHumanGateWiring`, `TestStageTrackerSentinelLaneText` |
 | `stageTrackerStripItems` holder token + `stageTrackerClaimantIconKind` (`tracker-row-strip.js`, `tracker-row.js`) on the PR in progress chevron ([#15541](https://github.com/hivecommons/hive/issues/15541)) | lit chevron word, chevron hover | *PR in progress* (bare; the holder token only reached PRs from review on) | *PR in progress · scanner ⬡*, *PR in progress · @odttlnt's clanker 🤖*, *PR in progress · @clubanderson 👤* — the same token and hover line as *Claimed ·*; the name ellipsizes before the one-line sub-row wraps; a detour word that already names them (*Returned to @bob's clanker*) does not repeat them | `TestStageTrackerClaimantChevronJS`, `TestStageTrackerPRClaimant`, `TestStageTrackerClaimantStage` |
 | `stageTrackerHolderPresenceHtml` (`tracker-words.js`) after the holder token; `stageTrackerOfflineAuthorCaption` + `stageTrackerWaitingOn` at stage None (Go) | lit chevron holder suffix, chevron hover, row caption | *PR in progress · @odttlnt's clanker 🤖* (no live state; a fork PR the gate kept label-less read as unclassified even when the engine held it at 085) | *PR in progress · @odttlnt's clanker 🤖 · ■ offline 3h* (muted; *· ○ not registered* for a login with no profile here; nothing when online); caption "@odttlnt's clanker is offline 3h; a green PR is reviewed and merged without its author — hive adopts it only once it is returned (red CI, conflicts or review asks) and nothing is pushed for 15m"; a suppressed-label 085 record keeps *Needs human decision* | `TestStageTrackerHolderPresenceJS`, `TestStageTrackerUnclassifiedClankerPROfflineCaption`, `TestStageTrackerSuppressedDecisionRecordKeepsStage` |
 | `stageTrackerLinkedPRProgress` (Go) + `stageTrackerEventText` / `stageTrackerNestedOpenPRs` (`tracker-motion.js`, `tracker-row-layout.js`) on an adoption pair ([#15495](https://github.com/hivecommons/hive/issues/15495)) | issue row caption, feed line, inline lead button | *fell back to Covered by pr — Covered by PR #15537 — Review swarm requested; … ; PR #15508 — Hive adopted this PR … — changes requested* (48) and a *Let hive decide — all 2 PRs* lead on a row with nothing to decide | *Covered by #15537 (adopted from @mendezr's #15508) — in CI / review* (11); the feed says *moved to* when an issue stops mirroring its PR; the pair counts as one open PR so no lead button | `TestStageTrackerLinkedPRProgressCollapsesAdoptionPair`, `TestStageTrackerAdoptionPairIsOneOpenPR`, `TestStageTrackerEventTextUnmirroredCoveredByPR` |
 | `stageTrackerSelectionTriage` (`tracker-actions.js`) | selection bar lead button / bulk ⋯ menu entry, summary toast | — (no bulk Accept triage; one row at a time) | *Accept triage (4 selected)* / *Accept triage (2 of 4)* with the hint *skips the 2 not waiting on triage*; one toast *Accepted 4 issues* | `TestStageTrackerBulkAcceptTriage` |
 | Settings → Features → Auto-merge → "Merge only on current base" help (`renderGovFeatures`, `config-features.js`) and the Repos-tab override row / repo-card `current-base` chip ([#15335](https://github.com/hivecommons/hive/issues/15335)) | settingHelpMark popover, checkbox label, chip hover | — (new) | 56 (help), 5 (row label), 1 (chip) | `TestCurrentBaseSettingsMarkupNodeGuard` |
+| `stageTrackerRowTabHtml` (`tracker-row-render.js`, [#25858](https://github.com/hivecommons/hive/pull/25858)) | the row's left-edge tab: its `aria-label` and `title` hover | — (new; only the small ★ marked a starred row) | 1–7: *Starred*, *End-user priority (filed by an end-user customer)*, *End-user priority and starred* — the glyph (★ / !) and the label never rest on colour alone | `TestStageTrackerRowTabClasses` |
 
 
 ## Merge train settings (hivecommons/hive#16677)
@@ -125,11 +129,65 @@ old name).
 | `stageTrackerTrainStalledWord` + `STAGE_TRACKER_TRAIN_HEAD_STALL_WORD` | chevron label (stalled train), Merge queue popover | *Merge queue stalled · head #15425 waiting for a maintainer (untrusted author) 1h21m* — painted `--yellow` on the amber active chevron, so the row read as an **empty** chevron (#15529, #15530) | rider: *Merge queue · stalled — waiting on #15425 (needs maintainer merge) · 1h21m*; head row: *Merge queue · stalled — needs maintainer merge · 1h21m*; the why comes from `head_state` (`needs-human` → *needs maintainer merge* / *needs a human decision*, `ci` → *waiting for CI*, `soaking` → *soak overran*, `ready` → *waiting for a merge sweep*, `merging` → *merge call in flight*, `fixing` → *being fixed by its author*, `unknown` → *head not in this view*); an unmapped `merge_train.state` falls back to its humanised name + place (*Waiting for front · 3rd*), never `''`; `.ham-seg.active .ham-queue-stalled` inherits the chevron's text colour | `TestStageTrackerMergeTrainStateSlugsNeverLeak` (every state × stalled × head_state × place), `TestStageTrackerMergeTrainPayloadStates` |
 | `stageTrackerTrainQueueTip` | chevron hover | *Behind #15253 … Estimated turn: ~25m.* / *Front of the merge queue* | *2nd of 6 in the merge queue · behind #15253 · ETA ~25m.* / *1st of 6 in the merge queue · merges next · ETA ~4m.*; *· merge sweep running* lives here only (one label per chevron, #15416) | same |
 | `stageTrackerTrainHeaderText` + `stageTrackerTrainIconHtml` | train header chip | `⛓ merge train · 2 PRs · front #15400` | (inline-SVG merge sign, hover *Merge queue*) `merge train · 2 PRs · 1st: #15400` | `TestStageTrackerMergeTrain` |
+| `STAGE_TRACKER_TRAIN_STATE_PHRASE` + `stageTrackerTrainStateChipHtml` (`tracker-words-core.js`) | member row stage area | the rail accent and a bare place were the row's only train signal | a state chip beside the rail — *merge train · front* / *rebase possible* / *rebasing* / *rebase failed · needs a person* (error colour); visible text, no hover of its own; rows held out of the train (a duplicate, a claim conflict, an admitted candidate) render none — the gate pill and the overlap badge keep their words | `TestMergeTrainStatePhraseTableIsComplete`, `stage_tracker_merge_train_state_label.test.js` |
 | `stageTrackerQueueMemberState` (`tracker-queue.js`) | Merge queue popover | *front of the queue* | *merges next* | `TestStageTrackerMergeQueuePopover` |
 | `stageTrackerAnchor` (`tracker-row-anchor.js`) | which column lights | a 1st-in-train head at 050/070 lit **CI / Review** | every train state lights **Merge queue** | `TestStageTrackerMergeTrainStatesLightMergeColumn` |
 | `stageTrackerHeaderHtml` | column header | *Merge gate* | *Merge queue* led by the merge-sign icon (same icon as the chip and the 080 chevron) | `TestStageTrackerHeader…` |
 | Go: `prstage.MergeTrain.Sentence`, `stageTrackerMergeTrainFrontCaption`, `eta_basis` | gate reason, caption, hover | *front of the merge train (1st of 3)*, *Front of a merge train of N PRs* | *1st in the merge queue; merges next (1st of 3)*, *1st in a merge queue of N PRs* | `TestParseMergeTrainRejectsMalformed` |
 | "merge gate" in decision copy (`delegatedecision` glossary, ladder, dashboard decided/new/vocabulary) | glossary, ⋯ hints, PR comments | *the merge gate merges it once every check passes* | *the merge queue merges it …* | `TestStageTrackerDecisionGlossaryMirrorsGo` |
+
+## Base refresh on the board: one term, merge train (hivecommons/hive#26259)
+
+The owner's ruling: one term only — merge train. The scheduler's *preparation*
+vocabulary is gone from everything a person reads (`TestOneTermMergeTrain` guards it); the base refresh is a step
+the front of a merge train goes through, not a second queue with its own name.
+Stored lane reasons (`base-refresh:*`), the payload field
+`/api/stage-tracker.base_preparation` and Go identifiers keep their names and are
+mapped at the display layer.
+
+| Builder | Reaches | Before | After | Held by |
+|---|---|---|---|---|
+| `stageTrackerPreparationHeaderHtml` (`tracker-preparation.js`) | train header chip | the retired name, *· 3 PRs · front: #45* | *Merge train · 3 PRs · front: #45* | `stage_tracker_preparation_visual.test.js` |
+| `stageTrackerPreparationPlace` | header/node help, off-page member lines | *Preparing* / *Waiting 2nd for preparation* / *Waiting for preparation · position not yet confirmed* | *merge train · 1st of 3 · refreshing on the new base* / *merge train · 3rd of 3* / *merge train · position not yet confirmed* | same |
+| `stageTrackerPreparationCommentHtml` | row comment | *… · preparing base* | *… · refreshing on the new base* | same |
+| `stageTrackerPreparationWord` / `stageTrackerPreparationChipHtml` (`tracker-queue.js`) | fallback badge, Merge queue popover | *Preparing base* / *Waiting for preparation behind #7* | *Merge train · refreshing on the new base* / *Merge train · waiting behind #7* | `TestStageTrackerPreparationRendering` |
+| `stageTrackerPreparationPopHtml` | Merge queue popover | heading *Base preparation · repo → base*, foot *… not ready train seats …* | heading *Merge train · repo → base*, foot *Persisted FIFO tickets of one merge train, not GitHub native queue membership* | same |
+| `stageTrackerQueueSync` summary | Merge queue chip (off-rail fallback) | *1 owner · 1 waiting · 1 unverified tickets* / *prep unknown* | *1 front · 1 waiting · 1 tickets not yet confirmed* / *merge train unknown* | same |
+| Go `humanizeStageReason` (`stage_tracker_caption.go`) | row caption, feed | *waiting for admission to final base preparation* / *preparing the current base; …* | *waiting for admission to the merge train* / *refreshing on the new base; …* | `TestBasePreparationCaptionNeverAdvertisesReady` |
+| Go `stageTrackerPreparation` (`stage_tracker_preparation.go`) | queue `message`, ticket `detail` | *Preparation unknown: …* / *No recorded preparation tickets* / *Head changed; current preparation unverified* | *Merge train unknown: …* / *No recorded merge-train tickets* / *Head changed; current ticket not yet confirmed* | `TestStageTrackerPreparationLifecycle`, `TestStageTrackerPreparationRendering` |
+
+## Merge train stacks on the Merge queue popover (hivecommons/hive#26342)
+
+The stack's running totals lived only in the log; the popover now carries
+them, one block per base, beside the trains (`stageTrackerQueuePopHtml`
+draws them from `GET /api/stage-tracker`'s `merge_train_stacks`, which
+projects the same durable ledgers the lanes write —
+`stage_tracker_merge_train_stack.go`).
+
+| Builder | Reaches | Before | After | Held by |
+|---|---|---|---|---|
+| `stageTrackerTrainStacksPopHtml` (`tracker-queue.js`) | Merge queue popover | — (log lines only) | heading *(merge sign) repo → base · merge train stack · stacking off · checks: build, test · paused: why*; one row per ref *1. #42 · hive-train/main/9/1 · required checks passed, merges when the ones ahead have merged* / *waiting for required check build* / *required checks running*; foot *6 members merged in 4 CI cycles (1.5 per cycle; one at a time: 1) · 10 refs built · 3 wasted · 1 members ejected · 0 heads pushed to stacked pull requests (must stay 0; one at a time: at least one refresh head per merged pull request)* | `TestStageTrackerMergeTrainStacksProjectsLedgerWithSettings`, `TestStageTrackerMergeTrainStacksOptedOutAndPaused` |
+| `stageTrackerQueueSync` stack count (`tracker-queue.js`) | Merge queue chip, chip hover | — | *2 · 1 stack* after the train-PR count, *0 · 1 stack* with no train (the separator is unconditional — without it the count glued to the train digits as *01 stack*); hover adds *· 1 base tested as a stack*; the chip stays visible with no train while a base is tested as a stack | `TestStageTrackerMergeQueueChipNode` (the four-argument wiring; the count string itself has no test) |
+
+## Contribute page model label (hivecommons/hive#25990)
+
+The Contribute page's fleet card, run history and both Live Activity views
+share one model formatter (`ccModelWithSource` in `contribute_landing.go`,
+mirrored by the Go `modelSourceLabel`). For a LiteLLM or router alias with no
+recorded upstream it used to print the lookup failure in red on every line.
+
+| Case | Before | After | Held by |
+|---|---|---|---|
+| Alias `rits/zai-org/glm-5-3`, proxy refused the lookup | *rits/zai-org/glm-5-3 · real model unknown (their LiteLLM proxy refused the lookup)*, the reason in red | *glm-5-3 · from alias rits/zai-org/glm-5-3*, the note muted; the cause and the contributor's fix in its tooltip | `TestCCModelFromAlias_FeedLine`, `TestModelSourceLabel_AliasDerived` |
+| Alias that is a bare name | *glm-5-3 · real model unknown (…)* | *glm-5-3 · from alias* | same |
+| Alias the proxy spreads over several models | *alias · real model unknown (this alias spreads requests over several models)*, red | unchanged | same, `TestCCModelStatusReasonInRed` |
+| Alias with no final segment (ends in `/`) | *alias · real model unknown (…)* | unchanged | same |
+| Recorded or proxy-resolved upstream | *alias → upstream* / *upstream via LiteLLM* | unchanged | `TestCCModelWithSource_Behaviour` |
+
+"from alias" is a display word. It is never stored as a model source and the
+name beside it is never stored as the resolved model, so rankings and
+admission read the same values as before
+(`TestAliasDerivedNameNeverCountsAsObserved`).
 
 ## Soaking rows (hivecommons/hive#15575)
 
@@ -169,3 +227,34 @@ Left for a follow-up under the same issue: the ⋯ decision consequences and
 | `stageTrackerEventHtml` with auto-collapse on (`tracker-motion.js`) | the row's event line, open for 30 s then tucked into a ⬡-i button | the line itself unchanged; the button adds `aria-label` *Hive note* (2) | `TestStageTrackerNoteTuckNode` |
 | `stageTrackerNoteTitle` | the button's tooltip | the line and its age: *Hive: moved to CI / Review · 2m ago* (≤ line + 3) | same |
 | `stageTrackerNoteTuckSectionHtml` (`tracker-sound.js`) | ⚙ → Hive notes | title (2), hint (≈ 70), *Auto-collapse hive notes (default on)* (5) | `TestStageTrackerNoteTuckWiring` |
+
+## Rows arriving and leaving (hivecommons/hive#25864)
+
+| Builder | Reaches | Words | Held by |
+|---|---|---:|---|
+| `stageTrackerRowSay` with `STAGE_TRACKER_ROW_SAY_NEW` (`tracker-motion.js`) | a visually hidden `.ham-row-say` word on a row that just arrived, removed when its flash ends; screen readers only, nothing visible | *new* (1) | `TestStageTrackerRowMovementWiring`, `stage_tracker_row_movement.test.js` |
+| `stageTrackerRowSay` with `STAGE_TRACKER_ROW_SAY_GONE` | the same hidden word on a row held before it leaves the list | *removed* (1) | same |
+
+## The Simple row view (hivecommons/hive#26567)
+
+The Activity Monitor opens in a **Simple** view (a per-browser choice,
+`hive.tracker.view`; hub default in ⚙ → Rows). A row is one lit chevron with
+at most one short fact, one pill at most, and an age; the Detailed row sits
+behind the history icon's expander. The server settles the row
+(`stageTrackerResolveRow` → the `simple` payload) and the renderer derives
+nothing.
+
+| Builder | Reaches | Words | Held by |
+|---|---|---:|---|
+| Go `stageTrackerResolveRow` → `StageTrackerSimple` (`stage_tracker_consistency.go`; the `simple` payload per row) | every Simple-row word below, via the chevron word, fact, marker and `why` | column name (≤ 3) + at most one fact: *conflicts*, *red*, *passed*, *12/14* (1) | `TestStageTrackerResolveRow`, `TestStageTrackerResolveRowCoversEveryState` |
+| Go `simpleSignOffQuestion` / `simpleOfflineQuestion` (same file) | the `why` behind a needs-decision row whose verdict recorded no question of its own | 7 / 10 | — (the resolver's paths run under `TestStageTrackerResolveRowCoversEveryState`; no test asserts the words) |
+| Go `unparkedIssueApproval` (`stage_tracker_consistency.go`) | the reply and row result when Approve lands on an issue that needs a person but wears no parking label | *go with the recommendation* (4) | rides `handleUnparkedIssueDirection`, covered by `TestRepoItemDecisionDirectionOnUnparkedIssueIsRecorded` for a typed direction; the Approve fallback itself has no test |
+| `stageTrackerSimpleWords` + `STAGE_TRACKER_SIMPLE_COLUMNS` / `STAGE_TRACKER_SIMPLE_WORDS` (`tracker-row-simple.js`) | the lit chevron's word: the column, or the merge-queue word that says more (*Soaking · 4m left*, *Merging*, *Merged*), plus at most one fact | ≤ 5 | `stage_tracker_simple_view.test.js` (*a row that needs nothing…*, *the merge queue may carry one fact…*) |
+| `stageTrackerWorkLine` / `stageTrackerWorkMarkHtml` (`tracker-work-mark.js`) | the hover of the lit PR in progress chevron and of its mark, both views | one line: *Working on it now: sam (clanker), for 1h. Last push 27h ago.* / *No one is working on this. Last push 27h ago.* / *Held by sam (clanker) for 35h with no push.*; *Draft.* leads on a draft nobody works on | `stage_tracker_work_mark.test.js` (*the lit PR in progress chevron names who is on it, or that nobody is*) |
+| `stageTrackerSimpleMarkerHtml` + `STAGE_TRACKER_SIMPLE_MARKERS` / `STAGE_TRACKER_SIMPLE_DECISION_WORD` | the row's only pill and only two buttons, which come and go together: *On hold*, *Blocked* (plain markers, no buttons) / *Needs decision* + *Approve* + *Let hive decide* | 2 + 1 + 3 | same (*Needs decision and its two buttons come together or not at all*) |
+| `stageTrackerSimpleClip` (`STAGE_TRACKER_SIMPLE_WHY_MAX`) | the pill's tooltip: the server's `why`, whitespace-collapsed, leading attribution stripped, clipped at 90 characters | ≤ 90 characters | same (*Needs decision and its two buttons…* asserts the stripped `why` in the tooltip `title`) |
+| `stageTrackerSimpleAge` | the age at the row's end and its tooltip: *3d* + *issue opened 2026-12-20* / *PR first commit …* / *PR opened …* | 1 + ≤ 4 | same (*age: the issue, the first commit, or when the PR was opened*) |
+| `stageTrackerSimpleRows` train header | one line above each run of merge-train members: *Merge train · 12 PRs · front #26031* | ≤ 8 | same (*a merge train is one header line over members with no pill*) |
+| `stageTrackerSimpleToastLine` + `STAGE_TRACKER_SIMPLE_OUTCOMES` | the toast after a button runs: one line *crux#299: approved*, the long text behind a *details* expander, never a status code | ≤ 8 | same (*toasts are one line and never a status code*) |
+| `hamView` / `stageTrackerSimpleSyncToolbar` / `stageTrackerSimpleSettingsHtml` | the toolbar's **Simple** / **Detailed** buttons, the default sort word *Oldest first*, and ⚙ → Rows *Default view* (Simple / Detailed) | 1 each + 2 | the view choice by the same test (*Simple is the default; the browser choice wins over the hub default*); the settings markup itself has no test |
+| `stageTrackerSimpleDetailHtml` | the expander's own words: the `why` and *In this stage for 4m* above the unchanged Detailed row | ≤ why + 5 | same (*everything else is behind the expander*) |

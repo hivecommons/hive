@@ -215,3 +215,11 @@ sinks are tested against local fakes (`net/smtp` test server, httptest).
 - No per-user notification preferences; recipients are operator config,
   not profiles. The dashboard remains the richest surface — these are
   interrupts, not a second dashboard.
+- No mail or push message answers a decision by itself. ntfy carries a `view`
+  button that opens the escalation's link
+  ([#26030](https://github.com/hivecommons/hive/issues/26030), option C).
+  Buttons that approve or deny on tap are not built: they need an inbound
+  endpoint, every topic subscriber could read their credential, and a tap does
+  not identify who made it. Where a paged person acts is documented for
+  operators in
+  [Acting on an escalation](../notifications.md#acting-on-an-escalation).

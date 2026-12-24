@@ -11,6 +11,7 @@ import (
 func stageTrackerHumanGateJS(t *testing.T, html string) string {
 	t.Helper()
 	return strings.Join([]string{
+		jsConstLine(t, html, "STAGE_TRACKER_ASK_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_WORD"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_SETTLING"),
@@ -23,10 +24,18 @@ func stageTrackerHumanGateJS(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_APPROVE_AS_IS"),
 		jsConstBlock(t, html, "STAGE_TRACKER_GATE_POSTS"),
 		jsFunc(t, html, "stageTrackerGateIsPR"),
+		jsFunc(t, html, "stageTrackerGateMergeVerb"),
 		jsFunc(t, html, "stageTrackerHumanGateReasons"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbs"),
 		jsFunc(t, html, "stageTrackerHumanGateStatusText"),
 		jsFunc(t, html, "stageTrackerHumanGateTip"),
+		jsFunc(t, html, "stageTrackerFinisherWhy"),
+		jsFunc(t, html, "stageTrackerNeedsHumanInnerHtml"),
+		jsFunc(t, html, "stageTrackerNeedsHumanOf"),
+		jsFunc(t, html, "stageTrackerNeedsHumanOnlyTip"),
+		jsFunc(t, html, "stageTrackerGateStatusSpan"),
+		jsFunc(t, html, "stageTrackerGateWrapHtml"),
+		jsFunc(t, html, "stageTrackerNeedsHumanOnlyHtml"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbState"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbHtml"),
 		jsFunc(t, html, "stageTrackerHumanGateVisible"),
@@ -43,6 +52,10 @@ func TestStageTrackerHumanGateWiring(t *testing.T) {
 	for _, want := range []string{
 		`function stageTrackerHumanGateReasons(item)`,
 		`function stageTrackerHumanGateHtml(item, shown, nowMs, subRows, opts)`,
+		`function stageTrackerNeedsHumanOf(item)`,
+		`function stageTrackerNeedsHumanOnlyTip(item)`,
+		`function stageTrackerNeedsHumanOnlyHtml(item)`,
+		`function stageTrackerNeedsHumanInnerHtml()`,
 		`function stageTrackerHumanGateSettling(button)`,
 		`function stageTrackerWireHumanGate(el)`,
 		`const STAGE_TRACKER_GATE_WORD = 'Needs human';`,
@@ -71,6 +84,12 @@ func TestStageTrackerHumanGateWiring(t *testing.T) {
 		`.ham-seg.active.ham-sentinel {`,
 		`function stageTrackerHeldWord(`,
 		`function stageTrackerSentinelAsSuffix(`,
+		// The other needs-human renderings the one pill replaced
+		// (operator, 2026-12-21).
+		`ham-finisher-person`,
+		`ham-needs-human-pill`,
+		`function stageTrackerNeedsHumanReveal(`,
+		`' · ' + reasons.map(r => r.key).join(', ')`,
 	} {
 		if strings.Contains(html, gone) {
 			t.Errorf("index.html still carries the chevron-word human gate %q", gone)
@@ -129,11 +148,12 @@ assert.ok(/<li class="ham-seg ham-activity-track active ham-human-gated ham-curr
 assert.ok(!/Needs human|Held ·|Sentinel alert/.test(visible(row)), 'no gate word on any chevron: ' + visible(row));
 assert.strictEqual(gates(row), 1, 'exactly one human-gate control: ' + row);
 assert.strictEqual(reasons(row), 'review sentinel', 'review verdict + sentinel alert stack (the 085 park is the review\'s own question, not a second reason): ' + reasons(row));
-assert.strictEqual(gateWord(row), 'Needs human · review', 'the sentinel word rides the row badge, not the gate');
+assert.strictEqual(gateWord(row), 'Needs human', 'one word, reasons in the data attribute/hover');
+assert.strictEqual(reasons(row), 'review sentinel', 'the why stays discoverable once on the pill');
 assert.ok(gateTip(row).includes(question.replace(/\?/g, '?')) && gateTip(row).includes('touches .github/workflows'), 'the status hover is the question and the rule: ' + gateTip(row));
-assert.deepStrictEqual(verbs(row), ['Approve', 'Request changes…', 'Let hive decide', 'Confirm safe'], 'union of the review and sentinel verb sets, de-duplicated');
-assert.ok(row.includes('data-ham-gate-more') && /<template class="ham-gate-menu-tpl"><div class="ham-menu ham-gate-menu"[^>]*>[\s\S]*?Confirm safe/.test(row), 'the fourth verb waits in the … menu template: ' + row);
-assert.ok(!/ham-gate-menu-tpl[\s\S]*Let hive decide/.test(row), 'the menu holds only the folded verbs, not copies of the inline ones');
+assert.deepStrictEqual(verbs(row), ['Approve', 'Confirm safe', 'Request changes…', 'Let hive decide'], 'union of the review and sentinel verb sets, de-duplicated, in the one order');
+assert.ok(row.includes('data-ham-gate-more') && /<template class="ham-gate-menu-tpl"><div class="ham-menu ham-gate-menu"[^>]*>[\s\S]*?Let hive decide/.test(row), 'the fourth verb waits in the … menu template: ' + row);
+assert.ok(!/ham-gate-menu-tpl[\s\S]*Confirm safe/.test(row), 'the menu holds only the folded verbs, not copies of the inline ones');
 assert.ok(!row.includes('ham-mod-needs-decision') && !row.includes('ham-lead-pill'), 'no needs-decision pill or loose lead buttons beside the gate: ' + row);
 // The operator's #20376 row: the amber pill no longer repeats "sentinel";
 // the item draws one Sentinel pill in the badge position and the gate keeps
@@ -158,7 +178,7 @@ assert.ok(/<li class="ham-seg ham-activity-track active ham-human-gated[^"]*" da
 assert.ok(!/Held|Sentinel alert|Needs human/.test(visible(row)), 'no held word on the Merge queue chevron: ' + visible(row));
 assert.strictEqual(gates(row), 1, row);
 assert.strictEqual(reasons(row), 'sentinel');
-assert.strictEqual(gateWord(row), 'Needs human', 'the sentinel word is the row badge, not the gate');
+assert.strictEqual(gateWord(row), 'Needs human');
 assert.ok(gateTip(row).includes('touches release signing'), 'the hover is the sentinel rule: ' + gateTip(row));
 assert.deepStrictEqual(verbs(row), ['Confirm safe', 'Let hive decide']);
 assert.strictEqual((row.match(/class="ham-badge ham-badge-sentinel/g) || []).length, 1, 'one Sentinel pill stays beside the gate: ' + row);
@@ -168,15 +188,15 @@ assert.ok(/<li class="ham-seg active[^"]*ham-human-gated"/.test(settled), 'the s
 assert.ok(!/Held|Sentinel/.test(visible(settled)), visible(settled));
 assert.strictEqual(gates(settled), 1);
 
-// (c) hive#17451 / PR #17480 "needs decision": the gate offers Decide…
-// (the question pre-filled), Approve as-is and Let hive decide.
+// (c) hive#17451 / PR #17480 "needs decision": the gate offers
+// Approve as-is, Let hive decide and Decide… (the question pre-filled).
 const q17480 = 'Two fixes are possible — pin the runner image or drop the step. Which?';
 const row17480 = { repo: 'hivecommons/hive', number: 17480, kind: 'pr', stage: 85, head: 'd3c1de0', author: 'hive[bot]', author_kind: 'hive', modifiers: ['needs-decision'], caption: 'Needs human decision',
   decision_needed: { question: q17480, asked_by: 'the hive', since: seen, options: [{ action: 'decide:approve', label: 'Approve', enabled: true }, { action: 'decide:delegate', label: 'Let hive decide', enabled: true }] } };
 row = stageTrackerRowHtml(row17480, stages, ctx);
 assert.strictEqual(gates(row), 1, row);
 assert.strictEqual(reasons(row), 'decision');
-assert.deepStrictEqual(verbs(row), ['Decide…', 'Approve as-is', 'Let hive decide']);
+assert.deepStrictEqual(verbs(row), ['Approve as-is', 'Let hive decide', 'Decide…']);
 assert.ok(gateTip(row).includes('Two fixes are possible'), gateTip(row));
 assert.ok(!row.includes('data-ham-gate-more'), 'three verbs need no … on the strip tier');
 assert.strictEqual((row.match(/class="ham-lead-act ham-gate-act[^"]*"/g) || []).length, 3, 'all three verbs are inline');
@@ -188,20 +208,21 @@ const held = Object.assign({}, row17480, { number: 17490, modifiers: ['needs-dec
 row = stageTrackerRowHtml(held, stages, ctx);
 assert.strictEqual(gates(row), 1, row);
 assert.strictEqual(reasons(row), 'decision hold');
-assert.strictEqual(gateWord(row), 'Needs human · decision, hold');
-assert.deepStrictEqual(verbs(row), ['Decide…', 'Approve', 'Let hive decide', 'Release hold'], '"Approve as-is" only when the decision stands alone');
+assert.strictEqual(gateWord(row), 'Needs human');
+assert.deepStrictEqual(verbs(row), ['Approve', 'Release hold', 'Let hive decide', 'Decide…'], '"Approve as-is" only when the decision stands alone');
 assert.ok(gateTip(row).includes('Held by @clubanderson'), 'the hover names the holder: ' + gateTip(row));
 assert.ok(!row.includes('ham-mod-hold">hold</span>'), 'the hold chip is folded into the gate');
 
 // Verb sets per reason are fixed (the maintainer's "consistent way").
 const ids = (keys, item) => stageTrackerHumanGateVerbs(keys.map(key => ({ key, tip: '' })), item).map(v => v.label);
 assert.deepStrictEqual(ids(['review']), ['Approve', 'Request changes…', 'Let hive decide']);
-assert.deepStrictEqual(ids(['decision']), ['Decide…', 'Approve as-is', 'Let hive decide']);
+assert.deepStrictEqual(ids(['decision']), ['Approve as-is', 'Let hive decide', 'Decide…']);
+assert.deepStrictEqual(ids(['merge']), ['Approve and let hive merge', 'Request changes…', 'Let hive decide', 'Decide…'], 'a 090 row uses the same set and order');
 assert.deepStrictEqual(ids(['sentinel']), ['Confirm safe', 'Let hive decide']);
 assert.deepStrictEqual(ids(['hold']), ['Release hold', 'Let hive decide']);
-assert.deepStrictEqual(ids(['review', 'decision', 'sentinel', 'hold']), ['Approve', 'Request changes…', 'Let hive decide', 'Decide…', 'Confirm safe', 'Release hold']);
+assert.deepStrictEqual(ids(['review', 'decision', 'sentinel', 'hold']), ['Approve', 'Confirm safe', 'Release hold', 'Request changes…', 'Let hive decide', 'Decide…']);
 // An issue with no PR has no head to approve or send back.
-assert.deepStrictEqual(ids(['decision'], { kind: 'issue', stage: 45 }), ['Decide…', 'Let hive decide']);
+assert.deepStrictEqual(ids(['decision'], { kind: 'issue', stage: 45 }), ['Let hive decide', 'Decide…']);
 assert.deepStrictEqual(ids(['hold'], { kind: 'issue', stage: 10 }), ['Release hold', 'Let hive decide']);
 
 // hivecommons/hive#23670: a decide:approve the server marks disabled draws
@@ -284,11 +305,11 @@ assert.strictEqual(stageTrackerHumanGateVisible(), 1, 'the fold query matched, s
 assert.ok(seenQueries.includes('(max-width: 1100px)'), 'the fold is asked of the stacked-head breakpoint: ' + seenQueries);
 let row = stageTrackerRowHtml(four, stages, ctx);
 assert.deepStrictEqual(inlineVerbs(row), ['Approve'], 'four verbs: only the first is inline: ' + row);
-assert.deepStrictEqual(menuVerbs(row), ['Request changes…', 'Let hive decide', 'Confirm safe'], 'the other three wait in the template, in pill order');
-assert.ok(row.includes('data-ham-gate-more') && row.includes('title="Request changes… · Let hive decide · Confirm safe"'), 'the … lists what it folds: ' + row);
+assert.deepStrictEqual(menuVerbs(row), ['Confirm safe', 'Request changes…', 'Let hive decide'], 'the other three wait in the template, in pill order');
+assert.ok(row.includes('data-ham-gate-more') && row.includes('title="Confirm safe · Request changes… · Let hive decide"'), 'the … lists what it folds: ' + row);
 row = stageTrackerRowHtml(three, stages, ctx);
-assert.deepStrictEqual(inlineVerbs(row), ['Decide…'], 'three verbs fold too on the stacked head: ' + row);
-assert.deepStrictEqual(menuVerbs(row), ['Approve as-is', 'Let hive decide']);
+assert.deepStrictEqual(inlineVerbs(row), ['Approve as-is'], 'three verbs fold too on the stacked head: ' + row);
+assert.deepStrictEqual(menuVerbs(row), ['Let hive decide', 'Decide…']);
 row = stageTrackerRowHtml(two, stages, ctx);
 assert.deepStrictEqual(inlineVerbs(row), ['Confirm safe']);
 assert.deepStrictEqual(menuVerbs(row), ['Let hive decide'], 'even a two-verb pill keeps one line');
@@ -299,11 +320,11 @@ assert.strictEqual((row.match(/ham-gate-more-wrap/g) || []).length, 1, 'exactly 
 stacked = false;
 assert.strictEqual(stageTrackerHumanGateVisible(), STAGE_TRACKER_GATE_VISIBLE);
 row = stageTrackerRowHtml(three, stages, ctx);
-assert.deepStrictEqual(inlineVerbs(row), ['Decide…', 'Approve as-is', 'Let hive decide']);
+assert.deepStrictEqual(inlineVerbs(row), ['Approve as-is', 'Let hive decide', 'Decide…']);
 assert.ok(!row.includes('data-ham-gate-more') && !row.includes('<template'), 'no … and no template when nothing folds: ' + row);
 row = stageTrackerRowHtml(four, stages, ctx);
-assert.deepStrictEqual(inlineVerbs(row), ['Approve', 'Request changes…', 'Let hive decide']);
-assert.deepStrictEqual(menuVerbs(row), ['Confirm safe']);
+assert.deepStrictEqual(inlineVerbs(row), ['Approve', 'Confirm safe', 'Request changes…']);
+assert.deepStrictEqual(menuVerbs(row), ['Let hive decide']);
 
 // No matchMedia at all (the harness default, and any non-browser caller):
 // the strip tier count, never a throw.

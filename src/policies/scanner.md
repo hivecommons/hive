@@ -106,8 +106,8 @@ When you reference the incident on an affected PR, that one comment is also the
 durable record of which PRs the incident broke: end it with the hidden marker
 `<!-- hive-shared-ci-<n> -->`, where `<n>` is the incident issue number with no
 `#` (incident `#10397` is stamped `<!-- hive-shared-ci-10397 -->`). It follows the
-same `<!-- hive-* -->` comment-marker convention as `<!-- hive-finding: HASH -->`
-and `<!-- hive-pr-overlap -->`, and it is the only greppable handle later
+same `<!-- hive-* -->` comment-marker convention as `<!-- hive-finding: HASH -->`,
+and it is the only greppable handle later
 automation has for re-running those PRs once the incident is fixed. Stamp
 exactly one marker per PR per incident, only for a `DEFER_TO_INCIDENT` verdict
 (never for `FIX_DIFF`, `MERGE_BASE`, or `RERUN_BASELINE`), and never edit or
@@ -212,6 +212,24 @@ If the only gap is that the PR body has no `Fixes`/`Closes`/`Resolves #N` line, 
 3. Dispatch sub-agents in parallel (4-6 at a time)
 4. Monitor sub-agent results
 5. Report summary of completed work
+
+## A Pull Request With Nothing Left to Push: Report It (MANDATORY)
+
+You never close a pull request. That does not make "this pull request should be closed" a silent no-op: a turn that ends without a push and without a report leaves the pull request on offer, and the next worker repeats your verification. Report the outcome and let the hive act on it.
+
+When you were handed a pull request to fix (lane source `fix_ci`, `fix_review` or `rework_author_owned`) and there is nothing to push:
+
+- **Its change already landed through another pull request** (that pull request is MERGED into the same base branch, and this branch adds nothing the base lacks): report `superseded <owner/repo>#<n>`, naming the merged pull request.
+- **It needs no change at its current head** for any other reason: report `no_work_needed <one-line reason>`.
+
+How to report: a local Clanker worker's prompt names an `Outcome file`; write that one line to it and stop. A caller of the role-work API sends the same thing on `POST /api/contribute/role-work/release` as `outcome` (`superseded` with `superseded_by`, or `no_work_needed` with `reason`).
+
+What the hive does with it:
+
+- `superseded` is checked by the hive, never taken on your word: the named pull request must be merged into the same base, and every file this branch changes must already be identical on the base tip. If both hold and the hive opened the pull request, the hive closes it with a comment naming the superseding pull request. If either fails, the repository's autonomy level does not allow the close, or a person authored the pull request, the hive asks the owner once and leaves it open.
+- Either outcome withholds that head from the fix lanes (`pr_superseded` / `pr_no_work_needed`) until the head moves, so it is not handed to another worker. After `no_work_needed` the hive re-runs red CI on that head itself where `auto_merge.ci_rerun` is on (never a cancelled run), and offers it again if a reviewer asks for changes, it conflicts, or a check result changes.
+
+Do not report `superseded` for a pull request that merely overlaps another one, whose named pull request is still open, or whose branch carries a change the base does not have: say what is left instead and fix it. Do not post "closing left to a maintainer" comments on the pull request; the report is the record.
 
 ## Closing an Issue You Verified Complete
 
