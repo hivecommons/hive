@@ -1204,8 +1204,8 @@ session agent sat `dirty` with nobody kicked to fix it. Now:
   `behind` gets update-branch on the spot), the toast reads *Approved — #N
   conflicts with base; hive will rebase it next pass (attempt 1/2)* with a
   **Rebase, then merge as maintainer** button, the response carries
-  `rebase: {attempt, max, …}`, and the row's *Approving…* cue clears as soon
-  as the decision records.
+  `rebase: {attempt, max, …}`, and the row's *Approving…* cue stays
+  until its lit chevron moves.
 - **Rebase, then merge as maintainer** uses the same task: a rebased head that
   is still dirty goes back to *Rebasing* (step `still-conflicting`, the 2 h
   rebase clock restarting) while attempts remain, and settles *failed* with

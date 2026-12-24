@@ -88,6 +88,11 @@
       const nested = (Array.isArray(item.linked_prs) ? item.linked_prs : []).find(lp => lp && Number(lp.number) === n);
       return listed || (nested ? stageTrackerLinkedPRItem(item, nested) : item);
     }
+    // Does this Simple row speak for the item with this key? Then an action on
+    // the item animates the row too.
+    function stageTrackerSimpleSpeaksFor(row, key) {
+      return stageTrackerSimpleOn() && stageTrackerItemKey(stageTrackerSimpleSubject(row, _stageTracker && _stageTracker.items)) === key;
+    }
     // Pure: the resolved state. A payload from a server without it (a cached
     // one, right after an upgrade) reads as Open and asks for nothing.
     function stageTrackerSimpleState(item) {
