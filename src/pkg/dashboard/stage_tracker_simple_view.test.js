@@ -46,6 +46,7 @@ function load(overrides) {
   }, overrides || {});
   ctx.renderStageTracker = () => { ctx.renders++; };
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-work-mark.js'), 'utf8'), ctx);
   vm.runInContext(source, ctx);
   return ctx;
 }

@@ -1,0 +1,1 @@
+- The `mobile-shots` check no longer fails now and then on unrelated pull requests: the screenshot script waits for the page's sign-in lookup to settle before it puts its test rows on the Activity Monitor, so the page cannot redraw over them (#26702).
