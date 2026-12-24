@@ -282,7 +282,7 @@ func decisionPlainReason(base string) string {
 	case stageengineprstage.ContributorLaneReasonNoReviewer:
 		return "no reviewer is configured for this repo"
 	case stageengineprstage.ContributorLaneReasonReviewOff:
-		return "it needs a reviewer verdict and this hive's review swarm is off, so no reviewer will be asked"
+		return "it is waiting for a review that is switched off (it needs a reviewer verdict and this hive dispatches no reviewer); to fix, " + reviewOffConfigFix
 	case stageengineprstage.ContributorLaneReasonReporterTrustHold:
 		return "the hive held it for the trust level of the linked issue's reporter"
 	case stageengineprstage.ContributorLaneReasonNoAppBotLogin, stageengineprstage.AutoMergeReasonNoAppBotLogin:

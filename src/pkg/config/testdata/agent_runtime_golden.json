@@ -891,6 +891,7 @@
     "merge_train": {},
     "branch_updates": {},
     "native_merge_queue": {},
+    "train_pull_request": {},
     "hive_superseding": {},
     "pr_gate": {},
     "pr_overlap": {

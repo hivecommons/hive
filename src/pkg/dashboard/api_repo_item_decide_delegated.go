@@ -1331,6 +1331,25 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 			if in.Kind == delegatedecision.KindIssue {
 				_, err := client.RecordOperatorIssueDecision(ctx, repoFull, number, user, d.Text)
 				switch {
+				case errors.Is(err, ghpkg.ErrIssueNotParked) && delegatedDecisionResolves(d.Verdict) && !d.KeepsPark:
+					// The row asked although no parking label was on the
+					// issue (an issue_churn or partially-addressed hold): the
+					// owner's answer is recorded as a standing direction, so
+					// the holds that only restate older evidence step aside
+					// (hivecommons/hive#26608). A comment alone released
+					// nothing and the row kept asking.
+					var held *ghpkg.DirectionHeldError
+					switch _, derr := client.RecordOperatorIssueDirection(ctx, repoFull, number, user, d.Text); {
+					case errors.As(derr, &held):
+						notes = append(notes, "issue carried no parking label and is on hold (`"+held.Label+"`); comment only")
+					case errors.Is(derr, ghpkg.ErrDirectionIssueClosed):
+						notes = append(notes, "issue is closed; comment only")
+					case derr != nil:
+						return notes, fmt.Errorf("recording direction on un-parked issue: %w", derr)
+					default:
+						notes = append(notes, "issue carried no parking label; direction recorded, `"+ghpkg.HumanAckLabel+"` applied")
+						s.noteDelegatedUnpark(repoFull, number)
+					}
 				case errors.Is(err, ghpkg.ErrIssueNotParked):
 					notes = append(notes, "issue carried no parking label; comment only")
 				case err != nil:

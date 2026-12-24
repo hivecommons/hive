@@ -48,6 +48,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := ValidateHiveDescription(c.Project.Description); err != nil {
 		return err
 	}
+	if err := ValidateSpokeCharter(c.Project.Charter); err != nil {
+		return err
+	}
 	if err := validateWorkflowBindings(c.Project.WorkflowBindings); err != nil {
 		return err
 	}
@@ -369,6 +372,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := c.AutoMerge.MergeTrain.Validate(); err != nil {
+		return err
+	}
+	if err := c.AutoMerge.TrainPullRequest.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.ContributorLane.Validate(); err != nil {
