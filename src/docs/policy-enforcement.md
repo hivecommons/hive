@@ -23,7 +23,7 @@ which of those rules a component of the hive enforces, and which are advice.
 | Do not run `gh issue list` / `gh pr list` | `gh` wrapper, for that command | see the next row |
 | Do not list open issues any other way (`gh api`, `curl`) | no, advice | `read_surface.block_issue_listing` (proxy) |
 | Do not list open pull requests with `gh api` or `curl` | no, advice | none: `hive-baseline-check.sh` needs that read |
-| Do not use `gh search` to find work | no, advice | `read_surface.block_issue_listing` refuses an issue search without search terms |
+| Do not use `gh search` to find work | no, advice | `read_surface.block_issue_listing` refuses an issue search without search terms, unless it is confined to pull requests or closed items |
 | Do not write above your ACMM mode | proxy and wrapper | |
 | Write only through the hive's relays | no, advice | [`write_surface.enforce`](github-write-surface.md#enforcing-the-write-surface) (proxy and wrapper) |
 | Do not reply on, or delete comments from, someone else's PR threads | proxy, the [review-thread gate](github-write-surface.md#review-thread-replies-on-the-hives-own-prs) | `write_surface.enforce` also refuses every other direct comment |
@@ -47,13 +47,16 @@ read_surface:
   change takes effect on the next request.
 - **Refused:** `GET` on the REST issue collections (`/repos/{owner}/{repo}/issues`,
   `/repositories/{id}/issues`, `/orgs/{org}/issues`, `/issues`, `/user/issues`)
-  unless `state=closed`; `GET /search/issues` with nothing but qualifiers; and a
-  GraphQL query that selects an `issues` connection or `search`.
-- **Still works:** one issue by number with its comments, closed issues, pull
-  request listings, and `gh search issues --repo <owner/repo> "<key terms>"`,
-  the duplicate lookup the policies ask for before filing. `gh pr list` with
-  `--search` or `--author` uses GraphQL `search` and is refused; use
-  `gh search prs`, which is not.
+  unless `state=closed`; `GET /search/issues` with nothing but qualifiers, unless
+  they confine it to pull requests (`is:pr`) or closed items (`is:closed`); and
+  any GraphQL query that selects an `issues` connection or `search`, whatever its
+  arguments.
+- **Still works:** one issue by number with its comments, closed issues over REST
+  (`gh api "repos/<owner/repo>/issues?state=closed"`), pull request listings, and
+  `gh search issues --repo <owner/repo> "<key terms>"`, the duplicate lookup the
+  policies ask for before filing. `gh search issues` and `gh search prs` call
+  REST `/search/issues`. `gh issue list` (also with `--state closed`) and
+  `gh pr list` with `--search` or `--author` use GraphQL and are refused.
 - **Do not list the `dedupe` lane.** Its job is to enumerate every open issue.
 
 A refused request gets a `403` with the code `issue_listing` and counts as a
@@ -63,6 +66,10 @@ proxy violation. If the proxy cannot evaluate the setting, a listing is refused.
 
 - An agent that searches for a very common word still gets a broad result. The
   rule stops enumeration; it does not judge intent.
+- Repository-wide activity reads: `GET /repos/{owner}/{repo}/events`,
+  `/repos/{owner}/{repo}/issues/events` and `/repos/{owner}/{repo}/issues/comments`
+  stay open, and an agent can collect the numbers of recently active issues from
+  them.
 - Traffic that does not reach the GitHub proxy's inspection: a sandbox with
   forced egress off, the public `github.com` web pages, and sandboxed Jobs,
   whose reads go through the

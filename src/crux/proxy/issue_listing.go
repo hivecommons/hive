@@ -35,7 +35,7 @@ var (
 )
 
 // issueListingReason is the agent-facing directive for a refused listing.
-const issueListingReason = "issue listing is refused for this lane (read_surface.block_issue_listing): the kick message is the work list. Do NOT retry through another client. Reads that still work: `gh issue view <n>`, closed issues, and `gh search issues --repo <owner/repo> \"<key terms>\"` to check for a duplicate."
+const issueListingReason = "issue listing is refused for this lane (read_surface.block_issue_listing): the kick message is the work list. Do NOT retry through another client. Reads that still work: `gh issue view <n>`, closed issues with `gh api \"repos/<owner/repo>/issues?state=closed\"`, and `gh search issues --repo <owner/repo> \"<key terms>\"` to check for a duplicate."
 
 // issueListingUnknownReason answers a listing when the predicate failed. It
 // does not claim an operator setting the proxy could not read.

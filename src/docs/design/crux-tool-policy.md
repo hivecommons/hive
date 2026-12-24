@@ -62,6 +62,10 @@ The only place the order of these gates is written down is the body of
 | write budget, as a 429 | `p.githubBudgetRefusal`, line ~1598 | (429, not 403) |
 | credential injection, then forward | `rewriteGitHubAuth` / `injectLinearCredential`, line ~1622 | |
 
+Added after that commit (#26696): the opt-in issue-listing gate,
+`issueListingRefusal` in `issue_listing.go`, deny code `issue_listing`. It runs
+right after the write-surface check, for REST and for GraphQL.
+
 Three facts follow, and the decisions below rest on them:
 
 1. **A forge is keyed on its wire shape, so a second forge means
