@@ -196,6 +196,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// ADR-0027 phase P4 (#21096): read-only wire-versus-transcript
 	// reconciliation report. 404s when the wire ledger knob is off.
 	s.mux.HandleFunc("GET /api/cost/reconcile", s.handleCostReconcile)
+	s.mux.HandleFunc("GET /api/cost/source-diff", s.handleCostSourceDiff)
 	s.mux.HandleFunc("GET /api/repo-activity", s.handleRepoActivity)
 	s.mux.HandleFunc("GET /api/repo-cost", s.handleRepoCost)
 	// #12128: per-issue/PR/head-SHA launch attribution over the same collector.
