@@ -187,7 +187,7 @@ func (s Stall) Since() time.Time {
 // A kick lists up to governor.kick_limits.max_issues issues, and the agent
 // starts on at most a few of them, so a listing is not a claim: it posts no
 // GitHub comment and is not an Attempt. It holds the issue back from other
-// agents and relay contributors until the kick ends or DefaultListedTTL
+// agents' kicks, not from workers, until the kick ends or DefaultListedTTL
 // elapses. The agent's first start signal on the issue (a comment, a label
 // or claim request, a pull-request request) can become a real claim within
 // the agent claim TTL after the kick.
@@ -197,7 +197,7 @@ type Listing struct {
 	Holder string `json:"holder"`
 	// ListedAt is when the kick was delivered.
 	ListedAt time.Time `json:"listed_at"`
-	// ExpiresAt is when the hold on other workers lapses.
+	// ExpiresAt is when other agents' kicks may name the issue again.
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
@@ -386,6 +386,9 @@ func (p Policy) ttlFor(k Kind, requested time.Duration) time.Duration {
 type Ledger struct {
 	mu     sync.Mutex
 	claims map[string]Claim
+	// handedBack holds the last person's claim an owner ended by hand per issue
+	// key (handed_back.go).
+	handedBack map[string]HandedBack
 	// attempts holds every agent claim per issue key, oldest first, pruned
 	// after AttemptRetention.
 	attempts map[string][]Attempt
@@ -425,6 +428,7 @@ func New(path string, policy Policy, hooks Hooks) (*Ledger, error) {
 		listed:     map[string]Listing{},
 		endedKicks: map[string][]kickTurn{},
 		trail:      map[string][]TrailEntry{},
+		handedBack: map[string]HandedBack{},
 		path:       path,
 		policy:     policy,
 		hooks:      hooks,
@@ -1036,16 +1040,31 @@ func (l *Ledger) LookupKey(key string) (Claim, bool) {
 	return c, true
 }
 
-// Hold identifies a live claim or kick listing. A listing has an expiry and
-// an agent name in Holder, with an empty claim Kind.
+// Hold identifies a live claim.
 type Hold struct {
-	Kind             Kind
-	Holder           string
-	ListingExpiresAt time.Time
+	Kind   Kind
+	Holder string
 }
 
-// Holds returns a snapshot of the claims and listings that exclude other
-// workers. An empty exceptHolderID excludes no holder.
+// LastRenewed is when c was taken or last renewed, for a claim that runs on its
+// kind's own TTL. A hive agent's claim is renewed only by a sign of work on the
+// issue, so for one this is when that work was last seen.
+func (l *Ledger) LastRenewed(c Claim) time.Time {
+	if l == nil {
+		return c.ClaimedAt
+	}
+	at := c.ExpiresAt.Add(-l.policy.ttlFor(c.Kind, 0))
+	if at.Before(c.ClaimedAt) {
+		return c.ClaimedAt
+	}
+	return at
+}
+
+// Holds returns a snapshot of the claims that exclude other workers. An empty
+// exceptHolderID excludes no holder. A kick listing is not one: the agent it
+// names starts on few of the issues, and keeping the rest from every other
+// worker left them idle for half an hour per kick (hivecommons/hive#26654). The
+// agent's first start signal takes the claim that does hold.
 func (l *Ledger) Holds(exceptHolderID string) map[string]Hold {
 	if l == nil {
 		return nil
@@ -1060,16 +1079,10 @@ func (l *Ledger) Holds(exceptHolderID string) map[string]Hold {
 		}
 		out[k] = Hold{Kind: c.Kind, Holder: c.Holder}
 	}
-	for k, li := range l.listed {
-		if li.Expired(now) || (exceptHolderID != "" && li.Holder == exceptHolderID) {
-			continue
-		}
-		out[k] = Hold{Holder: li.Holder, ListingExpiresAt: li.ExpiresAt}
-	}
 	return out
 }
 
-// HeldKeys returns the keys of every live claim or listing held by someone
+// HeldKeys returns the keys of every live claim held by someone
 // other than exceptHolderID (empty matches nothing).
 func (l *Ledger) HeldKeys(exceptHolderID string) map[string]bool {
 	holds := l.Holds(exceptHolderID)
@@ -1535,6 +1548,8 @@ type persisted struct {
 	Listed []Listing `json:"listed,omitempty"`
 	// Trail carries the per-issue actor trail (trail.go).
 	Trail map[string][]TrailEntry `json:"trail,omitempty"`
+	// HandedBack carries the person's claims an owner ended by hand.
+	HandedBack map[string]HandedBack `json:"handed_back,omitempty"`
 }
 
 const persistVersion = 1
@@ -1585,6 +1600,9 @@ func (l *Ledger) load() error {
 			}
 		}
 	}
+	for k, h := range p.HandedBack {
+		l.handedBack[k] = h
+	}
 	return nil
 }
 
@@ -1612,6 +1630,9 @@ func (l *Ledger) saveLocked() error {
 	sort.Slice(p.Listed, func(i, j int) bool { return p.Listed[i].Key() < p.Listed[j].Key() })
 	if len(l.trail) > 0 {
 		p.Trail = l.trail
+	}
+	if len(l.handedBack) > 0 {
+		p.HandedBack = l.handedBack
 	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {

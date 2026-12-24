@@ -276,6 +276,9 @@ type clankerRoleWorkItem struct {
 	// order offers it after rework with a defect of its own
 	// (contribute.rework_base_only_last).
 	BaseOnly bool `json:"base_only,omitempty"`
+	// RebaseOnly marks a pull request that waits on a decision and is offered
+	// for its conflict alone; the title starts with the ask.
+	RebaseOnly bool `json:"rebase_only,omitempty"`
 	// residentFixer marks a row whose claimed_by is the hive's resident
 	// fixer (markResidentFixerHolders), so a relay's idle answer can name
 	// that reason apart from another worker's claim. Never serialised.
@@ -2130,7 +2133,7 @@ func (s *Server) clankerIssueLaneItems(role string) ([]clankerRoleWorkItem, []cl
 // partially_addressed) rather than the ladder's gate codes (workflow_blocked,
 // human_only, umbrella), so a standing-label row reads the same whichever
 // band it is in. The claim path applies the same check
-// (standingLabelReason in issueLaneClaimAdmission), so listing and claim
+// (admissionLadder.issueOffer), so listing and claim
 // agree.
 func (s *Server) classifyIssueLaneCandidate(
 	role string,
@@ -2154,17 +2157,7 @@ func (s *Server) classifyIssueLaneCandidate(
 		return nil, &w
 	}
 	seen[dedupeKey] = true
-	if repoRefusal != nil {
-		// The whole repository is withheld (disabled, unsupported forge, mint
-		// cooldown, archived, CI pressure): every issue in it says so.
-		w := clankerWithheldRow(ladder.withholdRefusal(repo, issue, ref, repoRefusal))
-		return nil, &w
-	}
-	if reason, ok := standingLabelReason(issue, hub.standingDirectionAt(repo.Full, ref.Number)); ok {
-		w := clankerWithheldRow(newWithheldItem(cand, reason))
-		return nil, &w
-	}
-	res := ladder.classifyIssue(repo, issue, ref)
+	res := ladder.issueOffer(repo, issue, ref, repoRefusal)
 	if res.heldItem != nil {
 		w := clankerWithheldRow(newWithheldItem(cand, filterOperatorHold))
 		return nil, &w
@@ -3071,6 +3064,14 @@ func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Reque
 	if s.releaseGoneClaimOnRenew(r.Context(), claims, role, repo, req.Number, holder) {
 		writeClaimResult(w, clankerLaneStatusItemGone, clankerLaneClaim{}, nil, map[string]any{
 			"role": role, "repo": repo, "number": req.Number,
+		})
+		return
+	}
+	// A renewal needs a sign of work on the issue, not only a live worker.
+	if s.releaseQuietLaneClaim(claims, role, repo, req.Number, holder) {
+		writeClaimResult(w, "not_held", clankerLaneClaim{}, nil, map[string]any{
+			"role": role, "repo": repo, "number": req.Number,
+			"reason": "this claim showed no comment, commit or pull request on the issue for " + s.contributeHub.claimNoEvidenceWindow().String() + ", so it was released to the next worker",
 		})
 		return
 	}

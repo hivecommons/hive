@@ -138,6 +138,23 @@ func (lc *admissionLadder) classifyCandidate(repo FrontendRepo, issue map[string
 	return lc.classifyIssue(repo, issue, ref)
 }
 
+// issueOffer is the one answer to "is this issue on offer to a worker?" for the
+// issue lane, its claim and the board's row, so a row never reads Actionable
+// while the lane withholds it for a reason the row does not know. The standing
+// labels run before the ladder: the lane names them by the label a person sees.
+func (lc *admissionLadder) issueOffer(repo FrontendRepo, issue map[string]any, ref worksource.Ref, refusal *repoOfferRefusal) admissionOutcome {
+	if refusal == nil {
+		refusal = lc.repoRefusal(repo)
+	}
+	if refusal == nil {
+		if reason, ok := standingLabelReason(issue, lc.hub.standingDirectionAt(repo.Full, ref.Number)); ok {
+			w := newWithheldItem(withheldCandidateFrom(repo.Full, ref, issue), reason)
+			return admissionOutcome{withheld: &w}
+		}
+	}
+	return lc.classifyCandidate(repo, issue, ref, refusal)
+}
+
 // withholdRefusal projects one repository-level refusal onto a candidate row.
 // It is the single definition of that projection, so the three surfaces (and
 // any future one) cannot disagree about how a refused repository is worded.

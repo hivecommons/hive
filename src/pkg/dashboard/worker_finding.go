@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -185,14 +186,24 @@ func (h *ContributeWSHub) simpleIssueFinding(itemKey string, now time.Time) (noW
 	if !ok || rec.WrongBase || rec.AwaitsNextRun {
 		return noWorkVerdictRecord{}, false
 	}
-	if now.Sub(rec.RecordedAt) >= max(rec.suppressWindow(), quarantineCooldownHours*time.Hour) {
-		return noWorkVerdictRecord{}, false
-	}
 	return rec, !rec.RecordedAt.Before(h.simpleDecidedAtKey(itemKey))
+}
+
+// verdictLapsed reports that a verdict's own window is over. In simple mode a
+// conclusion the owner is asked about has no window: it stands until a decision,
+// so an issue nobody decided on does not go back to workers after a week.
+func (h *ContributeWSHub) verdictLapsed(rec noWorkVerdictRecord, now time.Time) bool {
+	if h.simpleWorkflow() && !rec.WrongBase && !rec.AwaitsNextRun {
+		return false
+	}
+	return now.Sub(rec.RecordedAt) >= rec.suppressWindow()
 }
 
 // issueFinding is the plain sentence the owner reads for rec.
 func (rec noWorkVerdictRecord) issueFinding() string {
+	if rec.Unmoved {
+		return rec.Reason
+	}
 	note := workerFindingText(rec.Reason)
 	switch {
 	case rec.Blocked:
@@ -287,6 +298,30 @@ func (s *Server) simpleSettlePRFinding(it StageTrackerItem, labelled bool, now t
 	return rec, standing
 }
 
+// simpleIssueUnmovedFinding says how many workers left an issue without a pull
+// request, with the last one's own words when the hive has them.
+func (h *ContributeWSHub) simpleIssueUnmovedFinding(itemKey string) string {
+	h.completedMu.Lock()
+	last := workerFindingText(h.idleCompletions[itemKey].Reason)
+	h.completedMu.Unlock()
+	text := fmt.Sprintf("%d workers in a row left this without a pull request.", config.SimpleWorkflowMaxIssueTurns)
+	if last != "" {
+		text += " The last one said: " + last + "."
+	}
+	return text + " Say what to do next, or close it?"
+}
+
+// simpleKeepUnmoved keeps that sentence for the row while the owner is asked.
+func (h *ContributeWSHub) simpleKeepUnmoved(itemKey, finding string, now time.Time) {
+	h.completedMu.Lock()
+	if h.noWorkVerdicts != nil {
+		h.noWorkVerdicts[itemKey] = noWorkVerdictRecord{RecordedAt: now, SuppressHours: releasedClaimRetention.Hours() * 7, Reason: finding, NeedsDecision: true, Unmoved: true, ParkedAt: now}
+	}
+	h.completedMu.Unlock()
+	h.saveNoWorkVerdicts()
+	h.simpleForgetCounts(itemKey)
+}
+
 // issueVerifiedDone reports an issue whose row already asks to close it on
 // evidence the hive checked itself.
 func issueVerifiedDone(it StageTrackerItem) bool {
@@ -310,7 +345,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		finding, done := "", false
 		switch it.Kind {
 		case "pr":
-			if v := s.simpleReworkLaneVerdict(*it, claims); v.withheldReason == completionVerdictNeedsDecision && s.simpleReworkUnheld(*it) {
+			if v := s.simpleReworkLaneVerdict(*it, claims); v.withheldReason == completionVerdictNeedsDecision && !v.rebaseOnly && s.simpleReworkUnheld(*it) {
 				finding = v.detail
 			}
 		case "issue":
@@ -402,7 +437,7 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number(), !s.simpleReworkUnheld(it), issueVerifiedDone(it):
 		return "", false
 	case !found:
-		return simpleUnmovedFinding("pull request"), true
+		return h.simpleIssueUnmovedFinding(itemKey), true
 	case !rec.ParkedAt.IsZero(), now.Sub(rec.RecordedAt) < verdictSettleTimeout:
 		// Already asked, or the hive is still checking the evidence and may
 		// close the issue itself.

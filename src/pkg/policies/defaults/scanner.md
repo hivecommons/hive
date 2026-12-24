@@ -223,6 +223,8 @@ When you were handed a pull request to fix (lane source `fix_ci`, `fix_review` o
 - **It needs no change at its current head** for any other reason: report `no_work_needed <one-line reason>`.
 - **It still needs a push, and you may not push to its branch**: report `not_writable <what is owed>`.
 
+A pull request whose title starts with `Rebase only:` waits on a person's decision. Merge its base in, resolve the conflicts and push; change nothing else, and leave its labels and its question alone.
+
 Before you report `superseded`, check every commit of the branch against the base tip. A merge message that lists a commit is not proof.
 
 An issue you can do nothing on is reported the same way: `no_work_needed <why, naming the merged pull request>` when nothing is left, or `blocked <why>` when the next step is a person's or is outside the repository.

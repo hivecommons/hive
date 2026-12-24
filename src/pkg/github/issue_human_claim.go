@@ -366,6 +366,9 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		} else if strings.EqualFold(ev.actor, holder) {
 			continue
 		}
+		if filingAssignment(issue, login, ev) {
+			continue
+		}
 		ok, err := c.isMaintainerLogin(ctx, owner, name, ev.actor)
 		if err != nil {
 			return HumanClaim{}, err
@@ -391,6 +394,21 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaComment, who), At: at, Forge: true}, nil
 	}
 	return HumanClaim{}, nil
+}
+
+// filingAssignmentWindow is how soon after filing an author's assignment of
+// themself is part of the filing. An agent that files under a person's login
+// assigns the issue seconds to three minutes later.
+const filingAssignmentWindow = 10 * time.Minute
+
+// filingAssignment reports an author who assigned the issue to themself while
+// filing it. That says whose issue it is, not that they started: such issues sat
+// Claimed for ten hours with nobody on them (hivecommons/hive#26482, #26501,
+// #26502). A later assignment, a `/claim` comment or a hand-applied
+// `hive/claimed-by-human` still claims it.
+func filingAssignment(issue *gh.Issue, login string, ev claimEvent) bool {
+	author, filed := issue.GetUser().GetLogin(), issue.GetCreatedAt().Time
+	return strings.EqualFold(login, author) && strings.EqualFold(ev.actor, author) && !filed.IsZero() && !ev.at.IsZero() && ev.at.Sub(filed) <= filingAssignmentWindow
 }
 
 // claimEvent is who made a timeline claim event and when.

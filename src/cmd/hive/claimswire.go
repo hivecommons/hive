@@ -331,7 +331,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			if _, ok := claims.ParseHumanClaimReason(human.Reason); !ok {
 				return "", nil
 			}
-			if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) {
+			if handedBackForgeClaim(ledger, req.Repo, req.Issue, human) || ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) {
 				return "", nil
 			}
 			recordForgeHumanClaim(ledger, req.Repo, req.Issue, human)
@@ -349,7 +349,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		if herr != nil {
 			return "", nil
 		}
-		if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) {
+		if handedBackForgeClaim(ledger, req.Repo, req.Issue, human) || ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) {
 			return "", nil
 		}
 		if !held {
@@ -406,6 +406,14 @@ func ownerUnclaimedForgeClaim(ctx context.Context, gh *github.Client, cfg *confi
 	}
 	slog.Debug("[claims] owner /unclaim comment ended a forge claim", "repo", repo, "issue", issue, "reason", human.Reason, "by", owner)
 	return true
+}
+
+// handedBackForgeClaim reports a person's forge claim that was already released
+// by hand from the dashboard: the assignment it is read from is still there, and
+// must not claim the issue again (hivecommons/hive#26654).
+func handedBackForgeClaim(ledger *claims.Ledger, repo string, issue int, human github.HumanClaim) bool {
+	login, ok := claims.ParseHumanClaimReason(human.Reason)
+	return ok && human.Forge && ledger.HandedBackSince(repo, issue, login, human.At)
 }
 
 // recordForgeHumanClaim registers a person's forge claim signal the claim gate
@@ -827,8 +835,8 @@ func composeInflight(lookups ...scheduler.InflightLookup) scheduler.InflightLook
 // attempt: a kick names up to governor.kick_limits.max_issues issues and the
 // agent starts on few of them, so claiming the whole list put a 🔒 comment on
 // every listed issue every agent TTL and made the escalation gate count
-// issues nobody started. The listing holds the issue back from other agents
-// and relay contributors while the kick is live; the agent's first start
+// issues nobody started. The listing keeps the issue out of other agents'
+// kicks while this one is live, but on offer to workers; the agent's first start
 // signal on it (recordAgentStart) records the real claim.
 //
 // Kick refs carry github.Issue.Repo, which is the bare project.repos entry on

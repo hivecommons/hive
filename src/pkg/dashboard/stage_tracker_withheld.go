@@ -102,11 +102,8 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 		}
 		refusal := ladder.repoRefusal(repo)
 		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
-			// classifyCandidate applies the repository-level refusal first
-			// (the whole repository is withheld; every issue says so) and
-			// then the per-issue ladder, so the board reads the same
-			// classification as the queue and the lane.
-			res := ladder.classifyCandidate(repo, issue, ref, refusal)
+			// The same answer the lane's listing and claim read.
+			res := ladder.issueOffer(repo, issue, ref, refusal)
 			if res.withheld == nil {
 				return
 			}
@@ -139,7 +136,7 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 		// A dependency refusal is the convergence surface's own vocabulary —
 		// its caption already names the blockers — so it is left to it.
 		if it.Hold != nil || it.NeedsHuman || it.OnHold || it.Bucket != "" || it.Advisory != nil ||
-			isConvergenceWithheldReason(w.Reason) {
+			isConvergenceWithheldReason(w.Reason) || w.Reason == withheldReasonBlocked {
 			continue
 		}
 		it.Withheld = &StageTrackerWithheld{

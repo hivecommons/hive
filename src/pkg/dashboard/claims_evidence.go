@@ -24,17 +24,22 @@ import (
 //
 // This file is that bound. A KindContributor claim whose holder's own
 // connection is working the item is released once it has outlived
-// governor.claims.no_evidence_release_s (default 2h; negative turns the rule
+// governor.claims.no_evidence_release_s (default 30m; negative turns the rule
 // off) with no sign of work on the item behind it:
 //
 //   - the claim carries pull-request evidence (PRStarted, or a PR hold), or
 //   - the duplicate-PR ledger records an OPEN pull request by the holder that
 //     covers the issue (the same read releaseClaimForLeaseRevision and the
-//     rework rule make; no forge call).
+//     rework rule make; no forge call), or
+//   - the issue's own timeline shows the holder's work inside the window
+//     (claims_work_seen.go).
+//
+// A worker that has sent no progress for its task for
+// config.ClaimNoHeartbeatRelease is released under the same rule, sooner.
 //
 // The clock runs from the claim's ClaimedAt, which a renewal does not move, so
 // progress pings cannot reset it — that is the point: pinging is presence, not
-// progress. Evidence lifts the rule for good (PRStarted never clears, and an
+// progress. A pull request lifts the rule for good (PRStarted never clears, and an
 // open covering PR converts the claim to a PR-held hold on release anyway).
 //
 // What the release does, mirroring the wedged-task backstop
@@ -79,15 +84,21 @@ func (h *ContributeWSHub) claimNoEvidenceWindow() time.Duration {
 	return h.server.deps.Config.Governor.Claims.EffectiveNoEvidenceRelease()
 }
 
+// personClaimWindow is the same window for a person's claim, which the hive
+// never ends: past it the row asks (stage_tracker_next_step.go).
+func (s *Server) personClaimWindow() time.Duration {
+	if s == nil {
+		return 0
+	}
+	return s.contributeHub.claimNoEvidenceWindow()
+}
+
 // claimWorkEvidence reports whether the claim carries a sign of work on its
 // item that the hub can read without a forge call: pull-request evidence
 // recorded on the claim itself (an agent start marker naming a branch or pull
 // request, or a PR hold), or an open pull request by the holder that the
-// duplicate-PR ledger records as covering the issue. A branch pushed moments
-// ago or a comment posted with the relay's own scoped token are forge-side and
-// reach this ledger only as the pull request does; the window is deliberately
-// generous (hours, not minutes) so the gap between "pushed" and "visible here"
-// cannot release a working holder's claim.
+// duplicate-PR ledger records as covering the issue. What only the forge knows
+// (a comment, a referencing commit) is claimForgeWork's, asked once these fail.
 func (h *ContributeWSHub) claimWorkEvidence(c claims.Claim) bool {
 	if c.PRStarted || c.PRNumber > 0 {
 		return true
@@ -103,6 +114,8 @@ func (h *ContributeWSHub) claimWorkEvidence(c claims.Claim) bool {
 type evidencelessTarget struct {
 	conn *ContributorConnection
 	task WSTaskAssign
+	// heard is the last progress the worker sent for the task.
+	heard time.Time
 }
 
 // connectionsWorkingClaimItem returns the claim holder's own live connections
@@ -128,7 +141,7 @@ func (h *ContributeWSHub) connectionsWorkingClaimItem(c claims.Claim, now time.T
 				conn.mu.Unlock()
 				return nil, true
 			}
-			targets = append(targets, evidencelessTarget{conn: conn, task: *conn.currentTask})
+			targets = append(targets, evidencelessTarget{conn: conn, task: *conn.currentTask, heard: conn.lastLeaseRenew})
 		}
 		for _, slot := range conn.parked {
 			if slot != nil && slot.task.identityKey() == key {
@@ -161,13 +174,11 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 	}
 	released := 0
 	for _, c := range ledger.List() {
-		if c.Kind != claims.KindContributor || c.HolderID == "" || c.PRNumber != 0 {
+		if c.Kind == claims.KindAgent && h.releaseQuietAgentClaim(ledger, c, window, now) {
+			released++
 			continue
 		}
-		// The clock runs from ClaimedAt, which a renewal does not move, so a
-		// claim kept alive by pings cannot reset it. A claim younger than the
-		// window is a working holder's ordinary quiet stretch.
-		if now.Sub(c.ClaimedAt) < window {
+		if c.Kind != claims.KindContributor || c.HolderID == "" || c.PRNumber != 0 {
 			continue
 		}
 		// Only a claim its holder is demonstrably on falls under this rule:
@@ -176,7 +187,15 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		if parked || len(targets) == 0 {
 			continue
 		}
-		if h.claimWorkEvidence(c) {
+		// The clock runs from ClaimedAt, which a renewal does not move, so a
+		// claim kept alive by pings cannot reset it. A claim younger than the
+		// window is a working holder's ordinary quiet stretch, unless the
+		// worker stopped reporting on the task altogether.
+		silent := claimWorkerSilent(targets, now)
+		if now.Sub(c.ClaimedAt) < window && !silent {
+			continue
+		}
+		if h.claimWorkEvidence(c) || h.claimForgeWork(c, window, now) {
 			continue
 		}
 		// Re-check the exact revision immediately before releasing: a renewal
@@ -203,6 +222,7 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		// other contributor may take it at once.
 		h.bookReleaseCooldownKey(key)
 		h.bookReclaimCooldownAt(c.HolderID, key, now)
+		h.simpleBookVanishedTurn(key, now)
 		for _, tgt := range targets {
 			// Clear the task slot and bump the assignment generation under
 			// the connection lock, so the worker is fenced off the item even

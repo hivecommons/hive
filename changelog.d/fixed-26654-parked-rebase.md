@@ -1,0 +1,1 @@
+- In the simple workflow a pull request that waits on a decision and conflicts with its base is now offered to workers for that conflict alone, when the hive or an owner opened it. The question stays until somebody answers it (#26654).

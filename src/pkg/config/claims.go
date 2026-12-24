@@ -149,15 +149,18 @@ const DefaultContributorGrace = 15 * time.Minute
 // while still never touching a holder that is merely reconnecting.
 const DefaultClaimLivenessGrace = 5 * time.Minute
 
-// DefaultClaimNoEvidenceRelease is the no_evidence_release_s default: two
-// hours. It is deliberately far longer than any legitimate quiet stretch at
-// the START of a task (reading the repository, planning) and than the
-// 30-minute lease window itself: the rule exists for the claim that is kept
-// alive by presence alone across many task lifetimes, not for a worker that
-// has not pushed yet. An operator whose relays legitimately run longer
-// before their first push raises it; the evidence (a pull request) lifts the
-// rule entirely.
-const DefaultClaimNoEvidenceRelease = 2 * time.Hour
+// DefaultClaimNoEvidenceRelease is the no_evidence_release_s default: thirty
+// minutes. Claimed is a short state: a claim means a worker is on the issue now,
+// and with many workers waiting an issue is better offered to the next one than
+// kept for one that shows nothing. A pull request, a referencing commit or a
+// comment by the holder counts as work and starts the window over. An operator
+// whose workers need longer before the first of those raises it.
+const DefaultClaimNoEvidenceRelease = 30 * time.Minute
+
+// ClaimNoHeartbeatRelease ends a claim sooner when the worker's session is
+// connected but has sent no progress for the task: a relay reports every two
+// minutes, so this is several missed reports in a row.
+const ClaimNoHeartbeatRelease = 15 * time.Minute
 
 // EffectiveNoEvidenceRelease returns no_evidence_release_s with the default
 // applied; 0 means the rule is off.
