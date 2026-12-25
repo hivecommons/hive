@@ -702,14 +702,15 @@ inside the task container, so model-written code in the task cannot read the
 broker's files.
 
 What is missing before `just contribute-hive` can offer this as a mode is
-not the network: it is that the **relay is not brokered**. The broker has to
-hold the relay's websocket end to end (the registration token travels in a
-message body and the task token arrives in-band), which is the open relay
-work tracked in [#26330](https://github.com/hivecommons/hive/issues/26330) (the scanner worker is
-[#26329](https://github.com/hivecommons/hive/issues/26329)). Until that lands, a laptop
-layout would have a task container with no broker to talk to, so none is
-wired into the recipe; the evaluation and the pattern above are the design
-it will use.
+not the network, and no longer the relay: the brokered relay
+([above](#the-brokered-relay), [#26330](https://github.com/hivecommons/hive/issues/26330))
+already keeps the websocket — the registration token travels in a message
+body and the task token arrives in-band — and every credential on the
+trusted side. What is missing is only the laptop wiring: the generator
+emits Kubernetes manifests (`just contribute-k8s-brokered-relay`), and no
+recipe yet arranges the two containers, the internal network and the
+loopback task declaration for docker or podman. The evaluation and the
+pattern above are the design that wiring will use.
 
 ## Tests
 
