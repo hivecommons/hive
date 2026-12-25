@@ -1,0 +1,1 @@
+- In the simple workflow, the hive no longer asks a person about an issue "left without a pull request" while a pull request for it is open, which also kept that pull request from merging ([#26843](https://github.com/hivecommons/hive/issues/26843)).

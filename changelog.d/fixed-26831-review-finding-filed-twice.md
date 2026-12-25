@@ -1,1 +1,0 @@
-- A review finding that is already open under other words is added to that issue again instead of being filed a second time: the hive now checks every open finding of the same perspective, not only the oldest one, so two contributors are not given the same fix (#26831).
