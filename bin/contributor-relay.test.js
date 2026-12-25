@@ -28338,6 +28338,31 @@ test('remote-task mode: a long streaming-backend task is not misclassified as a 
   }
 });
 
+test('remote-task mode: a startup-deadline kill reported by the task pod is an environment failure', async () => {
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'codex', mode: 'headless', env: remoteSplitEnv(broker.url) });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    const { hub, sent } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-start', task_gen: 1, kind: 'issue',
+      repo: 'org/repo', number: 16, title: 'silent start', prompt: 'fix the thing', github_token: 'ghs_testremotestart' }), hub);
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    assert.strictEqual((await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' })).status, 200);
+    const result = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-start', task_gen: 1, code: null, signal: 'SIGKILL', timed_out: true, startup_timed_out: true, output: '',
+    });
+    assert.strictEqual(result.status, 200);
+    const failed = await splitWaitFor(() => sent.find(m => m.type === 'task_failed' && m.task_id === 'rm-start'), 'the task failure');
+    assert.ok(/printed no output/.test(failed.reason), failed.reason);
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.notStrictEqual(failed.failure_reason, 'idle_timeout');
+  } finally {
+    console.log = log; console.error = err;
+    teardown(relay); await broker.close();
+  }
+});
+
 test('remote-task mode: the backstop covers the task pod\'s preparation before its own deadline starts', () => {
   // After claim the pod may clone for up to CLONE_TIMEOUT_MS and install the
   // repo toolchain for up to TOOLCHAIN_TIMEOUT_MS (10min + 10min,
@@ -28457,9 +28482,13 @@ test('remote-task mode: SIGTERM waits for the scope-clearing DELETE to reach the
     // The exit must not beat the DELETE: the clearing is in flight when the
     // synchronous shutdown returns, so the process may not be gone yet.
     assert.deepStrictEqual(exits, [], 'the exit must wait for the scope-clearing DELETE to reach the broker');
+    // A second Ctrl-C must not beat it either.
+    relay.handleShutdownSignal('SIGINT');
+    assert.deepStrictEqual(exits, [], 'a repeated signal must not drop the queued DELETE');
     await splitWaitFor(() => broker.seen.some(s => s.method === 'DELETE' && s.path === '/internal/task'), 'the scope clearing');
-    await splitWaitFor(() => exits.length === 1, 'the exit after the clearing');
-    assert.deepStrictEqual(exits, [0]);
+    // The real process.exit ends at the first call; the stub records both.
+    await splitWaitFor(() => exits.length === 2, 'the exit after the clearing');
+    assert.deepStrictEqual(exits, [0, 0]);
   } finally {
     console.log = log;
     teardown(relay); await broker.close();
@@ -28649,6 +28678,41 @@ test('remote-task mode: a late keepalive response cannot wipe the next task\'s s
     console.log = log; console.error = err;
     release();
     teardown(relay); await new Promise((r) => server.close(r));
+  }
+});
+
+test('remote-task mode: a declaration that lands after its task was revoked is cleared', async () => {
+  const http = require('http');
+  const seen = [];
+  const held = [];
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      seen.push(req.method);
+      if (req.method === 'POST') { held.push(res); return; }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(`http://127.0.0.1:${server.address().port}`) });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  const deletes = () => seen.filter(m => m === 'DELETE').length;
+  try {
+    const { hub } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-late', task_gen: 1, kind: 'issue',
+      repo: 'org/repo', number: 22, title: 'revoked early', prompt: 'fix the thing', github_token: 'ghs_late' }), hub);
+    await splitWaitFor(() => held.length === 1, 'the held declaration');
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'rm-late', task_gen: 1, reason: 'test' }), hub);
+    await splitWaitFor(() => deletes() === 1, 'the revoke\'s scope clearing');
+    held[0].writeHead(200, { 'content-type': 'application/json' });
+    held[0].end('{"ok":true}');
+    await splitWaitFor(() => deletes() === 2, 'the fence-clear for the revoked task');
+  } finally {
+    console.log = log; console.error = err;
+    teardown(relay); server.closeAllConnections(); await new Promise((r) => server.close(r));
   }
 });
 

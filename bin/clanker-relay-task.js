@@ -288,6 +288,9 @@ async function runOne(bundle) {
       code: code === undefined ? null : code,
       signal: signal || null,
       timed_out: timedOut || startupTimedOut,
+      // Which clock killed it: the relay books a silent startup differently
+      // from a task that ran to its deadline.
+      startup_timed_out: startupTimedOut,
       spawn_error: spawnError ? spawnError.message : null,
       output: text,
       // Only set when the declared tools were lost, so the wire stays quiet

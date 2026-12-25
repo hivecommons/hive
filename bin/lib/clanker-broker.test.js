@@ -1310,6 +1310,13 @@ test('relay role: push command parsing refuses malformed and oversized command l
   const incomplete = parsePushCommands(Buffer.from('00a4' + 'x'.repeat(90)));
   assert.equal(incomplete.incomplete, true);
   assert.equal(parsePushCommands(Buffer.from('zzzz')).ok, false);
+  // A shallow checkout's grafts precede the ref updates.
+  const pkt = (line) => `${(line.length + 4).toString(16).padStart(4, '0')}${line}`;
+  const update = `${'0'.repeat(40)} ${'a'.repeat(40)} refs/heads/x\0report-status`;
+  const shallow = parsePushCommands(Buffer.from(`${pkt(`shallow ${'b'.repeat(40)}\n`)}${pkt(update)}0000`));
+  assert.equal(shallow.ok, true);
+  assert.equal(shallow.commands, 1);
+  assert.equal(parsePushCommands(Buffer.from(`${pkt('shallow nope\n')}0000`)).ok, false);
 });
 
 test('relay role: no answer to a task pod contains the task token, even when an upstream reflects it', async () => {

@@ -539,3 +539,19 @@ test('installRepoToolchain reads the script\'s outcome lines, not its exit code'
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// The two halves of the split run in different pods and cannot share a module
+// at run time, so the limits they must agree on are compared as written.
+test('the size limits mirrored across the split agree', () => {
+  const limit = (file, name) => {
+    const m = new RegExp(`^const ${name} = ([0-9 *]+);`, 'm').exec(fs.readFileSync(path.join(BIN, file), 'utf8'));
+    assert.ok(m, `${name} is not a plain product of integers in bin/${file}`);
+    return m[1].split('*').reduce((product, factor) => product * Number(factor), 1);
+  };
+  assert.equal(limit('clanker-relay-task.js', 'MAX_KNOWLEDGE_BYTES'),
+    limit('contributor-relay.js', 'REMOTE_KNOWLEDGE_MAX_BYTES'));
+  assert.equal(limit('contributor-relay.js', 'REMOTE_DRAIN_MAX_BYTES'),
+    limit('clanker-broker.js', 'MAX_RELAY_BODY_BYTES'));
+  assert.ok(limit('clanker-relay-task.js', 'RESULT_OVERHEAD_BYTES') <
+    limit('contributor-relay.js', 'REMOTE_RESULT_OVERHEAD_BYTES'));
+});

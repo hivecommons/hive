@@ -34,6 +34,13 @@ k8s_iso_valid_name() {
   [[ "$name" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$ ]]
 }
 
+# k8s_iso_valid_url URL - a http(s) base URL with no credentials, query or
+# fragment: the shape the brokered generators accept for an upstream base.
+k8s_iso_valid_url() {
+  local shape='^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$'
+  [[ "$1" =~ $shape ]]
+}
+
 # k8s_iso_valid_cidrs "a,b,c" - every entry is an IPv4 or IPv6 CIDR. The
 # values land in YAML, so anything else is refused rather than quoted.
 k8s_iso_valid_cidrs() {

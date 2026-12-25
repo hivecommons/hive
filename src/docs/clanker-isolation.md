@@ -15,7 +15,7 @@ what it was.
 | [Brokered reviewer worker](#the-brokered-reviewer-worker) (`just contribute-k8s-brokered`) | Everything above, plus the credentials in a separate pod | In the broker pod only. The pod that runs model output holds none |
 | [Brokered relay](#the-brokered-relay) (`just contribute-k8s-brokered-relay`) | The contributor relay split the same way: the websocket and every credential in a broker pod, each task's coding CLI in a task pod | In the broker pod only. The task pod holds none — not the registration token, not the task token, not the model key |
 
-Neither setting changes how the hive's own agents or spokes obtain
+None of these settings changes how the hive's own agents or spokes obtain
 credentials. The hive's egress proxy and its opt-in GitHub auth injection
 (`HIVE_PROXY_INJECT_GH_AUTH`, see [sandbox-isolation.md](sandbox-isolation.md))
 are a different mechanism for a different process and are not used here.
@@ -32,6 +32,16 @@ Tracking issue: [#26326](https://github.com/hivecommons/hive/issues/26326).
 - can ask the broker only for what is on its allowlist: the reviewer's hive
   routes, read-only GitHub for the listed repositories, git fetch for the
   listed repositories, and model inference.
+
+**Brokered relay.** A process in the task pod:
+
+- finds no registration token, task token or model key in its environment, in
+  its files, or in any answer the broker gives;
+- can open a network connection to the broker and to cluster DNS, and to
+  nothing else;
+- can ask the broker only for the task hand-off, GitHub reads of the task's
+  and the listed repositories, the fixer's GitHub writes and branch pushes on
+  the task's repositories, and model inference.
 
 **Isolation option.** The pod runs as a non-root user with no service-account
 token, no capabilities and a read-only root filesystem, optionally under a

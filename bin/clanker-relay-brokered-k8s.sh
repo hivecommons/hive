@@ -122,8 +122,7 @@ k8s_iso_valid_name "$DNS_NS" || die "HIVE_K8S_DNS_NAMESPACE '$DNS_NS' is not a v
 case "$MODEL_AUTH" in bearer|x-api-key|both) ;; *) die "HIVE_BROKER_MODEL_AUTH must be bearer, x-api-key or both" ;; esac
 readonly WS_RE='^wss?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$'
 [[ "$HIVE_WS" =~ $WS_RE ]] || die "HIVE_HUB is required: the hive websocket URL (ws or wss, no credentials, no query)"
-readonly URL_RE='^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$'
-[[ "$MODEL_BASE" =~ $URL_RE ]] || die "HIVE_BROKER_MODEL_URL is required: the model endpoint base (http or https, no credentials, no query)"
+k8s_iso_valid_url "$MODEL_BASE" || die "HIVE_BROKER_MODEL_URL is required: the model endpoint base (http or https, no credentials, no query)"
 if [[ -n "$REPOS" ]]; then
   [[ "$REPOS" =~ ^[A-Za-z0-9_.-]+/([A-Za-z0-9_.-]+|\*)(,[A-Za-z0-9_.-]+/([A-Za-z0-9_.-]+|\*))*$ ]] ||
     die "HIVE_BROKER_REPOS must be owner/name[,owner/*...] (the repositories task pods may read beyond the task in hand)"

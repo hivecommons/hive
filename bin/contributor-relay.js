@@ -12234,6 +12234,7 @@ function startRemoteTaskAPI() {
           remoteRun = null;
           if (run.watchdog) clearTimeout(run.watchdog);
           console.log(`Remote task ${run.task.task_id} reported by ${run.worker}: code=${body.code} signal=${body.signal || '-'}${body.timed_out ? ' (timed out)' : ''}`);
+          if (body.timed_out) run.noteTimeout(body.startup_timed_out === true);
           if (body.spawn_error) run.noteSpawnError(new Error(String(body.spawn_error).slice(0, 300)));
           // A toolchain the task pod could not install (its egress is the
           // broker and DNS only, and the broker serves no package route):
@@ -12333,11 +12334,18 @@ function startRemoteHeadlessRun(task, built, prompt, hooks) {
     onOutput: hooks.onHeadlessOutput,
     onClose: hooks.onHeadlessClose,
     noteSpawnError: hooks.noteSpawnError,
+    noteTimeout: hooks.noteTimeout,
     dispose: hooks.dispose || (() => {}),
   };
   remoteRun = run;
   declareRemoteTaskScope(task).then(() => {
-    if (remoteRun !== run) return; // the task ended while the declaration was in flight
+    // The task ended while the declaration was in flight: the broker may have
+    // stored it after that task's clear, so fence it as a redeclare does.
+    if (remoteRun !== run) {
+      if (remoteRun) redeclareRemoteTaskScope(remoteRun);
+      else clearRemoteTaskScope();
+      return;
+    }
     run.ready = true;
     // The broker keeps the scope in memory only: a broker container restart
     // mid-task would drop it, and nothing else re-declares. Re-send it on a
@@ -12626,6 +12634,9 @@ function runHeadlessTask(task) {
       onHeadlessOutput,
       onHeadlessClose,
       noteSpawnError: err => { spawnError = err; },
+      // The deadline clocks run in the task pod in remote mode (both timers
+      // here return early), so its report sets the flags they would have.
+      noteTimeout: startup => { timedOut = true; if (startup) startupTimedOut = true; },
       // A remote run that ends without a report (a failed declaration, a
       // cancelled task, the watchdog) must release the budgets a local
       // child's exit event would have released through onHeadlessClose.
@@ -20047,7 +20058,7 @@ function handleShutdownSignal(signal) {
   if (shuttingDown) {
     console.warn(`${signal} again while waiting to report a finished task — exiting now`);
     cleanup();
-    exitProcess(0);
+    exitAfterScopeClear();
     return;
   }
   shuttingDown = true;

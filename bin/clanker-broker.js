@@ -465,6 +465,8 @@ function createTaskScope() {
 // the packfile. A delete is a command whose new oid is all zeros; git sends
 // those for `git push :branch` and `git push --delete`, and they are refused
 // here: a fixer creates and updates branches, it does not erase anyone's.
+// A shallow checkout announces its grafts as "shallow <oid>" lines before the
+// ref updates; they update no ref and are not counted as commands.
 function parsePushCommands(buf) {
   let off = 0;
   let commands = 0;
@@ -480,6 +482,13 @@ function parsePushCommands(buf) {
     }
     if (buf.length < off + len) return { ok: false, reason: 'incomplete', incomplete: true };
     const payload = buf.slice(off + 4, off + len).toString('utf8');
+    if (payload.startsWith('shallow ')) {
+      if (!OID_RE.test(payload.slice('shallow '.length).replace(/\n$/, ''))) {
+        return { ok: false, reason: 'a shallow line is malformed' };
+      }
+      off += len;
+      continue;
+    }
     const m = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) (refs\/heads\/[A-Za-z0-9][A-Za-z0-9._\/-]*)/.exec(payload);
     if (!m) return { ok: false, reason: 'every ref update must create or update a branch under refs/heads/' };
     if (/^0+$/.test(m[2])) return { ok: false, reason: 'branch deletion is not allowed through this broker' };
@@ -1100,26 +1109,21 @@ async function planGit(cfg, req, target, rest, scope) {
     family: 'git', base: cfg.githubGitBase, path: `/${rest[0]}/${name}.git/${tail}`, query: target.query,
     auth: { authorization: `Basic ${cred.secrets[1]}` }, secrets: cred.secrets,
   };
-  if (pushPack && cfg.role !== ROLE_RELAY) {
-    // The ref names are read from the body itself, so a body the broker cannot
-    // read as plain bytes is refused rather than passed on unchecked.
-    const encoding = String(req.headers['content-encoding'] || 'identity').trim().toLowerCase();
-    if (encoding !== 'identity') {
-      return { status: STATUS_FORBIDDEN, reason: 'a compressed push body cannot be checked; it is refused' };
-    }
-    return readScannerPushCommands(cfg, req).then((got) => (got.reason
-      ? { status: STATUS_FORBIDDEN, reason: got.reason }
-      : { ...plan, head: got.head }));
-  }
   if (pushPack) {
-    // The same identity check the scanner branch above enforces: the ref
-    // commands are read from the body itself, so a body the broker cannot
-    // read as plain bytes is refused rather than passed on unchecked
+    // Both roles read the ref names from the body itself, so a body the broker
+    // cannot read as plain bytes is refused rather than passed on unchecked
     // (hivecommons/hive#26382 review).
     const encoding = String(req.headers['content-encoding'] || 'identity').trim().toLowerCase();
     if (encoding !== 'identity') {
       return { status: STATUS_FORBIDDEN, reason: 'a compressed push body cannot be checked; it is refused' };
     }
+  }
+  if (pushPack && cfg.role !== ROLE_RELAY) {
+    return readScannerPushCommands(cfg, req).then((got) => (got.reason
+      ? { status: STATUS_FORBIDDEN, reason: got.reason }
+      : { ...plan, head: got.head }));
+  }
+  if (pushPack) {
     // The ref commands are inspected before anything is forwarded: only
     // branch creates and updates of the task's repository pass, and the
     // packfile behind them is streamed, not buffered (a push can be large).
