@@ -3,6 +3,8 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strings"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -21,6 +23,11 @@ import (
 // read, one blocker-list or comment read, at most one write.
 const verdictBlockerRecordTimeout = 30 * time.Second
 
+// relayBlockedOnRE matches a reason that opens with the item it waits for,
+// such as "waiting on owner/repo#8 to merge". An item named later in the
+// sentence is context for a person's question, and the owner is asked.
+var relayBlockedOnRE = regexp.MustCompile(`(?i)^(?:(?:this |the )?(?:issue |work )?(?:is |still |only )*(?:blocked|waiting|waits|depends)(?: on| for| by)? )?(?:the |an? )?(?:open |unmerged )*(?:issue |pull request |pr )?(?:https://github\.com/[a-z0-9-]+/[a-z0-9_.-]+/(?:issues|pull)/[1-9][0-9]*|(?:[a-z0-9-]+/[a-z0-9_.-]+)?#[1-9][0-9]*)(?:[\s:;,.)(]|$)`)
+
 // recordVerdictBlocker records the blocker a blocked verdict's reason names
 // on the task issue. Runs detached from the read loop; callers `go` it. A
 // re-delivered verdict naming the same blocker is written at most once per
@@ -34,7 +41,11 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 		return
 	}
 	key := task.identityKey() + "->" + blocker.String()
-	if _, seen := h.verdictBlockersRecorded.LoadOrStore(key, struct{}{}); seen {
+	if prior, seen := h.verdictBlockersRecorded.LoadOrStore(key, false); seen {
+		// Another report on the same blocker: it is on the issue already.
+		if recorded, _ := prior.(bool); recorded {
+			h.noteWaitsOnBlocker(task, reason, blocker)
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), verdictBlockerRecordTimeout)
@@ -56,6 +67,10 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 			"repo", task.Repo, "number", task.Number, "blocker", blocker.String(), "error", err)
 		return
 	}
+	if outcome != ghpkg.VerdictBlockerClosed {
+		h.verdictBlockersRecorded.Store(key, true)
+		h.noteWaitsOnBlocker(task, reason, blocker)
+	}
 	h.logger.Info("[contribute-ws] blocked verdict: recorded the named blocker",
 		"repo", task.Repo, "number", task.Number, "blocker", blocker.String(), "outcome", string(outcome))
 }
@@ -68,4 +83,21 @@ func (h *ContributeWSHub) recordVerdictBlockerOnForge(ctx context.Context, repo 
 		return "", ghpkg.ErrNoGitHubClient
 	}
 	return h.server.deps.GHClient.RecordVerdictBlocker(ctx, repo, number, blocker)
+}
+
+// noteWaitsOnBlocker marks the report on record as waiting for blocker, so the
+// owner is not asked while it is open. It follows the rules for a lane worker's
+// report (parkLaneIssueOnBlocker): the reason opens with the item, the item is
+// in a repository this hive manages, and it does not itself wait for this issue.
+func (h *ContributeWSHub) noteWaitsOnBlocker(task *WSTaskAssign, reason string, blocker ghpkg.VerdictBlocker) {
+	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil ||
+		!h.server.deps.Config.IsManagedRepo(blocker.Repo) || !relayBlockedOnRE.MatchString(strings.TrimSpace(reason)) ||
+		h.blockerChainReaches(blocker.String(), task.identityKey()) {
+		return
+	}
+	h.editNoWorkVerdict(task.identityKey(), func(r *noWorkVerdictRecord) {
+		if r.Blocked {
+			r.WaitsOnBlocker, r.Blocker = true, blocker.String()
+		}
+	})
 }
