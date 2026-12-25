@@ -1,1 +1,0 @@
-- `just contribute-stop <name>` now names the copies of that relay that are still running and prints the command that stops them all, so a relay started with several copies is not left half stopped by mistake ([#26878](https://github.com/hivecommons/hive/issues/26878)).
