@@ -587,6 +587,9 @@ type Client struct {
 	// repo#number for a lane (audit trail, reused PRs excluded). The
 	// person's-PR base gate counts such a PR as the hive's (#20634).
 	relayOpenedPR atomic.Pointer[RelayOpenedPRLookup]
+	// prBlockedHook is told when a pull request was refused because another
+	// open one edits the same files (pr_blocked_hook.go).
+	prBlockedHook atomic.Pointer[PRBlockedHook]
 	// agentActionHook is told of each write the relay made for an agent
 	// (agent_action_hook.go).
 	agentActionHook        atomic.Pointer[AgentActionHook]

@@ -1047,6 +1047,12 @@ func recordAgentStart(ledger *claims.Ledger, org, agentName, repo string, issue 
 	}
 }
 
+// recordPRBlocked marks agentName's live claims on issues as waiting for the
+// open pull request blockingPR, so the escalation gate does not count them as
+// claims that moved nothing.
+func recordPRBlocked(ledger *claims.Ledger, org, agentName, repo string, blockingPR int, issues []int, logger *slog.Logger) {
+}
+
 // qualifyClaimRepo qualifies a bare repo name with org.
 func qualifyClaimRepo(org, repo string) string {
 	repo = strings.TrimSpace(repo)

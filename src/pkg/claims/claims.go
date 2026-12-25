@@ -158,6 +158,10 @@ type Attempt struct {
 	// Ended is how it ended: "expired", a release reason, or "taken over by
 	// <holder>".
 	Ended string `json:"ended,omitempty"`
+	// BlockedByPR is the open pull request that made the hive refuse this
+	// claim's own pull request, because both edit the same files. The claim's
+	// work was finished, so Stall does not count it. Zero for other claims.
+	BlockedByPR int `json:"blocked_by_pr,omitempty"`
 }
 
 // AttemptRetention is how long an agent's claim attempts are remembered. A
@@ -1200,6 +1204,13 @@ func (l *Ledger) endAttemptLocked(c Claim, reason string, at time.Time) {
 			return
 		}
 	}
+}
+
+// NotePRBlocked records on holder's live claim that the hive refused its pull
+// request because open pull request blockingPR edits the same files. It
+// reports whether a live claim by holder was found.
+func (l *Ledger) NotePRBlocked(repo string, issue int, holder string, blockingPR int) bool {
+	return false
 }
 
 // pruneLocked forgets attempts and escalations older than AttemptRetention.
