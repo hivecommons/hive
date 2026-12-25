@@ -326,7 +326,9 @@ func (s *Scheduler) buildReviewerMessageHardcoded(agentName string, level int, w
 	b.WriteString("        gh pr checkout <number> → fix → commit -s → git push\n")
 	b.WriteString("        Do NOT open a replacement PR.\n")
 	b.WriteString(fmt.Sprintf("     d. After completing the mandatory audit below, return it to the automated lane and mark your pass:\n"+
-		"        gh pr edit <number> --remove-label needs-human --add-label %s\n", ReviewerPassedLabel))
+		"        gh pr edit <number> --add-label %s\n", ReviewerPassedLabel))
+	b.WriteString("        Leave needs-human on: Hive refuses an agent's request to remove it, and the whole\n")
+	b.WriteString("        command with it. Hive takes its own needs-human off once CI is green on that head.\n")
 	b.WriteString("  2. DE-ESCALATE — the failure was environmental (base-branch regression since\n")
 	b.WriteString("     fixed, infra flake). If the branch is behind its base, rebase it on the\n")
 	b.WriteString("     base and push. If it is current, push NOTHING: no empty, no-op or\n")
@@ -336,7 +338,8 @@ func (s *Scheduler) buildReviewerMessageHardcoded(agentName string, level int, w
 	b.WriteString("     hive-baseline-check.sh <owner/repo> '<check>' <number> --json prints for\n")
 	b.WriteString("     each failing check, so Hive re-runs them. Then complete the mandatory\n")
 	b.WriteString("     audit below, then\n")
-	b.WriteString(fmt.Sprintf("        gh pr edit <number> --remove-label needs-human --add-label %s\n", ReviewerPassedLabel))
+	b.WriteString(fmt.Sprintf("        gh pr edit <number> --add-label %s\n", ReviewerPassedLabel))
+	b.WriteString("     and leave needs-human on, as in 1d.\n")
 	b.WriteString("  3. RECOMMEND-CLOSE — duplicate, superseded, or irreparably lossy: complete the\n")
 	b.WriteString("     mandatory audit below using its recommend-close review body, then mark the\n")
 	b.WriteString(fmt.Sprintf("     verdict delivered so it is never repeated:\n"+
