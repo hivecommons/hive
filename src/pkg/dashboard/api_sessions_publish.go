@@ -141,7 +141,7 @@ type sessionPublishClient interface {
 // reaches the session, and returns the commit pushed. The SessionRuntime
 // implements it when the hive can push (crux/agent.UserSessionRuntime).
 type sessionBranchPusher interface {
-	PushSessionBranch(ctx context.Context, id, repo string) (string, error)
+	PushSessionBranch(ctx context.Context, id, repo string, workflows bool) (string, error)
 }
 
 // sessionPushedBranch is the branch a publish pushed.
@@ -369,7 +369,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	if body.Push {
 		branch := sessionBranch(rec.ID)
 		var commit string
-		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo); err == nil {
+		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo, false); err == nil {
 			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
 		} else {
 			err = fmt.Errorf("pushing %s: %w", branch, err)

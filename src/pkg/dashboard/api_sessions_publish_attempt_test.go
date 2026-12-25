@@ -25,10 +25,10 @@ type gatedPushRuntime struct {
 	release chan struct{}
 }
 
-func (g *gatedPushRuntime) PushSessionBranch(ctx context.Context, id, repo string) (string, error) {
+func (g *gatedPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows bool) (string, error) {
 	close(g.started)
 	<-g.release
-	return g.publishRequestRuntime.PushSessionBranch(ctx, id, repo)
+	return g.publishRequestRuntime.PushSessionBranch(ctx, id, repo, workflows)
 }
 
 func (e *sessionTestEnv) publishAttemptReq(t *testing.T, c sessionCaller, id, attempt string) *httptest.ResponseRecorder {

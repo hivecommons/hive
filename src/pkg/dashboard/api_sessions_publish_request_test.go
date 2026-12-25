@@ -25,14 +25,15 @@ import (
 // decodes raw bytes strictly (unknown fields refused), as the real reader does.
 type publishRequestRuntime struct {
 	*fakeSessionRuntime
-	mu      sync.Mutex
-	files   map[string][]byte
-	err     error
-	listErr error
-	pushErr error
-	reads   int
-	lists   int
-	pushes  [][2]string
+	mu        sync.Mutex
+	files     map[string][]byte
+	err       error
+	listErr   error
+	pushErr   error
+	reads     int
+	lists     int
+	pushes    [][2]string
+	workflows []bool
 }
 
 func (p *publishRequestRuntime) ListPublishRequests(_, _ string) ([]string, error) {
@@ -50,10 +51,11 @@ func (p *publishRequestRuntime) ListPublishRequests(_, _ string) ([]string, erro
 	return names, nil
 }
 
-func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string) (string, error) {
+func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows bool) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.pushes = append(p.pushes, [2]string{id, repo})
+	p.workflows = append(p.workflows, workflows)
 	if p.pushErr != nil {
 		return "", p.pushErr
 	}

@@ -1,0 +1,1 @@
+- Publishing from an Inception (spek) session no longer always fails when its branch changes a file under `.github/workflows/`: for a hive owner the hive now pushes with a token that asks for the GitHub App's Workflows permission, and any remaining refusal says what to do next ([#26981](https://github.com/hivecommons/hive/issues/26981)).

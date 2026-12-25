@@ -17,17 +17,19 @@ const publishTestCommit = "0123456789abcdef0123456789abcdef01234567"
 // fakePushRuntime is the fake session runtime with the hive-side branch push.
 type fakePushRuntime struct {
 	*fakeSessionRuntime
-	mu     sync.Mutex
-	pushes [][2]string
-	err    error
+	mu        sync.Mutex
+	pushes    [][2]string
+	workflows []bool
+	err       error
 	// commit is the commit a push reports, publishTestCommit when empty.
 	commit string
 }
 
-func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string) (string, error) {
+func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pushes = append(f.pushes, [2]string{id, repo})
+	f.workflows = append(f.workflows, workflows)
 	if f.err != nil {
 		return "", f.err
 	}

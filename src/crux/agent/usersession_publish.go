@@ -132,7 +132,7 @@ func (b *userSessionTailBuffer) Write(p []byte) (int, error) {
 // (the opt-in, who may ask, that repo is the session's own) is the caller's:
 // the dashboard's authorizeSessionPublish. Without a token minter it fails
 // before anything runs.
-func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string) (string, error) {
+func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows bool) (string, error) {
 	if err := checkUserSessionID(id); err != nil {
 		return "", err
 	}
