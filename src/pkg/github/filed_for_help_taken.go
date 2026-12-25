@@ -78,7 +78,9 @@ func FiledForHelpTakenBy(ctx context.Context, client *gh.Client, owner, repo str
 			if src == nil || src.Issue == nil || !src.Issue.IsPullRequest() {
 				continue
 			}
-			if !strings.EqualFold(src.Issue.GetRepository().GetFullName(), fullRepo) {
+			// GitHub can omit the repository of a same-repository source;
+			// dropping one would read a taken issue as untaken.
+			if !timelineSourceInRepo(src.Issue, fullRepo) {
 				continue
 			}
 			n := src.Issue.GetNumber()

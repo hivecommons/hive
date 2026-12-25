@@ -713,7 +713,9 @@ exists, Hive parks it at `stage/085-needs-decision` and names the marker on
 the linked issue — but only while someone else has taken the issue (a claim,
 an assignment, or another open pull request for it, drafts included); with
 no other taker the park holds the PR for nobody, so the merge gates release
-it on their own, and when GitHub cannot be read, nothing merges on that pass
+it on their own, and when GitHub cannot be read, nothing merges on that pass.
+A pull request naming several issues its agent filed for help stays parked
+while any one of them is taken
 ([#26992](https://github.com/hivecommons/hive/issues/26992)). A marker already in the request body is
 replaced by the filer's own, so the body cannot name someone else. Other
 agents and contributors may still claim it; a maintainer who wants the filer to take it

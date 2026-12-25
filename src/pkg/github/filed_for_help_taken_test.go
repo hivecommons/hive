@@ -68,6 +68,17 @@ func takenCrossRef(n int, repo string) map[string]any {
 			"repository": map[string]string{"full_name": repo}}}}
 }
 
+// takenCrossRefNoRepo is takenCrossRef without the repository object, the
+// shape GitHub can return for a same-repository reference. repoURL, when
+// set, is the source's repository_url.
+func takenCrossRefNoRepo(n int, repoURL string) map[string]any {
+	issue := map[string]any{"number": n, "pull_request": map[string]any{"url": "https://api.example"}}
+	if repoURL != "" {
+		issue["repository_url"] = repoURL
+	}
+	return map[string]any{"event": "cross-referenced", "source": map[string]any{"issue": issue}}
+}
+
 func takenIssue(labels, assignees []string) *gh.Issue {
 	issue := &gh.Issue{Number: gh.Ptr(7)}
 	for _, l := range labels {
@@ -118,6 +129,12 @@ func TestFiledForHelpTakenBy(t *testing.T) {
 		{name: "an assignee", assignees: []string{"alice"}, filer: "guide", want: "it is assigned to @alice"},
 		{name: "another open pull request", events: []map[string]any{takenCrossRef(9, "")},
 			prs: []takenPR{{number: 9, state: "open", author: "bob"}}, filer: "guide", want: "open pull request #9 by @bob references it"},
+		{name: "a reference naming no repository is same-repo and a taker", events: []map[string]any{takenCrossRefNoRepo(9, "")},
+			prs: []takenPR{{number: 9, state: "open", author: "bob"}}, filer: "guide", want: "open pull request #9 by @bob references it"},
+		{name: "a reference naming this repository only by URL is a taker", events: []map[string]any{takenCrossRefNoRepo(9, "https://api.github.com/repos/O/R")},
+			prs: []takenPR{{number: 9, state: "open", author: "bob"}}, filer: "guide", want: "open pull request #9 by @bob references it"},
+		{name: "a reference naming another repository only by URL is not a taker", events: []map[string]any{takenCrossRefNoRepo(9, "https://api.github.com/repos/other/repo")},
+			prs: []takenPR{{number: 9, state: "open", author: "bob"}}, filer: "guide", want: ""},
 		{name: "a closed pull request is not a taker", events: []map[string]any{takenCrossRef(9, "")},
 			prs: []takenPR{{number: 9, state: "closed"}}, filer: "guide", want: ""},
 		{name: "a merged pull request is not a taker", events: []map[string]any{takenCrossRef(9, "")},
