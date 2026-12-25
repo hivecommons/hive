@@ -20,17 +20,13 @@ import (
 func isolateReviewLedger(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	oldDir, oldVerdicts, oldLegacy := review.DefaultReportDir, review.ReviewVerdictsPath, review.LegacyReviewVerdictsPath
-	oldState, oldLegacyState := review.ReviewDispatchStatePath, review.LegacyReviewDispatchStatePath
+	oldDir := review.DefaultReportDir
 	review.DefaultReportDir = dir
-	review.ReviewVerdictsPath = filepath.Join(dir, "review-verdicts.json")
-	review.LegacyReviewVerdictsPath = filepath.Join(dir, "legacy-review-verdicts.json")
-	review.ReviewDispatchStatePath = filepath.Join(dir, review.ReviewDispatchStateFile)
-	review.LegacyReviewDispatchStatePath = filepath.Join(dir, "legacy-"+review.ReviewDispatchStateFile)
-	t.Cleanup(func() {
-		review.DefaultReportDir, review.ReviewVerdictsPath, review.LegacyReviewVerdictsPath = oldDir, oldVerdicts, oldLegacy
-		review.ReviewDispatchStatePath, review.LegacyReviewDispatchStatePath = oldState, oldLegacyState
-	})
+	t.Cleanup(func() { review.DefaultReportDir = oldDir })
+	t.Cleanup(review.SetLegacyVerdictsPathForTest(filepath.Join(dir, "legacy-review-verdicts.json")))
+	t.Cleanup(review.SetVerdictsPathForTest(filepath.Join(dir, "review-verdicts.json")))
+	t.Cleanup(review.SetLegacyDispatchStatePathForTest(filepath.Join(dir, "legacy-"+review.ReviewDispatchStateFile)))
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(dir, review.ReviewDispatchStateFile)))
 	if err := review.WriteDispatchState("", review.DispatchState{}); err != nil {
 		t.Fatalf("write dispatch state: %v", err)
 	}

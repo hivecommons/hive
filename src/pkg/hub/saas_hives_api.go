@@ -988,6 +988,11 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			// per-hive dashboard gates the same readings behind write
 			// access, so a read/read-write member does not receive it.
 			result[i].ProviderHeadroom = nil
+			// The GitHub App installation budget reading (#26148, RFC
+			// #5691 slice 3) exposes the operators' installation usage;
+			// same owner/admin-only gate as ProviderHeadroom, matching the
+			// admin-gated fleet rollup.
+			result[i].GitHubAppBudget = nil
 			// The override's provenance names the hub admin: same gate.
 			if co := result[i].CharterOverride; co != nil {
 				scrubbed := *co

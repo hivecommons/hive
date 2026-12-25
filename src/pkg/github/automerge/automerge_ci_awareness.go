@@ -194,6 +194,9 @@ type ciWorkflowStat struct {
 	// PR is set when the window holds a pull_request(_target) run of it:
 	// the workflow normally runs for pull requests.
 	PR bool
+	// PRSamples counts the measured pull_request(_target) runs. When it is
+	// above zero, Typical leaves the push and schedule runs out.
+	PRSamples int
 }
 
 type ciHeadRunsEntry struct {
@@ -783,22 +786,30 @@ func (c *Engine) ciAdaptiveSoakFor(ctx context.Context, owner, repo string, pr *
 		}
 	}
 	extraReads := 0
+	reread := map[int64]bool{}
 	for _, r := range runs {
 		id := r.GetWorkflowID()
 		if id == 0 || ciWorkflowIgnored(ciWorkflowName(r), r.GetPath(), policy.IgnoreWorkflows) {
 			continue
 		}
-		if _, ok := candidates[id]; ok {
+		// A window without a measured pull request run of the workflow does
+		// not say how long this pull request run takes: read the workflow's
+		// own history, and keep the window's figure if that read fails.
+		forPR := ciPullRequestEvent(r)
+		if st, ok := candidates[id]; ok && (!forPR || st.PRSamples > 0 || reread[id]) {
 			continue
 		}
 		if st, ok := stats[id]; ok && st.Samples > 0 {
 			candidates[id] = st
-			continue
+			if !forPR || st.PRSamples > 0 {
+				continue
+			}
 		}
 		if extraReads >= ciMaxWorkflowStatReads {
 			continue
 		}
 		extraReads++
+		reread[id] = true
 		st, err := c.ciWorkflowStat(ctx, owner, repo, id, policy)
 		if err != nil {
 			c.warn("ci awareness: could not read a workflow's run times", "repo", owner+"/"+repo, "workflow", ciWorkflowName(r), "error", err)
@@ -897,13 +908,35 @@ func (c *Engine) ciCachedStats(key string, read func() (map[int64]ciWorkflowStat
 	return stats, err
 }
 
+// ciPullRequestEvent reports whether r ran for a pull request.
+func ciPullRequestEvent(r *gh.WorkflowRun) bool {
+	switch strings.ToLower(r.GetEvent()) {
+	case "pull_request", "pull_request_target":
+		return true
+	}
+	return false
+}
+
+// ciPostMergeEvent reports whether r ran for a branch, not for a pull request:
+// a push to it, or a timer.
+func ciPostMergeEvent(r *gh.WorkflowRun) bool {
+	switch strings.ToLower(r.GetEvent()) {
+	case "push", "schedule":
+		return true
+	}
+	return false
+}
+
 // ciStatsFromRuns groups completed runs by workflow and takes the given
 // percentile of their durations. Only runs that ran to a verdict (success or
 // failure) measure how long the workflow takes; a cancelled or skipped run
 // was cut short. Any pull_request(_target) run marks the workflow as one that
-// normally runs for pull requests.
+// normally runs for pull requests. Such a workflow can do far more work after
+// a merge than on a pull request, so once one of its pull request runs is
+// measured its push and schedule runs are left out.
 func ciStatsFromRuns(runs []*gh.WorkflowRun, percentile int) map[int64]ciWorkflowStat {
-	durations := map[int64][]time.Duration{}
+	all := map[int64][]time.Duration{}
+	beforeMerge := map[int64][]time.Duration{}
 	stats := map[int64]ciWorkflowStat{}
 	for _, r := range runs {
 		id := r.GetWorkflowID()
@@ -916,8 +949,7 @@ func ciStatsFromRuns(runs []*gh.WorkflowRun, percentile int) map[int64]ciWorkflo
 			st.Name = ciWorkflowName(r)
 			st.Path = r.GetPath()
 		}
-		switch strings.ToLower(r.GetEvent()) {
-		case "pull_request", "pull_request_target":
+		if ciPullRequestEvent(r) {
 			st.PR = true
 		}
 		stats[id] = st
@@ -934,10 +966,20 @@ func ciStatsFromRuns(runs []*gh.WorkflowRun, percentile int) map[int64]ciWorkflo
 		if start.IsZero() || !end.After(start) {
 			continue
 		}
-		durations[id] = append(durations[id], end.Sub(start))
+		all[id] = append(all[id], end.Sub(start))
+		if !ciPostMergeEvent(r) {
+			beforeMerge[id] = append(beforeMerge[id], end.Sub(start))
+		}
+		if ciPullRequestEvent(r) {
+			st.PRSamples++
+			stats[id] = st
+		}
 	}
-	for id, ds := range durations {
+	for id, ds := range all {
 		st := stats[id]
+		if st.PRSamples > 0 {
+			ds = beforeMerge[id]
+		}
 		st.Typical, st.Samples = percentileDuration(ds, percentile), len(ds)
 		stats[id] = st
 	}

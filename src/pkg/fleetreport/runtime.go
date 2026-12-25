@@ -324,7 +324,7 @@ var Classes = map[string]ClassSpec{
 	ClassAgentStall:               {Component: "agent-runtime", Severity: "medium", MinCount: AgentStallNudgeStreak, Keywords: []string{"agent stall", "stalled after kick", "continue nudge"}},
 	ClassAgentCrashLoop:           {Component: "agent-runtime", Severity: "high", MinCount: 1, Keywords: []string{"crash loop", "crash-loop", "crash looping"}},
 	ClassCIPollNudge:              {Component: "agent-runtime", Severity: "low", MinCount: 1, Window: ciPollNudgeWindow, Keywords: []string{"ci-poll nudge", "polling ci", "stop-polling nudge"}},
-	ClassCavemanPluginMissing:     {Component: "agent-runtime", Severity: "low", MinCount: 1, UntilCleared: true, Keywords: []string{"caveman plugin hook missing"}},
+	ClassCavemanPluginMissing:     {Component: "agent-runtime", Severity: "low", MinCount: 1, UntilCleared: true, Keywords: []string{"caveman plugin hook missing", "caveman plugin is not registered after install"}},
 	ClassIssueRequestStuck:        {Component: "github-relay", Severity: "medium", MinCount: 1, Keywords: []string{"issue-request stuck", "issue request stuck", "issue-request watcher", "relay request stuck"}},
 	ClassCruxRuntimeUnavailable:   {Component: "agent-runtime", Severity: "high", MinCount: 1, Keywords: []string{"crux runtime unavailable", "crux server unreachable"}},
 	ClassEffectLedgerOpStuck:      {Component: "mutation-ledger", Severity: "medium", MinCount: 1, Keywords: []string{"effect ledger stuck", "ledger op stuck", "needs reconciliation", "mutation journal unknown"}},

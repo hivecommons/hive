@@ -146,7 +146,7 @@ var residentFixStateMemo struct {
 // A file that cannot be stat'ed (missing, or only the legacy location exists)
 // is read the plain way and never memoised.
 func residentFixStateRead() review.DispatchState {
-	path := review.ReviewDispatchStatePath
+	path := review.DispatchStatePath()
 	info, err := os.Stat(path)
 	if err != nil {
 		return clankerCIDispatchState()
