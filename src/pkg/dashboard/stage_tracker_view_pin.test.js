@@ -333,3 +333,35 @@ test('one owner: the section anchors stand down while a tracker row is pinned', 
   assert.ok(ss.indexOf('hamViewPinKick()') < ss.indexOf('_ssResizeQuietUntil'), 'the scroll stabilizer checks its resize quiet window before deferring to the view pin');
   assert.ok(/#activity-monitor-section \{ overflow-anchor: none; \}/.test(html), 'native scroll anchoring is back on inside the monitor: it double-counts the pin');
 });
+
+test('the evidence card keeps its status line while idle, so a poll does not move what is below it', () => {
+  // "Refreshing evidence…" used to be inserted for the length of each poll and removed again: 20.5px
+  // of movement, twice per poll, for anyone reading the throughput section below the card.
+  const start = html.indexOf('function renderEvidenceSummary(');
+  assert.ok(start >= 0, 'renderEvidenceSummary not found');
+  const body = html.slice(start, html.indexOf('function evFetchStatusText(', start));
+  assert.ok(body.includes(`(evStatusHtml(true) || '<div class="ev-status ev-status-idle" aria-hidden="true">&nbsp;</div>')`), 'the idle status line is no longer reserved');
+});
+
+test('a pressed row that comes back one row lower while its stand-in collapses is not adopted at that passing offset', () => {
+  // The sequence a row action produces: the row is pressed, leaves the payload (held in place, marked),
+  // a row takes its slot, the re-read brings the pressed row back below the stand-in that is now the one
+  // collapsing out, and then the stand-in is gone and the list is as it was.
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  const before = p.topOf(K), top = p.topOf('o/r/issue#11');
+  p.api.touch(K, p.now);
+  assert.strictEqual(p.api.capture().cands[0].key, K);
+  const i = p.rows.findIndex(r => r.key === K);
+  p.rows[i].leaving = true;
+  p.rows.splice(i + 1, 0, { key: 'o/r/pr#900', h: 80 });
+  p.api.apply();
+  p.rows.splice(i, 2, { key: 'o/r/pr#900', h: 80, leaving: true }, { key: K, h: 80 });
+  p.api.apply();
+  assert.strictEqual(p.topOf(K), before + 80, 'for the length of the collapse the pressed row sits one row lower');
+  p.rows.splice(i, 1);
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'no correction at any step: the rows above never moved');
+  assert.strictEqual(p.topOf(K), before, 'the pressed row is back where it was pressed');
+  assert.strictEqual(p.topOf('o/r/issue#11'), top);
+});
