@@ -352,7 +352,12 @@ kubectl -n hive-clankers rollout restart deployment/clanker-autoscaler
 ```
 
 The base sets namespace `hive-clankers` and expects a Secret `clanker-secrets`
-with key `reviewer-token` there. `config.yaml` carries a placeholder
+with key `reviewer-token` there. The `clanker-<role>` Deployments it sizes come
+from the one worker manifest template,
+`HIVE_URL=... bin/clanker-worker-k8s.sh <role>` (see
+[Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md#on-kubernetes)),
+which emits exactly these names, labels and Secret mounts.
+`config.yaml` carries a placeholder
 `HIVE_URL`: patch it in an overlay, or apply `rbac.yaml` and the generated
 script ConfigMap and keep your own `clanker-autoscaler-config`. The script is
 mounted from a ConfigMap generated from `autoscaler.py` under a stable name, so

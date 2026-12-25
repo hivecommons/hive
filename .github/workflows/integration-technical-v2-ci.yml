@@ -378,6 +378,9 @@ jobs:
     - name: multi-role local Clanker launcher tests
       working-directory: .
       run: bash bin/clanker-run.test.sh
+    - name: Clanker worker manifest template tests
+      working-directory: .
+      run: bash bin/clanker-worker-k8s.test.sh
     - name: hive-setup secret-ingestion tests (#26058)
       working-directory: .
       run: bash bin/hive-setup.test.sh
