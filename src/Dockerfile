@@ -499,7 +499,7 @@ RUN timeout -k 15s 180s npm install -g --ignore-scripts --no-fund --no-audit \
 # dashboard's codex model discovery (`codex app-server` model/list — pure
 # local stdio, no network, unaffected by the proxy CA) falls back to the
 # static list, and non-codex backends are unaffected.
-ARG CODEX_VERSION=0.177.4
+ARG CODEX_VERSION=0.180.0
 ARG CLINE_VERSION=3.0.74
 # --- Layer 5: Cline CLI (pinned WITH a committed lockfile; #24912) ---
 # `npm install cline@X` re-resolves cline's whole dependency tree on every
