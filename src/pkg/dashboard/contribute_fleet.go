@@ -355,6 +355,11 @@ type FleetWorkItem struct {
 	// Who is FleetWhoContributor for a relay-connected contributor's row and
 	// FleetWhoHive for one of the hive's own agents (hivecommons/hive#23606).
 	Who string `json:"who,omitempty"`
+	// Role is the hive agent role this contributor's relay is acting as
+	// ("scanner", "reviewer" and so on): the connection's effective role, the
+	// same value clankers[].role carries. Empty for a relay doing ordinary
+	// contributor work. Never set on a hive row; those use AgentRole.
+	Role string `json:"role,omitempty"`
 	// StartedAt is when this work began (RFC 3339, UTC): the hub's assignment
 	// time for a contributor's task or repair, the agent's start for a hive
 	// row. Empty when unknown.
@@ -534,6 +539,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 				CLIBackend:     fc.CLIBackend,
 				Status:         "in-progress",
 				Who:            FleetWhoContributor,
+				Role:           fc.Role,
 				Labels:         taskLabels,
 				PromptPreview:  promptPreview,
 				URL:            task.URL,
@@ -581,6 +587,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 				CLIBackend:     fc.CLIBackend,
 				Status:         "in-progress",
 				Who:            FleetWhoContributor,
+				Role:           fc.Role,
 				WorkKind:       in.Kind,
 				Mode:           in.Mode,
 				PrimaryRef:     in.PrimaryRef,

@@ -337,6 +337,10 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			item.Cause.Check, item.Summary = "", rebaseOnlyAsk
 		case row.CIOnly:
 			item.Cause.Check, item.Summary = "", ciOnlyAsk
+		case row.reworkAsk != "" && laneReworkReasonIsWait(rec.Reason):
+			// The record still says what the PR waited for; the row knows
+			// the defect it is offered for.
+			item.Cause.Check, item.Summary = "", row.reworkAsk
 		}
 		if _, cached := h.fixCachedPushAccess(login, repo, row.Number); !cached && h.fixPushAccessHook == nil {
 			if accessReads >= laneReworkMaxAccessReads {
