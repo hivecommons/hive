@@ -23,11 +23,12 @@ import (
 // The bound is GitHub's own run_attempt, not process memory: a hive restart
 // does not hand a head a fresh budget, and a re-run a person started counts.
 //
-// A cancelled run is never re-run here. The Actions API gives a run's actor and
-// triggering_actor, which name who started it, and nothing that names who or
-// what cancelled it: a person, a concurrency group and a job's own
-// timeout-minutes all read `cancelled`. A person's cancel must stand, so every
-// cancelled run is left to a person.
+// A cancelled run is re-run here only when it is an optional run and GitHub's
+// own annotation on every cancelled job says the job hit its time limit
+// (ci_time_limit.go). The run itself does not say who or what cancelled it: a
+// person, a concurrency group and a job's own timeout-minutes all read
+// `cancelled`. A person's cancel must stand, so every other cancelled run is
+// left to a person.
 
 const (
 	// CIRerunSkippedExhausted is the Skipped reason of a head whose re-run
@@ -83,9 +84,10 @@ func (c *Client) RerunNoChangeHead(ctx context.Context, repo string, number int,
 }
 
 // RerunUnfinishedOptionalHead re-runs the workflow runs on a head that ended
-// timed out or stale, at most maxPerHead times. A cancelled run is left as it
-// is, and so is a whole head with a real failure among its red runs: that needs
-// a fix. It never pushes.
+// timed out or stale, or that GitHub cancelled at a job's time limit, at most
+// maxPerHead times. Any other cancelled run is left as it is, and so is a whole
+// head with a real failure among its red runs: that needs a fix. It never
+// pushes.
 func (c *Client) RerunUnfinishedOptionalHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseUnfinishedOptional)
 }

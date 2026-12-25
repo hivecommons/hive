@@ -300,6 +300,12 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	}
 	if cause.keepCancelled {
 		rest, cancelled := splitCancelledRuns(runs)
+		if cause.timedOutRed && len(cancelled) > 0 {
+			// GitHub ends a run its own time limit cut off as `cancelled` too,
+			// and says so on the job: that one is a timeout, not a person's.
+			timedOut, others := c.splitTimeLimitRuns(ctx, owner, name, cancelled)
+			rest, cancelled = append(rest, timedOut...), others
+		}
 		if len(rest) == 0 {
 			return CIShutdownRerunOutcome{Skipped: CIRerunSkippedCancelled, Detail: ciHeadRerunDetail(cancelled)}, nil
 		}
