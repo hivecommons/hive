@@ -1154,10 +1154,12 @@ RUN WHEEL="/tmp/specify-dl/specify_cli-${SPECIFY_CLI_VERSION}-py3-none-any.whl" 
     else \
       echo "WARN: spec-kit (specify-cli) download failed - skipping (runs.engine: speckit will report the binary absent)"; \
     fi
-# pluk (TypeScript): structured event streaming for AI agent tmux sessions
-ARG PLUK_VERSION=0.8.0
-RUN (npm install -g --ignore-scripts --no-fund --no-audit "@hivecommons/pluk@${PLUK_VERSION}" || \
-    npm install -g --ignore-scripts --no-fund --no-audit "@kubestellar/pluk@${PLUK_VERSION}") && npm cache clean --force
+# pluk (TypeScript): structured event streaming for AI agent tmux sessions.
+# No fallback to the superseded @kubestellar/pluk scope: it stopped at 0.8.6,
+# and a pin it lacks must fail the build rather than silently install a stale
+# release from the old package (#27031). cli-pin-bump.sh keeps the pin current.
+ARG PLUK_VERSION=0.13.0
+RUN npm install -g --ignore-scripts --no-fund --no-audit "@hivecommons/pluk@${PLUK_VERSION}" && npm cache clean --force
 # Hive-shipped pluk pattern sets for backends the pinned pluk lacks; pluk is
 # pointed at this dir with --patterns-dir (see plukPatternsDirFor).
 COPY src/deploy/pluk-patterns/ /opt/hive/pluk-patterns/

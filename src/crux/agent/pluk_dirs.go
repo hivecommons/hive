@@ -232,9 +232,10 @@ func chmodPlukDir(dir string, mode os.FileMode) error {
 // false, and raw_output is the ONLY event type hive-panes.sh consumes. Pluk's
 // own `attach` passes it by default (opt out with --no-raw).
 //
-// PLUK_RUN_DIR is inert for `watch` on 0.8.0 — only subscribe, send and
-// sessions read it — but it is what pluk's own attach exports, so a later pluk
-// that does consult it resolves to the hive run dir instead of /tmp/pluk-run.
+// PLUK_RUN_DIR was inert for `watch` on 0.8.0 (only subscribe, send and
+// sessions read it); pluk 0.13.0's watch also resolves it, rotating the
+// session log and writing stats/watch.json there, so the export keeps those
+// under the hive run dir instead of /tmp/pluk-run.
 //
 // Every operand is shell-quoted. The whole string is handed to a shell by tmux,
 // and the log path now embeds the session name, so a name carrying a space or a

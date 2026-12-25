@@ -1,6 +1,6 @@
 # Agent peer-awareness logging (pluk)
 
-Hive attaches [`pluk`](https://www.npmjs.com/package/@kubestellar/pluk) — an
+Hive attaches [`pluk`](https://www.npmjs.com/package/@hivecommons/pluk) — an
 external, per-agent output-capture layer — to every agent's tmux session. Pluk
 writes a structured JSONL event stream for that session, and other agents (or
 operators) can read it for read-only peer awareness without attaching to the
@@ -8,13 +8,13 @@ agent's tmux socket.
 
 This page documents what pluk is, the log format Hive's own code depends on,
 and how `hive-panes` uses it. It does not document pluk's internals — pluk is
-a separate npm package (`@kubestellar/pluk`), not part of this repo — only the
+a separate npm package (`@hivecommons/pluk`), not part of this repo — only the
 parts of its output that Hive code and scripts actually consume.
 
 ## What pluk is
 
 Pluk is installed in the container image as an npm global package
-(`@kubestellar/pluk`, pinned by `PLUK_VERSION` in `Dockerfile`). It is not a
+(`@hivecommons/pluk`, pinned by `PLUK_VERSION` in `Dockerfile`). It is not a
 Hive-authored component; Hive only shells out to it.
 
 When the agent manager creates a tmux session for an agent
@@ -163,11 +163,13 @@ This repo does not implement rotation or a retention policy for
 `/var/run/pluk/logs/*.jsonl` — there is no cron, size cap, or truncation
 logic in `pkg/agent` or `src/deploy` for these files. `/var/run` is typically
 an in-memory or ephemeral filesystem inside the container, so logs do not
-outlive the agent's tmux session/container lifecycle, but within that
-lifetime the files grow unbounded from Hive's side. Any rotation behavior
-(e.g. size-based rollover) would come from pluk itself; check the installed
-`@kubestellar/pluk` version's own behavior if you need to reason about disk
-growth, since Hive does not manage it.
+outlive the agent's tmux session/container lifecycle. Rotation comes from
+pluk itself: since 0.13.0, `pluk watch` trims the session log it is appended
+to (`PLUK_LOG_MAX_BYTES`, default 10 MiB, and `PLUK_LOG_KEEP_LINES`, default
+5000; the pipe-pane command Hive builds exports only `PLUK_RUN_DIR`, so the
+defaults apply). Check the installed `@hivecommons/pluk` version's own
+behavior if you need to reason about disk growth, since Hive does not manage
+it.
 
 ## Using peer awareness as an agent
 
