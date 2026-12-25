@@ -95,12 +95,14 @@ const (
 	// spokes, CLI 1.0.88); the previous 3 s budget had no headroom and a
 	// loaded node SIGKILLed the probe every few minutes, flipping the copilot
 	// dropdown to "degraded" (#11865). The helper's own watchdog
-	// (INTERNAL_TIMEOUT_MS in bin/copilot-models.mjs) is 15 s and this budget
-	// sits ABOVE it, as the helper's header documents, so the helper gets to
-	// report its own error instead of being killed mid-flight. The request
-	// path never waits on this (queryCLIModelsForBoot serves the stale entry
-	// and refreshes in the background), so a longer budget parks no page.
-	copilotSDKProbeTimeout = 20 * time.Second
+	// (INTERNAL_TIMEOUT_MS in bin/copilot-models.mjs) is 30 s (#26854: a
+	// CPU-starved surge spoke's CLI cold start outran the earlier 15 s) and
+	// this budget sits ABOVE it, as the helper's header documents, so the
+	// helper gets to report its own error instead of being killed mid-flight;
+	// TestCopilotSDKProbeTimeoutExceedsHelperWatchdog pins that ordering. The
+	// request path never waits on this (queryCLIModelsForBoot serves the stale
+	// entry and refreshes in the background), so a longer budget parks no page.
+	copilotSDKProbeTimeout = 35 * time.Second
 
 	// copilotSDKAgentHome is the shared agent HOME the copilot CLI's stored
 	// device-flow auth lives under ($HOME/.copilot). Agents launch with

@@ -226,6 +226,7 @@ func (c *Client) hardSuppressLiftReason(ctx context.Context, owner, repo string,
 					return "", err
 				}
 			}
+			c.noteBlockersClosed(ctx, t.repo, number, refs...)
 			return "the wait on " + blockedOnRefList(refs) + " has ended", nil
 		}
 	}
@@ -267,7 +268,8 @@ func (scan blockedSweepScan) namedBlockers(body string) ([]blockedOnRef, bool) {
 // blockersAllClosed returns the "owner/repo#N" refs of the issue's native
 // GitHub "blocked by" dependencies when there is at least one and none is
 // still open, or nil when the issue has no blockers or any remains open.
-// Same-repo blockers are rendered as a bare #N.
+// Same-repo blockers are rendered as a bare #N. When all are closed it also
+// records when they closed (noteBlockerClosedAt).
 func (c *Client) blockersAllClosed(ctx context.Context, owner, repo string, number int) ([]string, error) {
 	blockers, err := c.fetchBlockedBy(ctx, owner, repo, number)
 	if err != nil {
@@ -286,6 +288,9 @@ func (c *Client) blockersAllClosed(ctx context.Context, owner, repo string, numb
 			ref = b.Owner + "/" + b.Repo + ref
 		}
 		refs = append(refs, ref)
+	}
+	for _, b := range blockers {
+		c.noteBlockerClosedAt(owner+"/"+repo, number, b.ClosedAt)
 	}
 	return refs, nil
 }

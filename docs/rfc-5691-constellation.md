@@ -161,6 +161,8 @@ coverage, repo overlap status, headroom, App budget pressure, and freshness. It
 may return `unassigned` when confidence is low. It does not mutate spoke config
 unless a future explicit per-spoke delegation mode is designed.
 
+Operator guide: [constellation-route-recommendations.md](constellation-route-recommendations.md).
+
 ## Rollout plan
 
 1. **Overlap detection — delivered by #5705.** Build and surface read-side repo
