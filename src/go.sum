@@ -87,8 +87,8 @@ github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 h1:/Tnpcb2E0Pz/tN9s3bfEY2Q8ePC
 github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0/go.mod h1:zOBXOsUaBSjKgmH4OGzV1esUpR3oUSCPYVd2cUBjKYY=
 github.com/hivecommons/colony v0.4.0 h1:F5eXffFBNn1RpCOvzl2nCl2ELU9PcgB/CfMN+XNUMfo=
 github.com/hivecommons/colony v0.4.0/go.mod h1:l9jPM0Pyxpv22PA2jfDCEXdF3FE/8EPIyqpJG085awU=
-github.com/hivecommons/crux v0.6.1-0.20261225094722-54e9dd1eb733 h1:8Lf2YaI/CzrcngPnter3UrUAw4uEwv71lL9d0ue08nY=
-github.com/hivecommons/crux v0.6.1-0.20261225094722-54e9dd1eb733/go.mod h1:E+pj/OIMpYuxwlAIACLID7TYmHTsgIQuo4UtjGTuDns=
+github.com/hivecommons/crux v0.6.1-0.20261225095747-22b26ce18343 h1:O1LL1FL8+6W/9+kov9lP+qfBbUMrlYfspYwpMn6lq+k=
+github.com/hivecommons/crux v0.6.1-0.20261225095747-22b26ce18343/go.mod h1:E+pj/OIMpYuxwlAIACLID7TYmHTsgIQuo4UtjGTuDns=
 github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2s0bqwp9tc8=
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
 github.com/klauspost/compress v1.21.0 h1:sGk6j2IOVftytfzKQhHFlCqk29knNsn5S4tp4k0vNGw=
