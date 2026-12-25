@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.415.7)
+
+### Fixed
+
+- A parent issue whose child issues are all closed no longer asks to be closed as completed while a worker holds it or an open pull request covers it, so unfinished work is not closed by mistake; the question returns when that work ends (#26867).
+- A relay no longer loses its issue 30 minutes after claiming it when it has just pushed a commit: commits pushed with the token the hive gives a relay now count as a sign of work ([#26946](https://github.com/hivecommons/hive/issues/26946)).
+
 ## 2026-12-25 (v6.415.6)
 
 ### Fixed
