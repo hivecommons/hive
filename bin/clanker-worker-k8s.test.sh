@@ -59,6 +59,9 @@ has "$lane" 'fieldPath: metadata\.name' "the worker id is the pod name"
 has "$lane" 'secretName: clanker-secrets' "the token comes from the fleet Secret"
 has "$lane" 'scanner-token' "the lane worker reads the scanner token file"
 has "$lane" 'terminationGracePeriodSeconds: 60' "TERM reaches the worker before the pod goes"
+# The Secret volume is root-owned with defaultMode 0440: without an fsGroup
+# matching the pod's own group, uid 1000 cannot read its token files.
+has "$lane" 'fsGroup: 1000' "the lane pod's fsGroup can read the 0440 Secret files"
 has "$lane" 'replicas: 1' "one worker per pod, one item at a time"
 # A pod runs no relay beside the worker, so the scanner poll must take every
 # lane source: with the script default it would leave issue_lane to a
@@ -103,6 +106,7 @@ has "$prod" 'org/one,org/two' "the repositories are the operator's list"
 has "$prod" 'concurrencyPolicy: Forbid' "one turn of a role at a time"
 has "$prod" 'schedule: "\*/10 \* \* \* \*"' "the schedule is a polling tick"
 has "$prod" 'restartPolicy: Never' "a CronJob pod never restarts a finished turn"
+has "$prod" 'fsGroup: 1000' "the producer pod's fsGroup can read the 0440 Secret files"
 has "$prod" 'clanker-producer-secrets' "the producer Secret is the entry point's own"
 has "$prod" 'contributor\.env' "the Secret carries the contributor identity files"
 has "$prod" '/opt/clanker-prompts' "the prompts are mounted where the entry point reads them"

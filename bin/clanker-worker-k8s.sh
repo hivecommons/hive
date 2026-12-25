@@ -256,6 +256,9 @@ $(labels "        ")
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
+        # The Secret volumes below are root-owned with defaultMode 0440: only
+        # the fsGroup gets the group read the workers read their tokens with.
+        fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       volumes:
@@ -449,6 +452,9 @@ $(labels "            ")
             runAsNonRoot: true
             runAsUser: 1000
             runAsGroup: 1000
+            # Same as the lane pod: the Secret volume is root-owned 0440, the
+            # fsGroup is what lets uid 1000 read the token files.
+            fsGroup: 1000
             seccompProfile:
               type: RuntimeDefault
           volumes:
