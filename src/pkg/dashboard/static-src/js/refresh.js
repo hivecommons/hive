@@ -415,10 +415,78 @@
       return false;
     }
 
+    // ── Block anchor for sections with no keyed rows ───────────────────
+    // A section's top edge cannot see content changing height ABOVE the
+    // reader but inside the same section, and native scroll anchoring gives
+    // up when its anchor node is replaced by an innerHTML re-render. Measured
+    // on a live hive: the evidence card re-rendering with one more line moved
+    // the tables under it by 9px for a reader further down the same section.
+    // So the anchor also remembers the block under the top of the viewport by
+    // where it is in the section (selector + index) and what it says (its
+    // text with the digits blanked), and the restore looks it up again.
+    // Pure: a block's fingerprint. Numbers change on every refresh, the words
+    // around them do not.
+    function dashboardBlockPrint(tag, text) {
+      return String(tag || '').toLowerCase() + '|' + String(text || '').replace(/\s+/g, ' ').trim().replace(/\d+/g, '#').slice(0, 48);
+    }
+    // Pure: which of `prints` (the fingerprints of the section's current
+    // matches for the selector) is the remembered block: the one at the same
+    // index when it still says the same, else the only one that says the
+    // same. -1 when it cannot be told apart, which falls back to the section.
+    function dashboardBlockResolve(prints, idx, print) {
+      const list = Array.isArray(prints) ? prints : [];
+      if (list[idx] === print) return idx;
+      let found = -1;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] !== print) continue;
+        if (found >= 0) return -1;
+        found = i;
+      }
+      return found;
+    }
+    const DASHBOARD_BLOCK_MIN_PX = 24;
+    const DASHBOARD_BLOCK_MAX_PX = 900;
+    // How far below the navbar to look for the block, nearest first.
+    const DASHBOARD_BLOCK_PROBE_PX = [28, 120, 240];
+    const DASHBOARD_BLOCK_PROBE_X_PX = 400;
+    function dashboardBlockAnchor(section) {
+      if (!section || typeof document.elementFromPoint !== 'function') return null;
+      const bar = document.getElementById('oc-topbar');
+      const from = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+      const sr = section.getBoundingClientRect();
+      const x = sr.left + Math.min(sr.width / 2, DASHBOARD_BLOCK_PROBE_X_PX);
+      for (let p = 0; p < DASHBOARD_BLOCK_PROBE_PX.length; p++) {
+        let el = document.elementFromPoint(x, from + DASHBOARD_BLOCK_PROBE_PX[p]);
+        if (!el || !section.contains(el)) continue;
+        for (; el && el !== section; el = el.parentElement) {
+          const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '';
+          if (!el.id && !cls) continue;
+          const r = el.getBoundingClientRect();
+          if (r.height < DASHBOARD_BLOCK_MIN_PX || r.height > DASHBOARD_BLOCK_MAX_PX) continue;
+          const esc = v => (window.CSS && CSS.escape) ? CSS.escape(v) : String(v).replace(/[^\w-]/g, '\\$&');
+          const sel = el.id ? '#' + esc(el.id) : el.tagName.toLowerCase() + '.' + esc(cls);
+          const idx = Array.prototype.indexOf.call(section.querySelectorAll(sel), el);
+          if (idx < 0) continue;
+          return { sel, idx, print: dashboardBlockPrint(el.tagName, el.textContent), top: r.top };
+        }
+      }
+      return null;
+    }
+    // The remembered block's element now, or null.
+    function dashboardBlockFind(section, block) {
+      if (!section || !block) return null;
+      let list;
+      try { list = section.querySelectorAll(block.sel); } catch (e) { return null; }
+      const prints = [];
+      for (let i = 0; i < list.length; i++) prints.push(dashboardBlockPrint(list[i].tagName, list[i].textContent));
+      const at = dashboardBlockResolve(prints, block.idx, block.print);
+      return at >= 0 && list[at].getClientRects().length ? list[at] : null;
+    }
+
     // Remember the topmost visible section and the reader's offset within it,
     // so a repaint that resizes content above doesn't move them elsewhere.
     function captureScrollAnchor() {
-      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0 };
+      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0, block: null };
       // A sidebar navigation is settling: pin the section the reader asked
       // for, not whichever section above it still peeks out under the
       // sticky navbar — otherwise a repaint that resizes that neighbour
@@ -462,6 +530,9 @@
           if (rect.bottom > 0 && rect.height > 0) { anchor.rowKey = rows[i].getAttribute('data-ham-key'); anchor.rowTop = rect.top; break; }
         }
       }
+      // Any other section the reader is inside: the block under the top of
+      // the viewport (dashboardBlockAnchor above).
+      if (anchor.el && anchor.top < 0 && !anchor.cardKey && !anchor.rowKey && typeof dashboardBlockAnchor === 'function') anchor.block = dashboardBlockAnchor(anchor.el);
       return anchor;
     }
 
@@ -495,6 +566,14 @@
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
         if (card && card.getClientRects().length) {
           const delta = card.getBoundingClientRect().top - anchor.cardTop;
+          if (delta) window.scrollBy(0, delta);
+          return;
+        }
+      }
+      if (anchor.block && anchor.el && anchor.el.isConnected && typeof dashboardBlockFind === 'function') {
+        const block = dashboardBlockFind(anchor.el, anchor.block);
+        if (block) {
+          const delta = block.getBoundingClientRect().top - anchor.block.top;
           if (delta) window.scrollBy(0, delta);
           return;
         }
