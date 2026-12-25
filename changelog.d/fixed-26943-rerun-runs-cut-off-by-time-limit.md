@@ -1,0 +1,1 @@
+- With `auto_merge.ci_rerun` on, an optional CI run that GitHub cancelled because a job hit its own time limit is now re-run like any other timed-out run instead of waiting for a person; a run cancelled for any other reason is still left alone (#26943)
