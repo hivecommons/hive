@@ -3079,6 +3079,9 @@ A PR merges through this tier only when all of the following hold:
     with `contributor-lane:no-linked-issue`. The marker's `tier=` must be in
     `require_tiers` (`contributor-lane:claim-tier-untrusted`) and it must say
     `verified=true` (`contributor-lane:claim-unverified`).
+    A released claim only supplies context for a refusal. If the author's
+    registry tier is below `require_tiers`, the skip reason is
+    `contributor-lane:claim-tier-untrusted`.
   - **Auto-promotion**: when the marker path fails on tier, the conservative
     clean-history ratchet (`auto_merge.contributor_tier.auto_promote_after_merged`,
     default 5; negative disables) admits the author if their last N merged
