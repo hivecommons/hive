@@ -1302,6 +1302,7 @@
       .ham-row > .ham-strip-row, .ham-sub > .ham-strip-row { overflow: hidden; min-width: 0; }
       .ham-simple.ham-row > .ham-strip-row > .ham-strip { display: flex; }
       .ham-simple > .ham-strip-row > .ham-strip > .ham-seg:not(.active):not(.cap) { flex: 0 1 1.5em; min-width: 0; padding: 0; }
+      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg.active { flex: 1 0 auto; }
       .ham-simple-more { min-width: var(--tap-target); min-height: var(--tap-target); justify-content: center; }
       .ham-pill { display: inline-flex; position: relative; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--control-compact-min-h); padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: 1.2; text-align: left; cursor: pointer; background: var(--amber); color: var(--surface-0); -webkit-tap-highlight-color: transparent; }
       /* The box stays at the compact control height so a nested-PR row fits a 667px phone; the hit
@@ -1816,7 +1817,13 @@
        lit chevron, at most one marker. */
     .ham-simple .ham-seg.active { animation: none; }
     .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
-    .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    /* The lit chevron always shows all of its words, on one line: its column
+       is never narrower than they are (with the face beside them), and the
+       icon-only columns share what is left. Detailed rows keep equal columns
+       and the short form (.ham-chevron-fit). */
+    .ham-simple > .ham-strip-row > .ham-strip { grid-template-columns: repeat(var(--ham-visible-columns), minmax(min-content, 1fr)) 4em; }
+    .ham-simple .ham-seg.active > .ham-chevron-copy { display: block; flex: 0 0 auto; max-height: none; overflow: visible; white-space: nowrap; overflow-wrap: normal; }
+    .ham-simple .ham-seg.active > .ham-chevron-copy > .ham-seg-t { white-space: nowrap; overflow-wrap: normal; }
     /* Is somebody on it? (tracker-work-mark.js) A filled dot or two pause
        bars on the lit PR in progress or Review chevron, on their own plate. The
        shapes are CSS (no hand-written chart markup; svg_ratchet_test.go):
