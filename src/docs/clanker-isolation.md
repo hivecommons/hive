@@ -632,7 +632,8 @@ What the probe does not cover, and remains open on the tracking issue
 | Reviewer farm worker | Brokered (this page) | |
 | Scanner farm worker | Brokered (this page) | |
 | Relay | Brokered in remote-task mode ([above](#the-brokered-relay)) | |
-| Scheduled producers — every task source the hub pushes through the relay's websocket (the issue lanes, the fix queue, batch and standby dispatch) | Brokered with the relay: the hand-off sits below the dispatch layer, so every source a remote-task relay accepts runs in a task pod | The exceptions are parallel fix workers and fix-pr rework that needs a lent push key, which a remote-task relay does not advertise (see the limits above) |
+| Task sources the hub pushes through the relay's websocket — the issue lanes, the fix queue, batch and standby dispatch | Brokered with the relay: the hand-off sits below the dispatch layer, so every source a remote-task relay accepts runs in a task pod | The exceptions are parallel fix workers and fix-pr rework that needs a lent push key, which a remote-task relay does not advertise (see the limits above) |
+| Scheduled producer turns — `bin/producer-entrypoint.sh` run by a scheduler (a Kubernetes CronJob per role) instead of a relay | Not brokered | The turn runs instead of the relay, so there is no websocket and no hand-off to sit below: the producer CLI holds the contributor's token in its own pod, and this change does not touch it |
 
 The isolation option applies to the relay workload today, with its
 credentials still in the pod.
