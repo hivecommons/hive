@@ -188,6 +188,11 @@ const (
 	repoWorkBucketFiltered       = "filtered"
 	repoWorkBucketReporterTriage = "reporter_triage"
 	repoWorkBucketClaimedByPR    = "claimed_by_pr"
+	// repoWorkBucketClaimed / repoWorkBucketInProgress mirror pkg/github's
+	// unexported workBucketClaimed / inProgressWorkBucket, the buckets a
+	// live claim records; the Overview card mirrors the same strings.
+	repoWorkBucketClaimed    = "claimed"
+	repoWorkBucketInProgress = "in_progress"
 	// Standing meta issues stay open on purpose; they are counted in the
 	// overview breakdown but are not pipeline work.
 	repoWorkBucketHiveAdvisory        = "hive_advisory"

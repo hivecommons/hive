@@ -186,10 +186,14 @@ func (h *ContributeWSHub) simpleDropDecidedTurns(itemKey string) {
 // left nothing: a dropped connection or a lease nobody renewed. Only the turn
 // that still held the claim counts, so one vanished worker is one turn. Without
 // it hivecommons/forager#335 was taken and dropped for hours and nothing said so.
-func (h *ContributeWSHub) simpleBookVanishedTurn(itemKey string, now time.Time) {
+// It returns when the turn was booked, zero when nothing was counted, so a
+// lease-bound resume can return exactly that turn (the review of
+// hivecommons/hive#27027).
+func (h *ContributeWSHub) simpleBookVanishedTurn(itemKey string, now time.Time) time.Time {
 	if h.simpleWorkflow() {
-		h.simpleBookIssueTurn(itemKey, now)
+		return h.simpleBookIssueTurn(itemKey, now)
 	}
+	return time.Time{}
 }
 
 // simpleIssueFinding is the last worker's conclusion on an issue, while it

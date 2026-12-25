@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.421.1)
+
+### Fixed
+
+- A model's or a coding tool's `Signed-off-by` no longer reaches a pull request branch beside the real one: every worker launch path (local workers, contributor containers, local mode) now gives the agent git hooks that remove it at commit time and refuse a push that still carries it, the relay's lent fix push and the "Sign-off survives the squash" check refuse it too, and the squash message the hive composes drops it, logging the commit and the line. Agent `Co-authored-by` and `Assisted-by` trailers stay welcome by default; `HIVE_AGENT_STRIP_AI_COAUTHORS=true` in a worker's environment makes the same steps remove and refuse them as well ([#26730](https://github.com/hivecommons/hive/issues/26730)).
+
 ## 2026-12-25 (v6.421.0)
 
 ### Added
