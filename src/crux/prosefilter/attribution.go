@@ -32,8 +32,13 @@ import (
 // Signed-off-by is never matched, so DCO trailers always survive, with one
 // exception: in a commit a hive lane wrote itself, a Signed-off-by naming an
 // AI tool is matched too (StripLaneAttribution, LaneAttributionLines;
-// hivecommons/hive#26730). Lines in a fenced code block or a blockquote are
-// quoted content and are left alone.
+// hivecommons/hive#26730), and in a squash message hive builds it is matched
+// when another sign-off stays behind (StripAISignoffs). Lines in a fenced code
+// block or a blockquote are quoted content and are left alone.
+//
+// The shell copy of the lists below is bin/lib/ai-trailers.sh, read by the
+// worker git hooks, the relay's lent push and the pull request check;
+// TestShellAITrailerListMatchesGo fails when the two disagree.
 
 // AIAttributionEnv is the operator switch for removing (or, at the egress
 // proxy, refusing) AI tool attribution in text an agent wrote itself. It is on
@@ -94,20 +99,26 @@ var aiCoauthorNames = map[string]bool{
 	"github copilot":     true,
 	"codex":              true,
 	"openai codex":       true,
+	"openai":             true,
 	"chatgpt":            true,
 	"gemini":             true,
+	"gemini cli":         true,
 	"gemini code assist": true,
+	"cursor":             true,
 	"cursor agent":       true,
 	"aider":              true,
+	"goose":              true,
+	"opencode":           true,
 }
 
 var (
 	// coauthorTrailerRE matches one Co-authored-by trailer line, capturing
-	// the name and the address.
-	coauthorTrailerRE = regexp.MustCompile(`(?i)^\s*co-authored-by:\s*(.*?)\s*<([^>]*)>\s*$`)
+	// the name and the address. The address is optional: a model also writes
+	// the bare "Co-Authored-By: Claude Code" (hivecommons/hive#26730).
+	coauthorTrailerRE = regexp.MustCompile(`(?i)^\s*co-authored-by:\s*(.*?)\s*(?:<([^>]*)>)?\s*$`)
 	// signoffTrailerRE matches one Signed-off-by trailer line, capturing the
-	// name and the address.
-	signoffTrailerRE = regexp.MustCompile(`(?i)^\s*signed-off-by:\s*(.*?)\s*<([^>]*)>\s*$`)
+	// name and the optional address.
+	signoffTrailerRE = regexp.MustCompile(`(?i)^\s*signed-off-by:\s*(.*?)\s*(?:<([^>]*)>)?\s*$`)
 	// claudeModelNameRE matches a Claude model as a trailer name, such as
 	// "Claude Opus 5.5" or "Claude Sonnet 4".
 	claudeModelNameRE = regexp.MustCompile(`(?i)^claude\s+(opus|sonnet|haiku|fable|instant)\b`)
@@ -167,6 +178,43 @@ func LaneAttributionLines(s string) []string {
 		out = append(out, strings.TrimSpace(lines[i]))
 	})
 	return out
+}
+
+// IsAISignoffLine reports whether line is a Signed-off-by trailer naming an
+// AI tool. A tool cannot certify the DCO; a person's sign-off, including one
+// whose name holds a tool's word, is never matched.
+func IsAISignoffLine(line string) bool {
+	m := signoffTrailerRE.FindStringSubmatch(line)
+	return m != nil && isAICoauthor(m[1], m[2])
+}
+
+// AIAttributionLines returns the lines of s StripAIAttribution would remove,
+// trimmed, in order.
+func AIAttributionLines(s string) []string {
+	return matchedLines(s, IsAIAttributionLine)
+}
+
+// AISignoffLines returns the lines of s StripAISignoffs would remove,
+// trimmed, in order.
+func AISignoffLines(s string) []string {
+	return matchedLines(s, IsAISignoffLine)
+}
+
+func matchedLines(s string, match func(line string) bool) []string {
+	var out []string
+	lines := strings.Split(s, "\n")
+	walkAttributionIndexed(s, match, func(i int) {
+		out = append(out, strings.TrimSpace(lines[i]))
+	})
+	return out
+}
+
+// StripAISignoffs removes every Signed-off-by naming an AI tool from s and
+// reports how many it removed. It is for a message that keeps another
+// sign-off: the caller decides that, because here the tool's line can be the
+// only one (hivecommons/hive#26730).
+func StripAISignoffs(s string) (string, int) {
+	return stripAttribution(s, IsAISignoffLine)
 }
 
 // StripAIAttribution removes every AI attribution line from s and reports

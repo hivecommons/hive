@@ -315,6 +315,9 @@ jobs:
     - name: git-credential-hive helper tests (#4289)
       working-directory: .
       run: bash bin/test_git_credential_hive.sh
+    - name: worker git hook tests (#26730)
+      working-directory: .
+      run: bash bin/test_agent_git_hook.sh
     - name: gh-auth native-install guard (#3842)
       working-directory: .
       run: bash bin/test_gh_auth_native_no_cat.sh

@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.421.0)
+
+### Added
+
+- A ClankeR running the `ci-maintainer` role now has a worker: `bin/clanker-run.sh --role ci-maintainer` (and `HIVE_SCANNER_ROLE=ci-maintainer bin/scanner-worker.sh run`) polls the CI lane and pushes the fix to the claimed pull request's own head with the worker's own login, and the hive settles the item at that head while its checks re-run; a turn that ends without a push reports `not_writable`/`no_work_needed`/`blocked`/`superseded` with the head it was handed, and the hive withholds that head from the CI lane — named, with the worker's reason — until it moves (a `no_work_needed` head also when its checks end differently), and answers a claim of it with that `withheld_reason`, instead of silently settling it or handing the same red pull request to the next worker every claim window (#26319).
+
+### Fixed
+
+- A contributor's pull request on `hold` that has a conflict, a failing check or requested changes now shows as returned to its author instead of `stage/070-fixing`, the hive's own rework stage, and a held draft no longer gets a stage; both also stop changing stage after every restart ([#26969](https://github.com/hivecommons/hive/issues/26969)).
+
 ## 2026-12-25 (v6.420.3)
 
 ### Fixed

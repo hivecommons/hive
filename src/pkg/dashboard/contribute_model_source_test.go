@@ -669,7 +669,7 @@ console.log(JSON.stringify(out));
 	}
 	want := map[string]string{
 		"proxyFleet":    `<span title="LiteLLM alias team/glm, resolved to openai/glm-5.3 from the proxy configuration">glm-5.3 via LiteLLM</span>`,
-		"proxyActivity": ` <span class="ref"><span title="LiteLLM alias team/glm, resolved to openai/glm-5.3 from the proxy configuration (backend litellm)">glm-5.3 via LiteLLM</span></span>`,
+		"proxyActivity": ` <span class="ref"><span class="cc-loadout-model"><span title="LiteLLM alias team/glm, resolved to openai/glm-5.3 from the proxy configuration (backend litellm)">glm-5.3 via LiteLLM</span></span></span>`,
 		"unresolved":    `hive-free &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This run isn&#39;t credited to any specific model.">from alias 9router/hive-free</span>`,
 		"resolved":      "9router/hive-free &rarr; gpt-5.6-terra",
 		"observed":      "gpt-5.6-terra",
@@ -678,10 +678,10 @@ console.log(JSON.stringify(out));
 		"absent":        "m",
 		"none":          "",
 		"override":      `exec &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This run isn&#39;t credited to any specific model.">from alias</span>`,
-		"history":       ` <span class="feed-cli">via omp CLI with a &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This run isn&#39;t credited to any specific model.">from alias r/a</span> (high &middot; observed)</span>`,
+		"history":       ` <span class="feed-cli">via omp CLI with <span class="cc-loadout-model">a &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This run isn&#39;t credited to any specific model.">from alias r/a</span></span> (high &middot; observed)</span>`,
 		// #23794: a model the relay gave no provenance for is never shown
 		// as a concrete model on the feed line.
-		"feedUnknown": ` <span class="ref">via omp CLI with 9router/hive-free &middot; model source unknown</span>`,
+		"feedUnknown": ` <span class="ref">via omp CLI with <span class="cc-loadout-model">9router/hive-free &middot; model source unknown</span></span>`,
 		// #25034, #25789, #25990: an unresolved router alias reads as the name in the alias, with why the LiteLLM lookup did not resolve in the tooltip, in the fleet card and on the feed line alike; only an alias spread over several models keeps the red reason.
 		"statusHttp":                `glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy refused (HTTP 403), so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.">from alias team/glm</span>`,
 		"statusNoKey":               `glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy asked for a key (HTTP 401) but none was set, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.">from alias team/glm</span>`,
@@ -689,7 +689,7 @@ console.log(JSON.stringify(out));
 		"statusUnknown":             `glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The relay reported a lookup result this dashboard does not recognize (something_new), so this run isn&#39;t credited to any specific model.">from alias team/glm</span>`,
 		"statusEscaped":             `glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The relay reported a lookup result this dashboard does not recognize (&lt;b&gt;), so this run isn&#39;t credited to any specific model.">from alias team/glm</span>`,
 		"statusIgnoredWhenResolved": "team/glm &rarr; openai/glm-5.3",
-		"feedStatus":                ` <span class="ref">via litellm CLI with glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. That proxy&#39;s model list has no entry for this alias, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: make sure the model name the agent uses is a model_name in the proxy&#39;s config.">from alias team/glm</span></span>`,
+		"feedStatus":                ` <span class="ref">via litellm CLI with <span class="cc-loadout-model">glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. That proxy&#39;s model list has no entry for this alias, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: make sure the model name the agent uses is a model_name in the proxy&#39;s config.">from alias team/glm</span></span></span>`,
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -908,7 +908,7 @@ console.log(JSON.stringify(out));
 	const tip403 = `Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy refused (HTTP 403), so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.`
 	wantRefused := `glm-5-3 &middot; <span class="cc-model-alias" title="` + tip403 + `">from alias ` + alias + `</span>`
 	want := map[string]string{
-		"feed":     ` <span class="feed-cli">via litellm CLI with ` + wantRefused + ` (high &middot; unknown)</span>`,
+		"feed":     ` <span class="feed-cli">via litellm CLI with <span class="cc-loadout-model">` + wantRefused + `</span> (high &middot; unknown)</span>`,
 		"refused":  wantRefused,
 		"noStatus": `glm-5-3 &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This run isn&#39;t credited to any specific model.">from alias ` + alias + `</span>`,
 		"bare":     `glm-5-3 &middot; <span class="cc-model-alias" title="` + tip403 + `">from alias</span>`,

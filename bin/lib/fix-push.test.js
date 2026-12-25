@@ -207,3 +207,87 @@ process.exit(result.status ?? 1);
     assert.ok(out.stderr.includes('run the same command again'), out.stderr);
   }
 });
+
+test('#27008 a lent push judges only the worker\'s own commits on the first-parent line', t => {
+  const { checkout, git, persist, run } = fixture(t);
+  const signoff = 'Signed-off-by: Claude Code <noreply@anthropic.com>';
+  // A push that is not refused goes on to git push, which the fixture's
+  // stand-in git fails with exit 99: the script reports that as exit 9.
+  const reachedPush = 9;
+  const refusedForTrailer = 10;
+
+  // Base-branch history a merge brought in (the range is the PR head..HEAD,
+  // so it includes what the merge carried): the worker cannot amend a commit
+  // that already landed, so the push is not refused over it.
+  git('checkout', '-b', 'upstream');
+  git('commit', '--allow-empty', '-m', `fix: landed elsewhere\n\n${signoff}`);
+  git('checkout', 'main');
+  git('commit', '--allow-empty', '-m', 'Fix');
+  git('merge', '--no-edit', 'upstream');
+  persist();
+  const merged = run();
+  assert.equal(merged.status, reachedPush, merged.stderr);
+  assert.doesNotMatch(merged.stderr, /Lent push refused/);
+
+  // A commit somebody else authored, cherry-picked onto the branch: the
+  // commit-msg hook leaves its message as written, so this gate passes it too.
+  git('checkout', '-b', 'theirs', 'main');
+  fs.writeFileSync(path.join(checkout, 'theirs.txt'), 'theirs\n');
+  git('add', 'theirs.txt');
+  git('commit', '-m', `fix: theirs\n\n${signoff}`, '--author', 'Other Contributor <other@example.invalid>');
+  const theirs = git('rev-parse', 'HEAD');
+  git('checkout', 'main');
+  git('cherry-pick', theirs);
+  persist();
+  const picked = run();
+  assert.equal(picked.status, reachedPush, picked.stderr);
+  assert.doesNotMatch(picked.stderr, /Lent push refused/);
+
+  // The worker's own commit with the same line is still refused.
+  git('commit', '--allow-empty', '-m', `fix: mine\n\n${signoff}`);
+  const mine = git('rev-parse', 'HEAD').slice(0, 12);
+  const refused = run();
+  assert.equal(refused.status, refusedForTrailer, refused.stderr);
+  assert.ok(refused.stderr.includes(`Lent push refused: commit ${mine} carries: ${signoff}`), refused.stderr);
+});
+
+test('#26730 a lent push refuses a commit a model signed off, and a tool co-author only when asked to', t => {
+  const { git, persist, run } = fixture(t);
+  persist();
+  const own = 'Signed-off-by: Test Contributor <test@example.invalid>';
+  const coauthor = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>';
+  const signoff = 'Signed-off-by: Claude Code <noreply@anthropic.com>';
+  // A push that is not refused goes on to git push, which the fixture's
+  // stand-in git fails with exit 99: the script reports that as exit 9.
+  const reachedPush = 9;
+  const refusedForTrailer = 10;
+
+  // A person whose name holds a tool's word, and an agent co-author: both are
+  // welcome by default (CONTRIBUTING.md, "Multi-author and agent PRs").
+  git('commit', '--allow-empty', '-m', `fix: credited\n\nSigned-off-by: Claude Dupont <claude.dupont@example.invalid>\n${coauthor}\n${own}`);
+  const welcome = run();
+  assert.equal(welcome.status, reachedPush, welcome.stderr);
+  assert.doesNotMatch(welcome.stderr, /Lent push refused/);
+
+  // The same commit is refused once the operator asks for co-authors to go.
+  const strict = run({ HIVE_AGENT_STRIP_AI_COAUTHORS: 'true' });
+  assert.equal(strict.status, refusedForTrailer, strict.stderr);
+  const credited = git('rev-parse', 'HEAD').slice(0, 12);
+  assert.ok(strict.stderr.includes(`Lent push refused: commit ${credited} carries: ${coauthor}`), strict.stderr);
+  assert.doesNotMatch(strict.stderr, /Dupont/);
+
+  // A model's sign-off is refused whatever the setting, naming commit and line.
+  git('commit', '--allow-empty', '-m', `fix: signed by a model\n\n${signoff}\n${own}`);
+  const sha = git('rev-parse', 'HEAD').slice(0, 12);
+  const refused = run();
+  assert.equal(refused.status, refusedForTrailer, refused.stderr);
+  assert.ok(refused.stderr.includes(`Lent push refused: commit ${sha} carries: ${signoff}`), refused.stderr);
+  assert.ok(!refused.stderr.includes(coauthor), refused.stderr);
+
+  // The switch of the hub's own filters turns the check off.
+  assert.equal(run({ HIVE_AGENT_AI_ATTRIBUTION_FILTER: 'off' }).status, reachedPush);
+
+  // Rewording the commit is all it takes: the same command then reaches git push.
+  git('commit', '--allow-empty', '--amend', '-m', `fix: signed by a model\n\n${own}`);
+  assert.equal(run().status, reachedPush);
+});
