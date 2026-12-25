@@ -6170,6 +6170,14 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				h.claimIssueForContributor(s.contributor, lease.repo, lease.number)
 			}
 
+			// The review of hivecommons/hive#27027: the disconnect that
+			// preceded this resume booked a vanished-worker turn on the
+			// issue. The relay is back on its lease, so that flap was not a
+			// vanished worker: return the turn, or one relay that drops,
+			// resumes and drops again spends the issue's whole turn budget
+			// alone.
+			h.simpleReturnDisconnectTurn(identity, lease.taskID)
+
 			h.logger.Info("[contribute-ws] task resumed from server-issued lease",
 				"username", s.contributor.profile.GitHubUsername,
 				"task", lease.taskID, "repo", lease.repo, "number", lease.number)
