@@ -276,6 +276,9 @@ func withSupervisor(ctx context.Context, status RelayStatusV1, instance *Profile
 	sup := relaySupervisorState(ctx, instance)
 	status.Supervisor = sup
 	if sup == nil || sup.State != RelaySupervisorDead {
+		if sup != nil && status.State == RelayStateStopped {
+			status.ImagePull = relayImagePull(instance)
+		}
 		return status
 	}
 	if status.State != RelayStateStopped {

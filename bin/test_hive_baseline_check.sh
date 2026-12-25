@@ -387,6 +387,19 @@ MOCK_ANNOTATIONS='{"701":[{"message":"Process completed with exit code 1."}]}' M
 check_status 0 "an ordinary failure annotation still counts"
 check_output '"per_pr_verdict_prs":[]' "no sibling is excused without the marker"
 
+# #26783: native-queue-policy's ineligibility verdict — the PR is held, a
+# draft, or its head moved — is a per-PR red like a provider verdict. Its
+# annotation says "PR state, not a CI failure" (#18134); six needs-human-held
+# siblings tripped the threshold and filed a false shared-CI incident.
+HELD='[{"message":"#71 is held by label needs-human; not eligible for admission (PR state, not a CI failure: re-evaluated on the next synchronize, ready_for_review or hold-label change)"}]'
+MOCK_ANNOTATIONS="{\"701\":$HELD,\"702\":$HELD}" MOCK_COMPARE='{"q71":0,"q72":0,"q73":0}' run_helper acme/widgets queue --json
+check_status 1 "PR-state ineligibility siblings drop below the threshold"
+check_output '"per_pr_verdict_prs":[71,72]' "PR-state siblings are named"
+check_output '"sibling_prs":[73]' "only the remaining red sibling is counted"
+MOCK_ANNOTATIONS='{"701":[{"message":"#71 is held by label needs-human; not eligible for admission"}]}' MOCK_COMPARE='{"q71":0,"q72":0,"q73":0}' run_helper acme/widgets queue --json
+check_status 0 "a held message without the PR-state phrase still counts"
+check_output '"per_pr_verdict_prs":[]' "no sibling is excused by an unmarked hold"
+
 # #19191 case e: no result on the default branch (a PR-only check) and
 # siblings that are behind or unreadable is drift, not an incident.
 write_base '{"check_runs":[]}'

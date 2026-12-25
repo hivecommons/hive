@@ -3481,7 +3481,10 @@ last 50 completed runs in the repository; a workflow that ran on the head but
 not in that window, such as a nightly suite dispatched on the PR branch, is
 read by workflow ID). The relevant workflows are those that ran on the head
 (any event) and those that normally run for pull requests, so a nightly-only
-workflow that never runs for PRs does not stretch every soak. The effective
+workflow that never runs for PRs does not stretch every soak. Once one pull
+request run of a workflow has been measured, its `push` and `schedule` runs are
+left out of its typical time: a workflow can do far more work after a merge
+than on a pull request. The effective
 soak is `max(contributor_lane.soak_minutes, slowest typical + margin_minutes)`,
 capped at `max_soak_minutes` (6h); it never shortens the configured soak. The
 soak clock still starts when the required checks go green, so a run in flight
@@ -3511,7 +3514,10 @@ the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
 through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
 attempt, so a restart does not reset it). The same switch lets it re-run the red
-runs on a head a worker released as `no_work_needed`.
+runs on a head a worker released as `no_work_needed`. Turn it on under
+**Settings → Features → Auto-merge → Re-run red optional CI runs**, or with
+`ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
+next pass, without a restart.
 
 This re-run never touches a `cancelled` run. The Actions API says who started a
 run, not who or what cancelled it: a person, a concurrency group and a job's own

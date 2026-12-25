@@ -15,9 +15,12 @@ import (
 // A pull request parked on a decision is offered to nobody, with one exception:
 // the mechanical job its head needs before any answer could let it merge, a
 // conflict with its base or a red check. Neither answers the question, so the
-// owner should not have to press a button to get it. The park stays: the label
-// and the question are left alone, nothing is approved, and the row asks again
-// once the head is green and up to date.
+// owner should not have to press a button to get it. For a red check the
+// park stays: the label and the question are left alone, nothing is
+// approved, and the row asks again once the head is green and up to date.
+// For a conflict the label moves to the fixing stage, where the row is
+// offered its rebase like any fixing pull request, because the rebase is
+// owed whatever the person decides (hivecommons/hive#26482).
 
 // The mechanical jobs (authorOwnedLaneVerdict.parkedFix, StageTrackerItem.ParkedFix).
 const (

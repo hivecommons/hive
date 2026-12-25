@@ -279,3 +279,116 @@ func TestReviewBacklogBlockedItems(t *testing.T) {
 		t.Fatalf("items = %+v", items)
 	}
 }
+
+// Two findings filed as one item: the item must not close while one of them
+// was never reported fixed at the head that merged.
+func TestReviewBacklogSharedItemStaysOpenWhileAFindingIsNotFixed(t *testing.T) {
+	withReviewBacklogState(t)
+	ledger := newReviewBacklogLedger()
+	rec := reviewBacklogFingerprintRecord{Destination: config.ReviewBacklogLinear, ItemID: "id-SHARED", ItemKey: "SHARED", BlockedOnPR: 5, BlockState: reviewBacklogBlockBlocked, File: "pkg/bridge.rs", Title: "Review backlog (correctness): bridgeAndStage leaves wiped slots in the state file"}
+	fixed := rec
+	fixed.FixedAtHead, fixed.FixedNote = "abc", "fixed"
+	ledger.setFingerprint("o/r", "fp-a-fixed", fixed)
+	ledger.setFingerprint("o/r", "fp-b-open", rec)
+	if err := ledger.save("", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	srv := recheckServer(t, `{"number":5,"state":"closed","merged":true,"base":{"ref":"v5"},"head":{"sha":"abc"}}`)
+	sink := &fakeCloserSink{fakeResolverSink: fakeResolverSink{fakeBacklogSink: fakeBacklogSink{dest: config.ReviewBacklogLinear}}}
+	c := recheckClient(t, srv.URL, sink)
+	res := ReconcileReviewBacklogBlocks(context.Background(), c, nil)
+	if res.Closed != 0 || res.Lifted != 2 || res.Errors != 0 || len(sink.closed) != 0 {
+		t.Fatalf("closed %d, lifted %d, errors %d, closed items %v; want the shared item lifted and never closed", res.Closed, res.Lifted, res.Errors, sink.closed)
+	}
+}
+
+// Two findings filed as one item, both reported fixed at the head that
+// merged: the item still closes.
+func TestReviewBacklogSharedItemClosesWhenEveryFindingIsFixed(t *testing.T) {
+	withReviewBacklogState(t)
+	ledger := newReviewBacklogLedger()
+	rec := reviewBacklogFingerprintRecord{Destination: config.ReviewBacklogLinear, ItemID: "id-SHARED", ItemKey: "SHARED", BlockedOnPR: 5, BlockState: reviewBacklogBlockBlocked, File: "pkg/bridge.rs", Title: "Review backlog (correctness): bridgeAndStage leaves wiped slots in the state file", FixedAtHead: "abc", FixedNote: "fixed"}
+	ledger.setFingerprint("o/r", "fp-a-fixed", rec)
+	ledger.setFingerprint("o/r", "fp-b-fixed", rec)
+	if err := ledger.save("", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	srv := recheckServer(t, `{"number":5,"state":"closed","merged":true,"base":{"ref":"v5"},"head":{"sha":"abc"}}`)
+	sink := &fakeCloserSink{fakeResolverSink: fakeResolverSink{fakeBacklogSink: fakeBacklogSink{dest: config.ReviewBacklogLinear}}}
+	c := recheckClient(t, srv.URL, sink)
+	res := ReconcileReviewBacklogBlocks(context.Background(), c, nil)
+	if res.Closed != 2 || res.Lifted != 0 || res.Errors != 0 || len(sink.closed) == 0 {
+		t.Fatalf("closed %d, lifted %d, errors %d, closed items %v; want the shared item closed", res.Closed, res.Lifted, res.Errors, sink.closed)
+	}
+}
+
+// hivecommons/hive#26900: a fixed call that names only the item number marks
+// a finding only when it is the one finding filed in that item. When several
+// share the item, each needs its own fingerprint; a still-present call by
+// item number still clears them all.
+func TestReviewBacklogRecheckItemOnlyCalls(t *testing.T) {
+	shared := []string{"fp-a", "fp-b"}
+	for _, tc := range []struct {
+		name     string
+		fps      []string
+		marked   string // FixedAtHead every finding starts with
+		rechecks []map[string]any
+		want     map[string]string // fingerprint -> FixedAtHead afterwards
+		notes    int
+	}{
+		{
+			name: "fixed on a shared item marks nothing", fps: shared,
+			rechecks: []map[string]any{{"item": 460, "status": "fixed"}},
+			want:     map[string]string{"fp-a": "", "fp-b": ""},
+		},
+		{
+			name: "fixed by fingerprint marks only that finding", fps: shared,
+			rechecks: []map[string]any{{"fingerprint": "fp-a", "item": 460, "status": "fixed"}, {"item": 460, "status": "fixed"}},
+			want:     map[string]string{"fp-a": "abc", "fp-b": ""}, notes: 1,
+		},
+		{
+			name: "fixed on an item with one finding marks it", fps: shared[:1],
+			rechecks: []map[string]any{{"item": 460, "status": "fixed"}},
+			want:     map[string]string{"fp-a": "abc"}, notes: 1,
+		},
+		{
+			name: "still present on a shared item clears every mark", fps: shared, marked: "abc",
+			rechecks: []map[string]any{{"item": 460, "status": "still_present"}},
+			want:     map[string]string{"fp-a": "", "fp-b": ""},
+		},
+		{
+			name: "still present by item wins over fixed by fingerprint", fps: shared[:1], marked: "abc",
+			rechecks: []map[string]any{{"fingerprint": "fp-a", "item": 460, "status": "fixed"}, {"item": 460, "status": "still_present"}},
+			want:     map[string]string{"fp-a": ""},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withReviewBacklogState(t)
+			ledger := newReviewBacklogLedger()
+			for _, fp := range tc.fps {
+				ledger.setFingerprint("o/r", fp, reviewBacklogFingerprintRecord{Destination: config.ReviewBacklogLinear, ItemID: "id-SHARED", ItemKey: "SHARED", ItemNumber: 460, BlockedOnPR: 5, BlockState: reviewBacklogBlockBlocked, File: "pkg/bridge.rs", Title: "t", FixedAtHead: tc.marked})
+			}
+			if err := ledger.save("", time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+			srv := recheckServer(t, `{"number":5,"state":"open","merged":false,"base":{"ref":"v5"},"head":{"sha":"abc"}}`)
+			sink := &fakeCloserSink{fakeResolverSink: fakeResolverSink{fakeBacklogSink: fakeBacklogSink{dest: config.ReviewBacklogLinear}}}
+			c := recheckClient(t, srv.URL, sink)
+			if err := c.fileOutOfScopeReviewBacklog(context.Background(), ReviewRequest{Repo: "o/r", Number: 5, Agent: "reviewer", Report: recheckReport(t, "abc", tc.rechecks...)}, time.Now().UTC()); err != nil {
+				t.Fatalf("relay: %v", err)
+			}
+			saved, err := loadReviewBacklog("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for fp, want := range tc.want {
+				if got := saved.Fingerprints["o/r"][fp].FixedAtHead; got != want {
+					t.Errorf("%s FixedAtHead = %q, want %q", fp, got, want)
+				}
+			}
+			if len(sink.appends) != tc.notes {
+				t.Errorf("fixed notes = %d, want %d", len(sink.appends), tc.notes)
+			}
+		})
+	}
+}

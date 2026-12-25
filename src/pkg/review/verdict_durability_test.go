@@ -114,7 +114,10 @@ func TestWriteArtifactRoundTripsThroughDurablePath(t *testing.T) {
 
 func swapVerdictPaths(t *testing.T, durable, legacy string) func() {
 	t.Helper()
-	origDurable, origLegacy := ReviewVerdictsPath, LegacyReviewVerdictsPath
-	ReviewVerdictsPath, LegacyReviewVerdictsPath = durable, legacy
-	return func() { ReviewVerdictsPath, LegacyReviewVerdictsPath = origDurable, origLegacy }
+	restoreLegacy := SetLegacyVerdictsPathForTest(legacy)
+	restoreDurable := SetVerdictsPathForTest(durable)
+	return func() {
+		restoreDurable()
+		restoreLegacy()
+	}
 }

@@ -1,0 +1,1 @@
+- Copilot model discovery no longer degrades to the static fallback catalog on a CPU-starved spoke whose Copilot CLI cold start takes longer than 15 s: the SDK helper's watchdog is now 30 s and the dashboard's exec budget 35 s, still above it so a stall keeps naming its phase (#26854).

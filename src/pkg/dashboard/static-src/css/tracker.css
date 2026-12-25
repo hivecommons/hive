@@ -1838,7 +1838,7 @@
     .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
     .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
     .ham-work-idle { gap: 2px; }
-    .ham-work-idle::before, .ham-work-idle::after { content: ''; display: block; width: 2.5px; height: 8px; border-radius: var(--r-pill); background: var(--amber); }
+    .ham-work-idle::before, .ham-work-idle::after { content: ''; display: block; width: 2px; height: 8px; border-radius: var(--r-pill); background: var(--amber); }
     .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }

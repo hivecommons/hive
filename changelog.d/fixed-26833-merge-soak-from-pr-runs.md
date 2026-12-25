@@ -1,0 +1,1 @@
+- The contributor lane's merge soak is now measured from a workflow's pull request runs, not from its slower runs after a merge, so an approved pull request no longer waits 45 minutes for a check that takes 2 ([#26833](https://github.com/hivecommons/hive/issues/26833)).

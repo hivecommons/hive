@@ -2536,7 +2536,13 @@ func (c *Client) EnumerateActionable(ctx context.Context) (*ActionableResult, er
 		return true
 	}
 	itemPatches := map[string]ItemPatchMeta{}
-	for _, repo := range repos {
+	// Bringup stagger (hivecommons/hive#26148, RFC #5691 slice 3): the
+	// FIRST pass this process runs spaces its repo walk out with jitter, so
+	// a new spoke sharing a GitHub App installation does not spend the
+	// budget other spokes still need (enumerate_stagger.go).
+	firstEnumPass := claimInitialEnumeration()
+	for i, repo := range repos {
+		c.maybePaceInitialEnumeration(ctx, firstEnumPass, len(repos), i)
 		// With a state cache attached the listing comes from it; the
 		// classification below is unchanged (forgestate_reader.go).
 		listing, err := c.forgeListingForRepo(repo)

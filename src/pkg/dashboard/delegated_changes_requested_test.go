@@ -107,9 +107,7 @@ func TestGatherDelegatedReviewsUnreadable(t *testing.T) {
 // The swarm's verdict counts only on the head it reviewed: a change
 // request on an older head says nothing about the one being decided.
 func TestGatherDelegatedHeadReviewVerdict(t *testing.T) {
-	orig := review.ReviewVerdictsPath
-	review.ReviewVerdictsPath = t.TempDir() + "/review-verdicts.json"
-	t.Cleanup(func() { review.ReviewVerdictsPath = orig })
+	t.Cleanup(review.SetVerdictsPathForTest(t.TempDir() + "/review-verdicts.json"))
 	art := review.Artifact{Items: []review.Aggregate{{
 		// DecisionRequested: the parked-row fallback would offer it for
 		// any head; HeadReviewVerdict must not take it from there.
