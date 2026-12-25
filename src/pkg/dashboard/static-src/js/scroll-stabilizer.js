@@ -61,6 +61,10 @@
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
         if (card && card.getClientRects().length) return card.getBoundingClientRect().top - anchor.cardTop;
       }
+      if (anchor.block && anchor.el && anchor.el.isConnected && typeof dashboardBlockFind === 'function') {
+        const block = dashboardBlockFind(anchor.el, anchor.block);
+        if (block) return block.getBoundingClientRect().top - anchor.block.top;
+      }
       if (anchor.el && anchor.el.isConnected && anchor.el.getClientRects().length) {
         return anchor.el.getBoundingClientRect().top - anchor.top;
       }
