@@ -2589,7 +2589,7 @@ carries it to the hive:
 | `pushed <what changed>` | Settles the item at the head the worker was handed: the lane does not offer it again while the checks re-run, and offers it again once the head moves. |
 | `not_writable <what is owed>` | Withholds the head from the lane until it moves or its checks end differently, so an unpushable head is not re-offered. |
 | `no_work_needed <why>` | The same withholding: the red needed no push (already green, external, transient, or the base branch's own). |
-| `blocked <owner/repo>#<n> <why>` | Records the blocker and frees the claim. |
+| `blocked <owner/repo>#<n> <why>` | Withholds the head from the lane until it moves or its checks end differently, with the item you named recorded as the reason, so a blocked red is not re-offered to the next worker every cycle. |
 | `superseded <owner/repo>#<n>` | Verifies the report against the forge before acting on it, as on the fix lanes. |
 
 The lane offers pull requests, not issues. CI-related issues (`workflow-failure`,

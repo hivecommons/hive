@@ -26,7 +26,9 @@
 # ?role=<role>&limit=1, `.lane`), with any of the Clanker worker tokens; a
 # hive that cannot be asked keeps the fallback above (reviewer the farm, every
 # other role the relay). The entry point chosen at start is recorded with the
-# instance, so stop and status do not depend on asking again.
+# instance, so stop and status do not depend on asking again; a start that
+# finds the instance NOT live resolves the entry point afresh instead of
+# replaying a record a start wrote while the hive was unreachable.
 #
 # Instance identity is <role>-<n> (n starts at 1). Liveness comes from the
 # entry point's OWN pid record, never from a tmux session that may be stale:
@@ -82,8 +84,16 @@ LOG_DIR="$STATE/logs"
 # The lane kinds whose work only the role-work REST surface serves: the relay
 # is refused these lanes outright, so the lane worker is the entry point.
 LANE_WORKER_KINDS="ci_queue adjudication_queue"
-# role_lane's per-run cache: role -> lane kind ("" once asked and unanswered).
-declare -A ROLE_LANE=()
+# role_lane's per-run cache, one "role:lane" line per role asked (the lane is
+# empty on the line once asked and unanswered). bash 3.2 — what macOS still
+# ships — has no associative arrays, and `declare -A` under set -e would exit
+# the launcher for every role, so the cache is a plain newline-separated
+# string. Role names are [a-z0-9-] (add_role), so a "role:" prefix can never
+# match a line it did not write. Every mechanism lookup runs inside a command
+# substitution, and a subshell cannot write a variable back to its parent, so
+# the FIRST ask for a role must happen in the main shell (prime_role_lanes)
+# or every substitution would ask the hive again.
+ROLE_LANE_CACHE=""
 
 # shellcheck source=/dev/null
 source "$BIN_DIR/contributor-local-relay.sh"
@@ -219,12 +229,16 @@ clanker_token() {
 # the launcher only picks the entry point, never any work. The token goes to
 # curl through --config on stdin, never on the command line.
 role_lane() {
-  local role="$1" token body
-  if [[ -n "${ROLE_LANE[$role]+x}" ]]; then
-    printf '%s' "${ROLE_LANE[$role]}"
+  local role="$1" token body lane
+  if printf '%s\n' "$ROLE_LANE_CACHE" | grep -q "^$role:"; then
+    printf '%s\n' "$ROLE_LANE_CACHE" | sed -n "s/^$role://p" | tail -n 1
     return 0
   fi
-  ROLE_LANE[$role]=""
+  # Mark the role asked before the read, so a failed read is also the final
+  # answer for this run; the answer, when one comes, is appended as a second
+  # line and the lookup above takes the last one.
+  ROLE_LANE_CACHE="$ROLE_LANE_CACHE
+$role:"
   command -v jq >/dev/null 2>&1 || return 0
   token="$(clanker_token)" || return 0
   if ! body="$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
@@ -232,8 +246,10 @@ role_lane() {
       "$HIVE_URL/api/contribute/role-work?role=$role&limit=1" 2>/dev/null)"; then
     return 0
   fi
-  ROLE_LANE[$role]="$(printf '%s' "$body" | jq -r '.lane // ""' 2>/dev/null || true)"
-  printf '%s' "${ROLE_LANE[$role]}"
+  lane="$(printf '%s' "$body" | jq -r '.lane // ""' 2>/dev/null || true)"
+  ROLE_LANE_CACHE="$ROLE_LANE_CACHE
+$role:$lane"
+  printf '%s' "$lane"
 }
 
 # mechanism_for ROLE prints the entry point a start uses: farm, lane or relay.
@@ -254,6 +270,23 @@ mechanism_for() {
   else
     printf 'relay'
   fi
+}
+
+# prime_role_lanes asks the hive for every named role's lane once, in the
+# main shell, before any start runs: the mechanism lookups inside
+# start_instance each run in a command substitution, and a subshell inherits
+# the cache but cannot write to it, so without this primer every substitution
+# would ask the hive again (six reads for a --count 2 group, not one).
+# reviewer never reads a lane (mechanism_for short-circuits it to the farm),
+# so it is not asked.
+prime_role_lanes() {
+  local i role
+  for i in "${!roles[@]}"; do
+    role="${roles[i]}"
+    if [[ "$role" != "reviewer" ]]; then
+      role_lane "$role" >/dev/null
+    fi
+  done
 }
 
 # recorded_mechanism INSTANCE prints the entry point a previous start
@@ -331,7 +364,7 @@ record_instance() {
 forget_instance() { rm -f "$RECORD_DIR/$1"; }
 
 start_instance() {
-  local role="$1" n="$2" instance session log_file live workdir="$PWD" mechanism
+  local role="$1" n="$2" instance session log_file live workdir="$PWD" mechanism token_file
   local -a cmd
   instance="$(instance_of "$role" "$n")"
   session="$(session_name "$instance")"
@@ -342,6 +375,13 @@ start_instance() {
     return 0
   fi
   mkdir -p "$LOG_DIR"
+  # The record's mechanism describes the start that wrote it, and that start
+  # is not live: resolve the entry point again instead of replaying the
+  # record, so one start while the hive was unreachable does not pin a role
+  # to the relay fallback (or the lane worker) for every later start until a
+  # stop clears the record. The per-run lane cache still bounds this to one
+  # hive read per role.
+  mechanism="$(mechanism_for "$role")"
   case "$mechanism" in
     farm)
       log_file="$FARM_STATE/logs/worker-$instance.log"
@@ -361,9 +401,15 @@ start_instance() {
       cmd=(env "HIVE_SCANNER_ROLE=$role" "HIVE_SCANNER_WORKER_ID=$instance" "HIVE_SCANNER_WORKER_STATE=$(lane_state_dir "$instance")" "HIVE_SCANNER_LEDGER=$STATE/lane-ledger")
       # The lane worker reads the scanner token settings; bridge the farm's,
       # as the farm's own hand-over does, when the operator set those instead.
+      # A token VALUE never rides the command line (process listings and the
+      # tmux pane start command would both show it): the worker reads it from
+      # a file — the same way its own token settings reach it — so argv only
+      # ever carries a path.
       if [[ -z "${HIVE_SCANNER_TOKEN:-}" && -z "${HIVE_SCANNER_TOKEN_FILE:-}" ]]; then
         if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
-          cmd+=("HIVE_SCANNER_TOKEN=$HIVE_REVIEWER_TOKEN")
+          token_file="$(lane_state_dir "$instance")/token"
+          ( umask 077 && printf '%s' "$HIVE_REVIEWER_TOKEN" >"$token_file" )
+          cmd+=("HIVE_SCANNER_TOKEN_FILE=$token_file")
         else
           cmd+=("HIVE_SCANNER_TOKEN_FILE=${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}")
         fi
@@ -442,6 +488,9 @@ stop_instance() {
         fi
         rm -f "$f"
       done
+      # The bridged token this start wrote for the worker, if it wrote one:
+      # the operator's token should not outlive the instance it was handed to.
+      rm -f "$(lane_state_dir "$instance")/token"
       rm -f "$pid_file"
       ;;
     *)
@@ -474,6 +523,7 @@ run_start() {
     echo "clanker-run: nothing to start; give at least one --role" >&2
     exit 2
   fi
+  prime_role_lanes
   for i in "${!roles[@]}"; do
     for (( n = 1; n <= counts[i]; n++ )); do
       start_instance "${roles[i]}" "$n" || failed=1

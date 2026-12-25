@@ -1102,8 +1102,12 @@ func (st *clankerLaneClaimStore) Release(role, repo string, number int, holder s
 // moves or the settle window lapses, the lane does not offer it again. That is
 // the "CI takes over" half of the contract — the item belongs to CI/review
 // from the push to the next failure, not back to the relay that just pushed.
-// A release with no head (or an unrecognised reason) is recorded but never
-// settled, so the work is offered again on the next poll.
+// A release with no head, an unrecognised reason, or a word that says no push
+// is coming (clankerLaneReleaseSaysNoPush) is recorded but never settled, so
+// the work is offered again on the next poll — a nothing-to-push report is a
+// withhold the lane names and lifts on new information about the head
+// (clanker_lane_no_work.go), not a settlement, which would drop the row
+// silently.
 //
 // The last result reports whether the release was recorded and whether it
 // settled the item.
@@ -1133,13 +1137,17 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 	delete(st.deadHolders, key)
 	headSHA = strings.TrimSpace(headSHA)
 	reason = strings.TrimSpace(reason)
-	// not_writable says the worker pushed nothing, whatever head_sha a client
-	// sends beside it: it never settles (hivecommons/hive#25999 review). The
-	// word is read from the outcome as well as the reason, because the lane
-	// worker releases not_writable as the outcome with its sentence as the
-	// reason, and the head beside it keys the nothing-to-push record, not a
-	// settlement.
-	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && reason != clankerLaneReleaseNoHead && reason != clankerLaneReleaseHeadUnknown && reason != clankerLaneReleaseNotWritable && outcome != clankerLaneOutcomeNotWritable)
+	// Any nothing-to-push word says the worker pushed nothing, whatever
+	// head_sha a client sends beside it: it never settles
+	// (hivecommons/hive#25999 review, which ruled not_writable; the same holds
+	// for the outcome words the lane worker releases beside a head —
+	// no_work_needed, superseded and blocked all describe a turn that ended
+	// without a push, and a superseded report the forge check refuses must
+	// stay on offer, not vanish for a settle window). The word is read from
+	// the outcome as well as the reason, because the lane worker releases
+	// these as the outcome with its sentence as the reason, and the head
+	// beside them keys the nothing-to-push record, not a settlement.
+	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && !clankerLaneReleaseSaysNoPush(reason) && !clankerLaneReleaseSaysNoPush(outcome))
 	if settled {
 		if st.settled == nil {
 			st.settled = map[string]clankerLaneSettlement{}
@@ -1160,6 +1168,23 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 	})
 	st.persistLocked()
 	return "released", nil, settled
+}
+
+// clankerLaneReleaseSaysNoPush reports whether word is a spelling that says no
+// push is coming: the relay's three reasons (the turn ended without a head,
+// the forge could not be read to say, the branch cannot be written) and the
+// lane worker's four outcome words (not_writable, no_work_needed, superseded,
+// blocked). Whichever field of a release carries one, the head beside it
+// belongs to a nothing-to-push record — a withhold the lane names and lifts on
+// new information about the head — never to a settlement, which drops the row
+// from the lane with no reason shown until the settle window lapses.
+func clankerLaneReleaseSaysNoPush(word string) bool {
+	switch strings.TrimSpace(word) {
+	case clankerLaneReleaseNoHead, clankerLaneReleaseHeadUnknown, clankerLaneReleaseNotWritable,
+		clankerLaneOutcomeNotWritable, clankerLaneOutcomeNoWorkNeeded, clankerLaneOutcomeSuperseded, clankerLaneOutcomeBlocked:
+		return true
+	}
+	return false
 }
 
 // recordReleaseLocked appends one release record, keeping the newest

@@ -332,6 +332,143 @@ else
 fi
 "$LAUNCHER" --stop --role quality --count 1 >/dev/null 2>&1
 
+# ── 10. a start of a dead instance re-resolves the mechanism ────────────────
+# The record's mechanism is for stop and status of a LIVE instance; a start
+# that finds the instance dead must ask again. Otherwise one start while the
+# hive was unreachable records the relay fallback and every later start
+# relaunches the refused relay until a stop clears the record.
+# Step 1: start with the hive unreachable, so the record says relay.
+out10="$(HIVE_URL="http://127.0.0.1:1" HIVE_CLANKER_TOKEN=test-token \
+  "$LAUNCHER" --role quality --count 1 2>&1)"
+if wait_for "$(relay_record quality-1)" && [[ "$out10" == *"mechanism relay"* ]]; then
+  ok "step 1: an unreachable hive starts the relay and records it"
+  relay_pid="$(record_pid "$(relay_record quality-1)")"
+  pids+=("$relay_pid")
+else
+  bad "step 1 did not start the relay: $out10"
+  relay_pid=""
+fi
+# Step 2: the relay dies without a stop, so its record (mechanism=relay) is
+# what a later start finds.
+if [[ -n "$relay_pid" ]]; then
+  kill "$relay_pid" 2>/dev/null || true
+  wait "$relay_pid" 2>/dev/null || true
+fi
+# Step 3: the hive now answers ci_queue for the role; the start must pick the
+# lane worker, not replay the recorded relay.
+ci_dir2="$tmp/ci-lane-2"
+mkdir -p "$ci_dir2"
+cat >"$ci_dir2/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file = sys.argv[1]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if urlparse(self.path).path == "/api/contribute/role-work":
+            data = json.dumps({"role": "quality", "lane": "ci_queue", "total": 0, "items": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_response(404)
+            self.end_headers()
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$ci_dir2/port"
+python3 -I "$ci_dir2/stub.py" "$ci_dir2/port" &
+ci_stub2_pid=$!
+pids+=("$ci_stub2_pid")
+for _ in $(seq 1 50); do [[ -s "$ci_dir2/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$ci_dir2/port" ]]; then
+  bad "the step-3 stub hive did not start"
+else
+  out10b="$(HIVE_URL="http://127.0.0.1:$(cat "$ci_dir2/port")" HIVE_CLANKER_TOKEN=test-token \
+    HIVE_CLANKER_LANE_WORKER="$lane_stub" "$LAUNCHER" --role quality --count 1 2>&1)"
+  if wait_for "$(lane_record quality-1)" && [[ "$out10b" == *"mechanism lane"* ]]; then
+    ok "a start of a dead instance re-asks and starts the lane worker"
+    pids+=("$(cat "$(lane_record quality-1)")")
+  else
+    bad "the dead instance's recorded relay was replayed: $out10b"
+  fi
+  if grep -q '^mechanism=lane$' "$HIVE_CLANKER_STATE/instances/quality-1" 2>/dev/null; then
+    ok "the re-resolved start records the lane mechanism"
+  else
+    bad "the record still names the old mechanism: $(cat "$HIVE_CLANKER_STATE/instances/quality-1" 2>/dev/null)"
+  fi
+fi
+kill "$ci_stub2_pid" 2>/dev/null || true
+wait "$ci_stub2_pid" 2>/dev/null || true
+"$LAUNCHER" --stop --role quality --count 1 >/dev/null 2>&1
+
+# ── 11. the bridged token never rides the command line ──────────────────────
+# The lane worker is handed the farm's token through a file it reads
+# (HIVE_SCANNER_TOKEN_FILE), never as a value on the argv of the spawned
+# command: process listings and the tmux pane start command would both show
+# an argv token. The worker stub records whether a token VALUE reached its
+# environment and whether the file it was pointed at holds the token.
+secret_stub="$tmp/scanner-worker-token-stub.sh"
+cat >"$secret_stub" <<'STUB'
+#!/bin/bash
+# args: run
+mkdir -p "$HIVE_SCANNER_WORKER_STATE"
+if [[ -n "${HIVE_SCANNER_TOKEN:-}" ]]; then
+  printf 'value\n' > "$HIVE_SCANNER_WORKER_STATE/token-shape"
+elif [[ -n "${HIVE_SCANNER_TOKEN_FILE:-}" && "$(cat "$HIVE_SCANNER_TOKEN_FILE" 2>/dev/null)" == "super-secret-token-value" ]]; then
+  printf 'file\n' > "$HIVE_SCANNER_WORKER_STATE/token-shape"
+else
+  printf 'none\n' > "$HIVE_SCANNER_WORKER_STATE/token-shape"
+fi
+printf '%s\n' "$$" > "$HIVE_SCANNER_WORKER_STATE/worker.pid"
+sleep 300
+STUB
+chmod +x "$secret_stub"
+: >"$ci_dir2/port"
+python3 -I "$ci_dir2/stub.py" "$ci_dir2/port" &
+ci_stub3_pid=$!
+pids+=("$ci_stub3_pid")
+for _ in $(seq 1 50); do [[ -s "$ci_dir2/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$ci_dir2/port" ]]; then
+  bad "the token-case stub hive did not start"
+else
+  HIVE_URL="http://127.0.0.1:$(cat "$ci_dir2/port")" HIVE_CLANKER_TOKEN=test-token \
+    HIVE_REVIEWER_TOKEN=super-secret-token-value HIVE_SCANNER_TOKEN_FILE= \
+    HIVE_CLANKER_LANE_WORKER="$secret_stub" \
+    "$LAUNCHER" --role quality --count 1 >/dev/null 2>&1
+  shape=""
+  for _ in $(seq 1 50); do
+    [[ -s "$HIVE_CLANKER_STATE/lane-workers/quality-1/token-shape" ]] && break
+    sleep 0.1
+  done
+  shape="$(cat "$HIVE_CLANKER_STATE/lane-workers/quality-1/token-shape" 2>/dev/null || true)"
+  if [[ "$shape" == "file" ]]; then
+    ok "the lane worker reads the bridged token from its file, not its environment or argv"
+    pids+=("$(cat "$(lane_record quality-1)" 2>/dev/null || true)")
+  else
+    bad "the bridged token reached the worker as: ${shape:-nothing}"
+  fi
+  token_file="$HIVE_CLANKER_STATE/lane-workers/quality-1/token"
+  perms="$(stat -c %a "$token_file" 2>/dev/null || true)"
+  if [[ "$perms" == "600" ]]; then
+    ok "the bridged token file is owner-only"
+  else
+    bad "the bridged token file perms are ${perms:-missing}, want 600"
+  fi
+  "$LAUNCHER" --stop --role quality --count 1 >/dev/null 2>&1
+  if [[ ! -e "$token_file" ]]; then
+    ok "stop removes the bridged token file"
+  else
+    bad "stop left the bridged token file behind"
+  fi
+fi
+kill "$ci_stub3_pid" 2>/dev/null || true
+wait "$ci_stub3_pid" 2>/dev/null || true
+
 # -- Producer entry point and Drain mode (hivecommons/hive#26131) --------------
 # bin/producer-entrypoint.sh is the one-shot producer turn a scheduler runs per
 # role. It must ask the hive before a turn and start NOTHING while Drain mode
