@@ -198,6 +198,11 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		// auto_merge.dependency_bot_red_issue.enabled; flat for the same
 		// reason.
 		DependencyBotRedIssueEnabled *bool `json:"dependency_bot_red_issue_enabled"`
+		// The three keys of the auto_merge.ci_rerun block; flat for the same
+		// reason. An empty grace string goes back to the default.
+		CIRerunEnabled                  *bool   `json:"ci_rerun_enabled"`
+		CIRerunMaxPerHead               *int    `json:"ci_rerun_max_per_head"`
+		CIRerunRequiredCheckReportGrace *string `json:"ci_rerun_required_check_report_grace"`
 		// RequireCurrentBaseDefault is auto_merge.require_current_base_default,
 		// the Features toggle "Merge only on current base" (#15335). Per-repo
 		// overrides travel on PUT /api/config/governor/repos.
@@ -268,6 +273,11 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, "queue_aware_base_sync must be off, shadow or enforce", http.StatusBadRequest)
 			return
 		}
+	}
+	ciRerun, err := updateCIRerunSettings(s.deps.Config.AutoMerge.CIRerun, body.CIRerunEnabled, body.CIRerunMaxPerHead, body.CIRerunRequiredCheckReportGrace)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	if body.MaxMerges != nil && *body.MaxMerges < 0 {
 		jsonError(w, "max_merges must be 0 (default) or greater", http.StatusBadRequest)
@@ -530,6 +540,8 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	if body.DependencyBotRedIssueEnabled != nil {
 		cfg.AutoMerge.DependencyBotRedIssue.Enabled = *body.DependencyBotRedIssueEnabled
 	}
+	cfg.AutoMerge.CIRerun = ciRerun
+	ciRerunKeys := changedCIRerunKeys(previousAutoMerge.CIRerun, ciRerun)
 	if body.RequireCurrentBaseDefault != nil {
 		v := *body.RequireCurrentBaseDefault
 		cfg.AutoMerge.RequireCurrentBaseDefault = &v
@@ -601,7 +613,7 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		// A per-repository fence scope can let workflow edits past the fence,
 		// so it is rolled back the same way, and so is a promotion rule, which
 		// lets the promotion lane merge pull requests with no person.
-		if body.NativeMergeQueue != nil || body.TrainPullRequest != nil || body.MergeTrain != nil || body.HumanMergePinOnly != nil || body.Promotions != nil || body.RepoRequiredChecks != nil || len(fenceScopeChanges) > 0 {
+		if len(ciRerunKeys) > 0 || body.NativeMergeQueue != nil || body.TrainPullRequest != nil || body.MergeTrain != nil || body.HumanMergePinOnly != nil || body.Promotions != nil || body.RepoRequiredChecks != nil || len(fenceScopeChanges) > 0 {
 			cfg.AutoMerge = previousAutoMerge
 			if len(fenceScopeChanges) > 0 {
 				cfg.Project.RepoPolicies = previousRepoPolicies
@@ -621,6 +633,9 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	}
 	if keys := changedTrainPullRequestKeys(previousAutoMerge.TrainPullRequest, cfg.AutoMerge.TrainPullRequest); len(keys) > 0 {
 		auditKV = append(auditKV, "train_pull_request", strings.Join(keys, "; "))
+	}
+	if len(ciRerunKeys) > 0 {
+		auditKV = append(auditKV, "ci_rerun", strings.Join(ciRerunKeys, "; "))
 	}
 	if len(fenceScopeChanges) > 0 {
 		auditKV = append(auditKV, "workflow_fence_scope_repos", strings.Join(fenceScopeChanges, "; "))
@@ -818,6 +833,11 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 		"dependency_bot_red_issue_enabled": am.DependencyBotRedIssue.IsEnabled(),
 		"require_current_base_default":     am.CurrentBaseDefaultEnabled(),
 		"skip_current_base":                emptyIfNilStrings(am.SkipCurrentBase),
+
+		// auto_merge.ci_rerun, with the defaults resolved.
+		"ci_rerun_enabled":                     am.CIRerun.IsEnabled(),
+		"ci_rerun_max_per_head":                am.CIRerun.EffectiveMaxPerHead(),
+		"ci_rerun_required_check_report_grace": am.CIRerun.EffectiveRequiredCheckReportGrace().String(),
 		"merge_train": map[string]interface{}{
 			"enabled":             am.MergeTrain.IsEnabled(),
 			"max_rebase_attempts": am.MergeTrain.EffectiveMaxRebaseAttempts(),
