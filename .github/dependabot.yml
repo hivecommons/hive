@@ -85,6 +85,21 @@ updates:
     commit-message:
       prefix: "🌱 build(deps)"
 
+  # The Cline tree both images `npm ci` (#26925). A cline bump here also needs
+  # CLINE_VERSION in src/Dockerfile and src/Dockerfile.contributor; the image
+  # build's drift check fails until they match.
+  - package-ecosystem: "npm"
+    directory: "/src/deploy/cline"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "no-changelog"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "🌱 build(deps)"
+
   # discord/ runs on hosts as hive-discord.service; its lockfile pins
   # discord.js's transitive undici, which has needed a hand bump.
   - package-ecosystem: "npm"
