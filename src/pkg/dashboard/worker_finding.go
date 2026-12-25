@@ -399,7 +399,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		finding, done := "", false
 		switch it.Kind {
 		case "pr":
-			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it) {
+			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it, now) {
 				finding = v.detail
 			}
 		case "issue":
@@ -407,7 +407,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			// Asking the owner moves the issue to 045; on a partly done one the
 			// question stays "is anything left?".
 			asked := it.Stage == stagelabels.IssueNeedsDecision.Number() && issuePartlyDone(it.Labels)
-			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it) {
+			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it, now) {
 				continue
 			}
 			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) {
@@ -496,7 +496,7 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 	case parked, found && ownerAnswered(rec.Asked, rec.ParkedAt, parked, now):
 		h.simpleForgetIssueTurns(itemKey)
 		return "", false
-	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number(), !s.simpleReworkUnheld(it), issueVerifiedDone(it):
+	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number(), !s.simpleReworkUnheld(it, now), issueVerifiedDone(it):
 		return "", false
 	case !found:
 		if s.simpleIssueHasOpenPR(it) {

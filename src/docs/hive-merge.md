@@ -3481,7 +3481,10 @@ last 50 completed runs in the repository; a workflow that ran on the head but
 not in that window, such as a nightly suite dispatched on the PR branch, is
 read by workflow ID). The relevant workflows are those that ran on the head
 (any event) and those that normally run for pull requests, so a nightly-only
-workflow that never runs for PRs does not stretch every soak. The effective
+workflow that never runs for PRs does not stretch every soak. Once one pull
+request run of a workflow has been measured, its `push` and `schedule` runs are
+left out of its typical time: a workflow can do far more work after a merge
+than on a pull request. The effective
 soak is `max(contributor_lane.soak_minutes, slowest typical + margin_minutes)`,
 capped at `max_soak_minutes` (6h); it never shortens the configured soak. The
 soak clock still starts when the required checks go green, so a run in flight
