@@ -69,6 +69,10 @@
 
     function _ssCorrect() {
       if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
+      // A tracker row is on screen: the view pin owns the correction (it also
+      // follows the frames of a row collapsing out, which a resize callback
+      // sees one frame late).
+      if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);
       if (Math.abs(delta) >= SCROLL_STABILIZER_MIN_DELTA_PX) {

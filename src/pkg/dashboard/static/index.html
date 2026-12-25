@@ -1580,6 +1580,7 @@
     .agent-activity-table .agent-now { text-align: left; margin-top: 0; }
     .agent-activity-empty { color: var(--muted); font-size: var(--fs-sm); }
     #activity-monitor-section { --ham-sticky-bar-h: 36px; }
+    #activity-monitor-section { overflow-anchor: none; }
     :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
     :root {
       --ham-tab-w: 30px;
@@ -36291,6 +36292,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const viewSig = stageTrackerViewSignature(f, _stageTrackerGroup);
       const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig;
       _stageTrackerViewSig = viewSig;
+      // A view change is the viewer's own: the pin holds rows across data
+      // refreshes only, and must not chase a row to wherever a new sort or
+      // filter put it.
+      if (viewChanged && typeof hamViewPinDrop === 'function') hamViewPinDrop();
       const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };
       if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
         _stageTrackerMoves = {};
@@ -37912,7 +37917,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         el.style.setProperty('left', pos.left + 'px');
         el.style.setProperty('top', pos.top + 'px');
       }
-      m.onAway = e => { if (e.type !== 'pointerdown' || !el.contains(e.target)) stageTrackerCloseMenu(false); };
+      m.onAway = e => {
+        // The view pin's own correction scrolls the window to keep this row
+        // where it is, so the menu is still on its row: not a scroll away.
+        if (e.type === 'scroll' && typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling()) return;
+        if (e.type !== 'pointerdown' || !el.contains(e.target)) stageTrackerCloseMenu(false);
+      };
       m.onKey = e => {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stageTrackerCloseMenu(true); return; }
         if (!el.contains(e.target)) return;
@@ -78303,6 +78313,11 @@ function burnAreaChart() {
       // Row anchoring (#24050) is unaffected: an in-section refresh never holds
       // a navigation, so it still restores against the keyed row below.
       if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return;
+      // A tracker row is on screen: the view pin (tracker-view-pin.js) is the
+      // one owner of the scroll position. It holds the row against its own
+      // remembered target, so applying this anchor too would count the same
+      // shift twice.
+      if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinApply(); return; }
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
         const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
@@ -79887,6 +79902,269 @@ function burnAreaChart() {
         resizeTimer = setTimeout(function () { resizeTimer = null; hiveSkinCoachRecordDevice(); }, 1500);
       });
     });
+    // ── Activity Monitor view pin ───────────────────────────────────────
+    // The rows a viewer is reading stay where they are on screen while the
+    // dashboard updates around them (hivecommons/hive#27006).
+    //
+    // Measured on a live hive and on a replay of its payloads, the list
+    // moved under the viewer for four reasons the older anchors could not
+    // see:
+    //   - the scroll stabilizer only reacts to a section RESIZE, so rows
+    //     re-ordered above the viewport (same total height) were never
+    //     corrected, and a row collapsing out over 300ms was corrected a
+    //     frame late on every frame;
+    //   - its anchor was the first row with any pixel below y=0, a row that
+    //     sits under the sticky bars; when that row left the payload the
+    //     anchor fell back to the section's top edge and the correction
+    //     threw the list by the height of everything that changed above;
+    //   - native scroll anchoring corrected the same shift a second time
+    //     whenever the browser's own anchor node survived the reconcile,
+    //     and not at all when the node was swapped;
+    //   - every one of those corrections is a window scroll, and the row
+    //     menu closes on any window scroll.
+    //
+    // This keeps ONE owner of the scroll position while a tracker row is on
+    // screen. It remembers where a short list of rows sits (the row under
+    // the pointer, focus or open menu first, then the visible rows top to
+    // bottom, then their nearest neighbours), and after anything changes it
+    // puts the first of them that still exists back at the same viewport
+    // offset. Positions are compared net of the viewer's own scrolling, so
+    // wheel, touch momentum and keyboard scrolling are never fought: a row's
+    // target moves with every pixel the window scrolled since the capture.
+    // Native scroll anchoring is turned off for the section in CSS
+    // (overflow-anchor: none) so the two never double-count.
+    const HAM_VIEW_PIN_MIN_DELTA_PX = 0.5;
+    // Neighbours kept on each side of the visible rows: the rows that take
+    // over as the anchor when every visible row has left the page.
+    const HAM_VIEW_PIN_NEIGHBOURS = 6;
+    // How long corrections keep running on every frame after the last
+    // change. A departing row is held 600ms and collapses for 300ms, an
+    // arriving one grows for 220ms; each phase starts with a DOM change that
+    // restarts this window, so it only has to outlast the longest one.
+    const HAM_VIEW_PIN_FOLLOW_MS = 1200;
+    // A viewport resize (rotation, a phone's address bar sliding) changes
+    // every rect: targets from the old viewport are dropped and re-measured
+    // once it has been quiet this long.
+    const HAM_VIEW_PIN_RESIZE_QUIET_MS = 120;
+    let _hamViewPin = null;
+    let _hamViewPinSelfScrollAt = 0;
+    let _hamViewPinFollowUntil = 0;
+    let _hamViewPinFollowing = false;
+    let _hamViewPinQuietUntil = 0;
+    let _hamViewPinObserver = null;
+
+    // Pure: the anchor candidates, best first. rows is the panel's keyed
+    // rows in document order as { key, top, bottom, leaving }; a row is
+    // visible when any of it shows between the sticky chrome (viewTop) and
+    // the bottom of the viewport (viewBottom). A row that is collapsing out
+    // is never an anchor: its own height is what is changing. Returns [] when
+    // no row is visible, which hands the scroll back to the section anchors.
+    function hamViewPinPick(rows, viewTop, viewBottom, preferKey, neighbours) {
+      const live = (rows || []).filter(r => r && r.key && !r.leaving && r.bottom > r.top);
+      const visible = live.filter(r => r.bottom > viewTop && r.top < viewBottom);
+      if (!visible.length) return [];
+      const n = Number(neighbours) >= 0 ? Number(neighbours) : 0;
+      // A row cut by the sticky chrome is still a better anchor than none,
+      // but a fully shown row below it is what the viewer is reading.
+      const whole = visible.filter(r => r.top >= viewTop);
+      const cut = visible.filter(r => r.top < viewTop);
+      const below = live.filter(r => r.top >= viewBottom).slice(0, n);
+      const above = live.filter(r => r.bottom <= viewTop).slice(-n).reverse();
+      const order = whole.concat(cut, below, above);
+      const prefer = preferKey ? visible.find(r => r.key === preferKey) : null;
+      const out = [], seen = {};
+      for (const r of (prefer ? [prefer] : []).concat(order)) {
+        if (seen[r.key]) continue;
+        seen[r.key] = true;
+        out.push({ key: r.key, top: r.top });
+      }
+      return out;
+    }
+
+    // Pure: how far the view has to scroll to put the first surviving
+    // candidate back at its target. topOf(key) is the row's viewport top now,
+    // or null when it is gone or collapsing out; scrolled is how far the
+    // window has scrolled since the capture, which moves the target with it.
+    // null when no candidate survives (nothing to anchor to: leave the
+    // scroll position alone).
+    function hamViewPinDelta(cands, topOf, scrolled) {
+      for (const c of (cands || [])) {
+        const top = topOf(c.key);
+        if (top == null) continue;
+        return { key: c.key, delta: top - (c.top - (Number(scrolled) || 0)) };
+      }
+      return null;
+    }
+
+    function hamViewPinPanel() {
+      return typeof document !== 'undefined' ? document.getElementById('activity-monitor-panel') : null;
+    }
+    // The top edge of whatever is fixed over the bottom of the list (the
+    // phone's bottom bar), or the viewport's own bottom.
+    function hamViewPinChromeTop() {
+      const bar = document.getElementById('oc-bottom-bar');
+      if (!bar || getComputedStyle(bar).position !== 'fixed') return window.innerHeight;
+      const r = bar.getBoundingClientRect();
+      return r.height > 0 && r.top > window.innerHeight / 2 ? r.top : window.innerHeight;
+    }
+    // The bottom edge of whatever is stuck over the top of the list: the
+    // navbar, the monitor's sticky bar, the column header.
+    function hamViewPinChromeBottom() {
+      let bottom = 0;
+      const half = window.innerHeight / 2;
+      const nodes = document.querySelectorAll('#oc-topbar, #activity-monitor-sticky, #activity-monitor-attn-line, #activity-monitor-panel > .ham-cols');
+      for (let i = 0; i < nodes.length; i++) {
+        const pos = getComputedStyle(nodes[i]).position;
+        if (pos !== 'sticky' && pos !== 'fixed') continue;
+        const r = nodes[i].getBoundingClientRect();
+        if (r.height > 0 && r.top < half && r.bottom < half && r.bottom > bottom) bottom = r.bottom;
+      }
+      return bottom;
+    }
+    // The row the viewer is acting on: the open row menu's, the focused
+    // one, the one under the pointer, or one they expanded. '' when none.
+    function hamViewPinPreferKey(panel) {
+      try {
+        if (typeof _stageTrackerMenu !== 'undefined' && _stageTrackerMenu && _stageTrackerMenu.items && _stageTrackerMenu.items.length === 1 && typeof stageTrackerItemKey === 'function') return stageTrackerItemKey(_stageTrackerMenu.items[0]);
+      } catch (e) { /* menu state is optional */ }
+      const a = document.activeElement;
+      const focused = a && a !== document.body && panel.contains(a) && a.closest ? a.closest('.ham-row[data-ham-key]') : null;
+      if (focused) return focused.getAttribute('data-ham-key');
+      const hovered = panel.querySelector('.ham-row[data-ham-key]:hover');
+      if (hovered) return hovered.getAttribute('data-ham-key');
+      // A row the viewer opened (its details or its notes) is the one being read.
+      const open = panel.querySelector('.ham-row[data-ham-key] [aria-expanded="true"]');
+      const opened = open && open.closest ? open.closest('.ham-row[data-ham-key]') : null;
+      return opened ? opened.getAttribute('data-ham-key') : '';
+    }
+    function hamViewPinRowTop(panel, key) {
+      const safe = (window.CSS && CSS.escape) ? CSS.escape(key) : String(key).replace(/["\\]/g, '\\$&');
+      const row = panel.querySelector(`.ham-row[data-ham-key="${safe}"]:not(.ham-leaving)`);
+      if (!row) return null;
+      const r = row.getBoundingClientRect();
+      return r.height > 0 ? r.top : null;
+    }
+
+    // Measure the rows and remember the candidates. Returns the pin, or null
+    // when no tracker row is on screen.
+    function hamViewPinCapture() {
+      const panel = hamViewPinPanel();
+      if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
+      const pr = panel.getBoundingClientRect();
+      if (pr.bottom <= 0 || pr.top >= window.innerHeight) { _hamViewPin = null; return null; }
+      const nodes = panel.querySelectorAll('.ham-row[data-ham-key]');
+      const rows = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const r = nodes[i].getBoundingClientRect();
+        rows.push({ key: nodes[i].getAttribute('data-ham-key'), top: r.top, bottom: r.bottom, leaving: nodes[i].classList.contains('ham-leaving') });
+      }
+      const cands = hamViewPinPick(rows, hamViewPinChromeBottom(), hamViewPinChromeTop(), hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS);
+      _hamViewPin = cands.length ? { cands, scrollY: window.scrollY } : null;
+      return _hamViewPin;
+    }
+    // True while a tracker row is the viewer's anchor: the section anchors
+    // (captureScrollAnchor, the scroll stabilizer) stand down for it.
+    function hamViewPinActive() { return !!_hamViewPin; }
+    // True for the scroll event the pin's own correction produced. The row
+    // menu closes on a window scroll; a correction keeps the row (and so the
+    // menu on it) exactly where it was, so it is not a reason to close.
+    function hamViewPinSelfScrolling() {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      return now - _hamViewPinSelfScrollAt < 250;
+    }
+    // A view change the viewer asked for (filter, sort, page, grouping): the
+    // rows are a different list, so nothing is carried over.
+    function hamViewPinDrop() { _hamViewPin = null; }
+    function hamViewPinHeld() {
+      // A sidebar or hash navigation owns the scroll until it settles.
+      if (typeof _hashScrollPending !== 'undefined' && _hashScrollPending) return true;
+      if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return true;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      return now < _hamViewPinQuietUntil;
+    }
+
+    // Put the anchor row back where it was. Returns the pixels scrolled.
+    function hamViewPinApply() {
+      const pin = _hamViewPin;
+      if (!pin) { hamViewPinCapture(); return 0; }
+      if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
+      const panel = hamViewPinPanel();
+      if (!panel) { _hamViewPin = null; return 0; }
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY);
+      if (!hit) { hamViewPinCapture(); return 0; }
+      let moved = 0;
+      if (Math.abs(hit.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX) {
+        const before = window.scrollY;
+        window.scrollBy({ top: hit.delta, left: 0, behavior: 'instant' });
+        moved = window.scrollY - before;
+        if (moved) _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      }
+      // Re-measure the candidates (rows came and went), but keep the anchor's
+      // own target: what the scroll could not reach (a sub-pixel remainder,
+      // the end of the document) stays owed instead of being forgotten, so
+      // many small corrections never add up to a drift.
+      const owed = hit.delta - moved;
+      const next = hamViewPinCapture();
+      if (next && Math.abs(owed) >= 0.01 && Math.abs(owed) < window.innerHeight) {
+        for (const c of next.cands) c.top -= owed;
+      }
+      return moved;
+    }
+
+    function hamViewPinFollowFrame() {
+      const now = performance.now();
+      if (now >= _hamViewPinFollowUntil || document.hidden) { _hamViewPinFollowing = false; return; }
+      hamViewPinApply();
+      requestAnimationFrame(hamViewPinFollowFrame);
+    }
+    // Something changed: correct now (before the next paint) and keep
+    // correcting on every frame while animations and late layout play out.
+    function hamViewPinKick() {
+      hamViewPinApply();
+      if (typeof requestAnimationFrame !== 'function') return;
+      _hamViewPinFollowUntil = performance.now() + HAM_VIEW_PIN_FOLLOW_MS;
+      if (_hamViewPinFollowing) return;
+      _hamViewPinFollowing = true;
+      requestAnimationFrame(hamViewPinFollowFrame);
+    }
+
+    function initHamViewPin() {
+      if (_hamViewPinObserver || typeof MutationObserver === 'undefined') return;
+      // Mutation callbacks run as a microtask after the script that changed
+      // the DOM and before the browser paints, so the correction lands in
+      // the same frame as the change.
+      _hamViewPinObserver = new MutationObserver(hamViewPinKick);
+      _hamViewPinObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+      // The viewer's own scrolling picks new rows to hold; a correction's
+      // scroll event re-measures too, which is harmless.
+      window.addEventListener('scroll', function() {
+        if (hamViewPinSelfScrolling() && _hamViewPin) return;
+        hamViewPinCapture();
+      }, { passive: true });
+      window.addEventListener('resize', function() {
+        _hamViewPin = null;
+        _hamViewPinQuietUntil = performance.now() + HAM_VIEW_PIN_RESIZE_QUIET_MS;
+        setTimeout(hamViewPinCapture, HAM_VIEW_PIN_RESIZE_QUIET_MS);
+      }, { passive: true });
+      // Layout that changes with no DOM write: a CSS animation or transition
+      // starting, an image or a font arriving.
+      document.addEventListener('animationstart', hamViewPinKick, true);
+      document.addEventListener('transitionrun', hamViewPinKick, true);
+      document.addEventListener('load', hamViewPinKick, true);
+      if (document.fonts && typeof document.fonts.addEventListener === 'function') document.fonts.addEventListener('loadingdone', hamViewPinKick);
+      // The pointer or focus moving to another row makes that row the one to hold.
+      document.addEventListener('focusin', hamViewPinCapture, true);
+      document.addEventListener('pointerover', function(e) {
+        const row = e.target && e.target.closest ? e.target.closest('#activity-monitor-panel .ham-row[data-ham-key]') : null;
+        if (row && (!_hamViewPin || _hamViewPin.cands[0].key !== row.getAttribute('data-ham-key'))) hamViewPinCapture();
+      }, { capture: true, passive: true });
+      hamViewPinCapture();
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHamViewPin);
+      else queueMicrotask(initHamViewPin);
+    }
     // ── Scroll stabilizer ──────────────────────────────────────────────
     // render() pins the reader's section across its own repaint, but the
     // page has many other repaint paths (SSE panel updates, lazy section
@@ -79958,6 +80236,10 @@ function burnAreaChart() {
 
     function _ssCorrect() {
       if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
+      // A tracker row is on screen: the view pin owns the correction (it also
+      // follows the frames of a row collapsing out, which a resize callback
+      // sees one frame late).
+      if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);
       if (Math.abs(delta) >= SCROLL_STABILIZER_MIN_DELTA_PX) {
