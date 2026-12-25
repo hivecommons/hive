@@ -186,12 +186,12 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.Modifiers = []string{modHold}
 				return it
 			}(), stage: simpleStageReview, fact: simpleFactHold, marker: simpleMarkerHold},
-		{name: "nor one still waiting for a base-refresh slot",
+		{name: "one still waiting for a base-refresh slot waits in the merge queue",
 			item: func() StageTrackerItem {
 				it := consistencyPR(50, "passing", "approved")
 				it.Reason = baseRefreshSlotsInUse
 				return it
-			}(), stage: simpleStageReview, fact: simpleFactTrainSlot},
+			}(), stage: simpleStageMerge, fact: simpleFactTrainSlot},
 		{name: "a slot wait recorded for an older head says nothing",
 			item: func() StageTrackerItem {
 				it := consistencyPR(80, "passing", "approved")
