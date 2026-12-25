@@ -1,0 +1,1 @@
+- A parent issue whose child issues are all closed no longer asks to be closed as completed while a worker holds it or an open pull request covers it, so unfinished work is not closed by mistake; the question returns when that work ends (#26867).
