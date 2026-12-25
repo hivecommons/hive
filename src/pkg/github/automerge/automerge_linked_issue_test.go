@@ -506,6 +506,45 @@ func TestFiledForHelpUntakenIssueReleasesTheFilersPR(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27005: the PR names two issues its agent filed for help —
+// closes the first, only references the second — and a person has claimed the
+// second. The gate used to check only the first marked target: untaken, it
+// released the PR, and the referenced issue's claim was no other gate's
+// business (the linked-issue gate reads the marker only on issues the PR
+// closes), so the filer's PR merged over her claim. Every marked target must
+// be untaken before the gate stands down.
+func TestFiledForHelpGateChecksEveryMarkedTarget(t *testing.T) {
+	var merged []int
+	api := newAutoMergeSweepAPI(t, hgithub.AutoMergeQueuedLabel, []sweepPR{{
+		number:          7,
+		author:          testHiveAppBotLogin,
+		queuedBy:        "bob",
+		label:           true,
+		mergeableState:  "clean",
+		statusState:     "success",
+		checkStatus:     "completed",
+		checkConclusion: "success",
+	}}, &merged)
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner")})
+	defer srv.Close()
+	front.setBody("Closes #42\nRefs #43\n\n-- hive: agent=scanner")
+	front.set("acme/widget#43", linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"), labels: []string{"hive/claimed-by-human"}})
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	// #42 is untaken but #43 is taken by a person: releasing on #42 alone
+	// would merge the PR over her claim, so the park moves to #43.
+	if _, reason, err := c.trySweepQueuedPR(ctx, "widget", "acme", "widget", 7, hgithub.AutoMergeQueuedLabel); err != nil || reason != "filed-for-help:acme/widget#43:scanner" || len(merged) != 0 {
+		t.Fatalf("contested later target: reason=%q err=%v merges=%v; want the filer's PR parked on #43", reason, err, merged)
+	}
+	// With nobody on #43 either, every marked target is untaken and the PR
+	// is released and merged.
+	front.set("acme/widget#43", linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner")})
+	if _, reason, err := c.trySweepQueuedPR(ctx, "widget", "acme", "widget", 7, hgithub.AutoMergeQueuedLabel); err != nil || reason != "" || len(merged) != 1 {
+		t.Fatalf("every target untaken: reason=%q err=%v merges=%v; want the filer's PR released and merged", reason, err, merged)
+	}
+}
+
 // hivecommons/hive#24307 (kubestellar/docs#8018): the marked issue was
 // closed while the filer's green PR waited, and the PR stayed parked at 085
 // until a person approved it. Closing the issue ends the request for outside

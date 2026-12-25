@@ -64,25 +64,21 @@ func (c *Engine) filedForHelpReleased(createdAt time.Time) bool {
 }
 
 // filedForHelpContested reports whether someone other than the filer has
-// taken the filed-for-help issue target (owner/repo#N): a claim, or another
-// open pull request (hgithub.FiledForHelpTakenBy). When nobody has, the
-// filer's pull request is released on its own — the park exists to hold it
-// for whoever takes the issue, and with no taker that hold is an owner's
-// rubber stamp (hivecommons/hive#26992). A target that does not parse or
-// cannot be read keeps the park: the release is the new behaviour, so on
-// any doubt the gate parks exactly as it did before.
-func (c *Engine) filedForHelpContested(ctx context.Context, target, filer string, skipPR int) (bool, error) {
-	repoRef, num, ok := strings.Cut(strings.TrimSpace(target), "#")
+// taken mark's filed-for-help issue (owner/repo#N, its body already read): a
+// claim, or another open pull request (hgithub.FiledForHelpTakenBy). When
+// nobody has, the filer's pull request is released on its own — the park
+// exists to hold it for whoever takes the issue, and with no taker that hold
+// is an owner's rubber stamp (hivecommons/hive#26992). A target that does not
+// parse keeps the park: the release is the new behaviour, so on any doubt the
+// gate parks exactly as it did before.
+func (c *Engine) filedForHelpContested(ctx context.Context, mark hgithub.FiledForHelpMark, skipPR int) bool {
+	repoRef, num, ok := strings.Cut(strings.TrimSpace(mark.Target), "#")
 	owner, name, ok2 := strings.Cut(repoRef, "/")
 	n, err := strconv.Atoi(num)
-	if !ok || !ok2 || err != nil || n <= 0 {
-		return true, nil
+	if !ok || !ok2 || err != nil || n <= 0 || mark.Issue == nil {
+		return true
 	}
-	issue, _, err := c.gh.Issues.Get(ctx, owner, name, n)
-	if err != nil {
-		return true, fmt.Errorf("reading filed-for-help target %s: %w", target, err)
-	}
-	return hgithub.FiledForHelpTakenBy(ctx, c.gh, owner, name, issue, filer, skipPR, c.logger) != "", nil
+	return hgithub.FiledForHelpTakenBy(ctx, c.gh, owner, name, mark.Issue, mark.Filer, skipPR, c.logger) != ""
 }
 
 // filedForHelpGate runs before merge admission, not only once CI is green.
@@ -90,7 +86,11 @@ func (c *Engine) filedForHelpContested(ctx context.Context, target, filer string
 // project.filed_for_help_release_after releases it as the claim gate does.
 // When nobody else has taken the issue, the gate stands down: the filer's
 // PR proceeds to review and merge without an owner's approve
-// (hivecommons/hive#26992).
+// (hivecommons/hive#26992). Every marked target must be untaken before it
+// does: the PR can name several issues it filed for help, and one that the
+// PR does not close is no other gate's business, so standing down on the
+// first untaken target would merge over a contested later one
+// (hivecommons/hive#27005).
 func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
 	app := c.transport.AppBotLogin()
 	text := pr.GetTitle() + "\n" + pr.GetBody()
@@ -107,20 +107,16 @@ func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *g
 	if meta, _ := hgithub.ParseAttributionTrailer(pr.GetBody()); meta.Agent == "" && agent() == "" {
 		return "", nil
 	}
-	target, filer, err := hgithub.PRFiledForHelpTarget(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), c.gh, fullRepo, text, agent, c.filedForHelpReleased)
+	marks, err := hgithub.PRFiledForHelpMarks(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), c.gh, fullRepo, text, agent, c.filedForHelpReleased)
 	if err != nil {
 		return linkedIssueReasonCheck, err
 	}
-	if filer != "" {
-		contested, err := c.filedForHelpContested(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), target, filer, pr.GetNumber())
-		if err != nil {
-			return linkedIssueReasonCheck, err
-		}
-		if contested {
-			return prstage.FiledForHelpReasonPrefix + target + ":" + filer, nil
+	for _, mark := range marks {
+		if c.filedForHelpContested(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), mark, pr.GetNumber()) {
+			return prstage.FiledForHelpReasonPrefix + mark.Target + ":" + mark.Filer, nil
 		}
 		c.info("automerge: nobody else took the filed-for-help issue; releasing the filer's pull request",
-			"repo", fullRepo, "pr", pr.GetNumber(), "issue", target, "filer", filer)
+			"repo", fullRepo, "pr", pr.GetNumber(), "issue", mark.Target, "filer", mark.Filer)
 	}
 	return "", nil
 }
