@@ -349,6 +349,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .feed-time{color:var(--text-muted);font-size:var(--fs-sm);white-space:nowrap;flex-shrink:0}
 .feed-role{color:var(--cc-accent);font-weight:500}
 .feed-cli{color:var(--text-muted);font-size:.8rem}
+.cc-loadout-model{color:var(--cc-amber);font-weight:600}
 .cc-model-why{color:var(--cc-red)}
 .cc-model-alias{color:var(--text-muted)}
 .feed-empty{padding:40px 20px;text-align:center;color:var(--text-muted);font-size:.85rem}
@@ -8719,8 +8720,9 @@ function ccFormatLoadout(e,cls){
   var text='via '+esc(e.cli)+' CLI';
   // #21253: omp prewalk names its planner and executor, each with its effort.
   var pw=ccPrewalkLabel(e);
-  if(pw)text+=' with '+pw;
+  if(pw)text+=' with <span class="cc-loadout-model">'+pw+'</span>';
   else{
+    if(m)m='<span class="cc-loadout-model">'+m+'</span>';
     if(m)text=e.resolved_model_source==='proxy_config'?m:text+' with '+m;
     if(ef)text+=' ('+ef+')';
   }
@@ -8783,8 +8785,8 @@ function ccNarrate(e){
     case 'switched model':
       // #21934: the one line booked for a prewalk handoff names both roles.
       if(e.prewalk_phase==='executing'&&ccPrewalkLabel(e)){
-        body=who+' handed off from prewalk planner <span class="ref">'+esc(e.prewalk_planner_model)+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref">'+esc(e.model||e.prewalk_executor_model)+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>'+(ccAdvisorLabel(e)?(' <span class="ref">+ '+ccAdvisorLabel(e)+'</span>'):'');
-      }else body=who+' switched to <span class="ref">'+(e.model?ccModelWithSource(e):'another model')+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>';
+        body=who+' handed off from prewalk planner <span class="ref"><span class="cc-loadout-model">'+esc(e.prewalk_planner_model)+'</span>'+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref"><span class="cc-loadout-model">'+esc(e.model||e.prewalk_executor_model)+'</span>'+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>'+(ccAdvisorLabel(e)?(' <span class="ref">+ '+ccAdvisorLabel(e)+'</span>'):'');
+      }else body=who+' switched to <span class="ref">'+(e.model?'<span class="cc-loadout-model">'+ccModelWithSource(e)+'</span>':'another model')+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>';
       loadout=''; break;
     default: body=who+' '+esc(e.action)+ref;
   }
