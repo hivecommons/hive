@@ -20,7 +20,6 @@ type takenPR struct {
 	merged bool
 	author string
 	body   string
-	repo   string // "" defaults to o/r
 }
 
 // takenServer answers the two reads FiledForHelpTakenBy makes: the issue
