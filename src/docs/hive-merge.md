@@ -3527,7 +3527,11 @@ that timed out or never got a runner (not on the `no_work_needed` path, which
 leaves every cancelled run alone), the hive re-runs it like a `timed_out` one,
 but only when GitHub's annotation on every cancelled job says the job exceeded
 its maximum execution time *and* the job ran at least the `timeout-minutes` its
-workflow gives it. A person's cancel or a concurrency group leaves no such
+workflow gives it. A job whose `timeout-minutes` is an expression rather than a
+plain number (`timeout-minutes: ${{ matrix.timeout }}`) cannot be read, so a
+run of that job stays with a person as well; only that job is given up on, and
+the workflow's other jobs keep their limits, so runs without it are still
+re-run. A person's cancel or a concurrency group leaves no such
 annotation, and a job's own code can print one with the same words, but it
 cannot stretch the span GitHub records for the job without limit: the runner
 enforces `timeout-minutes`, and a person's cancel stops a job before its limit
