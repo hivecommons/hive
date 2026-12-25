@@ -74,13 +74,18 @@ func (f *blockedOnForge) all() []string {
 	return slices.Clone(f.writes)
 }
 
-// blockedOnServer is an issue-finding server whose GitHub writes go to a
-// recording forge. Each setup runs before UpdateStatus, which can start the stall-fallback sweep
-// on its own goroutine: a test that changes the config afterwards races that
-// sweep's reads (hivecommons/hive#27036).
-func blockedOnServer(t *testing.T, setup ...func(*Server)) (*Server, *blockedOnForge, StageTrackerItem) {
+// beforeUpdate, when given, runs on the server's config before the status
+// update below. That update starts a background sweep
+// (maybeAutoDecideReviewQuestions) that reads the config through
+// laneConfig, so a test that changed the config only after this helper
+// returned would race that sweep; the race detector caught exactly that
+// with PausedRepos.
+func blockedOnServer(t *testing.T, beforeUpdate ...func(*config.Config)) (*Server, *blockedOnForge, StageTrackerItem) {
 	t.Helper()
 	s, _, it := issueFindingServer(t, &stallFallbackGH{})
+	for _, mutate := range beforeUpdate {
+		mutate(s.deps.Config)
+	}
 	forge := &blockedOnForge{}
 	ts := httptest.NewServer(forge)
 	t.Cleanup(ts.Close)
@@ -88,9 +93,6 @@ func blockedOnServer(t *testing.T, setup ...func(*Server)) (*Server, *blockedOnF
 	// The status update would start background sweeps that read the config while
 	// a test changes it next.
 	hiveReworkSkipSweeps(s)
-	for _, f := range setup {
-		f(s)
-	}
 	s.UpdateStatus(statusWith(it.Repo, map[string]any{"number": float64(it.Number), "title": "x"}))
 	return s, forge, it
 }
@@ -362,8 +364,11 @@ func TestABlockerChainTooLongToWalkCountsAsACycle(t *testing.T) {
 // Nothing is written while the repository's writes are paused, and the
 // report is not booked as waiting: the owner is asked as for any other report.
 func TestALaneBlockedReportIsNotParkedWhileWritesArePaused(t *testing.T) {
-	s, forge, it := blockedOnServer(t, func(s *Server) {
-		s.deps.Config.Project.PausedRepos = []config.RepoPause{{Repo: "myorg/repo1", Reason: "release freeze"}}
+	// The pause is booked before the first status update: changing
+	// s.deps.Config afterwards raced the background sweep that update
+	// starts.
+	s, forge, it := blockedOnServer(t, func(c *config.Config) {
+		c.Project.PausedRepos = []config.RepoPause{{Repo: "myorg/repo1", Reason: "release freeze"}}
 	})
 	s.recordLaneIssueOutcome(it.Repo, blockedOnReport, "bob#1")
 	if writes := forge.all(); len(writes) != 0 {

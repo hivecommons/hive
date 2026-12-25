@@ -1561,6 +1561,27 @@ func TestIsBenignMessageContributorFailureStreak(t *testing.T) {
 	}
 }
 
+// TestIsBenignMessageAgentRoleNoWorkLane pins hivecommons/hive#27026: the
+// contribute-ws role-no-lane refusal is lane policy working as designed
+// (the role's work is pull requests on role-work or its own cadence), logged
+// once per poll for as long as the relay keeps asking, so the burst is not a
+// repeated runtime defect. The not-permitted refusal next to it stays
+// reportable: it means a grant was revoked or the relay is misconfigured.
+func TestIsBenignMessageAgentRoleNoWorkLane(t *testing.T) {
+	const msg = "[contribute-ws] refusing task: agent role has no work lane"
+	if !IsBenignMessage(msg) {
+		t.Errorf("role-no-lane refusal %q not benign", msg)
+	}
+	for _, m := range []string{
+		"[contribute-ws] refusing task: agent role not permitted",
+		"[contribute-ws] refusing task: lease could not be persisted — try again",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("failure %q wrongly benign", m)
+		}
+	}
+}
+
 func TestIsBenignMessageRequiredChecksOverrideMismatch(t *testing.T) {
 	for _, msg := range []string{
 		"automerge required_checks override does not match repo protection",
