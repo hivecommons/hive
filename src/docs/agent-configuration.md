@@ -1701,7 +1701,7 @@ Entries persist in `/data/repo-agents.json` (`HIVE_REPO_AGENTS_STATE` overrides 
 
 ## Kick templates: what an agent is told to do
 
-`kick_template` names a Markdown file resolved from the hive's policies checkout (`/data/policies/examples/kubestellar/agents/`, or the directory your `policies:` config points at), falling back to the defaults embedded in the binary (`src/pkg/policies/defaults/`). It is the agent's **periodic work prompt**: on every kick, the template is loaded, variables like `${ISSUE_LIST}`, `${PR_LIST}`, `${REVIEW_PERSPECTIVES}`, `${AGENT_NAME}`, `${PROJECT_ORG}`, and `${KNOWLEDGE}` are substituted, and the result is dispatched to the agent's session. `${NEW_RELEASES}` renders the upstream releases the [release-feed watcher](release-feeds.md) found for the agent and has not yet delivered (empty otherwise). The shared kick preamble always tells agents that the governor-supplied issue/PR lists are authoritative and that proxy-blocked `gh pr list`, `gh issue list`, and `gh search` discovery should not be used.
+`kick_template` names a Markdown file resolved from the hive's policies checkout (`/data/policies/examples/kubestellar/agents/`, or the directory your `policies:` config points at), falling back to the defaults embedded in the binary (`src/pkg/policies/defaults/`). It is the agent's **periodic work prompt**: on every kick, the template is loaded, variables like `${ISSUE_LIST}`, `${PR_LIST}`, `${REVIEW_PERSPECTIVES}`, `${AGENT_NAME}`, `${PROJECT_ORG}`, and `${KNOWLEDGE}` are substituted, and the result is dispatched to the agent's session. `${NEW_RELEASES}` renders the upstream releases the [release-feed watcher](release-feeds.md) found for the agent and has not yet delivered (empty otherwise). The shared kick preamble always tells agents that the governor-supplied issue/PR lists are authoritative and that `gh pr list`, `gh issue list`, and `gh search` must not be used to discover work. That sentence is advice to the model; [which policy rules the runtime enforces](policy-enforcement.md) says what stops an agent that ignores it.
 
 Resolution order: the agent's explicit `kick_template` wins; otherwise the ACMM pack's template for that agent at the current level; otherwise convention — `/data/agents/<name>/CLAUDE.md`, then `<name>.md` in the policies checkout, then the embedded default. Pack templates carry the level's policy in their names — `scanner-holdgated.md` is scanner-at-L5; the same scanner at L6 gets `scanner-automerge.md`.
 
@@ -2120,8 +2120,11 @@ That is deliberate, and it is the point of the whole feature. A lane that ran on
 A contributor relay can act as one of your agent roles ("Acting as" on the
 contributor card, or `HIVE_AGENT_ROLE` on the relay; see
 [Delegated ClankeR agent roles](contributor-trust-and-roles.md#delegated-clanker-agent-roles)).
-It then does that role's work on the contributor's own machine, with the
-contributor's own model. By default it does so **in parallel** with your
+A relay that asks for the role itself needs a ClanKeR grant for it
+([Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md); since
+[#26319](https://github.com/hivecommons/hive/issues/26319) that grant gate is
+the same for every role). It then does that role's work on the contributor's
+own machine, with the contributor's own model. By default it does so **in parallel** with your
 resident agent: the governor keeps kicking the resident agent on its cadence,
 so your own inference budget is still spent on a lane a contributor is already
 covering. Standby (above) is the opposite order on purpose — it offers paused
@@ -2210,7 +2213,7 @@ agents:
 
 | Field | Meaning |
 |---|---|
-| `contributor_first` | Make a connected contributor relay acting as this role the lane's primary worker, and withhold the resident agent's kicks while one is connected. Default off; an absent key changes nothing. **The role must be one contributors may act as** — in `hub.contribute_delegatable_roles`, or one of the default `scanner`, `quality`, `outreach` — or the load fails: a contributor-first lane nobody may claim would sit inert while you believe contributors are taking the load. `supervisor` is never delegatable and is rejected. |
+| `contributor_first` | Make a connected contributor relay acting as this role the lane's primary worker, and withhold the resident agent's kicks while one is connected. Default off; an absent key changes nothing. **The role must be one contributors may act as** — in `hub.contribute_delegatable_roles`, or one of the default `scanner`, `quality`, `outreach` — or the load fails: a contributor-first lane nobody may claim would sit inert while you believe contributors are taking the load. That check covers only the owner's "Acting as" assignments: since [#26319](https://github.com/hivecommons/hive/issues/26319) a relay that asks for the role itself with `HIVE_AGENT_ROLE` is refused at connect unless the role is also in `hub.clanker_agent_roles` and its login holds a `hub.clanker_agent_grants` entry for it ([Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md)), so grant the role to each login that should cover the lane, or assign it from the contributor card. `supervisor` is never delegatable and is rejected. |
 | `contributor_first_grace` | How long kicks stay withheld after the last covering relay disappears. Default **10m**; negative fails the load. |
 
 Both keys are also on the agent's **General** tab in Settings (**Contributor-first** and **Contributor-first grace**), so a hive owner can switch a lane without editing `hive.yaml`; the save refuses exactly what the load refuses, with the same message, and takes effect on the next governor evaluation without a restart.
@@ -2229,9 +2232,10 @@ What does **not** change:
   standby dispatch keeps its meaning. If the budget *is* exhausted, the lane
   reads as paused for budget exactly as before, and the contributor relay
   keeps working because the contributor path has never been budget-gated.
-- **Who may act as the role.** Trust tier, grants and the delegatable list are
-  decided by the contributor path as before; `contributor_first` only reads
-  the result. A relay that is busy on a task still counts as covering — it is
+- **Who may act as the role.** Owner "Acting as" assignments are decided by the
+  contributor path as before; a relay asking for the role itself needs a
+  `hub.clanker_agent_grants` entry (`hub.contribute_delegatable_roles` is not
+  consulted). `contributor_first` only reads the result. A relay that is busy on a task still counts as covering — it is
   draining the lane, which is the point.
 - **What a relay may take.** Contributors run on their own GitHub identity and
   scoped token, so work the role does *outside* contributor task assignment

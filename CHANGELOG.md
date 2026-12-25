@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.416.2)
+
+### Fixed
+
+- When the hive will not merge a contributor's pull request because of their trust tier, it keeps saying so after their claim on the issue is released, instead of saying that no claim links the pull request to an issue ([#26966](https://github.com/hivecommons/hive/issues/26966)).
+
+## 2026-12-25 (v6.416.1)
+
+### Fixed
+
+- With `auto_merge.ci_rerun` on, an optional CI run that GitHub cancelled because a job hit its own time limit is now re-run like any other timed-out run instead of waiting for a person; the job's recorded span must also cover the `timeout-minutes` its workflow gives it, so an annotation a job's own code printed alone cannot make the hive re-run a run a person cancelled (only a cancel landing inside GitHub's cancellation grace window of the limit can pass, and the re-run budget caps that), and a run cancelled for any other reason, or on a head released as needing no change, is still left alone. A job whose `timeout-minutes` is an expression keeps only its own run with a person, not every job in its workflow ([#26943](https://github.com/hivecommons/hive/issues/26943))
+
+## 2026-12-25 (v6.416.0)
+
+### Added
+
+- Benchmark records exported for agent-authored PRs now carry `task.kind: issue-fix` when the PR's title or body claims an issue with a closing keyword and the agent's lane declared no more specific kind, and `task.size` (changed files, additions, deletions plus an `xs`/`s`/`m`/`l`/`xl` bucket over additions plus deletions) captured from the PR when its evidence bundle started, so the public leaderboard's issue-fix ranking — which requires both — finally has rankable records instead of `unknown` ([#26944](https://github.com/hivecommons/hive/issues/26944)).
+
+### Fixed
+
+- A trusted maintainer's `/hive approve` on a parked pull request the hive opened now takes `needs-human` and `reviewer-handoff` off, as the hive's own comment promises, instead of only being acknowledged ([#26954](https://github.com/hivecommons/hive/issues/26954)).
+- The accepted-models list on the contributor page, the Operations tab and in a relay's rejection message no longer shows versions that do not exist yet when an allowlist regular expression also admits future ones, on the model lines the hive keeps lists for; on any other line the hive cannot tell, and the name is shown as written. Admission is unchanged ([#26957](https://github.com/hivecommons/hive/issues/26957)).
+- A relay that works in a draft pull request no longer loses its issue 30 minutes after claiming it when it has just pushed a commit to that draft: the hive now looks at the draft's newest commit too ([#26962](https://github.com/hivecommons/hive/issues/26962)).
+
 ## 2026-12-25 (v6.415.8)
 
 ### Fixed

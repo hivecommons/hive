@@ -95,6 +95,11 @@ table is that order at `122f546`. Reason codes are in
 | 13 | per-agent write budget, a 429 | `githubBudgetRefusal` at `src/crux/proxy/agent_github_budget.go:143-170` | not a deny code |
 | 14 | credential rewrite, then forward | `src/crux/proxy/github_proxy_mitm.go:347-355` | n/a |
 
+Added after that commit (#26696): the opt-in issue-listing gate,
+`issueListingRefusal` in `src/crux/proxy/issue_listing.go`, reason code
+`issue_listing`. It runs right after write-surface enforcement, in step 5 for
+REST and in step 7 (before the mode classifier) for GraphQL.
+
 The inputs the mode gates read:
 
 - **Mode** comes from `/tmp/.hive-mode-<agent>`, read per request by
