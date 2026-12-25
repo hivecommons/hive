@@ -959,6 +959,8 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 		return prstage.CauseIntentUnauthorized
 	case reason == autoMergeReasonWorkflowPermission:
 		return "GitHub refused to bring the branch up to date: the base changed `.github/workflows/` files and the token the hive used lacks the Workflows permission, so no hive agent can push that update. A person must merge or rebase the base into the branch and push, or grant the App Workflows: write if the installation lacks it"
+	case reason == autoMergeReasonHeadOutOfSync:
+		return "GitHub still shows an older commit as this pull request's head, although its branch has another one. The hive cannot update, check or merge the branch in that state. Close this pull request and reopen it, or push another commit to the branch, so that GitHub reads the branch again"
 	case reason == autoMergeReasonForkWorkflowUpdate:
 		return "GitHub refused to bring the branch up to date: the head branch is in a fork and the base changed `.github/workflows/` files, which the Hive App cannot push to a fork. The author, or a maintainer with push access when \"Allow edits by maintainers\" is on, must run `gh pr update-branch` on this PR or merge the base into the branch and push"
 	case strings.HasPrefix(reason, workflowApprovalUntrustedPrefix):
