@@ -86,8 +86,11 @@ and agent UIDs differ, so the shared `node` group is what makes cross-agent
 reads work — leaving creation to the shell's `>>` would take whatever umask the
 pane shell carries and a tight one yields a log no peer can read.
 
-Nothing rotates or caps these files. `hive-panes` only ever reads the last 2000
-lines, so no consumer needs the history, but the files themselves grow for the life of the container.
+Hive itself rotates or caps nothing here — pluk does: since 0.13.0, `pluk
+watch` trims each session log it appends to (10 MiB / 5000 lines by default;
+see [Retention and rotation](#retention-and-rotation) below), so the files no
+longer grow for the life of the container. `hive-panes` only ever reads the
+last 2000 lines, which the default 5000-line keep still covers.
 
 The event envelope, as read by Hive's own code, is:
 
