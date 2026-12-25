@@ -1,0 +1,1 @@
+- A hive restart no longer sends a pull request that finished its soak from 090 back to 060 because a label write started new check runs on it: the soak's start is read from the saved stage record first (#26777).
