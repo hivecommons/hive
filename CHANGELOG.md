@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.415.4)
+
+### Fixed
+
+- A re-review that reports a follow-up issue fixed by its number alone no longer marks every finding in that issue fixed when it holds several, so the issue is not closed on merge with findings still open; the reviewer has to name each fixed finding by fingerprint ([#26900](https://github.com/hivecommons/hive/issues/26900)).
+
+### Security
+
+- The Cline CLI shipped in the hive and contributor images moves to 3.0.77 with `cross-spawn` overridden to 7.1.2, clearing 13 of the 28 npm advisories in its locked dependency tree; `simple-git` and OpenTelemetry advisories remain until Cline releases a fix ([#26925](https://github.com/hivecommons/hive/issues/26925)).
+
 ## 2026-12-25 (v6.415.3)
 
 ### Fixed
