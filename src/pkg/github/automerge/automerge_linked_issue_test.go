@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -37,6 +38,8 @@ type linkedIssue struct {
 	// the front serves live: another taker of the issue
 	// (hgithub.FiledForHelpTakenBy, hivecommons/hive#26992).
 	crossPRs []linkedIssueCrossPR
+	// timelineStatus non-zero fails the issue's timeline read.
+	timelineStatus int
 }
 
 // linkedIssueCrossPR is one pull request the issue timeline cross-references.
@@ -218,6 +221,11 @@ func newLinkedIssueFront(t *testing.T, backend string, f *linkedIssueFront) *htt
 				f.mu.Lock()
 				issue, ok := f.issues[key]
 				f.mu.Unlock()
+				if ok && issue.timelineStatus != 0 {
+					w.WriteHeader(issue.timelineStatus)
+					json.NewEncoder(w).Encode(map[string]string{"message": "timeline read error"})
+					return
+				}
 				events := []any{}
 				if ok {
 					for _, pr := range issue.crossPRs {
@@ -503,6 +511,38 @@ func TestFiledForHelpUntakenIssueReleasesTheFilersPR(t *testing.T) {
 		crossPRs: []linkedIssueCrossPR{{number: 9, state: "open", author: "bob"}}})
 	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || merges != 1 || reason != "filed-for-help:acme/widget#42:scanner" {
 		t.Fatalf("competing pull request: reason=%q err=%v merges=%d; want the filer's PR parked again", reason, err, merges)
+	}
+}
+
+// hivecommons/hive#27005: a timeline that cannot be read may hide a competing
+// open pull request, so neither merge gate may read it as untaken. Both
+// refuse the merge for this tick, and the next readable tick decides.
+func TestFiledForHelpUnreadableTimelineNeverMerges(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	marked := linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"),
+		crossPRs:       []linkedIssueCrossPR{{number: 9, author: "bob"}},
+		timelineStatus: http.StatusInternalServerError}
+	front, srv := newLinkedIssueFrontFor(t, api.URL, marked)
+	defer srv.Close()
+	front.setBody("Closes #42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err == nil || reason != linkedIssueReasonCheck || merges != 0 {
+		t.Fatalf("sweep: reason=%q err=%v merges=%d; want %q, an error and no merge", reason, err, merges, linkedIssueReasonCheck)
+	}
+	pr := &gh.PullRequest{Number: gh.Ptr(7), User: &gh.User{Login: gh.Ptr(testHiveAppBotLogin)}, Body: gh.Ptr("Closes #42\n\n-- hive: agent=scanner")}
+	if reason, err := c.filedForHelpGate(ctx, "acme", "widget", pr); err == nil || reason != linkedIssueReasonCheck {
+		t.Fatalf("filedForHelpGate: reason=%q err=%v; want %q and an error", reason, err, linkedIssueReasonCheck)
+	}
+	if reason, err := c.linkedIssueGate(ctx, "acme", "widget", pr); err == nil || reason != linkedIssueReasonCheck {
+		t.Fatalf("linkedIssueGate: reason=%q err=%v; want %q and an error", reason, err, linkedIssueReasonCheck)
+	}
+	marked.timelineStatus = 0
+	front.set("acme/widget#42", marked)
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || reason != "filed-for-help:acme/widget#42:scanner" || merges != 0 {
+		t.Fatalf("readable again: reason=%q err=%v merges=%d; want the park for the competing PR", reason, err, merges)
 	}
 }
 

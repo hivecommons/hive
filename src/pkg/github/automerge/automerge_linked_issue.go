@@ -70,15 +70,17 @@ func (c *Engine) filedForHelpReleased(createdAt time.Time) bool {
 // exists to hold it for whoever takes the issue, and with no taker that hold
 // is an owner's rubber stamp (hivecommons/hive#26992). A target that does not
 // parse keeps the park: the release is the new behaviour, so on any doubt the
-// gate parks exactly as it did before.
-func (c *Engine) filedForHelpContested(ctx context.Context, mark hgithub.FiledForHelpMark, skipPR int) bool {
+// gate parks exactly as it did before. A timeline that cannot be read is an
+// error: the caller refuses the merge this tick (hivecommons/hive#27005).
+func (c *Engine) filedForHelpContested(ctx context.Context, mark hgithub.FiledForHelpMark, skipPR int) (bool, error) {
 	repoRef, num, ok := strings.Cut(strings.TrimSpace(mark.Target), "#")
 	owner, name, ok2 := strings.Cut(repoRef, "/")
 	n, err := strconv.Atoi(num)
 	if !ok || !ok2 || err != nil || n <= 0 || mark.Issue == nil {
-		return true
+		return true, nil
 	}
-	return hgithub.FiledForHelpTakenBy(ctx, c.gh, owner, name, mark.Issue, mark.Filer, skipPR, c.logger) != ""
+	who, err := hgithub.FiledForHelpTakenBy(ctx, c.gh, owner, name, mark.Issue, mark.Filer, c.transport.AppBotLogin(), skipPR, c.logger)
+	return who != "", err
 }
 
 // filedForHelpGate runs before merge admission, not only once CI is green.
@@ -112,7 +114,11 @@ func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *g
 		return linkedIssueReasonCheck, err
 	}
 	for _, mark := range marks {
-		if c.filedForHelpContested(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), mark, pr.GetNumber()) {
+		contested, err := c.filedForHelpContested(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), mark, pr.GetNumber())
+		if err != nil {
+			return linkedIssueReasonCheck, err
+		}
+		if contested {
 			return prstage.FiledForHelpReasonPrefix + mark.Target + ":" + mark.Filer, nil
 		}
 		c.info("automerge: nobody else took the filed-for-help issue; releasing the filer's pull request",
@@ -181,7 +187,11 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 				// is nobody to hold it for, so the PR is released on its
 				// own and only the issue's own gates below still apply
 				// (hivecommons/hive#26992).
-				if who := hgithub.FiledForHelpTakenBy(caller, c.gh, owner, repo, issue, filer, pr.GetNumber(), c.logger); who != "" {
+				who, err := hgithub.FiledForHelpTakenBy(caller, c.gh, owner, repo, issue, filer, c.transport.AppBotLogin(), pr.GetNumber(), c.logger)
+				if err != nil {
+					return linkedIssueReasonCheck, err
+				}
+				if who != "" {
 					c.info("automerge: filed-for-help issue taken by another; holding the filer's pull request",
 						"repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "filer", filer, "taken_by", who)
 					return fmt.Sprintf("%s%s#%d:%s", prstage.FiledForHelpReasonPrefix, fullRepo, n, filer), nil

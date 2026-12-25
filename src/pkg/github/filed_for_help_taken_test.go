@@ -93,10 +93,10 @@ func takenClient(t *testing.T, srv *httptest.Server) *gh.Client {
 
 // TestFiledForHelpTakenBy covers who counts as a taker of a filed-for-help
 // issue (hivecommons/hive#26992): a claim label, an assignee, or another
-// open pull request. The filer's own lane — its label, its replicas' pull
-// requests named by their attribution trailer, and the pull request being
-// gated itself — never counts, and a timeline read that fails reads as
-// nobody.
+// open pull request, drafts included. The filer's own lane — its label, its
+// replicas' App-authored pull requests named by their attribution trailer,
+// and the pull request being gated itself — never counts. A timeline read
+// that fails is an error, never "nobody" (hivecommons/hive#27005).
 func TestFiledForHelpTakenBy(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -108,9 +108,11 @@ func TestFiledForHelpTakenBy(t *testing.T) {
 		filer     string
 		tlStatus  int
 		want      string
+		wantErr   bool
 	}{
 		{name: "untaken", filer: "guide", want: ""},
 		{name: "a person's claim label", labels: []string{"hive/claimed-by-human"}, filer: "guide", want: "a person holds a claim on it"},
+		{name: "a person's claim label with a filer lane named human", labels: []string{"hive/claimed-by-human"}, filer: "human", want: "a person holds a claim on it"},
 		{name: "another agent's claim label", labels: []string{"hive/claimed-by-scanner"}, filer: "guide", want: "scanner holds a claim on it"},
 		{name: "the filer's own claim label is not a taker", labels: []string{"hive/claimed-by-guide"}, filer: "guide", want: ""},
 		{name: "the filer replica's claim label is not a taker", labels: []string{"hive/claimed-by-guide-2"}, filer: "guide", want: ""},
@@ -121,21 +123,25 @@ func TestFiledForHelpTakenBy(t *testing.T) {
 			prs: []takenPR{{number: 9, state: "closed"}}, filer: "guide", want: ""},
 		{name: "a merged pull request is not a taker", events: []map[string]any{takenCrossRef(9, "")},
 			prs: []takenPR{{number: 9, state: "open", merged: true}}, filer: "guide", want: ""},
-		{name: "a draft pull request is not a taker", events: []map[string]any{takenCrossRef(9, "")},
-			prs: []takenPR{{number: 9, state: "open", draft: true, author: "bob"}}, filer: "guide", want: ""},
+		{name: "another author's draft pull request is a taker", events: []map[string]any{takenCrossRef(9, "")},
+			prs: []takenPR{{number: 9, state: "open", draft: true, author: "bob"}}, filer: "guide", want: "open pull request #9 by @bob references it"},
 		{name: "the gated pull request itself is not a taker", events: []map[string]any{takenCrossRef(9, "")},
 			prs: []takenPR{{number: 9, state: "open", author: "app-bot"}}, skipPR: 9, filer: "guide", want: ""},
 		{name: "the filer's own other pull request is not a taker", events: []map[string]any{takenCrossRef(9, "")},
 			prs: []takenPR{{number: 9, state: "open", author: "app-bot", body: "-- hive: agent=guide backend=litellm"}}, filer: "guide", want: ""},
+		{name: "the filer's own draft is not a taker", events: []map[string]any{takenCrossRef(9, "")},
+			prs: []takenPR{{number: 9, state: "open", draft: true, author: "app-bot", body: "-- hive: agent=guide-2 backend=litellm"}}, filer: "guide", want: ""},
+		{name: "another author's trailer naming the filer is a taker", events: []map[string]any{takenCrossRef(9, "")},
+			prs: []takenPR{{number: 9, state: "open", author: "bob", body: "-- hive: agent=guide backend=litellm"}}, filer: "guide", want: "open pull request #9 by @bob references it"},
 		{name: "another lane's pull request is a taker", events: []map[string]any{takenCrossRef(9, "")},
 			prs: []takenPR{{number: 9, state: "open", author: "app-bot", body: "-- hive: agent=scanner backend=litellm"}}, filer: "guide", want: "open pull request #9 by @app-bot references it"},
 		{name: "a pull request in another repository is not a taker", events: []map[string]any{takenCrossRef(9, "other/repo")},
 			prs: []takenPR{{number: 9, state: "open", author: "bob"}}, filer: "guide", want: ""},
 		{name: "an unreadable referencing pull request counts as taken", events: []map[string]any{takenCrossRef(10, "")},
 			prs: []takenPR{{number: 9, state: "open", author: "bob"}}, filer: "guide", want: "open pull request #10 references it"},
-		{name: "a timeline read that fails reads as nobody", events: []map[string]any{takenCrossRef(9, "")},
+		{name: "a timeline read that fails is an error", events: []map[string]any{takenCrossRef(9, "")},
 			prs:   []takenPR{{number: 9, state: "open", author: "bob"}},
-			filer: "guide", tlStatus: http.StatusInternalServerError, want: ""},
+			filer: "guide", tlStatus: http.StatusInternalServerError, wantErr: true},
 		{name: "a non-cross-referenced event is not a taker", events: []map[string]any{{"event": "commented"}},
 			filer: "guide", want: ""},
 	}
@@ -143,7 +149,10 @@ func TestFiledForHelpTakenBy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := takenServer(t, tc.events, tc.prs, tc.tlStatus)
 			defer srv.Close()
-			got := FiledForHelpTakenBy(context.Background(), takenClient(t, srv), "o", "r", takenIssue(tc.labels, tc.assignees), tc.filer, tc.skipPR, nil)
+			got, err := FiledForHelpTakenBy(context.Background(), takenClient(t, srv), "o", "r", takenIssue(tc.labels, tc.assignees), tc.filer, "app-bot", tc.skipPR, nil)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("FiledForHelpTakenBy err = %v, wantErr %v", err, tc.wantErr)
+			}
 			if got != tc.want {
 				t.Fatalf("FiledForHelpTakenBy = %q, want %q", got, tc.want)
 			}

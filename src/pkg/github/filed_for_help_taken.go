@@ -2,6 +2,8 @@ package github
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -24,16 +26,19 @@ const filedForHelpTakenPerPage = 100
 // the park is a rubber stamp the owner has to press for nothing.
 //
 // The filer's own lane is not a taker: a hive/claimed-by-<filer> label (a
-// claim that predates the marker) and the filer's other pull requests —
-// named by their attribution trailer — do not hold the PR. A read that
-// fails is logged and read as nobody, the way prFiledForHelpHeldOverlap
-// fails: this check releases a park the claim gates already guard, and it
-// must not hold the pull request when GitHub cannot be read. A competing
-// pull request that cannot be read counts as taken, so a read failure can
-// only keep today's park, never bypass it.
-func FiledForHelpTakenBy(ctx context.Context, client *gh.Client, owner, repo string, issue *gh.Issue, filer string, skipPR int, logger *slog.Logger) string {
+// claim that predates the marker) and the filer's other pull requests do not
+// hold the PR. A pull request is the filer's only when PROpeningAgent says
+// so: the relay's record, or the attribution trailer of a pull request
+// appLogin authored. Anyone can write a trailer, so one on another author's
+// pull request names nobody. A draft counts: it is open work on the issue.
+//
+// The answer decides a merge, which cannot be undone, so doubt never reads
+// as untaken (hivecommons/hive#27005): a timeline that cannot be read is an
+// error, on which the caller must not merge, and a competing pull request
+// that cannot be read counts as taken.
+func FiledForHelpTakenBy(ctx context.Context, client *gh.Client, owner, repo string, issue *gh.Issue, filer, appLogin string, skipPR int, logger *slog.Logger) (string, error) {
 	if client == nil || issue == nil {
-		return ""
+		return "", errors.New("filed-for-help taker check: no client or issue to read")
 	}
 	fullRepo := owner + "/" + repo
 	filerBase := claims.ReplicaBase(strings.TrimSpace(filer))
@@ -42,30 +47,28 @@ func FiledForHelpTakenBy(ctx context.Context, client *gh.Client, owner, repo str
 		if !claims.IsClaimedByLabel(name) {
 			continue
 		}
+		// Before the lane comparison: a filer lane named "human" must not
+		// hide a person's claim.
+		if claims.IsClaimedByHumanLabel(name) {
+			return "a person holds a claim on it", nil
+		}
 		// The marker refuses the filer's lane the claim, so a claim in its
 		// name is one that predates the marker, not another taker.
 		if holder := claims.ReplicaBase(name[len(claims.ClaimedByPrefix):]); strings.EqualFold(holder, filerBase) {
 			continue
 		}
-		if claims.IsClaimedByHumanLabel(name) {
-			return "a person holds a claim on it"
-		}
-		return name[len(claims.ClaimedByPrefix):] + " holds a claim on it"
+		return name[len(claims.ClaimedByPrefix):] + " holds a claim on it", nil
 	}
 	for _, a := range issue.Assignees {
 		if login := strings.TrimSpace(a.GetLogin()); login != "" {
-			return "it is assigned to @" + login
+			return "it is assigned to @" + login, nil
 		}
 	}
 	opts := &gh.ListOptions{PerPage: filedForHelpTakenPerPage}
 	for {
 		events, resp, err := client.Issues.ListIssueTimeline(ctx, owner, repo, issue.GetNumber(), opts)
 		if err != nil {
-			if logger != nil {
-				logger.Warn("filed-for-help taker check: could not read the issue timeline; reading it as untaken",
-					slog.String("repo", fullRepo), slog.Int("issue", issue.GetNumber()), slog.String("error", err.Error()))
-			}
-			return ""
+			return "", fmt.Errorf("reading the timeline of filed-for-help issue %s#%d: %w", fullRepo, issue.GetNumber(), err)
 		}
 		for _, event := range events {
 			if event == nil || !strings.EqualFold(event.GetEvent(), "cross-referenced") {
@@ -88,24 +91,24 @@ func FiledForHelpTakenBy(ctx context.Context, client *gh.Client, owner, repo str
 					logger.Warn("filed-for-help taker check: could not read the referencing pull request; counting it as taken",
 						slog.String("repo", fullRepo), slog.Int("issue", issue.GetNumber()), slog.Int("pr", n), slog.String("error", err.Error()))
 				}
-				return "open pull request #" + strconv.Itoa(n) + " references it"
+				return "open pull request #" + strconv.Itoa(n) + " references it", nil
 			}
-			if pr.GetDraft() || !strings.EqualFold(pr.GetState(), "open") || pr.GetMerged() || !pr.GetMergedAt().IsZero() {
+			if !strings.EqualFold(pr.GetState(), "open") || pr.GetMerged() || !pr.GetMergedAt().IsZero() {
 				continue
 			}
 			// The filer's own other pull request (a rework, a second
 			// attempt) is the filer still being the only one on the issue.
-			if meta, ok := ParseAttributionTrailer(pr.GetBody()); ok && strings.EqualFold(claims.ReplicaBase(meta.Agent), filerBase) {
+			if agent := PROpeningAgent(fullRepo, n, pr.GetUser().GetLogin(), pr.GetBody(), appLogin); agent != "" && strings.EqualFold(claims.ReplicaBase(agent), filerBase) {
 				continue
 			}
 			who := ""
 			if author := strings.TrimSpace(pr.GetUser().GetLogin()); author != "" {
 				who = " by @" + author
 			}
-			return "open pull request #" + strconv.Itoa(n) + who + " references it"
+			return "open pull request #" + strconv.Itoa(n) + who + " references it", nil
 		}
 		if resp == nil || resp.NextPage == 0 {
-			return ""
+			return "", nil
 		}
 		opts.Page = resp.NextPage
 	}
