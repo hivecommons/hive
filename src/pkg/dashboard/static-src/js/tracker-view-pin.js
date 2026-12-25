@@ -159,7 +159,15 @@
 
     // Measure the rows and remember the candidates. Returns the pin, or null
     // when no tracker row is on screen.
-    function hamViewPinCapture() {
+    // keepKey (with keepHeld) is the row the last correction anchored on: an
+    // automatic re-measure keeps it in the lead while it is still on screen.
+    // A different row takes the lead only on something the viewer did (a
+    // press, focus, the pointer entering a row, a scroll), which measures
+    // afresh. Otherwise a pressed row that comes back from a re-read one row
+    // lower, while the row that stood in for it is still collapsing out,
+    // would be adopted at that passing offset and the view dragged to keep
+    // it there (measured: 84px, left in place after the list had settled).
+    function hamViewPinCapture(keepKey, keepHeld) {
       const panel = hamViewPinPanel();
       if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
       const pr = panel.getBoundingClientRect();
@@ -170,7 +178,10 @@
         const r = nodes[i].getBoundingClientRect();
         rows.push({ key: nodes[i].getAttribute('data-ham-key'), top: r.top, bottom: r.bottom, leaving: nodes[i].classList.contains('ham-leaving') });
       }
-      const cands = hamViewPinPick(rows, hamViewPinChromeBottom(), hamViewPinChromeTop(), hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS);
+      const viewTop = hamViewPinChromeBottom(), viewBottom = hamViewPinChromeTop();
+      const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
+      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS);
+      if (kept && cands.length) cands[0].held = !!keepHeld;
       _hamViewPin = cands.length ? { cands, scrollY: window.scrollY } : null;
       return _hamViewPin;
     }
@@ -216,7 +227,8 @@
       // the end of the document) stays owed instead of being forgotten, so
       // many small corrections never add up to a drift.
       const owed = hit.delta - moved;
-      const next = hamViewPinCapture();
+      const used = pin.cands.find(c => c.key === hit.key);
+      const next = hamViewPinCapture(hit.key, !!(used && used.held));
       if (next && Math.abs(owed) >= 0.01 && Math.abs(owed) < window.innerHeight) {
         for (const c of next.cands) c.top -= owed;
       }
