@@ -483,6 +483,11 @@ func TestSandboxReadGraphQLReadOnly(t *testing.T) {
 		[]byte(`{"variables":{}}`),
 		[]byte(`not json`),
 		[]byte(`{"query":"query { a }"}{"query":"mutation { m }"}`),
+		[]byte(`{"query":"query { a }"}}`),
+		[]byte(`{"query":"mutation { m }","Query":"query { a }"}`),
+		[]byte(`{"query":"mutation { m }","query":"query { a }"}`),
+		[]byte(`{"query":"query { a }","variables":{},"Variables":{}}`),
+		[]byte(`{"QUERY":"query { a }"}`),
 	}
 	for _, b := range bad {
 		if sandboxReadGraphQLReadOnly(b) == nil {
@@ -521,6 +526,20 @@ func TestSandboxReadRelayForwardsOnlyReadOnlyGraphQL(t *testing.T) {
 	}
 	if len(h.seen()) != 1 {
 		t.Fatal("a refused mutation must not reach GitHub")
+	}
+	// The refusal above closed the tunnel.
+	tc, _ = h.connect(t, user, "api.github.com:443")
+	req, _ := http.NewRequest("POST", "https://api.github.com/graphql?query=x", strings.NewReader(`{"query":"{ a }"}`))
+	if err := req.Write(tc); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(tc), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || len(h.seen()) != 1 {
+		t.Fatalf("GraphQL with a URL query = %d, want 403 and nothing forwarded", resp.StatusCode)
 	}
 }
 

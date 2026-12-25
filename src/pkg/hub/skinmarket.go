@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,9 +44,9 @@ import (
 // Sessions come from the hub's own cookie (getRealAuthUser); spoke installs
 // and publishes authenticate with the heartbeat bearer bound to X-Hive-ID,
 // exactly like the workflow marketplace. Session mutations are CSRF-checked
-// twice: the Origin check (isCSRFSafe) and a token from /session, because the
-// storefront at docs.hivecommons.dev is a DIFFERENT ORIGIN that legitimately
-// carries the hub's SameSite=Lax cookie on top-level navigations.
+// twice: the Origin check and a token from /session. The storefront at
+// docs.hivecommons.dev is a different origin on the same site, so its
+// credentialed requests can carry the hub's SameSite=Lax cookie.
 
 const (
 	// skinPageSize is the catalogue page size (RFC #22969 §10).
@@ -70,7 +71,6 @@ const (
 	skinUpdatesMaxPerBeat = 8
 )
 
-// skinSorts are the catalogue sort modes.
 var skinSorts = []string{"top", "trending", "downloads", "installs", "new", "featured"}
 
 func (s *HubServer) registerSkinMarketplaceRoutes() {
@@ -90,6 +90,10 @@ func (s *HubServer) registerSkinMarketplaceRoutes() {
 	s.mux.HandleFunc("POST /api/marketplace/skins/{owner}/{slug}/{version}/yank", s.handleSkinMarketplaceYank)
 	s.mux.HandleFunc("POST /api/marketplace/skins/{owner}/{slug}/{version}/moderate", s.handleSkinMarketplaceModerate)
 	s.mux.HandleFunc("POST /api/marketplace/skins/{owner}/{slug}/takedown", s.handleSkinMarketplaceTakeDown)
+	s.mux.HandleFunc("OPTIONS /api/marketplace/skins", skinPreflight(http.MethodPost))
+	s.mux.HandleFunc("OPTIONS /api/marketplace/skins/{owner}/{slug}/rating", skinPreflight(http.MethodPut))
+	s.mux.HandleFunc("OPTIONS /api/marketplace/skins/{owner}/{slug}/vote", skinPreflight(http.MethodPut, http.MethodDelete))
+	s.mux.HandleFunc("OPTIONS /api/marketplace/skins/{owner}/{slug}/report", skinPreflight(http.MethodPost))
 }
 
 // skinMarketplace is the catalogue store, signed with the same Ed25519 seed
@@ -139,6 +143,30 @@ func skinCORS(w http.ResponseWriter, credentials bool) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 }
 
+// skinFromStorefront matches the configured browser Origin exactly.
+func skinFromStorefront(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	return len(origins) == 1 && origins[0] != "null" && origins[0] == skinStorefrontOrigin()
+}
+
+// skinPreflight lets the storefront send credentialed writes on routes that
+// check the session CSRF token. Browser preflights carry no session cookie.
+func skinPreflight(methods ...string) http.HandlerFunc {
+	allowMethods := strings.Join(methods, ", ")
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Access-Control-Request-Method")
+		if !skinFromStorefront(r) || !slices.Contains(methods, r.Header.Get("Access-Control-Request-Method")) {
+			w.Header().Add("Vary", "Origin")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		skinCORS(w, true)
+		w.Header().Set("Access-Control-Allow-Methods", allowMethods)
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Hive-CSRF")
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 // skinCSRFToken mints the per-user token the storefront presents on
 // mutations. It is an HMAC over the login with the session domain key, so it
 // is bound to both the user and the hub's key material and needs no storage.
@@ -146,15 +174,14 @@ func (s *HubServer) skinCSRFToken(login string) string {
 	return deriveDomainKey(s.sessionKey(), skinCSRFInfo+"|"+login)
 }
 
-// skinSessionAuth resolves a storefront session: the signed-in user, whether
-// they are a hub admin, and refusal code/message. CSRF-safe by Origin for
-// mutations (tokenChecked adds the second factor).
-func (s *HubServer) skinSessionAuth(w http.ResponseWriter, r *http.Request, mutation bool) (string, bool, int, string) {
+// skinSessionAuth resolves the signed-in user or returns a refusal. Mutation
+// callers must also verify the session CSRF token.
+func (s *HubServer) skinSessionAuth(r *http.Request, mutation bool) (string, bool, int, string) {
 	user := s.getRealAuthUser(r)
 	if user == "" {
 		return "", false, http.StatusUnauthorized, "sign in to the hub first"
 	}
-	if mutation && !isCSRFSafe(r) {
+	if mutation && !skinFromStorefront(r) && !isCSRFSafe(r) {
 		return "", false, http.StatusForbidden, "CSRF check failed"
 	}
 	return user, true, 0, ""
@@ -164,8 +191,9 @@ func (s *HubServer) skinSessionAuth(w http.ResponseWriter, r *http.Request, muta
 // storefront is a different origin, so the Origin check alone is not enough:
 // a top-level navigation or a same-site subresource could carry the cookie.
 func (s *HubServer) skinCheckCSRFToken(r *http.Request, user string) bool {
-	if r.Header.Get("Authorization") != "" {
-		// The bearer lane is structurally immune (isNonBrowserAPIRequest).
+	if !skinFromStorefront(r) && r.Header.Get("Authorization") != "" {
+		// Preserve the existing shortcut outside the storefront origin. A
+		// storefront write using the session lane always requires a token.
 		return true
 	}
 	want := s.skinCSRFToken(user)
@@ -208,7 +236,7 @@ func (s *HubServer) handleSkinMarketplaceList(w http.ResponseWriter, r *http.Req
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	now := time.Now().UTC()
+	now := skinMarketplaceNow()
 	rows := make([]skinListEntry, 0, len(idx.Entries))
 	for _, e := range idx.Entries {
 		if e.Yanked || e.Hidden {
@@ -433,7 +461,7 @@ func skinTrending(days map[string]skinDayCounters, now time.Time) float64 {
 // and ratings so the UI can render their state.
 func (s *HubServer) handleSkinMarketplaceSession(w http.ResponseWriter, r *http.Request) {
 	skinCORS(w, true)
-	user, ok, code, msg := s.skinSessionAuth(w, r, false)
+	user, ok, code, msg := s.skinSessionAuth(r, false)
 	if !ok {
 		writeJSONError(w, code, msg)
 		return
@@ -568,7 +596,7 @@ func (s *HubServer) handleSkinMarketplaceBundle(w http.ResponseWriter, r *http.R
 		return
 	}
 	ipHash := skinIPHash(r.RemoteAddr)
-	if _, err := s.skinMarketplace().RecordDownload(owner, slug, version, ipHash, time.Now().UTC()); err != nil &&
+	if _, err := s.skinMarketplace().RecordDownload(owner, slug, version, ipHash, skinMarketplaceNow()); err != nil &&
 		!errors.Is(err, errSkinNotFound) {
 		// A counting failure must not block the download; the log names it.
 		if s.logger != nil {
@@ -610,7 +638,7 @@ type skinPublisher struct {
 	hiveID string
 }
 
-func (s *HubServer) skinPublishAuth(w http.ResponseWriter, r *http.Request) (skinPublisher, int, string) {
+func (s *HubServer) skinPublishAuth(r *http.Request, allowStorefront bool) (skinPublisher, int, string) {
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
 		if s.hubSecret == "" {
 			return skinPublisher{}, http.StatusServiceUnavailable, "publishing requires a configured hub secret"
@@ -627,7 +655,7 @@ func (s *HubServer) skinPublishAuth(w http.ResponseWriter, r *http.Request) (ski
 		}
 		return skinPublisher{name: "hive:" + hiveID, hiveID: hiveID}, 0, ""
 	}
-	if !isCSRFSafe(r) {
+	if !(allowStorefront && skinFromStorefront(r)) && !isCSRFSafe(r) {
 		return skinPublisher{}, http.StatusForbidden, "CSRF check failed"
 	}
 	user := s.getRealAuthUser(r)
@@ -642,7 +670,7 @@ func (s *HubServer) skinPublishAuth(w http.ResponseWriter, r *http.Request) (ski
 // publish with their heartbeat bearer and may use any non-reserved prefix.
 func (s *HubServer) handleSkinMarketplacePublish(w http.ResponseWriter, r *http.Request) {
 	skinCORS(w, true)
-	who, code, msg := s.skinPublishAuth(w, r)
+	who, code, msg := s.skinPublishAuth(r, true)
 	if code != 0 {
 		writeJSONError(w, code, msg)
 		return
@@ -680,7 +708,7 @@ func (s *HubServer) handleSkinMarketplacePublish(w http.ResponseWriter, r *http.
 		writeJSONError(w, http.StatusUnprocessableEntity, "the skin names "+blocked+", which the hub does not list; rename it")
 		return
 	}
-	entry, created, err := s.skinMarketplace().Publish(&sk, who.name, time.Now().UTC(), "")
+	entry, created, err := s.skinMarketplace().Publish(&sk, who.name, skinMarketplaceNow(), "")
 	switch {
 	case errors.Is(err, errSkinConflict):
 		writeJSONError(w, http.StatusConflict, err.Error())
@@ -738,7 +766,7 @@ func skinBlockedWordHit(sk *skin.Skin) string {
 // self-votes, not self-ratings, so an author may rate their own skin.
 func (s *HubServer) handleSkinMarketplaceRate(w http.ResponseWriter, r *http.Request) {
 	skinCORS(w, true)
-	user, ok, code, msg := s.skinSessionAuth(w, r, true)
+	user, ok, code, msg := s.skinSessionAuth(r, true)
 	if !ok {
 		writeJSONError(w, code, msg)
 		return
@@ -755,14 +783,14 @@ func (s *HubServer) handleSkinMarketplaceRate(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	err := s.skinMarketplace().Rate(r.PathValue("owner"), r.PathValue("slug"), user, body.Stars, body.Review, time.Now().UTC())
+	err := s.skinMarketplace().Rate(r.PathValue("owner"), r.PathValue("slug"), user, body.Stars, body.Review, skinMarketplaceNow())
 	skinWriteStoreError(w, err)
 }
 
 // handleSkinMarketplaceVote records or removes the caller's vote.
 func (s *HubServer) handleSkinMarketplaceVote(w http.ResponseWriter, r *http.Request) {
 	skinCORS(w, true)
-	user, ok, code, msg := s.skinSessionAuth(w, r, true)
+	user, ok, code, msg := s.skinSessionAuth(r, true)
 	if !ok {
 		writeJSONError(w, code, msg)
 		return
@@ -771,7 +799,7 @@ func (s *HubServer) handleSkinMarketplaceVote(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusForbidden, "missing or wrong CSRF token")
 		return
 	}
-	err := s.skinMarketplace().Vote(r.PathValue("owner"), r.PathValue("slug"), user, r.Method == http.MethodPut, time.Now().UTC())
+	err := s.skinMarketplace().Vote(r.PathValue("owner"), r.PathValue("slug"), user, r.Method == http.MethodPut, skinMarketplaceNow())
 	if err != nil && strings.Contains(err.Error(), "own skin") {
 		writeJSONError(w, http.StatusForbidden, err.Error())
 		return
@@ -782,7 +810,7 @@ func (s *HubServer) handleSkinMarketplaceVote(w http.ResponseWriter, r *http.Req
 // handleSkinMarketplaceReport files a moderation report.
 func (s *HubServer) handleSkinMarketplaceReport(w http.ResponseWriter, r *http.Request) {
 	skinCORS(w, true)
-	user, ok, code, msg := s.skinSessionAuth(w, r, true)
+	user, ok, code, msg := s.skinSessionAuth(r, true)
 	if !ok {
 		writeJSONError(w, code, msg)
 		return
@@ -799,7 +827,7 @@ func (s *HubServer) handleSkinMarketplaceReport(w http.ResponseWriter, r *http.R
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	report, hidden, err := s.skinMarketplace().Report(r.PathValue("owner"), r.PathValue("slug"), user, body.Version, body.Reason, time.Now().UTC())
+	report, hidden, err := s.skinMarketplace().Report(r.PathValue("owner"), r.PathValue("slug"), user, body.Version, body.Reason, skinMarketplaceNow())
 	if err != nil {
 		skinWriteStoreError(w, err)
 		return
@@ -814,7 +842,7 @@ func (s *HubServer) handleSkinMarketplaceReport(w http.ResponseWriter, r *http.R
 // apply reports into the catalogue. Spoke bearer + X-Hive-ID only: a session
 // publisher identity (who.login set) is not a hive.
 func (s *HubServer) handleSkinMarketplaceInstalls(w http.ResponseWriter, r *http.Request) {
-	who, code, msg := s.skinPublishAuth(w, r)
+	who, code, msg := s.skinPublishAuth(r, false)
 	if code != 0 {
 		writeJSONError(w, code, msg)
 		return
@@ -833,7 +861,7 @@ func (s *HubServer) handleSkinMarketplaceInstalls(w http.ResponseWriter, r *http
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	if err := s.skinMarketplace().RecordInstalls(hiveID, body.Installs, body.Active, body.Applies, time.Now().UTC()); err != nil {
+	if err := s.skinMarketplace().RecordInstalls(hiveID, body.Installs, body.Active, body.Applies, skinMarketplaceNow()); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -848,7 +876,7 @@ func (s *HubServer) handleSkinMarketplaceInstalls(w http.ResponseWriter, r *http
 // is only reached through the soak job.
 func (s *HubServer) handleSkinMarketplacePromote(w http.ResponseWriter, r *http.Request) {
 	skinCORS(w, true)
-	who, code, msg := s.skinPublishAuth(w, r)
+	who, code, msg := s.skinPublishAuth(r, false)
 	if code != 0 {
 		writeJSONError(w, code, msg)
 		return
@@ -858,7 +886,7 @@ func (s *HubServer) handleSkinMarketplacePromote(w http.ResponseWriter, r *http.
 		writeJSONError(w, http.StatusForbidden, "only the author or a hub admin may promote")
 		return
 	}
-	err := s.skinMarketplace().Promote(owner, r.PathValue("slug"), r.PathValue("version"), who.name, time.Now().UTC())
+	err := s.skinMarketplace().Promote(owner, r.PathValue("slug"), r.PathValue("version"), who.name, skinMarketplaceNow())
 	skinWriteStoreError(w, err)
 }
 
@@ -866,7 +894,7 @@ func (s *HubServer) handleSkinMarketplacePromote(w http.ResponseWriter, r *http.
 // author or a hub admin); existing installs keep working with a warning.
 func (s *HubServer) handleSkinMarketplaceYank(w http.ResponseWriter, r *http.Request) {
 	skinCORS(w, true)
-	who, code, msg := s.skinPublishAuth(w, r)
+	who, code, msg := s.skinPublishAuth(r, false)
 	if code != 0 {
 		writeJSONError(w, code, msg)
 		return
@@ -876,14 +904,14 @@ func (s *HubServer) handleSkinMarketplaceYank(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusForbidden, "only the author or a hub admin may yank")
 		return
 	}
-	err := s.skinMarketplace().Moderate(owner, r.PathValue("slug"), r.PathValue("version"), "yank", who.name, time.Now().UTC())
+	err := s.skinMarketplace().Moderate(owner, r.PathValue("slug"), r.PathValue("version"), "yank", who.name, skinMarketplaceNow())
 	skinWriteStoreError(w, err)
 }
 
 // handleSkinMarketplaceModerate applies a moderation action (approve,
 // feature, unlist, restore) to one version. Hub admin only.
 func (s *HubServer) handleSkinMarketplaceModerate(w http.ResponseWriter, r *http.Request) {
-	who, code, msg := s.skinPublishAuth(w, r)
+	who, code, msg := s.skinPublishAuth(r, false)
 	if code != 0 {
 		writeJSONError(w, code, msg)
 		return
@@ -899,14 +927,14 @@ func (s *HubServer) handleSkinMarketplaceModerate(w http.ResponseWriter, r *http
 		writeJSONError(w, http.StatusBadRequest, "action is required")
 		return
 	}
-	err := s.skinMarketplace().Moderate(r.PathValue("owner"), r.PathValue("slug"), r.PathValue("version"), strings.TrimSpace(body.Action), who.name, time.Now().UTC())
+	err := s.skinMarketplace().Moderate(r.PathValue("owner"), r.PathValue("slug"), r.PathValue("version"), strings.TrimSpace(body.Action), who.name, skinMarketplaceNow())
 	skinWriteStoreError(w, err)
 }
 
 // handleSkinMarketplaceTakeDown hides every version of a skin. Hub admin
 // only.
 func (s *HubServer) handleSkinMarketplaceTakeDown(w http.ResponseWriter, r *http.Request) {
-	who, code, msg := s.skinPublishAuth(w, r)
+	who, code, msg := s.skinPublishAuth(r, false)
 	if code != 0 {
 		writeJSONError(w, code, msg)
 		return
@@ -915,7 +943,7 @@ func (s *HubServer) handleSkinMarketplaceTakeDown(w http.ResponseWriter, r *http
 		writeJSONError(w, http.StatusForbidden, "hub admin required")
 		return
 	}
-	err := s.skinMarketplace().TakeDown(r.PathValue("owner"), r.PathValue("slug"), who.name, time.Now().UTC())
+	err := s.skinMarketplace().TakeDown(r.PathValue("owner"), r.PathValue("slug"), who.name, skinMarketplaceNow())
 	skinWriteStoreError(w, err)
 }
 
@@ -961,3 +989,9 @@ func skinWriteStoreError(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 	}
 }
+
+// skinMarketplaceNow is the clock every skin marketplace and spotlight
+// handler reads: the rankers (trending decay, the Skin of the Week window)
+// and the timestamps writes record. A var so the golden API test
+// (skinmarket_golden_test.go) can pin it; production never reassigns it.
+var skinMarketplaceNow = func() time.Time { return time.Now().UTC() }
