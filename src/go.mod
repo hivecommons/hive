@@ -22,7 +22,6 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/graph-gophers/graphql-go v1.11.2
 	github.com/hivecommons/colony v0.4.0
-	github.com/hivecommons/crux v0.6.0
 	// The Crux agent runtime is the nested module at ./crux (hivecommons/hive#13536,
 	// Stage 2). The pseudo-version is a placeholder the replace below resolves, so
 	// the root builds with or without src/go.work; the nested module never
