@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.414.2)
+
+### Fixed
+
+- When the pull request behind a worker's claim has closed or merged and its issue is still open, **Let hive decide** now releases the claim once the worker has had its normal time, instead of asking the owner to close a pull request that is already closed; the row no longer says there never was one (#26866).
+
 ## 2026-12-25 (v6.414.1)
 
 ### Fixed
