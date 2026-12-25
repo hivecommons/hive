@@ -29,12 +29,30 @@ For every non-merge, non-exempt commit that carries a `Signed-off-by:`:
 3. A commit authored by an agent follows the same rule: it needs the sign-off of
    the human who owns or dispatched it. `Assisted-by:` and `Co-authored-by:`
    agent trailers are allowed and never count as sign-offs.
+4. No `Signed-off-by:` may name an **AI tool or model**. A line like
+   `Signed-off-by: Claude Opus 5.5` beside a real human's sign-off fails as
+   `tool-signoff`: the squash would copy both onto the protected branch, and a
+   tool cannot certify origin under the DCO. The match list
+   (`bin/lib/ai-trailers.sh`, shared with the worker git hooks) names AI coding
+   tools and models only, so a hive lane's own bot sign-off beside its owner's
+   is still accepted. The worker `commit-msg` and `pre-push` hooks and the
+   relay's lent fix push remove or refuse the line before it gets here (see
+   [outbound-prose.md](outbound-prose.md#worker-git-hooks)); this check is the
+   backstop, and it judges that shape even when the worker-side switches are
+   off.
+
+An agent `Co-authored-by:` or `Assisted-by:` trailer stays welcome and is never
+judged here. A repository that turned `HIVE_AGENT_STRIP_AI_COAUTHORS` on for
+its workers can have this check report those lines too:
+`AI_TRAILER_CHECK_MODE=warn` annotates them, `fail` fails the check on them;
+unset (the default) says nothing about them.
 
 ## What still fails
 
 | Shape | Verdict |
 | --- | --- |
 | Only a bot's `Signed-off-by:` (including a bot signing its own commit) | `bot-signoff` |
+| A `Signed-off-by:` naming an AI tool or model beside a real human sign-off (standing alone, it was already failed as `bot-signoff` or `foreign-signoff`) | `tool-signoff` |
 | A human sign-off tied to no commit author, PR author or co-author in the PR (impersonation guard) | `foreign-signoff` |
 | No sign-off at all | Reported by the DCO app, not this gate |
 
@@ -47,6 +65,10 @@ already reachable from the default branch.
 
 - Your own commit: `git commit --amend -s --no-edit`, then
   `git push --force-with-lease`.
+- A tool's or model's `Signed-off-by:` on your commit: remove that line — a
+  tool does not sign off. Keep your own sign-off and any agent co-author
+  trailer (`git commit --amend`, delete the line, then
+  `git push --force-with-lease`).
 - An agent commit made for you: add your `Signed-off-by:`; keep the agent
   trailer.
 - A collaborator's commit: they sign it, or add
