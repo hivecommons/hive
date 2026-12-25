@@ -6,8 +6,7 @@
 # The repository shipped deployment material for relays (just contribute-k8s)
 # and for the autoscaler, but none for the workers themselves: every fleet
 # wrote its own entrypoints. This generator is that missing template. The
-# role is the only required parameter; the ROLE picks the turn adapter, the
-# same choice bin/clanker-run.sh makes locally:
+# role is the only required parameter; the ROLE picks the turn adapter:
 #
 #   reviewer    the reviewer farm's own worker loop
 #               (bin/reviewer-farm.sh worker <pod-name>): one PR per turn,
@@ -23,6 +22,20 @@
 #               lane, no claim, one bounded turn per run that files issues,
 #               paced by the governor's cadence (the schedule is only a
 #               polling tick).
+#
+# A pod runs no relay beside its worker, so EVERY role works the lane pull
+# directly here. That is deliberately not the split bin/clanker-run.sh makes
+# locally, where only the ci_queue and adjudication_queue roles run the lane
+# worker and the issue roles go through a relay (just contribute-hive): a
+# relay is a second pod this template would have to generate, and the lane
+# worker already serves every role's turn.
+#
+# Both lane and farm pods run bin/clanker-worker-entrypoint.sh in front of
+# the worker loop. It stages the agent turn's GitHub credential from the
+# role's own token (the gh wrapper's HIVE_AGENT_TOKEN_CACHE, the git identity
+# and a github.com-scoped credential helper) so a turn can push and open the
+# PR its policy asks for - the lane/farm counterpart of what
+# bin/producer-entrypoint.sh stages for a producer turn.
 #
 # What it prints (stdout, YAML documents; it never runs kubectl itself):
 #
@@ -40,7 +53,11 @@
 # create it once from files (the command is printed on stderr).
 #   lane/farm   Secret clanker-secrets, keys scanner-token and reviewer-token
 #               (the GitHub token of the login the workers run as; both keys
-#               may hold the same value).
+#               may hold the same value). Each pod projects ONLY its own
+#               role's key from it (items: on the volume): the workers strip
+#               their token env before launching the agent, but that does not
+#               hide the other role's file from the same uid, so the other
+#               key is never mounted at all.
 #   producer    Secret clanker-producer-secrets, keys reviewer-token,
 #               contributor.env and litellm.env (the files
 #               bin/producer-entrypoint.sh copies from its secrets dir).
@@ -78,10 +95,14 @@
 # bin/clanker-brokered-k8s.sh set: a value that could inject a key into the
 # manifest is refused, not emitted.
 #
-# The ConfigMap the workers envFrom is open for the operator's own keys
-# (AGENT_BACKEND, AGENT_MODEL, a backend API key through a secretKeyRef, ...)
-# without touching this generator. A role-specific policy for an issue role
-# can be mounted over /usr/local/share/hive/policies/scanner.md.
+# The ConfigMap the workers envFrom is open for the operator's own
+# NON-secret keys (AGENT_BACKEND, AGENT_MODEL, HIVE_CONTRIBUTOR_USERNAME -
+# the login the token belongs to, which the entry wrapper turns into the git
+# identity the agent commits as, ...) without touching this generator. A
+# model API key is NOT a ConfigMap key: a ConfigMap value is plain text, so
+# give the container an env[].valueFrom.secretKeyRef (or an envFrom
+# secretRef) entry instead. A role-specific policy for an issue role can be
+# mounted over /usr/local/share/hive/policies/scanner.md.
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -181,6 +202,16 @@ fi
 
 NAME="clanker-$ROLE"
 
+# The role's own token key in the fleet Secret: the credentials volume below
+# projects ONLY this key, so a lane or farm pod never mounts the other role's
+# token (the env the workers strip before launching the agent does not hide
+# files from the same uid).
+if [[ "$ROLE" == "reviewer" ]]; then
+  readonly ROLE_KEY="reviewer-token"
+else
+  readonly ROLE_KEY="scanner-token"
+fi
+
 labels() { # labels <indent> - the fleet's common label pair
   printf '%sapp: hive\n%sclanker-role: %s\n' "$1" "$1" "$ROLE"
 }
@@ -201,10 +232,13 @@ emit_lane_configmap() {
   cat <<YAML
 ---
 # Worker configuration. No credential is in here: the GitHub token is a file
-# from the Secret "${SECRET}" (keys scanner-token and reviewer-token), and the
-# role's own settings are on the container. Add your own keys (AGENT_BACKEND,
-# AGENT_MODEL, a backend API key through a secretKeyRef, ...) to this
-# ConfigMap: the worker reads every key as an environment variable.
+# from the Secret "${SECRET}" (this pod mounts only its own role's key), and
+# the role's own settings are on the container. Add your own NON-secret keys
+# (AGENT_BACKEND, AGENT_MODEL, HIVE_CONTRIBUTOR_USERNAME - the login the
+# token belongs to, which becomes the git identity the agent commits as):
+# the worker reads every key as an environment variable. A model API key is
+# a secret: add an env[].valueFrom.secretKeyRef (or an envFrom secretRef)
+# entry on the container instead - a ConfigMap value is plain text.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -252,6 +286,12 @@ $(labels "        ")
       # TERM must reach the worker so it aborts its turn, releases its claim
       # and signs off its presence row before the pod goes.
       terminationGracePeriodSeconds: ${WORKER_GRACE_SECONDS}
+      # These workers call the hive over HTTPS and nothing else: no
+      # service-account token, no service environment variables (the same
+      # pod-level hardening bin/clanker-brokered-k8s.sh applies through
+      # k8s_iso_pod_security, bin/lib/k8s-isolation.sh).
+      automountServiceAccountToken: false
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -266,6 +306,13 @@ $(labels "        ")
           secret:
             secretName: ${SECRET}
             defaultMode: 0440
+            # Only the role's own key is projected: the workers strip their
+            # token env before launching the agent, but that does not hide
+            # the other role's file from the same uid, so it is never
+            # mounted at all.
+            items:
+              - key: ${ROLE_KEY}
+                path: ${ROLE_KEY}
         - name: worker-state
           emptyDir: {}
       containers:
@@ -275,13 +322,15 @@ $(labels "        ")
 YAML
   if [[ "$ROLE" == "reviewer" ]]; then
     cat <<YAML
-          # The reviewer farm's own worker loop. The pod name is the worker
+          # The reviewer farm's own worker loop, behind the entry wrapper
+          # that stages the agent turn's GitHub credential (gh token cache,
+          # git identity, git credential helper). The pod name is the worker
           # id, so logs, the local ledger and the hive's claim holder name
           # this pod.
           command:
             - /bin/sh
             - -c
-            - exec ${IMAGE_BIN}/reviewer-farm.sh worker "\$POD_NAME"
+            - exec ${IMAGE_BIN}/clanker-worker-entrypoint.sh ${IMAGE_BIN}/reviewer-farm.sh worker "\$POD_NAME"
           env:
             - name: POD_NAME
               valueFrom:
@@ -300,12 +349,15 @@ YAML
 YAML
   else
     cat <<YAML
-          # The role-generic lane worker. ci-maintainer gets the CI fix-turn
-          # contract, the adjudicator the adjudication contract, an issue
-          # role a scanner turn - the role picks the adapter, the loop is
-          # one.
+          # The role-generic lane worker, behind the entry wrapper that
+          # stages the agent turn's GitHub credential (gh token cache, git
+          # identity, git credential helper). ci-maintainer gets the CI
+          # fix-turn contract, the adjudicator the adjudication contract, an
+          # issue role a scanner turn - the role picks the adapter, the loop
+          # is one.
           command:
             - /bin/bash
+            - ${IMAGE_BIN}/clanker-worker-entrypoint.sh
             - ${IMAGE_BIN}/scanner-worker.sh
             - run
           env:
@@ -448,6 +500,10 @@ spec:
 $(labels "            ")
         spec:
           restartPolicy: Never
+          # Same as the lane pod: no service-account token, no service
+          # environment variables (k8s_iso_pod_security hardening).
+          automountServiceAccountToken: false
+          enableServiceLinks: false
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
@@ -524,5 +580,6 @@ else
   echo "#   kubectl -n ${NS} create secret generic ${SECRET} \\" >&2
   echo "#     --from-file=scanner-token=<path>/scanner-token \\" >&2
   echo "#     --from-file=reviewer-token=<path>/reviewer-token" >&2
+  echo "# (each pod projects only its own role's key from it)" >&2
 fi
 echo "# Apply with: kubectl apply -f <file>" >&2

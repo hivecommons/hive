@@ -194,10 +194,11 @@ A layout that works: one Deployment per role, one worker per pod.
   `just clanker-worker-k8s`) prints the manifest for any role, parametrised
   by the role alone ([#26319](https://github.com/hivecommons/hive/issues/26319)
   step 8): a Namespace, a ConfigMap and a `clanker-<role>` Deployment whose
-  pod runs one worker. The role picks the entry point exactly as
-  `bin/clanker-run.sh` picks it locally — `reviewer` runs the reviewer farm's
-  worker loop, every other lane role the role-generic lane worker
-  (`bin/scanner-worker.sh run`) — so the same command covers the whole fleet:
+  pod runs one worker. The role picks the turn adapter — `reviewer` runs the
+  reviewer farm's worker loop, every other role the role-generic lane worker
+  (`bin/scanner-worker.sh run`; a pod runs no relay, so every role works the
+  lane pull directly — locally `bin/clanker-run.sh` starts a relay for the
+  issue roles instead) — so the same command covers the whole fleet:
 
   ```bash
   HIVE_URL=https://<your-hive-url> bin/clanker-worker-k8s.sh scanner >scanner.yaml
@@ -208,9 +209,17 @@ A layout that works: one Deployment per role, one worker per pod.
 
   The GitHub token comes from a Secret `clanker-secrets` (keys
   `scanner-token` and `reviewer-token`; the command to create it is printed
-  on stderr — no credential passes through the generator), and the ConfigMap
-  is open for your own keys (`AGENT_BACKEND`, `AGENT_MODEL`, a backend API
-  key). The Deployment is named and labelled the way the
+  on stderr — no credential passes through the generator). Each pod mounts
+  only its own role's key, runs `bin/clanker-worker-entrypoint.sh` in front
+  of the worker loop to stage the agent turn's GitHub credential (the gh
+  token cache, the git identity and credential helper), and sets
+  `HIVE_CONTRIBUTOR_USERNAME` in the ConfigMap to the login the token
+  belongs to — that is the identity the agent's commits and pushes carry.
+  The ConfigMap is open for your own non-secret keys (`AGENT_BACKEND`,
+  `AGENT_MODEL`, `HIVE_CONTRIBUTOR_USERNAME`); a model API key is a secret,
+  so give the container an `env[].valueFrom.secretKeyRef` (or an `envFrom`
+  `secretRef`) entry instead of a ConfigMap key. The Deployment is named
+  and labelled the way the
   [Clanker autoscaler](clanker-autoscaler.md) expects, so the autoscaler can
   own its replica count; then it is the one scaler — no KEDA `ScaledObject`,
   no HPA.

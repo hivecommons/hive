@@ -9,7 +9,12 @@
 # role-generic lane worker for everything else, the producer entry point for
 # --producer), the objects are named and labelled the way the Clanker
 # autoscaler expects, no credential passes through the script, and the
-# manifest never ships a second scaler.
+# manifest never ships a second scaler. Each lane/farm pod must project only
+# its own role's key from the fleet Secret, disable the service-account
+# token, and run bin/clanker-worker-entrypoint.sh in front of the worker
+# loop - whose credential staging (gh token cache, git identity,
+# github.com-scoped credential helper) section 10 runs offline with a stub
+# git.
 #
 # No cluster, no network: every assertion reads the printed YAML. Structural
 # parsing runs only when PyYAML is importable (the same skip the deploy
@@ -53,15 +58,25 @@ lane="$(gen scanner lane)"
 has "$lane" '^  name: clanker-scanner$' "the Deployment is named clanker-<role> (what the autoscaler manages)"
 has "$lane" '^    clanker-role: scanner$' "the fleet's role label"
 has "$lane" '/usr/local/bin/scanner-worker\.sh' "the role-generic lane worker is the entry point"
+has "$lane" 'clanker-worker-entrypoint\.sh' "the lane worker runs behind the credential-staging entry wrapper"
 has "$lane" 'HIVE_SCANNER_ROLE' "the role reaches the worker"
 has "$lane" 'value: "scanner"' "the role value is the generator's argument"
 has "$lane" 'fieldPath: metadata\.name' "the worker id is the pod name"
 has "$lane" 'secretName: clanker-secrets' "the token comes from the fleet Secret"
 has "$lane" 'scanner-token' "the lane worker reads the scanner token file"
+# Only the role's own key is projected from the Secret: the workers strip
+# their token env before launching the agent, but that does not hide the
+# other role's file from the same uid, so the other key is never mounted.
+has "$lane" 'key: scanner-token' "only the scanner's own key is projected from the Secret"
+hasnt "$lane" 'reviewer-token' "the lane pod never mounts the reviewer's token"
 has "$lane" 'terminationGracePeriodSeconds: 60' "TERM reaches the worker before the pod goes"
 # The Secret volume is root-owned with defaultMode 0440: without an fsGroup
 # matching the pod's own group, uid 1000 cannot read its token files.
 has "$lane" 'fsGroup: 1000' "the lane pod's fsGroup can read the 0440 Secret files"
+# These workers call the hive over HTTPS and nothing else (the pod-level
+# hardening k8s_iso_pod_security applies to the brokered generator's pods).
+has "$lane" 'automountServiceAccountToken: false' "no service-account token in the lane pod"
+has "$lane" 'enableServiceLinks: false' "no service environment variables in the lane pod"
 has "$lane" 'replicas: 1' "one worker per pod, one item at a time"
 # A pod runs no relay beside the worker, so the scanner poll must take every
 # lane source: with the script default it would leave issue_lane to a
@@ -86,9 +101,13 @@ hasnt "$lane3" 'HIVE_SCANNER_REST_SOURCES' "a non-scanner role keeps the worker'
 farm="$(gen reviewer lane)"
 # shellcheck disable=SC2016  # the pattern matches the literal $POD_NAME
 has "$farm" 'reviewer-farm\.sh worker "\$POD_NAME"' "reviewer runs the farm worker, named by its pod"
+has "$farm" 'clanker-worker-entrypoint\.sh' "the farm worker runs behind the credential-staging entry wrapper"
 has "$farm" 'HIVE_REVIEWER_FARM_ROLE' "the farm is told its role"
 has "$farm" 'reviewer-queue\.md' "the reviewer queue policy from the image"
 has "$farm" 'reviewer-token' "the farm reads the reviewer token file"
+has "$farm" 'key: reviewer-token' "only the reviewer's own key is projected from the Secret"
+hasnt "$farm" 'scanner-token' "the farm pod never mounts the scanner's token"
+has "$farm" 'automountServiceAccountToken: false' "no service-account token in the farm pod"
 hasnt "$farm" 'scanner-worker\.sh' "reviewer never runs the lane worker's loop"
 
 # ── 4. ci-maintainer and adjudicator: the lane worker, their own role ───────
@@ -107,6 +126,8 @@ has "$prod" 'concurrencyPolicy: Forbid' "one turn of a role at a time"
 has "$prod" 'schedule: "\*/10 \* \* \* \*"' "the schedule is a polling tick"
 has "$prod" 'restartPolicy: Never' "a CronJob pod never restarts a finished turn"
 has "$prod" 'fsGroup: 1000' "the producer pod's fsGroup can read the 0440 Secret files"
+has "$prod" 'automountServiceAccountToken: false' "no service-account token in the producer pod"
+has "$prod" 'enableServiceLinks: false' "no service environment variables in the producer pod"
 has "$prod" 'clanker-producer-secrets' "the producer Secret is the entry point's own"
 has "$prod" 'contributor\.env' "the Secret carries the contributor identity files"
 has "$prod" '/opt/clanker-prompts' "the prompts are mounted where the entry point reads them"
@@ -207,6 +228,116 @@ PY
 else
   echo "ok   (skipped) PyYAML unavailable - structural parse not run"
 fi
+
+# ── 10. the entry wrapper stages the agent turn's GitHub credential ────────
+# The lane/farm pod command (section 1 and 3) runs bin/clanker-worker-entrypoint.sh
+# in front of the worker loop because the workers strip their own token env
+# before launching the agent: without the wrapper a fresh pod's agent turn has
+# no gh auth, no git credential helper and no git identity. These assertions
+# run the wrapper itself, offline, with a stub git on PATH.
+ENTRY="$TEST_DIR/clanker-worker-entrypoint.sh"
+wtmp="$(mktemp -d)"
+mkdir -p "$wtmp/bin" "$wtmp/home"
+cat >"$wtmp/bin/git" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >>"${GIT_STUB_LOG:?}"
+STUB
+chmod +x "$wtmp/bin/git"
+printf 'tok-123' >"$wtmp/scanner-token"
+
+# The exec'd command prints its environment; the assertions read it after.
+env -i HOME="$wtmp/home" PATH="$wtmp/bin:/usr/bin:/bin" \
+  GIT_STUB_LOG="$wtmp/git.log" HIVE_SCANNER_TOKEN_FILE="$wtmp/scanner-token" \
+  HIVE_SCANNER_ROLE=scanner HIVE_CONTRIBUTOR_USERNAME=test-login \
+  "$ENTRY" /bin/bash -c 'env' >"$wtmp/exec-env" 2>"$wtmp/exec-err"
+
+if grep -q '^HIVE_AGENT_TOKEN_CACHE=' "$wtmp/exec-env"; then
+  ok "the wrapper exports the gh wrapper's token cache path"
+else
+  bad "no HIVE_AGENT_TOKEN_CACHE in the exec'd command's env"
+fi
+wcache="$(sed -n 's/^HIVE_AGENT_TOKEN_CACHE=//p' "$wtmp/exec-env")"
+if [ "$(cat "$wcache" 2>/dev/null)" = "tok-123" ]; then
+  ok "the token cache holds the role's own token"
+else
+  bad "the token cache does not hold the token"
+fi
+if [ "$(stat -c %a "$wcache" 2>/dev/null)" = "600" ]; then
+  ok "the token cache is 0600"
+else
+  bad "the token cache is not 0600"
+fi
+if grep -q '^HIVE_CONTRIBUTOR_MODE=true$' "$wtmp/exec-env" \
+  && grep -q '^HIVE_AGENT_ID=contributor$' "$wtmp/exec-env" \
+  && grep -q '^HIVE_AGENT_SESSION=clanker-worker-scanner$' "$wtmp/exec-env"; then
+  ok "the relay's contributor agent environment is matched"
+else
+  bad "the contributor agent environment is not matched"
+fi
+if grep -qE '^(GH_TOKEN|GITHUB_TOKEN)=' "$wtmp/exec-env"; then
+  bad "a token value env var survived into the exec'd command"
+else
+  ok "no token value env var survives into the exec'd command"
+fi
+# The git identity and the github.com-scoped credential helper (the staging
+# bin/producer-entrypoint.sh does; the stub git records every config call).
+if grep -qxF 'config --global user.name test-login' "$wtmp/git.log" \
+  && grep -qxF 'config --global user.email test-login@users.noreply.github.com' "$wtmp/git.log"; then
+  ok "the git identity is the token's login"
+else
+  bad "the git identity was not configured"
+fi
+if grep -qxF "config --global credential.https://github.com.helper $wtmp/home/.config/hive/git-credential-worker.sh" "$wtmp/git.log"; then
+  ok "the git credential helper is scoped to github.com"
+else
+  bad "the git credential helper was not wired"
+fi
+if [ -x "$wtmp/home/.config/hive/git-credential-worker.sh" ] \
+  && [ "$("$wtmp/home/.config/hive/git-credential-worker.sh")" = "$(printf 'username=test-login\npassword=tok-123')" ]; then
+  ok "the credential helper answers with the login and the token"
+else
+  bad "the credential helper does not answer with the login and the token"
+fi
+
+# Without a username gh is still authenticated; only git stays unconfigured.
+rm -f "$wtmp/git.log"
+env -i HOME="$wtmp/home" PATH="$wtmp/bin:/usr/bin:/bin" \
+  GIT_STUB_LOG="$wtmp/git.log" HIVE_SCANNER_TOKEN_FILE="$wtmp/scanner-token" \
+  "$ENTRY" /bin/true >"$wtmp/nouser-out" 2>"$wtmp/nouser-err"
+if [ ! -s "$wtmp/git.log" ]; then
+  ok "without a username no git config is written"
+else
+  bad "git config was written without a username"
+fi
+if grep -q 'HIVE_CONTRIBUTOR_USERNAME is not set' "$wtmp/nouser-err"; then
+  ok "without a username the wrapper says so on stderr"
+else
+  bad "no warning for the missing username"
+fi
+
+# A missing token file env, a missing file and an empty file all refuse.
+if env -i HOME="$wtmp/home" PATH="$wtmp/bin:/usr/bin:/bin" \
+  "$ENTRY" /bin/true >/dev/null 2>&1; then
+  bad "accepted: no token file env"
+else
+  ok "refused: no token file env"
+fi
+if env -i HOME="$wtmp/home" PATH="$wtmp/bin:/usr/bin:/bin" \
+  HIVE_REVIEWER_TOKEN_FILE="$wtmp/no-such-token" \
+  "$ENTRY" /bin/true >/dev/null 2>&1; then
+  bad "accepted: a token file that does not exist"
+else
+  ok "refused: a token file that does not exist"
+fi
+: >"$wtmp/empty-token"
+if env -i HOME="$wtmp/home" PATH="$wtmp/bin:/usr/bin:/bin" \
+  HIVE_SCANNER_TOKEN_FILE="$wtmp/empty-token" \
+  "$ENTRY" /bin/true >/dev/null 2>&1; then
+  bad "accepted: an empty token file"
+else
+  ok "refused: an empty token file"
+fi
+rm -rf "$wtmp"
 
 echo
 echo "passed: $pass  failed: $fail"

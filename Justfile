@@ -3952,11 +3952,14 @@ contribute-k8s-brokered namespace="hive-clanker":
 
 # Print ONE Kubernetes worker manifest for a Clanker agent role, parametrised
 # by the role (hivecommons/hive#26319 step 8: one worker manifest template for
-# every role). The role picks the entry point exactly as bin/clanker-run.sh
-# does locally: reviewer runs the reviewer farm's worker loop, every other
-# lane role the role-generic lane worker (bin/scanner-worker.sh run), and
-# HIVE_CLANKER_WORKER_KIND=producer emits the one-shot producer turn
-# (bin/producer-entrypoint.sh) as a CronJob instead. The Deployment is named
+# every role). The role picks the turn adapter: reviewer runs the reviewer
+# farm's worker loop, every other role the role-generic lane worker
+# (bin/scanner-worker.sh run - a pod runs no relay, so every role works the
+# lane pull directly; locally bin/clanker-run.sh starts a relay for the issue
+# roles instead), and HIVE_CLANKER_WORKER_KIND=producer emits the one-shot
+# producer turn (bin/producer-entrypoint.sh) as a CronJob instead. The
+# lane/farm pods run bin/clanker-worker-entrypoint.sh in front of the worker
+# loop to stage the agent turn's GitHub credential. The Deployment is named
 # and labelled the way src/deploy/clanker-autoscaler expects, so the autoscaler
 # can own its replica count. Reads HIVE_URL (required) and the
 # HIVE_CLANKER_WORKER_* settings; the Secret is yours, never generated. See

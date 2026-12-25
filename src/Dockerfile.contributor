@@ -726,6 +726,11 @@ COPY src/policies/scanner.md /usr/local/share/hive/policies/
 # (the CronJob bin/clanker-worker-k8s.sh emits). Nothing here runs unless a
 # manifest's command names it; the default ENTRYPOINT below is unchanged.
 COPY bin/producer-entrypoint.sh /usr/local/bin/
+# The lane and farm worker pods the same generator emits run this in front of
+# their worker loop: it stages the agent turn's GitHub credential (gh token
+# cache, git identity, git credential helper) from the role's own Secret key.
+# Nothing here runs unless a manifest's command names it.
+COPY bin/clanker-worker-entrypoint.sh /usr/local/bin/
 COPY bin/gh-wrapper.sh /usr/local/bin/gh
 COPY bin/hive-config.sh /usr/local/bin/
 # hivecommons/hive#10299: the contributor's own quota reading publisher. The
