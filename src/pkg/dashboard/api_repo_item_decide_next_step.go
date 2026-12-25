@@ -118,7 +118,7 @@ func (s *Server) decideNextStep(ctx context.Context, row StageTrackerItem, in de
 	case nextStepBlocked:
 		d, err = s.decideNextStepBlocked(ctx, row, in, bodies, now, cannot)
 	case nextStepClaim:
-		d = s.decideNextStepClaim(row, in, comments, bodies, now, cannot)
+		d, err = s.decideNextStepClaim(ctx, row, in, comments, bodies, now, cannot)
 	case nextStepProposal:
 		d = decideNextStepProposal(in, cannot)
 	case nextStepParked:
@@ -239,33 +239,46 @@ func nextStepAlreadyUnblocked(why string) nextStepDecision {
 	return nextStepDecision{Decision: d}
 }
 
-func (s *Server) decideNextStepClaim(row StageTrackerItem, in delegatedecision.Input, comments []*gh.IssueComment, bodies []string, now time.Time, cannot func(string) nextStepDecision) nextStepDecision {
+func (s *Server) decideNextStepClaim(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, comments []*gh.IssueComment, bodies []string, now time.Time, cannot func(string) nextStepDecision) (nextStepDecision, error) {
 	for _, label := range []string{ghpkg.VerifyCloseLabel, ownershipLabelAlreadyDone} {
 		if stageTrackerHasLabel(in.Labels, label) {
-			return nextStepDecision{Decision: delegatedecision.CloseVerified("closed: the hive had already verified this is done", "the issue carries `"+label+"`")}
+			return nextStepDecision{Decision: delegatedecision.CloseVerified("closed: the hive had already verified this is done", "the issue carries `"+label+"`")}, nil
 		}
 	}
 	for i := len(bodies) - 1; i >= 0; i-- {
 		if reason, ok := ghpkg.ParseBlockedOwnerMarker(bodies[i]); ok {
-			return cannot("the worker is waiting for you: " + ghpkg.PlainOneLine(reason, nextStepAskMaxRunes))
+			return cannot("the worker is waiting for you: " + ghpkg.PlainOneLine(reason, nextStepAskMaxRunes)), nil
 		}
 	}
 	held := formatSinceWords(now.Sub(nextStepClaimSince(row)))
 	c := s.stageTrackerLedgerClaim(in.Repo, in.Number)
 	if c == nil {
-		return cannot(nextStepHolder(row) + " has held it for " + held + " and this hive did not record that claim; ask them to finish or release it, or unassign them")
+		return cannot(nextStepHolder(row) + " has held it for " + held + " and this hive did not record that claim; ask them to finish or release it, or unassign them"), nil
 	}
 	if c.Kind == claims.KindHuman {
-		return cannot(c.Holder + " took it " + held + " ago and has no pull request yet; ask them to finish or release it")
+		return cannot(c.Holder + " took it " + held + " ago and has no pull request yet; ask them to finish or release it"), nil
 	}
+	dwell := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
 	if c.PRNumber > 0 {
-		return cannot("it waits for pull request #" + strconv.Itoa(c.PRNumber) + "; finish or close that pull request")
+		// The claim outlives the pull request it was kept for
+		// (hivecommons/hive#24247), so read that pull request live.
+		ref := ghpkg.BlockedRef{Repo: nonEmpty(c.PRRepo, in.Repo), Number: c.PRNumber}
+		state, err := s.deps.GHClient.BlockedRefStateOf(ctx, ref)
+		if err != nil {
+			return nextStepDecision{}, err
+		}
+		if state == ghpkg.BlockedRefOpen {
+			return cannot("it waits for pull request " + ref.From(in.Repo) + "; finish or close that pull request"), nil
+		}
+		if at := row.StageSince; at != nil && now.Sub(*at) < dwell {
+			return cannot("pull request " + ref.From(in.Repo) + " is no longer open, and " + c.Holder + "'s worker may still be working; give it time, or close the issue"), nil
+		}
 	}
-	if at := nextStepHolderSpoke(comments, c.Holder); !at.IsZero() && now.Sub(at) < stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides()) {
-		return cannot(c.Holder + "'s worker commented " + formatSinceWords(now.Sub(at)) + " ago and may still be working; give it time, or close the issue")
+	if at := nextStepHolderSpoke(comments, c.Holder); !at.IsZero() && now.Sub(at) < dwell {
+		return cannot(c.Holder + "'s worker commented " + formatSinceWords(now.Sub(at)) + " ago and may still be working; give it time, or close the issue"), nil
 	}
 	return nextStepDecision{claim: c, Decision: delegatedecision.MoveForward(delegatedecision.RuleStaleClaim,
-		"claim released: "+c.Holder+"'s worker held this for "+held+" with no pull request, so another worker may take it", "the claim showed no progress")}
+		"claim released: "+c.Holder+"'s worker held this for "+held+" and has no open pull request, so another worker may take it", "the claim showed no progress")}, nil
 }
 
 // nextStepHolderSpoke is when the claim's holder last wrote on the issue in
