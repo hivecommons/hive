@@ -1,0 +1,21 @@
+{
+  "skin": {
+    "id": "clubanderson/honey-amp",
+    "version": "1.0.0",
+    "name": "Honey Amp",
+    "description": "Warm amber on near-black.",
+    "author": "clubanderson",
+    "dark": false,
+    "swatches": [
+      "#14110b",
+      "#21190e",
+      "#e0a33a",
+      "#fff6df"
+    ],
+    "rating": 4.5,
+    "installs": 2,
+    "curated": false,
+    "preview": "/skins/preview/clubanderson/honey-amp/1.0.0?surface=spoke",
+    "detail": "https://docs.hivecommons.dev/skins/clubanderson/honey-amp"
+  }
+}
