@@ -394,6 +394,13 @@ type StageTracker struct {
 	// here, not on the engine, because each sweep builds a fresh engine
 	// (hivecommons/hive#20640).
 	warned map[string]bool
+	// carriedTrust marks the keys whose author a lane last noted as trusted
+	// and whose contributor-lane record has not come yet. Unlike details it
+	// survives drain: the lane notes the role when it admits the author and
+	// records its result about a second later, and the other sweep driver may
+	// drain in between. The contributor lane's next record takes it, and a
+	// note of a lower tier removes it. Created on first use.
+	carriedTrust map[string]bool
 }
 
 // stageOwner is the lane that set a PR's current stage, for which head, and
@@ -504,6 +511,12 @@ func (t *StageTracker) record(obs stageObservation) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	key := stageKey(obs.Owner, obs.Repo, obs.Number)
+	if obs.Lane == stageLaneContributor {
+		if t.carriedTrust[key] {
+			obs.Detail.Role = obs.Detail.Role.Merge(stagelabels.RoleTrusted)
+		}
+		delete(t.carriedTrust, key)
+	}
 	lanes := t.obs[key]
 	if lanes == nil {
 		lanes = map[string]stageObservation{}
@@ -1082,7 +1095,20 @@ func (c *Engine) noteStageRole(owner, repo string, number int, r stagelabels.Rol
 	if !c.stagePolicy().Enabled || r == stagelabels.RoleNone {
 		return
 	}
-	c.stageTrackerOrShared().note(stageKey(owner, repo, number), func(d *stageDetail) { d.Role = d.Role.Merge(r) })
+	key := stageKey(owner, repo, number)
+	tracker := c.stageTrackerOrShared()
+	// note runs the function under the tracker's lock.
+	tracker.note(key, func(d *stageDetail) {
+		d.Role = d.Role.Merge(r)
+		if r != stagelabels.RoleTrusted {
+			delete(tracker.carriedTrust, key)
+			return
+		}
+		if tracker.carriedTrust == nil {
+			tracker.carriedTrust = map[string]bool{}
+		}
+		tracker.carriedTrust[key] = true
+	})
 }
 
 // trustedAuthorMergesEntry is the trusted-author lane's last word on a PR:
