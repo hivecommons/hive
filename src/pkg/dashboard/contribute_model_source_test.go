@@ -361,48 +361,56 @@ func TestTerminalFrameModelSourceBooked(t *testing.T) {
 		{"complete with source but no resolved keeps earlier resolved", WSMessage{Type: "task_complete", Result: "completed", ModelSource: modelSourceRouterAlias}, outcomeCompleted, "gpt-6.1-terra"},
 		{"failed with source but no resolved keeps earlier resolved", WSMessage{Type: "task_failed", Reason: "tests failed", ModelSource: modelSourceRouterAlias}, outcomeFailed, "gpt-6.1-terra"},
 	} {
-		path := scratchRunLog(t)
-		s, ts := setupWSTest(t)
-		user := "terminalmodelsrc"
-		conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra")
-		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
-		holder.mu.Lock()
-		holder.currentTask = &WSTaskAssign{TaskID: "t-terminal-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
-		holder.mu.Unlock()
-		frame := tc.frame
-		frame.TaskID = "t-terminal-alias"
-		if err := conn.WriteJSON(frame); err != nil {
-			t.Fatalf("%s: send %s: %v", tc.name, frame.Type, err)
-		}
-		var rec *TaskRunRecord
-		waitFor(t, func() bool {
-			recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
-			if err != nil {
-				return false
+		// One subtest per case: its cleanups (hub Close, then waiting for every
+		// HandleWS to unwind) run before the next case points
+		// HIVE_CONTRIBUTORS_DIR at a fresh dir. In one flat loop the previous
+		// case's handler could still save this same user's profile into the
+		// next case's dir, whose register then answered "Already registered"
+		// with no token (hivecommons/hive#27022).
+		t.Run(tc.name, func(t *testing.T) {
+			path := scratchRunLog(t)
+			s, ts := setupWSTest(t)
+			user := "terminalmodelsrc"
+			conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra")
+			holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+			holder.mu.Lock()
+			holder.currentTask = &WSTaskAssign{TaskID: "t-terminal-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
+			holder.mu.Unlock()
+			frame := tc.frame
+			frame.TaskID = "t-terminal-alias"
+			if err := conn.WriteJSON(frame); err != nil {
+				t.Fatalf("%s: send %s: %v", tc.name, frame.Type, err)
 			}
-			for i := range recs {
-				if recs[i].TaskID == "t-terminal-alias" {
-					rec = &recs[i]
-					return true
+			var rec *TaskRunRecord
+			waitFor(t, func() bool {
+				recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+				if err != nil {
+					return false
 				}
+				for i := range recs {
+					if recs[i].TaskID == "t-terminal-alias" {
+						rec = &recs[i]
+						return true
+					}
+				}
+				return false
+			}, "terminal run record")
+			// The terminal frame's handler may still be between its run-record
+			// append and its profile save; settle it before this iteration's
+			// contributors dir stops being the env dir (#26292).
+			settleReadLoop(t, conn)
+			if rec.Outcome != tc.wantOutcome {
+				t.Fatalf("%s: outcome = %q, want %q", tc.name, rec.Outcome, tc.wantOutcome)
 			}
-			return false
-		}, "terminal run record")
-		// The terminal frame's handler may still be between its run-record
-		// append and its profile save; settle it before this iteration's
-		// contributors dir stops being the env dir (#26292).
-		settleReadLoop(t, conn)
-		if rec.Outcome != tc.wantOutcome {
-			t.Fatalf("%s: outcome = %q, want %q", tc.name, rec.Outcome, tc.wantOutcome)
-		}
-		if rec.ResolvedModelSource != tc.frame.ResolvedModelSource {
-			t.Errorf("%s: booked resolution source = %q, want %q", tc.name, rec.ResolvedModelSource, tc.frame.ResolvedModelSource)
-		}
-		if rec.ModelSource != modelSourceRouterAlias || rec.ResolvedModel != tc.wantResolved {
-			t.Errorf("%s: booked provenance = %q/%q, want %q/%q", tc.name, rec.ModelSource, rec.ResolvedModel, modelSourceRouterAlias, tc.wantResolved)
-		}
-		conn.Close()
-		ts.Close()
+			if rec.ResolvedModelSource != tc.frame.ResolvedModelSource {
+				t.Errorf("%s: booked resolution source = %q, want %q", tc.name, rec.ResolvedModelSource, tc.frame.ResolvedModelSource)
+			}
+			if rec.ModelSource != modelSourceRouterAlias || rec.ResolvedModel != tc.wantResolved {
+				t.Errorf("%s: booked provenance = %q/%q, want %q/%q", tc.name, rec.ModelSource, rec.ResolvedModel, modelSourceRouterAlias, tc.wantResolved)
+			}
+			conn.Close()
+			ts.Close()
+		})
 	}
 }
 
@@ -416,41 +424,45 @@ func TestTerminalFrameStaleGenerationDoesNotOverwriteProvenance(t *testing.T) {
 		{Type: "task_complete", Result: "completed"},
 		{Type: "task_failed", Reason: "tests failed"},
 	} {
-		s, ts := setupWSTest(t)
-		conn, reg := authWithModelSource(t, s, ts, "staleterminal", modelSourceRouterAlias, "gpt-6.1-terra")
-		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
-		holder.mu.Lock()
-		holder.currentTask = &WSTaskAssign{TaskID: "t-stale-terminal", Kind: "issue", Repo: "acme/widgets", Number: 1}
-		holder.currentTaskGen = 9
-		holder.sawTaskGen = true
-		holder.mu.Unlock()
+		// A subtest per frame, so one connection's teardown finishes before
+		// the next re-registers the same user (see TestTerminalFrameModelSourceBooked).
+		t.Run(frame.Type, func(t *testing.T) {
+			s, ts := setupWSTest(t)
+			conn, reg := authWithModelSource(t, s, ts, "staleterminal", modelSourceRouterAlias, "gpt-6.1-terra")
+			holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+			holder.mu.Lock()
+			holder.currentTask = &WSTaskAssign{TaskID: "t-stale-terminal", Kind: "issue", Repo: "acme/widgets", Number: 1}
+			holder.currentTaskGen = 9
+			holder.sawTaskGen = true
+			holder.mu.Unlock()
 
-		frame.TaskID = "t-stale-terminal"
-		frame.TaskGen = 3
-		frame.ModelSource = modelSourceRouterAlias
-		frame.ResolvedModel = "deepseek-v4"
-		sess := &wsSession{h: s.contributeHub, contributor: holder}
-		if frame.Type == "task_complete" {
-			sess.handleTaskComplete(frame)
-		} else {
-			sess.handleTaskFailed(frame)
-		}
+			frame.TaskID = "t-stale-terminal"
+			frame.TaskGen = 3
+			frame.ModelSource = modelSourceRouterAlias
+			frame.ResolvedModel = "deepseek-v4"
+			sess := &wsSession{h: s.contributeHub, contributor: holder}
+			if frame.Type == "task_complete" {
+				sess.handleTaskComplete(frame)
+			} else {
+				sess.handleTaskFailed(frame)
+			}
 
-		holder.mu.Lock()
-		gotSource, gotResolved := holder.modelSource, holder.resolvedModel
-		profSource, profResolved := holder.profile.ModelSource, holder.profile.ResolvedModel
-		held := holder.currentTask
-		holder.mu.Unlock()
-		if gotSource != modelSourceRouterAlias || gotResolved != "gpt-6.1-terra" ||
-			profSource != modelSourceRouterAlias || profResolved != "gpt-6.1-terra" {
-			t.Fatalf("%s stale-gen frame overwrote provenance: conn %q/%q profile %q/%q, want router_alias/gpt-6.1-terra",
-				frame.Type, gotSource, gotResolved, profSource, profResolved)
-		}
-		if held == nil || held.TaskID != "t-stale-terminal" {
-			t.Fatalf("%s stale-gen frame disturbed the held task: %+v", frame.Type, held)
-		}
-		conn.Close()
-		ts.Close()
+			holder.mu.Lock()
+			gotSource, gotResolved := holder.modelSource, holder.resolvedModel
+			profSource, profResolved := holder.profile.ModelSource, holder.profile.ResolvedModel
+			held := holder.currentTask
+			holder.mu.Unlock()
+			if gotSource != modelSourceRouterAlias || gotResolved != "gpt-6.1-terra" ||
+				profSource != modelSourceRouterAlias || profResolved != "gpt-6.1-terra" {
+				t.Fatalf("%s stale-gen frame overwrote provenance: conn %q/%q profile %q/%q, want router_alias/gpt-6.1-terra",
+					frame.Type, gotSource, gotResolved, profSource, profResolved)
+			}
+			if held == nil || held.TaskID != "t-stale-terminal" {
+				t.Fatalf("%s stale-gen frame disturbed the held task: %+v", frame.Type, held)
+			}
+			conn.Close()
+			ts.Close()
+		})
 	}
 }
 

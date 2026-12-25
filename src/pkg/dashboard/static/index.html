@@ -2344,6 +2344,7 @@
       .ham-row > .ham-strip-row, .ham-sub > .ham-strip-row { overflow: hidden; min-width: 0; }
       .ham-simple.ham-row > .ham-strip-row > .ham-strip { display: flex; }
       .ham-simple > .ham-strip-row > .ham-strip > .ham-seg:not(.active):not(.cap) { flex: 0 1 1.5em; min-width: 0; padding: 0; }
+      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg.active { flex: 1 0 auto; }
       .ham-simple-more { min-width: var(--tap-target); min-height: var(--tap-target); justify-content: center; }
       .ham-pill { display: inline-flex; position: relative; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--control-compact-min-h); padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: 1.2; text-align: left; cursor: pointer; background: var(--amber); color: var(--surface-0); -webkit-tap-highlight-color: transparent; }
       .ham-pill::before { content: ""; position: absolute; inset: calc((var(--control-compact-min-h) - var(--tap-target)) / 2 - var(--sp-1)) 0; }
@@ -2641,7 +2642,9 @@
     .ham-filter-sheet-extra .ham-chip { min-height: var(--tap-target-touch); }
     .ham-simple .ham-seg.active { animation: none; }
     .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
-    .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    .ham-simple > .ham-strip-row > .ham-strip { grid-template-columns: repeat(var(--ham-visible-columns), minmax(min-content, 1fr)) 4em; }
+    .ham-simple .ham-seg.active > .ham-chevron-copy { display: block; flex: 0 0 auto; max-height: none; overflow: visible; white-space: nowrap; overflow-wrap: normal; }
+    .ham-simple .ham-seg.active > .ham-chevron-copy > .ham-seg-t { white-space: nowrap; overflow-wrap: normal; }
     .ham-work-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; box-sizing: border-box; width: 14px; height: 14px; margin-left: var(--sp-1); border-radius: var(--r-pill); background: var(--surface-0); }
     .ham-work-mark::before { content: ''; display: block; box-sizing: border-box; border-radius: var(--r-pill); }
     .ham-chevron-fit { display: inline-flex; flex-wrap: wrap; align-content: flex-start; vertical-align: bottom; min-width: 0; max-width: 100%; height: calc(var(--ham-chevron-line-height, 1.2) * 1em); overflow: hidden; }
@@ -32163,9 +32166,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
       const cells = STAGE_TRACKER_SIMPLE_COLUMNS.map((c, i) => {
-        const icon = stageTrackerIcon(c.icon, 'ham-ico', i === lit ? '' : c.name);
-        if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${icon}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${stageTrackerChevronFitHtml(words, esc(words), work.parked)}</span></span>${work.face || ''}</li>`;
+        // Only the lit chevron has words, all of them (stageTrackerSimpleLabel)
+        // and no icon: it is as wide as they are (.ham-simple, tracker.css),
+        // so it takes no short form. The other columns are their icon.
+        if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${stageTrackerIcon(c.icon, 'ham-ico', c.name)}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
@@ -61891,7 +61896,11 @@ function burnAreaChart() {
       const windowHint = Number(dto.n) > 0 ? '' : evWindowHint(dto);
       card.setAttribute('aria-busy', evFetch ? 'true' : 'false');
       card.innerHTML = `<div class="prt-head"><div class="lc-window">🔬 Evidence · ${escapeHtml(scope)}${evHeadHelpMark()}<span class="ev-n" title="PRs (latest evidence bundle per PR) in this window">n=${Number(dto.n) || 0} PRs</span></div>${evWindowControls()}</div>`
-        + evStatusHtml(true)
+        // The line keeps its height while idle: "Refreshing evidence…" comes
+        // and goes with every poll, and without the reserved line everything
+        // below the card moved by its height twice per poll
+        // (hivecommons/hive#27030).
+        + (evStatusHtml(true) || '<div class="ev-status ev-status-idle" aria-hidden="true">&nbsp;</div>')
         + (windowHint ? `<div class="ev-note ev-window-hint">No PRs opened in this window${escapeHtml(windowHint)}.</div>` : '')
         + evPanel('outcome-by-author', 'Outcome by author kind', outcomeN, evOutcomesSvg(outcomes) + evOutcomesByModelHtml(dto.outcomes_by_author_model) + evControlArmHtml(dto.control_arm),
           `PRs are placed in the window by their open time, never by when a record was written. Undone counts two change-failure signals, each within 14 d of merge: reverted means a reverted_by link from a later merged PR whose title or body named this PR or its commit (Reverts #N, Revert "…", This reverts commit <sha>) — a revert that names nothing is missed; re-opened means an issue this PR closed was re-opened by a person after the merge, as seen by the issues webhook or the issue listing — an issue closed by hand rather than by a closing keyword is not tracked. A live bundle records a merge only when this hive merged, and never a close-without-merge; PRs reviewed here and then merged by someone else, closed by hand or left open are resolved from the governor's review-outcome ledger instead${outcomeLedger ? ` (${outcomeLedger} PR(s) in this window)` : ''}: ${outcomeElsewhere} merged elsewhere · ${outcomeClosed} closed without merge · ${outcomeOpen} open. A PR the ledger never saw${outcomeUnknown ? ` (${outcomeUnknown} PR(s) in this window)` : ''} is shown as unknown and excluded from every rate, not counted as open or as not merged. Merged is not the same as correct.`)
@@ -78370,10 +78379,78 @@ function burnAreaChart() {
       return false;
     }
 
+    // ── Block anchor for sections with no keyed rows ───────────────────
+    // A section's top edge cannot see content changing height ABOVE the
+    // reader but inside the same section, and native scroll anchoring gives
+    // up when its anchor node is replaced by an innerHTML re-render. Measured
+    // on a live hive: the evidence card re-rendering with one more line moved
+    // the tables under it by 9px for a reader further down the same section.
+    // So the anchor also remembers the block under the top of the viewport by
+    // where it is in the section (selector + index) and what it says (its
+    // text with the digits blanked), and the restore looks it up again.
+    // Pure: a block's fingerprint. Numbers change on every refresh, the words
+    // around them do not.
+    function dashboardBlockPrint(tag, text) {
+      return String(tag || '').toLowerCase() + '|' + String(text || '').replace(/\s+/g, ' ').trim().replace(/\d+/g, '#').slice(0, 48);
+    }
+    // Pure: which of `prints` (the fingerprints of the section's current
+    // matches for the selector) is the remembered block: the one at the same
+    // index when it still says the same, else the only one that says the
+    // same. -1 when it cannot be told apart, which falls back to the section.
+    function dashboardBlockResolve(prints, idx, print) {
+      const list = Array.isArray(prints) ? prints : [];
+      if (list[idx] === print) return idx;
+      let found = -1;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] !== print) continue;
+        if (found >= 0) return -1;
+        found = i;
+      }
+      return found;
+    }
+    const DASHBOARD_BLOCK_MIN_PX = 24;
+    const DASHBOARD_BLOCK_MAX_PX = 900;
+    // How far below the navbar to look for the block, nearest first.
+    const DASHBOARD_BLOCK_PROBE_PX = [28, 120, 240];
+    const DASHBOARD_BLOCK_PROBE_X_PX = 400;
+    function dashboardBlockAnchor(section) {
+      if (!section || typeof document.elementFromPoint !== 'function') return null;
+      const bar = document.getElementById('oc-topbar');
+      const from = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+      const sr = section.getBoundingClientRect();
+      const x = sr.left + Math.min(sr.width / 2, DASHBOARD_BLOCK_PROBE_X_PX);
+      for (let p = 0; p < DASHBOARD_BLOCK_PROBE_PX.length; p++) {
+        let el = document.elementFromPoint(x, from + DASHBOARD_BLOCK_PROBE_PX[p]);
+        if (!el || !section.contains(el)) continue;
+        for (; el && el !== section; el = el.parentElement) {
+          const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '';
+          if (!el.id && !cls) continue;
+          const r = el.getBoundingClientRect();
+          if (r.height < DASHBOARD_BLOCK_MIN_PX || r.height > DASHBOARD_BLOCK_MAX_PX) continue;
+          const esc = v => (window.CSS && CSS.escape) ? CSS.escape(v) : String(v).replace(/[^\w-]/g, '\\$&');
+          const sel = el.id ? '#' + esc(el.id) : el.tagName.toLowerCase() + '.' + esc(cls);
+          const idx = Array.prototype.indexOf.call(section.querySelectorAll(sel), el);
+          if (idx < 0) continue;
+          return { sel, idx, print: dashboardBlockPrint(el.tagName, el.textContent), top: r.top };
+        }
+      }
+      return null;
+    }
+    // The remembered block's element now, or null.
+    function dashboardBlockFind(section, block) {
+      if (!section || !block) return null;
+      let list;
+      try { list = section.querySelectorAll(block.sel); } catch (e) { return null; }
+      const prints = [];
+      for (let i = 0; i < list.length; i++) prints.push(dashboardBlockPrint(list[i].tagName, list[i].textContent));
+      const at = dashboardBlockResolve(prints, block.idx, block.print);
+      return at >= 0 && list[at].getClientRects().length ? list[at] : null;
+    }
+
     // Remember the topmost visible section and the reader's offset within it,
     // so a repaint that resizes content above doesn't move them elsewhere.
     function captureScrollAnchor() {
-      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0 };
+      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0, block: null };
       // A sidebar navigation is settling: pin the section the reader asked
       // for, not whichever section above it still peeks out under the
       // sticky navbar — otherwise a repaint that resizes that neighbour
@@ -78417,6 +78494,9 @@ function burnAreaChart() {
           if (rect.bottom > 0 && rect.height > 0) { anchor.rowKey = rows[i].getAttribute('data-ham-key'); anchor.rowTop = rect.top; break; }
         }
       }
+      // Any other section the reader is inside: the block under the top of
+      // the viewport (dashboardBlockAnchor above).
+      if (anchor.el && anchor.top < 0 && !anchor.cardKey && !anchor.rowKey && typeof dashboardBlockAnchor === 'function') anchor.block = dashboardBlockAnchor(anchor.el);
       return anchor;
     }
 
@@ -78450,6 +78530,14 @@ function burnAreaChart() {
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
         if (card && card.getClientRects().length) {
           const delta = card.getBoundingClientRect().top - anchor.cardTop;
+          if (delta) window.scrollBy(0, delta);
+          return;
+        }
+      }
+      if (anchor.block && anchor.el && anchor.el.isConnected && typeof dashboardBlockFind === 'function') {
+        const block = dashboardBlockFind(anchor.el, anchor.block);
+        if (block) {
+          const delta = block.getBoundingClientRect().top - anchor.block.top;
           if (delta) window.scrollBy(0, delta);
           return;
         }
@@ -80181,7 +80269,15 @@ function burnAreaChart() {
 
     // Measure the rows and remember the candidates. Returns the pin, or null
     // when no tracker row is on screen.
-    function hamViewPinCapture() {
+    // keepKey (with keepHeld) is the row the last correction anchored on: an
+    // automatic re-measure keeps it in the lead while it is still on screen.
+    // A different row takes the lead only on something the viewer did (a
+    // press, focus, the pointer entering a row, a scroll), which measures
+    // afresh. Otherwise a pressed row that comes back from a re-read one row
+    // lower, while the row that stood in for it is still collapsing out,
+    // would be adopted at that passing offset and the view dragged to keep
+    // it there (measured: 84px, left in place after the list had settled).
+    function hamViewPinCapture(keepKey, keepHeld) {
       const panel = hamViewPinPanel();
       if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
       const pr = panel.getBoundingClientRect();
@@ -80192,7 +80288,10 @@ function burnAreaChart() {
         const r = nodes[i].getBoundingClientRect();
         rows.push({ key: nodes[i].getAttribute('data-ham-key'), top: r.top, bottom: r.bottom, leaving: nodes[i].classList.contains('ham-leaving') });
       }
-      const cands = hamViewPinPick(rows, hamViewPinChromeBottom(), hamViewPinChromeTop(), hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS);
+      const viewTop = hamViewPinChromeBottom(), viewBottom = hamViewPinChromeTop();
+      const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
+      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS);
+      if (kept && cands.length) cands[0].held = !!keepHeld;
       _hamViewPin = cands.length ? { cands, scrollY: window.scrollY } : null;
       return _hamViewPin;
     }
@@ -80238,7 +80337,8 @@ function burnAreaChart() {
       // the end of the document) stays owed instead of being forgotten, so
       // many small corrections never add up to a drift.
       const owed = hit.delta - moved;
-      const next = hamViewPinCapture();
+      const used = pin.cands.find(c => c.key === hit.key);
+      const next = hamViewPinCapture(hit.key, !!(used && used.held));
       if (next && Math.abs(owed) >= 0.01 && Math.abs(owed) < window.innerHeight) {
         for (const c of next.cands) c.top -= owed;
       }
@@ -80393,6 +80493,10 @@ function burnAreaChart() {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.cardKey) : String(anchor.cardKey).replace(/["\\]/g, '\\$&');
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
         if (card && card.getClientRects().length) return card.getBoundingClientRect().top - anchor.cardTop;
+      }
+      if (anchor.block && anchor.el && anchor.el.isConnected && typeof dashboardBlockFind === 'function') {
+        const block = dashboardBlockFind(anchor.el, anchor.block);
+        if (block) return block.getBoundingClientRect().top - anchor.block.top;
       }
       if (anchor.el && anchor.el.isConnected && anchor.el.getClientRects().length) {
         return anchor.el.getBoundingClientRect().top - anchor.top;
