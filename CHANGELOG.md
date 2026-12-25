@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.415.5)
+
+### Fixed
+
+- The comment on an issue parked after repeated claims now names a reply that releases it, `/hive decision` with an instruction; it used to offer `/hive approve`, which the hive then refused (#26942)
+
 ## 2026-12-25 (v6.415.4)
 
 ### Fixed
