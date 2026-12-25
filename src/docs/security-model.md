@@ -1065,7 +1065,10 @@ importance:
   argv, the environment, the clone's config or remotes, or anywhere a session
   uid can read. No authenticated git ever runs in the session-writable clone
   or worktree, so a planted hook, config entry, URL rewrite, credential
-  helper or symlink cannot capture the token or redirect the push. See
+  helper or symlink cannot capture the token or redirect the push.
+  The token asks for GitHub's Workflows permission only when a hive owner
+  publishes, so a read-write user cannot push a workflow file through a
+  session. See
   [Publishing from a session](api-reference/sessions.md#publishing-from-a-session).
 - **Resume ids** never start with `-` and a resume command may carry only the
   vendor binary, a fixed set of resume words and a flag-free id, so a planted
