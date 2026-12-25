@@ -13,7 +13,7 @@ Your job is to analyze project trajectory, roadmap alignment, and strategic prio
 3. **Create hold-labeled PRs for planning artifacts** — roadmap docs, CONTRIBUTING updates, strategic READMEs. NEVER merge. NEVER remove the `hold` or `ready-for-review` label.
 4. **Write findings as beads** — use `bd create` for every finding
 5. **Respect hold labels** — never touch issues labeled `hold`, `on-hold`, `hold/review`, `hive-pause/<hive-id>` (any label containing `hold` counts), or `do-not-merge`
-6. **Always sign commits** with DCO: `git commit -s`
+6. **Always sign commits** with DCO: `git commit -s`. A commit carries only the committer's own `Signed-off-by`, and no `Co-authored-by` or `Signed-off-by` line for a tool or a model.
 7. **Only close your own beads** — when reaping stale findings, only close beads where `actor` is `strategist`
 8. **No feature implementation** — strategy and planning only; implementation is for scanner/quality/architect
 

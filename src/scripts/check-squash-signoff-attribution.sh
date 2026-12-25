@@ -197,9 +197,79 @@ signoff_is_represented() {
   return 1
 }
 
+# Commits that already landed on a protected line are out of scope (#6919).
+#
+# This gate's whole premise is that "the branch is still writable at PR time".
+# That is true for a commit original to the PR, and false for one that already
+# merged. A sync pull request (v4 -> v5) carries every v4 commit that v5 has not
+# seen yet: those are reachable from the default branch but not from this PR's
+# base, so base..head enumerates them and re-flags bot sign-offs that already
+# passed this same gate on their own pull request. The advice it then prints -
+# amend and force-push - is impossible on protected history.
+#
+# Excluding them is not a bypass: to be reachable from the default branch a
+# commit must already have merged through this check.
+landed_excludes=()
+for landed_ref in ${LANDED_REFS:-origin/v4 v4}; do
+  if git rev-parse --verify --quiet "${landed_ref}^{commit}" >/dev/null; then
+    landed_excludes+=("^${landed_ref}")
+  fi
+done
+
+# AI tool trailers (hivecommons/hive#26730).
+#
+# The sign-off rule above accepts a commit as soon as one represented human
+# signed it, so a `Co-authored-by: Claude ...` or a second
+# `Signed-off-by: Claude ...` beside the real sign-off passes, and the squash
+# then copies it onto the protected branch (e5e9de273, the squash of #26674).
+# This reports every such line on the PR's own commits, whoever opened the PR:
+# a hive-authored PR squashes the same way. The match list is
+# bin/lib/ai-trailers.sh, the one the worker git hooks use.
+#
+# AI_TRAILER_CHECK_MODE: `warn` (default) annotates and never changes the
+# verdict; `fail` makes the line a failure; `off` skips the report. It starts
+# as a warning because CONTRIBUTING.md still welcomes an agent Co-authored-by
+# on a person's commit and open pull requests carry them; the worker hooks and
+# the hive's own push and squash paths are the enforcement.
+ai_trailer_mode=$(printf '%s' "${AI_TRAILER_CHECK_MODE:-warn}" | lower)
+ai_trailer_lib="$SCRIPT_DIR/../../bin/lib/ai-trailers.sh"
+ai_trailer_failed=0
+if [ "$ai_trailer_mode" != "off" ] && [ -r "$ai_trailer_lib" ]; then
+  # shellcheck source=bin/lib/ai-trailers.sh
+  . "$ai_trailer_lib"
+  ai_trailer_found=0
+  while IFS= read -r sha; do
+    [ -n "$sha" ] || continue
+    at_lines=$(git log -1 --format=%B "$sha" | ai_trailer_lines)
+    [ -n "$at_lines" ] || continue
+    while IFS= read -r at_line; do
+      [ -n "$at_line" ] || continue
+      ai_trailer_found=1
+      if [ "$ai_trailer_mode" = "fail" ]; then
+        echo "FAIL ${sha} ai-trailer ${at_line}"
+      else
+        echo "WARN ${sha} ai-trailer ${at_line}"
+        echo "::warning title=AI tool trailer::commit ${sha} carries '${at_line}'. Commits carry only the committer's own Signed-off-by, and no Co-authored-by or Signed-off-by for a tool or a model (hivecommons/hive#26730)."
+      fi
+    done <<EOF_AT
+$at_lines
+EOF_AT
+  done < <(git rev-list --no-merges "${base_ref}..${head_ref}" ${landed_excludes[@]+"${landed_excludes[@]}"})
+  if [ "$ai_trailer_found" -eq 1 ]; then
+    cat >&2 <<'EXPLAIN_AT'
+
+Commits carry only the committer's own Signed-off-by, and no Co-authored-by or
+Signed-off-by for a tool or a model. Remove the lines above while the branch
+is still writable (git commit --amend for the last commit, git rebase for an
+earlier one) and push again.
+EXPLAIN_AT
+    [ "$ai_trailer_mode" = "fail" ] && ai_trailer_failed=1
+  fi
+fi
+
 if [ -n "$pr_author" ] && is_bot_identity "$pr_author"; then
   echo "PR author ${pr_author} is a bot; squash will stay bot-authored, nothing to check."
-  exit 0
+  exit "$ai_trailer_failed"
 fi
 
 # is_release_commit <sha> <author-name> <author-email-lc> <signoff-emails>
@@ -228,25 +298,6 @@ $rc_paths
 EOF
   return 0
 }
-
-# Commits that already landed on a protected line are out of scope (#6919).
-#
-# This gate's whole premise is that "the branch is still writable at PR time".
-# That is true for a commit original to the PR, and false for one that already
-# merged. A sync pull request (v4 -> v5) carries every v4 commit that v5 has not
-# seen yet: those are reachable from the default branch but not from this PR's
-# base, so base..head enumerates them and re-flags bot sign-offs that already
-# passed this same gate on their own pull request. The advice it then prints -
-# amend and force-push - is impossible on protected history.
-#
-# Excluding them is not a bypass: to be reachable from the default branch a
-# commit must already have merged through this check.
-landed_excludes=()
-for landed_ref in ${LANDED_REFS:-origin/v4 v4}; do
-  if git rev-parse --verify --quiet "${landed_ref}^{commit}" >/dev/null; then
-    landed_excludes+=("^${landed_ref}")
-  fi
-done
 
 # Pass 1: who will the squash represent? The PR author, every non-bot commit
 # author (GitHub adds a Co-authored-by trailer for each), and every human a
@@ -463,6 +514,10 @@ Signed-off-by is a certification of origin under the DCO. See
 CONTRIBUTING.md ("Multi-author and agent PRs") and
 src/docs/dco-multi-author-signoff.md.
 EXPLAIN
+  exit 1
+fi
+
+if [ "$ai_trailer_failed" -ne 0 ]; then
   exit 1
 fi
 

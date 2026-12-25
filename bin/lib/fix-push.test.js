@@ -207,3 +207,32 @@ process.exit(result.status ?? 1);
     assert.ok(out.stderr.includes('run the same command again'), out.stderr);
   }
 });
+
+test('#26730 a lent push refuses a commit that credits an AI tool and names the commit and the line', t => {
+  const { git, persist, run } = fixture(t);
+  persist();
+  const own = 'Signed-off-by: Test Contributor <test@example.invalid>';
+  // A person whose name holds a tool's word is not a tool: the push goes on
+  // to git push, which the fixture's stand-in git fails with exit 99.
+  git('commit', '--allow-empty', '-m', `fix: human\n\nCo-authored-by: Claude Dupont <claude.dupont@example.invalid>\n${own}`);
+  const clean = run();
+  assert.equal(clean.status, 9, clean.stderr);
+  assert.doesNotMatch(clean.stderr, /AI tool line/);
+
+  const trailer = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>';
+  const signoff = 'Signed-off-by: Claude Code <noreply@anthropic.com>';
+  git('commit', '--allow-empty', '-m', `fix: credited\n\n${signoff}\n\n${trailer}\n${own}`);
+  const sha = git('rev-parse', 'HEAD').slice(0, 12);
+  const refused = run();
+  assert.equal(refused.status, 10, refused.stderr);
+  assert.ok(refused.stderr.includes(`Lent push refused: commit ${sha} carries an AI tool line: ${trailer}`), refused.stderr);
+  assert.ok(refused.stderr.includes(`commit ${sha} carries an AI tool line: ${signoff}`), refused.stderr);
+  assert.doesNotMatch(refused.stderr, /Dupont/);
+
+  // The operator switch the hub's filters read turns the check off.
+  assert.equal(run({ HIVE_AGENT_AI_ATTRIBUTION_FILTER: 'off' }).status, 9);
+
+  // Rewording the commit is all it takes: the same command then reaches git push.
+  git('commit', '--allow-empty', '--amend', '-m', `fix: credited\n\n${own}`);
+  assert.equal(run().status, 9);
+});

@@ -1959,6 +1959,22 @@ contribute-hive backend="" mode="docker": check-version
       elif [[ -z "$(git -C "$HIVE_WORKSPACE_DIR" config --get user.email 2>/dev/null)" && -z "${GIT_AUTHOR_EMAIL:-}" ]]; then
         echo "WARNING: no git identity configured and the GitHub account could not be read (gh api user); the agent's commits will fail until user.name/user.email are set." >&2
       fi
+      # Commit trailers (hivecommons/hive#26730). Local mode has no container
+      # to put a commit-msg hook in and must not touch the host's git config,
+      # so the worker git hooks travel the same way as the identity above: as
+      # GIT_CONFIG_* variables on the launch line and exported for the relay's
+      # headless children. They remove an AI tool's Co-authored-by or
+      # Signed-off-by at commit time, refuse a push that still carries one,
+      # and then run the repository's own hooks.
+      if _HOOK_ENV="$(agent_git_hooks_env "${SCRIPT_DIR}/lib/agent-git-hook.sh" "$HIVE_AGENT_CACHE_DIR/git-hooks")"; then
+        while IFS= read -r _kv; do
+          [[ -n "$_kv" ]] || continue
+          export "$_kv"
+          BUILD_CACHE_ENV="$BUILD_CACHE_ENV ${_kv%%=*}=$(printf %q "${_kv#*=}")"
+        done <<< "$_HOOK_ENV"
+      else
+        echo "WARNING: the worker git hooks could not be installed; commit trailers will not be checked (hivecommons/hive#26730)." >&2
+      fi
       export AGENT_LAUNCH_CMD="${LITELLM_ENV:+$LITELLM_ENV }${BUILD_CACHE_ENV}${PERM_ENV:+ $PERM_ENV} $CMD${PERM_FLAG:+ $PERM_FLAG}${SELECTION_FLAGS:+ $SELECTION_FLAGS}"
 
       if [[ "$BACKEND" != "cline" && "${CONTRIBUTOR_MODE:-}" != "headless" ]] && ! contributor_agent_require_tmux; then

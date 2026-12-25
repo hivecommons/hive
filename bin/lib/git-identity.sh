@@ -118,5 +118,59 @@ configure_container_commit_hook() {
     cp -R /usr/share/git-core/templates/. "$template/" || return 1
   fi
   install -m 0755 "$hook" "${template}/hooks/commit-msg" || return 1
+  # The hook reads its match list from the file beside it.
+  install -m 0644 "$(dirname "$hook")/ai-trailers.sh" "${template}/hooks/ai-trailers.sh" || return 1
   git config --global init.templateDir "$template"
+}
+
+# The client-side hooks a worker's hook directory answers for. Each one runs
+# bin/lib/agent-git-hook.sh, which does its own step for commit-msg and
+# pre-push and then runs the repository's own hook of that name.
+HIVE_AGENT_GIT_HOOK_NAMES="applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-push pre-auto-gc post-rewrite sendemail-validate post-index-change"
+
+# Claude Code's own commit trailer and pull request footer, off for one launch:
+# the --settings value of a worker that starts claude on a host whose settings
+# file is not the hive's to write. The keys are the ones the hub seeds
+# (src/crux/agent/claude_attribution.go).
+# shellcheck disable=SC2034  # read by the scripts that source this file
+HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS='{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}'
+
+# agent_git_hooks_env <hook-script> [hooks-dir]
+#
+# Prints the VAR=value lines that make every git command of a worker run
+# <hook-script> (bin/lib/agent-git-hook.sh) as its hooks: one more
+# GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pair setting core.hooksPath to
+# [hooks-dir], after any pair the environment already carries
+# (hivecommons/hive#26730). It goes through the environment, not a config
+# file: it reaches a clone that existed before the worker started, which
+# init.templateDir does not, and leaves the host's own git config alone. The
+# hook script runs the repository's own hooks afterwards, so they keep working.
+#
+# [hooks-dir] (default ~/.local/state/hive/git-hooks) is filled with one shim
+# per name in HIVE_AGENT_GIT_HOOK_NAMES. Prints nothing and returns 1 when the
+# script is missing or the directory cannot be written; prints nothing and
+# returns 0 when HIVE_AGENT_AI_ATTRIBUTION_FILTER is off.
+agent_git_hooks_env() {
+  local hook="$1" dir="${2:-${XDG_STATE_HOME:-${HOME}/.local/state}/hive/git-hooks}"
+  local name tmp count="${GIT_CONFIG_COUNT:-0}"
+
+  [[ -f "$hook" ]] || return 1
+  case "$(printf '%s' "${HIVE_AGENT_AI_ATTRIBUTION_FILTER:-}" | tr '[:upper:]' '[:lower:]')" in
+    false|0|off|no) return 0 ;;
+  esac
+  hook="$(cd "$(dirname "$hook")" && pwd)/$(basename "$hook")" || return 1
+  mkdir -p "$dir" || return 1
+  dir="$(cd "$dir" && pwd)" || return 1
+  for name in $HIVE_AGENT_GIT_HOOK_NAMES; do
+    # Written beside the target and renamed, so a worker starting at the same
+    # moment never runs a half-written shim.
+    tmp="${dir}/.${name}.$$"
+    printf '#!/bin/bash\nexec %q %q "$@"\n' "$hook" "$name" > "$tmp" || return 1
+    chmod 0755 "$tmp" || return 1
+    mv -f "$tmp" "${dir}/${name}" || return 1
+  done
+  [[ "$count" =~ ^[0-9]+$ ]] || count=0
+  printf 'GIT_CONFIG_COUNT=%s\n' "$((count + 1))"
+  printf 'GIT_CONFIG_KEY_%s=core.hooksPath\n' "$count"
+  printf 'GIT_CONFIG_VALUE_%s=%s\n' "$count" "$dir"
 }

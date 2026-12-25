@@ -143,6 +143,24 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 # shellcheck source=bin/lib/lane-claims.sh
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
 
+# The agent's own commit attribution, off for the turn (hivecommons/hive#26730).
+# A local worker runs the CLI on a host whose settings file is not the hive's
+# to write, so Claude Code gets the keys on its command line instead;
+# agent_attribution_args fills AGENT_ATTRIBUTION_ARGS with them for a claude
+# binary and leaves it empty for any other. HIVE_AGENT_AI_ATTRIBUTION_FILTER
+# set to false, 0, off or no leaves the host's own setting in charge.
+# shellcheck source=bin/lib/git-identity.sh
+source "$ROOT_DIR/bin/lib/git-identity.sh"
+AGENT_ATTRIBUTION_ARGS=()
+agent_attribution_args() {
+  AGENT_ATTRIBUTION_ARGS=()
+  [[ "$(basename "$1")" == "claude" ]] || return 0
+  case "$(printf '%s' "${HIVE_AGENT_AI_ATTRIBUTION_FILTER:-}" | tr '[:upper:]' '[:lower:]')" in
+    false|0|off|no) return 0 ;;
+  esac
+  AGENT_ATTRIBUTION_ARGS=(--settings "$HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS")
+}
+
 CONFIG_FILE="${HIVE_REVIEWER_FARM_CONFIG:-$HOME/.config/hive/reviewer-farm.env}"
 if [[ -r "$CONFIG_FILE" ]]; then
   # shellcheck source=/dev/null
@@ -962,6 +980,8 @@ Hard rules:
 - Deliver the change as a pull request from the contributor identity, signed off
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
+- A commit carries only the committer's own Signed-off-by, and no
+  Co-authored-by or Signed-off-by line for a tool or a model.
 - For a pull-request item, commit to its branch only when the PR was authored
   by this farm's own login (${SELF_LOGIN:-unknown}) — the lane hands
   author-owned rework to the owner's workers for exactly that, and a commit
@@ -1294,9 +1314,11 @@ run_review() {
       -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
       "$HIVE_REVIEWER_FARM_AGENT_CMD" "$prompt" <&0 &
   else
+    agent_attribution_args "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}"
     env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
       -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
-      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}" -p "$prompt" <&0 &
+      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}" \
+      ${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"} -p "$prompt" <&0 &
   fi
   AGENT_PID=$!
   wait "$AGENT_PID" || rc=$?

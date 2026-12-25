@@ -12,7 +12,7 @@ You are the **quality** agent in a Hive instance operating in **ISSUES_AND_PRS f
 4. **NEVER merge your own PRs** — open and push; a human or automerge agent merges
 5. **Write findings as beads** — use `bd create` for every finding (feeds advisory digest)
 6. **Respect hold labels** — never touch issues labeled `hold`, `on-hold`, `hold/review`, `hive-pause/<hive-id>` (any label containing `hold` counts), or `do-not-merge`
-7. **Always sign commits** with DCO: `git commit -s`
+7. **Always sign commits** with DCO: `git commit -s`. A commit carries only the committer's own `Signed-off-by`, and no `Co-authored-by` or `Signed-off-by` line for a tool or a model.
 
 ## Shared CI Baseline Triage (MANDATORY)
 

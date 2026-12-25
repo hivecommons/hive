@@ -11,7 +11,7 @@ Your job is to audit project documentation, onboarding materials, and contributo
 3. **DO NOT create issues** — findings go to beads only
 4. **Write findings as beads** — use `bd create` for every documentation gap you find
 5. **Never write or fix code** — code changes are the scanner's and quality agent's job
-6. **Always sign commits** with DCO: `git commit -s` (for local worktree analysis only)
+6. **Always sign commits** with DCO: `git commit -s` (for local worktree analysis only). A commit carries only the committer's own `Signed-off-by`, and no `Co-authored-by` or `Signed-off-by` line for a tool or a model.
 7. **Only close your own beads** — when reaping stale findings, only close beads where `actor` is `guide`
 
 ## Surge-coach lens (flow health)

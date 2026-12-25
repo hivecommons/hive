@@ -102,8 +102,43 @@ whose only sign-off is somebody else's. It is skipped by `git commit
 --no-verify`, by a clone that existed before the container started, by a
 repository that sets its own `core.hooksPath`, and by a commit whose author
 was overridden with `git commit --author` to a coding tool (the hook only
-judges commits the committer also authored). Local mode, on the contributor's
-own machine, installs no hook.
+judges commits the committer also authored).
+
+### Worker git hooks
+
+The container hook did not reach a clone left in the workspace by an earlier
+run, a contributor in local mode, or a local worker (`bin/scanner-worker.sh`,
+`bin/reviewer-farm.sh`), and model lines kept arriving on pull request
+branches from all three
+([#26730](https://github.com/hivecommons/hive/issues/26730)). Those launch
+paths (`bin/agent-launch.sh` where `bin/lib` ships beside it, the container
+entrypoint, and the local-mode `contribute-hive` recipe) now give the agent
+`core.hooksPath` through its environment, as a `GIT_CONFIG_*` pair, pointing
+at shims that run `bin/lib/agent-git-hook.sh`. No git config file is written,
+and every repository the agent commits in is covered, old clones included.
+
+- `commit-msg` removes a `Co-authored-by:` or `Signed-off-by:` naming an AI
+  tool, and a "Generated with" footer, from a commit the committer authored,
+  and prints each line it removed. Every other line stays, a person's
+  co-author and every other sign-off included. It never refuses a commit.
+- `pre-push` refuses a push when one of the committer's own outgoing commits
+  still carries such a line (made with `--no-verify`, or before the hook was
+  there), naming the commit and the line. `git commit --amend --no-edit`
+  re-runs `commit-msg` and clears it. Other people's commits and merges are
+  not judged.
+- Every hook name then runs the repository's own hook: the one in its hooks
+  directory or in the `core.hooksPath` its own configuration names.
+
+The hooks fail open: an error in them never blocks a commit or a push. The
+match list is `bin/lib/ai-trailers.sh`, one shell copy read by both hooks, by
+the relay's lent push (`bin/lib/fix-push.js`, which refuses a fix push whose
+commits carry such a line) and by the pull request check below; a Go test
+fails when it and `src/crux/prosefilter/attribution.go` disagree. The hub
+image carries `agent-launch.sh` without `bin/lib`, so hub lanes get no hook
+and stay with the broker and the proxy. A local worker also starts Claude
+Code with the attribution keys on its command line (`--settings`), and the
+container seeds `includeCoAuthoredBy: false` into the Copilot CLI's
+`settings.json` when the key is absent.
 
 ## AI tool attribution
 
@@ -145,17 +180,29 @@ Coding CLIs credit themselves by default: Claude Code adds
   lines, and so does the App-signed re-author commit built from the branch
   commits.
 - **Squash merges hive performs.** The squash body hive rebuilds from the
-  branch commits drops the lines.
+  branch commits drops the lines, and a `Signed-off-by:` naming an AI tool
+  with them when another sign-off stays on the branch
+  ([#26730](https://github.com/hivecommons/hive/issues/26730)); the App-signed
+  re-author commit follows the same rule. Each removed line is logged with the
+  commit it came from.
+- **Pull request check.** "Sign-off survives the squash"
+  (`src/scripts/check-squash-signoff-attribution.sh`) reports every such line
+  on a pull request's own commits. `AI_TRAILER_CHECK_MODE` is `warn` by
+  default (an annotation, no change to the verdict), `fail` to make it a
+  failure, `off` to skip it.
 
 Two kinds of line always match: a `Co-authored-by:` whose name or address
 identifies an AI tool (a tool's own address such as `noreply@anthropic.com`,
 a GitHub noreply address of an AI account such as `Copilot`, or a name such as
 `Claude Opus 5.5`), and a line that is only a `Generated with <AI tool>`
-footer. A third kind matches only on a commit a hive lane wrote itself, not on
-a person's commit and not in a squash message: a `Signed-off-by:` naming an
-AI tool, which the push broker removes and the egress proxy refuses
-([#26730](https://github.com/hivecommons/hive/issues/26730)). A tool cannot
-certify the DCO, and the lane's own sign-off stays. A human co-author,
+footer. A third kind matches only where another sign-off stays behind, never
+on a person's commit: a `Signed-off-by:` naming an AI tool. The push broker
+removes it from a commit a hive lane wrote itself and the egress proxy refuses
+it there, the worker git hooks remove it from a commit the committer authored,
+and a squash message hive builds drops it when the branch carries another
+sign-off ([#26730](https://github.com/hivecommons/hive/issues/26730)). A tool
+cannot certify the DCO, and the real sign-off stays. The address is optional
+in both trailers: the bare `Co-Authored-By: Claude Code` matches too. A human co-author,
 including one named Claude or one who works at an
 AI vendor, and every other `Signed-off-by:` are kept. Lines inside a closed fenced
 code block or a blockquote are quoted content and are left alone. Commits

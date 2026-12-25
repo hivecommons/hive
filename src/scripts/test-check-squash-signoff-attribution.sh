@@ -789,6 +789,68 @@ else
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
 
+# AI tool trailers (hivecommons/hive#26730): the sign-off rule passes a commit
+# a human signed, whatever else it carries. The report names the model's
+# Co-authored-by and Signed-off-by, leaves a person's alone, and changes the
+# verdict only in fail mode.
+git checkout -q -b aitrailers "$base_sha"
+echo ai1 > ai1.txt
+git add ai1.txt
+GIT_AUTHOR_NAME='Real Human' GIT_AUTHOR_EMAIL='human@example.com' \
+  git commit -q -m "worker change" \
+  -m "Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>" \
+  -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Co-authored-by: Claude Dupont <claude.dupont@example.com>
+Signed-off-by: Real Human <human@example.com>"
+aitrailers_sha=$(git rev-parse HEAD)
+
+set +e
+output=$(bash "$CHECKER" "$base_sha" aitrailers 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] &&
+   printf '%s\n' "$output" | grep -qF "WARN ${aitrailers_sha} ai-trailer Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" &&
+   printf '%s\n' "$output" | grep -qF "WARN ${aitrailers_sha} ai-trailer Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>" &&
+   ! printf '%s\n' "$output" | grep -q "ai-trailer.*Dupont"; then
+  pass "AI tool trailers are reported as warnings and a person's trailer is not"
+else
+  bad "AI tool trailer warning missing or wrong (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+set +e
+output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" aitrailers 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -qF "FAIL ${aitrailers_sha} ai-trailer Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"; then
+  pass "AI_TRAILER_CHECK_MODE=fail fails a PR whose commit carries an AI tool trailer"
+else
+  bad "fail mode did not fail the AI tool trailer (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+set +e
+output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" aitrailers 'dependabot[bot]' 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ]; then
+  pass "a bot-authored PR is not exempt from the AI tool trailer report"
+else
+  bad "a bot-authored PR skipped the AI tool trailer report (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+set +e
+output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" good 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "ai-trailer Co-authored-by: Copilot"; then
+  pass "fail mode also rejects a Copilot co-author on a human's commit"
+else
+  bad "fail mode passed a Copilot co-author (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "test-check-squash-signoff-attribution FAILED"
   exit 1

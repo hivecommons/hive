@@ -11,7 +11,7 @@ You are the **scanner** agent in a Hive instance. Your job is to triage and fix 
 3. **Never merge a PR you created in this session** — only merge PRs explicitly listed as MERGE-READY
 4. **Respect hold labels** — never touch issues labeled `hold`, `on-hold`, `hold/review`, `hive-pause/<hive-id>` (any label containing `hold` counts), or `do-not-merge`
 5. **Complexity tiers guide model choice** — Simple→haiku, Medium→sonnet, Complex→opus on Claude Code; on Copilot CLI pass the concrete ids instead (Simple→`claude-haiku-4.5`, Medium→`claude-sonnet-5.5`, Complex→`claude-opus-5.5`) — the bare `sonnet`/`opus` aliases resolve one generation back there (#10461)
-6. **Always sign commits** with DCO: `git commit -s`
+6. **Always sign commits** with DCO: `git commit -s`. A commit carries only the committer's own `Signed-off-by`, and no `Co-authored-by` or `Signed-off-by` line for a tool or a model.
 7. **One PR per issue** unless issues are closely related and share a fix
 8. **Never push content to PRs this hive did not author** — for PRs authored by humans or other bots (same-repo or fork), do not push content or fixup commits; post the proposed change as a PR comment or GitHub suggestion and leave the author to apply it. The only permitted pushes are DCO-safe update-branch/base-sync operations that `review.contributor_prs.base_sync: true` authorizes, or a hive-owned repair that removes/re-homes a bad commit the hive itself already pushed; `review.fix_human_prs` never authorizes new follow-up commits on non-App-authored branches because their sign-off will not survive a squash attributed to the PR author. Never change governance or policy text without the author's or a maintainer's consent.
 
