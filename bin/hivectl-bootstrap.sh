@@ -88,8 +88,44 @@ checkout_branch_channel() {
   printf '%s\n' "$channel"
 }
 
+# hivectl_commit_matches_checkout succeeds when a hivectl built from this commit
+# has every hivectl source change in the checkout.
+hivectl_commit_matches_checkout() {
+  git -C "$ROOT" merge-base --is-ancestor "$1" HEAD 2>/dev/null &&
+    [[ -z "$(git -C "$ROOT" log --oneline "$1..HEAD" -- "${HIVECTL_SOURCE_PATHSPEC[@]}")" ]]
+}
+
+# image_is_skewed succeeds only when a local image is known to be built from a
+# commit that does not match the checkout. An image without a revision label is
+# not judged here; verify_hivectl_checkout_skew still checks its binary.
+image_is_skewed() {
+  local revision
+  revision="$(HIVECTL_BOOTSTRAP_IMAGE="$1" current_image_revision)" || return 1
+  git -C "$ROOT" rev-parse --verify HEAD >/dev/null 2>&1 || return 1
+  ! hivectl_commit_matches_checkout "$revision"
+}
+
+# matching_channel_image prints the image of the branch channel when it fits the
+# checkout. A channel tag moves, so a copy on this machine that does not fit is
+# pulled again. Other branches have no channel of their own.
+matching_channel_image() {
+  local image
+  case "$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)" in
+    v4 | v5 | v6) ;;
+    *) return 1 ;;
+  esac
+  image="${HIVECTL_BOOTSTRAP_REPOSITORY}:$(checkout_branch_channel)"
+  image_probe_succeeds "$image" || return 1
+  if image_is_skewed "$image"; then
+    note "hivectl bootstrap: pulling ${image} again, the copy on this machine does not match this checkout"
+    podman pull "$image" >/dev/null || return 1
+    ! image_is_skewed "$image" || return 1
+  fi
+  printf '%s\n' "$image"
+}
+
 resolve_bootstrap_image() {
-  local tag image channel
+  local tag image channel channel_image
   if [[ -n "$HIVECTL_BOOTSTRAP_IMAGE_OVERRIDE" ]]; then
     printf '%s\n' "$HIVECTL_BOOTSTRAP_IMAGE_OVERRIDE"
     return 0
@@ -98,6 +134,11 @@ resolve_bootstrap_image() {
   if tag="$(checkout_release_tag)"; then
     image="${HIVECTL_BOOTSTRAP_REPOSITORY}:${tag}"
     if image_probe_succeeds "$image"; then
+      if image_is_skewed "$image" && channel_image="$(matching_channel_image)"; then
+        note "hivectl bootstrap: this checkout has newer hivectl code than ${tag}; using ${channel_image}"
+        printf '%s\n' "$channel_image"
+        return 0
+      fi
       note "hivectl bootstrap: using release image ${image} for checkout tag ${tag}"
       printf '%s\n' "$image"
       return 0
@@ -199,7 +240,7 @@ checkout_revision_label() {
 
 refuse_skewed_hivectl() {
   local version_output="$1" binary_commit="$2"
-  local checkout_version checkout_revision image_clause
+  local checkout_version checkout_revision image_clause release_tag
   checkout_version="$(checkout_version_label)"
   checkout_revision="$(checkout_revision_label)"
   if [[ -n "$HIVECTL_BOOTSTRAP_IMAGE_OVERRIDE" ]]; then
@@ -211,6 +252,9 @@ refuse_skewed_hivectl() {
   note "$version_output"
   note "Set HIVECTL_BOOTSTRAP_IMAGE=ghcr.io/hivecommons/hive:<matching-tag-or-channel> to choose a matching image, or HIVECTL=/path/to/hivectl to use an explicit binary override."
   note "If no image with these hivectl changes is published yet, build hivectl from this checkout and select it: go build -C ${ROOT}/src -o \"\${TMPDIR:-/tmp}/hivectl-checkout\" ./cmd/hivectl && HIVECTL=\"\${TMPDIR:-/tmp}/hivectl-checkout\" <command>"
+  if release_tag="$(checkout_release_tag)"; then
+    note "Or wait for the image (usually published within half an hour of a merge) and run this again, or use the latest release now: git checkout ${release_tag}"
+  fi
   exit "$HIVECTL_SKEW_EXIT"
 }
 
@@ -230,8 +274,7 @@ verify_hivectl_checkout_skew() {
   fi
   [[ -n "$binary_commit" ]] || return 0
 
-  if git -C "$ROOT" merge-base --is-ancestor "$binary_commit" HEAD 2>/dev/null &&
-    [[ -z "$(git -C "$ROOT" log --oneline "${binary_commit}..HEAD" -- "${HIVECTL_SOURCE_PATHSPEC[@]}")" ]]; then
+  if hivectl_commit_matches_checkout "$binary_commit"; then
     return 0
   fi
 

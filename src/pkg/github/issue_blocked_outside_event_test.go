@@ -250,7 +250,9 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 // remembered reason: blockedReasonFor reads the owner-action memory first, so
 // a stale owner reason left behind would hide the outside event the issue now
 // waits on (the migration path of hivecommons/hive#26504), and an artifact
-// marker clears both.
+// marker clears both. A blocker remembered from an older blocked-on marker is
+// dropped too: it outranks both reasons, so the row would keep naming it, and
+// the block would lift once it closed (hivecommons/hive#26816).
 func TestReconcileBlockedIssuesMarkerKindTransitionForgetsOtherKind(t *testing.T) {
 	comments := map[string][]string{
 		// Owner-action first, outside-event newest.
@@ -280,6 +282,8 @@ func TestReconcileBlockedIssuesMarkerKindTransitionForgetsOtherKind(t *testing.T
 			_ = json.NewEncoder(w).Encode(out)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/timeline"):
 			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "GET" && r.URL.Path == "/repos/other/actions/pulls/697":
+			_, _ = io.WriteString(w, `{"number":697,"state":"closed","merged":true}`)
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
@@ -295,14 +299,26 @@ func TestReconcileBlockedIssuesMarkerKindTransitionForgetsOtherKind(t *testing.T
 	c.rememberBlockedOwner("o/r", 94, "a maintainer to decide the release cadence")
 	c.rememberBlockedOutside("o/r", 95, "an upstream CLI release")
 	c.rememberBlockedOutside("o/r", 96, "an upstream CLI release")
+	for _, n := range []int{94, 95, 96} {
+		noteBlockedOnSeen("o/r", n, "other/actions", 697)
+		t.Cleanup(func() { forgetBlockedOnSeen("o/r", n) })
+	}
+	// The enumeration built the rows' reason from that remembered blocker,
+	// which has merged since.
+	staleReason := c.blockedReasonFor("o/r", 95, "")
+	if staleReason != "blocked on other/actions#697" {
+		t.Fatalf("row reason before the sweep = %q", staleReason)
+	}
 	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
 		"o/r": {Issues: []RepoWorkIssue{
-			{Repo: "o/r", Number: 94, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"},
-			{Repo: "o/r", Number: 95, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"},
-			{Repo: "o/r", Number: 96, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"},
+			{Repo: "o/r", Number: 94, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: staleReason},
+			{Repo: "o/r", Number: 95, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: staleReason},
+			{Repo: "o/r", Number: 96, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: staleReason},
 		}},
 	}}
-	_ = ReconcileBlockedIssues(context.Background(), c, result, nil)
+	if res := ReconcileBlockedIssues(context.Background(), c, result, nil); res.Unblocked != 0 || res.Errors != 0 {
+		t.Errorf("result = %+v, want nothing lifted: no newest marker names the merged blocker", res)
+	}
 
 	if got, want := c.blockedReasonFor("o/r", 94, ""), "blocked outside-event: the first outside usage report"; got != want {
 		t.Errorf("owner→outside reason = %q, want %q", got, want)
@@ -318,5 +334,8 @@ func TestReconcileBlockedIssuesMarkerKindTransitionForgetsOtherKind(t *testing.T
 	}
 	if _, ok := c.blockedOutsideReasons.Load(blockedOwnerKey("o/r", 96)); ok {
 		t.Errorf("outside→artifact kept the stale outside-event reason")
+	}
+	if got := c.blockedReasonFor("o/r", 96, ""); got != "blocked" {
+		t.Errorf("outside→artifact reason = %q, want the bare label", got)
 	}
 }

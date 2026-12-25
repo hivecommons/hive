@@ -42,9 +42,7 @@ func reviewerRotationServer(t *testing.T, secondRepos []string, heads ...ghpkg.P
 	path := filepath.Join(t.TempDir(), rotationStateFileName)
 	rotationStatePathOverride.Store(&path)
 	t.Cleanup(func() { rotationStatePathOverride.Store(old) })
-	origDispatch := review.ReviewDispatchStatePath
-	review.ReviewDispatchStatePath = filepath.Join(t.TempDir(), "review-dispatch-state.json")
-	t.Cleanup(func() { review.ReviewDispatchStatePath = origDispatch })
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(t.TempDir(), "review-dispatch-state.json")))
 	s := reviewerLaneAdmissionTestServer(t)
 	cfg := s.deps.Config
 	cfg.Hub.ClankerAgentGrants = append(cfg.Hub.ClankerAgentGrants,

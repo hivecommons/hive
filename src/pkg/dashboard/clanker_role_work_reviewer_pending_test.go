@@ -24,9 +24,7 @@ const reviewerLanePendingMinutes = 4
 func seedReviewerLanePendingDispatch(t *testing.T, number int, head string) {
 	t.Helper()
 	statePath := filepath.Join(t.TempDir(), "review-dispatch-state.json")
-	orig := review.ReviewDispatchStatePath
-	t.Cleanup(func() { review.ReviewDispatchStatePath = orig })
-	review.ReviewDispatchStatePath = statePath
+	t.Cleanup(review.SetDispatchStatePathForTest(statePath))
 	now := time.Now().UTC()
 	if err := review.WriteDispatchState(statePath, review.DispatchState{
 		GeneratedAt: now,

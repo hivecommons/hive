@@ -22,6 +22,7 @@ import (
 	"context"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -74,9 +75,21 @@ func newHubRequestMetrics(m metric.Meter) hubRequestMetrics {
 	return hubRequestMetrics{duration: duration, requests: requests}
 }
 
-var globalHubRequestMetrics = sync.OnceValue(func() hubRequestMetrics {
+var defaultHubRequestMetrics = sync.OnceValue(func() hubRequestMetrics {
 	return newHubRequestMetrics(otel.Meter(hubInstrumentationScope))
 })
+
+// testHubRequestMetrics, when set, replaces the default instruments. It is
+// atomic because tests swap it while httptest server goroutines left over
+// from earlier tests may still be recording.
+var testHubRequestMetrics atomic.Pointer[hubRequestMetrics]
+
+func globalHubRequestMetrics() hubRequestMetrics {
+	if m := testHubRequestMetrics.Load(); m != nil {
+		return *m
+	}
+	return defaultHubRequestMetrics()
+}
 
 // hubStatusRecorder captures the status a handler answered.
 type hubStatusRecorder struct {
