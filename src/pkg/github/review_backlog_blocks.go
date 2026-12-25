@@ -313,8 +313,13 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 				// check would say (hivecommons/hive#23071), unless a
 				// person's recorded decision names the item
 				// (hivecommons/hive#23655).
-				closed, kept, actErr = c.reviewBacklogCloseReportedFixed(ctx, sink, repo, rec, heads[prKey], logger)
-				if actErr == nil && !closed && kept == nil {
+				// The item stays open while another finding filed in it is
+				// unresolved.
+				pending := reviewBacklogSharedItemPending(ledger.Fingerprints[repo], fp, rec, heads[prKey])
+				if !pending {
+					closed, kept, actErr = c.reviewBacklogCloseReportedFixed(ctx, sink, repo, rec, heads[prKey], logger)
+				}
+				if !pending && actErr == nil && !closed && kept == nil {
 					closed, kept, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, bases[prKey], logger)
 				}
 				if actErr == nil && closed {
@@ -356,7 +361,9 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 							rec.FixedAtHead, rec.FixedNote = "", ""
 							var closed bool
 							var kept *reviewBacklogOwnerDecision
-							closed, kept, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, yBase, logger)
+							if !reviewBacklogSharedItemPending(ledger.Fingerprints[repo], fp, rec, "") {
+								closed, kept, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, yBase, logger)
+							}
 							if actErr == nil && closed {
 								rec.BlockState = reviewBacklogBlockClosed
 								res.Closed++

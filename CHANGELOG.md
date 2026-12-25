@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.414.4)
+
+### Fixed
+
+- review: guard the verdicts and dispatch-state path test seams against background readers, fixing a shuffled `-race` dashboard suite failure (#26892)
+
 ## 2026-12-25 (v6.414.3)
 
 ### Fixed
