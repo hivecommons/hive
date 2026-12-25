@@ -74,20 +74,16 @@ func (f *blockedOnForge) all() []string {
 	return slices.Clone(f.writes)
 }
 
-// blockedOnServer is an issue-finding server whose GitHub writes go to a
-// recording forge. Each setup runs before UpdateStatus, which can start the stall-fallback sweep
-// on its own goroutine: a test that changes the config afterwards races that
-// sweep's reads (hivecommons/hive#27036).
-func blockedOnServer(t *testing.T, setup ...func(*Server)) (*Server, *blockedOnForge, StageTrackerItem) {
+func blockedOnServer(t *testing.T) (*Server, *blockedOnForge, StageTrackerItem) {
 	t.Helper()
 	s, _, it := issueFindingServer(t, &stallFallbackGH{})
 	forge := &blockedOnForge{}
 	ts := httptest.NewServer(forge)
 	t.Cleanup(ts.Close)
 	s.deps.GHClient = ghpkg.NewClientForTest(ts.URL, "myorg", []string{"repo1"}, covBLogger())
-	for _, f := range setup {
-		f(s)
-	}
+	// The status update would start background sweeps that read the config while
+	// a test changes it next.
+	hiveReworkSkipSweeps(s)
 	s.UpdateStatus(statusWith(it.Repo, map[string]any{"number": float64(it.Number), "title": "x"}))
 	return s, forge, it
 }
@@ -359,9 +355,8 @@ func TestABlockerChainTooLongToWalkCountsAsACycle(t *testing.T) {
 // Nothing is written while the repository's writes are paused, and the
 // report is not booked as waiting: the owner is asked as for any other report.
 func TestALaneBlockedReportIsNotParkedWhileWritesArePaused(t *testing.T) {
-	s, forge, it := blockedOnServer(t, func(s *Server) {
-		s.deps.Config.Project.PausedRepos = []config.RepoPause{{Repo: "myorg/repo1", Reason: "release freeze"}}
-	})
+	s, forge, it := blockedOnServer(t)
+	s.deps.Config.Project.PausedRepos = []config.RepoPause{{Repo: "myorg/repo1", Reason: "release freeze"}}
 	s.recordLaneIssueOutcome(it.Repo, blockedOnReport, "bob#1")
 	if writes := forge.all(); len(writes) != 0 {
 		t.Fatalf("writes = %v, want none while writes are paused", writes)
