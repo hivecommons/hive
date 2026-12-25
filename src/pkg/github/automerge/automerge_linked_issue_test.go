@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -33,6 +34,22 @@ type linkedIssue struct {
 	labels  []string
 	pr      bool
 	status  int
+	// crossPRs are pull requests the issue's timeline cross-references and
+	// the front serves live: another taker of the issue
+	// (hgithub.FiledForHelpTakenBy, hivecommons/hive#26992).
+	crossPRs []linkedIssueCrossPR
+	// timelineStatus non-zero fails the issue's timeline read.
+	timelineStatus int
+}
+
+// linkedIssueCrossPR is one pull request the issue timeline cross-references.
+type linkedIssueCrossPR struct {
+	number int
+	state  string // default "open"
+	draft  bool
+	merged bool
+	author string
+	body   string
 }
 
 // linkedIssueFront fronts a lane fixture: it rewrites PR 7's body (when
@@ -197,6 +214,60 @@ func newLinkedIssueFront(t *testing.T, backend string, f *linkedIssueFront) *htt
 		}
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/") {
 			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/repos/"), "/")
+			// The issue timeline (FiledForHelpTakenBy's taker read) and the
+			// pull requests it cross-references, served from the same rows.
+			if len(parts) == 5 && parts[2] == "issues" && parts[4] == "timeline" {
+				key := parts[0] + "/" + parts[1] + "#" + parts[3]
+				f.mu.Lock()
+				issue, ok := f.issues[key]
+				f.mu.Unlock()
+				if ok && issue.timelineStatus != 0 {
+					w.WriteHeader(issue.timelineStatus)
+					json.NewEncoder(w).Encode(map[string]string{"message": "timeline read error"})
+					return
+				}
+				events := []any{}
+				if ok {
+					for _, pr := range issue.crossPRs {
+						events = append(events, map[string]any{"event": "cross-referenced", "source": map[string]any{
+							"issue": map[string]any{"number": pr.number, "pull_request": map[string]any{"url": "https://api.example/pr"},
+								"repository": map[string]string{"full_name": parts[0] + "/" + parts[1]}}}})
+					}
+				}
+				json.NewEncoder(w).Encode(events)
+				return
+			}
+			if len(parts) == 4 && parts[2] == "pulls" {
+				n, _ := strconv.Atoi(parts[3])
+				// Match a cross-referenced pull request only in the
+				// repository it was cross-referenced from, so a competitor
+				// numbered like the gated PR (acme/widget#7) does not
+				// hijack the gated PR's own read.
+				repo := parts[0] + "/" + parts[1]
+				f.mu.Lock()
+				var match *linkedIssueCrossPR
+				for key, issue := range f.issues {
+					if keyRepo, _, ok := strings.Cut(key, "#"); !ok || keyRepo != repo {
+						continue
+					}
+					for i, pr := range issue.crossPRs {
+						if pr.number == n {
+							match = &issue.crossPRs[i]
+						}
+					}
+				}
+				f.mu.Unlock()
+				if match != nil {
+					state := match.state
+					if state == "" {
+						state = "open"
+					}
+					out := map[string]any{"number": n, "state": state, "draft": match.draft, "merged": match.merged,
+						"user": map[string]string{"login": match.author}, "body": match.body}
+					json.NewEncoder(w).Encode(out)
+					return
+				}
+			}
 			if len(parts) == 4 && parts[2] == "issues" {
 				key := parts[0] + "/" + parts[1] + "#" + parts[3]
 				f.mu.Lock()
@@ -398,7 +469,9 @@ func TestFiledForHelpParksOnlyTheFilingAgentsPR(t *testing.T) {
 	merges := 0
 	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
 	defer api.Close()
-	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: marker})
+	// A person's claim on the issue: someone else took it, so the park has
+	// somebody to hold the PR for (hivecommons/hive#26992).
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: marker, labels: []string{"hive/claimed-by-human"}})
 	defer srv.Close()
 	front.setBody("Closes #42\n\n-- hive: agent=scanner")
 	c := newAutoMergeSweepClient(srv.URL)
@@ -421,6 +494,147 @@ func TestFiledForHelpParksOnlyTheFilingAgentsPR(t *testing.T) {
 	front.set("acme/widget#42", linkedIssue{state: "open"})
 	if reason, err := sweep(); err != nil || reason != "" || merges != 1 {
 		t.Fatalf("marker removed: reason=%q err=%v merges=%d", reason, err, merges)
+	}
+}
+
+// hivecommons/hive#26992: the filer's own PR used to wait at 085 for the
+// owner even when nobody else had ever taken the issue — no claim, no other
+// pull request. With no taker the park holds the PR for nobody, so the
+// sweep releases it on its own and the PR proceeds to merge.
+func TestFiledForHelpUntakenIssueReleasesTheFilersPR(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner")})
+	defer srv.Close()
+	front.setBody("Closes #42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || reason != "" || merges != 1 {
+		t.Fatalf("untaken marked issue: reason=%q err=%v merges=%d; want the filer's PR released and merged", reason, err, merges)
+	}
+	// A competing pull request by another author puts the park back: the
+	// issue now has a taker the PR would merge over.
+	front.set("acme/widget#42", linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"),
+		crossPRs: []linkedIssueCrossPR{{number: 9, state: "open", author: "bob"}}})
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || merges != 1 || reason != "filed-for-help:acme/widget#42:scanner" {
+		t.Fatalf("competing pull request: reason=%q err=%v merges=%d; want the filer's PR parked again", reason, err, merges)
+	}
+}
+
+// hivecommons/hive#27005: a timeline that cannot be read may hide a competing
+// open pull request, so neither merge gate may read it as untaken. Both
+// refuse the merge for this tick, and the next readable tick decides.
+func TestFiledForHelpUnreadableTimelineNeverMerges(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	marked := linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"),
+		crossPRs:       []linkedIssueCrossPR{{number: 9, author: "bob"}},
+		timelineStatus: http.StatusInternalServerError}
+	front, srv := newLinkedIssueFrontFor(t, api.URL, marked)
+	defer srv.Close()
+	front.setBody("Closes #42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err == nil || reason != linkedIssueReasonCheck || merges != 0 {
+		t.Fatalf("sweep: reason=%q err=%v merges=%d; want %q, an error and no merge", reason, err, merges, linkedIssueReasonCheck)
+	}
+	pr := &gh.PullRequest{Number: gh.Ptr(7), User: &gh.User{Login: gh.Ptr(testHiveAppBotLogin)}, Body: gh.Ptr("Closes #42\n\n-- hive: agent=scanner")}
+	if reason, err := c.filedForHelpGate(ctx, "acme", "widget", pr); err == nil || reason != linkedIssueReasonCheck {
+		t.Fatalf("filedForHelpGate: reason=%q err=%v; want %q and an error", reason, err, linkedIssueReasonCheck)
+	}
+	if reason, err := c.linkedIssueGate(ctx, "acme", "widget", pr); err == nil || reason != linkedIssueReasonCheck {
+		t.Fatalf("linkedIssueGate: reason=%q err=%v; want %q and an error", reason, err, linkedIssueReasonCheck)
+	}
+	marked.timelineStatus = 0
+	front.set("acme/widget#42", marked)
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || reason != "filed-for-help:acme/widget#42:scanner" || merges != 0 {
+		t.Fatalf("readable again: reason=%q err=%v merges=%d; want the park for the competing PR", reason, err, merges)
+	}
+}
+
+// hivecommons/hive#27005: the PR names two issues its agent filed for help —
+// closes the first, only references the second — and a person has claimed the
+// second. The gate used to check only the first marked target: untaken, it
+// released the PR, and the referenced issue's claim was no other gate's
+// business (the linked-issue gate reads the marker only on issues the PR
+// closes), so the filer's PR merged over her claim. Every marked target must
+// be untaken before the gate stands down.
+func TestFiledForHelpGateChecksEveryMarkedTarget(t *testing.T) {
+	var merged []int
+	api := newAutoMergeSweepAPI(t, hgithub.AutoMergeQueuedLabel, []sweepPR{{
+		number:          7,
+		author:          testHiveAppBotLogin,
+		queuedBy:        "bob",
+		label:           true,
+		mergeableState:  "clean",
+		statusState:     "success",
+		checkStatus:     "completed",
+		checkConclusion: "success",
+	}}, &merged)
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner")})
+	defer srv.Close()
+	front.setBody("Closes #42\nRefs #43\n\n-- hive: agent=scanner")
+	front.set("acme/widget#43", linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"), labels: []string{"hive/claimed-by-human"}})
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	// #42 is untaken but #43 is taken by a person: releasing on #42 alone
+	// would merge the PR over her claim, so the park moves to #43.
+	if _, reason, err := c.trySweepQueuedPR(ctx, "widget", "acme", "widget", 7, hgithub.AutoMergeQueuedLabel); err != nil || reason != "filed-for-help:acme/widget#43:scanner" || len(merged) != 0 {
+		t.Fatalf("contested later target: reason=%q err=%v merges=%v; want the filer's PR parked on #43", reason, err, merged)
+	}
+	// With nobody on #43 either, every marked target is untaken and the PR
+	// is released and merged.
+	front.set("acme/widget#43", linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner")})
+	if _, reason, err := c.trySweepQueuedPR(ctx, "widget", "acme", "widget", 7, hgithub.AutoMergeQueuedLabel); err != nil || reason != "" || len(merged) != 1 {
+		t.Fatalf("every target untaken: reason=%q err=%v merges=%v; want the filer's PR released and merged", reason, err, merged)
+	}
+}
+
+// hivecommons/hive#27005: a hold or blocked label on a marked target stops
+// the merge on the untaken path too. The gate resolves targets the
+// linked-issue gate never reads — here a plain mention, which no closing or
+// reference keyword names — so without this check the untaken release would
+// merge the filer's PR over the hold the owner put on the issue.
+func TestFiledForHelpUntakenTargetHoldStillParks(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"), labels: []string{"hold"}})
+	defer srv.Close()
+	front.setBody("#42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || reason != "linked-issue:hold:#42:hold" || merges != 0 {
+		t.Fatalf("held untaken target: reason=%q err=%v merges=%d; want the hold to park the filer's PR", reason, err, merges)
+	}
+	// The hold gone, nobody has taken the issue and the PR is released.
+	front.set("acme/widget#42", linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner")})
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || reason != "" || merges != 1 {
+		t.Fatalf("hold removed: reason=%q err=%v merges=%d; want the filer's PR released and merged", reason, err, merges)
+	}
+}
+
+// hivecommons/hive#27005: the gated pull request is skipped only in its own
+// repository. A marked issue in another repository can carry a competing
+// pull request with the same number as the gated one; skipping it by number
+// alone would read a taken issue as untaken and release the filer's PR over
+// the taker.
+func TestFiledForHelpCrossRepoTargetSameNumberedTakerParks(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner")})
+	defer srv.Close()
+	front.setBody("Refs acme/other#9\n\n-- hive: agent=scanner")
+	front.set("acme/other#9", linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"),
+		crossPRs: []linkedIssueCrossPR{{number: 7, state: "open", author: "bob"}}})
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || reason != "filed-for-help:acme/other#9:scanner" || merges != 0 {
+		t.Fatalf("same-numbered cross-repo taker: reason=%q err=%v merges=%d; want the filer's PR parked on the taken target", reason, err, merges)
 	}
 }
 
@@ -461,10 +675,13 @@ func TestFiledForHelpReleaseLetsTheFilersPRMerge(t *testing.T) {
 // dashboard's Approve, `/hive decision approve`) lifts the filed-for-help
 // park for that PR (hivecommons/hive#27010): the row leaves 085 and the
 // review starts, instead of waiting for someone to remove the marker from
-// the issue by hand. An approve on another head lifts nothing, and a hold
-// on the marked issue is never lifted by a decision — including on a
-// target the linked-issue gate never reads, one the PR names only by a
-// plain mention rather than a closing keyword.
+// the issue by hand. The park only stands while someone else has taken the
+// issue (hivecommons/hive#26992), so these cases claim the issue first: an
+// untaken marker releases the PR with no decision at all. An approve on
+// another head lifts nothing, and a hold on the marked issue is never
+// lifted by a decision — including on a target the linked-issue gate never
+// reads, one the PR names only by a plain mention rather than a closing
+// keyword.
 func TestFiledForHelpParkReleasedByDecisionOnPR(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -483,7 +700,10 @@ func TestFiledForHelpParkReleasedByDecisionOnPR(t *testing.T) {
 			merges := 0
 			api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
 			defer api.Close()
-			front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"), labels: tc.labels})
+			// A person's claim takes the issue, so the park has someone to
+			// hold the PR for and only a decision on the PR lifts it.
+			labels := append([]string{"hive/claimed-by-human"}, tc.labels...)
+			front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"), labels: labels})
 			defer srv.Close()
 			if tc.body == "" {
 				tc.body = "Closes #42\n\n-- hive: agent=scanner"
