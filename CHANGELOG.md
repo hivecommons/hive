@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.413.8)
+
+### Fixed
+
+- A review finding that is already open under other words is added to that issue again instead of being filed a second time: the hive now checks every open finding of the same perspective, not only the oldest one, so two contributors are not given the same fix (#26831).
+
 ## 2026-12-25 (v6.413.7)
 
 ### Fixed
