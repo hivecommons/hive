@@ -24,13 +24,11 @@ func reviewPipelineTestServer(t *testing.T, dir string) *Server {
 	t.Helper()
 	s := reviewQueueTestServer(t, filepath.Join(dir, "review-verdicts.json"))
 
-	origDispatch, origLegacy, origLinks := review.ReviewDispatchStatePath, review.LegacyReviewDispatchStatePath, ghpkg.ReviewLinksPath
-	review.ReviewDispatchStatePath = filepath.Join(dir, "review-dispatch-state.json")
-	review.LegacyReviewDispatchStatePath = filepath.Join(dir, "legacy-review-dispatch-state.json")
+	origLinks := ghpkg.ReviewLinksPath
 	ghpkg.ReviewLinksPath = filepath.Join(dir, "review-links.json")
-	t.Cleanup(func() {
-		review.ReviewDispatchStatePath, review.LegacyReviewDispatchStatePath, ghpkg.ReviewLinksPath = origDispatch, origLegacy, origLinks
-	})
+	t.Cleanup(func() { ghpkg.ReviewLinksPath = origLinks })
+	t.Cleanup(review.SetLegacyDispatchStatePathForTest(filepath.Join(dir, "legacy-review-dispatch-state.json")))
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(dir, "review-dispatch-state.json")))
 	return s
 }
 

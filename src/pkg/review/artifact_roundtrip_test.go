@@ -75,9 +75,7 @@ func TestCollectAndWriteCollectError(t *testing.T) {
 }
 
 func TestWriteArtifactDefaultsPath(t *testing.T) {
-	orig := ReviewVerdictsPath
-	ReviewVerdictsPath = filepath.Join(t.TempDir(), "verdicts", ReviewVerdictsFile)
-	defer func() { ReviewVerdictsPath = orig }()
+	defer SetVerdictsPathForTest(filepath.Join(t.TempDir(), "verdicts", ReviewVerdictsFile))()
 
 	if err := WriteArtifact("", Artifact{}); err != nil {
 		t.Fatalf("WriteArtifact with default path: %v", err)
