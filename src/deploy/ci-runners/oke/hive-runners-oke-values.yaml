@@ -42,7 +42,7 @@ template:
         value: /mnt/toolcache/hostedtoolcache
       - name: ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE
         value: /mnt/toolcache/actions-archive
-      image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-bake-3
+      image: ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3
       name: runner
       resources:
         limits:
@@ -104,7 +104,7 @@ template:
       - -c
       - cp -r /runnertmp/. /home/runner/ && mv /home/runner/externalstmp /home/runner/externals
         && mkdir -p /home/runner/_work
-      image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-bake-3
+      image: ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3
       name: stage-runner
       volumeMounts:
       - mountPath: /home/runner
@@ -161,7 +161,7 @@ template:
         value: 1.26.6
       - name: NODE_VERSION
         value: 22.23.3
-      image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-bake-3
+      image: ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3
       name: warm-toolcache
       resources:
         limits:
