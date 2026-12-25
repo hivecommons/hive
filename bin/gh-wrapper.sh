@@ -1672,7 +1672,7 @@ _blocker_kind() {
     echo "capability:secret"; return 0
   fi
   if [[ "$body" =~ $cannot\ (push|write|commit)[^.]{0,60}(repository|repo) ]] \
-     || [[ "$body" =~ (no|lacks?|missing|without)\ (the\ )?\`?(contents|write|push)\`?(:\ ?write)?\ (permission|access) ]]; then
+     || [[ "$body" =~ (^|[^a-z0-9_-])(app|token|hive|bot|installation|integration)([^.a-z0-9_]|[^.a-z0-9_][^.]{0,58}[^.a-z0-9_])(no|lacks?|missing|without)\ (the\ )?\`?(contents|write|push)\`?(:\ ?write)?\ (permission|access) ]]; then
     echo "capability:repo-write"; return 0
   fi
   # Whole words only: "signal … clanker" and "Signed-off-by: Claude" are not a
