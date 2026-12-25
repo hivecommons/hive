@@ -3511,7 +3511,10 @@ the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
 through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
 attempt, so a restart does not reset it). The same switch lets it re-run the red
-runs on a head a worker released as `no_work_needed`.
+runs on a head a worker released as `no_work_needed`. Turn it on under
+**Settings → Features → Auto-merge → Re-run red optional CI runs**, or with
+`ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
+next pass, without a restart.
 
 This re-run never touches a `cancelled` run. The Actions API says who started a
 run, not who or what cancelled it: a person, a concurrency group and a job's own
