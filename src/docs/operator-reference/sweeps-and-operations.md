@@ -540,7 +540,10 @@ in repositories with auto-merge off:
   check is green on the base only because the base is not a fork, and the
   maintainer's run that turns it green proves one exact head, which a merge
   of the base would discard (projectbluefin/utah-packages#1258 was merged
-  over this way). Repositories
+  over this way). One exception: once GitHub's merge queue has rejected the PR
+  over failed checks, the base is merged into its head while no
+  `workflow_dispatch` run on that head has passed or is still going, so that
+  the maintainer's next run is on the current base. Repositories
   in `auto_merge.require_current_base` are left to the front of the
   automerge merge train.
 - It never updates a dependency bot's branch (a `renovate/*` head or a
