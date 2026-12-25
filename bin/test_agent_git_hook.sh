@@ -8,6 +8,11 @@
 # Every case runs real git in a scratch repository with the environment a
 # launch path exports, so what is asserted is what a worker's commit and push
 # do, not what the scripts print.
+#
+# Two settings are covered. By default only a Signed-off-by naming a tool or a
+# model is removed or refused, and an agent Co-authored-by or Assisted-by
+# passes untouched (CONTRIBUTING.md welcomes it). With
+# HIVE_AGENT_STRIP_AI_COAUTHORS=true those are treated like the sign-off.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,7 +32,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 # A private git world: no system or user config, no inherited GIT_* state.
 while IFS= read -r name; do unset "$name"; done < <(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p')
-unset HIVE_AGENT_AI_ATTRIBUTION_FILTER XDG_STATE_HOME
+unset HIVE_AGENT_AI_ATTRIBUTION_FILTER HIVE_AGENT_STRIP_AI_COAUTHORS XDG_STATE_HOME
 export HOME="${WORK}/home"
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL="${HOME}/gitconfig"
@@ -41,6 +46,8 @@ OWN="Signed-off-by: octo <123+octo@users.noreply.github.com>"
 HUMAN="Co-authored-by: dana <4+dana@users.noreply.github.com>"
 TOOL_COAUTHOR="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 TOOL_SIGNOFF="Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>"
+TOOL_ASSISTED="Assisted-by: Claude Code"
+TOOL_FOOTER="🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 
 # shellcheck source=bin/lib/ai-trailers.sh
 source "${LIB}/ai-trailers.sh"
@@ -82,8 +89,24 @@ Sam Anthropic <sam@anthropic.com>
 octo <123+octo@users.noreply.github.com>
 claudette <7+claudette@users.noreply.github.com>
 EOF
-if ai_trailer_line_matches "> ${TOOL_COAUTHOR}"; then bad "a quoted trailer matched"; else ok "a quoted trailer is left alone"; fi
-if ai_trailer_line_matches "Generated with care by the release script"; then bad "a sentence matched as a footer"; else ok "a sentence starting with Generated with is not a footer"; fi
+if ai_trailer_line_matches "> ${TOOL_SIGNOFF}"; then bad "a quoted trailer matched"; else ok "a quoted trailer is left alone"; fi
+if ai_trailer_line_matches "Generated with care by the release script" attribution; then bad "a sentence matched as a footer"; else ok "a sentence starting with Generated with is not a footer"; fi
+
+echo "the two kinds of line"
+if ai_trailer_line_matches "$TOOL_SIGNOFF"; then ok "a model's Signed-off-by matches by default"; else bad "a model's Signed-off-by did not match"; fi
+for line in "$TOOL_COAUTHOR" "$TOOL_ASSISTED" "$TOOL_FOOTER"; do
+  if ai_trailer_line_matches "$line"; then bad "matched by default: $line"; else ok "welcome by default: $line"; fi
+  if HIVE_AGENT_STRIP_AI_COAUTHORS=true ai_trailer_line_matches "$line"; then ok "matched with HIVE_AGENT_STRIP_AI_COAUTHORS=true: $line"; else bad "not matched with the setting on: $line"; fi
+  if ai_trailer_line_matches "$line" attribution; then ok "reported as attribution: $line"; else bad "not reported as attribution: $line"; fi
+done
+for value in false 0 off no "" maybe; do
+  if HIVE_AGENT_STRIP_AI_COAUTHORS="$value" ai_trailer_line_matches "$TOOL_COAUTHOR"; then bad "HIVE_AGENT_STRIP_AI_COAUTHORS='${value}' turned the co-author rule on"; else ok "HIVE_AGENT_STRIP_AI_COAUTHORS='${value}' leaves co-authors alone"; fi
+done
+if (HIVE_AGENT_STRIP_AI_COAUTHORS=YES; strip_ai_coauthors_enabled) && ! strip_ai_coauthors_enabled; then
+  ok "strip_ai_coauthors_enabled follows the same setting, off by default"
+else
+  bad "strip_ai_coauthors_enabled disagrees with the setting"
+fi
 
 # new_repo <name>: a scratch repository with one base commit, made without hooks.
 new_repo() {
@@ -131,18 +154,45 @@ fi
 if agent_git_hooks_env "${LIB}/no-such-hook.sh" >/dev/null 2>&1; then bad "accepted a missing hook script"; else ok "refuses a missing hook script"; fi
 
 echo "commit-msg"
-repo="$(new_repo strip)"
-out="$(worker "$repo" commit --allow-empty -s -m "fix: a
+credited="fix: a
 
 Why.
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+${TOOL_FOOTER}
 
 ${TOOL_SIGNOFF}
 
 ${TOOL_COAUTHOR}
-Co-Authored-By: Claude Code
-${HUMAN}" 2>&1)"
+${TOOL_ASSISTED}
+Signed-off-by: Claude Code
+${HUMAN}"
+
+repo="$(new_repo default)"
+out="$(worker "$repo" commit --allow-empty -s -m "$credited" 2>&1)"
+want="fix: a
+
+Why.
+
+${TOOL_FOOTER}
+
+${TOOL_COAUTHOR}
+${TOOL_ASSISTED}
+${HUMAN}
+${OWN}"
+if [[ "$(message "$repo")" == "$want" ]]; then
+  ok "by default the model's sign-offs are removed and its co-author, Assisted-by and footer stay"
+else
+  bad "message after the hook (default):"
+  message "$repo" | sed 's/^/      | /'
+fi
+if grep -qF "removed from this commit message: ${TOOL_SIGNOFF}" <<<"$out" && ! grep -qF "removed from this commit message: ${TOOL_COAUTHOR}" <<<"$out"; then
+  ok "the hook says which line it removed"
+else
+  bad "removal notice wrong: $out"
+fi
+
+repo="$(new_repo strict)"
+HIVE_AGENT_STRIP_AI_COAUTHORS=true worker "$repo" commit -q --allow-empty -s -m "$credited" 2>/dev/null
 want="fix: a
 
 Why.
@@ -150,15 +200,21 @@ Why.
 ${HUMAN}
 ${OWN}"
 if [[ "$(message "$repo")" == "$want" ]]; then
-  ok "tool lines are removed; the human co-author and the committer's sign-off stay"
+  ok "with HIVE_AGENT_STRIP_AI_COAUTHORS=true every tool line is removed; the human co-author and the committer's sign-off stay"
 else
-  bad "message after the hook:"
+  bad "message after the hook (setting on):"
   message "$repo" | sed 's/^/      | /'
 fi
-if grep -qF "removed an AI tool line from this commit message: ${TOOL_COAUTHOR}" <<<"$out"; then
-  ok "the hook says which line it removed"
+
+repo="$(new_repo unsigned)"
+out="$(worker "$repo" commit --allow-empty -m "fix: only the model signed
+
+${TOOL_SIGNOFF}" 2>&1)"
+rc=$?
+if [[ "$rc" -eq 0 ]] && ! message "$repo" | grep -qi "signed-off-by" && grep -qF "now has no Signed-off-by" <<<"$out"; then
+  ok "a model's sign-off is never left standing in for the committer's: it is removed and the hook says a sign-off is owed"
 else
-  bad "no removal notice in: $out"
+  bad "only-sign-off case (rc=${rc}): $out"
 fi
 
 repo="$(new_repo human)"
@@ -178,7 +234,7 @@ fi
 repo="$(new_repo other-author)"
 theirs="fix: theirs
 
-${TOOL_COAUTHOR}
+${TOOL_SIGNOFF}
 Signed-off-by: dana <dana@example.com>"
 worker "$repo" commit -q --allow-empty --author "dana <dana@example.com>" -m "$theirs"
 if [[ "$(message "$repo")" == "$theirs" ]]; then
@@ -190,7 +246,7 @@ fi
 repo="$(new_repo existing-clone)"
 worker "$repo" commit -q --allow-empty -s -m "fix: c
 
-${TOOL_COAUTHOR}" 2>/dev/null
+${TOOL_SIGNOFF}" 2>/dev/null
 if [[ "$(message "$repo")" == "fix: c
 
 ${OWN}" ]]; then
@@ -202,9 +258,9 @@ fi
 repo="$(new_repo off)"
 HIVE_AGENT_AI_ATTRIBUTION_FILTER=off worker "$repo" commit -q --allow-empty -m "fix: d
 
-${TOOL_COAUTHOR}
+${TOOL_SIGNOFF}
 ${OWN}"
-if message "$repo" | grep -qF "$TOOL_COAUTHOR"; then
+if message "$repo" | grep -qF "$TOOL_SIGNOFF"; then
   ok "HIVE_AGENT_AI_ATTRIBUTION_FILTER=off leaves the message alone"
 else
   bad "the switch did not turn the hook off"
@@ -221,8 +277,8 @@ EOF
 chmod +x "${repo}/.git/hooks/commit-msg"
 worker "$repo" commit -q --allow-empty -s -m "fix: e
 
-${TOOL_COAUTHOR}" 2>/dev/null
-if [[ -f "${repo}/.git/seen-by-own-hook" ]] && ! grep -qF "$TOOL_COAUTHOR" "${repo}/.git/seen-by-own-hook"; then
+${TOOL_SIGNOFF}" 2>/dev/null
+if [[ -f "${repo}/.git/seen-by-own-hook" ]] && ! grep -qF "$TOOL_SIGNOFF" "${repo}/.git/seen-by-own-hook"; then
   ok "the repository's commit-msg hook still runs, on the cleaned message"
 else
   bad "the repository's own commit-msg hook did not run after the worker's"
@@ -267,7 +323,7 @@ ${OWN}"
 sha="$(git -C "$repo" rev-parse HEAD)"
 out="$(worker "$repo" push origin work 2>&1)"
 rc=$?
-if [[ "$rc" -ne 0 ]] && grep -qF "push refused: commit ${sha:0:12} (fix: g) carries an AI tool line: ${TOOL_SIGNOFF}" <<<"$out"; then
+if [[ "$rc" -ne 0 ]] && grep -qF "push refused: commit ${sha:0:12} (fix: g) carries: ${TOOL_SIGNOFF}" <<<"$out"; then
   ok "a push of the committer's own commit with a tool sign-off is refused, naming commit and line"
 else
   bad "push was not refused (rc=${rc}): $out"
@@ -284,11 +340,31 @@ else
   bad "the push still fails after the amend the refusal asks for"
 fi
 
+repo="$(push_repo push-coauthor)"
+git -C "$repo" -c core.hooksPath=/dev/null commit -q --allow-empty -m "fix: credited
+
+${TOOL_COAUTHOR}
+${TOOL_ASSISTED}
+${OWN}"
+sha="$(git -C "$repo" rev-parse HEAD)"
+out="$(HIVE_AGENT_STRIP_AI_COAUTHORS=true worker "$repo" push origin work 2>&1)"
+rc=$?
+if [[ "$rc" -ne 0 ]] && grep -qF "push refused: commit ${sha:0:12} (fix: credited) carries: ${TOOL_COAUTHOR}" <<<"$out"; then
+  ok "with HIVE_AGENT_STRIP_AI_COAUTHORS=true a push with a tool co-author is refused"
+else
+  bad "the setting did not refuse the co-author push (rc=${rc}): $out"
+fi
+if worker "$repo" push -q origin work 2>/dev/null && [[ "$(git -C "${WORK}/push-coauthor.git" rev-parse work)" == "$sha" ]]; then
+  ok "by default a push with a tool co-author and Assisted-by goes through unchanged"
+else
+  bad "a welcome co-author was refused by default"
+fi
+
 repo="$(push_repo push-others)"
 git -C "$repo" -c core.hooksPath=/dev/null -c user.name=dana -c user.email=dana@example.com \
   commit -q --allow-empty -m "fix: h
 
-${TOOL_COAUTHOR}
+${TOOL_SIGNOFF}
 Signed-off-by: dana <dana@example.com>"
 if worker "$repo" push -q origin work 2>/dev/null; then
   ok "another committer's commit is not judged"

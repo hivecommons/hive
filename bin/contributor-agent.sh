@@ -919,9 +919,9 @@ configure_container_commit_hook "${SCRIPT_DIR}/lib/contributor-commit-msg.sh" ||
 # The template above reaches only the clones made from here on. A clone left
 # in the workspace by an earlier run, and a repository that sets its own
 # core.hooksPath, are reached through the environment instead: the worker git
-# hooks remove an AI tool line at commit time, refuse a push that still
-# carries one, and then run the repository's own hooks (the template's
-# included).
+# hooks remove a tool's or a model's Signed-off-by at commit time, refuse a
+# push that still carries one, and then run the repository's own hooks (the
+# template's included).
 if _hook_env="$(agent_git_hooks_env "${SCRIPT_DIR}/lib/agent-git-hook.sh")"; then
   while IFS= read -r _kv; do
     if [[ -n "$_kv" ]]; then export "${_kv?}"; fi
@@ -1081,12 +1081,13 @@ if [[ "$AGENT_BACKEND" == "litellm" || "$AGENT_BACKEND" == "claude" ]]; then
 fi
 
 # seed_copilot_attribution turns off the Co-authored-by trailer the Copilot CLI
-# adds to the commits it makes (hivecommons/hive#26730). The key is
-# includeCoAuthoredBy (boolean, default true) in the CLI's user settings file,
-# settings.json under COPILOT_HOME or ~/.copilot, per GitHub's "Copilot CLI
-# configuration directory" reference. Same posture as the Claude keys above:
-# merged in only when absent, so an explicit value the contributor staged
-# wins, and an unreadable file is left untouched.
+# adds to the commits it makes, for an operator who set
+# HIVE_AGENT_STRIP_AI_COAUTHORS (hivecommons/hive#26730); by default that
+# trailer is welcome and nothing is written. The key is includeCoAuthoredBy
+# (boolean, default true) in the CLI's user settings file, settings.json
+# under COPILOT_HOME or ~/.copilot, per GitHub's "Copilot CLI configuration
+# directory" reference. Merged in only when absent, so an explicit value the
+# contributor staged wins, and an unreadable file is left untouched.
 seed_copilot_attribution() {
   python3 - <<'COPILOTEOF' 2>/dev/null || true
 import json, os
@@ -1113,7 +1114,7 @@ os.replace(tmp, p)
 COPILOTEOF
 }
 
-if [[ "$AGENT_BACKEND" == "copilot" ]]; then
+if [[ "$AGENT_BACKEND" == "copilot" ]] && strip_ai_coauthors_enabled; then
   seed_copilot_attribution
 fi
 

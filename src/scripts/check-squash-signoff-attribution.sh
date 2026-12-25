@@ -216,54 +216,51 @@ for landed_ref in ${LANDED_REFS:-origin/v4 v4}; do
   fi
 done
 
-# AI tool trailers (hivecommons/hive#26730).
+# A tool's or a model's sign-off beside a real one (hivecommons/hive#26730).
 #
-# The sign-off rule above accepts a commit as soon as one represented human
-# signed it, so a `Co-authored-by: Claude ...` or a second
-# `Signed-off-by: Claude ...` beside the real sign-off passes, and the squash
-# then copies it onto the protected branch (e5e9de273, the squash of #26674).
-# This reports every such line on the PR's own commits, whoever opened the PR:
-# a hive-authored PR squashes the same way. The match list is
-# bin/lib/ai-trailers.sh, the one the worker git hooks use.
+# The rule below accepts a commit as soon as one represented human signed it,
+# so a second `Signed-off-by: Claude ...` beside the real sign-off passed, and
+# the squash then copied it onto the protected branch (e5e9de273, the squash
+# of #26674; 30d48a87b7 on #26994 is the same shape). Pass 2 now fails such a
+# commit as `tool-signoff`. The match list is bin/lib/ai-trailers.sh, the one
+# the worker git hooks use; it names AI coding tools and models only, so a
+# hive lane's own bot sign-off beside its owner's is still accepted.
 #
-# AI_TRAILER_CHECK_MODE: `warn` (default) annotates and never changes the
-# verdict; `fail` makes the line a failure; `off` skips the report. It starts
-# as a warning because CONTRIBUTING.md still welcomes an agent Co-authored-by
-# on a person's commit and open pull requests carry them; the worker hooks and
-# the hive's own push and squash paths are the enforcement.
-ai_trailer_mode=$(printf '%s' "${AI_TRAILER_CHECK_MODE:-warn}" | lower)
+# An agent `Co-authored-by` or `Assisted-by` is welcome (CONTRIBUTING.md,
+# "Multi-author and agent PRs") and is not judged. A repository that turned
+# HIVE_AGENT_STRIP_AI_COAUTHORS on for its workers can have this check report
+# them too: AI_TRAILER_CHECK_MODE=warn annotates, `fail` makes them a failure.
+# Unset or `off` (the default) says nothing about them.
+ai_trailer_mode=$(printf '%s' "${AI_TRAILER_CHECK_MODE:-off}" | lower)
 ai_trailer_lib="$SCRIPT_DIR/../../bin/lib/ai-trailers.sh"
+ai_trailer_ready=0
 ai_trailer_failed=0
-if [ "$ai_trailer_mode" != "off" ] && [ -r "$ai_trailer_lib" ]; then
+if [ -r "$ai_trailer_lib" ]; then
   # shellcheck source=bin/lib/ai-trailers.sh
-  . "$ai_trailer_lib"
+  . "$ai_trailer_lib" && ai_trailer_ready=1
+fi
+if [ "$ai_trailer_ready" -eq 1 ] && { [ "$ai_trailer_mode" = "warn" ] || [ "$ai_trailer_mode" = "fail" ]; }; then
   ai_trailer_found=0
   while IFS= read -r sha; do
     [ -n "$sha" ] || continue
-    at_lines=$(git log -1 --format=%B "$sha" | ai_trailer_lines)
+    at_lines=$(git log -1 --format=%B "$sha" | ai_trailer_lines attribution)
     [ -n "$at_lines" ] || continue
     while IFS= read -r at_line; do
       [ -n "$at_line" ] || continue
       ai_trailer_found=1
       if [ "$ai_trailer_mode" = "fail" ]; then
-        echo "FAIL ${sha} ai-trailer ${at_line}"
+        echo "FAIL ${sha} ai-attribution ${at_line}"
       else
-        echo "WARN ${sha} ai-trailer ${at_line}"
-        echo "::warning title=AI tool trailer::commit ${sha} carries '${at_line}'. Commits carry only the committer's own Signed-off-by, and no Co-authored-by or Signed-off-by for a tool or a model (hivecommons/hive#26730)."
+        echo "WARN ${sha} ai-attribution ${at_line}"
+        echo "::warning title=AI tool attribution::commit ${sha} carries '${at_line}' (AI_TRAILER_CHECK_MODE=warn)."
       fi
     done <<EOF_AT
 $at_lines
 EOF_AT
   done < <(git rev-list --no-merges "${base_ref}..${head_ref}" ${landed_excludes[@]+"${landed_excludes[@]}"})
-  if [ "$ai_trailer_found" -eq 1 ]; then
-    cat >&2 <<'EXPLAIN_AT'
-
-Commits carry only the committer's own Signed-off-by, and no Co-authored-by or
-Signed-off-by for a tool or a model. Remove the lines above while the branch
-is still writable (git commit --amend for the last commit, git rebase for an
-earlier one) and push again.
-EXPLAIN_AT
-    [ "$ai_trailer_mode" = "fail" ] && ai_trailer_failed=1
+  if [ "$ai_trailer_found" -eq 1 ] && [ "$ai_trailer_mode" = "fail" ]; then
+    echo "This repository set AI_TRAILER_CHECK_MODE=fail: remove the agent Co-authored-by, Assisted-by and \"Generated with\" lines above and push again." >&2
+    ai_trailer_failed=1
   fi
 fi
 
@@ -451,6 +448,16 @@ $signoff_emails
 EOF
 
   if [ "$human_signed" -eq 1 ]; then
+    # A real sign-off does not excuse a tool's or a model's beside it: the
+    # squash would carry both onto the protected branch (see the header of
+    # the AI trailer section above).
+    if [ "$ai_trailer_ready" -eq 1 ]; then
+      tool_signoffs=$(git log -1 --format=%B "$sha" | ai_trailer_lines signoff | tr '\n' ';' | sed 's/;$//')
+      if [ -n "$tool_signoffs" ]; then
+        failures="${failures}FAIL ${sha} tool-signoff ${tool_signoffs} subject=${subject}
+"
+      fi
+    fi
     continue
   fi
 
@@ -496,8 +503,10 @@ if [ -n "$failures" ]; then
 Every commit needs a Signed-off-by from a HUMAN who is represented in the
 squash commit: the PR author, the author of any commit in this PR (GitHub adds
 a Co-authored-by trailer for each), or a human named in a Co-authored-by
-trailer. These commits have a sign-off that is a bot's (bot-signoff) or that is
-tied to nobody in this PR (foreign-signoff, the impersonation guard).
+trailer. These commits have a sign-off that is a bot's (bot-signoff), that is
+tied to nobody in this PR (foreign-signoff, the impersonation guard), or that
+names an AI tool or a model beside the real one (tool-signoff): remove that
+line, a tool does not sign off.
 
 Fix it now, while the branch is still writable:
 

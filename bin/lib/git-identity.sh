@@ -130,10 +130,23 @@ HIVE_AGENT_GIT_HOOK_NAMES="applypatch-msg pre-applypatch post-applypatch pre-com
 
 # Claude Code's own commit trailer and pull request footer, off for one launch:
 # the --settings value of a worker that starts claude on a host whose settings
-# file is not the hive's to write. The keys are the ones the hub seeds
-# (src/crux/agent/claude_attribution.go).
+# file is not the hive's to write. Used only when the operator set
+# HIVE_AGENT_STRIP_AI_COAUTHORS; by default the CLI's attribution is welcome.
+# The keys are the ones the hub seeds (src/crux/agent/claude_attribution.go).
 # shellcheck disable=SC2034  # read by the scripts that source this file
 HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS='{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}'
+
+# strip_ai_coauthors_enabled: exit 0 when HIVE_AGENT_STRIP_AI_COAUTHORS is
+# true, 1, on or yes. Off by default: CONTRIBUTING.md welcomes a
+# Co-authored-by or Assisted-by naming an agent, so the worker hooks, the lent
+# push and the CLI attribution settings leave them alone unless the operator
+# asks otherwise (src/docs/outbound-prose.md, "Worker git hooks").
+strip_ai_coauthors_enabled() {
+  case "$(printf '%s' "${HIVE_AGENT_STRIP_AI_COAUTHORS:-}" | tr '[:upper:]' '[:lower:]')" in
+    true|1|on|yes) return 0 ;;
+  esac
+  return 1
+}
 
 # agent_git_hooks_env <hook-script> [hooks-dir]
 #

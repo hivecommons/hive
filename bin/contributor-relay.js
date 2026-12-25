@@ -2332,7 +2332,7 @@ if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.pus
 const FIX_PR_KIND = 'fix-pr';
 // Every follow-up commit must be signed off or the PR bounces to no-dco
 // (hivecommons/hive#14605).
-const FIX_PR_SIGNOFF_REQUIREMENT = 'REQUIRED: every follow-up commit MUST carry a Signed-off-by trailer — commit with `git commit -s`, and run `git rebase --signoff` before pushing if any new commit lacks one. A commit carries only the committer\'s own Signed-off-by, and no Co-authored-by or Signed-off-by line for a tool or a model.';
+const FIX_PR_SIGNOFF_REQUIREMENT = 'REQUIRED: every follow-up commit MUST carry a Signed-off-by trailer — commit with `git commit -s`, and run `git rebase --signoff` before pushing if any new commit lacks one. Sign off only as the committer; never add a Signed-off-by line for a model or a tool.';
 // A fix-pr running as the primary interactive task completes like an issue
 // task, so it needs the same sentinel (hivecommons/hive#21712). Parallel and
 // preempt fixes settle on the exit code or the markers below instead.

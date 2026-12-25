@@ -208,31 +208,43 @@ process.exit(result.status ?? 1);
   }
 });
 
-test('#26730 a lent push refuses a commit that credits an AI tool and names the commit and the line', t => {
+test('#26730 a lent push refuses a commit a model signed off, and a tool co-author only when asked to', t => {
   const { git, persist, run } = fixture(t);
   persist();
   const own = 'Signed-off-by: Test Contributor <test@example.invalid>';
-  // A person whose name holds a tool's word is not a tool: the push goes on
-  // to git push, which the fixture's stand-in git fails with exit 99.
-  git('commit', '--allow-empty', '-m', `fix: human\n\nCo-authored-by: Claude Dupont <claude.dupont@example.invalid>\n${own}`);
-  const clean = run();
-  assert.equal(clean.status, 9, clean.stderr);
-  assert.doesNotMatch(clean.stderr, /AI tool line/);
-
-  const trailer = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>';
+  const coauthor = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>';
   const signoff = 'Signed-off-by: Claude Code <noreply@anthropic.com>';
-  git('commit', '--allow-empty', '-m', `fix: credited\n\n${signoff}\n\n${trailer}\n${own}`);
+  // A push that is not refused goes on to git push, which the fixture's
+  // stand-in git fails with exit 99: the script reports that as exit 9.
+  const reachedPush = 9;
+  const refusedForTrailer = 10;
+
+  // A person whose name holds a tool's word, and an agent co-author: both are
+  // welcome by default (CONTRIBUTING.md, "Multi-author and agent PRs").
+  git('commit', '--allow-empty', '-m', `fix: credited\n\nSigned-off-by: Claude Dupont <claude.dupont@example.invalid>\n${coauthor}\n${own}`);
+  const welcome = run();
+  assert.equal(welcome.status, reachedPush, welcome.stderr);
+  assert.doesNotMatch(welcome.stderr, /Lent push refused/);
+
+  // The same commit is refused once the operator asks for co-authors to go.
+  const strict = run({ HIVE_AGENT_STRIP_AI_COAUTHORS: 'true' });
+  assert.equal(strict.status, refusedForTrailer, strict.stderr);
+  const credited = git('rev-parse', 'HEAD').slice(0, 12);
+  assert.ok(strict.stderr.includes(`Lent push refused: commit ${credited} carries: ${coauthor}`), strict.stderr);
+  assert.doesNotMatch(strict.stderr, /Dupont/);
+
+  // A model's sign-off is refused whatever the setting, naming commit and line.
+  git('commit', '--allow-empty', '-m', `fix: signed by a model\n\n${signoff}\n${own}`);
   const sha = git('rev-parse', 'HEAD').slice(0, 12);
   const refused = run();
-  assert.equal(refused.status, 10, refused.stderr);
-  assert.ok(refused.stderr.includes(`Lent push refused: commit ${sha} carries an AI tool line: ${trailer}`), refused.stderr);
-  assert.ok(refused.stderr.includes(`commit ${sha} carries an AI tool line: ${signoff}`), refused.stderr);
-  assert.doesNotMatch(refused.stderr, /Dupont/);
+  assert.equal(refused.status, refusedForTrailer, refused.stderr);
+  assert.ok(refused.stderr.includes(`Lent push refused: commit ${sha} carries: ${signoff}`), refused.stderr);
+  assert.ok(!refused.stderr.includes(coauthor), refused.stderr);
 
-  // The operator switch the hub's filters read turns the check off.
-  assert.equal(run({ HIVE_AGENT_AI_ATTRIBUTION_FILTER: 'off' }).status, 9);
+  // The switch of the hub's own filters turns the check off.
+  assert.equal(run({ HIVE_AGENT_AI_ATTRIBUTION_FILTER: 'off' }).status, reachedPush);
 
   // Rewording the commit is all it takes: the same command then reaches git push.
-  git('commit', '--allow-empty', '--amend', '-m', `fix: credited\n\n${own}`);
-  assert.equal(run().status, 9);
+  git('commit', '--allow-empty', '--amend', '-m', `fix: signed by a model\n\n${own}`);
+  assert.equal(run().status, reachedPush);
 });

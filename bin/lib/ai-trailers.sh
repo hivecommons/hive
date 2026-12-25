@@ -1,18 +1,22 @@
 #!/bin/bash
-# ai-trailers.sh: which commit message lines credit an AI coding tool
-# (hivecommons/hive#26730). The one shell copy of the match list: the agent
-# git hook (agent-git-hook.sh), the contributor container's commit-msg hook
+# ai-trailers.sh: which commit message lines name an AI coding tool
+# (hivecommons/hive#26730). The one shell copy of the match list: the worker
+# git hooks (agent-git-hook.sh), the contributor container's commit-msg hook
 # (contributor-commit-msg.sh), the relay's lent push (fix-push.js) and the
-# pull request check (src/scripts/check-ai-trailers.sh) all read it from here.
-# The Go copy is src/crux/prosefilter/attribution.go; a test there
-# (TestShellAITrailerListMatchesGo) fails when the two disagree.
+# pull request check (src/scripts/check-squash-signoff-attribution.sh) all
+# read it from here. The Go copy is src/crux/prosefilter/attribution.go; a
+# test there (TestShellAITrailerListMatchesGo) fails when the two disagree.
 #
-# A commit carries only the committer's own Signed-off-by, and no
-# Co-authored-by or Signed-off-by for a tool or a model. Three kinds of line
-# match, and nothing else:
-#   - a Co-authored-by naming a tool,
-#   - a Signed-off-by naming a tool,
-#   - a line that is only a "Generated with <tool>" footer.
+# Two kinds of line, with different rules:
+#   - signoff: a Signed-off-by naming a tool or a model. Always matched. A
+#     sign-off certifies origin under the DCO and a tool cannot do that
+#     (CONTRIBUTING.md, "Multi-author and agent PRs": never add a bot
+#     Signed-off-by).
+#   - attribution: a Co-authored-by or Assisted-by naming a tool or a model,
+#     or a line that is only a "Generated with <tool>" footer. CONTRIBUTING.md
+#     welcomes these, so they are matched only when the operator sets
+#     HIVE_AGENT_STRIP_AI_COAUTHORS (AI_TRAILER_COAUTHORS_ENV) to true, 1, on
+#     or yes. Unset, they pass untouched.
 # A tool is known by its exact name (AI_TRAILER_TOOL_NAMES), a Claude model
 # name (AI_TRAILER_MODEL_NAME_RE), its own address (AI_TRAILER_TOOL_ADDRESSES)
 # or its GitHub account in a noreply address (AI_TRAILER_TOOL_LOGINS). A person
@@ -20,9 +24,13 @@
 # somebody at an AI vendor's domain are people.
 #
 # Sourced for the functions, or run:
-#   ai-trailers.sh lines          print the matching lines of the message on stdin
-#   ai-trailers.sh strip <file>   remove them from <file>, printing each one
-#   ai-trailers.sh is-tool <id>   exit 0 when "<name> <<email>>" is a tool
+#   ai-trailers.sh lines              print the lines of the message on stdin
+#                                     that the current settings match
+#   ai-trailers.sh lines <kind>       print every line of that kind (signoff
+#                                     or attribution), whatever the settings
+#   ai-trailers.sh strip <file>       remove the matched lines from <file>,
+#                                     printing each one
+#   ai-trailers.sh is-tool <id>       exit 0 when "<name> <<email>>" is a tool
 # Written for bash 3.2 (the macOS system bash) on purpose.
 
 # Names that are a tool whatever the address, lower case, "|" separated. A
@@ -45,16 +53,34 @@ AI_TRAILER_GITHUB_NOREPLY_DOMAIN="users.noreply.github.com"
 AI_TRAILER_GENERATED_WITH_RE='^[^[:alnum:][]*generated[[:space:]]+with[[:space:]]+\[?[[:space:]]*(claude[[:space:]]+code|claude|github[[:space:]]+copilot|copilot([[:space:]]+cli)?|openai[[:space:]]+codex|codex([[:space:]]+cli)?|gemini([[:space:]]+cli)?|cursor|aider)[[:space:]]*\]?(\([^[:space:]]*\))?[[:space:]]*\.?$'
 
 # The switch the hub's own filters read (src/docs/outbound-prose.md): on
-# unless set to one of these.
+# unless set to one of these. Off turns every match here off as well.
 AI_TRAILER_FILTER_ENV="HIVE_AGENT_AI_ATTRIBUTION_FILTER"
 AI_TRAILER_FILTER_OFF_VALUES="false|0|off|no"
 
+# The opt-in for the attribution kind: off unless set to one of these.
+AI_TRAILER_COAUTHORS_ENV="HIVE_AGENT_STRIP_AI_COAUTHORS"
+AI_TRAILER_COAUTHORS_ON_VALUES="true|1|on|yes"
+
+AI_TRAILER_KIND_SIGNOFF="signoff"
+AI_TRAILER_KIND_ATTRIBUTION="attribution"
+
+# _ai_trailer_env_value <variable-name>: prints its value, lower case, no blanks.
+_ai_trailer_env_value() {
+  printf '%s' "${!1:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]'
+}
+
 # ai_trailer_filter_enabled: exit 0 unless the operator turned the filter off.
 ai_trailer_filter_enabled() {
-  local value="${!AI_TRAILER_FILTER_ENV:-}"
-  value="$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  local value
+  value="$(_ai_trailer_env_value "$AI_TRAILER_FILTER_ENV")"
   [[ -n "$value" ]] || return 0
   ! _ai_trailer_in "$value" "$AI_TRAILER_FILTER_OFF_VALUES"
+}
+
+# ai_trailer_coauthors_enabled: exit 0 when the operator asked for the
+# attribution kind to be matched too.
+ai_trailer_coauthors_enabled() {
+  _ai_trailer_in "$(_ai_trailer_env_value "$AI_TRAILER_COAUTHORS_ENV")" "$AI_TRAILER_COAUTHORS_ON_VALUES"
 }
 
 # _ai_trailer_in <word> <list>: exact, case-insensitive membership in a "|"
@@ -112,30 +138,46 @@ ai_trailer_is_tool() {
   return "$rc"
 }
 
-# ai_trailer_line_matches <line>: exit 0 when the line is a Co-authored-by or
-# Signed-off-by naming a tool, or a "Generated with <tool>" footer.
-ai_trailer_line_matches() {
-  local line="${1//$'\r'/}" had=0 rc=1
+# ai_trailer_line_kind <line>: sets AI_TRAILER_KIND to signoff, attribution
+# or nothing, whatever the settings.
+ai_trailer_line_kind() {
+  local line="${1//$'\r'/}" had=0
+  AI_TRAILER_KIND=""
   shopt -q nocasematch && had=1
   shopt -s nocasematch
   _ai_trailer_trim "$line"
   line="$AI_TRAILER_TRIMMED"
   case "$line" in
-    co-authored-by:*|signed-off-by:*)
-      ai_trailer_is_tool "${line#*:}" && rc=0 ;;
+    signed-off-by:*)
+      ai_trailer_is_tool "${line#*:}" && AI_TRAILER_KIND="$AI_TRAILER_KIND_SIGNOFF" ;;
+    co-authored-by:*|assisted-by:*)
+      ai_trailer_is_tool "${line#*:}" && AI_TRAILER_KIND="$AI_TRAILER_KIND_ATTRIBUTION" ;;
     *generated*)
-      [[ "$line" =~ $AI_TRAILER_GENERATED_WITH_RE ]] && rc=0 ;;
+      [[ "$line" =~ $AI_TRAILER_GENERATED_WITH_RE ]] && AI_TRAILER_KIND="$AI_TRAILER_KIND_ATTRIBUTION" ;;
   esac
   [[ "$had" == 1 ]] || shopt -u nocasematch
-  return "$rc"
+  return 0
 }
 
-# ai_trailer_lines: prints, trimmed and in order, the lines of the message on
-# stdin that ai_trailer_line_matches accepts.
+# ai_trailer_line_matches <line> [kind]: exit 0 when the line is of [kind], or
+# without one when the current settings match it: a signoff always, an
+# attribution line only with HIVE_AGENT_STRIP_AI_COAUTHORS on.
+ai_trailer_line_matches() {
+  ai_trailer_line_kind "$1"
+  [[ -n "$AI_TRAILER_KIND" ]] || return 1
+  if [[ -n "${2:-}" ]]; then
+    [[ "$AI_TRAILER_KIND" == "$2" ]]
+    return
+  fi
+  [[ "$AI_TRAILER_KIND" == "$AI_TRAILER_KIND_SIGNOFF" ]] || ai_trailer_coauthors_enabled
+}
+
+# ai_trailer_lines [kind]: prints, trimmed and in order, the lines of the
+# message on stdin that ai_trailer_line_matches accepts.
 ai_trailer_lines() {
   local line
   while IFS= read -r line || [[ -n "$line" ]]; do
-    if ai_trailer_line_matches "$line"; then
+    if ai_trailer_line_matches "$line" "${1:-}"; then
       _ai_trailer_trim "${line//$'\r'/}"
       printf '%s\n' "$AI_TRAILER_TRIMMED"
     fi
@@ -183,11 +225,11 @@ ai_trailer_strip_file() {
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   case "${1:-}" in
-    lines) ai_trailer_lines ;;
+    lines) ai_trailer_lines "${2:-}" ;;
     strip) ai_trailer_strip_file "${2:?usage: ai-trailers.sh strip <file>}" ;;
     is-tool) ai_trailer_is_tool "${2:-}" ;;
     *)
-      echo "usage: ai-trailers.sh lines | strip <file> | is-tool <identity>" >&2
+      echo "usage: ai-trailers.sh lines [signoff|attribution] | strip <file> | is-tool <identity>" >&2
       exit 2 ;;
   esac
 fi

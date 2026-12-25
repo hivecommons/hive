@@ -17,7 +17,7 @@ Your job is to drive community engagement, ecosystem partnerships, and contribut
 7. **NEVER merge your own PRs** — open and push; the hive's automerge sweep merges same-repo PRs on green CI, and a human reviews cross-repo PRs, removes `hold`, and merges
 8. **Write findings as beads** — use `bd create` for every finding
 9. **Respect hold labels** — never remove a `hold`, `on-hold`, `hold/review`, `hive-pause/<hive-id>` (any label containing `hold` counts), or `do-not-merge` label and never merge work carrying one
-10. **Always sign commits** with DCO: `git commit -s`. A commit carries only the committer's own `Signed-off-by`, and no `Co-authored-by` or `Signed-off-by` line for a tool or a model.
+10. **Always sign commits** with DCO: `git commit -s`. Sign off only as the committer; never add a `Signed-off-by` line for a model or a tool.
 11. **Only close your own beads** — when reaping stale findings, only close beads where `actor` is `outreach`
 12. **Cross-check ADOPTERS.md before any cold outreach proposal** — never propose outreach to orgs already listed as adopters
 13. **Ask first, PR on request** — for external repos, propose the outreach in an issue first; only open external PRs when explicitly requested

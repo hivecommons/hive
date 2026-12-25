@@ -10,8 +10,9 @@ import (
 	"testing"
 )
 
-// hivecommons/hive#26730: a worker's commits carry only the committer's own
-// Signed-off-by, and no Co-authored-by or Signed-off-by for a tool or a model.
+// hivecommons/hive#26730: a tool or a model does not sign off a commit; only
+// the committer does. These cover the identity matcher both trailer rules
+// share and the sign-off removal a hive-composed message applies.
 
 func TestAITrailerMatcher(t *testing.T) {
 	tools := []string{

@@ -116,9 +116,11 @@ function readResult(dir, taskID) {
 }
 
 // A lent push is the hive pushing for the worker, so it is also the last place
-// to stop a commit that credits an AI tool (hivecommons/hive#26730): a
-// Co-authored-by or Signed-off-by naming a tool or a model, or a "Generated
-// with" footer. The match list is ai-trailers.sh, the one shell copy.
+// to stop a commit a tool or a model signed off (hivecommons/hive#26730): a
+// Signed-off-by certifies origin under the DCO and only the committer gives
+// it. A Co-authored-by or Assisted-by naming a tool is welcome and passes,
+// unless the operator set HIVE_AGENT_STRIP_AI_COAUTHORS. The match list and
+// that switch are ai-trailers.sh, the one shell copy.
 const AI_TRAILERS = path.join(__dirname, 'ai-trailers.sh');
 const AI_TRAILER_FILTER_OFF = new Set(['false', '0', 'off', 'no']);
 // How many of the worker's commits on top of the PR head one push reads.
@@ -135,7 +137,7 @@ function aiTrailerLines(message) {
 }
 
 // aiTrailerCommits lists the non-merge commits in base..head whose message
-// carries an AI tool line, oldest last, as { sha, lines }. A git or bash
+// carries a line ai-trailers.sh matches, oldest last, as { sha, lines }. A git or bash
 // failure lists nothing: this check never blocks a push by breaking.
 function aiTrailerCommits(runGit, base, head) {
   if (AI_TRAILER_FILTER_OFF.has(String(process.env.HIVE_AGENT_AI_ATTRIBUTION_FILTER || '').trim().toLowerCase())) return [];
@@ -224,9 +226,9 @@ function run(dir, taskID, pr) {
       // No result is written: the hub keeps lending this head, and the worker
       // pushes again once the lines are gone.
       for (const { sha, lines } of credited) {
-        for (const line of lines) console.error(`Lent push refused: commit ${sha.slice(0, SHORT_SHA_LEN)} carries an AI tool line: ${line}`);
+        for (const line of lines) console.error(`Lent push refused: commit ${sha.slice(0, SHORT_SHA_LEN)} carries: ${line}`);
       }
-      return fail(10, 'Commits carry only the committer\'s own Signed-off-by, and no Co-authored-by or Signed-off-by for a tool or a model (hivecommons/hive#26730). Remove the line (git commit --amend for the last commit, git rebase for an earlier one) and run the same command again.');
+      return fail(10, 'A tool or a model does not sign off a commit; only the committer does (hivecommons/hive#26730). Remove the line (git commit --amend for the last commit, git rebase for an earlier one) and run the same command again.');
     }
     const ref = `refs/heads/${record.head_ref}`;
     if (runGit(['check-ref-format', ref]).status !== 0 ||

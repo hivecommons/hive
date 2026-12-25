@@ -160,21 +160,20 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 # shellcheck source=bin/lib/lane-claims.sh
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
 
-# The agent's own commit attribution, off for the turn (hivecommons/hive#26730).
-# A local worker runs the CLI on a host whose settings file is not the hive's
-# to write, so Claude Code gets the keys on its command line instead;
+# The agent's own commit attribution (hivecommons/hive#26730). By default it
+# stays as the host has it: CONTRIBUTING.md welcomes a Co-authored-by naming
+# an agent. With HIVE_AGENT_STRIP_AI_COAUTHORS on, Claude Code gets the keys
+# that turn its commit trailer and pull request footer off on its command
+# line, because a local worker's settings file is not the hive's to write:
 # agent_attribution_args fills AGENT_ATTRIBUTION_ARGS with them for a claude
-# binary and leaves it empty for any other. HIVE_AGENT_AI_ATTRIBUTION_FILTER
-# set to false, 0, off or no leaves the host's own setting in charge.
+# binary and leaves it empty otherwise.
 # shellcheck source=bin/lib/git-identity.sh
 source "$ROOT_DIR/bin/lib/git-identity.sh"
 AGENT_ATTRIBUTION_ARGS=()
 agent_attribution_args() {
   AGENT_ATTRIBUTION_ARGS=()
   [[ "$(basename "$1")" == "claude" ]] || return 0
-  case "$(printf '%s' "${HIVE_AGENT_AI_ATTRIBUTION_FILTER:-}" | tr '[:upper:]' '[:lower:]')" in
-    false|0|off|no) return 0 ;;
-  esac
+  strip_ai_coauthors_enabled || return 0
   AGENT_ATTRIBUTION_ARGS=(--settings "$HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS")
 }
 
@@ -712,8 +711,8 @@ Hard rules:
 - Deliver the change as a pull request from the contributor identity, signed off
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
-- A commit carries only the committer's own Signed-off-by, and no
-  Co-authored-by or Signed-off-by line for a tool or a model.
+- Sign off only as the committer (git commit -s does that); never add a
+  Signed-off-by line for a model or a tool.
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
 - When Source is rework_author_owned, the item is a pull request in rework
