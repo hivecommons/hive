@@ -1020,6 +1020,9 @@ func validateTools(agentName string, tools *ToolsConfig) error {
 	if !validPresets[tools.Preset] {
 		return fmt.Errorf("agent %s: tools.preset %q is invalid (must be advisory, issues-only, issues-prs, or full)", agentName, tools.Preset)
 	}
+	if err := validateToolsAllow(agentName, tools.Allow); err != nil {
+		return err
+	}
 	validActions := map[string]bool{"allow": true, "deny": true}
 	for i, rule := range tools.Rules {
 		if rule.Pattern == "" {
@@ -1027,6 +1030,51 @@ func validateTools(agentName string, tools *ToolsConfig) error {
 		}
 		if !validActions[rule.Action] {
 			return fmt.Errorf("agent %s: tools.rules[%d]: action must be allow or deny, got %q", agentName, i, rule.Action)
+		}
+	}
+	return nil
+}
+
+// validToolName matches a plain built-in tool name as the Claude CLI's
+// --tools flag takes it: an identifier such as Read, Edit, Bash or Grep.
+// It deliberately rejects everything else an operator might reach for —
+// mcp__github__get_issue (an MCP tool; --tools does not remove those, use
+// rules or connections), Bash(git status:*) (a rule pattern, not a tool
+// name) and "" (nothing to allow).
+var validToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+
+// validateToolsAllow checks agents.<name>.tools.allow, the built-in tool
+// allowlist rendered as `--tools <names>` at launch (hivecommons/hive#26696).
+// The check is on shape, not on a closed set of tool names: the CLI's own
+// tool set changes between versions, and a name the CLI does not know is
+// simply never enabled, so a typo can narrow an agent but never widen it.
+// The shapes rejected here are the ones that would silently mean something
+// else at launch: an MCP pattern would look allowed while --tools leaves MCP
+// tools untouched, and "default" would restore the CLI's full default set,
+// the opposite of an allowlist.
+func validateToolsAllow(agentName string, allow []string) error {
+	for i, name := range allow {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return fmt.Errorf("agent %s: tools.allow[%d]: tool name is required", agentName, i)
+		}
+		if strings.HasPrefix(name, "mcp__") {
+			return fmt.Errorf("agent %s: tools.allow[%d]: %q is an MCP tool; --tools governs built-in tools only, so listing it would not enable it (use tools.rules or connections for MCP tools)", agentName, i, name)
+		}
+		if strings.Contains(name, "(") {
+			return fmt.Errorf("agent %s: tools.allow[%d]: %q is a rule pattern, not a tool name; put Bash(command:*) patterns in tools.rules", agentName, i, name)
+		}
+		// Case-insensitive to match the launch-side drop in
+		// claudeAllowToolName (strings.EqualFold): a case variant that
+		// passed here would be dropped at launch, the filtered list
+		// would be empty, no --tools flag would be emitted, and the
+		// agent would start with the CLI's FULL default tool set — the
+		// opposite of the configured allowlist.
+		if strings.EqualFold(name, "default") {
+			return fmt.Errorf("agent %s: tools.allow[%d]: %q restores the CLI's default tool set; remove the allow list to get that instead of listing it", agentName, i, name)
+		}
+		if !validToolName.MatchString(name) {
+			return fmt.Errorf("agent %s: tools.allow[%d]: %q is not a plain tool name (letters, digits and underscores, starting with a letter, e.g. Read, Edit, Bash)", agentName, i, name)
 		}
 	}
 	return nil

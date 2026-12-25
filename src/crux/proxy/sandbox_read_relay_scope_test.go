@@ -193,70 +193,12 @@ func TestSandboxReadScopeVisibilityLookupAuthorization(t *testing.T) {
 	}
 }
 
-func TestSandboxReadScopeGraphQLRepositoryParsing(t *testing.T) {
-	vars := func(m map[string]string) map[string]json.RawMessage {
-		out := map[string]json.RawMessage{}
-		for k, v := range m {
-			b, _ := json.Marshal(v)
-			out[k] = b
-		}
-		return out
-	}
-	refs := func(query string, v map[string]string) ([]sandboxReadRepoRef, error) {
-		body, _ := json.Marshal(map[string]any{"query": query, "variables": vars(v)})
-		req, _ := http.NewRequest("POST", "https://api.github.com/graphql", bytes.NewReader(body))
-		return sandboxReadGraphQLRepoRefs(req)
-	}
-	ok := []struct {
-		name, q string
-		v       map[string]string
-		want    []string
-	}{
-		{"variables", `query PullRequestByNumber($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $n) { title } } }`, map[string]string{"owner": "Priv", "name": "a"}, []string{"priv/a"}},
-		{"literals", `query { repository(owner: "pub", name: "r") { id } }`, nil, []string{"pub/r"}},
-		{"anonymous shorthand", `{ repository(owner: "pub", name: "r") { id } }`, nil, []string{"pub/r"}},
-		{"alias and rateLimit", `query { x: repository(owner:"pub",name:"r"){id} y: repository(owner:"priv",name:"b"){id} rateLimit { remaining } }`, nil, []string{"pub/r", "priv/b"}},
-		{"fragment", `query { repository(owner:"pub",name:"r"){ ...F } } fragment F on Repository { id }`, nil, []string{"pub/r"}},
-		{"rate limit only", `query { rateLimit { remaining } }`, nil, nil},
-	}
-	for _, c := range ok {
-		got, err := refs(c.q, c.v)
-		if err != nil {
-			t.Errorf("%s: %v", c.name, err)
-			continue
-		}
-		var names []string
-		for _, g := range got {
-			names = append(names, g.fullName())
-		}
-		if strings.Join(names, ",") != strings.Join(c.want, ",") {
-			t.Errorf("%s: refs = %v, want %v", c.name, names, c.want)
-		}
-	}
-	bad := map[string]string{
-		"search":             `query { search(query: "org:priv", type: REPOSITORY, first: 5) { repositoryCount } }`,
-		"node":               `query { node(id: "x") { id } }`,
-		"viewer":             `query { viewer { login } }`,
-		"root spread":        `query { ...F } fragment F on Query { viewer { login } }`,
-		"missing name arg":   `query { repository(owner: "pub") { id } }`,
-		"undefined variable": `query ($owner: String!) { repository(owner: $owner, name: "r") { id } }`,
-		"bad owner":          `query { repository(owner: "../x", name: "r") { id } }`,
-		"root directive":     `query { repository(owner:"pub",name:"r") @include(if:true) { id } }`,
-		"mixed good and bad": `query { repository(owner:"pub",name:"r"){id} node(id:"x"){id} }`,
-	}
-	for name, q := range bad {
-		if _, err := refs(q, nil); err == nil {
-			t.Errorf("%s must be refused", name)
-		}
-	}
-}
-
-func TestSandboxReadScopeGraphQLDenyAndAllowThroughRelay(t *testing.T) {
+func TestSandboxReadScopeGraphQLRefusedForScopedKick(t *testing.T) {
 	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
 	scopeUpstream(h)
 	user, release := enrollScopedKey(t, h.relay, "priv/a")
 	defer release()
-	post := func(query string, vars map[string]string) int {
+	post := func(query string, vars map[string]string) *http.Response {
 		tc, _ := h.connect(t, user, "api.github.com:443")
 		body, _ := json.Marshal(map[string]any{"query": query, "variables": vars})
 		req, _ := http.NewRequest("POST", "https://api.github.com/graphql", bytes.NewReader(body))
@@ -267,22 +209,66 @@ func TestSandboxReadScopeGraphQLDenyAndAllowThroughRelay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		return resp.StatusCode
+		return resp
 	}
+	// Option A on #356: every GraphQL document is refused for a scoped Job,
+	// even one whose root fields name only in-scope or public repositories,
+	// because a nested selection can walk to any repository the shared read
+	// token sees.
 	q := `query($owner:String!,$name:String!){ repository(owner:$owner,name:$name){ id } }`
-	if got := post(q, map[string]string{"owner": "priv", "name": "a"}); got != 200 {
-		t.Fatalf("in-scope GraphQL = %d", got)
+	for _, vars := range []map[string]string{
+		{"owner": "priv", "name": "a"}, // in scope
+		{"owner": "pub", "name": "r"},  // public, out of scope
+	} {
+		resp := post(q, vars)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("scoped GraphQL with %v = %d, want 403", vars, resp.StatusCode)
+		}
+		if !strings.Contains(string(body), "refuses GraphQL") || !strings.Contains(string(body), "gh api repos/") {
+			t.Fatalf("refusal must point the Job at REST reads, got %s", body)
+		}
 	}
-	if got := post(q, map[string]string{"owner": "pub", "name": "r"}); got != 200 {
-		t.Fatalf("public GraphQL = %d", got)
+	resp := post(`query { search(query: "x", type: ISSUE, first: 1) { issueCount } }`, nil)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("GraphQL search = %d, want 403", resp.StatusCode)
 	}
-	if got := post(q, map[string]string{"owner": "priv", "name": "b"}); got != http.StatusForbidden {
-		t.Fatalf("out-of-scope private GraphQL = %d, want 403", got)
+	if len(h.seen()) != 0 {
+		t.Fatal("no GraphQL request from a scoped Job may reach GitHub")
 	}
-	if got := post(`query { search(query: "x", type: ISSUE, first: 1) { issueCount } }`, nil); got != http.StatusForbidden {
-		t.Fatalf("GraphQL search = %d, want 403", got)
+}
+
+func TestSandboxReadScopeCanonicalizesConnectHost(t *testing.T) {
+	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
+	scopeUpstream(h)
+	user, release := enrollScopedKey(t, h.relay, "priv/a")
+	defer release()
+	for _, host := range []string{"API.GitHub.com", "api.github.com."} {
+		tc, _ := h.connect(t, user, host+":443")
+		req, _ := http.NewRequest("POST", "https://api.github.com/graphql", strings.NewReader(`{"query":"{ viewer { login } }"}`))
+		if err := req.Write(tc); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(tc), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "refuses GraphQL") {
+			t.Fatalf("%s: GraphQL = %d %q, want the scoped refusal", host, resp.StatusCode, body)
+		}
+		tc, _ = h.connect(t, user, host+":443")
+		if r := roundTrip(t, tc, "GET", "api.github.com", "/repos/priv/b/pulls/1", nil); r.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s: out-of-scope read = %d, want 403", host, r.StatusCode)
+		}
+		tc, _ = h.connect(t, user, host+":443")
+		if r := roundTrip(t, tc, "GET", "api.github.com", "/repos/priv/a/pulls/1", nil); r.StatusCode != http.StatusOK {
+			t.Fatalf("%s: in-scope read = %d, want 200", host, r.StatusCode)
+		}
 	}
 }
 

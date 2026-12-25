@@ -200,6 +200,7 @@ agents.<key>.stats_display[].source # TODO #11854
 agents.<key>.stats_display[].style # TODO #11854
 agents.<key>.stats_display[].target # TODO #11854
 agents.<key>.stats_display[].trend_field # TODO #11854
+agents.<key>.tools.allow[] # TODO #26696 (built-in tool allowlist rendered as --tools at launch; edited in hive.yaml, Settings control pending)
 agents.<key>.tools.preset # TODO #11854
 agents.<key>.tools.rules[].action # TODO #11854
 agents.<key>.tools.rules[].pattern # TODO #11854
