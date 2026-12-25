@@ -15,6 +15,7 @@
 #                                   rc 1 + message when a local relay is live
 #   hive_stop_local_relay [file]    stop the live local relay; rc 1 if none
 #   hive_stop_local_relays [dir]    stop every recorded local relay in dir
+#   hive_report_running_copies NAME name the copies of NAME that still run
 #   hive_local_sandbox_probe        run `true` through a bubblewrap sandbox
 #   hive_local_sandbox_preflight BACKEND
 #                                   rc 1 + remediation when the probe fails
@@ -227,9 +228,27 @@ hive_stop_local_relay() {
   echo "Stopped local relay (PID ${pid}${session:+, tmux session ${session}})."
 }
 
-# hive_report_running_copies INSTANCE names the copies of INSTANCE that still run.
+# hive_report_running_copies INSTANCE names the copies of INSTANCE that still
+# run (INSTANCE.2 to INSTANCE.32, started by `just contribute-relays`) and the
+# command that stops them all. It prints nothing when no copy runs.
+# `just contribute-stop INSTANCE` stops only INSTANCE itself.
 hive_report_running_copies() {
-  return 0
+  local instance="$1" rt name number running="" copies=""
+  for rt in docker podman; do
+    command -v "$rt" >/dev/null 2>&1 || continue
+    running+="$("$rt" ps --format '{{.Names}}' 2>/dev/null || true)"$'\n'
+  done
+  # Walking the numbers sorts the copies and lists each one once, also when
+  # docker is podman's shim and both runtimes report the same container.
+  for ((number = 2; number <= 32; number++)); do
+    name="${instance}.${number}"
+    if grep -qxF -- "hive-contributor-${name}" <<<"$running"; then
+      copies+=" ${name}"
+    fi
+  done
+  [[ -n "$copies" ]] || return 0
+  echo "Copies still running:${copies}"
+  echo "Stop them all with: just contribute-relays ${instance} 0"
 }
 
 # hive_local_sandbox_probe runs one no-op through bubblewrap the way Claude
