@@ -2653,6 +2653,8 @@
     .ham-claim-who { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-1); }
     .ham-claim-who > .ham-face { width: 14px; height: 14px; }
     .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
+    .ham-simple .ham-seg.active.ham-work-waiting { background-color: color-mix(in srgb, var(--amber) 22%, var(--surface-2)); color: var(--text); box-shadow: inset 0 0 0 var(--line-width) var(--amber); }
+    .ham-work-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
     .ham-work-idle { gap: 2px; }
     .ham-work-idle::before, .ham-work-idle::after { content: ''; display: block; width: 2px; height: 8px; border-radius: var(--r-pill); background: var(--amber); }
@@ -29837,12 +29839,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return !!(rm && (rm.state === 'approved' || rm.state === 'rebasing' || rm.state === 'ci-pending'));
     }
     /* ---- Is somebody on it? ------------------------------------------------
-       The lit "PR in progress" chevron and the lit "Review" chevron carry one
-       small still mark each, drawn from the server's `work` field
-       (stage_tracker_work.go) and its `review` (who is reviewing): a filled dot
-       while somebody is on it, pause bars when nobody is. The two differ in
-       shape, and neither moves, so they do not read as the stripes of a
-       decision in flight. Who, or why nobody, is the hover. */
+       Asked of the lit "Claimed", "PR in progress" and "Review" chevrons, and
+       answered by the server's `work` field (stage_tracker_work.go) and its
+       `review` (who is reviewing). In the Simple row the answer on PR in
+       progress and Review is the chevron itself: a solid fill and the face of
+       whoever is on it, or a dimmed fill and the word "waiting"
+       (stageTrackerSimpleLabel); Claimed is solid with its holder's face. The
+       Detailed strip carries one small still mark instead: a filled dot while
+       somebody is on it, pause bars when nobody is. Who, or why nobody, is
+       the hover. */
     // Pure: 'hold' or 'blocked' on a row nobody is meant to be on (the server's
     // simple.marker / simple.blocked, what the pill and the On hold chip read),
     // else ''. A hold is a person's decision, so it outranks blocked.
@@ -29882,13 +29887,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // hold all of it shows the qualifier alone, since its place in the strip and
     // the column header already name the stage. The browser decides which fits
     // (.ham-chevron-fit, tracker.css); the hover has the whole text.
-    const STAGE_TRACKER_CHEVRON_STAGES = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue'];
+    const STAGE_TRACKER_CHEVRON_STAGES = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'PR', 'CI', 'Review', 'Merge queue'];
     // Words too long for a narrow chevron, said shorter. The facts are the
     // server's (simpleFact* in stage_tracker_consistency.go and
     // stage_tracker_recorded_decision.go).
     const STAGE_TRACKER_CHEVRON_SHORT = {
       'waits for merge train slot': 'Waiting', 'released to agents': 'Released', 'claim released': 'Released', 'hive is deciding': 'Deciding',
       'decision not applied': 'Not applied', 'owner must decide': 'Decide', 'owner must choose an option': 'Choose', 'Queued for merge': 'Queued',
+      'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting',
       'Hive deciding…': 'Deciding', 'Asking the hive…': 'Asking…', 'Hive deciding each PR…': 'Deciding', 'Hive deciding again…': 'Deciding', 'Releasing claim…': 'Releasing…', 'Releasing hold…': 'Releasing…',
     };
     // Pure: what a narrow chevron shows instead of `words`; '' when they have no
@@ -29924,12 +29930,48 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const c = item && item.claimant;
       const f = stageTrackerClaimFacts(item, 0);
       if (!f) return '';
-      const kind = { clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human';
-      const label = f.who + ' (' + f.kind + ')';
+      return stageTrackerWhoFaceHtml({ clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human', f.who, f.kind);
+    }
+    // The face itself, shared by the Claimed chevron and the worker's face
+    // below. kind: 'clanker', 'hive' or 'human' — one vocabulary for both
+    // call sites, recorded on data-claim-kind; word: the kind in words.
+    function stageTrackerWhoFaceHtml(kind, who, word) {
+      const label = who + ' (' + word + ')';
       const face = kind !== 'hive' && typeof clankerFace === 'function'
-        ? clankerFace(kind, f.who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
+        ? clankerFace(kind, who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
         : stageTrackerIcon(kind, 'ham-ico', label);
-      return `<span class="ham-claim-who" data-claim-kind="${esc(String(c.kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+    }
+    // ---- working or waiting, said by the chevron itself (Simple row) ----
+    const STAGE_TRACKER_WORK_WORKING = 'working';
+    const STAGE_TRACKER_WORK_WAITING = 'waiting';
+    // Pure: the server's answer for this chevron, or null without the field (an
+    // older server) or on a row on hold or blocked.
+    function stageTrackerWorkAnswer(item, review) {
+      const w = item && item.work && (review ? item.work.review : item.work);
+      return !w || stageTrackerParkedWord(item) ? null : w;
+    }
+    // Pure: 'working', 'waiting', or '' when there is no answer.
+    function stageTrackerWorkState(item, review) {
+      const w = stageTrackerWorkAnswer(item, review);
+      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : STAGE_TRACKER_WORK_WAITING;
+    }
+    // The face of whoever is working, as the Claimed chevron draws its holder;
+    // '' when nobody is, or when the server named nobody.
+    function stageTrackerWorkFaceHtml(item, review) {
+      const w = stageTrackerWorkAnswer(item, review);
+      const who = w && w.active ? String(w.login || '').trim().replace(/^@/, '') : '';
+      if (!who) return '';
+      return stageTrackerWhoFaceHtml({ clanker: 'clanker', hive: 'hive' }[w.kind] || 'human', who, String(w.kind || 'person'));
+    }
+    // Pure: what a screen reader hears in place of the fill: "Working: …" or
+    // "Waiting: …" and the hover's line. '' when there is no answer.
+    function stageTrackerWorkSayHtml(item, nowMs, review) {
+      const state = stageTrackerWorkState(item, review);
+      const line = state ? stageTrackerWorkLine(item, nowMs, review) : '';
+      if (!line) return '';
+      const lead = state.charAt(0).toUpperCase() + state.slice(1);
+      return `<span class="ham-work-say" role="img" aria-label="${esc(line.indexOf(lead) === 0 ? line : lead + ': ' + line)}"></span>`;
     }
     const STAGE_TRACKER_CLAIM_FACE_PX = 14;
     // The hover of a chevron, in lines. It opens with the chevron's own text at
@@ -29978,10 +30020,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
       if (w.active) return 'Working on it now: ' + who + lasting + '.' + last;
       const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
-      if (w.idle !== 'no-push') return draft + 'No one is working on this.' + last;
+      if (w.idle !== 'no-push') return draft + 'Waiting for a worker: no one is working on this.' + last;
       // A push made since the worker took it: held, but gone quiet.
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
-      return draft + 'Held by ' + who + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
+      return draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
     }
     // Pure: why nobody is reviewing, in one line.
     function stageTrackerReviewIdleLine(w, since) {
@@ -31986,14 +32028,76 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerSimpleState(item) {
       return (item && item.simple) || { stage: STAGE_TRACKER_SIMPLE_COLUMNS[0].name, needs_decision: false };
     }
-    // Pure: the lit chevron's words: the column, at most one short fact, and
-    // a train member's place (a member keeps its seat while its CI runs again).
+    // Pure: the Merge-queue chevron's words: the column, at most one short
+    // fact, and a train member's place (a member keeps its seat while its CI
+    // runs again). Every other stage's words come from stageTrackerSimpleLabel,
+    // which calls this for that one branch.
     function stageTrackerSimpleWords(state, subject, place) {
       if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
       const word = STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
       const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
       const fact = soak || (place && !word ? stageTrackerOrdinal(place) : '');
       return (word || state.stage) + (fact ? ' · ' + fact : '');
+    }
+    // ---- the lit chevron's label ----
+    // The stage name and at most one short qualifier; whatever else the server
+    // said about the row is a line of the hover. What a dropped fact says there:
+    const STAGE_TRACKER_SIMPLE_FACT_LINES = {
+      draft: 'Draft.', red: 'A check is red.', conflicts: 'The branch has conflicts.', 'fix owed': 'A fix is owed.',
+      'waits for merge train slot': 'Waiting for a merge train slot.', 'decision deferred': 'The decision is deferred.',
+    };
+    const STAGE_TRACKER_SIMPLE_STILL_HELD = 'decided, still held';
+    const STAGE_TRACKER_SIMPLE_PASSED = 'passed';
+    const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
+    // What a chevron nobody is on reads in place of its stage name. The stage
+    // itself (simple.stage, the filters, the counts) keeps its name.
+    const STAGE_TRACKER_SIMPLE_WAITING = { 'PR in progress': 'PR waiting', Review: 'Review waiting' };
+    // Pure: a fact as hover sentences: "red, decision deferred" is two.
+    function stageTrackerSimpleFactLine(fact) {
+      return String(fact || '').split(/, (?=decision deferred$)/).map(part => {
+        const text = part.trim();
+        return !text ? '' : STAGE_TRACKER_SIMPLE_FACT_LINES[text] || text.charAt(0).toUpperCase() + text.slice(1).replace(/\.$/, '') + '.';
+      }).filter(Boolean).join(' ');
+    }
+    // Pure: { words, parked, reasons }. words is one of:
+    //   Open, Actionable, Claimed, CI, Review, Merge queue: "<Stage>",
+    //     "<Stage> · hold", "<Stage> · blocked"
+    //   Claimed · 7m          the claim's age
+    //   PR in progress        somebody is working, or the server does not say
+    //   PR waiting            nobody is
+    //   PR · hold, PR · blocked
+    //   CI · 13/30
+    //   Review · 2/5          somebody is reviewing, or the server does not say
+    //   Review waiting        nobody is, and the review is not finished
+    //   Review · passed
+    //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
+    // opts: age (a claim's), parked ('hold' / 'blocked' from the row's marker),
+    // work ('working' / 'waiting' / ''), finished (the review is). parked is
+    // the word the chevron ends with, '' on a row that is not parked. reasons
+    // are the hover's lines for what the chevron no longer says.
+    function stageTrackerSimpleLabel(state, subject, place, opts) {
+      opts = opts || {};
+      const stage = state.stage;
+      const fact = String(state.fact || '');
+      const stillHeld = fact.indexOf(STAGE_TRACKER_SIMPLE_STILL_HELD) === 0;
+      const parked = opts.parked || (stillHeld || fact === 'hold' ? 'hold' : fact === 'blocked' ? 'blocked' : '');
+      const why = state.why ? stageTrackerSimpleClip(state.why) : '';
+      const count = /^\d+\/\d+$/.test(fact) ? fact : '';
+      const dropped = said => (fact && fact !== said ? [count ? stage + ' ' + count + '.' : stageTrackerSimpleFactLine(fact), why] : []).filter(Boolean);
+      if (stage === STAGE_TRACKER_SIMPLE_MERGE && !parked) {
+        const words = stageTrackerSimpleWords(state, subject, place);
+        return { words, parked: '', reasons: dropped('') };
+      }
+      const seat = place ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
+      if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
+      const waiting = opts.work === 'waiting';
+      let name = stage, said = '';
+      if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.age || '';
+      else if (stage === STAGE_TRACKER_SIMPLE_PR) name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
+      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && fact === STAGE_TRACKER_SIMPLE_PASSED) said = fact;
+      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && waiting && !opts.finished) name = STAGE_TRACKER_SIMPLE_WAITING[stage];
+      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
+      return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };
     }
     // Pure: one plain line, cut at a word, without the login it opens with.
     function stageTrackerSimpleClip(text) {
@@ -32061,7 +32165,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const cells = STAGE_TRACKER_SIMPLE_COLUMNS.map((c, i) => {
         const icon = stageTrackerIcon(c.icon, 'ham-ico', i === lit ? '' : c.name);
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${icon}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.mark || icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${stageTrackerChevronFitHtml(words, esc(words), work.parked)}</span></span>${work.face || ''}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${stageTrackerChevronFitHtml(words, esc(words), work.parked)}</span></span>${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
@@ -32091,13 +32195,27 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
       // A Claimed row always shows who holds it and for how long.
       const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
-      const words = stageTrackerSimpleWords(claim && !state.fact ? Object.assign({}, state, { fact: claim.age }) : state, subject, seated ? train.place : 0);
-      // Is somebody on it? Asked of Claimed, PR in progress and Review; the mark
-      // takes the column icon's place, so the words keep their room.
+      // Is somebody on it? Asked of Claimed, PR in progress and Review, and
+      // answered with no icon: PR in progress and Review are solid with the
+      // worker's face, or dimmed and reading "waiting"; Claimed is solid with
+      // its holder's face. A row on hold or blocked answers neither.
       const review = state.stage === STAGE_TRACKER_SIMPLE_REVIEW;
-      const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR || state.stage === STAGE_TRACKER_SIMPLE_CLAIMED) && typeof stageTrackerWorkLine === 'function';
-      const parked = typeof stageTrackerParkedLine === 'function' ? stageTrackerParkedLine(Object.assign({}, subject, { simple: state, hold: item.hold || subject.hold })) : '';
-      const work = { lines: [parked, claim ? stageTrackerClaimLine(item, nowMs) : '', worked ? stageTrackerWorkLine(item, nowMs, review) : ''], face: claim ? stageTrackerClaimFaceHtml(item) : '', parked: parked ? stageTrackerParkedWord({ simple: state }) : '', mark: worked ? stageTrackerWorkMarkHtml(item, nowMs, review) : '' };
+      const claimed = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED;
+      const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR || claimed) && typeof stageTrackerWorkLine === 'function';
+      const parkedLine = typeof stageTrackerParkedLine === 'function' ? stageTrackerParkedLine(Object.assign({}, subject, { simple: state, hold: item.hold || subject.hold })) : '';
+      const answer = worked ? stageTrackerWorkAnswer(item, review) : null;
+      const label = stageTrackerSimpleLabel(state, subject, seated ? train.place : 0, {
+        age: claim ? claim.age : '', parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
+        work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
+      });
+      const on = worked && !label.parked;
+      const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
+      // "Draft." already opens the work line of a draft nobody is on.
+      const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);
+      const words = label.words;
+      const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', workLine].concat(reasons), parked: label.parked,
+        face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
+        state: on && !claimed ? stageTrackerWorkState(item, review) : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
       return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
     }
     function stageTrackerSimpleRowHtml(item, stages, ctx) {

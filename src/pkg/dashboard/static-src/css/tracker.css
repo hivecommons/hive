@@ -1841,6 +1841,17 @@
     .ham-claim-who { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-1); }
     .ham-claim-who > .ham-face { width: 14px; height: 14px; }
     .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
+    /* PR in progress and Review in the Simple row say it with the fill
+       (stageTrackerWorkState): solid while somebody is on it, with their face
+       (.ham-claim-who); dimmed, with the stage colour kept on its edges, and
+       the word "waiting" when nobody is. The words are in the text colour on
+       the dimmed fill, so they read in the dark and the light theme alike.
+       .ham-work-say is what a screen reader hears in place of the fill.
+       The fill sets only its colour, longhand: the in-flight stripes
+       (.cue-acting > .ham-strip-row .ham-seg.active) are a background-image
+       the same-specificity `background` shorthand would reset. */
+    .ham-simple .ham-seg.active.ham-work-waiting { background-color: color-mix(in srgb, var(--amber) 22%, var(--surface-2)); color: var(--text); box-shadow: inset 0 0 0 var(--line-width) var(--amber); }
+    .ham-work-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
     .ham-work-idle { gap: 2px; }
     .ham-work-idle::before, .ham-work-idle::after { content: ''; display: block; width: 2px; height: 8px; border-radius: var(--r-pill); background: var(--amber); }

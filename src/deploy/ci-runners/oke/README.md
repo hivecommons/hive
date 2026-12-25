@@ -48,6 +48,14 @@ The OKE managed cluster-autoscaler needs an instance-principal dynamic group
 `hive-oke-ca` (manage cluster-node-pools and instance-family, use subnets and
 vnics in that compartment), and a `--nodes=2:100:<pool ocid>` argument.
 
+## Runner image upgrades
+
+Same image as LKE. When the queue grows and no self-hosted job starts, or when
+`ci-runner-version.yml` opens its issue because the pinned runner version is
+falling behind, follow the parent README, "CI queue grows and no self-hosted
+job starts" (#27017), then update the `image:` lines in
+`hive-runners-oke-values.yaml`.
+
 ## Scale and roll back
 
 See `files/oke-pool.md` in the session notes for the full runbook; short form:

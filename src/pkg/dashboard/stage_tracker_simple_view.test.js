@@ -112,7 +112,9 @@ test('the row reads differently after Let hive decide', () => {
   assert.ok(done.includes('A worker says nothing is left. Close it?') && done.includes('>Close<') && done.includes('>Say what is left<') && !done.includes('Let hive decide'));
   for (const fact of ['claim released', 'unblocked', 'accepted', 'approved']) {
     const moved = issue({ stage: 'Actionable', needs_decision: false, fact });
-    assert.deepEqual(lit(moved), ['Actionable · ' + fact]);
+    // The chevron names the stage; what came of the decision is the hover.
+    assert.deepEqual(lit(moved), ['Actionable']);
+    assert.ok(moved.includes('aria-current="step" title="Actionable&#10;' + fact.charAt(0).toUpperCase() + fact.slice(1) + '."'), fact);
     assert.ok(!moved.includes('ham-lead-act'), fact);
   }
 });
@@ -127,8 +129,11 @@ test('the merge queue may carry one fact: the soak left or the place in the trai
   const merge = { stage: 'Merge queue', needs_decision: false };
   assert.deepEqual(lit(row(app, merge, { stage: 95, soak_remaining_seconds: 240 })), ['Soaking · 4m left']);
   assert.deepEqual(lit(row(app, merge, { stage: 80, merge_train: { id: 't', position: 2, size: 12, front: 6 } })), ['Merge queue · 2nd']);
-  // A member whose CI runs again keeps its seat, so the header still counts it.
-  assert.deepEqual(lit(row(app, { stage: 'CI', fact: '85/86', needs_decision: false }, { stage: 80, merge_train: { id: 't', position: 2, size: 12, front: 6 } })), ['CI · 85/86 · 2nd']);
+  // A member whose CI runs again keeps its seat, so the header still counts
+  // it; the chevron has one qualifier, so the seat is in the hover.
+  const rerun = row(app, { stage: 'CI', fact: '85/86', needs_decision: false }, { stage: 80, merge_train: { id: 't', position: 2, size: 12, front: 6 } });
+  assert.deepEqual(lit(rerun), ['CI · 85/86']);
+  assert.ok(rerun.includes('aria-current="step" title="CI · 85/86&#10;2nd in its merge train."'));
 });
 
 test('a merge train is one header line over members with no pill', () => {
@@ -169,7 +174,7 @@ test('train places are 1..N over the members it has now, and the front is the 1s
   // over rows marked CI, 3rd and 4th.
   const after = refreshTrain(gone(14), [gone(1), t(13), gone(2), t(99), t(23), gone(3)], { 13: { stage: 'CI', fact: '85/86' } });
   assert.deepEqual(after.head, ['Merge train · 3 PRs · front #13']);
-  assert.deepEqual(after.rows, [[13, 'CI · 85/86 · 1st'], [99, 'Merge queue · 2nd'], [23, 'Merge queue · 3rd']]);
+  assert.deepEqual(after.rows, [[13, 'CI · 85/86'], [99, 'Merge queue · 2nd'], [23, 'Merge queue · 3rd']]);
   assert.equal(after.detailed, 'Merge train · 3 PRs · front: #13');
   // A new member joins at the back; no recorded front at all reads the same.
   assert.deepEqual(refreshTrain(null, [t(99), t(23), t(40)]).rows.map(r => r[1]), ['Merge queue · 1st', 'Merge queue · 2nd', 'Merge queue · 3rd']);
@@ -216,10 +221,10 @@ test('issues fixed by one pull request are one heading with one strip, and a lin
   assert.equal(row.key, 'acme/api/pr#7', 'the heading carries the key of the pull request');
   assert.deepEqual([...row.subs], ['acme/api/issue#3', 'acme/api/issue#4', 'acme/api/issue#5']);
   assert.match(words(row.html.match(/<span class="ham-train-chip">[\s\S]*?<\/span>/)[0]), /^Pull request #7 · fixes 3 issues$/);
-  assert.deepEqual(lit(row.html), ['PR in progress · fixing'], 'one strip');
+  assert.deepEqual(lit(row.html), ['PR in progress'], 'one strip');
   assert.equal(row.html.split('Fix the thing').length - 1, 1, 'the title once');
   assert.equal((row.html.match(/ham-simple-age/g) || []).length, 1, 'one age');
-  assert.match(row.html, /aria-current="step" title="PR in progress · fixing"/, 'its hover opens with the chevron\'s text');
+  assert.match(row.html, /aria-current="step" title="PR in progress&#10;Fixing\."/, 'its hover opens with the chevron\'s text, then the fact');
   const lines = linesOf(row.html);
   assert.deepEqual(lines.map(l => /Issue \d/.exec(l)[0]), ['Issue 3', 'Issue 4', 'Issue 5']);
   for (const l of lines) assert.ok(!l.includes('ham-strip') && !l.includes('ham-lead-act') && !l.includes('#7'), l);
