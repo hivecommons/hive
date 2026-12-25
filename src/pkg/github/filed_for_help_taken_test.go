@@ -105,8 +105,11 @@ func takenClient(t *testing.T, srv *httptest.Server) *gh.Client {
 // issue (hivecommons/hive#26992): a claim label, an assignee, or another
 // open pull request, drafts included. The filer's own lane — its label, its
 // replicas' App-authored pull requests named by their attribution trailer,
-// and the pull request being gated itself — never counts. A timeline read
-// that fails is an error, never "nobody" (hivecommons/hive#27005).
+// and the pull request being gated itself — never counts, and the gated
+// pull request is skipped only in its own repository: a same-numbered pull
+// request on a marked issue in another repository is a taker
+// (hivecommons/hive#27005). A timeline read that fails is an error, never
+// "nobody" (hivecommons/hive#27005).
 func TestFiledForHelpTakenBy(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -114,6 +117,7 @@ func TestFiledForHelpTakenBy(t *testing.T) {
 		assignees []string
 		events    []map[string]any
 		prs       []takenPR
+		skipRepo  string
 		skipPR    int
 		filer     string
 		tlStatus  int
@@ -142,7 +146,9 @@ func TestFiledForHelpTakenBy(t *testing.T) {
 		{name: "another author's draft pull request is a taker", events: []map[string]any{takenCrossRef(9, "")},
 			prs: []takenPR{{number: 9, state: "open", draft: true, author: "bob"}}, filer: "guide", want: "open pull request #9 by @bob references it"},
 		{name: "the gated pull request itself is not a taker", events: []map[string]any{takenCrossRef(9, "")},
-			prs: []takenPR{{number: 9, state: "open", author: "app-bot"}}, skipPR: 9, filer: "guide", want: ""},
+			prs: []takenPR{{number: 9, state: "open", author: "app-bot"}}, skipRepo: "o/r", skipPR: 9, filer: "guide", want: ""},
+		{name: "a same-numbered pull request on a marked issue in another repository is a taker", events: []map[string]any{takenCrossRef(9, "")},
+			prs: []takenPR{{number: 9, state: "open", author: "bob"}}, skipRepo: "other/hive", skipPR: 9, filer: "guide", want: "open pull request #9 by @bob references it"},
 		{name: "the filer's own other pull request is not a taker", events: []map[string]any{takenCrossRef(9, "")},
 			prs: []takenPR{{number: 9, state: "open", author: "app-bot", body: "-- hive: agent=guide backend=litellm"}}, filer: "guide", want: ""},
 		{name: "the filer's own draft is not a taker", events: []map[string]any{takenCrossRef(9, "")},
@@ -165,7 +171,7 @@ func TestFiledForHelpTakenBy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := takenServer(t, tc.events, tc.prs, tc.tlStatus)
 			defer srv.Close()
-			got, err := FiledForHelpTakenBy(context.Background(), takenClient(t, srv), "o", "r", takenIssue(tc.labels, tc.assignees), tc.filer, "app-bot", tc.skipPR, nil)
+			got, err := FiledForHelpTakenBy(context.Background(), takenClient(t, srv), "o", "r", takenIssue(tc.labels, tc.assignees), tc.filer, "app-bot", tc.skipRepo, tc.skipPR, nil)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("FiledForHelpTakenBy err = %v, wantErr %v", err, tc.wantErr)
 			}

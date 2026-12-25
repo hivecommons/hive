@@ -18,8 +18,12 @@ const filedForHelpTakenPerPage = 100
 
 // FiledForHelpTakenBy names who other than filer has taken the issue: the
 // holder of a claim on it (a hive/claimed-by-* label the claim writers set,
-// or an assignee), or an open pull request other than skipPR that references
-// it (the issue timeline's cross-references). It is "" when nobody has, which
+// or an assignee), or an open pull request other than the gated one that
+// references it (the issue timeline's cross-references). The gated pull
+// request (skipPR) is skipped only in its own repository (skipRepo): a
+// marked issue in another repository can carry a competing pull request of
+// the same number, and it is a taker, not the gated PR
+// (hivecommons/hive#27005). It is "" when nobody has, which
 // lets the merge gates release the filer's own pull request without asking
 // the owner (hivecommons/hive#26992): the filed-for-help marker parks that
 // pull request for someone else, and when nobody else ever took the issue
@@ -36,7 +40,7 @@ const filedForHelpTakenPerPage = 100
 // as untaken (hivecommons/hive#27005): a timeline that cannot be read is an
 // error, on which the caller must not merge, and a competing pull request
 // that cannot be read counts as taken.
-func FiledForHelpTakenBy(ctx context.Context, client *gh.Client, owner, repo string, issue *gh.Issue, filer, appLogin string, skipPR int, logger *slog.Logger) (string, error) {
+func FiledForHelpTakenBy(ctx context.Context, client *gh.Client, owner, repo string, issue *gh.Issue, filer, appLogin, skipRepo string, skipPR int, logger *slog.Logger) (string, error) {
 	if client == nil || issue == nil {
 		return "", errors.New("filed-for-help taker check: no client or issue to read")
 	}
@@ -84,7 +88,11 @@ func FiledForHelpTakenBy(ctx context.Context, client *gh.Client, owner, repo str
 				continue
 			}
 			n := src.Issue.GetNumber()
-			if n <= 0 || n == skipPR {
+			// The gated pull request is skipped only in its own repository
+			// (skipRepo): the timeline above is the target issue's own, so a
+			// source numbered like the gated PR belongs to it only when this
+			// is also the gated PR's repository.
+			if n <= 0 || (n == skipPR && strings.EqualFold(fullRepo, skipRepo)) {
 				continue
 			}
 			pr, _, err := client.PullRequests.Get(ctx, owner, repo, n)

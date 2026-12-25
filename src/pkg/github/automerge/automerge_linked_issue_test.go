@@ -239,9 +239,17 @@ func newLinkedIssueFront(t *testing.T, backend string, f *linkedIssueFront) *htt
 			}
 			if len(parts) == 4 && parts[2] == "pulls" {
 				n, _ := strconv.Atoi(parts[3])
+				// Match a cross-referenced pull request only in the
+				// repository it was cross-referenced from, so a competitor
+				// numbered like the gated PR (acme/widget#7) does not
+				// hijack the gated PR's own read.
+				repo := parts[0] + "/" + parts[1]
 				f.mu.Lock()
 				var match *linkedIssueCrossPR
-				for _, issue := range f.issues {
+				for key, issue := range f.issues {
+					if keyRepo, _, ok := strings.Cut(key, "#"); !ok || keyRepo != repo {
+						continue
+					}
 					for i, pr := range issue.crossPRs {
 						if pr.number == n {
 							match = &issue.crossPRs[i]
@@ -582,6 +590,51 @@ func TestFiledForHelpGateChecksEveryMarkedTarget(t *testing.T) {
 	front.set("acme/widget#43", linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner")})
 	if _, reason, err := c.trySweepQueuedPR(ctx, "widget", "acme", "widget", 7, hgithub.AutoMergeQueuedLabel); err != nil || reason != "" || len(merged) != 1 {
 		t.Fatalf("every target untaken: reason=%q err=%v merges=%v; want the filer's PR released and merged", reason, err, merged)
+	}
+}
+
+// hivecommons/hive#27005: a hold or blocked label on a marked target stops
+// the merge on the untaken path too. The gate resolves targets the
+// linked-issue gate never reads — here a plain mention, which no closing or
+// reference keyword names — so without this check the untaken release would
+// merge the filer's PR over the hold the owner put on the issue.
+func TestFiledForHelpUntakenTargetHoldStillParks(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"), labels: []string{"hold"}})
+	defer srv.Close()
+	front.setBody("#42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || reason != "linked-issue:hold:#42:hold" || merges != 0 {
+		t.Fatalf("held untaken target: reason=%q err=%v merges=%d; want the hold to park the filer's PR", reason, err, merges)
+	}
+	// The hold gone, nobody has taken the issue and the PR is released.
+	front.set("acme/widget#42", linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner")})
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || reason != "" || merges != 1 {
+		t.Fatalf("hold removed: reason=%q err=%v merges=%d; want the filer's PR released and merged", reason, err, merges)
+	}
+}
+
+// hivecommons/hive#27005: the gated pull request is skipped only in its own
+// repository. A marked issue in another repository can carry a competing
+// pull request with the same number as the gated one; skipping it by number
+// alone would read a taken issue as untaken and release the filer's PR over
+// the taker.
+func TestFiledForHelpCrossRepoTargetSameNumberedTakerParks(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner")})
+	defer srv.Close()
+	front.setBody("Refs acme/other#9\n\n-- hive: agent=scanner")
+	front.set("acme/other#9", linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"),
+		crossPRs: []linkedIssueCrossPR{{number: 7, state: "open", author: "bob"}}})
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	if _, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true); err != nil || reason != "filed-for-help:acme/other#9:scanner" || merges != 0 {
+		t.Fatalf("same-numbered cross-repo taker: reason=%q err=%v merges=%d; want the filer's PR parked on the taken target", reason, err, merges)
 	}
 }
 
