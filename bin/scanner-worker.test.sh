@@ -1524,5 +1524,75 @@ else
   bad "a stale outcome file leaked into this turn's release"
 fi
 
+# ── 23. a ci-maintainer worker takes the CI lane and pushes the fix ────────
+# hivecommons/hive#26319 step 3: the CI lane's work is a fix pushed to the
+# pull request's own head, so the ci_queue source gets the CI fix-turn
+# contract, its presence row names the ci kind, and a turn that pushed
+# releases with the head_pushed reason and the head it was handed (the hive
+# settles the item on it). A turn that may not push reports not_writable with
+# the head, so the hive withholds that head from the lane.
+ci_lane() {
+  lane <<'JSON'
+{"role":"ci-maintainer","lane":"ci_queue","total":1,"items":[
+  {"repo":"acme/widget","number":90,"claim_key":"k90","source":"ci_queue","title":"fix the widget",
+   "head_sha":"head90","ci_state":"red","failing_checks":["build","unit"],
+   "checks_url":"https://github.com/acme/widget/commit/head90/checks","held":false}
+]}
+JSON
+}
+ci_cycle() { # <case> <outcome line>
+  local name="$1" line="$2"
+  state="$(instance "$name")"
+  : >"$INVOCATIONS"
+  reset_requests
+  ci_lane
+  env -u HIVE_SCANNER_REST_SOURCES STUB_OUTCOME="$line" STUB_PROMPT_DUMP="$tmp/$name/prompt.txt" \
+    HIVE_SCANNER_ROLE=ci-maintainer \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/$name/ledger" \
+    "$WORKER" run --once >"$tmp/$name/out.log" 2>&1 || true
+}
+
+ci_cycle case23a "pushed pinned the retry backoff and made the flaky assertions deterministic"
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#90" ]]; then
+  ok "a ci-maintainer worker claims the CI lane's item without a source allowlist"
+else
+  bad "the ci-maintainer worker took '$(cat "$INVOCATIONS")', want acme/widget#90"
+fi
+if grep -q 'You are the hive ci-maintainer' "$tmp/case23a/prompt.txt" \
+   && grep -q 'Head: head90' "$tmp/case23a/prompt.txt" \
+   && grep -q 'Failing checks: build, unit' "$tmp/case23a/prompt.txt" \
+   && grep -q 'gh pr checkout 90' "$tmp/case23a/prompt.txt" \
+   && grep -q 'never force-push it' "$tmp/case23a/prompt.txt" \
+   && ! grep -q 'You are the hive scanner agent' "$tmp/case23a/prompt.txt"; then
+  ok "the CI turn gets the CI fix-turn contract, not the scanner prompt"
+else
+  bad "the CI turn did not get the CI fix-turn contract: $(head -5 "$tmp/case23a/prompt.txt" | tr '\n' ' ')"
+fi
+if jq -e 'select(.method == "POST" and (.path|endswith("/claim"))) | .body | select(.role == "ci-maintainer" and .number == 90)' "$requests" >/dev/null 2>&1; then
+  ok "the claim is made under role ci-maintainer"
+else
+  bad "the claim was not made under role ci-maintainer"
+fi
+# The roster names the item as CI work, never as a review (the hive reads kind
+# "review" as a review in flight) and not as an issue.
+if jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body | select(.role == "ci-maintainer") | .items[]? | select(.repo == "acme/widget" and .number == 90 and .kind == "ci" and .state == "working")' "$requests" >/dev/null 2>&1 \
+   && ! jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body.items[]? | select(.kind == "review" or .kind == "issue")' "$requests" >/dev/null 2>&1; then
+  ok "the CI worker's presence names its pull request with kind ci"
+else
+  bad "the CI worker's presence did not name its pull request with kind ci"
+fi
+if release_body | jq -e 'select(.role == "ci-maintainer" and .number == 90 and .outcome == "completed" and .reason == "head_pushed" and .head_sha == "head90" and (has("next_step")|not))' >/dev/null 2>&1; then
+  ok "a pushed fix is released with the head_pushed reason and the head it was handed"
+else
+  bad "the pushed fix was not released with the head_pushed reason and head: $(release_body | head -1)"
+fi
+
+ci_cycle case23b "not_writable this identity cannot push to the protected head"
+if release_body | jq -e 'select(.role == "ci-maintainer" and .number == 90 and .outcome == "not_writable" and .reason == "this identity cannot push to the protected head" and .head_sha == "head90")' >/dev/null 2>&1; then
+  ok "a CI turn that may not push reports not_writable with the head it was handed"
+else
+  bad "the not-writable CI turn did not carry its head: $(release_body | head -1)"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]
