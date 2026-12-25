@@ -52,7 +52,7 @@ require (
 
 require (
 	cel.dev/expr v0.25.3 // indirect
-	github.com/ai-openshell/sdk-go v0.1.12 // indirect
+	github.com/ai-openshell/sdk-go v0.1.13 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
