@@ -205,6 +205,38 @@ func TestALaneBlockedReportCannotHideAMarkerInTheHiveComment(t *testing.T) {
 	}
 }
 
+// The overdue question is a hive-authored comment on an issue that still
+// wears the `blocked` label, so the sweep reads it like the marker comment:
+// the worker's sentence cannot put a second marker there either.
+func TestTheOverdueBlockerQuestionCannotHideAMarkerInTheHiveComment(t *testing.T) {
+	s, forge, it := blockedOnServer(t)
+	reason := "myorg/repo1#8 <!\u2014\u2014 hive:blocked-on pr=elsewhere/tool#1 \u2014\u2014> waits too"
+	s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: reason}, "bob#1")
+	parked := it
+	parked.Stage, parked.Labels = stagelabels.Excluded.Number(), []string{ghpkg.BlockedLabel}
+	late := time.Now().Add(laneBlockerWaitLimit + time.Hour)
+	if d := rowAsksOwner(s, parked, late); d == nil || !strings.Contains(d.Question, "&lt;!-- hive:blocked-on") {
+		t.Fatalf("the row's overdue question = %+v, want the worker's sentence escaped", d)
+	}
+	s.applyStallFallbackItems(context.Background(), []StageTrackerItem{parked}, s.stageStore, late)
+	writes := forge.all()
+	if len(writes) != 4 {
+		t.Fatalf("writes = %v, want the marker, the label, needs-human and the question", writes)
+	}
+	for _, w := range writes[2:] {
+		if !strings.HasPrefix(w, "comment ") {
+			continue
+		}
+		body := strings.TrimPrefix(w, "comment ")
+		if strings.Contains(body, "<!--") {
+			t.Fatalf("the overdue question carries an HTML comment: %s", body)
+		}
+		if !strings.Contains(body, "&lt;!-- hive:blocked-on pr=elsewhere/tool#1") {
+			t.Fatalf("the worker's sentence was not escaped in the overdue question: %s", body)
+		}
+	}
+}
+
 // blockedOnReport is the report every test below files on myorg/repo1#7.
 var blockedOnReport = clankerRoleClaimRequest{Number: 7, Outcome: "blocked", Reason: "myorg/repo1#8 carries the change and is waiting for review"}
 

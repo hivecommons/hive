@@ -45,17 +45,23 @@ func (rec noWorkVerdictRecord) blockerWaitOverdue(labels []string, now time.Time
 
 // workerQuestion is the question the owner reads for a worker's report: the
 // report itself, opened by how long the issue waited when its wait for a
-// named blocker ran out.
+// named blocker ran out. No `<` survives into it: workerFindingText's
+// replacer does not rescan its output, so a reason with `<!` and two em
+// dashes can still form `<!--` there, and the question becomes the hive's
+// own comment on an issue that can still wear the `blocked` label. The
+// blocked sweep reads every marker in a comment, so the worker's sentence
+// must not put a second hive:blocked-on under the hive's name.
 func (rec noWorkVerdictRecord) workerQuestion(labels []string, now time.Time) string {
-	if !rec.blockerWaitOverdue(labels, now) {
-		return rec.remainderFinding(labels)
+	question := rec.remainderFinding(labels)
+	if rec.blockerWaitOverdue(labels, now) {
+		blocker := rec.Blocker
+		if blocker == "" {
+			blocker = "the item a worker named"
+		}
+		days := int(now.Sub(rec.RecordedAt) / (24 * time.Hour))
+		question = fmt.Sprintf("This issue has waited %d days for %s, which is still open. %s", days, blocker, question)
 	}
-	blocker := rec.Blocker
-	if blocker == "" {
-		blocker = "the item a worker named"
-	}
-	days := int(now.Sub(rec.RecordedAt) / (24 * time.Hour))
-	return fmt.Sprintf("This issue has waited %d days for %s, which is still open. %s", days, blocker, rec.remainderFinding(labels))
+	return strings.ReplaceAll(question, "<", "&lt;")
 }
 
 // blockerChainReaches reports that the item at blockerKey waits, through the
@@ -91,9 +97,9 @@ func sameLaneItemKey(a, b string) bool {
 // parkLaneIssueOnBlocker makes a lane worker's "blocked" report wait for the
 // item it starts with, as a relay's does: the blocked-on marker, then the
 // `blocked` label. The blocked sweep takes the label off when that item closes,
-// which also ends the report (simpleBlockerClosed). It reports whether both were
-// written, as the blocker's item key; if not (""), the owner is asked as for
-// any other report. A blocker that already waits on this issue, directly or
+// which also ends the report (simpleBlockerClosed). It returns the blocker's
+// item key when both were written; if not (""), the owner is asked as for any
+// other report. A blocker that already waits on this issue, directly or
 // through other recorded blockers, parks nothing: both would wait forever.
 func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) string {
 	m := laneBlockedOnRE.FindStringSubmatch(reason)
@@ -122,7 +128,7 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 	// readable and open must not park the issue, because a `blocked` label that
 	// nothing can lift would hide it from the owner for good.
 	if summary, found, err := gh.IssueSummary(ctx, m[1], blocker); err != nil || !found || summary.State != "open" {
-		s.logger.Info("lane blocked report: named blocker unreadable, missing or closed; the owner is asked instead", "repo", full, "number", number, "blocker", m[1]+"#"+m[2], "error", err)
+		s.logger.Info("lane blocked report: named blocker unreadable, missing or closed; the owner is asked instead", "repo", full, "number", number, "blocker", blockerKey, "error", err)
 		return ""
 	}
 	// The marker first: a `blocked` label with no marker is one nothing lifts.
@@ -145,6 +151,6 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 		s.logger.Warn("lane blocked report: adding the blocked label failed; the owner is asked instead", "repo", full, "number", number, "error", err)
 		return ""
 	}
-	s.logger.Info("lane blocked report: issue waits for its blocker", "repo", full, "number", number, "blocker", m[1]+"#"+m[2])
+	s.logger.Info("lane blocked report: issue waits for its blocker", "repo", full, "number", number, "blocker", blockerKey)
 	return blockerKey
 }

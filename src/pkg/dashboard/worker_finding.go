@@ -501,7 +501,7 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 	case parked, found && ownerAnswered(rec.Asked, rec.ParkedAt, parked, now):
 		h.simpleForgetIssueTurns(itemKey)
 		return "", false
-	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number() && !(found && rec.blockerWaitOverdue(it.Labels, now)),
+	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number() && !rec.blockerWaitOverdue(it.Labels, now),
 		!s.simpleReworkUnheld(it, now), issueVerifiedDone(it):
 		// An issue whose wait for the blocker a worker named ran out is still
 		// out of Actionable (the `blocked` label), and is asked about all the same.
