@@ -279,3 +279,45 @@ func TestReviewBacklogBlockedItems(t *testing.T) {
 		t.Fatalf("items = %+v", items)
 	}
 }
+
+// Two findings filed as one item: the item must not close while one of them
+// was never reported fixed at the head that merged.
+func TestReviewBacklogSharedItemStaysOpenWhileAFindingIsNotFixed(t *testing.T) {
+	withReviewBacklogState(t)
+	ledger := newReviewBacklogLedger()
+	rec := reviewBacklogFingerprintRecord{Destination: config.ReviewBacklogLinear, ItemID: "id-SHARED", ItemKey: "SHARED", BlockedOnPR: 5, BlockState: reviewBacklogBlockBlocked, File: "pkg/bridge.rs", Title: "Review backlog (correctness): bridgeAndStage leaves wiped slots in the state file"}
+	fixed := rec
+	fixed.FixedAtHead, fixed.FixedNote = "abc", "fixed"
+	ledger.setFingerprint("o/r", "fp-a-fixed", fixed)
+	ledger.setFingerprint("o/r", "fp-b-open", rec)
+	if err := ledger.save("", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	srv := recheckServer(t, `{"number":5,"state":"closed","merged":true,"base":{"ref":"v5"},"head":{"sha":"abc"}}`)
+	sink := &fakeCloserSink{fakeResolverSink: fakeResolverSink{fakeBacklogSink: fakeBacklogSink{dest: config.ReviewBacklogLinear}}}
+	c := recheckClient(t, srv.URL, sink)
+	res := ReconcileReviewBacklogBlocks(context.Background(), c, nil)
+	if res.Closed != 0 || res.Lifted != 2 || res.Errors != 0 || len(sink.closed) != 0 {
+		t.Fatalf("closed %d, lifted %d, errors %d, closed items %v; want the shared item lifted and never closed", res.Closed, res.Lifted, res.Errors, sink.closed)
+	}
+}
+
+// Two findings filed as one item, both reported fixed at the head that
+// merged: the item still closes.
+func TestReviewBacklogSharedItemClosesWhenEveryFindingIsFixed(t *testing.T) {
+	withReviewBacklogState(t)
+	ledger := newReviewBacklogLedger()
+	rec := reviewBacklogFingerprintRecord{Destination: config.ReviewBacklogLinear, ItemID: "id-SHARED", ItemKey: "SHARED", BlockedOnPR: 5, BlockState: reviewBacklogBlockBlocked, File: "pkg/bridge.rs", Title: "Review backlog (correctness): bridgeAndStage leaves wiped slots in the state file", FixedAtHead: "abc", FixedNote: "fixed"}
+	ledger.setFingerprint("o/r", "fp-a-fixed", rec)
+	ledger.setFingerprint("o/r", "fp-b-fixed", rec)
+	if err := ledger.save("", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	srv := recheckServer(t, `{"number":5,"state":"closed","merged":true,"base":{"ref":"v5"},"head":{"sha":"abc"}}`)
+	sink := &fakeCloserSink{fakeResolverSink: fakeResolverSink{fakeBacklogSink: fakeBacklogSink{dest: config.ReviewBacklogLinear}}}
+	c := recheckClient(t, srv.URL, sink)
+	res := ReconcileReviewBacklogBlocks(context.Background(), c, nil)
+	if res.Closed != 2 || res.Lifted != 0 || res.Errors != 0 || len(sink.closed) == 0 {
+		t.Fatalf("closed %d, lifted %d, errors %d, closed items %v; want the shared item closed", res.Closed, res.Lifted, res.Errors, sink.closed)
+	}
+}

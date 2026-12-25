@@ -67,9 +67,7 @@ func claimLoadServer(t *testing.T) *Server {
 	if err := review.WriteArtifact(review.ReviewVerdictsPath, review.Artifact{Items: items}); err != nil {
 		t.Fatalf("WriteArtifact: %v", err)
 	}
-	orig := review.ReviewDispatchStatePath
-	review.ReviewDispatchStatePath = filepath.Join(t.TempDir(), "review-dispatch-state.json")
-	t.Cleanup(func() { review.ReviewDispatchStatePath = orig })
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(t.TempDir(), "review-dispatch-state.json")))
 	return s
 }
 

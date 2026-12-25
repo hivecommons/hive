@@ -67,6 +67,9 @@ func liftBlockedNativeClosed(ctx context.Context, client *Client, t blockedIssue
 	if !closedSince {
 		return false
 	}
+	for _, b := range blockers {
+		client.noteBlockerClosedAt(t.repo, t.number, b.ClosedAt)
+	}
 	if err := client.unblockIssue(ctx, t.repo, t.number); err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)

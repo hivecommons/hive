@@ -51,7 +51,7 @@ test("watchdog reports the stalled discovery phase without emitting a partial ca
   const preload = path.join(root, "watchdog.cjs");
   writeFileSync(preload, `
     const original = global.setTimeout;
-    global.setTimeout = (fn, ms, ...args) => original(fn, ms === 15000 ? 100 : ms, ...args);
+    global.setTimeout = (fn, ms, ...args) => original(fn, ms === 30000 ? 100 : ms, ...args);
   `);
   for (const [hang, phase] of [["start", "starting Copilot CLI"], ["list", "listing models"], ["stop", "stopping Copilot CLI"]]) {
     const result = spawnSync(process.execPath, ["--require", preload, helper], {
@@ -61,7 +61,7 @@ test("watchdog reports the stalled discovery phase without emitting a partial ca
     });
     assert.equal(result.status, 1, result.stderr);
     assert.equal(result.stdout, "");
-    assert.match(result.stderr, new RegExp(`timed out after 15000ms while ${phase}`));
+    assert.match(result.stderr, new RegExp(`timed out after 30000ms while ${phase}`));
   }
   const success = spawnSync(process.execPath, [helper], {
     env: { ...process.env, NODE_OPTIONS: "", COPILOT_CLI_PATH: "/fake/copilot.js", HANG_PHASE: "" },
@@ -390,7 +390,7 @@ function runListDeadlineHelper(t, source) {
   writeFileSync(preload, `
     const original = global.setTimeout;
     global.setTimeout = (fn, ms, ...args) =>
-      original(fn, ms === 5000 ? 50 : ms === 15000 ? 1500 : ms, ...args);
+      original(fn, ms === 5000 ? 50 : ms === 30000 ? 1500 : ms, ...args);
   `);
   return runHelper(t, helper, { NODE_OPTIONS: `--require=${preload}` });
 }
@@ -478,4 +478,28 @@ test("#23914: a model-list entitlement rejection is not retried", (t) => {
   assert.equal(result.status, 1, result.stderr);
   assert.equal(result.stdout, "");
   assert.equal(result.stderr, "stopped\ncopilot-models: Not authenticated. Please authenticate first.\n");
+});
+
+test("#26854: a CLI cold start slower than the old 15 s budget still yields the catalog", (t) => {
+  // Every timer is scaled 1/100, so the stub's 18 s start (180 ms) outruns
+  // the old 15 s watchdog (150 ms) but fits the current one.
+  const { root, helper } = makeHelperRoot(t, {
+    "@microsoft/copilot-sdk": `
+      exports.RuntimeConnection = { forSpawnedStdio: () => ({}) };
+      exports.CopilotClient = class {
+        start() { return new Promise((resolve) => setTimeout(resolve, 18000)); }
+        async listModels() { return [{ id: "slow-start" }]; }
+        async stop() {}
+      };
+    `,
+  });
+  const preload = path.join(root, "scaled-timers.cjs");
+  writeFileSync(preload, `
+    const original = global.setTimeout;
+    global.setTimeout = (fn, ms, ...args) => original(fn, typeof ms === "number" ? ms / 100 : ms, ...args);
+  `);
+  const result = runHelper(t, helper, { NODE_OPTIONS: `--require=${preload}` });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(JSON.parse(result.stdout), { models: [{ id: "slow-start" }] });
 });

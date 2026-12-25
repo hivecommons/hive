@@ -43,11 +43,27 @@ func TestResolveStageAppAuthoredHandoffsAttributeToSelfLane(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#14607: a posted decision question must not be masked by a
-// conflicting lane reason that no fixer is kicked for.
-func TestClassifyStageDecisionRequestedOutranksConflict(t *testing.T) {
+// hivecommons/hive#14607 kept a posted decision question above a conflicting
+// lane reason ("a conflict is moot if the answer is to close it").
+// hivecommons/hive#26482 reverses that for conflicts: a conflicting PR cannot
+// merge whatever the person decides, so the rebase is owed now and the
+// decision only gates the merge. Red CI and a changes-requested verdict keep
+// parking behind the question: the answer may make them moot.
+func TestClassifyStageConflictOutranksPendingDecision(t *testing.T) {
 	detail := stageDetail{VerdictKnown: true, Verdict: ContributorLaneVerdict{Configured: true, Verdict: "requires_human", DecisionRequested: true}}
-	for _, reason := range []string{"conflicting", "not-mergeable", "changes-requested"} {
+	for _, reason := range []string{"conflicting", "not-mergeable", "label:needs-rebase"} {
+		v := ClassifyStage(stageObservation{Lane: stageLaneSelf, Reason: reason, HeadSHA: goldenHead, Detail: detail})
+		if v.Stage != stagelabels.Fixing || v.Human || v.Reason != "" {
+			t.Fatalf("%q classified as %+v, want fixing with no reason", reason, v)
+		}
+	}
+	// A conflict spelled only by the label reaches the same fixing route.
+	v := ClassifyStage(stageObservation{Lane: stageLaneSelf, Reason: "check-pending", HeadSHA: goldenHead, Labels: []string{"needs-rebase"}, Detail: detail})
+	if v.Stage != stagelabels.Fixing || v.Human {
+		t.Fatalf("needs-rebase label classified as %+v, want fixing", v)
+	}
+	// The park still holds a head whose only defect is not its base.
+	for _, reason := range []string{"changes-requested", "check-failing:unit", "ci-pending"} {
 		v := ClassifyStage(stageObservation{Lane: stageLaneSelf, Reason: reason, HeadSHA: goldenHead, Detail: detail})
 		if v.Stage != stagelabels.NeedsDecision || !v.Human || v.Reason != StageReasonDecisionRequested {
 			t.Fatalf("%q classified as %+v, want needs-decision with %s", reason, v, StageReasonDecisionRequested)
