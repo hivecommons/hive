@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
@@ -13,6 +14,13 @@ import (
 // report starts with: "owner/repo#123 <why>". A reference further on is only
 // part of the sentence and names no blocker.
 var laneBlockedOnRE = regexp.MustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?:[\s:;,.)]|$)`)
+
+// waitsOnItsBlocker reports that the hive parked the issue on the blocker the
+// worker named, so nobody is asked: the `blocked` label is on the row, or was
+// added too recently for the listing to show it.
+func (rec noWorkVerdictRecord) waitsOnItsBlocker(labels []string, now time.Time) bool {
+	return rec.WaitsOnBlocker && (stageTrackerHasLabel(labels, ghpkg.BlockedLabel) || now.Sub(rec.RecordedAt) < workerFindingLabelLag)
+}
 
 // parkLaneIssueOnBlocker makes a lane worker's "blocked" report wait for the
 // item it starts with, as a relay's does: the blocked-on marker, then the

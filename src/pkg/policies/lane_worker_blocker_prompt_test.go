@@ -12,7 +12,7 @@ import (
 func TestLaneWorkersAreToldToNameTheBlocker(t *testing.T) {
 	const want = "blocked <owner/repo>#<n> <why>"
 	for _, path := range []string{
-		filepath.Join("..", "..", "policies", "scanner.md"),
+		filepath.Join(policySourceDir, "scanner.md"),
 		filepath.Join("defaults", "scanner.md"),
 		filepath.Join("..", "..", "..", "bin", "scanner-worker.sh"),
 		filepath.Join("..", "..", "..", "bin", "reviewer-farm.sh"),

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // blockedOnForge records the comments and labels written on myorg/repo1#7, in
@@ -88,6 +89,26 @@ func TestALaneReportThatNamesItsBlockerWaitsForIt(t *testing.T) {
 	if len(writes) != 2 || !strings.HasPrefix(writes[0], "comment ") || !strings.Contains(writes[0], "hive:blocked-on pr=myorg/repo1#8") ||
 		!strings.HasPrefix(writes[1], "label ") || !strings.Contains(writes[1], `"blocked"`) {
 		t.Fatalf("writes = %v, want the blocked-on comment and then the blocked label", writes)
+	}
+	// The dashboard row asks nothing while the issue waits, and asks once the
+	// label has been missing for longer than the listing can lag.
+	parked := it
+	parked.Stage, parked.Labels = stagelabels.Excluded.Number(), []string{ghpkg.BlockedLabel}
+	for _, row := range []struct {
+		name string
+		item StageTrackerItem
+		in   time.Duration
+		asks bool
+	}{
+		{"label not listed yet", it, 2 * verdictSettleTimeout, false},
+		{"label on the row", parked, 2 * workerFindingLabelLag, false},
+		{"label never showed up", it, 2 * workerFindingLabelLag, true},
+	} {
+		items := []StageTrackerItem{row.item}
+		s.stageTrackerApplyWorkerFindings(items, time.Now().Add(row.in))
+		if asks := items[0].DecisionNeeded != nil; asks != row.asks {
+			t.Errorf("%s: the row asks the owner = %v, want %v", row.name, asks, row.asks)
+		}
 	}
 	sweep := func(at time.Time) {
 		s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, at)

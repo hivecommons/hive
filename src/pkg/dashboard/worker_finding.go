@@ -413,7 +413,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it, now) {
 				continue
 			}
-			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) {
+			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) {
 				finding, done = rec.remainderFinding(it.Labels), rec.saysDone()
 				it.remainderDone = done && issuePartlyDone(it.Labels)
 			}
@@ -507,10 +507,9 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 		}
 		return h.simpleIssueUnmovedFinding(itemKey), true
 	case !rec.ParkedAt.IsZero(), now.Sub(rec.RecordedAt) < verdictSettleTimeout,
-		// The `blocked` label the hive just added is not on the row yet.
-		rec.WaitsOnBlocker && now.Sub(rec.RecordedAt) < workerFindingLabelLag:
-		// Already asked, or the hive is still checking the evidence and may
-		// close the issue itself.
+		rec.waitsOnItsBlocker(it.Labels, now):
+		// Already asked, the hive is still checking the evidence and may close
+		// the issue itself, or the issue waits for the blocker the worker named.
 		return "", false
 	}
 	return rec.remainderFinding(it.Labels), true

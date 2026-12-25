@@ -49,7 +49,7 @@ One report is enough. The item goes to Needs decision with the worker's sentence
 | `not_writable` | It may not push to the branch | |
 | `superseded` | A merged pull request already carries the change. The row says whether the hive could confirm that all of it is on the base branch | |
 | `no_work_needed` | Nothing to change at this head | Nothing left to do. The hive closes it when it can verify the merged pull request and the report does not say that work is left, otherwise the row offers Close |
-| `blocked` | | The next step is a person's, or is outside the repository |
+| `blocked` | | The next step is a person's, or is outside the repository. A report that starts with an open issue or pull request waits for that item instead, and the owner is not asked (see below) |
 
 The hive adds `needs-human` and one comment with the same sentence. A pull request goes back on offer when it gets a new commit. Under `no_work_needed` it also goes back when a reviewer asks for changes, it starts to conflict, or a check ends differently; under `superseded` or `not_writable` those signals change nothing, and the report stands until the head moves — a new review, conflict or check result does not alter what the worker found. Either goes back on offer when you decide, or take `needs-human` off.
 
