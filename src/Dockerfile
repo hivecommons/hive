@@ -541,7 +541,7 @@ RUN npm install -g --ignore-scripts --no-fund --no-audit "ccusage@${CCUSAGE_VERS
     echo "WARN: ccusage install failed — skipping (parallel run reports a source failure)"
 
 # --- Layer 7: Claude Code (most frequent updates) ---
-ARG CLAUDE_CODE_VERSION=2.1.357
+ARG CLAUDE_CODE_VERSION=2.1.358
 # --ignore-scripts (kept, deliberately: no arbitrary postinstall runs during the
 # build) skips claude-code's install.cjs, which is what LINKS the platform
 # native binary into the package's bin/. The binary itself ships in the
