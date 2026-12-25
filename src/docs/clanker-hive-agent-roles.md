@@ -717,7 +717,10 @@ booked exactly as a relay's completion verdict is. In the
 [simple workflow](simple-workflow.md) any of these reports also asks the owner,
 and no clock puts the item back on offer. A pull request report asks at once. An
 issue report asks after the 90-second settle window, so the hive can verify and
-close a `no_work_needed` issue itself first.
+close a `no_work_needed` issue itself first. A `blocked` report that starts with
+an open issue or pull request of a repository this hive manages
+(`<owner/repo>#<n> <why>`) does not ask: the issue waits for that item and is
+offered again when it closes.
 
 Either one is recorded against the head it was reported on, in the claim
 ledger, for every role. Until that head moves the pull request is withheld from
@@ -1267,7 +1270,8 @@ records: the prompt names a per-turn outcome file, the agent writes one line
 to it (`superseded <owner/repo>#<n>` for a change that already landed through
 that merged pull request, `no_work_needed <one-line why>` when nothing is
 needed at this head, `not_writable <what is owed>` when it still needs a push
-the worker may not make, and on an issue `no_work_needed <why>` or
+the worker may not make, and on an issue `no_work_needed <why>`,
+`blocked <owner/repo>#<n> <why>` when it waits for that open item, or
 `blocked <why>` — the same words `bin/scanner-worker.sh` reports), and the hub
 release carries that
 outcome. The hive verifies a superseded report against the forge and
