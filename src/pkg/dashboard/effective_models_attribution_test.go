@@ -166,14 +166,10 @@ func TestEffectiveModelsIssueQualityMixAdjustmentAndSegmentation(t *testing.T) {
 
 func TestEffectiveModelsEnrichmentFromVerdictsAndPausesOverHTTP(t *testing.T) {
 	dir := t.TempDir()
-	origVerdicts := review.ReviewVerdictsPath
 	origPauses := ghpkg.ReviewerPauseLogPath
-	review.ReviewVerdictsPath = filepath.Join(dir, "review-verdicts.json")
 	ghpkg.ReviewerPauseLogPath = filepath.Join(dir, "reviewer-pauses.json")
-	t.Cleanup(func() {
-		review.ReviewVerdictsPath = origVerdicts
-		ghpkg.ReviewerPauseLogPath = origPauses
-	})
+	t.Cleanup(func() { ghpkg.ReviewerPauseLogPath = origPauses })
+	t.Cleanup(review.SetVerdictsPathForTest(filepath.Join(dir, "review-verdicts.json")))
 
 	now := time.Now().UTC()
 	if err := review.WriteArtifact(review.ReviewVerdictsPath, review.Artifact{

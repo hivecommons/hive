@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.414.3)
+
+### Fixed
+
+- The Activity Monitor no longer asks for a decision on an issue that its own workflow closes after the next passing run, and no longer counts it as waiting on you; the Overview card already showed it as waiting on that run ([#26874](https://github.com/hivecommons/hive/issues/26874)).
+
+## 2026-12-25 (v6.414.2)
+
+### Fixed
+
+- When the pull request behind a worker's claim has closed or merged and its issue is still open, **Let hive decide** now releases the claim once the worker has had its normal time, instead of asking the owner to close a pull request that is already closed; the row no longer says there never was one (#26866).
+
+## 2026-12-25 (v6.414.1)
+
+### Fixed
+
+- In the simple workflow, `needs-human` now comes off a pull request the loop guard parked once the hive's adjudicator clears its current head and CI is green, instead of waiting for a person. The adjudicator is no longer told to remove the label itself, a request the label relay refuses together with its `reviewer-passed` label ([#26768](https://github.com/hivecommons/hive/issues/26768)).
+
+## 2026-12-25 (v6.414.0)
+
+### Added
+
+- An owner can now turn the automatic re-runs of red optional CI runs on and off without editing `hive.yaml` ([#26869](https://github.com/hivecommons/hive/issues/26869)). **Settings → Features → Auto-merge → Re-run red optional CI runs** has the switch, the number of re-runs per workflow run and the wait for a required check that never reports, and the admin MCP's `auto_merge.update` takes the same three settings. They change `auto_merge.ci_rerun`, stay off by default, and apply on the next pass with no restart.
+
 ## 2026-12-25 (v6.413.10)
 
 ### Fixed
