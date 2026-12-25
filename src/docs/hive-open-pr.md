@@ -130,12 +130,19 @@ that even a correct `Closes #N` can be downgraded to `Refs #N` by the watcher
 when auto-closing the issue would be unsafe — see
 [Policy gates](#policy-gates-that-change-or-reject-your-request) below.
 
-Flags `gh` accepts but this path does not need — `--draft`, `--fill`, `--web`,
+Flags `gh` accepts but this path does not need — `--fill`, `--web`,
 `--no-maintainer-edit` — are **accepted and ignored**, so an agent's existing
-command line does not need rewriting. Note that `--draft` being ignored means
-**you cannot open a draft PR this way**; the PR opens ready for review. Any
-other unrecognized flag is ignored with a warning on stderr naming it — with
-one deliberate exception:
+command line does not need rewriting. `--draft` (and gh's short `-d`) is
+**refused** with exit `2` and no request written
+([#26891](https://github.com/hivecommons/hive/issues/26891)): the request this
+wrapper writes has no draft field, so the flag cannot be honored, and silently
+dropping it used to open a PR already ready for review on a caller that asked
+for a draft. Drafts are a server-side repository policy (`draft_first`,
+[#22937](https://github.com/hivecommons/hive/issues/22937)) — on an opted-in
+repository the hive opens the PR as a draft on its own — so if your task asks
+for a draft PR, open the PR ready for review and let the hold gate and CI keep
+an unproven change from merging. Any other unrecognized flag is ignored with a
+warning on stderr naming it — with one deliberate exception:
 
 `--label`/`-l` is **accepted silently and its value discarded**
 (`bin/hive-open-pr.sh:149`). No warning is printed, on purpose: `--label hold`

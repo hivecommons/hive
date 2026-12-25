@@ -248,6 +248,37 @@ check_exit "unrecognized flag still exits 0" 0 \
   test -n "$(find_req a6)"
 reset_reqs
 
+# --- Section 6b: --draft refusal (#26891) ---
+echo ""
+echo "--- --draft refusal ---"
+
+# --draft cannot be honored (the request JSON has no draft field) and silently
+# dropping it opened a READY PR on a caller that asked for a draft, so it must
+# refuse the way hive-open-issue refuses unknown flags: exit 2, nothing written.
+check_exit "--draft exits 2" 2 \
+  run_script a6 --repo o/r --head h --title T --body B --draft
+check_exit "--draft writes no request" 0 \
+  test -z "$(find_req a6)"
+check_exit "gh short -d exits 2" 2 \
+  run_script a6 --repo o/r --head h --title T --body B -d
+check_exit "--draft among tolerated flags still exits 2" 2 \
+  run_script a6 --repo o/r --head h --title T --body B --fill --draft
+check_exit "refused --draft still writes no request" 0 \
+  test -z "$(find_req a6)"
+STDERR_OUT="$( (cd "$GIT_REPO" && env HIVE_AGENT=a6 HIVE_OPEN_PR_REQ_DIR="$REQ_DIR" \
+  bash "$MODIFIED_SCRIPT" --repo o/r --head h --title T --body B --draft) 2>&1 >/dev/null )"
+case "$STDERR_OUT" in
+  *"REFUSING --draft"*) check "--draft refusal is loud on stderr" ok ok;;
+  *) check "--draft refusal is loud on stderr" "REFUSING --draft" "$STDERR_OUT";;
+esac
+
+# The other value-less gh flags stay tolerated: only --draft changes behavior.
+check_exit "--fill/--web/--no-maintainer-edit still tolerated" 0 \
+  run_script a6 --repo o/r --head h --title T --body B --fill --web --no-maintainer-edit
+check_exit "tolerated flags still write the request" 0 \
+  test -n "$(find_req a6)"
+reset_reqs
+
 # --- Section 7: coauthor-check exit codes ---
 echo ""
 echo "--- issue-coauthor integration ---"
