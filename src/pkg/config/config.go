@@ -314,6 +314,10 @@ type Config struct {
 	// writes the proxy refuses (enforce, #9772). Default empty -> every agent
 	// keeps every operation and every direct write path it has today.
 	WriteSurface WriteSurfaceConfig `yaml:"write_surface,omitempty" json:"write_surface,omitempty"`
+	// ReadSurface lists the lanes whose issue enumeration the GitHub proxy
+	// refuses (hivecommons/hive#26696). Default empty -> every read an agent
+	// has today keeps working.
+	ReadSurface ReadSurfaceConfig `yaml:"read_surface,omitempty" json:"read_surface,omitempty"`
 	// Publication is the audit campaign's authorized issue publisher opt-in
 	// (hivecommons/hive#8353). Default off → nothing is ever filed.
 	Publication PublicationConfig `yaml:"publication,omitempty" json:"publication,omitempty"`
