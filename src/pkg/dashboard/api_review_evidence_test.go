@@ -27,13 +27,13 @@ import (
 func reviewEvidenceTestEnv(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	origRoot, origVerdicts, origLegacy, origLinks := ghpkg.ReviewEvidenceRoot, review.ReviewVerdictsPath, review.LegacyReviewVerdictsPath, ghpkg.ReviewLinksPath
+	origRoot, origLinks := ghpkg.ReviewEvidenceRoot, ghpkg.ReviewLinksPath
 	ghpkg.ReviewEvidenceRoot = filepath.Join(dir, "evidence")
-	review.ReviewVerdictsPath = filepath.Join(dir, "review-verdicts.json")
-	review.LegacyReviewVerdictsPath = filepath.Join(dir, "legacy-review-verdicts.json")
 	ghpkg.ReviewLinksPath = filepath.Join(dir, "review-links.json")
+	t.Cleanup(review.SetLegacyVerdictsPathForTest(filepath.Join(dir, "legacy-review-verdicts.json")))
+	t.Cleanup(review.SetVerdictsPathForTest(filepath.Join(dir, "review-verdicts.json")))
 	t.Cleanup(func() {
-		ghpkg.ReviewEvidenceRoot, review.ReviewVerdictsPath, review.LegacyReviewVerdictsPath, ghpkg.ReviewLinksPath = origRoot, origVerdicts, origLegacy, origLinks
+		ghpkg.ReviewEvidenceRoot, ghpkg.ReviewLinksPath = origRoot, origLinks
 	})
 	return dir
 }

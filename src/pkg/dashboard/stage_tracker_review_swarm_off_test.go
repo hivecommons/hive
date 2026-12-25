@@ -20,10 +20,8 @@ import (
 // sat at "Review 0/5 · in progress" with green CI and no dispatch at all.
 func TestStageTrackerReviewPendingSwarmOffIsNotInProgress(t *testing.T) {
 	dir := t.TempDir()
-	origDispatch, origVerdicts := review.ReviewDispatchStatePath, review.ReviewVerdictsPath
-	review.ReviewDispatchStatePath = filepath.Join(dir, review.ReviewDispatchStateFile)
-	review.ReviewVerdictsPath = filepath.Join(dir, review.ReviewVerdictsFile)
-	t.Cleanup(func() { review.ReviewDispatchStatePath, review.ReviewVerdictsPath = origDispatch, origVerdicts })
+	t.Cleanup(review.SetVerdictsPathForTest(filepath.Join(dir, review.ReviewVerdictsFile)))
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(dir, review.ReviewDispatchStateFile)))
 
 	now := time.Date(2026, 11, 7, 19, 0, 0, 0, time.UTC)
 	head := "005509a63ec4ce4c3a3f03f3beb11aa86da7278d"

@@ -137,7 +137,7 @@ func reviewQueueState(shared bool) (review.Artifact, review.DispatchState, error
 	var dispatch review.DispatchState
 	var err error
 	if shared {
-		artifact, err = reviewArtifactMemo.load(review.ReviewVerdictsPath, loadArtifact)
+		artifact, err = reviewArtifactMemo.load(review.VerdictsPath(), loadArtifact)
 	} else {
 		artifact, err = loadArtifact()
 	}
@@ -148,7 +148,7 @@ func reviewQueueState(shared bool) (review.Artifact, review.DispatchState, error
 		artifact = review.Artifact{}
 	}
 	if shared {
-		dispatch, err = reviewDispatchMemo.load(review.ReviewDispatchStatePath, loadDispatch)
+		dispatch, err = reviewDispatchMemo.load(review.DispatchStatePath(), loadDispatch)
 	} else {
 		dispatch, err = loadDispatch()
 	}
