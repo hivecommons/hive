@@ -1,0 +1,1 @@
+- The comment on an issue parked after repeated claims now names a reply that releases it, `/hive decision` with an instruction; it used to offer `/hive approve`, which the hive then refused (#26942)
