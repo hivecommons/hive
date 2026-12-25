@@ -63,8 +63,8 @@ func SummarizeCommitChecksRequired(ctx context.Context, client *gh.Client, owner
 		return CommitChecksSummary{}, err
 	}
 	counted := statuses
-	if len(required) > 0 && !required[prowLgtmStatusContext] {
-		counted = withoutPendingProwLgtm(statuses)
+	if len(required) > 0 {
+		counted = withoutPersonGatedPending(statuses, required)
 	}
 	out := summarizeChecks(counted, runs)
 	if len(required) > 0 {
@@ -73,15 +73,23 @@ func SummarizeCommitChecksRequired(ctx context.Context, client *gh.Client, owner
 	return out, nil
 }
 
-// withoutPendingProwLgtm drops a pending prow/lgtm status. Prow's
-// commit-bound lgtm keeps it pending until a person comments /lgtm on this
-// head, so nothing is running and waiting does not finish it. The caller
-// uses it only when prow/lgtm is known not to be a required check. Every
-// other state, and every other context, is kept.
-func withoutPendingProwLgtm(statuses []*gh.RepoStatus) []*gh.RepoStatus {
+// okToTestCommand is the comment a maintainer writes to let a build system
+// (Prow, Pipelines as Code) run on a pull request from someone it does not
+// know. The pending status it leaves until then names the command.
+const okToTestCommand = "/ok-to-test"
+
+// withoutPersonGatedPending drops the pending statuses that end with a
+// person's comment and not with time: prow/lgtm, which Prow keeps pending
+// until someone comments /lgtm on this head, and any status whose description
+// says it waits for /ok-to-test. Nothing is running behind them. A context in
+// required is always kept, and so is every other state and every other
+// pending status. The caller uses it only when the required set is known.
+func withoutPersonGatedPending(statuses []*gh.RepoStatus, required map[string]bool) []*gh.RepoStatus {
 	out := make([]*gh.RepoStatus, 0, len(statuses))
 	for _, s := range statuses {
-		if strings.TrimSpace(s.GetContext()) == prowLgtmStatusContext && s.GetState() == "pending" {
+		name := strings.TrimSpace(s.GetContext())
+		personGated := name == prowLgtmStatusContext || strings.Contains(strings.ToLower(s.GetDescription()), okToTestCommand)
+		if s.GetState() == "pending" && personGated && !required[name] {
 			continue
 		}
 		out = append(out, s)

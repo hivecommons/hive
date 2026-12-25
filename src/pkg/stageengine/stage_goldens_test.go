@@ -837,7 +837,7 @@ func generateStageGoldens() map[string][]stageGoldenCase {
 		},
 		{
 			Name: "regression/15202-human-author-decision-requested-conflicting-is-071",
-			Note: "hivecommons/hive#15202 (seen on #15157): a decision-requested verdict on a conflicting head a person pushed themselves goes to 071 Needs author with the rebase, not to 085 and never to adoption.",
+			Note: "hivecommons/hive#15202, #26482: a decision-requested verdict on a conflicting head goes to the author's fixing stage with the rebase, whatever the author kind — the head cannot merge until it is rebased, so the decision only gates the merge.",
 			Input: stageGoldenInput{Observations: single(stageLaneContributor, "conflicting", stageGoldenDetail{Verdict: humanDecisionRequested, Role: "trusted"}), AuthorKind: string(authorkind.Human),
 				Route: &stageGoldenRoute{Checks: green, Verdict: humanDecisionRequested}},
 		},
