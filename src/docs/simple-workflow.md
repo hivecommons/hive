@@ -69,7 +69,7 @@ A claim means a worker is on the issue now. A worker's claim ends, and the issue
 
 - the worker is gone for 5 minutes, or connected and busy elsewhere for 2 minutes;
 - the worker has sent no progress for the task for 15 minutes;
-- 30 minutes passed with no pull request, commit or comment by the holder on the issue (`governor.claims.no_evidence_release_s`).
+- 30 minutes passed with no pull request, commit or comment by the holder on the issue (a commit pushed with the token the hive gave the relay counts) (`governor.claims.no_evidence_release_s`).
 
 A pull request that waits on your decision is offered to nobody, except for the one mechanical job its head needs before any answer could let it merge, when the hive or an owner opened it: a conflict with its base, or a red check. A worker then merges the base in, or makes the failing checks green, and changes nothing else. See [A parked pull request with a red check or a conflict](#a-parked-pull-request-with-a-red-check-or-a-conflict).
 

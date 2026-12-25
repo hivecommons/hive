@@ -235,7 +235,7 @@ type StageLabelPolicy struct {
 	// maintainer at 085 with reason `workflow-approval-required:held-runs:<ids>`.
 	// A nil result is unknown; a non-nil empty result reports no hold. An
 	// unknown result cannot replace an existing same-head held-runs park
-	// with pending CI. A nil callback disables that check.
+	// with 050, 060 or 090. A nil callback disables that check.
 	HeldWorkflowRuns func(repo string, number int, head string) []int64
 	// TransientCITriaged reports whether the hive's own `hive-ci-transient`
 	// triage covers every failing check run on the PR head (repo
@@ -394,6 +394,13 @@ type StageTracker struct {
 	// here, not on the engine, because each sweep builds a fresh engine
 	// (hivecommons/hive#20640).
 	warned map[string]bool
+	// carriedTrust marks the keys whose author a lane last noted as trusted
+	// and whose contributor-lane record has not come yet. Unlike details it
+	// survives drain: the lane notes the role when it admits the author and
+	// records its result about a second later, and the other sweep driver may
+	// drain in between. The contributor lane's next record takes it, and a
+	// note of a lower tier removes it. Created on first use.
+	carriedTrust map[string]bool
 }
 
 // stageOwner is the lane that set a PR's current stage, for which head, and
@@ -504,6 +511,12 @@ func (t *StageTracker) record(obs stageObservation) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	key := stageKey(obs.Owner, obs.Repo, obs.Number)
+	if obs.Lane == stageLaneContributor {
+		if t.carriedTrust[key] {
+			obs.Detail.Role = obs.Detail.Role.Merge(stagelabels.RoleTrusted)
+		}
+		delete(t.carriedTrust, key)
+	}
 	lanes := t.obs[key]
 	if lanes == nil {
 		lanes = map[string]stageObservation{}
@@ -1082,7 +1095,20 @@ func (c *Engine) noteStageRole(owner, repo string, number int, r stagelabels.Rol
 	if !c.stagePolicy().Enabled || r == stagelabels.RoleNone {
 		return
 	}
-	c.stageTrackerOrShared().note(stageKey(owner, repo, number), func(d *stageDetail) { d.Role = d.Role.Merge(r) })
+	key := stageKey(owner, repo, number)
+	tracker := c.stageTrackerOrShared()
+	// note runs the function under the tracker's lock.
+	tracker.note(key, func(d *stageDetail) {
+		d.Role = d.Role.Merge(r)
+		if r != stagelabels.RoleTrusted {
+			delete(tracker.carriedTrust, key)
+			return
+		}
+		if tracker.carriedTrust == nil {
+			tracker.carriedTrust = map[string]bool{}
+		}
+		tracker.carriedTrust[key] = true
+	})
 }
 
 // trustedAuthorMergesEntry is the trusted-author lane's last word on a PR:
@@ -1671,11 +1697,15 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		verdict, role, obs := resolveStage(list)
 		key := stageKey(obs.Owner, obs.Repo, obs.Number)
 		if policy.HeldWorkflowRuns != nil && obs.HeldWorkflowRuns == nil && obs.HeadSHA != "" &&
-			!verdict.Terminal && (verdict.Stage == stagelabels.ReviewPending || verdict.Stage == stagelabels.Reviewed) &&
-			classifyCIReason(obs.Reason) == ciReasonPending && stagelabels.Current(obs.Labels) == stagelabels.NeedsDecision {
-			// A missing check is not evidence that approval is no longer
-			// needed. Keep both the label and the recorded held-run reason
-			// until the CI index has an answer for this head (#23476).
+			!verdict.Terminal && (verdict.Stage == stagelabels.ReviewPending || verdict.Stage == stagelabels.Reviewed || verdict.Stage == stagelabels.ReadyForHumanMerge) &&
+			stagelabels.Current(obs.Labels) == stagelabels.NeedsDecision {
+			// Neither a missing check nor a lane that stopped at another gate
+			// is evidence that approval is no longer needed. Keep both the
+			// label and the recorded held-run reason until the CI index has an
+			// answer for this head (#23476). The lane's reason does not matter:
+			// an admission reason (`contributor-lane:no-claim`) arrives here as
+			// a 090 candidate and is refined to 050 or 060 only below, so a
+			// restart dropped the park (hivecommons/hive#26877).
 			if prev, ok := store.Get(key); ok && prev.Stage == stagelabels.NeedsDecision &&
 				strings.EqualFold(prev.ActivityHead, obs.HeadSHA) && strings.HasPrefix(prev.Reason, prstage.WorkflowRunsHeldPrefix) {
 				result.Skipped++

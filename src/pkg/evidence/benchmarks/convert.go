@@ -48,7 +48,6 @@ const SandboxRuntimeNone = "none"
 
 const (
 	kindPRReview     = "pr-review"
-	kindUnknown      = "unknown"
 	verdictNone      = "none"
 	providerUnknown  = "unknown"
 	harnessOther     = "other"
@@ -57,6 +56,18 @@ const (
 	ciPending        = "pending"
 	ciUnknown        = "unknown"
 	reviewSwarmAgent = "review-swarm"
+)
+
+// Task kinds the exporter and the bundle writer (pkg/github) share.
+const (
+	// KindIssueFix is the kind of an agent-authored PR that claims to close
+	// an issue (a closing keyword in its title or body) when its lane
+	// declared no more specific kind. pkg/github stamps it on the bundle at
+	// open time, from what is known then — never from IssueClosures, which
+	// only exist for merged PRs (hivecommons/hive#26944).
+	KindIssueFix = "issue-fix"
+	// KindUnknown is the kind recorded when nothing more specific is known.
+	KindUnknown = "unknown"
 )
 
 var knownHarnesses = map[string]bool{"agy": true, "aider": true, "bob": true, "claude": true, "cline": true, "codex": true,
@@ -85,7 +96,7 @@ func Convert(bundles []*evidence.Bundle, opts Options) []Record {
 	}
 	version := strings.TrimSpace(opts.HiveVersion)
 	if version == "" {
-		version = kindUnknown
+		version = KindUnknown
 	}
 	byPR := map[string][]*evidence.Bundle{}
 	for _, b := range bundles {
@@ -139,6 +150,7 @@ func Convert(bundles []*evidence.Bundle, opts Options) []Record {
 			rec.Model = modelOf(a.Model)
 			rec.SandboxRuntime = runtimeOf(opts, a, name)
 			rec.Task.Kind = kindOf(a.TaskKind, name)
+			rec.Task.Size = sizeOf(latest.DiffSize)
 			rec.Cost = costOf(opts.CostLookup, authorCostRefs(latest))
 			out = append(out, rec)
 		}
@@ -400,7 +412,40 @@ func TaskKindFor(agent string) string {
 			return h.kind
 		}
 	}
-	return kindUnknown
+	return KindUnknown
+}
+
+// sizeOf exports the bundle's diff size as task.size, bucketed; nil when the
+// bundle captured no diff numbers, so records published before the field
+// existed stay unchanged on re-export.
+func sizeOf(d *evidence.DiffSize) *TaskSize {
+	if d == nil {
+		return nil
+	}
+	return &TaskSize{
+		FilesChanged: d.ChangedFiles,
+		Additions:    d.Additions,
+		Deletions:    d.Deletions,
+		Bucket:       sizeBucket(d.Additions + d.Deletions),
+	}
+}
+
+// sizeBucket folds additions plus deletions into the Prow size convention,
+// with XXL folded into xl (hivecommons/hive#26944): xs 0-9, s 10-29, m
+// 30-99, l 100-499, xl 500 and above.
+func sizeBucket(lines int) string {
+	switch {
+	case lines < 10:
+		return "xs"
+	case lines < 30:
+		return "s"
+	case lines < 100:
+		return "m"
+	case lines < 500:
+		return "l"
+	default:
+		return "xl"
+	}
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
