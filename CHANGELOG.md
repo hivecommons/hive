@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.414.5)
+
+### Fixed
+
+- A review follow-up issue that holds several findings is no longer closed when its pull request merges with only some of them fixed; it is unblocked and stays open for the rest ([#26893](https://github.com/hivecommons/hive/issues/26893)).
+
 ## 2026-12-25 (v6.414.4)
 
 ### Fixed
