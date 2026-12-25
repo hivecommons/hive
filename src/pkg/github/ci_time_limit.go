@@ -57,8 +57,8 @@ func runHitTimeLimit(conclusion string, jobs []*gh.WorkflowJob, annotations func
 			return false
 		}
 		limit, known := timeout(job)
-		if !known || job.GetStartedAt() == nil || job.GetCompletedAt() == nil ||
-			job.GetCompletedAt().Time.Sub(job.GetStartedAt().Time) < limit {
+		started, completed := job.GetStartedAt().Time, job.GetCompletedAt().Time
+		if !known || started.IsZero() || completed.IsZero() || completed.Sub(started) < limit {
 			return false
 		}
 		cutOff++
