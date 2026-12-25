@@ -377,7 +377,11 @@ answer (a person other than the hive, with write access or above, whom the
 lane trusts to merge) gets one reply naming the exact forms the hive reads
 (`/hive decision …`, or a GitHub **Approve** / **changes requested** review on
 that head), so the person learns the prose was not recorded; the reply is
-posted at most once per comment, nothing is recorded from the prose, and a
+posted at most once per comment and only on the newest such comment — once
+that comment has its reply the sweep stops there instead of walking back
+through older plain comments, though a plain comment posted after it still
+gets its own ([#26899](https://github.com/hivecommons/hive/issues/26899));
+nothing is recorded from the prose, and a
 `/hive decision` (or a review) posted later still wins
 ([#26482](https://github.com/hivecommons/hive/issues/26482)). The gate at 085 is
 the label alone, not the park's cause (at 070 an open question is required, so

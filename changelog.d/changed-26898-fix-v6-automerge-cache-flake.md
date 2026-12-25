@@ -1,1 +1,0 @@
-- test(automerge): do not inherit a cached unprotected-branch answer between tests (#26898)
