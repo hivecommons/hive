@@ -1,1 +1,0 @@
-- A trusted contributor's approved pull request no longer moves to "Ready for human merge" while a release is running, when a stage pass happens to land in the middle of its evaluation ([#26868](https://github.com/hivecommons/hive/issues/26868)).

@@ -77,6 +77,8 @@ This rule never ends a person's claim. It lasts its own time (`governor.claims.h
 
 The hive's own agents follow the same 30 minutes. For them a claim, a start comment, a pull request or a commit that names the issue counts; other comments do not, because the hive posts under the same login. An issue a kick only lists stays on offer to every worker until the agent claims it.
 
+A draft pull request does not stop the 30 minutes, because a draft can be left behind. Each commit the holder pushes to the draft starts them again.
+
 A claim that was kept because its issue is `hive/partially-addressed` ends once every covering pull request has merged and its holder is not working on it.
 
 A required check that is red only because the pull request wears `needs-human` (`native-queue-policy`) is not a failure: the pull request stays on offer to reviewers and is not offered to fixers. The label still blocks the merge. **Let hive decide** reads it the same way: with that check as the only red one it does not answer "make CI green", and gives its answer for a green head instead.
