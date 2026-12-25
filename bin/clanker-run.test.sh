@@ -437,7 +437,7 @@ if [[ ! -s "$ci_dir2/port" ]]; then
   bad "the token-case stub hive did not start"
 else
   HIVE_URL="http://127.0.0.1:$(cat "$ci_dir2/port")" HIVE_CLANKER_TOKEN=test-token \
-    HIVE_REVIEWER_TOKEN=super-secret-token-value HIVE_SCANNER_TOKEN_FILE= \
+    HIVE_REVIEWER_TOKEN=super-secret-token-value HIVE_SCANNER_TOKEN_FILE='' \
     HIVE_CLANKER_LANE_WORKER="$secret_stub" \
     "$LAUNCHER" --role quality --count 1 >/dev/null 2>&1
   shape=""
