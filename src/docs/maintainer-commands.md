@@ -258,10 +258,11 @@ same way, so both release the issue. The row stops asking as soon as the
 decision is recorded, and asks again only when something newer raises the
 question: a pull request opened after it, a later park, or a later verdict.
 When the pending question is whether to close an issue the hive verified as
-done, both close it as completed. The lit step on the row says what came of
-the click — one of "released to agents", "decided, still held: \<the hold\>",
-"hive is deciding", "decision not applied", "owner must decide", or "owner
-must choose an option".
+done, both close it as completed. The lit step reads its stage (with "· hold"
+where the issue is still held), and its hover says what came of the click —
+one of "Released to agents.", "Decided, still held: \<the hold\>.", "Hive is
+deciding.", "Decision not applied.", "Owner must decide.", or "Owner must
+choose an option.".
 
 The direction is spent once something newer than it covers the issue: a pull
 request opened after the direction (open or merged), or a `no_work_needed`
