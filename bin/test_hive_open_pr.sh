@@ -272,6 +272,23 @@ case "$STDERR_OUT" in
   *) check "--draft refusal is loud on stderr" "REFUSING --draft" "$STDERR_OUT";;
 esac
 
+# gh's boolean =value spellings must not slip past into the warn-and-drop arm.
+reset_reqs
+for flag in --draft=true -d=true; do
+  check_exit "$flag exits 2" 2 \
+    run_script a6 --repo o/r --head h --title T --body B "$flag"
+  check_exit "$flag writes no request" 0 \
+    test -z "$(find_req a6)"
+done
+# An explicit false asks for a ready PR, so it is a tolerated no-op.
+for flag in --draft=false -d=false; do
+  check_exit "$flag still exits 0" 0 \
+    run_script a6 --repo o/r --head h --title T --body B "$flag"
+  check_exit "$flag writes the request" 0 \
+    test -n "$(find_req a6)"
+  reset_reqs
+done
+
 # The other value-less gh flags stay tolerated: only --draft changes behavior.
 check_exit "--fill/--web/--no-maintainer-edit still tolerated" 0 \
   run_script a6 --repo o/r --head h --title T --body B --fill --web --no-maintainer-edit

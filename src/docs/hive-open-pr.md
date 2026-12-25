@@ -132,7 +132,7 @@ when auto-closing the issue would be unsafe — see
 
 Flags `gh` accepts but this path does not need — `--fill`, `--web`,
 `--no-maintainer-edit` — are **accepted and ignored**, so an agent's existing
-command line does not need rewriting. `--draft` (and gh's short `-d`) is
+command line does not need rewriting. `--draft` (and gh's short `-d`, including the `=true` forms; `=false` is ignored) is
 **refused** with exit `2` and no request written
 ([#26891](https://github.com/hivecommons/hive/issues/26891)): the request this
 wrapper writes has no draft field, so the flag cannot be honored, and silently

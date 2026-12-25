@@ -207,7 +207,10 @@ while [ $# -gt 0 ]; do
     # has no agent-side path back to ready, so honoring --draft would strand
     # the PR outside every merge sweep. Refuse loudly and create nothing, as
     # hive-open-issue refuses flags it cannot honor (hivecommons/hive#7400).
-    --draft|-d)
+    # gh also takes the boolean =value spellings. An explicit false asks for a
+    # ready PR, which is what gets opened; every other value is refused.
+    --draft=false|-d=false) shift;;
+    --draft|--draft=*|-d|-d=*)
       echo "hive-open-pr: REFUSING --draft: the hive opens PRs ready for review; a draft cannot be requested through this wrapper." >&2
       echo "hive-open-pr: drafts are a repository policy (draft_first) the hive applies server-side, and an agent-opened draft has no agent-side path back to ready. Re-run without --draft; the hold gate and CI keep an unproven PR from merging. No request was written." >&2
       exit 2;;
