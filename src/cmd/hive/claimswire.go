@@ -1051,6 +1051,16 @@ func recordAgentStart(ledger *claims.Ledger, org, agentName, repo string, issue 
 // open pull request blockingPR, so the escalation gate does not count them as
 // claims that moved nothing.
 func recordPRBlocked(ledger *claims.Ledger, org, agentName, repo string, blockingPR int, issues []int, logger *slog.Logger) {
+	if ledger == nil {
+		return
+	}
+	qualified := qualifyClaimRepo(org, repo)
+	for _, n := range issues {
+		if ledger.NotePRBlocked(qualified, n, agentName, blockingPR) && logger != nil {
+			logger.Info("issue-claims: claim not counted for escalation, its pull request waits for an open one that edits the same files",
+				"agent", agentName, "issue", claims.Key(qualified, n), "blocking_pr", blockingPR)
+		}
+	}
 }
 
 // qualifyClaimRepo qualifies a bare repo name with org.
