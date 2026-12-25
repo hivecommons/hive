@@ -14,11 +14,19 @@
         return d && Array.isArray(d.items) ? d : null;
       } catch (e) { return null; }
     }
+    // True once this tab has loaded its saved filter. A forced re-read (a row
+    // action, a stale gate verb) clears the etag and the signature to get a
+    // fresh payload; it is not a first load, so it must not reload the filter:
+    // stageTrackerLoadFilter starts at page 1 and would take the viewer off
+    // the page they were on (hivecommons/hive#27000).
+    var _stageTrackerFilterLoaded = false;
     async function fetchStageTracker() {
       try {
+        const firstLoad = !_stageTrackerFilterLoaded;
+        _stageTrackerFilterLoaded = true;
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
-        if (!_stageTrackerSig && !_stageTrackerEtag) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
-        if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerApplyUrlFilter();
+        if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
+        if (firstLoad) stageTrackerApplyUrlFilter();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {

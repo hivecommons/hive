@@ -1,1 +1,0 @@
-- A lane worker that reports an issue as blocked by another issue or pull request no longer sends it to the owner: the hive waits for the named blocker and offers the issue again when it closes ([#26879](https://github.com/hivecommons/hive/issues/26879)).

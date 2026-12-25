@@ -9,6 +9,11 @@
        the Merged pill (--ham-merged-bee tall, no taller than its
        neighbouring chips) plus the bar's own vertical padding. */
     #activity-monitor-section { --ham-sticky-bar-h: 36px; }
+    /* The view pin (js/tracker-view-pin.js) holds the row the viewer is
+       reading across a refresh. Native scroll anchoring would correct the
+       same shift a second time when its own anchor node survives the keyed
+       reconcile, so it stands down inside the monitor (hivecommons/hive#27006). */
+    #activity-monitor-section { overflow-anchor: none; }
     /* Layers for the merge flight glyph and the merged-toast stack. Both are
        appended to document.body, not to #activity-monitor-section, so these must be
        :root-scoped — scoped to the section they resolved to nothing, the
@@ -1297,6 +1302,7 @@
       .ham-row > .ham-strip-row, .ham-sub > .ham-strip-row { overflow: hidden; min-width: 0; }
       .ham-simple.ham-row > .ham-strip-row > .ham-strip { display: flex; }
       .ham-simple > .ham-strip-row > .ham-strip > .ham-seg:not(.active):not(.cap) { flex: 0 1 1.5em; min-width: 0; padding: 0; }
+      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg.active { flex: 1 0 auto; }
       .ham-simple-more { min-width: var(--tap-target); min-height: var(--tap-target); justify-content: center; }
       .ham-pill { display: inline-flex; position: relative; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--control-compact-min-h); padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: 1.2; text-align: left; cursor: pointer; background: var(--amber); color: var(--surface-0); -webkit-tap-highlight-color: transparent; }
       /* The box stays at the compact control height so a nested-PR row fits a 667px phone; the hit
@@ -1811,7 +1817,13 @@
        lit chevron, at most one marker. */
     .ham-simple .ham-seg.active { animation: none; }
     .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
-    .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    /* The lit chevron always shows all of its words, on one line: its column
+       is never narrower than they are (with the face beside them), and the
+       icon-only columns share what is left. Detailed rows keep equal columns
+       and the short form (.ham-chevron-fit). */
+    .ham-simple > .ham-strip-row > .ham-strip { grid-template-columns: repeat(var(--ham-visible-columns), minmax(min-content, 1fr)) 4em; }
+    .ham-simple .ham-seg.active > .ham-chevron-copy { display: block; flex: 0 0 auto; max-height: none; overflow: visible; white-space: nowrap; overflow-wrap: normal; }
+    .ham-simple .ham-seg.active > .ham-chevron-copy > .ham-seg-t { white-space: nowrap; overflow-wrap: normal; }
     /* Is somebody on it? (tracker-work-mark.js) A filled dot or two pause
        bars on the lit PR in progress or Review chevron, on their own plate. The
        shapes are CSS (no hand-written chart markup; svg_ratchet_test.go):
@@ -1836,6 +1848,17 @@
     .ham-claim-who { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-1); }
     .ham-claim-who > .ham-face { width: 14px; height: 14px; }
     .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
+    /* PR in progress and Review in the Simple row say it with the fill
+       (stageTrackerWorkState): solid while somebody is on it, with their face
+       (.ham-claim-who); dimmed, with the stage colour kept on its edges, and
+       the word "waiting" when nobody is. The words are in the text colour on
+       the dimmed fill, so they read in the dark and the light theme alike.
+       .ham-work-say is what a screen reader hears in place of the fill.
+       The fill sets only its colour, longhand: the in-flight stripes
+       (.cue-acting > .ham-strip-row .ham-seg.active) are a background-image
+       the same-specificity `background` shorthand would reset. */
+    .ham-simple .ham-seg.active.ham-work-waiting { background-color: color-mix(in srgb, var(--amber) 22%, var(--surface-2)); color: var(--text); box-shadow: inset 0 0 0 var(--line-width) var(--amber); }
+    .ham-work-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
     .ham-work-idle { gap: 2px; }
     .ham-work-idle::before, .ham-work-idle::after { content: ''; display: block; width: 2px; height: 8px; border-radius: var(--r-pill); background: var(--amber); }

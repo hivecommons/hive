@@ -61,6 +61,10 @@
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
         if (card && card.getClientRects().length) return card.getBoundingClientRect().top - anchor.cardTop;
       }
+      if (anchor.block && anchor.el && anchor.el.isConnected && typeof dashboardBlockFind === 'function') {
+        const block = dashboardBlockFind(anchor.el, anchor.block);
+        if (block) return block.getBoundingClientRect().top - anchor.block.top;
+      }
       if (anchor.el && anchor.el.isConnected && anchor.el.getClientRects().length) {
         return anchor.el.getBoundingClientRect().top - anchor.top;
       }
@@ -68,6 +72,13 @@
     }
 
     function _ssCorrect() {
+      // A tracker row is on screen: the view pin owns the correction (it also
+      // follows the frames of a row collapsing out, which a resize callback
+      // sees one frame late). This comes before the resize quiet window: the
+      // pin's targets survive a viewport resize, and this callback is the
+      // last one before the paint, so it is what catches a section sized in
+      // viewport units re-flowing in the frame of the resize.
+      if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
       if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);

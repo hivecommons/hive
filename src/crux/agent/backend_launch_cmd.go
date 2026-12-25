@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/hivecommons/hive/crux/config"
@@ -30,6 +31,17 @@ func toolRulesToLaunchCmdWithBobSession(binary, model, backend string, tools *co
 			bareFlag = fmt.Sprintf(" --bare --settings %s", claudeInferenceSettingsPath)
 		}
 		cmd := fmt.Sprintf("%s%s --dangerously-skip-permissions%s%s", binary, config.ModelFlag(model), bareFlag, claudeEffortFlag(effort))
+		// Tool allowlist (hivecommons/hive#26696): `--tools` names the
+		// built-in tools the session gets, and the CLI drops every built-in
+		// tool not named — a removal, which still holds under
+		// --dangerously-skip-permissions, unlike allow rules in a settings
+		// file. Comma-separated in ONE quoted word: the shell path
+		// word-splits the flag string (bin/agent-launch.sh), the same
+		// contract claudeHostStateDenyTools keeps. MCP tools are not
+		// affected by --tools; the deny rules below still govern them.
+		if allow := claudeToolsAllowFlag(tools); allow != "" {
+			cmd += allow
+		}
 		for _, p := range denies {
 			cmd += fmt.Sprintf(" --disallowed-tools '%s'", p)
 		}
@@ -196,6 +208,68 @@ func claudeEffortFlag(effort string) string {
 		return ""
 	}
 	return fmt.Sprintf(" --effort %s", effort)
+}
+
+// claudeToolNameRe matches a plain built-in tool name as the Claude CLI's
+// --tools flag takes it: an identifier such as Read, Edit, Bash or Grep. This
+// is the launch-side twin of the shape check in pkg/config's validateTools:
+// the launch command is a shell string that the shell path word-splits, so an
+// entry carrying a quote or a semicolon must never reach it. Config
+// validation rejects those at load, but the dashboard's tools endpoint can
+// set the in-memory config without running it, and the agent relaunches from
+// memory — so the launch side drops anything that is not a plain name
+// (fail closed: the tool is simply not enabled) instead of trusting the
+// validator. Same posture as claudeEffortFlag dropping a value config already
+// rejects.
+var claudeToolNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+
+// claudeToolsAllowFlag renders Claude Code's `--tools <names>` argument for a
+// configured built-in tool allowlist (agents.<name>.tools.allow,
+// hivecommons/hive#26696), or "" when none is configured. `--tools` with a
+// list makes the CLI drop every built-in tool not named — the allowlist the
+// issue asks for: a lane gets a declared set of tools and cannot use anything
+// else. It is a removal, so it holds under --dangerously-skip-permissions,
+// where allow rules in a settings file do not; that is why the list rides the
+// launch command. Only the claude backend has the flag; copilot, codex, agy
+// and the rest launch unchanged and an allowlist configured for them is
+// ignored (config validation still checks its shape). Entries are joined
+// comma-separated into ONE quoted word because the shell launch path
+// word-splits the flag string (bin/agent-launch.sh) — the same contract
+// claudeHostStateDenyTools keeps. Blank entries and entries that are not
+// plain built-in tool names are dropped (claudeAllowToolName) so a trailing
+// comma in YAML cannot produce an empty tool name (which the CLI would read
+// as "no tools at all") and a malformed one cannot reach the shell.
+func claudeToolsAllowFlag(tools *config.ToolsConfig) string {
+	if tools == nil {
+		return ""
+	}
+	names := make([]string, 0, len(tools.Allow))
+	for _, a := range tools.Allow {
+		if a = strings.TrimSpace(a); claudeAllowToolName(a) {
+			names = append(names, a)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return " --tools '" + strings.Join(names, ",") + "'"
+}
+
+// claudeAllowToolName reports whether name may ride the --tools allowlist: a
+// plain built-in tool name and nothing else. It is the launch-side twin of
+// the shape rejections in pkg/config's validateToolsAllow and
+// skillreg's validateSpecTools: "mcp__…" passes the identifier regex but is
+// an MCP tool, which --tools does not govern, so listing it would look
+// allowed while changing nothing; "default" passes too but the CLI reads it
+// as its FULL built-in set — the opposite of an allowlist. Both are dropped
+// here as well because the dashboard's tools endpoint can set the in-memory
+// config without running load validation, and the agent relaunches from
+// memory. Fail closed: a dropped tool is simply not enabled.
+func claudeAllowToolName(name string) bool {
+	if name == "" || strings.HasPrefix(name, "mcp__") || strings.EqualFold(name, "default") {
+		return false
+	}
+	return claudeToolNameRe.MatchString(name)
 }
 
 // copilotEffortFlag renders Copilot CLI's `--reasoning-effort <v>` for a

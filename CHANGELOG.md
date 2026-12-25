@@ -11,6 +11,66 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.420.1)
+
+### Fixed
+
+- The dashboard keeps your place in the sections that have no tracker rows or agent cards (throughput, repos, overview) when something above you in the same section changes height, the evidence card no longer moves the page by a line on every poll, and after a row action the Activity Monitor no longer ends one row lower than where you pressed ([#27030](https://github.com/hivecommons/hive/issues/27030)).
+
+## 2026-12-25 (v6.420.0)
+
+### Added
+
+- Tagged releases now attach prebuilt `hivectl` binaries for linux/amd64 and linux/arm64, extracted from the released image, each beside a SHA-256 checksum and a keyless cosign bundle, so contributors who run no local image (and Forager's terminal-free setup) can download and verify the client instead of extracting it from a container image ([#26889](https://github.com/hivecommons/hive/issues/26889)).
+
+### Changed
+
+- The Activity Monitor's Simple row chevrons now read the stage and at most one short qualifier, and say who is working with the fill instead of a dot or pause icon. A solid chevron followed by the worker's or reviewer's avatar means somebody is on it; a dimmed chevron reading "PR waiting" or "Review waiting" means nobody is. Facts such as draft, red, conflicts and fix owed moved from the chevron to its hover, a held Actionable row reads "Actionable · hold", and a pull request waiting for a merge train slot now sits at Merge queue ("Merge queue · 2nd", `simple.stage` `Merge queue`) instead of Review, so the Merge queue filter and the progress sort place it there ([#26993](https://github.com/hivecommons/hive/issues/26993)).
+
+### Fixed
+
+- **Merge train stack: a member no longer merges past a green front** ([#26315](https://github.com/hivecommons/hive/issues/26315)). On a repository opted into `auto_merge.merge_train.stack`, a member proven in the stack could merge past a green, reviewed front that was refreshing the base on the one-at-a-time path (a fork or rebase-merge pull request), sending that front back for another refresh and CI run, and `auto_merge.merge_train.front_max_passes` never bounded it. The base refresh's front order now holds the stack's members too, bounded by the same window and pass limit as without the setting, and the merger-queue lane, which has its own path to the stack, keeps the same order and counts its merges toward that limit.
+- The checked-in self-hosted CI runner image now pins actions/runner v2.339.1 (`ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3`) instead of v2.337.0, which GitHub began rejecting as deprecated on 2026-12-25 and which took every self-hosted job down for about three hours, so applying the files under `src/deploy/ci-runners/` no longer breaks CI again. A daily `ci-runner-version.yml` check opens one issue with the upgrade steps when the pin falls behind upstream, and the runner README has a "CI queue grows and no self-hosted job starts" runbook ([#27017](https://github.com/hivecommons/hive/issues/27017)).
+
+## 2026-12-25 (v6.419.0)
+
+### Added
+
+- `just contribute-stop <name>` now names the copies of that relay that are still running and prints the command that stops them all, so a relay started with several copies is not left half stopped by mistake ([#26878](https://github.com/hivecommons/hive/issues/26878)).
+- Golden-test the skin marketplace API shapes so the docs storefront can vendor them (#27003)
+
+### Fixed
+
+- An issue a lane worker parks on a named blocker no longer waits forever: after 14 days the owner is asked, naming the item it waited for, and a report whose blocker already waits on the issue (directly or through a chain) asks the owner instead of parking both ([#26991](https://github.com/hivecommons/hive/issues/26991)). The overdue question escapes the worker's words the way the blocked-on marker comment does, so a report cannot smuggle a second `hive:blocked-on` marker into a hive-authored comment.
+- Approving a pull request parked at `stage/085-needs-decision` on a `filed-for-help:` reason (its agent filed the issue for outside help and someone else took it) now lifts the park for that PR: an approve bound to the current head — a GitHub Approve, the dashboard's Approve, `/hive decision approve` — releases it exactly as it already released a linked issue's needs-decision park, so the row leaves Needs decision and the review starts instead of waiting for someone to remove the marker from the issue body by hand; the marker itself stays on the issue for the claim gates, and a hold on the issue is still never released by an approval ([#27010](https://github.com/hivecommons/hive/issues/27010)).
+- A pull request whose head on GitHub stopped following its branch now goes to a person after 10 minutes, with what to do, instead of the hive retrying the base update every minute while the dashboard says it waits for a review (hivecommons/hive#27015).
+
+## 2026-12-25 (v6.418.0)
+
+### Added
+
+- Added `agents.<name>.tools.allow`, an opt-in built-in tool allowlist: a claude-backend agent whose list is set launches with `--tools` and gets only the tools it names, so a policy line like "no web fetches" becomes a removal the runtime enforces under `--dangerously-skip-permissions` (hivecommons/hive#26696, the launch-side half beside the merged proxy gate).
+
+### Fixed
+
+- A comment such as "start read-only, no write permission" or "I have no push access to this repo", a `/hive decision …` line, or a repository path such as "hivecommons/hive" is no longer recorded as the GitHub App being unable to push, which could later drop a maintainer's `/hive decision` and ask for an App permission that was never missing ([#26972](https://github.com/hivecommons/hive/issues/26972)).
+- The Activity Monitor stays on the page you were viewing after a row action (release hold, approve, let hive decide and the rest) instead of jumping back to page 1; a page that no longer exists shows the last page, and changing a filter, sort, search, grouping or view still starts at page 1 ([#27000](https://github.com/hivecommons/hive/issues/27000)).
+- The Activity Monitor keeps the rows you are reading at the same place on screen while the dashboard refreshes, on desktop, tablet and phone: rows arriving, leaving or re-ordering above them, banners and sections changing height, and rows collapsing out no longer move the list, and an open row menu no longer closes on a refresh. Only your own filter, sort or page change moves it ([#27006](https://github.com/hivecommons/hive/issues/27006)).
+
+### Security
+
+- The Sandbox Job GitHub read relay now refuses GraphQL for a repository-scoped Job, closing an authorization bypass where a nested selection under an in-scope or public repository could read private repositories outside the Job's scope through the shared read token. `gh` commands that use GraphQL, such as `gh pr view`, `gh pr list` and `gh issue list`, now fail inside such Jobs; use `gh api repos/OWNER/REPO/...` REST reads instead. The relay also canonicalizes the CONNECT host and refuses GraphQL requests with a URL query string or an ambiguous JSON envelope ([crux#356](https://github.com/hivecommons/crux/issues/356)).
+
+## 2026-12-25 (v6.417.1)
+
+### Fixed
+
+- The hub accepts credentialed skin votes, ratings, reports, and publishes from the configured storefront origin, with a session CSRF token required for browser writes ([#26864](https://github.com/hivecommons/hive/issues/26864)).
+- A lane worker that reports an issue as blocked by another issue or pull request no longer sends it to the owner: the hive waits for the named blocker and offers the issue again when it closes ([#26879](https://github.com/hivecommons/hive/issues/26879)).
+- An issue whose body says that something does not hold it open is no longer mistaken for a permanent tracking issue and hidden from agents and contributors ([#26973](https://github.com/hivecommons/hive/issues/26973)).
+- Substrate kicks now log a warning when suspending or deleting an actor fails, so a snapshot store that never works or an actor left on the cluster is visible to the operator ([#26977](https://github.com/hivecommons/hive/issues/26977)).
+- Admin MCP requests for an already-satisfied repository auto-merge setting now log at Info and count as `no_change`, preventing spurious fleet self-reports ([#26984](https://github.com/hivecommons/hive/issues/26984)).
+
 ## 2026-12-25 (v6.417.0)
 
 ### Added

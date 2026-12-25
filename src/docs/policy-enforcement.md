@@ -13,6 +13,7 @@ which of those rules a component of the hive enforces, and which are advice.
 | GitHub proxy (`src/crux/proxy`) | the HTTP request, whichever client sent it: `gh`, `gh api`, `curl` | only traffic that goes through it |
 | `gh` wrapper (`bin/gh-wrapper.sh`) | the `gh` command line | not `curl`, and only the forms it matches |
 | CLI deny rules (`agents.<name>.tools`) | the CLI's tool names and command prefixes | a pipe, a subshell or another interpreter evades a Bash prefix; not every backend has a deny flag |
+| CLI tool allowlist (`agents.<name>.tools.allow`) | the tools the session starts with | built-in tools only, claude backend only; a remaining `Bash` still runs any command |
 | Sandbox ([sandbox isolation](sandbox-isolation.md)) | the process and its network | must be configured |
 | [Trajectory review](trajectory-review.md) | the transcript, afterwards | detects and pauses; prevents nothing |
 
@@ -28,6 +29,7 @@ which of those rules a component of the hive enforces, and which are advice.
 | Write only through the hive's relays | no, advice | [`write_surface.enforce`](github-write-surface.md#enforcing-the-write-surface) (proxy and wrapper) |
 | Do not reply on, or delete comments from, someone else's PR threads | proxy, the [review-thread gate](github-write-surface.md#review-thread-replies-on-the-hives-own-prs) | `write_surface.enforce` also refuses every other direct comment |
 | Reply READY and wait; do not explore the checkout | no, advice | none |
+| Use only the tools your lane needs (no web, no subagents, …) | no, advice | `tools.allow` (launch, claude backend) |
 | Any other instruction about how to work | no, advice | none, unless a page linked here says so |
 
 The `restrictions.conf` files shown in an agent's Restrictions tab are a display
@@ -78,3 +80,38 @@ proxy violation. If the proxy cannot evaluate the setting, a listing is refused.
 
 To hold a lane to its kick for both reads and writes, list it in
 `read_surface.block_issue_listing` and in `write_surface.enforce`.
+
+## Holding a lane to a tool set at launch
+
+```yaml
+agents:
+  guide:
+    tools:
+      allow: [Read, Grep, Glob, Bash]
+```
+
+`agents.<name>.tools.allow` is the launch-side counterpart of the proxy gates
+above ([#26696](https://github.com/hivecommons/hive/issues/26696), option 4).
+When it is set, the agent's CLI starts with only the built-in tools it names:
+every tool not named is absent from the session, so an agent given no `WebFetch`
+cannot fetch a page and an agent given no `Task` cannot spawn a subagent,
+whatever its policy file says. It is a removal (`--tools` on the claude CLI),
+which holds under `--dangerously-skip-permissions`; allow rules in a settings
+file would not.
+
+**Default off.** An empty or omitted list keeps the CLI's default tool set;
+nothing changes for existing configurations. It is per agent, not per lane
+list: set it on the agent (or its base, for replicas).
+
+Limits, so the two layers are not confused:
+
+- **Built-in tools only.** `--tools` does not remove MCP tools; those are
+  governed by `tools.rules` and `connections`. Validation rejects an `mcp__…`
+  entry in `allow` for that reason.
+- **Claude backend only.** The backends without a `--tools` flag (copilot,
+  codex, agy, …) ignore the list.
+- **A remaining `Bash` still runs any command**, including the `gh api`
+  enumeration the proxy gate above refuses. The allowlist removes tools; the
+  proxy sees requests. Use both for "a set of tools and that is all it can
+  use".
+- The sandboxed-Job launch path does not read the list.
