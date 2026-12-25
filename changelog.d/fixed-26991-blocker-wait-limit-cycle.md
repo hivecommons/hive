@@ -1,0 +1,1 @@
+- An issue a lane worker parks on a named blocker no longer waits forever: after 14 days the owner is asked, naming the item it waited for, and a report whose blocker already waits on the issue (directly or through a chain) asks the owner instead of parking both ([#26991](https://github.com/hivecommons/hive/issues/26991)).

@@ -298,8 +298,10 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 		// Off the request: it reads the forge several times.
 		go s.contributeHub.settleIssueFromVerdict(repo, req.Number, reason, time.Now(), login)
 	}
-	if outcome == completionVerdictBlocked && s.parkLaneIssueOnBlocker(repo, req.Number, reason) {
-		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: req.Number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker = true })
+	if outcome == completionVerdictBlocked {
+		if blocker := s.parkLaneIssueOnBlocker(repo, req.Number, reason); blocker != "" {
+			s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: req.Number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
+		}
 	}
 	s.laneSnapshots().invalidate()
 	return map[string]any{"outcome": outcome, "withheld": true}
@@ -414,7 +416,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 				continue
 			}
 			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) {
-				finding, done = rec.remainderFinding(it.Labels), rec.saysDone()
+				finding, done = rec.workerQuestion(it.Labels, now), rec.saysDone()
 				it.remainderDone = done && issuePartlyDone(it.Labels)
 			}
 		}
@@ -499,7 +501,10 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 	case parked, found && ownerAnswered(rec.Asked, rec.ParkedAt, parked, now):
 		h.simpleForgetIssueTurns(itemKey)
 		return "", false
-	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number(), !s.simpleReworkUnheld(it, now), issueVerifiedDone(it):
+	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number() && !(found && rec.blockerWaitOverdue(it.Labels, now)),
+		!s.simpleReworkUnheld(it, now), issueVerifiedDone(it):
+		// An issue whose wait for the blocker a worker named ran out is still
+		// out of Actionable (the `blocked` label), and is asked about all the same.
 		return "", false
 	case !found:
 		if s.simpleIssueHasOpenPR(it) {
@@ -512,7 +517,7 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 		// the issue itself, or the issue waits for the blocker the worker named.
 		return "", false
 	}
-	return rec.remainderFinding(it.Labels), true
+	return rec.workerQuestion(it.Labels, now), true
 }
 
 // simpleIssueHasOpenPR reports that an open pull request already works on the
