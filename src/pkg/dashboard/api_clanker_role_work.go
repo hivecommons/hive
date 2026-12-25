@@ -1174,14 +1174,17 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 // push is coming: the relay's three reasons (the turn ended without a head,
 // the forge could not be read to say, the branch cannot be written) and the
 // lane worker's four outcome words (not_writable, no_work_needed, superseded,
-// blocked). Whichever field of a release carries one, the head beside it
-// belongs to a nothing-to-push record — a withhold the lane names and lifts on
-// new information about the head — never to a settlement, which drops the row
-// from the lane with no reason shown until the settle window lapses.
+// blocked). The worker's not_writable is spelled exactly like the relay's
+// branch-cannot-be-written reason (clankerLaneReleaseNotWritable), so that one
+// case covers both fields. Whichever field of a release carries one, the head
+// beside it belongs to a nothing-to-push record — a withhold the lane names
+// and lifts on new information about the head — never to a settlement, which
+// drops the row from the lane with no reason shown until the settle window
+// lapses.
 func clankerLaneReleaseSaysNoPush(word string) bool {
 	switch strings.TrimSpace(word) {
 	case clankerLaneReleaseNoHead, clankerLaneReleaseHeadUnknown, clankerLaneReleaseNotWritable,
-		clankerLaneOutcomeNotWritable, clankerLaneOutcomeNoWorkNeeded, clankerLaneOutcomeSuperseded, clankerLaneOutcomeBlocked:
+		clankerLaneOutcomeNoWorkNeeded, clankerLaneOutcomeSuperseded, clankerLaneOutcomeBlocked:
 		return true
 	}
 	return false
