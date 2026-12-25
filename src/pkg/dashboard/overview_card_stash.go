@@ -301,7 +301,7 @@ func cardDispatchLoadFile() (review.DispatchState, time.Time, error) {
 // cardDispatchStatFile reads the dispatch state file's mtime: the durable
 // path, else the legacy path LoadDispatchState falls back to.
 func cardDispatchStatFile() time.Time {
-	for _, path := range []string{review.ReviewDispatchStatePath, review.LegacyReviewDispatchStatePath} {
+	for _, path := range []string{review.DispatchStatePath(), review.LegacyDispatchStatePath()} {
 		if info, err := os.Stat(path); err == nil {
 			return info.ModTime()
 		}

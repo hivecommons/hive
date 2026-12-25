@@ -105,9 +105,7 @@ func TestHandleMetricsPRsByModelExposition(t *testing.T) {
 
 func TestHandleMetricsReviewModelPairExposition(t *testing.T) {
 	dir := t.TempDir()
-	orig := review.ReviewVerdictsPath
-	review.ReviewVerdictsPath = dir + "/review-verdicts.json"
-	t.Cleanup(func() { review.ReviewVerdictsPath = orig })
+	t.Cleanup(review.SetVerdictsPathForTest(dir + "/review-verdicts.json"))
 	if err := review.WriteArtifact("", review.Artifact{Items: []review.Aggregate{{AuthorModel: "gpt-5.6-terra", ReviewModel: "gemini-3.7-flash", Verdict: review.VerdictApprove}}}); err != nil {
 		t.Fatalf("WriteArtifact: %v", err)
 	}
