@@ -45,8 +45,12 @@
 # every instance it started, and leaves the rest of the set alone.
 #
 # Configuration (environment):
-#   HIVE_CLANKER_BACKEND          relay backend for non-reviewer roles (default claude;
-#                                 --backend overrides it)
+#   HIVE_CLANKER_BACKEND          relay backend, relay roles only (default
+#                                 claude; --backend overrides it). Lane-worker
+#                                 roles ignore it: their agent is picked by
+#                                 the worker itself (HIVE_SCANNER_AGENT_BIN,
+#                                 default claude, or HIVE_SCANNER_AGENT_CMD),
+#                                 not by the relay recipe.
 #   HIVE_CLANKER_CONFIG_DIR       relay config dir (default ~/.config/hive)
 #   HIVE_CLANKER_STATE            this launcher's records and logs
 #                                 (default ~/.local/state/hive/clanker-run)
