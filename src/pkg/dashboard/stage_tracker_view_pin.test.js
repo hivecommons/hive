@@ -327,5 +327,9 @@ test('a mutation batch that mixes a timer tick with a real change still kicks', 
 test('one owner: the section anchors stand down while a tracker row is pinned', () => {
   assert.ok(/if \(typeof hamViewPinActive === 'function' && hamViewPinActive\(\)\) \{ hamViewPinApply\(\); return; \}/.test(html), 'restoreScrollAnchor no longer defers to the view pin');
   assert.ok(/if \(typeof hamViewPinActive === 'function' && hamViewPinActive\(\)\) \{ hamViewPinKick\(\); _ssQueueCapture\(\); return; \}/.test(html), 'the scroll stabilizer no longer defers to the view pin');
+  // the stabilizer's resize callback is the last one before the paint: the pin must act in it even
+  // inside the stabilizer's own resize quiet window, or a viewport resize is corrected a frame late
+  const ss = html.slice(html.indexOf('function _ssCorrect()'));
+  assert.ok(ss.indexOf('hamViewPinKick()') < ss.indexOf('_ssResizeQuietUntil'), 'the scroll stabilizer checks its resize quiet window before deferring to the view pin');
   assert.ok(/#activity-monitor-section \{ overflow-anchor: none; \}/.test(html), 'native scroll anchoring is back on inside the monitor: it double-counts the pin');
 });
