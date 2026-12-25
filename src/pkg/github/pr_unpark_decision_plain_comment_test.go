@@ -224,3 +224,63 @@ func TestSweepIssueUnparkCommandsPlainCommentOnFixingPRWithAnsweredQuestionIsSil
 		t.Fatalf("result = %+v posted = %v, want silence once the question is answered", result, rec.posted[44])
 	}
 }
+
+// hivecommons/hive#26899 (seen on #26245): once the newest eligible plain
+// comment has its marker reply, the sweep must stop there. It used to
+// `continue` past the answered comment and pick the next older plain one,
+// so every sweep posted one more identical reply, walking backwards through
+// the PR's progress notes and notifying every subscriber each time.
+func TestSweepIssueUnparkCommandsPlainCommentReplyStopsAtAnsweredNewest(t *testing.T) {
+	pr := parkedPR(45, "danathar", []string{PRNeedsDecisionStageLabel},
+		humanComment(60, "clubanderson", "Option A sounds right to me."),
+		humanComment(61, "clubanderson", "To be clear, option A, before the freeze."))
+	c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, map[string]string{"clubanderson": "admin"})
+	store := review.NewHumanChangeRequests("")
+
+	// First sweep: one reply, on the newest eligible plain comment.
+	result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{
+		HumanChangeRequests: store,
+		TrustedMerger:       trustedMergerSet("clubanderson"),
+	})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if result.Replies != 1 || len(rec.posted[45]) != 1 || store.Len() != 0 {
+		t.Fatalf("result = %+v posted = %v store=%d, want one reply and nothing recorded", result, rec.posted[45], store.Len())
+	}
+	reply := rec.posted[45][0]
+	if !strings.Contains(reply, unparkReplyMarkerPrefix+"61 -->") {
+		t.Fatalf("reply does not answer the newest comment:\n%s", reply)
+	}
+
+	// Second sweep with the marker reply in the thread: the newest
+	// eligible plain comment is answered, so the sweep stops instead of
+	// walking back to the older one.
+	issues := []unparkWireIssue{pr}
+	issues[0].Comments = append(issues[0].Comments, unparkWireComment{ID: 9001, Body: reply, User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkNow(), UpdatedAt: unparkNow()})
+	c2, rec2 := newUnparkPRClient(t, issues, map[string]string{"clubanderson": "admin"})
+	result2, err := c2.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{HumanChangeRequests: store, TrustedMerger: trustedMergerSet("clubanderson")})
+	if err != nil {
+		t.Fatalf("second sweep: %v", err)
+	}
+	if result2.Replies != 0 || len(rec2.posted[45]) != 0 || store.Len() != 0 {
+		t.Fatalf("second sweep walked back to an older comment: %+v posted=%v store=%d", result2, rec2.posted[45], store.Len())
+	}
+
+	// Third sweep with a plain comment newer than the marker reply: the
+	// loop runs newest-first, so the newer comment is reached (and gets
+	// its own reply) before the answered one can stop the walk — the
+	// older comment 60 never gets one.
+	issues[0].Comments = append(issues[0].Comments, humanComment(62, "clubanderson", "Still option A, before Friday."))
+	c3, rec3 := newUnparkPRClient(t, issues, map[string]string{"clubanderson": "admin"})
+	result3, err := c3.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{HumanChangeRequests: store, TrustedMerger: trustedMergerSet("clubanderson")})
+	if err != nil {
+		t.Fatalf("third sweep: %v", err)
+	}
+	if result3.Replies != 1 || len(rec3.posted[45]) != 1 || store.Len() != 0 {
+		t.Fatalf("third sweep = %+v posted = %v store=%d, want one reply on the newer comment", result3, rec3.posted[45], store.Len())
+	}
+	if !strings.Contains(rec3.posted[45][0], unparkReplyMarkerPrefix+"62 -->") {
+		t.Fatalf("third-sweep reply does not answer the newer comment:\n%s", rec3.posted[45][0])
+	}
+}

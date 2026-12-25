@@ -11,6 +11,40 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.415.3)
+
+### Fixed
+
+- The hub now logs a warning when the fleet benchmark publish state is unreadable, corrupt, or fails to write, or when an unreadable month file is replaced by the newest batch, where both losses were silent before; a missing state file, first run or lost alike, stays quiet ([#26905](https://github.com/hivecommons/hive/issues/26905)).
+
+## 2026-12-25 (v6.415.2)
+
+### Fixed
+
+- A pull request parked on a person's decision no longer collects a run of identical "a plain comment is not read as the answer" replies that walk back through older comments one sweep at a time: once the newest eligible plain comment has its reply, the sweep stops there, and only a plain comment newer than it gets one of its own ([#26899](https://github.com/hivecommons/hive/issues/26899)).
+
+## 2026-12-25 (v6.415.1)
+
+### Fixed
+
+- The hub test override of the request metrics instruments is now swapped atomically, so CI no longer fails intermittently with a data race from a test server goroutine that is still recording.
+
+## 2026-12-25 (v6.415.0)
+
+### Added
+
+- `hivectl relay status -o json` now shows the contributor image being pulled while a relay starts, as `image_pull` with layers and bytes done and in total when they are known, so an app can show a real progress bar for the 2 GB first download. Clients detect it with the `relay.status_image_pull` feature ([#26885](https://github.com/hivecommons/hive/issues/26885)).
+
+### Changed
+
+- test(automerge): do not inherit a cached unprotected-branch answer between tests (#26898)
+
+## 2026-12-25 (v6.414.5)
+
+### Fixed
+
+- A review follow-up issue that holds several findings is no longer closed when its pull request merges with only some of them fixed; it is unblocked and stays open for the rest ([#26893](https://github.com/hivecommons/hive/issues/26893)).
+
 ## 2026-12-25 (v6.414.4)
 
 ### Fixed
