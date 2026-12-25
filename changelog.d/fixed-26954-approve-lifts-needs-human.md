@@ -1,0 +1,1 @@
+- A trusted maintainer's `/hive approve` on a parked pull request the hive opened now takes `needs-human` and `reviewer-handoff` off, as the hive's own comment promises, instead of only being acknowledged ([#26954](https://github.com/hivecommons/hive/issues/26954)).

@@ -16,14 +16,15 @@ import (
 const claimReleaseReasonLaneQuiet = "no_evidence"
 
 // workSignBy reports a timeline event that is work by the claim's holder. The
-// hive's own agents and the hive itself post under one login, so for an agent
-// only a commit that names the issue counts here: a comment or a link may be
-// the hive's own bookkeeping.
+// hive, its own agents and every relay that pushes with the token the hive gave
+// it act under one login, so under that login only a commit that names the
+// issue counts: a comment or a link may be the hive's own bookkeeping. Anything
+// a relay's owner does under their own login counts as isWorkSign says.
 func (h *ContributeWSHub) workSignBy(c claims.Claim, e ghpkg.IssueEvent) bool {
-	if c.Kind == claims.KindAgent {
-		return e.Event == "referenced" && h.server != nil && h.server.deps != nil && h.server.deps.GHClient.IsHiveAuthorLogin(e.Actor)
+	if c.Kind != claims.KindAgent && isWorkSign(e, c.Holder) {
+		return true
 	}
-	return isWorkSign(e, c.Holder)
+	return e.Event == "referenced" && h.server != nil && h.server.deps != nil && h.server.deps.GHClient.IsHiveAuthorLogin(e.Actor)
 }
 
 // issueClaim is a lane worker's claim in the shape the evidence rule reads.

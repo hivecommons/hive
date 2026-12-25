@@ -11,6 +11,32 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.415.8)
+
+### Fixed
+
+- A trusted contributor's approved pull request no longer moves to "Ready for human merge" while a release is running, when a stage pass happens to land in the middle of its evaluation ([#26868](https://github.com/hivecommons/hive/issues/26868)).
+- A pull request parked at 085 because GitHub holds its workflow runs for approval now stays there after a hive restart, whatever the lane's own reason is, instead of dropping to 060 and asking a person to merge it by hand until the runs are read again (#26877).
+
+## 2026-12-25 (v6.415.7)
+
+### Fixed
+
+- A parent issue whose child issues are all closed no longer asks to be closed as completed while a worker holds it or an open pull request covers it, so unfinished work is not closed by mistake; the question returns when that work ends (#26867).
+- A relay no longer loses its issue 30 minutes after claiming it when it has just pushed a commit: commits pushed with the token the hive gives a relay now count as a sign of work ([#26946](https://github.com/hivecommons/hive/issues/26946)).
+
+## 2026-12-25 (v6.415.6)
+
+### Fixed
+
+- Claim escalation no longer parks an issue whose finished fix only waits for another hive agent's open pull request on the same files; the issue stays on offer so the pull request can be opened once the other one is gone (#26940)
+
+## 2026-12-25 (v6.415.5)
+
+### Fixed
+
+- The comment on an issue parked after repeated claims now names a reply that releases it, `/hive decision` with an instruction; it used to offer `/hive approve`, which the hive then refused (#26942)
+
 ## 2026-12-25 (v6.415.4)
 
 ### Fixed
