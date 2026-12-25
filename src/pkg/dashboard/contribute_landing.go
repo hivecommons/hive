@@ -1762,7 +1762,7 @@ select.admin-act{min-width:0;max-width:100%%}
 <label style="font-size:.9rem;color:var(--text-muted)">Choose your CLI / inference engine:</label>
 <!-- Keep this curated contributor list cross-checked with config/backends.conf KNOWN_BACKENDS; not every registered backend is ready for this picker. -->
 <select id="cli-select" style="background:var(--surface-2);color:var(--text);border:1px solid var(--line-strong);border-radius:var(--r);padding:var(--sp-3) var(--sp-5);font-size:.9rem;cursor:pointer">
-<option value="cline" data-install="npm install -g cline@3.0.74" data-host-install="npm install -g cline@3.0.74\ncline auth # configure a dedicated API-key provider; current crux with cline-turn required" data-model-flag="--model" data-default-model="" data-env="# Explicit provider/model required; no implicit provider fallback\nexport AGENT_MODEL=openrouter/anthropic/claude-sonnet-4-6">Cline (bounded CLI worker)</option>
+<option value="cline" data-install="npm install -g cline@3.0.77" data-host-install="npm install -g cline@3.0.77\ncline auth # configure a dedicated API-key provider; current crux with cline-turn required" data-model-flag="--model" data-default-model="" data-env="# Explicit provider/model required; no implicit provider fallback\nexport AGENT_MODEL=openrouter/anthropic/claude-sonnet-4-6">Cline (bounded CLI worker)</option>
 <option value="claude" data-install="npm i -g @anthropic-ai/claude-code" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="">Claude Code</option>
 <option value="codex" data-install="npm i -g @openai/codex" data-host-install="npm i -g @openai/codex\ncodex login --device-auth   # or export CODEX_API_KEY / OPENAI_API_KEY for API-key mode" data-model-flag="--model" data-default-model="" data-env="# Optional: Codex reasoning effort — the relay passes it as -c model_reasoning_effort.\n# export AGENT_REASONING_EFFORT=high">OpenAI Codex</option>
 <option value="copilot" data-install="" data-host-install="npm install -g @github/copilot # uses your existing gh auth" data-model-flag="--model" data-default-model="">GitHub Copilot</option>
@@ -2599,7 +2599,8 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <span class="ops-filters__sep" aria-hidden="true"></span>
 <button class="ops-scope active" data-scope="all" title="Work from every connected contributor agent and every hive agent holding an issue or PR">Everyone</button>
 <button class="ops-scope" data-scope="hive" title="Only the hive's own agents, while each holds an issue or PR">Hive</button>
-<button class="ops-scope" data-scope="contributor" title="Only contributor agents' work, from every connected contributor">Contributor</button>
+<button class="ops-scope" data-scope="contributor" title="Only contributors doing ordinary contributor work. A relay acting as one of the hive's agent roles is under Acting as agent">Contributor</button>
+<button class="ops-scope" data-scope="acting" title="Only contributor relays acting as one of the hive's agent roles, such as scanner or reviewer">Acting as agent</button>
 <button class="ops-scope" data-scope="mine" title="Only the work running under your GitHub account">Mine</button>
 </div>
 <div class="work-list" id="work-list"><div class="ops-empty">Loading work&hellip;</div></div>
@@ -6722,13 +6723,17 @@ function workIsRework(w){
 // An anonymous viewer matches nothing — deliberately, and it is not an error:
 // every row IS somebody else's, and renderWork says so in words rather than
 // leaving an unexplained empty list.
-// 'hive' (#23606) keeps only the hive's own agents' rows; 'contributor'
-// (#23713) keeps every non-hive row, so a row from an older hub without a who field
-// still counts as a contributor's; 'all' (shown as Everyone) keeps both. Hive
-// rows carry no github_username, so Mine never matches one.
+// 'hive' (#23606) keeps only the hive's own agents' rows. A contributor row
+// carries role when its relay is acting as one of the hive's agent roles
+// (scanner, reviewer and so on): 'acting' keeps those rows and 'contributor'
+// keeps the other contributor rows, so a row from an older hub without a who
+// or role field still counts as a contributor's. 'all' (shown as Everyone)
+// keeps every row. Hive rows carry no github_username, so Mine never matches
+// one.
 function workMatchesScope(w){
   if(currentScope==='hive')return !!w&&w.who==='hive';
-  if(currentScope==='contributor')return !!w&&w.who!=='hive';
+  if(currentScope==='acting')return !!w&&w.who!=='hive'&&!!String(w.role||'').trim();
+  if(currentScope==='contributor')return !!w&&w.who!=='hive'&&!String(w.role||'').trim();
   if(currentScope!=='mine')return true;
   if(!ccMeUsername)return false;
   var who=w&&w.github_username;
@@ -6791,6 +6796,10 @@ function renderWork(list){
       msg=(currentFilter==='done')
         ?'Done lists contributor completions only; switch to Everyone.'
         :('No hive agent is holding an issue or PR'+(currentFilter!=='all'?' for this filter.':' right now.'));
+    }else if(currentScope==='acting'){
+      msg=(currentFilter==='done')
+        ?'No completed tasks from a contributor acting as a hive agent yet.'
+        :('No contributor acting as a hive agent has work'+(currentFilter!=='all'?' for this filter.':' in flight right now.'));
     }else if(currentScope==='contributor'){
       msg=(currentFilter==='done')
         ?'No completed contributor tasks yet — finished work will appear here.'
@@ -6820,6 +6829,8 @@ function renderWork(list){
     var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+ccPersonName(w.github_username)+'</span>'):'';
     var cli=w.cli_backend?(' &middot; '+esc(w.cli_backend)):'';
     var rework=workIsRework(w)?(' &middot; <span class="feed-role">'+workRepairLabel(w)+'</span>'):'';
+    var acting=String(w.role||'').trim();
+    var actingAs=acting?(' &middot; <span class="feed-role" title="This contributor relay is acting as the hive agent role '+esc(acting)+'">acting as '+esc(acting)+'</span>'):'';
     var since=w.started_at?rel(w.started_at):'';
     var started=since?(' &middot; <span title="'+esc(w.started_at)+'">started '+esc(since)+'</span>'):'';
     // #2539: read-only prompt preview. Show the exact prompt the agent runs plus
@@ -6836,7 +6847,7 @@ function renderWork(list){
       :'';
     return '<div class="work-item"><div class="work-repo">'+ccIssueLinkHTML(w,repoLabel)+'</div>'+
       '<div class="work-title">'+esc(w.title||'(untitled task)')+'</div>'+
-      '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+started+'</div>'+preview+'</div>';
+      '<div class="work-meta">'+statusPill(w.status)+who+actingAs+cli+rework+started+'</div>'+preview+'</div>';
   }).join('');
 }
 // ccModelAllowlistCell renders the "Model allowlist" row of the policy card.
@@ -8900,7 +8911,7 @@ function ccCompletedWorkItems(cap){
     var h=task.lastIndexOf('#');
     if(h>=0){repo=task.slice(0,h);number=task.slice(h+1);}
     out.push({repo:repo,number:number,title:task||'(completed task)',status:'done',
-      github_username:e.username||'',cli_backend:e.cli||'',_ts:e.timestamp});
+      github_username:e.username||'',role:e.role||'',cli_backend:e.cli||'',_ts:e.timestamp});
   }
   return out;
 }

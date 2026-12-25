@@ -1133,7 +1133,7 @@ func RecordDeltaRestamps(path string, restamps []DeltaRestamp, now time.Time) (i
 	defer artifactMergeMu.Unlock()
 	target := path
 	if target == "" {
-		target = ReviewVerdictsPath
+		target = VerdictsPath()
 	}
 	artifact, err := LoadArtifact(path)
 	if err != nil {

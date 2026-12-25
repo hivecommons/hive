@@ -46,11 +46,11 @@ func Probe(ctx context.Context, binary string) error {
 	cmd.Env = workerEnv(os.Environ())
 	out, err := cmd.Output()
 	if err != nil {
-		return errors.New("Cline CLI unavailable: install npm install -g cline@3.0.74 and run cline --help")
+		return errors.New("Cline CLI unavailable: install npm install -g cline@3.0.77 and run cline --help")
 	}
 	for _, capability := range []string{"--json", "--provider", "--model", "--cwd", "--config", "--data-dir", "--timeout", "--auto-approve", "--thinking"} {
 		if !strings.Contains(string(out), capability) {
-			return fmt.Errorf("Cline CLI lacks %s: install cline@3.0.74 or a compatible newer CLI (not the legacy editor CLI)", capability)
+			return fmt.Errorf("Cline CLI lacks %s: install cline@3.0.77 or a compatible newer CLI (not the legacy editor CLI)", capability)
 		}
 	}
 	return nil
@@ -326,7 +326,7 @@ func narrowCredentials(raw []byte, provider string) ([]byte, error) {
 		Providers map[string]json.RawMessage `json:"providers"`
 	}
 	if err := json.Unmarshal(raw, &stored); err != nil || stored.Version != 1 {
-		return nil, errors.New("unsupported Cline providers.json schema; reconfigure with cline@3.0.74")
+		return nil, errors.New("unsupported Cline providers.json schema; reconfigure with cline@3.0.77")
 	}
 	entry, ok := stored.Providers[provider]
 	if !ok {

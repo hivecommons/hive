@@ -3241,6 +3241,10 @@ func newAutoMergeSweepClient(apiURL string) *Engine {
 	// replayed against this one and fail a request the mock answers 200 to.
 	// Clear it as this test's server starts.
 	hgithub.ResetREST404NegativeCacheForTest()
+	// The "Branch not protected" cache is process-wide too, keyed by client
+	// address and host:port. Both can be reused, which replays an earlier
+	// test's unprotected base against this server.
+	hgithub.ForgetClassicNotProtectedForTest()
 	client := hgithub.NewClient("token", "acme", []string{"widget"}, nil, apiURL)
 	client.SetAppBotLogin(testHiveAppBotLogin)
 	// Audit F3: the sweep fails CLOSED without an authorizer, so every test

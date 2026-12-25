@@ -465,7 +465,7 @@ contribute-check-backend backend="claude":
         fi
         ;;
       cline)
-        echo "Cline requires cline@3.0.74 and a current crux exposing cline-turn."
+        echo "Cline requires cline@3.0.77 and a current crux exposing cline-turn."
         echo "Run cline auth with a dedicated API-key provider, then export AGENT_MODEL=provider/model."
         "${HIVE_CLINE_RUNNER:-crux}" cline-turn --model "${AGENT_MODEL:-}" --check
         ;;
@@ -3690,6 +3690,11 @@ contribute-relays profile count="1":
       exec ./bin/hivectl-bootstrap.sh relay stop "{{profile}}"
     fi
     exec ./bin/hivectl-bootstrap.sh relay start "{{profile}}" --count "{{count}}"
+
+# Follow the relay logs of a saved relay and all its copies as one stream.
+# Ctrl-C stops the view, not the relays.
+contribute-logs profile tail="20":
+    @./bin/hivectl-bootstrap.sh relay logs "{{profile}}" --tail "{{tail}}"
 
 # Check hub status and your contributor profile
 contribute-status instance="":

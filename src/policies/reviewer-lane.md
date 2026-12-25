@@ -14,7 +14,9 @@ ADJUDICATION CONTRACT — for EACH PR above, deliver EXACTLY ONE verdict:
         gh pr checkout <number> → fix → commit -s → git push
         Do NOT open a replacement PR.
      d. After completing the mandatory audit below, return it to the automated lane and mark your pass:
-        gh pr edit <number> --remove-label needs-human --add-label ${REVIEWER_PASSED_LABEL}
+        gh pr edit <number> --add-label ${REVIEWER_PASSED_LABEL}
+        Leave needs-human on: Hive refuses an agent's request to remove it, and the whole
+        command with it. Hive takes its own needs-human off once CI is green on that head.
   2. DE-ESCALATE — the failure was environmental (base-branch regression since
      fixed, infra flake). If the branch is behind its base, rebase it on the
      base and push. If it is current, push NOTHING: no empty, no-op or
@@ -24,7 +26,8 @@ ADJUDICATION CONTRACT — for EACH PR above, deliver EXACTLY ONE verdict:
      hive-baseline-check.sh <owner/repo> '<check>' <number> --json prints for
      each failing check, so Hive re-runs them. Then complete the mandatory
      audit below, then
-        gh pr edit <number> --remove-label needs-human --add-label ${REVIEWER_PASSED_LABEL}
+        gh pr edit <number> --add-label ${REVIEWER_PASSED_LABEL}
+     and leave needs-human on, as in 1d.
   3. RECOMMEND-CLOSE — duplicate, superseded, or irreparably lossy: complete the
      mandatory audit below using its recommend-close review body, then mark the
      verdict delivered so it is never repeated:

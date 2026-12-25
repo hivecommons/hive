@@ -55,6 +55,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 		Example: `  hivectl relay start acme-opus --quota-reserve 25 -o json
   hivectl relay status acme-opus
   hivectl relay status acme-opus -o json --watch
+  hivectl relay logs acme-opus
   hivectl relay drain acme-opus
   hivectl relay pause acme-opus
   hivectl relay hand-back acme-opus
@@ -63,6 +64,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
   hivectl relay stop acme-opus -o json`,
 	}
 	cmd.AddCommand(newRelayStatusCommand(env))
+	cmd.AddCommand(newRelayLogsCommand(env))
 	cmd.AddCommand(reportsResult(env, newRelayStartCommand(env)))
 	cmd.AddCommand(newRelaySuperviseCommand(env))
 	cmd.AddCommand(newRelayLaunchCommand(env))

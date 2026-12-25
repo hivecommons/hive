@@ -2169,9 +2169,11 @@ func (p *relayLaunchPlan) pullImage(ctx context.Context) error {
 	oldID := p.imageID(ctx)
 	if os.Getenv("HIVE_SKIP_PULL") != "true" {
 		fmt.Fprintf(p.stderr, "Pulling %s (%s)...\n\n", p.image, p.runtime)
+		pullEnded := p.reportImagePull(ctx)
 		if _, err := relayRuntimeOutput(ctx, p.env.environ(), p.runtime, "pull", p.image); err != nil {
 			fmt.Fprintln(p.stderr, "Pull failed — using local image")
 		}
+		pullEnded()
 	}
 	p.maintainImage(ctx, oldID)
 	return nil
