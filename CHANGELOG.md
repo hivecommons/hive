@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.415.6)
+
+### Fixed
+
+- Claim escalation no longer parks an issue whose finished fix only waits for another hive agent's open pull request on the same files; the issue stays on offer so the pull request can be opened once the other one is gone (#26940)
+
 ## 2026-12-25 (v6.415.5)
 
 ### Fixed
